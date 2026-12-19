@@ -20,7 +20,7 @@ fn table_at() -> Vec3 {
 }
 
 /// Where each player starts, 2.5 m off the table.
-fn start_of(k: usize) -> Vec3 {
+pub(super) fn start_of(k: usize) -> Vec3 {
     let t = table_at();
     match k {
         0 => Vec3::new(t.x, 0, t.z - 2_500_000),
@@ -42,7 +42,7 @@ pub(super) fn held_by(r: &Replica, body: Id) -> Vec<Id> {
         .collect()
 }
 
-fn seated(r: &Replica, body: Id) -> bool {
+pub(super) fn seated(r: &Replica, body: Id) -> bool {
     let t = r.tree();
     t.handle(body)
         .and_then(|h| t.node(h))
@@ -174,12 +174,20 @@ impl Game {
 
     /// The table with nobody at it yet, the three standing off it.
     pub(super) fn empty(private_top: bool) -> Game {
+        Game::holding(private_top, BTreeMap::new())
+    }
+
+    /// [`Game::empty`], the table's fields as built `fields` (none: its defaults).
+    pub(super) fn holding(private_top: bool, fields: BTreeMap<u64, Value>) -> Game {
         let at = table_at();
         let g = ground();
         let mut built = vec![
             create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
             create(wheel(), WHEEL, g, at),
         ];
+        if let Change::Create { fields: f, .. } = &mut built[1].1 {
+            *f = fields;
+        }
         for k in 0..3 {
             built.push(create(member(k), WALKER, g, start_of(k)));
         }

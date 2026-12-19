@@ -34,7 +34,7 @@
       "takes": {
         "seat": {"type": "slot", "select": {"of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}}
       },
-      "needs": [{"need": "slot_free", "slot": {"arg": "seat"}}, {"need": "hand", "free": true, "says": "hands_full"}, {"need": "state", "field": "cards", "at_least": 5, "says": "pack_short"}],
+      "needs": [{"need": "unlinked", "link": "player", "end": "actor", "says": "already_playing"}, {"need": "slot_free", "slot": {"arg": "seat"}}, {"need": "hand", "free": true, "says": "hands_full"}, {"need": "state", "field": "cards", "at_least": 5, "says": "pack_short"}],
       "steps": [{"step": "walk_to", "point": {"arg": "seat"}}, {"step": "sit", "slot": {"arg": "seat"}}],
       "effects": [
         {"change": "link", "link": "player", "from": "actor", "event": "joined_the_game"},
@@ -175,7 +175,8 @@
     "hand_empty": "your hand is empty: draw_a_hand takes five cards from the pack",
     "hand_not_empty": "you still hold cards: play them before you draw a new hand",
     "pack_short": "fewer than five cards are in the pack, and a hand is five or none. Cards go back to the pack when a player leaves, when somebody who is not playing gives back a hand it picked up (give_back), and when the next round is dealt (the pile)",
-    "pack_full": "the pile does not fit in the pack: leave and sit in again, which takes five cards out of the pack, then deal",
+    "pack_full": "the pile does not fit in the pack until five cards are drawn from it: draw_a_hand if your hand is empty, else leave, then sit in; then deal",
+    "already_playing": "you are playing at this table, one hand for one player: play the cards you hold, and draw_a_hand when that hand is empty; to be dealt in afresh, leave, then sit in",
     "player_leaves": "you are playing: leave gives your hand back to the pack",
     "no_table_hand": "you hold no hand from a card table: pick one up to give it back",
     "round_on": "a round is on: play your card on your turn",
