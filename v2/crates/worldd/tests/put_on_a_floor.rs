@@ -429,9 +429,11 @@ fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
     let above = r.place([at_up[0], at_up[2]], Some(("building", Some(1))));
     let below = r.place([at_up[0], at_up[2]], Some(("building", Some(0))));
     let plain = r.place([0, 8_000], None);
+    // Field 107 on a labelled part of a thing (#6450), a node with no floors: put in as a plain place is.
+    let part = r.place([800, 8_000], Some(("bowl_13", None)));
     let off = |m: [i64; 2]| [m[0] + 3_500, 0, m[1]];
     use Want::{On, Refused};
-    let rows: [Row; 9] = [
+    let rows: [Row; 10] = [
         (
             "a deck 1.6 m up, storey 0; the Soul on it",
             high,
@@ -491,6 +493,13 @@ fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
         (
             "the open ground; the Soul on it",
             plain,
+            0,
+            ("ground", [0, 0, 9_000]),
+            On("ground", 0),
+        ),
+        (
+            "a place named on a part of a thing; the Soul on the ground",
+            part,
             0,
             ("ground", [0, 0, 9_000]),
             On("ground", 0),

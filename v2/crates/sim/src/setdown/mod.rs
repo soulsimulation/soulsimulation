@@ -762,12 +762,26 @@ fn floor_of(
     let middle = root_of(tree, frame)?.point(local).map_err(err)?;
     let own = me.root(w, a)?.y;
     let mut best: Option<(i64, Id, Vec3)> = None;
-    let floors = tree.handle(building).and_then(|b| tree.children(b));
-    for &h in floors.unwrap_or(&[]) {
-        let Some(f) = tree.node(h) else { continue };
-        let Some(lv) = f.fields().get(&crate::links::F_LEVEL).and_then(level) else {
-            continue;
-        };
+    // Its floors: a floor with no storey is storey 0, as the links read it (`crate::links`). A node with none (a
+    // labelled part of a thing, which the creator's client also names in field 107, #6450) is no building: its place
+    // lies on the ground it stands in, as before.
+    let floors: Vec<_> = tree
+        .handle(building)
+        .and_then(|b| tree.children(b))
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|h| tree.node(*h))
+        .filter(|f| is_floor(f.kind()))
+        .collect();
+    if floors.is_empty() {
+        return Ok(None);
+    }
+    for f in floors {
+        let lv = f
+            .fields()
+            .get(&crate::links::F_LEVEL)
+            .and_then(level)
+            .unwrap_or(0);
         if storey.is_some_and(|s| s != lv) {
             continue;
         }
@@ -793,6 +807,11 @@ fn floor_of(
             ),
         ),
     }
+}
+
+/// Whether a node of kind `kind` is a building's floor.
+fn is_floor(kind: &Name) -> bool {
+    replica::world_model::plain(kind.as_str()) == crate::ground::scene::FLOOR
 }
 
 /// A whole number field (a floor's storey).
@@ -931,13 +950,14 @@ pub fn gap(
 }
 
 /// The floor node `node` is on (#8886): the outermost of it and the ancestors above it in an unbroken line that carry
-/// a storey ([`crate::links::F_LEVEL`]: a room, then its floor), climbing past what carries none (a seat, a table);
+/// a storey ([`crate::links::F_LEVEL`]: a room, then its floor; a floor with none is storey 0), climbing past what
+/// carries none (a seat, a table);
 /// `None` for the open ground and what stands on it.
 pub fn floor_under(tree: &Tree, node: Id) -> Option<Id> {
     let mut at = Some(node);
     let mut floor = None;
     while let Some(n) = at.and_then(|i| tree.node(tree.handle(i)?)) {
-        if n.fields().contains_key(&crate::links::F_LEVEL) {
+        if n.fields().contains_key(&crate::links::F_LEVEL) || is_floor(n.kind()) {
             floor = Some(n.id());
         } else if floor.is_some() {
             break;
