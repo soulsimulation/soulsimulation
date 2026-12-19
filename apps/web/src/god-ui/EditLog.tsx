@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { decode as cbor } from 'cborg';
 import { editPage, editWords, fetchGet, type Edit, type EditRow } from '../v2-engine/edit-log.ts';
 import { buildNodes } from '../v2-engine/creator-build.ts';
-import { closedWords, emptyWords, IN_CLOSED, inClosed, toldWords, withKept, type KeptEdit } from '../v2-engine/kept-edits.ts';
+import { closedWords, emptyWords, IN_CLOSED, inClosed, lineKey, toldWords, withKept, type KeptEdit, type Line } from '../v2-engine/kept-edits.ts';
 import { v2HistoryBase } from '../v2-engine/history.ts';
 import { ago } from './GodModal.tsx';
 
@@ -59,12 +59,12 @@ function EditList({ base, grant, kept }: { base: string; grant: string | null; k
     finally { setBusy(false); }
   };
   const me = grant?.replace(/^creator-/, '') ?? null, nodes = buildNodes(), nowMs = worldNowUs() / 1000;
-  const shown = edits && own ? withKept(edits, own, before) : edits as ReturnType<typeof withKept> | null;
+  const shown = edits && own ? withKept(edits, own, before) : edits as Line[] | null;
   return <section className="gm-more gm-edits" data-edit-log={shown?.length ?? ''} aria-label="Edits, newest first">
     <h3 className="gm-h">Edits</h3>
     {shown && !shown.length && <p className="gm-empty" data-edit-log-empty="1">{emptyWords(!!own)}</p>}
     {!!shown?.length && <ol className="gm-edit-list">
-      {shown.map((e) => <li key={`${e.at} ${e.creator}`} data-edit-at={e.at}>
+      {shown.map((e) => <li key={lineKey(e)} data-edit-at={e.at}>
         <span className="gm-edit-what">{e.told ? toldWords(e.told, nodes) : editWords(e, nodes)}
           {e.told && inClosed(e.told.kept) && <span className="gm-edit-closed" data-edit-closed="1">{IN_CLOSED}</span>}</span>
         <span className="gm-edit-meta"><span>{e.creator === me ? 'You' : 'Another creator'}</span>

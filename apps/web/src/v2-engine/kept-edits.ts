@@ -87,22 +87,34 @@ export function toldWords({ kept, as }: Told, nodes: ReadonlyMap<string, BuildNo
   return as === 'made' ? words[0]!.toUpperCase() + words.slice(1) : `${as === 'undone' ? 'Undid' : 'Redid'}: ${words}`;
 }
 
+/** A line of the list. */
+export type Line = Edit & { told?: Told };
+/** What tells a line from every other: two edits of one tick have one time, so one the world told goes by its number
+ *  (#8881), which only the creator who may see the edit is given. */
+export const lineKey = (e: Line) => `${e.at} ${e.creator}${e.told ? ` ${e.told.kept.first} ${e.told.as}` : ''}`;
+
 /** The public list with the creator's kept edits: an edit in both is told by name, and one the public index keeps silent
- *  on is put in by its time. Only the part of time the list has read (`from`, its oldest edit's when there is an earlier
+ *  on is put in by its time. Two edits of one creator in one tick are one line of the public list, which knows only their
+ *  time, and a line each here. Only the part of time the list has read (`from`, its oldest edit's when there is an earlier
  *  page, else null) is filled, so an earlier page never comes before its turn. Each is its maker's, or of the one who turned
  *  it: after a hand-over the creator before's are not yours. Newest first. */
-export function withKept(edits: readonly Edit[], kept: readonly KeptEdit[], from: number | null): (Edit & { told?: Told })[] {
-  const told = new Map<string, Edit & { told: Told }>();
-  const tell = (at: number, creator: string, t: Told) => told.set(`${at} ${creator}`, { at, creator, rows: [], told: t });
-  for (const k of kept) {
-    tell(k.at, k.by, { kept: k, as: 'made' });
-    if (k.turned !== null && k.turnedBy && k.state !== 'made') tell(k.turned, k.turnedBy, { kept: k, as: k.state });
-  }
-  const out: (Edit & { told?: Told })[] = edits.map((e) => {
-    const key = `${e.at} ${e.creator}`, t = told.get(key);
-    return t && told.delete(key) ? { ...e, told: t.told } : e;
+export function withKept(edits: readonly Edit[], kept: readonly KeptEdit[], from: number | null): Line[] {
+  const told = new Map<string, Line[]>();
+  const tell = (at: number, creator: string, t: Told) => {
+    const key = `${at} ${creator}`, line = { at, creator, rows: [], told: t }, same = told.get(key);
+    if (same) same.push(line); else told.set(key, [line]);
+  };
+  // Those of one time, newest first: the undos and redos by their number, then the edits as they were made. An edit undone
+  // or redone has the number of that, so these go by the world's order: the undone ones were made after those that stand,
+  // and it tells the last of them made last.
+  for (const k of [...kept].sort((a, b) => b.first - a.first)) if (k.turned !== null && k.turnedBy && k.state !== 'made') tell(k.turned, k.turnedBy, { kept: k, as: k.state });
+  for (const k of [...kept.filter((k) => k.state === 'undone').reverse(), ...kept.filter((k) => k.state !== 'undone')]) tell(k.at, k.by, { kept: k, as: 'made' });
+  const out = edits.flatMap((e): Line[] => {
+    const key = `${e.at} ${e.creator}`, lines = told.get(key);
+    told.delete(key);
+    return lines?.map((l) => ({ ...e, told: l.told })) ?? [e];
   });
-  for (const t of told.values()) if (from === null || t.at >= from) out.push(t);
+  for (const lines of told.values()) if (from === null || lines[0]!.at >= from) out.push(...lines);
   return out.sort((a, b) => b.at - a.at || a.creator.localeCompare(b.creator));
 }
 
