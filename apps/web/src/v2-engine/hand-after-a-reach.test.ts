@@ -166,6 +166,29 @@ test('#8856: the knees go with the lean of a reach, in no frame at once, from it
   } finally { setHumanGround(null); }
 });
 
+/** How far a knee's step in one frame may stand out from the larger of the steps beside it, m: 0.015 to 0.019 when the feet were let go at the world's moment. */
+const KNEE_HITCH = 0.004;
+test('#8856: the knees do not hitch in the frame the thing comes to the hand or leaves it', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const [what, r] of REACHES.filter(([, r]) => r.walk === undefined && !r.move)) await t.test(`${name}: ${what}`, () => {
+        for (const phase of [0, 5, 17.5]) {
+          const at: { ms: number; activity: string; knees: THREE.Vector3[] }[] = [], hitches: string[] = [];
+          play(tpl, r, phase, (f) => at.push({ ms: f.ms, activity: f.activity, knees: [...(f.body as unknown as { views: Map<string, { legs: { lower: THREE.Object3D }[] }> }).views.values()][0].legs.map((l) => l.lower.getWorldPosition(new THREE.Vector3()).sub(f.root.position)) }));
+          const step = (i: number, knee: number) => at[i].knees[knee].distanceTo(at[i - 1].knees[knee]);
+          for (let i = 2; i < at.length - 1; i++) if (at[i - 1].activity === 'reach' && at[i].activity === 'reach') for (const knee of [0, 1]) {
+            const out = step(i, knee) - Math.max(step(i - 1, knee), step(i + 1, knee));
+            if (out > KNEE_HITCH) hitches.push(`${knee ? 'right' : 'left'} knee ${(step(i, knee) * 1000).toFixed(0)} mm at ${at[i].ms.toFixed(0)} ms, ${(out * 1000).toFixed(0)} more than beside it`);
+          }
+          assert.deepEqual(hitches, [], `${phase} s into the idle turns`);
+        }
+      });
+    }
+  } finally { setHumanGround(null); }
+});
+
 /** The farthest the chest turns in one frame, degrees: 6 in a far lean's own swing, 8 as a body sits down out of it (main, which has
  *  no lean, 8 too); the lean dropped at once was 20 to 58, and the next place's taken at once 25 to 60. */
 const TORSO_FRAME = 10;
