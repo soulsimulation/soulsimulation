@@ -290,18 +290,37 @@ pub enum Ground {
 
 /// Whether somebody can stand where `place` is taken from, as it is registered ([`stand_clear`] or a boarding has moved
 /// its stand point where it could, #8794): for one of the sizes `town` has a walk map for, the walk before a sit ends
-/// within that step's reach of it ([`sim::walk::town::View::walk_end`], the act's own rule). Ground sealed off from the
-/// world's entry is ground: a body already in there can use a place there, so such a place stays offered, and whether
-/// there is a way to it is the walk's to answer. Map lookups only, no route search; the first that can ends it, the
-/// standard body first. The one rule for every place of every thing, at a start, after a move and after an edit.
+/// within that step's reach of it ([`sim::walk::town::View::walk_end`], the act's own rule), and the step from there onto
+/// the place crosses nothing solid but its own thing ([`steps_onto`], #8852: a stand point moved past a wall 200 mm
+/// thick was ground, and a body was handed into the place through the wall). Ground sealed off from the world's entry
+/// is ground: a body already in there can use a place there, so such a place stays offered, and whether there is a way
+/// to it is the walk's to answer. Map lookups only, no route search; the first that can ends it, the standard body
+/// first. The one rule for every place of every thing, at a start, after a move and after an edit.
 pub fn ground_at(town: &mut Town, place: &PlaceAt) -> Ground {
+    ground_at_with(town, place, &mut Boxes::default())
+}
+
+/// [`ground_at`], the boxes of each floor read at most once for all the places `boxes` is kept for.
+pub fn ground_at_with(town: &mut Town, place: &PlaceAt, boxes: &mut Boxes) -> Ground {
     use sim::controller::Stance;
-    let ends: Vec<Vec3> = (0..place.most())
-        .filter_map(|k| place.walk_end_of(k, Stance::Stand).ok())
+    // Each place's walk end, and the place itself on the floor at the end's height.
+    let ends: Vec<(Vec3, Vec3)> = (0..place.most())
+        .filter_map(|k| {
+            let end = place.walk_end_of(k, Stance::Stand).ok()?;
+            let d = place.facing.rotate(place.spot(k)).ok()?;
+            Some((end, Vec3::new(place.point.x + d.x, end.y, place.point.z + d.z)))
+        })
         .collect();
     if ends.is_empty() || !town.surfaces.contains_key(&place.floor) {
         return Ground::Unknown;
     }
+    // A building's floor is read with its building, whose walls stand on it and share its frame (as [`OwnSide`]).
+    let top = town
+        .buildings
+        .iter()
+        .find(|b| b.floors.contains_key(&place.floor))
+        .map_or(place.floor, |b| b.thing);
+    let mut own: Option<Vec<Solid>> = None;
     let standard = replica::kinds::sizes::Size::Standard;
     let rest = replica::kinds::sizes::Size::ALL
         .into_iter()
@@ -311,15 +330,67 @@ pub fn ground_at(town: &mut Town, place: &PlaceAt) -> Ground {
             continue;
         };
         let reach = skills::form_runner::SIT_REACH + size.reach_more_mm() * 1000;
-        let stands = |end: &Vec3| {
-            view.walk_end(place.floor, *end, reach, None, None, None, None)
-                .is_ok()
+        let own = own.get_or_insert_with(|| solids_in(view.tree, place.thing, place.floor));
+        let mut stands = |(end, at): &(Vec3, Vec3)| match view
+            .walk_end(place.floor, *end, reach, None, None, None, None)
+        {
+            // A walk carried onto another floor is judged as before.
+            Ok((floor, from)) => {
+                floor != place.floor
+                    || steps_onto(&view, size, (floor, top), from, *at, own, boxes)
+            }
+            Err(_) => false,
         };
-        if ends.iter().any(stands) {
+        if ends.iter().any(&mut stands) {
             return Ground::Found;
         }
     }
     Ground::Nothing
+}
+
+/// The boxes standing on each floor, in its frame, read once for every place judged together ([`ground_at_with`]): the
+/// floor's own subtree, or for a building's floor its building's, walls and partitions with it. Read only for a step
+/// the walk map alone does not clear ([`steps_onto`]).
+#[derive(Default)]
+pub struct Boxes(std::collections::BTreeMap<Id, Vec<Solid>>);
+
+impl Boxes {
+    fn on(&mut self, tree: &replica::tree::Tree, top: Id) -> &[Solid] {
+        self.0
+            .entry(top)
+            .or_insert_with(|| solids_in(tree, top, top))
+    }
+}
+
+/// Between the points a step onto a place is looked at on the walk map, µm.
+const STEP_LOOK: i64 = 50_000;
+
+/// Whether a body of `size` standing at `from` (µm, `floor`'s frame, on its walk map) steps onto `to`, its place, with
+/// nothing solid between but the place's own thing, whose boxes are `own` (#8852). Its way is looked at on the walk map
+/// every [`STEP_LOOK`]: a point on the map, or within the body's radius (and half a look) of the thing's own boxes, has nothing solid
+/// there for that body. Only when a point is neither (a wall, but also water or an edge, which are not solid) are the
+/// boxes on the floor read (`boxes`, of the node `top`), and the step is judged as a boarding step is, the sit's slide
+/// ([`crosses_nothing`]). Lookups on the map, about 25 for a card table's place; boxes read for few places.
+fn steps_onto(
+    view: &sim::walk::town::View<'_>,
+    size: replica::kinds::sizes::Size,
+    (floor, top): (Id, Id),
+    from: Vec3,
+    to: Vec3,
+    own: &[Solid],
+    boxes: &mut Boxes,
+) -> bool {
+    let grow = size.radius_mm() * 1000 + STEP_LOOK / 2;
+    let n = (sim::spots::flat(from, to) / STEP_LOOK).max(1);
+    let on_map = (0..=n).all(|k| {
+        let p = Vec3::new(
+            from.x + (to.x - from.x) * k / n,
+            from.y,
+            from.z + (to.z - from.z) * k / n,
+        );
+        own.iter().any(|s| within_solid(s, p, grow)) || view.on_map(floor, p)
+    });
+    on_map || crosses_nothing(from, to, (own, boxes.on(view.tree, top)))
 }
 
 /// The doorways round a place, and which side of each it is on (#8754): the side of the doorway's middle, along the way
@@ -729,22 +800,7 @@ fn board_from(
     passage: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     let pitch = sim::spots::REACH_PITCH;
-    let grow = body_half();
-    let crossed = |p: Vec3| {
-        let n = (sim::spots::flat(p, slot) / BOARD_STEP).max(1);
-        (0..=n).all(|k| {
-            let at = Vec3::new(
-                p.x + (slot.x - p.x) * k / n,
-                p.y,
-                p.z + (slot.z - p.z) * k / n,
-            );
-            !near
-                .iter()
-                .filter(|s| spans(s, slot.y))
-                .any(|s| within_solid(s, at, grow))
-                || own.iter().any(|s| within_solid(s, at, grow))
-        })
-    };
+    let crossed = |p: Vec3| crosses_nothing(p, slot, (own, near));
     for ring in 1..=board / pitch {
         let n = 6_283 * ring / 1_000;
         let mut best: Option<(i64, Vec3)> = None;
@@ -776,6 +832,27 @@ fn board_from(
         }
     }
     None
+}
+
+/// Whether the straight step from `p` onto `slot` (µm, the floor's frame, at the height of the ground under it) crosses
+/// no solid of `near` that is not the thing's own (`own`), each grown by half a standard body's radius, between a step
+/// and a body's height above that ground, as today's sit slide does (`slotTransitionIssue`): the rule a boarding step
+/// ([`board_from`]) and a step onto any place ([`steps_onto`]) are judged by.
+fn crosses_nothing(p: Vec3, slot: Vec3, (own, near): (&[Solid], &[Solid])) -> bool {
+    let grow = body_half();
+    let n = (sim::spots::flat(p, slot) / BOARD_STEP).max(1);
+    (0..=n).all(|k| {
+        let at = Vec3::new(
+            p.x + (slot.x - p.x) * k / n,
+            p.y,
+            p.z + (slot.z - p.z) * k / n,
+        );
+        !near
+            .iter()
+            .filter(|s| spans(s, slot.y))
+            .any(|s| within_solid(s, at, grow))
+            || own.iter().any(|s| within_solid(s, at, grow))
+    })
 }
 
 /// Whether `at` (x and z, µm) lies within `grow` of the solid `s`'s box, its four corners in order round it.

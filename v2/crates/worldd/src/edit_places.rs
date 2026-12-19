@@ -310,8 +310,10 @@ pub fn judge_ground(
     things: &BTreeSet<Id>,
     every: bool,
 ) -> BTreeSet<Id> {
-    use crate::places::{Ground, ground_at};
+    use crate::places::{Boxes, Ground, ground_at_with};
     let cut = town.take_recut();
+    // The boxes of each floor, read once for all the places judged here, and only for a step the map does not clear.
+    let mut boxes = Boxes::default();
     let mut judge: BTreeSet<(Id, u64)> = BTreeSet::new();
     let mut out = BTreeSet::new();
     if every {
@@ -332,7 +334,8 @@ pub fn judge_ground(
             let Some(at) = slots.place_in(thing, slot).cloned() else {
                 continue;
             };
-            if (slots.no_ground(thing, slot) || ground_at(town, &at) == Ground::Nothing)
+            if (slots.no_ground(thing, slot)
+                || ground_at_with(town, &at, &mut boxes) == Ground::Nothing)
                 && !boards(tree, entries, thing, None)
             {
                 again.insert(thing);
@@ -348,7 +351,7 @@ pub fn judge_ground(
         let Some(at) = slots.place_in(thing, slot).cloned() else {
             continue;
         };
-        let some = match ground_at(town, &at) {
+        let some = match ground_at_with(town, &at, &mut boxes) {
             Ground::Found | Ground::Unknown => true,
             // Not looked at for a boarding: it stays as it was.
             Ground::Nothing if !every && boards(tree, entries, thing, Some(slot)) => continue,
