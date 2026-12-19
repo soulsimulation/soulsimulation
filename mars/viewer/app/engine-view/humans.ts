@@ -3237,7 +3237,7 @@ function expressionLegs(v:View,expression:Expression) {
  * foot planted out to its side (KNEEL_SIDE) with that knee up — so a person kneeling on a beam keeps
  * both on the beam line. Which knee goes down is fixed per person (id hash).
  */
-function postureLegs(v: View, pz: Posture) {
+function postureLegs(v: View, pz: Posture, knees?: readonly (THREE.Vector3 | null)[]) {
   const d = v.dims;
   if (!d || !v.spine || v.legs.length < 2) return;
   const feet = v.legs.map((l, i) => l.foot.getWorldPosition(_goals[i]).clone());
@@ -3254,7 +3254,7 @@ function postureLegs(v: View, pz: Posture) {
   v.legs.forEach((l, i) => {
     const goal = feet[i];
     goal.y += pz.rise;
-    let kp = pole.clone().addScaledVector(_right, -l.side * 0.25); // knees a little apart in a squat
+    let kp = knees?.[i]?.clone() ?? pole.clone().addScaledVector(_right, -l.side * 0.25); // knees a little apart in a squat
     let q = pz.rise > 0 ? footPitch(v, i, -Math.asin(Math.min(0.9, pz.rise / 0.13))) : undefined;
     if (kn > 0) {
       l.upper.getWorldPosition(_hip);
@@ -3292,7 +3292,10 @@ function reachLean(v: View, { at, hand, from, yaw }: NonNullable<SampledHuman['p
  *  shoulder forward; the arm that does not reach hangs. */
 function leanOver(v: View, bend: number, hand: 'left' | 'right') {
   const d = v.dims!, back = shoulderAt(d, { ...NEUTRAL, bend }).back;
-  postureLegs(v, { ...NEUTRAL, bend, drop: Math.max(0, d.hipH - d.ankleH - Math.sqrt(Math.max(0, (0.998 * d.legLen) ** 2 - back * back))) * smooth(bend / 0.2) });
+  // each knee keeps the way it points (from the middle of hip and ankle): turned to a way of its own it snapped 8 cm aside
+  // in the first and the last frame of every lean
+  const knees = v.legs.map((l) => { const way = l.lower.getWorldPosition(V()).addScaledVector(l.upper.getWorldPosition(_hip), -0.5).addScaledVector(l.foot.getWorldPosition(_tmp), -0.5); return way.lengthSq() > 1e-8 ? way : null; });
+  postureLegs(v, { ...NEUTRAL, bend, drop: Math.max(0, d.hipH - d.ankleH - Math.sqrt(Math.max(0, (0.998 * d.legLen) ** 2 - back * back))) * smooth(bend / 0.2) }, knees);
   bendTorso(v.spine!, bend);
   turn(v.spine!.torso, V().copy(UP).multiplyScalar(Math.cos(bend)).addScaledVector(_fwd, Math.sin(bend)), (hand === 'left' ? -1 : 1) * reachTurn(bend));
   v.rig.holder.updateMatrixWorld(true);

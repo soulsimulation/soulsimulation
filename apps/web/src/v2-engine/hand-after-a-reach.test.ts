@@ -140,6 +140,27 @@ test('#8856: a standing body leans over for a thing beyond its arm, its feet whe
   } finally { setHumanGround(null); }
 });
 
+/** The farthest a knee goes in one frame of a reach, m: a far lean moves them by 0.018 at most; turned aside at once they went 0.08. */
+const KNEE_FRAME = 0.025;
+test('#8856: the knees go with the lean of a reach, in no frame at once, from its first to its last', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const [what, r] of REACHES.filter(([, r]) => r.walk === undefined && r.move?.[0] !== 'souls:nod')) await t.test(`${name}: ${what}`, () => { // (a walk and a nod move the knees by themselves, as they did)
+        for (const phase of [0, 5, 17.5]) {
+          const far: string[] = []; let was: THREE.Vector3[] | null = null;
+          play(tpl, r, phase, (f) => {
+            const legs = [...(f.body as unknown as { views: Map<string, { legs: { lower: THREE.Object3D }[] }> }).views.values()][0].legs, now = legs.map((l) => l.lower.getWorldPosition(new THREE.Vector3()).sub(f.root.position));
+            now.forEach((knee, i) => { const d = was ? knee.distanceTo(was[i]) : 0; if (d > KNEE_FRAME) far.push(`${i ? 'right' : 'left'} knee ${(d * 1000).toFixed(0)} mm at ${f.ms.toFixed(0)} ms`); }); was = now;
+          });
+          assert.deepEqual(far, [], `${phase} s into the idle turns`);
+        }
+      });
+    }
+  } finally { setHumanGround(null); }
+});
+
 /** The hand that holds, as it is drawn: how far the middle of its palm (between the wrist and the middle knuckle, not the
  *  rig's fixed palm point) is from the thing's grip, m, and how far the hand is bent against the forearm, rad. */
 function grasp(f: Frame, side: 'left' | 'right') {
