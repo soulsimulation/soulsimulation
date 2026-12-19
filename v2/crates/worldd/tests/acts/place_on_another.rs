@@ -1165,9 +1165,10 @@ fn stands_on(now: &Replica, who: Id) -> Vec3 {
 fn i8878_a_hidden_thing_is_answered_the_same_near_or_far() {
     let (tray, tag) = (id(160), id(153));
     type Act = fn(&mut Laid) -> Result<(), (String, String)>;
+    type Case = (&'static str, Act, (Id, &'static str), (String, String));
     // What is asked, what the locker holds, and the answer: that to a thing, or a place of one, not in the world.
     let slot_unknown = ("slot-unknown".to_owned(), "hook: slot 2".to_owned());
-    let acts: [(&str, Act, (Id, &str), (String, String)); 5] = [
+    let acts: [Case; 5] = [
         (
             "take the hidden tag",
             |w| w.one(1, 1_200, w1(), "test:take", id(153), none()),
