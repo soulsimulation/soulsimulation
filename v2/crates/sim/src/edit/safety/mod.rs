@@ -238,7 +238,7 @@ impl Side {
             build: r.build,
             has,
         };
-        let to = find_rise(&on, r, &|_| false, None, false).ok()??.to();
+        let to = find_rise(&on, r, &|_| false, None, None).ok()??.to();
         Some(End {
             to,
             out: !on.sealed(to),

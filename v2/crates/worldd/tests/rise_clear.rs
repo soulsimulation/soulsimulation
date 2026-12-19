@@ -4,9 +4,6 @@
 //! Before: the body rose onto the stand point and stood there, and the next sit was refused `place-way-taken` for
 //! as long as it stood.
 //!
-//! Not covered: a seat whose stand point lies inside its thing's own cut, as the dining row's chairs here
-//! (`at_a_seat_whose_stand_point_lies_in_its_things_own_cut_the_rise_is_as_before`).
-//!
 //! The real Town, planner and controller on N2's test world, with the dining table and its six chairs of
 //! `fixtures/queue-chairs.json` (their own boxes given to the places as the served world gives them), and bare
 //! places on open floor. `cargo test -p worldd --test rise_clear -- --nocapture` prints each path.
@@ -349,36 +346,34 @@ fn landed_clear(path: &[P], place: &PlaceAt) -> P {
     to
 }
 
-/// A table with seats, one freed, on the dining row's real entries: NOT covered by rule 1 as it is built. The chair's
-/// stand point lies 10 mm inside the chair's own cut (the rise of before lands 10 mm past it), so every step line
-/// leaves the floor's cut farther from the place than the stand point is, and the rule allows a line off the floor
-/// only nearer than that. The rise is the one of before, pinned here so a change to that bound shows: the leaver
-/// stands by the stand point, in the next one's way, its step never over the table's top.
+/// A table with seats, one freed, on the dining row's real entries (each chair's stand point lies 10 mm inside the
+/// chair's own cut, the table's cut 206 mm past it): the leaver ends clear of its seat and of the way into the free
+/// seat beside it, its step never over the table's top; the next one stands by the stand point and sits, nobody
+/// asked to move. The step lines the rise tried are printed: the rule's cost here.
 #[test]
-fn at_a_seat_whose_stand_point_lies_in_its_things_own_cut_the_rise_is_as_before() {
+fn a_body_risen_from_a_seat_at_a_table_leaves_it_free_for_the_next() {
     let (town, ground, chairs) = town();
     let places: Vec<_> = (0..3).map(|k| chair_place(chairs[k], k, ground)).collect();
-    let mut b = world(town, ground, &places, Stance::Sit, &[]);
+    let others = [(next(), Vec3::new(18_500_000, 0, 7_000_000))];
+    let mut b = world(town, ground, &places, Stance::Sit, &others);
     let mut now = 4 * TICK;
     let path = gets_up(&mut b, &places[0], &mut now);
-    let to = *path.last().unwrap();
-    let (seat, stand) = ends(&places[0]);
-    println!(
-        "the table's west seat: landed at {to:?}, {} µm from its stand point; path {path:?}",
-        dist(to, stand)
-    );
-    assert_eq!(
-        to,
-        (stand.0, stand.1 + 10_000),
-        "the rise of before this rule"
+    let lines = b.slots.rise_lines();
+    println!("the table's west seat: {lines} step lines tried");
+    let to = landed_clear(&path, &places[0]);
+    assert!((1..=8).contains(&lines), "{lines} step lines tried");
+    let (beside, beside_stand) = ends(&places[1]);
+    assert!(
+        to_line(to, beside_stand, beside) >= LANDING_ROOM,
+        "not in the way into the free seat beside it"
     );
     for p in &path {
         // The table's top: 2.45 m by 0.67 m about (23.0, 6.0) m.
         let over =
             (21_775_000..=24_225_000).contains(&p.0) && (5_665_000..=6_335_000).contains(&p.1);
         assert!(!over, "{p:?} over the table's top");
-        assert!(to_line(*p, seat, to) <= 1_000, "{p:?} off the step's line");
     }
+    next_sits(&mut b, &places[0], ground, &mut now);
 }
 
 /// A seat that is not at a table, on open floor: the leaver ends a walk's room past the stand point along the seat's

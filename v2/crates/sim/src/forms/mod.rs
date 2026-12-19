@@ -3460,6 +3460,17 @@ impl Forms {
                     now,
                 ) {
                     Ok(n) => {
+                        // A run that goes on at the thing it rises from measures from the stand point: its rise ends
+                        // there as before; the last step there, or a bare leave, steps clear of the place (#8853).
+                        let goes_on = fr.runner.ahead().iter().skip(1).any(|s| match s {
+                            Step::WalkTo { on, .. }
+                            | Step::Move { on, .. }
+                            | Step::Sit { on, .. } => Some(on.unwrap_or(fr.node)) == seated,
+                            _ => false,
+                        });
+                        if goes_on {
+                            places.slots.rise_stays(body);
+                        }
                         fr.mv = Some(n);
                         // A rise is a record for viewers, as a move is (P4d D6).
                         if let Some(r) = w.moves.record(n) {
