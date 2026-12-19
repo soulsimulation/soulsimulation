@@ -429,7 +429,9 @@ fn the_offer(run: &Run, entries: &[u64], thing: Id) -> Id {
         .flat_map(|rec| Part::read(&rec).unwrap().effects)
         .filter(|e| entries.contains(&e.envelope.sequence))
         .flat_map(|e| e.events.into_iter().flatten())
-        .find(|ev| ev.name.as_str() == "souls:offer" && ev.fields.get(&6) == Some(&thing.to_value()))
+        .find(|ev| {
+            ev.name.as_str() == "souls:offer" && ev.fields.get(&6) == Some(&thing.to_value())
+        })
         .and_then(|ev| replica::effects::read_id(ev.fields.get(&1)?).ok())
         .expect("the give's offer")
 }
@@ -471,10 +473,16 @@ fn gave(accept_at: i64) -> Gave {
     let offer = the_offer(&w.run, &entries, vessel());
     let (lift, accept) = if accept_at < GIVE_LIFT_AT {
         let accept = w.ask(accept_at, w1(), "activity:accept", offer, BTreeMap::new());
-        (w.ask(GIVE_LIFT_AT, w2(), "carry:lift", carry, the_plank()), accept)
+        (
+            w.ask(GIVE_LIFT_AT, w2(), "carry:lift", carry, the_plank()),
+            accept,
+        )
     } else {
         let lift = w.ask(GIVE_LIFT_AT, w2(), "carry:lift", carry, the_plank());
-        (lift, w.ask(accept_at, w1(), "activity:accept", offer, BTreeMap::new()))
+        (
+            lift,
+            w.ask(accept_at, w1(), "activity:accept", offer, BTreeMap::new()),
+        )
     };
     w.to(GIVE_LIFT_AT + 40);
     let r = w.run.replay();
@@ -489,11 +497,23 @@ fn gave(accept_at: i64) -> Gave {
     };
     if !held {
         if carried {
-            let down = w.ask(GIVE_LIFT_AT + 41, w2(), "carry:set-down", carry, BTreeMap::new());
+            let down = w.ask(
+                GIVE_LIFT_AT + 41,
+                w2(),
+                "carry:set-down",
+                carry,
+                BTreeMap::new(),
+            );
             w.to(GIVE_LIFT_AT + 80);
             ended(&down).0.expect("set down");
         }
-        let again = w.ask(GIVE_LIFT_AT + 81, w1(), "activity:accept", offer, BTreeMap::new());
+        let again = w.ask(
+            GIVE_LIFT_AT + 81,
+            w1(),
+            "activity:accept",
+            offer,
+            BTreeMap::new(),
+        );
         w.to(GIVE_LIFT_AT + 120);
         let held = in_hand_of(&w.run.replay(), w1(), vessel());
         out.again = Some((ended(&again).0, held));

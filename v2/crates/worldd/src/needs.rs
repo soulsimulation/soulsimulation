@@ -325,7 +325,12 @@ impl State<'_> {
         let hands = all
             .iter()
             .zip(&held)
-            .map(|(h, t)| (h.slot.to_string(), t.map_or(Value::Null, |t| Value::Str(key(t)))))
+            .map(|(h, t)| {
+                (
+                    h.slot.to_string(),
+                    t.map_or(Value::Null, |t| Value::Str(key(t))),
+                )
+            })
             .collect();
         // A body that is a node of the tree is read as one (a form done on the body itself reads its kind).
         let mut out = self

@@ -1447,11 +1447,16 @@ fn i8800_hands_that_hold_a_part_up_take_nothing_else() {
         );
         let got = r.hands[0].act("mars:take", joist, BTreeMap::new());
         println!("#8800 a take in {phase}: {got:?}");
+        // #8867: refused at the ask by the form's own need of a free hand, as for any hand that is full, in words that
+        // name the part and the way out; before, the need was met and the take was refused only where it was written.
         assert_eq!(
             (got.kind, got.reason.as_str()),
-            (2, "hands-full"),
+            (2, "no_free_hand"),
             "{phase}"
         );
+        for said in [replica::world_model::show(beam), "activity:leave".to_owned()] {
+            assert!(got.detail.contains(&said), "{phase}: {}", got.detail);
+        }
         assert_ne!(where_is(&r.w, joist).0, Some(lifter), "{phase}: not taken");
     }
     for k in [1, 0] {
