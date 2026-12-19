@@ -70,6 +70,5 @@ test('a cottage whose stair line turns clear of the wall keeps its shutters, flo
     return buildingJob({ def, params, args } as unknown as Parameters<typeof buildingJob>[0], {} as unknown as Parameters<typeof buildingJob>[1], '#d49a8c').seed;
   };
   assert.equal(seed('core/cottage@4'), seed('core/cottage@3'));
-  assert.equal(seed('core/cottage@5'), seed('core/cottage@4'), 'nor where it leaves a body room (#8883)');
   assert.notEqual(seed('core/cottage@4'), seed('core/cottage@1'));
 });

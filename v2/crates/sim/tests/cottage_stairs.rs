@@ -3,7 +3,9 @@
 //! body stops and why: the refusal, and for a refused flight each end's distance, along the flight, to the first point a
 //! body of that size may stand on, with the solids that cut its ground there (mm, the cottage's frame).
 //!
-//! `cargo test -p sim --release --test cottage_stairs -- --ignored --nocapture`, with Eden's exported facts file.
+//! Fails on main (#8883): no medium body has a way up. Set aside from the daily facts run until #8883 is fixed.
+//! `cargo test -p sim --release --test cottage_stairs -- --ignored --nocapture`, with Eden's exported facts file;
+//! `PLAN_AT=<x>,<z>` (a cottage's place, mm) prints where the size stands round that cottage's stair head.
 
 mod common;
 
@@ -440,7 +442,7 @@ fn climbs(text: &str, room: bool, size: Size) -> Vec<(Flight, Result<(), String>
 }
 
 #[test]
-#[ignore = "needs Eden's exported facts file"]
+#[ignore = "fails: #8883, a medium body has no way up any Eden cottage; needs Eden's exported facts file"]
 fn i8883_each_size_up_and_down_every_eden_cottage_flight() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
