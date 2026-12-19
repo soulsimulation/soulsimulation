@@ -186,7 +186,8 @@ fn i8880_a_player_has_one_hand_and_is_told_how_to_be_dealt_in_again() {
 }
 
 /// #8880: a deal whose pile does not fit (56 cards about, as in a world whose hands were dealt before #8854) is refused
-/// with steps that work, and the next step is one of them: leave, sit in, deal.
+/// with words that name steps that work (leave, sit in, deal), and those steps are then done. The `next` the world adds
+/// to the refusal is not checked here.
 #[test]
 fn i8880_the_refused_deal_names_steps_that_work() {
     let mut g = table_with(52, 4);
