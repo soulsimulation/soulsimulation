@@ -758,15 +758,21 @@ fn an_event_is_judged_by_the_changes_it_explains() {
     let mut l = Log::new();
     let (ground, everyone, world) = (l.ground, Audience::Everyone, Actor::World);
     let chest = l.make("souls:room", ground, everyone, world);
-    let inside = l.make("souls:cup", chest, everyone, world);
-    // The chest itself is in the open.
-    let both = vec![set(inside), set(chest)];
-    l.part(vec![entry(chest, god(), "souls:both", both)]);
+    // A cup made in the chest, and a change to the chest itself, in the open.
+    let mut made = || Change::Create {
+        node: l.id(),
+        kind: l.kinds["souls:cup"].clone(),
+        pose: pose(chest, None),
+        audience: everyone,
+        fields: BTreeMap::new(),
+    };
+    let (one, two) = (made(), made());
+    l.part(vec![entry(chest, god(), "souls:both", vec![one, set(chest)])]);
     let first = Some(Event {
         changes: vec![0],
         ..event("souls:inside-only", BTreeMap::new())
     });
-    let list = changes(vec![set(inside), set(chest)]);
+    let list = changes(vec![two, set(chest)]);
     l.part(vec![(chest, god(), everyone, list, first)]);
     let told_now = indexed(&l, closed());
     assert_eq!(told(&told_now), [("souls:both", chest, god())]);
