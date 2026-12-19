@@ -9,7 +9,7 @@
 //! history level a moving body keeps one sample a second, so this is what a world of 1,000 moving bodies writes);
 //! the rest of the hour ten bodies step each ten seconds. One Soul speaks each minute (a named event).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use miniz_oxide::deflate::compress_to_vec;
@@ -113,7 +113,8 @@ fn size<S: Store>(store: &S, key: &str) -> R<usize> {
     Ok(store.get(key)?.map_or(0, |o| o.bytes.len()))
 }
 
-pub fn run(hours: i64) -> R<()> {
+/// `closed`: a plain kind whose contents the bundles keep from the public (#8861), to time what that costs.
+pub fn run(hours: i64, closed: Option<String>) -> R<()> {
     println!(
         "reference link (declared before the run): {} Mbit/s, {} ms round trip, {} round trips to open a connection, \
          one per request; no cache",
@@ -124,7 +125,11 @@ pub fn run(hours: i64) -> R<()> {
     let (mut w, queue) = crate::logged(BODIES / 10, 90);
     let (root, kind) = crate::root_of(&w);
     let store = Arc::new(Memory::default());
-    let a = Archiver::open(Shared(store.clone()), PREFIX, &w.header, root, kind)?;
+    let mut a = Archiver::open(Shared(store.clone()), PREFIX, &w.header, root, kind)?;
+    if let Some(k) = &closed {
+        a = a.keeping(Arc::new(BTreeSet::from([k.clone()])));
+    }
+    let started = std::time::Instant::now();
     let (tx, archiver) = a.spawn();
     let mut n = 0u64;
     let mut send = |queue: &std::rc::Rc<std::cell::RefCell<Vec<Vec<u8>>>>| -> R<()> {
@@ -155,7 +160,11 @@ pub fn run(hours: i64) -> R<()> {
     let writes = archiver
         .join()
         .unwrap_or_else(|p| std::panic::resume_unwind(p))?;
-    println!("recorded {hours} h: {n} records, writes {writes:?}");
+    println!(
+        "recorded {hours} h: {n} records, writes {writes:?}, in {:.2} s with {} kept closed",
+        started.elapsed().as_secs_f64(),
+        closed.as_deref().unwrap_or("no kind")
+    );
 
     // Step 0: one snapshot and one bundle at the top load (a busy minute's bundle).
     let ix = DayIndex::read(
