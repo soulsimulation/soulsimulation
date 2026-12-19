@@ -34,8 +34,8 @@ use miniz_oxide::inflate::decompress_to_vec_with_limit;
 use replica::audience::{REFERENCE, WORDS};
 use replica::effects::{Header, Part, Refusal, State, read_id};
 use replica::encode::{Name, Value, decode, encode};
-use replica::history::events::{ClosedKinds, Indexer};
-use replica::history::{Bundle, DayIndex, WINDOW_LEAST, day_of, public_snapshot};
+use replica::history::events::{ClosedKinds, HOUR, Indexer, PUBLIC, YEAR_DAYS};
+use replica::history::{Bundle, DAY, DayIndex, WINDOW_LEAST, day_of, public_snapshot};
 use replica::ids::{Id, sha256};
 use replica::stream::public::{Projection, project, touched};
 use replica::tree::Tree;
@@ -1470,10 +1470,24 @@ pub struct Archiver<S: Store> {
     /// A based archive's canonical tree and base. Its records are not kept here (M20, #5554): the store and the
     /// packer's open object hold them.
     based: Option<(Tree, Base)>,
+    /// #8870: the public index files an unbased start found, each with where its span starts, not yet written again
+    /// by the remake. Emptied if the first part fed is not part 0: that is no remake.
+    stale: BTreeMap<String, i64>,
+    /// The latest time of the parts fed so far, once one is.
+    reached: Option<i64>,
 }
 
 impl<S: Store + Clone> Archiver<S> {
+    /// An unbased archive: every start makes its public index again from part 0 (rule 9).
     pub fn open(store: S, prefix: &str, header: &Header, root: Id, kind: Name) -> R<Archiver<S>> {
+        let stale = store
+            .list(&format!("{prefix}history/{PUBLIC}/"))?
+            .into_iter()
+            .filter_map(|key| {
+                let relative = key.strip_prefix(prefix)?.to_owned();
+                view_starts(&relative).map(|at| (relative, at))
+            })
+            .collect();
         Ok(Archiver {
             packer: Packer::open(store.clone(), prefix, header.stored(), root, kind.clone())?,
             shelf: Shelf::new(store, prefix),
@@ -1482,6 +1496,8 @@ impl<S: Store + Clone> Archiver<S> {
             closed: ClosedKinds::default(),
             header: header.clone(),
             based: None,
+            stale,
+            reached: None,
         })
     }
     /// An unbased archive just opened, its event index to say nothing of what goes into a thing of a `closed` kind
@@ -1543,6 +1559,8 @@ impl<S: Store + Clone> Archiver<S> {
             closed,
             header,
             based: Some((canonical, base)),
+            stale: BTreeMap::new(),
+            reached: None,
         };
         let segments = fetched.map(|f| f.segments).unwrap_or_default();
         out.rederive(redactions, &segments)?;
@@ -1643,16 +1661,7 @@ impl<S: Store> Archiver<S> {
             if views.contains_key(relative) {
                 continue;
             }
-            let raw = get(&self.shelf.store, &key)?;
-            let bytes = if relative.starts_with("history/everyone/events/") {
-                let mut index = replica::history::events::EventIndex::read(&raw)?;
-                index.rows.clear();
-                index.split.clear();
-                index.to_bytes()?
-            } else if relative.starts_with("history/everyone/counts/") {
-                let counts = replica::history::events::Counts::read(&raw)?;
-                replica::history::events::Counts::new(counts.span).to_bytes()?
-            } else {
+            let Some(bytes) = blank_view(relative, &get(&self.shelf.store, &key)?)? else {
                 continue;
             };
             views.insert(relative.to_owned(), bytes);
@@ -1736,13 +1745,53 @@ impl<S: Store> Archiver<S> {
             self.shelf.put_open(&bundle)?;
         }
         for (k, v) in self.indexer.clone().finish()? {
-            self.shelf.put_view(&k, &v)?;
+            self.put_view(&k, &v)?;
         }
+        self.blank_unwritten()?;
         self.shelf.flush()
+    }
+    /// A view the index wrote: a file the remake has written is not stale.
+    fn put_view(&mut self, key: &str, bytes: &[u8]) -> R<()> {
+        self.stale.remove(key);
+        self.shelf.put_view(key, bytes)
+    }
+    /// #8870: once the index has written all it holds, each public file a start found whose span the remake has
+    /// reached and not written has no rows now, and is blanked as a fork's remake blanks it ([`blank_view`]). One read
+    /// for each such file, and a write only where it still says something.
+    fn blank_unwritten(&mut self) -> R<()> {
+        let Some(reached) = self.reached else {
+            return Ok(());
+        };
+        let passed: Vec<String> = self
+            .stale
+            .iter()
+            .filter(|(_, start)| **start <= reached)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for relative in passed {
+            self.stale.remove(&relative);
+            let key = format!("{}{relative}", self.shelf.prefix);
+            let Some(old) = self.shelf.store.get(&key)? else {
+                continue;
+            };
+            let Some(bytes) = blank_view(&relative, &old.bytes)? else {
+                continue;
+            };
+            if bytes != old.bytes {
+                self.shelf.etags.insert(key, old.etag);
+                self.shelf.put_view(&relative, &bytes)?;
+            }
+        }
+        Ok(())
     }
     fn feed_public(&mut self, n: u64, bytes: &[u8]) -> R<()> {
         // The bundler applies the part: its state is the world before it here, and as the part leaves it below.
         let part = Part::read(bytes)?;
+        if self.reached.is_none() && n > 0 {
+            self.stale.clear();
+        }
+        let at = part.effects.iter().map(|e| e.envelope.at).max();
+        self.reached = self.reached.max(at).or(Some(i64::MIN));
         let unseen = self.indexer.unseen(&part.effects, &self.bundler.after);
         let bundles = if self.bundler.based.is_some() {
             self.bundler.feed_based(&self.header, n, bytes)?
@@ -1752,9 +1801,8 @@ impl<S: Store> Archiver<S> {
         for bundle in bundles {
             self.shelf.put(&bundle)?;
         }
-        let after = &self.bundler.after;
-        for (k, v) in self.indexer.feed(&part.effects, &unseen, after)? {
-            self.shelf.put_view(&k, &v)?;
+        for (k, v) in self.indexer.feed(&part.effects, &unseen, &self.bundler.after)? {
+            self.put_view(&k, &v)?;
         }
         Ok(())
     }
@@ -1797,8 +1845,9 @@ impl<S: Store> Archiver<S> {
             self.indexer.finish()?
         };
         for (k, v) in views {
-            self.shelf.put_view(&k, &v)?;
+            self.put_view(&k, &v)?;
         }
+        self.blank_unwritten()?;
         self.shelf.flush()
     }
 
@@ -2084,6 +2133,34 @@ pub fn words_in_bundle(bytes: &[u8], known: &[&str]) -> R<Vec<String>> {
 }
 
 // --- Seeking and the event index (V4, #2713) ----------------------------------------------------------------------
+
+/// Where the span of a public index file starts, from its key under a world's prefix (rule 9); none for another key.
+fn view_starts(relative: &str) -> Option<i64> {
+    let rest = relative.strip_prefix(&format!("history/{PUBLIC}/"))?;
+    let n = |s: &str| s.parse::<i64>().ok();
+    match rest.split('/').collect::<Vec<_>>().as_slice() {
+        ["events", d] => Some(n(d)? * DAY),
+        ["events", d, h] => Some(n(d)? * DAY + n(h)? * HOUR),
+        ["counts", "day", d] => Some(n(d)? * DAY),
+        ["counts", "year", y] => Some(n(y)? * YEAR_DAYS * DAY),
+        _ => None,
+    }
+}
+
+/// A public index file as it reads with no rows: what a remake makes of one it wrote nothing to. None for another key.
+fn blank_view(relative: &str, raw: &[u8]) -> R<Option<Vec<u8>>> {
+    use replica::history::events::{Counts, EventIndex};
+    if relative.starts_with(&format!("history/{PUBLIC}/events/")) {
+        let mut index = EventIndex::read(raw)?;
+        index.rows.clear();
+        index.split.clear();
+        Ok(Some(index.to_bytes()?))
+    } else if relative.starts_with(&format!("history/{PUBLIC}/counts/")) {
+        Ok(Some(Counts::new(Counts::read(raw)?.span).to_bytes()?))
+    } else {
+        Ok(None)
+    }
+}
 
 /// The event index and the coarse levels made again from what was fetched, as the archiver made them live: each
 /// view's key (under the prefix) and its last bytes.
