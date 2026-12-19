@@ -22,6 +22,13 @@ fn a_put_stopped_by_a_thing_at_rest_says_the_thing_and_no_body() {
     waits("member-wait-thing", Some((Blocker::Thing, clear)));
 }
 
+/// The same wait, and then every member leaves: once none is left, the build's node says no wait.
+#[test]
+fn a_wait_does_not_outlive_its_last_member() {
+    let clear = waits("member-wait-clear-c", None);
+    waits("member-wait-thing-leave", Some((Blocker::Thing, clear)));
+}
+
 /// #8717 part 1b. A thing that cannot be carried away stands beside the way of the carrier who walks the part in. The
 /// put is refused for it, and the test says which refusal that is. Ten seconds of world time on, the world asks the
 /// ordinary set-down: the part rests on the ground, nobody holds it, the place is passed over and the build's node
@@ -523,6 +530,36 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 assert!(wait.words.contains("not fed from here"), "{wait:?}");
                 assert_eq!(wait.tested, Some(0), "tested against what rests: {wait:?}");
                 assert_eq!((wait.body, wait.thing), (None, thing), "{wait:?}");
+                if tag.ends_with("-leave") {
+                    for hand in crew.iter_mut() {
+                        hand.send("activity:leave", parent, BTreeMap::new());
+                    }
+                    // The build's node while it is still in the world: its members, and the wait it says.
+                    let build = || {
+                        let live = served_copy(&w).0;
+                        let tree = live.tree();
+                        tree.handle(parent)
+                            .map(|_| (joined(tree).len(), looked(tree)))
+                    };
+                    let from = world_tick(&w);
+                    while build().is_some_and(|(members, _)| members > 0) {
+                        assert!(
+                            world_since(&w, from) < Duration::from_secs(60),
+                            "{tag}: every member left within a minute: {:?}",
+                            build()
+                        );
+                        pass(&w, Duration::from_millis(250));
+                    }
+                    pass(&w, Duration::from_millis(500));
+                    // No member is left: the build is gone from the world, or its node says no wait.
+                    let after = build();
+                    eprintln!("{tag}: after the last member left: {after:?}");
+                    assert!(
+                        after.as_ref().is_none_or(|(_, wait)| wait.is_none()),
+                        "{after:?}"
+                    );
+                    return blocked_by.expect("a blocked build").1;
+                }
                 // Leave is accepted during the wait: the third member, who holds nothing, is out at once.
                 let got = crew[2].act("activity:leave", parent, BTreeMap::new());
                 assert_eq!(got.kind, 1, "{got:?}");
