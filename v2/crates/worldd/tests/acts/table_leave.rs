@@ -20,7 +20,7 @@ fn table_at() -> Vec3 {
 }
 
 /// Where each player starts, 2.5 m off the table.
-fn start_of(k: usize) -> Vec3 {
+pub(super) fn start_of(k: usize) -> Vec3 {
     let t = table_at();
     match k {
         0 => Vec3::new(t.x, 0, t.z - 2_500_000),
@@ -42,7 +42,7 @@ pub(super) fn held_by(r: &Replica, body: Id) -> Vec<Id> {
         .collect()
 }
 
-fn seated(r: &Replica, body: Id) -> bool {
+pub(super) fn seated(r: &Replica, body: Id) -> bool {
     let t = r.tree();
     t.handle(body)
         .and_then(|h| t.node(h))
@@ -174,12 +174,20 @@ impl Game {
 
     /// The table with nobody at it yet, the three standing off it.
     pub(super) fn empty(private_top: bool) -> Game {
+        Game::holding(private_top, BTreeMap::new())
+    }
+
+    /// [`Game::empty`], the table's fields as built `fields` (none: its defaults).
+    pub(super) fn holding(private_top: bool, fields: BTreeMap<u64, Value>) -> Game {
         let at = table_at();
         let g = ground();
         let mut built = vec![
             create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
             create(wheel(), WHEEL, g, at),
         ];
+        if let Change::Create { fields: f, .. } = &mut built[1].1 {
+            *f = fields;
+        }
         for k in 0..3 {
             built.push(create(member(k), WALKER, g, start_of(k)));
         }
@@ -239,6 +247,36 @@ impl Game {
     /// The acts `sent` all arriving at the next tick, the world then run `ticks` on:
     /// their final answers.
     pub(super) fn all(&mut self, sent: Vec<Sent>, ticks: i64) -> Vec<Result<Vec<u64>, String>> {
+        self.answered(sent, ticks, false)
+    }
+
+    /// [`Game::all`], each refusal its reason and then, after `": "`, the words the world sends with it.
+    pub(super) fn all_said(
+        &mut self,
+        sent: Vec<Sent>,
+        ticks: i64,
+    ) -> Vec<Result<Vec<u64>, String>> {
+        self.answered(sent, ticks, true)
+    }
+
+    fn answered(
+        &mut self,
+        sent: Vec<Sent>,
+        ticks: i64,
+        said: bool,
+    ) -> Vec<Result<Vec<u64>, String>> {
+        let words = |f: &[u8]| -> String {
+            let Ok(Value::Map(m)) = decode(f).map(|d| d.value) else {
+                return String::new();
+            };
+            match m.get(&2) {
+                Some(Value::Map(a)) => match a.get(&8) {
+                    Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                    _ => String::new(),
+                },
+                _ => String::new(),
+            }
+        };
         let (tx, rx) = std::sync::mpsc::channel();
         let n = sent.len();
         for (k, verb, target, args) in sent {
@@ -257,7 +295,10 @@ impl Game {
         let out: Vec<_> = rx
             .try_iter()
             .filter(|f| answers::progress_of(f).is_none())
-            .map(|f| answer_in(&f).1)
+            .map(|f| match answer_in(&f).1 {
+                Err(why) if said => Err(format!("{why}: {}", words(&f))),
+                r => r,
+            })
             .collect();
         assert_eq!(out.len(), n, "every act answered: {out:?}");
         out

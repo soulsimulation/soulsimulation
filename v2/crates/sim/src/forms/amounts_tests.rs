@@ -2666,10 +2666,10 @@ fn i7820_body_owned_takes_reserve_the_pending_argument() {
 
 /// #8219: a remove of what the actor holds of a kind (`{"held": <kind>}`, the kind by its plain name as an entry writes
 /// it) takes every one of that kind in the actor's own hands, and nothing else: not one lying loose, not one another
-/// body holds. Holding none, it is done and writes nothing, never refused (a leave that lays a tool down stays always
-/// accepted). The thing here is a vessel, not a card.
+/// body holds. Holding none, it is refused `not-held` and writes nothing (#8880): an effect that cannot happen says why.
+/// A leave holding none is still done (`i8854_...`). The thing here is a vessel, not a card.
 #[test]
-fn i8219_remove_held_takes_its_own_and_holding_none_changes_nothing() {
+fn i8219_remove_held_takes_its_own_and_holding_none_is_refused() {
     let mut b = Bench::new(2, 1, &[0]);
     let entry = b.entry.clone();
     let (body, other, loose) = (id(2), id(3), id(100));
@@ -2707,10 +2707,10 @@ fn i8219_remove_held_takes_its_own_and_holding_none_changes_nothing() {
             .map(|n| n.id())
             .collect()
     };
-    // Holding none: done, nothing removed.
+    // Holding none: refused by name, nothing removed.
     assert_eq!(
         run(&mut b, body, "put_held_away"),
-        ("done".to_owned(), vec![])
+        ("not-held".to_owned(), vec![])
     );
     // Two in its own hands, one in the other body's, one loose.
     for who in [body, body, other] {
@@ -2728,10 +2728,10 @@ fn i8219_remove_held_takes_its_own_and_holding_none_changes_nothing() {
     assert_eq!(held(&b, body), vec![]);
     assert_eq!(held(&b, other).len(), 1, "another body's is not taken");
     assert!(b.tree.handle(loose).is_some(), "nor one lying loose");
-    // Again, holding none: done, nothing removed.
+    // Again, holding none: refused, nothing removed.
     assert_eq!(
         run(&mut b, body, "put_held_away"),
-        ("done".to_owned(), vec![])
+        ("not-held".to_owned(), vec![])
     );
     // A target that is not a kind's name is refused when the form binds.
     let bad = parse(
