@@ -874,5 +874,9 @@ fn a_remake_blanks_only_files_it_has_passed() {
         half.push(n as u64, p.clone()).expect("archives");
     }
     half.publish_open().expect("publishes");
-    assert_eq!(store.get(&day_1).unwrap().unwrap().bytes, old, "not reached");
+    assert_eq!(
+        store.get(&day_1).unwrap().unwrap().bytes,
+        old,
+        "not reached"
+    );
 }
