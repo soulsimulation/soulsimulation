@@ -1170,7 +1170,10 @@ fn i8861_a_forks_bundles_tell_nothing_of_what_is_in_a_closed_container() {
     let mut raws = vec![fork.head.clone()];
     let mut truth = Vec::new();
     let cup = |node, parent| {
-        let kind = h.kinds.iter().find(|k| k.as_str().starts_with("souls:cup@"));
+        let kind = h
+            .kinds
+            .iter()
+            .find(|k| k.as_str().starts_with("souls:cup@"));
         let change = Change::Create {
             node,
             kind: kind.expect("a cup").clone(),

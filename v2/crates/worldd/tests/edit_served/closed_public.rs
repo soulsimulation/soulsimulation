@@ -1,7 +1,8 @@
 //! #8861, served: what the public is told of the things in a closed container. A stump that closes holds a mug its
 //! creator put in it; a Soul takes a second mug from the ground, hides it in the stump, finds it again and sets it down.
-//! Read back are the saved public bundles, the public stream and what the view tier sends a second Soul who stands by:
-//! none names the first mug at all, nor the second while it is in the stump. The Soul who hid it is told of it.
+//! The creator also links the stump to the first mug. Read back are the saved public bundles, the public stream and what
+//! the view tier sends a second Soul who stands by: none names the first mug at all, nor the second while it is in the
+//! stump. The Soul who hid it is told of it.
 use super::*;
 use replica::effects::{Body, Effect, Header, TransferRec};
 use replica::history::{Bundle, DayIndex, seek};
@@ -41,6 +42,9 @@ fn has(bytes: &[u8], id: Id) -> bool {
 }
 
 /// What one place told of the world: its entries, and whether the public's copy it gives holds a node at a time.
+/// A part of the public stream: from, to, and whether the public's world holds a thing after it.
+type Span = (i64, i64, bool);
+
 struct Told {
     place: &'static str,
     entries: Vec<(i64, Vec<u8>)>,
@@ -122,30 +126,31 @@ fn watch(socket: &Path, soul: Id, body: Id) -> Arc<std::sync::Mutex<Vec<(i64, Ve
     got
 }
 
-/// The public stream as its reader plays it, once it shows the world to `t`: its entries, whether the public state
-/// holds `id` after each part that ends by each of `times`, and each part's span with whether it holds `id` after it.
-fn stream(
-    w: &Seeded,
-    t: i64,
-    id: Id,
-    times: &[i64],
-) -> (Told, Vec<bool>, Vec<(i64, i64, bool)>) {
+/// The public stream's folder, and its pointer once it shows the world past `t`: a part ends after `t`, or nothing
+/// happens until after it.
+fn stream_past(w: &Seeded, t: i64) -> (PathBuf, Pointer, Vec<u8>) {
     let world =
         json::parse(&std::fs::read_to_string(w.dir.join("views/world.json")).unwrap()).unwrap();
     let dir = w
         .dir
         .join(world.get("stream").and_then(json::Value::str).unwrap());
     let end = Instant::now() + Duration::from_secs(60);
-    let (pointer, raw) = loop {
+    loop {
         let raw = std::fs::read(dir.join("pointer")).unwrap_or_default();
         if let Ok(p) = Pointer::read(&raw)
             && p.newest_to.max(p.quiet_until).is_some_and(|to| to > t)
         {
-            break (p, raw);
+            return (dir, p, raw);
         }
         assert!(Instant::now() < end, "the public stream reaches {t}");
         std::thread::sleep(Duration::from_millis(100));
-    };
+    }
+}
+
+/// The public stream as its reader plays it, once it shows the world to `t`: its entries, whether the public state
+/// holds `id` after each part that ends by each of `times`, and each part's span with whether it holds `id` after it.
+fn stream(w: &Seeded, t: i64, id: Id, times: &[i64]) -> (Told, Vec<bool>, Vec<Span>) {
+    let (dir, pointer, raw) = stream_past(w, t);
     let Value::Map(fields) = decode(&raw).unwrap().value else {
         panic!("a pointer")
     };
@@ -317,6 +322,19 @@ async fn i8861_what_is_in_a_closed_container_is_told_to_nobody_who_could_not_see
     }
     let its = watch(&socket, w.souls[0], body_of(&w, w.souls[0]));
     let anothers = watch(&socket, w.souls[1], body_of(&w, w.souls[1]));
+    // The creator links the stump to the first mug in it: an entry at the stump that names only the mug inside.
+    let link = Op::Link {
+        name: 1,
+        ty: Name::new("souls:tag").unwrap(),
+        ends: [Ref::Node(stump), Ref::Node(first)],
+        owner: replica::world_model::End::First,
+        field: 0,
+        row: Vec::new(),
+        door: None,
+        bare: true,
+    };
+    let (got, _) = send(&mut ws, edit_intent(&w, god, 4, version, link)).await;
+    assert_eq!(got.kind, 1, "the link is made: {got:?}");
     let thing = |t: Id| {
         BTreeMap::from([(
             1,
@@ -334,6 +352,15 @@ async fn i8861_what_is_in_a_closed_container_is_told_to_nobody_who_could_not_see
     ] {
         let got = hider.act(verb, at, parameters);
         assert_eq!(got.kind, 1, "{verb}: {got:?}");
+        // The stream has a part end between one act and the next, so that its world is read between them.
+        let newest = logged(&w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .last()
+            .unwrap()
+            .envelope
+            .at;
+        stream_past(&w, newest);
     }
 
     // When the second mug changed holder, as the log has it: into the hand, the stump, the hand and the open.
@@ -363,6 +390,13 @@ async fn i8861_what_is_in_a_closed_container_is_told_to_nobody_who_could_not_see
         .any(|(at, b)| *at >= found && has(b, body))
     {
         assert!(Instant::now() < end, "the one who stands by is told on");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    while !of(&its)
+        .iter()
+        .any(|(at, b)| *at >= found && has(b, body))
+    {
+        assert!(Instant::now() < end, "the one who hid it is told on");
         std::thread::sleep(Duration::from_millis(50));
     }
     let view = Told {

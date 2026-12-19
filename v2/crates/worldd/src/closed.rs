@@ -1116,7 +1116,11 @@ mod tests {
         };
         let unlink = |at| changes(at, vec![Change::Unlink { link: id(9) }]);
         assert_eq!(inside.apply_about(&unlink(key)), Some(vec![key]), "at it");
-        assert_eq!(inside.apply_about(&unlink(crate_)), None, "at its container");
+        assert_eq!(
+            inside.apply_about(&unlink(crate_)),
+            None,
+            "at its container"
+        );
         assert_eq!(
             inside.apply_about(&changes(room, vec![link([other, key])])),
             Some(vec![key]),
