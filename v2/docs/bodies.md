@@ -444,6 +444,10 @@ as any, and a body seated in another place of the thing moves over to it, as it 
 commit cut the ground it is taken from again (`Town::take_recut`), so it is offered again as soon as the thing, or what
 stood in the way, has moved. The places on that ground are looked up by its squares and floors (`Slots::on_ground`),
 never by going through all of them. Nothing of it is stored: a world opened again works out the same.
+The looks are bounded each tick (#8871, `edit_places::GROUND_LOOKS`, one walk map lookup for each body size tried):
+the places due wait in the order they came (`edit_places::GroundDue`) and are judged a few a tick, the rest in the
+next ticks; a place that waits keeps its last answer, and none is judged by a weaker rule. A place whose thing moves on
+a course is never looked at.
 
 **Which classes cannot take a seat** (#7671, `v2/crates/worldd/src/place_classes.rs`). A seat's stand point is placed
 for a standard body; a larger class keeps its radius from every solid, so a stand point between a table and a wall can
