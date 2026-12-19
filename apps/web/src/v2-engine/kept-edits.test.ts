@@ -2,7 +2,7 @@
 // their place and named by an undo and a redo.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { closedWords, emptyWords, keptWords, readKept, toldWords, turnedBy, turnedNote, withKept, type KeptEdit } from './kept-edits.ts';
+import { closedWords, emptyWords, keptWords, lineKey, readKept, toldWords, turnedBy, turnedNote, withKept, type KeptEdit } from './kept-edits.ts';
 import type { Edit } from './edit-log.ts';
 import type { BuildNode } from './creator-build.ts';
 
@@ -50,6 +50,29 @@ test('the list holds each edit once, in order: hidden ones by their time, public
   ]);
   assert.deepEqual(withKept(list, own, 300).map((e) => e.at), [500, 480, 450, 400, 400, 350, 300], 'the one of 100 waits for the earlier page');
   assert.deepEqual(withKept(list, [], null), list, 'a world that keeps nothing (a restart) leaves the public list');
+});
+
+test('#8881: two edits by one creator in one tick are a line each, newest first, whether the public list has them or not', () => {
+  const pub = (at: number, kind: Edit['rows'][number]['kind']): Edit => ({ at, creator: ME, rows: [{ kind, node: `${S}.2` }, { kind, node: `${S}.3` }] });
+  const thing = (k: KeptEdit, kind: string): KeptEdit => ({ ...k, things: [{ ...k.things[0]!, kind }] });
+  const shown = (edits: Edit[], own: KeptEdit[]) => {
+    const lines = withKept(edits, own, null);
+    assert.equal(new Set(lines.map(lineKey)).size, lines.length, 'no two lines share a key');
+    return lines.map((e) => [e.at, toldWords(e.told!, null)]);
+  };
+  const mug = 'laced the coffee mug in the chest', bowl = 'laced the bowl in the chest';
+  // both as made: the one of the higher number is the newer
+  const made = [thing(kept(12, 300, 'made', null, true), 'eden:bowl'), kept(11, 300, 'made', null, true)];
+  for (const list of [[], [pub(300, 'souls:placed')]]) assert.deepEqual(shown(list, made), [[300, `P${bowl}`], [300, `P${mug}`]]);
+  // both undone in one later tick, the newest (the bowl) first: the world tells the mug first, the next to redo
+  const undone = [kept(22, 300, 'undone', 400, true), thing(kept(21, 300, 'undone', 400, true), 'eden:bowl')];
+  for (const list of [[], [pub(400, 'souls:undone'), pub(300, 'souls:placed')]]) {
+    assert.deepEqual(shown(list, undone), [[400, `Undid: p${mug}`], [400, `Undid: p${bowl}`], [300, `P${bowl}`], [300, `P${mug}`]]);
+  }
+  // the mug redone, the bowl not
+  assert.deepEqual(shown([], [undone[1]!, kept(31, 300, 'redone', 500, true)]), [[500, `Redid: p${mug}`], [400, `Undid: p${bowl}`], [300, `P${bowl}`], [300, `P${mug}`]]);
+  // an edit undone in the tick it was made in
+  assert.deepEqual(shown([], [kept(12, 300, 'undone', 300, true)]), [[300, `Undid: p${mug}`], [300, `P${mug}`]]);
 });
 
 test('after a hand-over each edit shows once, as its maker\'s: the creator before\'s are never yours, an undo is of who undid it', () => {

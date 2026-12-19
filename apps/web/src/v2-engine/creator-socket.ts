@@ -423,7 +423,8 @@ export class V2Creator {
       if (!a) { if (page) break; return null; }
       out.push(...a.edits);
       const last = a.edits.at(-1);
-      if (!a.older || !last || (last.turned ?? last.at) < from) break;
+      // the undone ones come first: one before `from` says nothing of the redone and made ones after them (#8881)
+      if (!a.older || !last || (last.state !== 'undone' && (last.turned ?? last.at) < from)) break;
       before = last.first;
     }
     return out;
