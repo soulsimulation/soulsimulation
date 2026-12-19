@@ -389,11 +389,16 @@ fn giver_at() -> Vec3 {
     Vec3::new(at1().x + 700_000, 0, at1().z + 400_000)
 }
 
-/// The world with [`giver`] standing at [`giver_at`], served with gives (an offer of the pair that names a thing).
-fn with_giver(store: Mem) -> Lock {
+/// The world as built with [`giver`] standing at [`giver_at`].
+fn giver_world() -> Replica {
     let mut changes = built();
     changes.push(create(giver(), WALKER, ground(), giver_at()));
-    let world = world_of(zone_place(), changes);
+    world_of(zone_place(), changes)
+}
+
+/// [`giver_world`], served with gives (an offer of the pair that names a thing).
+fn with_giver(store: Mem) -> Lock {
+    let world = giver_world();
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| {
         let (town, ground) = town();
@@ -485,7 +490,7 @@ fn gave(accept_at: i64) -> Gave {
         )
     };
     w.to(GIVE_LIFT_AT + 40);
-    let r = w.run.replay();
+    let r = w.run.replay_on(giver_world());
     let held = in_hand_of(&r, w1(), vessel());
     let carried = parent(&r, plank()).0 == Some(carry);
     let mut out = Gave {
@@ -515,7 +520,7 @@ fn gave(accept_at: i64) -> Gave {
             BTreeMap::new(),
         );
         w.to(GIVE_LIFT_AT + 120);
-        let held = in_hand_of(&w.run.replay(), w1(), vessel());
+        let held = in_hand_of(&w.run.replay_on(giver_world()), w1(), vessel());
         out.again = Some((ended(&again).0, held));
     }
     w.run.world.stop();
