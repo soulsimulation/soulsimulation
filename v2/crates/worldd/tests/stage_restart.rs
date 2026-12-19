@@ -615,9 +615,9 @@ fn stand_of(kind: &str, slot: u64) -> [i64; 3] {
 /// Three Souls ride, a bowl in hand each: the carousel, the big wheel and the cable car. While the carousel turns, and
 /// while the cable car runs to its mountain station, a set-down is refused with the stop the seat comes to next, and the
 /// Soul that leaves then has its bowl put at that stop's stand point, on the floor: the carousel's own gate, and the
-/// cable car's mountain station, 119 m from where its rider got on. Then the world is stopped and served again, its
-/// clock moved on to a tick when the wheel's gondola stands aloft, where nobody gets off: the same after a restart in the
-/// middle of the ride, its next stop the boarding stand. Before, each bowl was put at the middle of its ride, and the
+/// cable car's mountain station, 119 m from where its rider got on. Then, once the wheel's gondola stands aloft, where
+/// nobody gets off, the world is stopped and served again: the same after a restart in the middle of the ride, its next
+/// stop the boarding stand. Before, each bowl was put at the middle of its ride, and the
 /// cable car's rider was sent back to the valley station. The stand points are the shipped entries' numbers.
 #[test]
 fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there() {
@@ -679,7 +679,7 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
                 return false;
             };
             (70..100).contains(&c)
-                && left(first("big_wheel"), at).is_some_and(|(_, w)| w >= 70)
+                && left(first("big_wheel"), at).is_some_and(|(_, w)| (70..100).contains(&w))
                 && left(first("cable_car"), at)
                     .is_some_and(|(k, w)| k == 0 && (c + 20..c + 60).contains(&w))
         })
@@ -730,13 +730,6 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
         let held = last_put(&dir, *bowl);
         let down = soul.act_said("hands:set-down", Some(*bowl), here());
         println!("#8849 {name} at {}: {down:?}", now());
-        if down.is_ok() {
-            println!(
-                "#8849 DEBUG put {:?}, rows {:?}",
-                last_put(&dir, *bowl),
-                last_rows(&dir).get(&rider.1)
-            );
-        }
         let (refusal, said) = down.expect_err("refused under way");
         assert_eq!(refusal, "setdown.frame");
         let words = format!(
@@ -778,26 +771,26 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     );
     check(&mut cable, mountain, CABLE);
 
-    // The wheel: stopped and served again with its clock moved on to 20 s into a stop of its gondola's aloft, where
-    // nobody gets off (a gondola more than a standard body's reach, 2.06 m, over its boarding stand).
+    // The wheel: once its gondola stands aloft, where nobody gets off (more than a standard body's reach, 2.06 m, over
+    // its boarding stand), the world is stopped and served again, and its rider is the same in the middle of the ride.
+    // A restarted world takes up its time from its log, so it is waited for, not stepped to: at most two stops on.
     let slot = seat(&wheel);
     let run = runs["big_wheel"][&slot].clone();
-    let at = now();
-    let aloft = (0..20_000)
-        .map(|s| at + 30 * S + s * S)
-        .find(|t| {
-            let (p, v) = run.at(*t).expect("on its run");
-            v == Vec3::ZERO && p.y > 2_060_000 && left(&run, *t).is_some_and(|(_, l)| l >= 150)
-        })
-        .expect("a stop aloft");
+    let aloft = |at: i64| {
+        let (p, v) = run.at(at).expect("on its run");
+        v == Vec3::ZERO && p.y > 2_060_000 && left(&run, at).is_some_and(|(_, l)| l >= 150)
+    };
+    let from = answers::now();
+    while !aloft(now()) {
+        assert!(
+            answers::now() - from < 420 * S,
+            "the wheel's gondola goes up"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let seq = wheel.0.2;
     drop(wheel.0);
     drop(served);
-    std::fs::write(
-        dir.with_file_name("step"),
-        (step_now() + aloft - at).to_string(),
-    )
-    .unwrap();
     let served = serve(&dir);
     wheel.0 = connect(&dir, 2, seq, lineage);
     assert_eq!(seat(&wheel), slot, "in its gondola after the restart");
@@ -807,21 +800,6 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
         left(&run, now())
     );
     assert!(p.y > 2_060_000, "aloft");
-    let written = last_set(&dir, things["big_wheel"], F_SEAT_COURSES);
-    let written = match written {
-        Some(Value::Map(m)) => Course::read(&m[&slot])
-            .expect("a run")
-            .load()
-            .expect("it loads"),
-        other => panic!("the wheel's runs: {other:?}"),
-    };
-    println!(
-        "#8849 DEBUG the wheel's run as written last: t0 {} (before {}), at {:?}",
-        written.t0,
-        run.t0,
-        written.at(now())
-    );
-    println!("#8849 DEBUG rows {:?}", last_rows(&dir).get(&wheel.1));
     check(&mut wheel, stand_of("big_wheel", slot), WHEEL);
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
