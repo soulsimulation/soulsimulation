@@ -4918,8 +4918,6 @@ mod tests {
         );
     }
 
-    /// #8717: the fact belongs to one refusal. Another refusal given to the same crew, by name or by words, states
-    /// none, and neither does the same refusal given to another crew.
     /// #8717: a body in a closed thing is read with the outermost thing that closes it, by the thing's plain kind: in
     /// one closed thing that one, in a closed thing inside another the outer one. With no closed kinds, or kinds named
     /// in full, it is read as in the open.
@@ -5057,6 +5055,8 @@ mod tests {
         assert!(!asm.refused(back, 40 * s, at_rest, 2_200_000, spot));
     }
 
+    /// #8717: the fact belongs to one refusal. Another refusal given to the same crew, by name or by words, states
+    /// none, and neither does the same refusal given to another crew.
     #[test]
     fn a_pass_names_no_hidden_body_and_says_no_body_only_when_none_is_in_the_way() {
         use replica::encode::Value;
