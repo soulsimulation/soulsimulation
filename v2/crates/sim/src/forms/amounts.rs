@@ -1227,17 +1227,17 @@ impl Cx<'_> {
                 Ok(held
                     .into_iter()
                     .filter(|t| !still_holds(&self.view, self.limits, *t, moved))
-                .map(|thing| {
-                    (
-                        thing,
-                        self.view.audience(thing),
-                        Body::Changes(vec![ChangeRec {
-                            change: Change::Remove { node: thing },
-                            rest: Rest::new(),
-                        }]),
-                    )
-                })
-                .collect())
+                    .map(|thing| {
+                        (
+                            thing,
+                            self.view.audience(thing),
+                            Body::Changes(vec![ChangeRec {
+                                change: Change::Remove { node: thing },
+                                rest: Rest::new(),
+                            }]),
+                        )
+                    })
+                    .collect())
             }
             Bound::Take { what } => {
                 let thing = self.of(*what);

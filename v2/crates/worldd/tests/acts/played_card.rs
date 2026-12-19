@@ -229,7 +229,11 @@ fn i8880_a_kept_hand_survives_a_restart_and_is_played() {
     g.ok(0, "test:deal", 20);
     for left in [1, 0] {
         g.ok(0, "test:play_card", 60);
-        assert_eq!(count(&g.now(), kept, 28, 0), left, "the kept hand is played");
+        assert_eq!(
+            count(&g.now(), kept, 28, 0),
+            left,
+            "the kept hand is played"
+        );
         assert_eq!(sum(&g), 54);
     }
     g = g.reopen();
@@ -244,10 +248,7 @@ fn i8880_a_seat_its_last_player_still_stands_by_is_refused_with_a_step_that_work
     let mut g = Game::new(false);
     g.ok(1, "test:leave", 200);
     // The east seat, by its number, for the second who sits in from the same side.
-    let back = g.all(
-        vec![(0, "test:leave", Some(wheel()), BTreeMap::new())],
-        200,
-    );
+    let back = g.all(vec![(0, "test:leave", Some(wheel()), BTreeMap::new())], 200);
     assert!(back[0].is_ok(), "{back:?}");
     let off = (0, "eden:walk", Some(ground()), point(start_of(1)));
     let walked = g.all(vec![off], 600);
