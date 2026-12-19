@@ -451,7 +451,10 @@ fn a_remade_index_leaves_no_old_file_that_says_what_went_inside() {
     started(&store, &l, closed());
     let (rows, counted) = public_files(&store);
     assert_eq!(said(&rows), [day(0)], "only the take in the open is said");
-    assert!(store.get(&hour).expect("get").is_some(), "the hour's file is there");
+    assert!(
+        store.get(&hour).expect("get").is_some(),
+        "the hour's file is there"
+    );
     assert!(!rows.iter().any(|(k, _)| *k == hour), "and empty");
     assert!(
         rows.iter().any(|(k, n)| *k == day(2) && *n == mug),
@@ -755,10 +758,16 @@ fn an_event_is_judged_by_the_changes_it_explains() {
     let mut l = Log::new();
     let (ground, everyone, world) = (l.ground, Audience::Everyone, Actor::World);
     let ada = Actor::Soul(soul(1));
+    l.body(1);
     let chest = l.make("souls:room", ground, everyone, world);
     let inside = l.make("souls:cup", chest, everyone, world);
     let open = l.make("souls:cup", ground, everyone, world);
-    l.part(vec![entry(open, ada, "souls:both", vec![set(inside), set(open)])]);
+    l.part(vec![entry(
+        open,
+        ada,
+        "souls:both",
+        vec![set(inside), set(open)],
+    )]);
     let first = Some(Event {
         changes: vec![0],
         ..event("souls:inside-only", BTreeMap::new())
@@ -775,6 +784,7 @@ fn a_return_and_a_landing_are_judged_where_the_thing_ends_up() {
     let mut l = Log::new();
     let (ground, everyone, world) = (l.ground, Audience::Everyone, Actor::World);
     let ada = Actor::Soul(soul(1));
+    l.body(1);
     let chest = l.make("souls:room", ground, everyone, world);
     let cup = l.make("souls:cup", ground, everyone, world);
     let (lineage, zone) = (l.header.lineage, l.header.zone);
