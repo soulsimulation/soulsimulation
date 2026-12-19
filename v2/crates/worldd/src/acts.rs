@@ -5804,7 +5804,9 @@ impl Acts {
             }
             // #8878, from #8882: a body that sits or lies in a place of a thing inside a closed container would name
             // that thing to everybody by its pose. Refused before anything starts, also to a Soul that sees in.
-            if by_soul && let Some(on) = into_out_of_sight(tree, &self.kinds, entry, form, *node, &all) {
+            if by_soul
+                && let Some(on) = into_out_of_sight(tree, &self.kinds, entry, form, *node, &all)
+            {
                 first.get_or_insert(refusal("place-out-of-sight", out_of_sight_words(on)));
                 continue;
             }
