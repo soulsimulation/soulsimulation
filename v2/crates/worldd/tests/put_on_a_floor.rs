@@ -422,15 +422,69 @@ fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
     let off = |m: [i64; 2]| [m[0] + 3_500, 0, m[1]];
     use Want::{On, Refused};
     let rows: [(&str, Id, usize, (&str, [i64; 3]), Want); 9] = [
-        ("a deck 1.6 m up, storey 0; the Soul on it", high, 0, ("high/floor-0", [1_400, HIGH_Y, 0]), On("high/floor-0", HIGH_Y)),
-        ("the same; the Soul on the ground beside it", high, 1, ("ground", off(HIGH)), Refused("out-of-reach")),
-        ("a deck 0.4 m up, storey 0; the Soul on it", low, 0, ("low/floor-0", [1_400, LOW_Y, 0]), On("low/floor-0", LOW_Y)),
-        ("the same; the Soul on the ground beside it", low, 1, ("ground", off(LOW)), On("low/floor-0", LOW_Y)),
-        ("the upper floor, 3 m up; the Soul on it", above, 0, ("building/floor-1", [up[0] + 900, 3_000, up[1]]), On("building/r1a", 3_000)),
-        ("the same; the Soul outside on the ground", above, 1, ("ground", beside_wall), Refused("out-of-reach")),
-        ("the same; the Soul in the room under it", above, 1, ("building/floor-0", [up[0] + 900, 0, up[1]]), Refused("out-of-reach")),
-        ("the floor under it; the Soul on that floor", below, 1, ("building/floor-0", [up[0] + 900, 0, up[1]]), On("building/r0a", 0)),
-        ("the open ground; the Soul on it", plain, 0, ("ground", [0, 0, 9_000]), On("ground", 0)),
+        (
+            "a deck 1.6 m up, storey 0; the Soul on it",
+            high,
+            0,
+            ("high/floor-0", [1_400, HIGH_Y, 0]),
+            On("high/floor-0", HIGH_Y),
+        ),
+        (
+            "the same; the Soul on the ground beside it",
+            high,
+            1,
+            ("ground", off(HIGH)),
+            Refused("out-of-reach"),
+        ),
+        (
+            "a deck 0.4 m up, storey 0; the Soul on it",
+            low,
+            0,
+            ("low/floor-0", [1_400, LOW_Y, 0]),
+            On("low/floor-0", LOW_Y),
+        ),
+        (
+            "the same; the Soul on the ground beside it",
+            low,
+            1,
+            ("ground", off(LOW)),
+            On("low/floor-0", LOW_Y),
+        ),
+        (
+            "the upper floor, 3 m up; the Soul on it",
+            above,
+            0,
+            ("building/floor-1", [up[0] + 900, 3_000, up[1]]),
+            On("building/r1a", 3_000),
+        ),
+        (
+            "the same; the Soul outside on the ground",
+            above,
+            1,
+            ("ground", beside_wall),
+            Refused("out-of-reach"),
+        ),
+        (
+            "the same; the Soul in the room under it",
+            above,
+            1,
+            ("building/floor-0", [up[0] + 900, 0, up[1]]),
+            Refused("out-of-reach"),
+        ),
+        (
+            "the floor under it; the Soul on that floor",
+            below,
+            1,
+            ("building/floor-0", [up[0] + 900, 0, up[1]]),
+            On("building/r0a", 0),
+        ),
+        (
+            "the open ground; the Soul on it",
+            plain,
+            0,
+            ("ground", [0, 0, 9_000]),
+            On("ground", 0),
+        ),
     ];
     let mut wrong = Vec::new();
     for (what, place, who, from, want) in rows {
