@@ -1539,9 +1539,10 @@ fn i4187_a_new_act_waits_for_a_seat_taken_or_left_then_starts() {
             _ => {
                 assert_eq!(seated, None, "out of the slot");
                 assert_ne!(pose.support, replica::pose::Support::Slot);
+                // #8853: a run left mid-rise gives its place up: a walk's room past the stand point (before: on it).
                 assert_eq!(
                     (pose.position.x, pose.position.z),
-                    (stand.x, stand.z),
+                    (stand.x, stand.z + 560_000),
                     "at the stand point"
                 );
             }
@@ -1917,6 +1918,58 @@ fn a_body_held_standing_in_a_slot_is_refused_a_ground_move() {
     }
 }
 
+/// #8853: a run that goes on at the thing it rises from (here: a rise, a wait, then the same seat again) rises onto the
+/// stand point, as before the rule: what it does next is measured from there. It stands on it through the wait.
+#[test]
+fn i8853_a_run_that_goes_on_at_its_thing_rises_onto_the_stand_point() {
+    use skills::form_runner::Step;
+    let (mut b, body, chair, slot, stand) = seat_bench();
+    let sit = Step::Sit {
+        slot,
+        lie: false,
+        stand: false,
+        on: None,
+    };
+    b.steps(
+        body,
+        chair,
+        vec![sit.clone()],
+        intent(body, 0),
+        Limits::default(),
+    )
+    .expect("started");
+    b.run(30_000_000);
+    assert_eq!(
+        b.forms.ended.pop().map(|e| e.how.as_str().to_owned()),
+        Some("done".into())
+    );
+    b.steps(
+        body,
+        chair,
+        vec![Step::Rise, Step::Wait(3_000_000), sit],
+        intent(body, 1),
+        Limits::default(),
+    )
+    .expect("started");
+    let held = |b: &Bench| b.slots.as_ref().and_then(|s| s.held_by(body));
+    while held(&b).is_some() && b.now < 30_000_000 {
+        b.tick();
+    }
+    assert_eq!(held(&b), None, "out of the seat");
+    while b.c.carried(body) && b.now < 30_000_000 {
+        b.tick();
+    }
+    let p = b.c.body(body).expect("a body").pose.position;
+    println!("#8853: a run that goes on stands at {p:?}, the stand point {stand:?}");
+    assert_eq!((p.x, p.z), (stand.x, stand.z), "on the stand point");
+    b.run(60_000_000);
+    assert_eq!(
+        b.forms.ended.pop().map(|e| e.how.as_str().to_owned()),
+        Some("done".into())
+    );
+    assert_eq!(held(&b), Some(chair), "seated again");
+}
+
 /// 0.135 E17: a form's own `walk_to` while the body is in a slot of the thing. A form that leaves the body there (a
 /// phone box's `open` from inside: no rise, no sit) is done from inside: its own walk is dropped and the run ends
 /// `done` with the body still in the slot, never refused `resource-held`. A form that moves the actor starts with the
@@ -1978,9 +2031,10 @@ fn e17_a_form_walk_from_inside_a_slot_is_done_from_inside_or_rises_first() {
         matches!(p.support, replica::pose::Support::Surface { .. }),
         "on its feet"
     );
+    // #8853: the rise is the run's last step at its thing: clear of the place, a walk's room past the stand point (before: on it).
     assert_eq!(
         (p.position.x, p.position.z),
-        (stand.x, stand.z),
+        (stand.x, stand.z + 560_000),
         "at the stand point"
     );
 }
@@ -2251,7 +2305,8 @@ fn a_form_runs_rise_is_written_again_with_its_landing() {
     );
     assert!(at > contact, "lands after the contact");
     assert_eq!(l[&2], fixture(1).to_value(), "on the chair's floor");
-    assert_eq!((x, z), (stand.x, stand.z), "at the stand point");
+    // #8853: the run goes on at another thing: its rise leaves the place clear, a walk's room past the stand point (before: on it).
+    assert_eq!((x, z), (stand.x, stand.z + 560_000), "at the stand point");
     while b.now < at {
         assert!(b.c.carried(body), "carried until {at}, at {}", b.now);
         b.tick();
@@ -2499,7 +2554,11 @@ fn e14_a_form_takes_and_gives_back_a_seat_of_another_thing() {
     assert_eq!(how, "left");
     assert_eq!(seated(&b, body), None, "no place kept");
     assert_ne!(pose.support, replica::pose::Support::Slot);
-    assert_eq!((pose.position.x, pose.position.z), (stand.x, stand.z));
+    // #8853: a run left gives its place up: a walk's room past the stand point (before: on it).
+    assert_eq!(
+        (pose.position.x, pose.position.z),
+        (stand.x, stand.z + 560_000)
+    );
     assert!(
         b.moves.is_empty() && b.due.is_empty(),
         "nothing of the run left"
@@ -4832,9 +4891,10 @@ fn i7472_a_leave_is_accepted_while_another_run_holds_the_thing() {
         "#7472: Ada stands at {:?}, the stand point {stand:?}",
         p.position
     );
+    // #8853: a leave gives the place up: a walk's room past the stand point (before: on it).
     assert_eq!(
         (p.position.x, p.position.z),
-        (stand.x, stand.z),
+        (stand.x, stand.z + 560_000),
         "Ada stands at the stand point"
     );
     assert!(matches!(p.support, replica::pose::Support::Surface { .. }));
@@ -5048,7 +5108,12 @@ fn i7472_a_leave_with_every_exit_spot_taken_waits_named_and_steps_out_once_one_c
     let slots = b.slots.as_ref().expect("slots");
     assert_eq!(slots.holder_in(chair, slot), None, "out of its place");
     let p = b.c.body(body).expect("a body").pose.position;
-    assert_eq!((p.x, p.z), (stand.x, stand.z), "at the stand point");
+    // #8853: a leave gives the place up: a walk's room past the stand point (before: on it).
+    assert_eq!(
+        (p.x, p.z),
+        (stand.x, stand.z + 560_000),
+        "at the stand point"
+    );
     assert!(b.forms.waits.is_empty(), "named once");
     b.clean();
 }

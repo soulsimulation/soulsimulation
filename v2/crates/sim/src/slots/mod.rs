@@ -4429,8 +4429,13 @@ impl Slots {
 
     /// The rise of `body` now under way ends at its stand point, as before #8853, not clear of the place: its run goes
     /// on at the thing it rises from, and measures from the stand point. Until that rise ends or another begins.
-    pub fn rise_stays(&mut self, body: Id) {
-        self.rise_near.insert(body);
+    /// With `stays` false it gives the place up after all (its run was left).
+    pub fn rise_stays(&mut self, body: Id, stays: bool) {
+        if stays {
+            self.rise_near.insert(body);
+        } else {
+            self.rise_near.remove(&body);
+        }
     }
 
     /// How many step lines the last rise tried for a point clear of the place it left (#8853), at most
