@@ -437,6 +437,25 @@ fn a_tables_side_against_a_wall_is_not_offered_until_it_is_moved_away() {
     as_a_start_reads(&w);
 }
 
+/// #8852: a card table with a side against a wall 200 mm thick on the open ground, as close as it touches it and 100 or
+/// 200 mm off it. That side's stand point is moved past the wall, where a body stands, and a body was handed into the
+/// place from there, through the wall. Now that side is not offered, its three others are; pulled 1 m off the wall,
+/// all four are. Opened again, the world offers the same.
+#[test]
+fn a_tables_side_against_a_thin_wall_is_not_taken_through_it() {
+    for gap in [0, 100, 200] {
+        let things = [wall("thin", [0, -100], [4_000, 100]), table([0, 840 + gap], 0)];
+        let mut w = World::new(&things);
+        let it = w.id("it");
+        assert_eq!(w.offered(), [2, 3, 4], "{gap} mm off the wall: its side is not");
+        refused(&w, 1);
+        as_a_start_reads(&w);
+        assert!(w.put("it", [0, 1_840]).contains(&it));
+        assert_eq!(w.offered(), [1, 2, 3, 4], "{gap} mm off the wall, then 1 m off");
+        as_a_start_reads(&w);
+    }
+}
+
 /// The same for a bench, which nobody moves: something wide set down close before it takes the ground both its places
 /// are taken from; taken away, both are offered again. What is set down out of the way changes nothing, and the one
 /// place left when only the other's ground is taken stays.
