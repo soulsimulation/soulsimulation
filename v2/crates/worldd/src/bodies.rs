@@ -2959,6 +2959,11 @@ impl Bodies {
                 self.waiting.push(w);
                 continue;
             }
+            // #8853: a body the world lifts to walk it back (#5774) steps off onto the slot's own point, as before: its
+            // walk back is what leaves the place clear, and is measured from that point, away from the slot's thing.
+            if r.is_ok() && self.step_back.contains_key(&w.body) {
+                self.slots.rise_stays(w.body, true);
+            }
             out.push((w.id, self.started(w.id, w.body, r)));
         }
         // Preserve C19's stable request order and nearest currently free slot; each distance is keyed to that slot.
@@ -4246,6 +4251,9 @@ impl Bodies {
             && !started.iter().any(|(i, r)| *i == id && r.is_err())
         {
             self.step_back.insert(body, back);
+            // #8853: its rise ends on the slot's own point (a rise already started here reads this; one committed later
+            // is told so where it starts).
+            self.slots.rise_stays(body, true);
         }
         started
     }
