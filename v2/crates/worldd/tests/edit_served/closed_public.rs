@@ -134,7 +134,7 @@ fn stream(w: &Seeded, t: i64, id: Id, times: &[i64]) -> (Told, Vec<bool>) {
     let (pointer, raw) = loop {
         let raw = std::fs::read(dir.join("pointer")).unwrap_or_default();
         if let Ok(p) = Pointer::read(&raw)
-            && p.newest_to.is_some_and(|to| to > t)
+            && p.newest_to.max(p.quiet_until).is_some_and(|to| to > t)
         {
             break (p, raw);
         }

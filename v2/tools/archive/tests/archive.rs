@@ -1142,6 +1142,130 @@ fn w3c_carried_public_state_return_settle_arrive_duplicate_and_private_frontier_
     }
 }
 
+/// #8861: a fork's bundles and their observations without what is in a closed container: there as the fork began, put
+/// in and taken out, each landing in a record of its own.
+#[test]
+fn i8861_a_forks_bundles_tell_nothing_of_what_is_in_a_closed_container() {
+    use replica::effects::{Body, Change, ChangeRec, State, TransferRec};
+    use replica::history::events::ClosedKinds;
+    use replica::history::public_snapshot;
+    use replica::ids::Id;
+    use replica::views::Redactions;
+    use replica::world_model::Audience;
+    let closed: ClosedKinds = std::sync::Arc::new(["souls:room".to_owned()].into());
+    let (_scratch, mut fork, base) = w3c_fork("closed");
+    let h = fork.header.clone();
+    let room = *fork
+        .tree
+        .to_state()
+        .nodes
+        .iter()
+        .find(|(_, n)| n.kind.as_str().starts_with("souls:room@"))
+        .expect("a room")
+        .0;
+    let inside = |s: &State, n: Id| {
+        let up = |n: &Id| s.nodes[n].parent;
+        std::iter::successors(up(&n), up).any(|p| p == room)
+    };
+    let mut raws = vec![fork.head.clone()];
+    let mut truth = Vec::new();
+    let cup = |node, parent| {
+        let kind = h.kinds.iter().find(|k| k.as_str().starts_with("souls:cup@"));
+        let change = Change::Create {
+            node,
+            kind: kind.expect("a cup").clone(),
+            pose: script::world::pose(parent, None, 0),
+            audience: Audience::Everyone,
+            fields: Default::default(),
+        };
+        Body::Changes(vec![ChangeRec {
+            change,
+            rest: Default::default(),
+        }])
+    };
+    let everyone = Audience::Everyone;
+    let (ring, bag, coin) = (
+        fork.minter.mint().unwrap(),
+        fork.minter.mint().unwrap(),
+        fork.minter.mint().unwrap(),
+    );
+    for (at, node, parent) in [(60, ring, room), (61, bag, h.zone), (62, coin, bag)] {
+        let body = cup(node, parent);
+        raws.push(w3c_fork_effect(&mut fork, at * 1_000_000, parent, everyone, body));
+        truth.push((at * 1_000_000, fork.tree.to_state()));
+    }
+    for (at, to) in [(63, room), (150, h.zone), (152, room), (240, h.zone)] {
+        let transfer = fork.minter.mint().unwrap();
+        let leave = TransferRec::Leave {
+            transfer,
+            node: bag,
+            lineage: h.lineage,
+            zone: h.zone,
+            pose: script::world::pose(to, None, at),
+        };
+        let arrive = TransferRec::Arrive {
+            transfer,
+            carried: vec![],
+        };
+        for (at, node, body) in [(at, bag, leave), (at + 1, to, arrive)] {
+            let body = Body::Transfer(body);
+            raws.push(w3c_fork_effect(&mut fork, at * 1_000_000, node, everyone, body));
+        }
+        truth.push(((at + 1) * 1_000_000, fork.tree.to_state()));
+    }
+    let store = Memory::default();
+    let open = |store| {
+        Archiver::open_based_with_redactions(
+            store,
+            PREFIX,
+            &base,
+            Redactions::default(),
+            closed.clone(),
+        )
+        .unwrap()
+    };
+    let mut a = open(&store);
+    let half = raws.len() / 2;
+    for (n, raw) in raws.iter().enumerate() {
+        if n == half {
+            // A restart derives them again from the base.
+            a.flush().unwrap();
+            drop(a);
+            a = open(&store);
+        }
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    a.flush().unwrap();
+    let f = fetch(&store, PREFIX).unwrap();
+    let stored = stored_bundles(&store, PREFIX, &f).unwrap();
+    let again =
+        archive::rebuild_bundles_with_redactions(&f, Redactions::default(), closed.clone());
+    assert_eq!(stored, again.unwrap());
+    for (at, world) in truth {
+        let mut open = world.clone();
+        open.nodes.retain(|n, _| !inside(&world, *n));
+        let shut = |n: &Id| world.nodes.contains_key(n) && inside(&world, *n);
+        open.links.retain(|_, l| !l.ends.iter().any(shut));
+        let projected = replica::stream::public::project(&h, &open).unwrap();
+        let expected = replica::history::seek::live_observation(&h, &projected).unwrap();
+        let got = archive::seek(&store, PREFIX, &h, at).unwrap().state;
+        assert_eq!(
+            public_snapshot(&got, &Redactions::default()),
+            public_snapshot(&expected, &Redactions::default()),
+            "the world at {at}"
+        );
+    }
+    let names = |id: Id| {
+        let id = replica::encode::encode(&id.to_value()).unwrap();
+        stored
+            .iter()
+            .filter(|b| b.bytes().windows(id.len()).any(|w| w == id))
+            .count()
+    };
+    assert_eq!(names(ring), 0, "what was never taken out is in no bundle");
+    assert!(names(coin) > 0, "what was is");
+}
+
 fn contains_value(value: &replica::encode::Value, needle: &replica::encode::Value) -> bool {
     use replica::encode::Value;
     value == needle
