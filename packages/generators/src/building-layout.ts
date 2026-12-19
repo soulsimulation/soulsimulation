@@ -5,7 +5,7 @@
 import { pointInPoly, polyArea } from './geom.ts';
 import { reachableFromOutside } from './reachability.ts';
 import type { Vec2 } from './types.ts';
-import { FLOOR0, SLAB, floorY, ngon, type PExt, type Plan, type Rect, type Side } from './building-plan.ts';
+import { FLOOR0, SLAB, TI_CLEAR, floorY, ngon, type PExt, type Plan, type Rect, type Side } from './building-plan.ts';
 
 export type LWall = {
   id: string; floor: number; axis: 'x' | 'z' | 'r';
@@ -52,6 +52,16 @@ const DOOR_W = 0.9, EXT_DOOR_W = 1.0;
 const doorH = (fh: number) => Math.min(2.1, fh - SLAB - 0.12);
 
 /** Rect shrunk to the faces of its walls: exterior edges by t/2, interior by ti/2. */
+/** A room's floor: its inner rect, each inside edge at the face of the wall that stands there (a thinner wall, #8883,
+ *  leaves no gap beside it); the room's centre and slots keep `innerRect`. */
+function floorRect(L: Layout, r: Rect, floor: number, p: Plan): Rect {
+  const ir = innerRect(r, p);
+  if (!p.bodyClear) return ir;
+  const thin = (axis: 'x' | 'z', c: number) => L.walls.find((w) => w.floor === floor && !w.exterior && w.axis === axis && Math.abs((axis === 'x' ? w.a[1] : w.a[0]) - c) < 1e-6 && w.thick < p.ti - 1e-9)?.thick;
+  const at = (v: number, axis: 'x' | 'z', sgn: 1 | -1, k: number) => { const t = thin(axis, v); return t === undefined ? ir[k] : v + (sgn * t) / 2; };
+  return [at(r[0], 'z', 1, 0), at(r[1], 'x', 1, 1), at(r[2], 'z', -1, 2), at(r[3], 'x', -1, 3)];
+}
+
 function innerRect(r: Rect, p: Plan): Rect {
   const X0 = -p.W / 2 + p.t / 2, X1 = p.W / 2 - p.t / 2, Z0 = -p.D / 2 + p.t / 2, Z1 = p.D / 2 - p.t / 2;
   const h = (v: number, bound: number) => (Math.abs(v - bound) < 1e-6 ? p.t / 2 : p.ti / 2);
@@ -99,7 +109,10 @@ function rectWalls(p: Plan, floor: number, rooms: { id: string; rect: Rect }[]):
     }
     for (const pc of pieces) {
       const exterior = !pc.neg || !pc.pos;
-      const thick = exterior ? p.t : p.ti;
+      // #8883 with make.args.bodyClear a landing's own inside walls upstairs are TI_CLEAR thick: the passage beside its
+      // stairwell (from the rail to the wall) keeps room for the widest body the house is made for.
+      const landing = (id: string | null) => !!id && p.rooms.some((r) => r.id === id && r.floor === floor && r.kind === 'landing');
+      const thick = exterior ? p.t : p.bodyClear && floor > 0 && (landing(pc.neg) || landing(pc.pos)) ? Math.min(p.ti, TI_CLEAR) : p.ti;
       let s0 = pc.s0, s1 = pc.s1;
       // exterior runs along x close the corners: extend over the perpendicular wall's half thickness
       if (exterior && l.axis === 'x') {
@@ -281,7 +294,7 @@ export function realize(p: Plan): Layout {
     for (const r of L.rooms.filter((x) => x.floor === k)) {
       const src = p.rooms.find((x) => x.id === r.id);
       if (src?.rect && !p.round) {
-        let parts: Rect[] = [p.open ? src.rect : innerRect(src.rect, p)];
+        let parts: Rect[] = [p.open ? src.rect : floorRect(L, src.rect, k, p)];
         for (const h of holes) if (h.rect) { const hr: Rect = [h.rect[0] - 0.02, h.rect[1] - 0.02, h.rect[2] + 0.02, h.rect[3] + 0.02]; parts = parts.flatMap((q) => subtract(q, hr)); }
         // a spiral in a square tower: the floor above is the disc inside the helix
         const sp = holes.find((h) => h.kind === 'spiral');

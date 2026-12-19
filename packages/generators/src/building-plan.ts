@@ -37,7 +37,7 @@ export type Plan = {
   stairTurn?: number;
   /** make.args.bodyClear (#8883): how far, metres, the centre of the widest body the house is made for keeps from walls
    *  and rails on its way up: a straight stair's line runs in the middle of the flight's clear width and turns off that
-   *  far short of a wall. Absent: as before. */
+   *  far short of a wall, and a landing's inside walls upstairs are TI_CLEAR thick. Absent: as before. */
   bodyClear?: number;
   warnings: string[];
 };
@@ -55,6 +55,9 @@ export const floorY = (k: number, fh: number) => k * fh + FLOOR0;
  *  layout with make.args.corridor (nav-connect/1, 2026-10-20): stored defs keep 1.0, so a building never changes shape. */
 /** make.args.bodyClear (#8883), metres, or 0 when a def has none (see Plan.bodyClear). */
 export const bodyClear = (args: Record<string, unknown>) => { const v = Number(args.bodyClear); return Number.isFinite(v) && v > 0 ? Math.min(0.6, v) : 0; };
+/** A landing's inside walls upstairs where a def sets make.args.bodyClear (#8883): the passage beside a stairwell (its rail
+ *  to the landing's wall) keeps 0.94 m clear, not 0.91 m. Each wall keeps its centre line, rooms their centres and slots. */
+export const TI_CLEAR = 0.06;
 export const corridorOf = (args: Record<string, unknown>) => { const v = Number(args.corridor); return Number.isFinite(v) ? Math.max(1.0, Math.min(2.0, v)) : 1.0; };
 /**
  * Flight width for a stair strip `avail` m deep (from the wall the bands start at) holding `bands` flights side by side and a
