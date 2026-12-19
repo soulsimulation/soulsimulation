@@ -724,38 +724,45 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
         assert_eq!(on, *ride, "aboard the {name}");
         slot.expect("in a seat")
     };
-    // A set-down is refused with the stop it gets off at next; a leave puts the bowl at that stop's stand point.
+    // A set-down is refused with the stop it gets off at next; a leave puts the bowl at that stop's stand point. What is
+    // not so is listed, ride by ride, and the test fails at its end on the whole list.
     let check = |rider: &mut (Client, Id, &str, Id, Id), stand: [i64; 3], at: [i64; 2]| {
         let (soul, _, name, ride, bowl) = rider;
+        let mut faults = Vec::new();
         let held = last_put(&dir, *bowl);
         let down = soul.act_said("hands:set-down", Some(*bowl), here());
         println!("#8849 {name} at {}: {down:?}", now());
-        let (refusal, said) = down.expect_err("refused under way");
-        assert_eq!(refusal, "setdown.frame");
         let words = format!(
             "get off at its next stop, by ({}, {}) mm",
             at[0] + stand[0],
             at[1] + stand[2]
         );
-        assert!(said.contains(&words), "{name}: {said}, not {words}");
-        assert_eq!(last_put(&dir, *bowl), held, "{name}: still in the hand");
+        match down {
+            Err((refusal, said)) if refusal == "setdown.frame" && said.contains(&words) => {}
+            other => faults.push(format!(
+                "{name}: set down {other:?}, not refused with {words}"
+            )),
+        }
+        if last_put(&dir, *bowl) != held {
+            faults.push(format!("{name}: the bowl left the hand"));
+        }
         soul.act(answers::LEAVE, None, BTreeMap::new())
             .expect("a leave is never refused");
-        let (on, p) = last_put(&dir, *bowl).expect("put somewhere");
-        println!("#8849 {name}: left, its bowl on {on:?} at {p:?}");
-        assert_eq!(on, *ride, "{name}: on its ride");
-        assert_eq!(
-            p,
-            Vec3::new(stand[0] * 1000, stand[1] * 1000, stand[2] * 1000),
-            "{name}"
-        );
+        let put = last_put(&dir, *bowl);
+        println!("#8849 {name}: left, its bowl at {put:?}");
+        let want = Vec3::new(stand[0] * 1000, stand[1] * 1000, stand[2] * 1000);
+        if put != Some((*ride, want)) {
+            faults.push(format!("{name}: bowl at {put:?}, not {want:?} on its ride"));
+        }
+        faults
     };
+    let mut faults = Vec::new();
 
     // The carousel, as it turns: its rider gets off next at its seat's own gate.
     let slot = seat(&carousel);
     let run = &runs["carousel"][&slot];
     until("the carousel's turn", &|at| speed(run, at) != Vec3::ZERO);
-    check(&mut carousel, stand_of("carousel", slot), CAROUSEL);
+    faults.extend(check(&mut carousel, stand_of("carousel", slot), CAROUSEL));
 
     // The cable car, on its way to the mountain station: its rider gets off next there, not where it got on.
     let slot = seat(&cable);
@@ -769,7 +776,7 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
         [-5_000, 0, 59_800],
         "it got on at the valley station"
     );
-    check(&mut cable, mountain, CABLE);
+    faults.extend(check(&mut cable, mountain, CABLE));
 
     // The wheel: once its gondola stands aloft, where nobody gets off (more than a standard body's reach, 2.06 m, over
     // its boarding stand), the world is stopped and served again, and its rider is the same in the middle of the ride.
@@ -800,9 +807,10 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
         left(&run, now())
     );
     assert!(p.y > 2_060_000, "aloft");
-    check(&mut wheel, stand_of("big_wheel", slot), WHEEL);
+    faults.extend(check(&mut wheel, stand_of("big_wheel", slot), WHEEL));
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
 /// #8827: a thing put down is kept clear of where a Soul in a place is, and of nowhere else, whether or not its thing
