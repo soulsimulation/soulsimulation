@@ -842,3 +842,43 @@ fn a_return_and_a_landing_are_judged_where_the_thing_ends_up() {
     }
     assert_eq!(indexed(&l, closed()), shown);
 }
+
+/// #8870: a remake blanks only what it has passed, and only a remake from part 0 blanks anything.
+#[test]
+fn a_remake_blanks_only_files_it_has_passed_and_only_from_part_0() {
+    let mut l = Log::new();
+    let (ground, ada) = (l.ground, Actor::Soul(soul(1)));
+    let a = l.body(1);
+    let chest = l.make("souls:room", ground, Audience::Everyone, Actor::World);
+    let cup = l.make("souls:cup", ground, Audience::Everyone, Actor::World);
+    l.carry(cup, (a, Some(1)), ada, key(), vec![]);
+    let day_0 = l.parts.len();
+    l.at += replica::history::DAY;
+    l.carry(cup, (chest, None), ada, key(), vec![]);
+    l.at += replica::history::DAY;
+    l.make("souls:cup", ground, Audience::Everyone, ada);
+
+    let store = Memory::default();
+    started(&store, &l, ClosedKinds::default());
+    let day_1 = format!("{PREFIX}history/everyone/events/00000001");
+    let old = store.get(&day_1).expect("get").expect("there").bytes;
+    let kind = l.kinds["souls:place"].clone();
+    let open = || {
+        Archiver::open(Served(&store), PREFIX, &l.header, l.ground, kind.clone())
+            .expect("opens")
+            .keeping(closed())
+    };
+    // Half the log: the day the cup went in is not reached, so its file keeps its bytes.
+    let mut half = open();
+    for (n, p) in l.parts.iter().take(day_0).enumerate() {
+        half.push(n as u64, p.clone()).expect("archives");
+    }
+    half.publish_open().expect("publishes");
+    assert_eq!(store.get(&day_1).unwrap().unwrap().bytes, old, "not reached");
+    // A start fed from its last part makes nothing again, so it blanks nothing.
+    let mut late = open();
+    let last = l.parts.len() - 1;
+    late.push(last as u64, l.parts[last].clone()).expect("archives");
+    late.flush().expect("flushes");
+    assert_eq!(store.get(&day_1).unwrap().unwrap().bytes, old, "no remake");
+}
