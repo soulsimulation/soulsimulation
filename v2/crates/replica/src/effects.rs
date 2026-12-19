@@ -1257,8 +1257,8 @@ pub struct LinkState {
 
 /// A state's links by id, and beside them the links at each node (#8851): what a body's links say, whether a node is
 /// in a crew and which links a leaving or removed subtree takes are read from those nodes' own links, never from a
-/// search of every link. It changes only through its own `insert`, `remove`, `clear` and `extend`, so the two never
-/// part; it reads as the map of links. Each link costs two more entries, one at each end.
+/// search of every link. It changes only through its own `insert`, `remove`, `clear`, `retain` and `extend`, so the
+/// two never part; it reads as the map of links. Each link costs two more entries, one at each end.
 #[derive(Clone, Default)]
 pub struct Links {
     all: BTreeMap<Id, LinkState>,
@@ -1292,6 +1292,19 @@ impl Links {
     pub fn clear(&mut self) {
         self.all.clear();
         self.at.clear();
+    }
+
+    /// Keeps the links `keep` says yes to. It reads every link: for a few nodes' links, remove [`Links::touching`].
+    pub fn retain(&mut self, mut keep: impl FnMut(&Id, &LinkState) -> bool) {
+        let gone: Vec<Id> = self
+            .all
+            .iter()
+            .filter(|(id, l)| !keep(id, l))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in gone {
+            self.remove(&id);
+        }
     }
 
     /// The links with `node` at either end, in id order.

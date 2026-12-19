@@ -487,7 +487,9 @@ fn links_at_a_node_match_a_search_of_every_link() {
     let body = id(7);
     let before = links.at(body).count();
     let mut more = links.clone();
-    more.extend((0..10 * links.len() as u64 + 1_000).map(|n| (id(10_000 + n), link(100 + n, 200 + n))));
+    more.extend(
+        (0..10 * links.len() as u64 + 1_000).map(|n| (id(10_000 + n), link(100 + n, 200 + n))),
+    );
     assert_eq!(more.at(body).count(), before);
     assert_ne!(more, links);
 }
