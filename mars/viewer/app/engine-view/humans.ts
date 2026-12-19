@@ -2172,9 +2172,6 @@ export class HumanViews {
     return { shHalf: d.shHalf, ...(p ? { meetUp: (shoulder(p) - shoulder(d)) / 2 } : {}) };
   }
 
-  /** #8653: asks once more, in the same frame, for what a hand holds and got no picture of. The page poses the people before
-   *  its world layer gives up the copy it drew at the place, and while that is there no second is made: at every take the
-   *  thing was in neither for a frame. Called once the layer is brought up to the frame; the pose is as it was. */
   /** #8876: puts every thing in a hand at the hand again, where the hand is drawn now. The page moves the bodies after
    *  they are posed (idle life turns a body to its neighbour and shifts its weight; zombie arms, a sleeper's float) and
    *  puts them back after the draw; a held thing placed at the pose went the other way. Called after those, before the draw.
@@ -2183,6 +2180,9 @@ export class HumanViews {
     for (const v of this.views.values()) if (v.rig.holder.visible && this.heldPictures.get(v.rig.holder.name)?.size) this.drawHeld(v);
   }
 
+  /** #8653: asks once more, in the same frame, for what a hand holds and got no picture of. The page poses the people before
+   *  its world layer gives up the copy it drew at the place, and while that is there no second is made: at every take the
+   *  thing was in neither for a frame. Called once the layer is brought up to the frame; the pose is as it was. */
   heldAgain() {
     for (const v of this.views.values()) if (v.heldRefused && this.prepareHeld(v,false)) {
       this.drawHeld(v);
