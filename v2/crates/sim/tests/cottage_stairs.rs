@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::{arrived, humanoid, id};
+use common::{arrived, humanoid, id, walk};
 use import_eden::{F_DEF, F_LEVEL, F_SOLIDS, FLOOR};
 use replica::effects::read_id;
 use replica::encode::Value;
@@ -19,7 +19,8 @@ use replica::world_model::plain;
 use sim::ground::scene::solids_under;
 use sim::ground::{BODY_HIGH, BODY_LOW, MARGIN};
 use sim::host::Runner;
-use sim::links::F_STAIRS;
+use sim::links::swept::in_the_way;
+use sim::links::{Building, F_STAIRS};
 use sim::unstick::Ladder;
 use sim::walk::town::Town;
 use std::collections::BTreeMap;
@@ -54,6 +55,7 @@ fn arr(v: &Value) -> &[Value] {
 /// cottage's frame).
 #[derive(Clone)]
 struct Flight {
+    link: Id,
     cottage: Id,
     at: [i64; 2],
     floors: [Id; 2],
@@ -70,7 +72,8 @@ fn flights(t: &Town) -> Vec<Flight> {
     while let Some(h) = stack.pop() {
         let n = tree.node(h).unwrap();
         stack.extend(tree.children(h).unwrap().iter().copied());
-        if !matches!(n.fields().get(&F_DEF), Some(Value::Bytes(d)) if d.starts_with(b"core-cottage@")) {
+        if !matches!(n.fields().get(&F_DEF), Some(Value::Bytes(d)) if d.starts_with(b"core-cottage@"))
+        {
             continue;
         }
         let p = n.place().unwrap().position;
@@ -92,6 +95,7 @@ fn flights(t: &Town) -> Vec<Flight> {
             let link = read_id(&r[0]).unwrap();
             let (_, nodes, ..) = tree.link(link).unwrap();
             out.push(Flight {
+                link,
                 cottage: n.id(),
                 at: [p.x / 1000, p.z / 1000],
                 floors: nodes,
@@ -140,8 +144,11 @@ fn to_ring(p: [i64; 2], ring: &[[i64; 2]; 4]) -> i64 {
         let s = (((px - ax) * ux + (pz - az) * uz) / l).clamp(0.0, 1.0);
         ((px - ax - s * ux).powi(2) + (pz - az - s * uz).powi(2)).sqrt()
     };
-    let cross = |a: [i64; 2], b: [i64; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-    let signs: Vec<i64> = (0..4).map(|k| cross(ring[k], ring[(k + 1) % 4]).signum()).collect();
+    let cross =
+        |a: [i64; 2], b: [i64; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    let signs: Vec<i64> = (0..4)
+        .map(|k| cross(ring[k], ring[(k + 1) % 4]).signum())
+        .collect();
     if signs.iter().all(|&s| s >= 0) || signs.iter().all(|&s| s <= 0) {
         return 0;
     }
@@ -167,20 +174,13 @@ fn end_of(t: &Town, size: Size, fl: &Flight, top: bool) -> String {
             p[1] + (dz * d as f64 / l).round() as i64,
         ]
     };
-    let first = (0..=300).map(|k| k * 10).find(|&d| stands(t, size, f, along(d)));
+    let first = (0..=300)
+        .map(|k| k * 10)
+        .find(|&d| stands(t, size, f, along(d)));
     // The solids of the cottage in its frame, those that meet a body standing at this end's height.
     let tree = &t.tree;
     let h = tree.handle(fl.cottage).unwrap();
-    let own: Vec<Vec<i64>> = tree
-        .node(h)
-        .unwrap()
-        .fields()
-        .get(&F_SOLIDS)
-        .map(arr)
-        .unwrap_or(&[])
-        .iter()
-        .map(|r| arr(r).iter().map(int).collect())
-        .collect();
+    let own = own_solids(t, fl.cottage);
     let reach = size.radius_mm() + MARGIN;
     let mut near: Vec<(i64, String)> = Vec::new();
     for s in solids_under(tree, h, h).unwrap() {
@@ -193,21 +193,8 @@ fn end_of(t: &Town, size: Size, fl: &Flight, top: bool) -> String {
         if dist > reach + 100 {
             continue;
         }
-        let c = [
-            ring.iter().map(|c| c[0]).sum::<i64>() / 4,
-            ring.iter().map(|c| c[1]).sum::<i64>() / 4,
-        ];
-        let tag = own
-            .iter()
-            .find(|r| (r[0] - c[0]).abs() <= 2 && (r[1] - c[1]).abs() <= 2)
-            .map_or("a thing in it", |r| match r[7] {
-                1 => "wall",
-                2 => "flight",
-                3 => "rail",
-                4 => "post",
-                _ => "other",
-            });
-        near.push((dist, format!("{tag} {dist} mm (centre {c:?})")));
+        let tag = tag_of(&own, &ring);
+        near.push((dist, format!("{tag} {dist} mm (ring {ring:?})")));
     }
     near.sort();
     format!(
@@ -223,6 +210,75 @@ fn end_of(t: &Town, size: Size, fl: &Flight, top: bool) -> String {
         },
         near.into_iter().map(|n| n.1).collect::<Vec<_>>().join("; ")
     )
+}
+
+/// The flight's own link, its building read alone for a body of `size`: crossable, or why not, and for a crossing
+/// with no room what is in the way.
+fn own_link(t: &Town, size: Size, room: bool, fl: &Flight) -> String {
+    let radius = size.radius_mm();
+    let b = Building::read_checked(&t.tree, fl.cottage, None, radius, room).unwrap();
+    let l = b.link(fl.link).expect("the flight's link");
+    let ends = l.ends.map(|e| e.is_some());
+    match l.blocked {
+        None => format!("crossable, ends {ends:?}"),
+        Some(why) if why == "link-no-room" => {
+            let by_ends = Building::read_checked(&t.tree, fl.cottage, None, radius, false).unwrap();
+            let line = &by_ends.link(fl.link).unwrap().line;
+            let h = t.tree.handle(fl.cottage).unwrap();
+            let solids = solids_under(&t.tree, h, h).unwrap();
+            let own = own_solids(t, fl.cottage);
+            let ways: Vec<String> = in_the_way(line, &solids, (radius + MARGIN) * 1000)
+                .iter()
+                .map(|m| {
+                    let s = &solids[m.solid];
+                    let ring = s.ring.map(|c| [c[0] / 1000, c[1] / 1000]);
+                    format!(
+                        "{} y {}..{} (ring {ring:?}) from stretch {} of the line {:?}",
+                        tag_of(&own, &ring),
+                        s.y0 / 1000,
+                        s.y1 / 1000,
+                        m.stretch,
+                        line.iter()
+                            .map(|p| [p.x / 1000, p.y / 1000, p.z / 1000])
+                            .collect::<Vec<_>>()
+                    )
+                })
+                .collect();
+            format!("{why}: in the way [{}]", ways.join("; "))
+        }
+        Some(why) => format!("{why}, ends {ends:?}"),
+    }
+}
+
+fn own_solids(t: &Town, cottage: Id) -> Vec<Vec<i64>> {
+    let h = t.tree.handle(cottage).unwrap();
+    t.tree
+        .node(h)
+        .unwrap()
+        .fields()
+        .get(&F_SOLIDS)
+        .map(arr)
+        .unwrap_or(&[])
+        .iter()
+        .map(|r| arr(r).iter().map(int).collect())
+        .collect()
+}
+
+/// What a solid of the cottage is, by its tag in the cottage's facts (its centre matched).
+fn tag_of(own: &[Vec<i64>], ring: &[[i64; 2]; 4]) -> &'static str {
+    let c = [
+        ring.iter().map(|c| c[0]).sum::<i64>() / 4,
+        ring.iter().map(|c| c[1]).sum::<i64>() / 4,
+    ];
+    own.iter()
+        .find(|r| (r[0] - c[0]).abs() <= 2 && (r[1] - c[1]).abs() <= 2)
+        .map_or("a thing in it", |r| match r[7] {
+            1 => "wall",
+            2 => "flight",
+            3 => "rail",
+            4 => "post",
+            _ => "other",
+        })
 }
 
 /// What became of a body of `size` sent up each flight and down again: for each flight, `Ok` or where and why it
@@ -251,7 +307,13 @@ fn climbs(text: &str, room: bool, size: Size) -> Vec<(Flight, Result<(), String>
         };
         let [lo, hi] = [lo, hi].map(|p| Vec3::new(p[0] * 1000, 0, p[1] * 1000));
         let body = t.surfaces_for(size).unwrap()[&fl.floors[0]]
-            .place_built(id(100 + k as u64), frame(fl.floors[0]), lo, Quat::IDENTITY, build)
+            .place_built(
+                id(100 + k as u64),
+                frame(fl.floors[0]),
+                lo,
+                Quat::IDENTITY,
+                build,
+            )
             .unwrap();
         t.set_class(body.id, size);
         r.controller.add_built(humanoid(), body, build).unwrap();
@@ -260,12 +322,21 @@ fn climbs(text: &str, room: bool, size: Size) -> Vec<(Flight, Result<(), String>
                 let ends = [false, true].map(|top| end_of(&t, size, fl, top));
                 out.push((
                     fl.clone(),
-                    Err(format!("{}: {}\n      {}\n      {}", e.name, e.detail, ends[0], ends[1])),
+                    Err(format!(
+                        "{}: {}\n      the flight: {}\n      {}\n      {}",
+                        e.name,
+                        e.detail,
+                        own_link(&t, size, room, fl),
+                        ends[0],
+                        ends[1]
+                    )),
                 ));
             }
-            Ok((legs, _)) => {
-                ladder.add(body.id, body.id, SPEED, fl.floors[1], hi, legs);
-                walking.push((k, body.id, [lo, hi]));
+            Ok(_) => {
+                let who = body.id;
+                let legs = walk(&mut r, &mut t, body, SPEED, fl.floors[1], hi).unwrap();
+                ladder.add(who, who, SPEED, fl.floors[1], hi, legs);
+                walking.push((k, who, [lo, hi]));
                 out.push((fl.clone(), Ok(())));
             }
         }
@@ -278,8 +349,8 @@ fn climbs(text: &str, room: bool, size: Size) -> Vec<(Flight, Result<(), String>
                     continue;
                 }
                 let body = r.controller.body(who).unwrap().clone();
-                match t.plan_with_metrics(&body, all[k].floors[0], lo) {
-                    Ok((legs, _)) => ladder.add(who, who, SPEED, all[k].floors[0], lo, legs),
+                match walk(&mut r, &mut t, body, SPEED, all[k].floors[0], lo) {
+                    Ok(legs) => ladder.add(who, who, SPEED, all[k].floors[0], lo, legs),
                     Err(e) => out[k].1 = Err(format!("down: {}: {}", e.name, e.detail)),
                 }
             }
