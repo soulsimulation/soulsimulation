@@ -1606,9 +1606,11 @@ export class HumanViews {
       && !water && !waterFrom && !lib.water && !gait && !posed && !runFallback && !gripping && !hasHands && !warmW
       && !act?.hop && !act?.feetOut && !act?.lying && !act?.pitch && !pn?.flat && !pn?.tilt && lib.rise===undefined && !clipBody;
     const footFit = !water && !waterFrom && !lib.water && sitW <= 0 && !gait && !fp?.feet && !posed && !runFallback && !gripping && !hasHands && (freeStandingContacts || ['idle', 'walk', 'run', 'jog'].includes(v.activity) || recordedPress && v.activity === 'operate');
-    // #8856: a reach at the world's place keeps its feet fitted when its thing comes to the hand or leaves it: the knees hitched there
+    // #8856: a reach at the world's place keeps its feet fitted when its thing comes to the hand or leaves it: the knees hitched there.
+    // #8874: and lets go of them over REACH_LEAN_OUT once it is left (a wave or a nod cuts it short), not in that frame
+    const fitOut = v.prevReach && v.prevReach.age < REACH_LEAN_OUT ? 1 - smooth(v.prevReach.age / REACH_LEAN_OUT) : 0, fitHeld = !v.propWanted || v.activity === 'reach' && !!v.handAt;
     const freeFootFit = !water && !waterFrom && !lib.water && freeBody && sitW <= 0 && !gait && !posed && !runFallback && !gripping && !hasHands
-      && !lib.posture && !lib.still && !act?.lying && !act?.pitch && !act?.ride && !act?.pairedContact && !v.handHold && !v.rps && (!v.propWanted || v.activity === 'reach' && !!v.handAt);
+      && !lib.posture && !lib.still && !act?.lying && !act?.pitch && !act?.ride && !act?.pairedContact && !v.handHold && !v.rps && (fitHeld || fitOut > 0);
     const carryFeet = carryIdle && hasHands && freeBody && sitW === 0 && !water && !waterFrom && !lib.water && !gait && !fp && !runFallback
       && !lib.posture && !lib.still && !act?.lying && !v.handHold && !v.rps && !v.partner && !v.propWanted && !v.shore;
     const handGame = handGameActive(v) && freeBody && sitW === 0 && !hasHands && !gripping;
@@ -1669,7 +1671,7 @@ export class HumanViews {
       // Free upright clips/overlays share ground support. Dedicated owners and authored
       // kneeling/floor layouts retain their contacts; aimed partners alone do not own one.
       if (footFit && !seatClip) fitGroundFeet(v, h);
-      else if (freeFootFit && !seatClip) { const support = uprightLegs(v, h); if (support > 0) fitGroundFeet(v, h, support); }
+      else if (freeFootFit && !seatClip) { const support = uprightLegs(v, h) * (fitHeld ? 1 : fitOut); if (support > 0) fitGroundFeet(v, h, support); }
       if (sitW <= 0 && pz.bend > 1e-4 && v.spine) bendTorso(v.spine, pz.bend);
       if (lean > 0) leanOver(v, lean, leanTurn, leans, sitW > 0);
       if (leanLeft > 0) bendTorso(v.spine!, leanLeft);
