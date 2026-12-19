@@ -491,17 +491,24 @@ mod tests {
 
     #[test]
     fn a_coarse_box_the_line_leaves_below_its_top_carries_it_only_within_the_bodys_reach() {
-        // The line rises 1 in 5. A box under its first 1000 mm: the centre leaves it with the feet 200 up. Within
-        // the body's reach along the line (340 mm, 68 mm of rise) the feet reach 268: a top less than 220 over that
+        // The line rises 1 in 5. A box under its first 1500 mm: the centre leaves it with the feet 300 up. Within
+        // the body's reach along the line (340 mm, 68 mm of rise) the feet reach 368: a top less than 220 over that
         // carries the line, as a coarse flight box does whose line's last rise is on the landing beyond; a higher
         // one does not, and neither does the same box under a smaller body, whose reach ends sooner.
-        let coarse = |top| solid([0, 1000], [-475, 475], [0, top]);
+        let coarse = |to, top| solid([0, to], [-475, 475], [0, top]);
         for line in [ascent(), back(&ascent())] {
-            assert!(carries(&line, &coarse(487), REACH));
-            assert!(!carries(&line, &coarse(489), REACH));
-            assert!(!carries(&line, &coarse(487), 260 * MM));
-            assert!(in_the_way(&line, &[coarse(487)], REACH).is_empty());
-            assert_eq!(in_the_way(&line, &[coarse(489)], REACH).len(), 1);
+            assert!(carries(&line, &coarse(1500, 587), REACH));
+            assert!(!carries(&line, &coarse(1500, 589), REACH));
+            assert!(!carries(&line, &coarse(1500, 587), 260 * MM));
+            assert!(in_the_way(&line, &[coarse(1500, 587)], REACH).is_empty());
+            assert_eq!(in_the_way(&line, &[coarse(1500, 589)], REACH).len(), 1);
+            // A box under the first 1000 mm only: the line climbs 200 of it. With its top a step over the feet
+            // where the centre leaves, the body walks out over it. Higher, the line leaves more of it undone
+            // than it climbed, and the box is in the way, though the feet come within a step of its top inside
+            // the body's reach beyond it (up to 487).
+            assert!(carries(&line, &coarse(1000, 419), REACH));
+            assert!(!carries(&line, &coarse(1000, 421), REACH));
+            assert!(!carries(&line, &coarse(1000, 487), REACH));
         }
     }
 
@@ -616,11 +623,12 @@ mod tests {
     }
 
     #[test]
-    fn a_corner_on_the_edge_of_a_solid_does_not_break_the_pass_over_it() {
+    fn a_corner_just_outside_a_solid_does_not_part_the_climb_over_it() {
         // A flight in one box, 2700 mm high: the line climbs along it, turns at its end and leaves over its side. The
         // feet come within a step of the top 450 mm past the corner, further than the body's reach. Turning on the
-        // box's end or a millimetre outside it (its facts are whole millimetres) is one pass, carried; turning 3 mm
-        // outside it is two, and the first is through the box.
+        // box's end or a few millimetres outside it (its facts are whole millimetres) the line is level from the
+        // pass before the corner to the one after it, which is carried, so both are. Turning 20 mm outside it, the
+        // line climbs 45 mm between the two, and the first is through the box.
         let flight = solid([0, 3000], [-475, 475], [0, 2700]);
         let turns_at = |x: i64| {
             [
@@ -629,7 +637,13 @@ mod tests {
                 Vec3::new((x - 400) * MM, 2800 * MM, 900 * MM),
             ]
         };
-        for (x, carried) in [(2999, true), (3000, true), (3001, true), (3003, false)] {
+        for (x, carried) in [
+            (2999, true),
+            (3000, true),
+            (3001, true),
+            (3003, true),
+            (3020, false),
+        ] {
             for line in [turns_at(x).to_vec(), back(&turns_at(x))] {
                 assert_eq!(carries(&line, &flight, REACH), carried, "turning at {x} mm");
             }
@@ -645,6 +659,132 @@ mod tests {
         for line in [line.to_vec(), back(&line)] {
             assert!(!carries(&line, &wall, REACH));
         }
+        // A low wall gone through at floor level and passed back over 200 mm higher, a step under its top: the
+        // line is not level between the two passes, so the second does not carry the first.
+        let low = solid([1000, 1100], [-400, 1400], [0, 400]);
+        let line = [
+            Vec3::new(0, 0, 0),
+            Vec3::new(2000 * MM, 0, 0),
+            Vec3::new(2000 * MM, 200 * MM, 1000 * MM),
+            Vec3::new(0, 200 * MM, 1000 * MM),
+        ];
+        for line in [line.to_vec(), back(&line)] {
+            assert!(!carries(&line, &low, REACH));
+            assert!(carries(&line[2..], &low, REACH) || carries(&line[..2], &low, REACH));
+        }
+    }
+
+    /// A line by its points, mm.
+    fn line_mm(points: &[[i64; 3]]) -> Vec<Vec3> {
+        points
+            .iter()
+            .map(|p| Vec3::new(p[0] * MM, p[1] * MM, p[2] * MM))
+            .collect()
+    }
+
+    /// Whether `s` is in the way of a standard body on `line`, asked both ways.
+    fn blocks(line: &[Vec3], s: &Solid) -> bool {
+        let one = std::slice::from_ref(s);
+        let way = !in_the_way(line, one, REACH).is_empty();
+        assert_eq!(
+            way,
+            !in_the_way(&back(line), one, REACH).is_empty(),
+            "the same both ways"
+        );
+        way
+    }
+
+    #[test]
+    fn a_wall_crossed_on_the_level_is_in_the_way_though_a_ladder_stands_just_beyond_it() {
+        // #8893, case 1. The line goes through a wall at floor level and straight up a ladder 100 mm past it. The
+        // ladder has no length on the plan, so the feet are over the wall's top "within the body's reach along
+        // the line" of the pass through it; but on that pass the line climbs nothing of the wall. With the ladder
+        // 400 mm past the wall it is the same wall.
+        for top in [1000, 2500] {
+            let wall = solid([1000, 1100], [-1000, 1000], [0, top]);
+            for ladder in [1200, 1500] {
+                let line = line_mm(&[[0, 0, 0], [ladder, 0, 0], [ladder, 3000, 0]]);
+                assert!(blocks(&line, &wall), "ladder at {ladder}, wall {top} high");
+            }
+        }
+        // The ladder alone, beside the wall and never through it, then onto the wall's top: nothing in the way.
+        let wall = solid([1000, 1100], [-1000, 1000], [0, 1000]);
+        let line = line_mm(&[[800, 0, 0], [800, 1000, 0], [1050, 1000, 0]]);
+        assert!(!blocks(&line, &wall));
+    }
+
+    #[test]
+    fn a_table_at_the_foot_of_a_flight_is_in_the_way() {
+        // #8893, case 2. A table 660 mm high and 300 deep stands on the first 300 mm of a flight that rises 7 in
+        // 10. The centre leaves it with the feet 210 up, and 329 mm further the feet are a step under its top:
+        // inside the body's reach. But the line climbed 210 mm of the table and left 450 undone.
+        let line = line_mm(&[[-1000, 0, 0], [0, 0, 0], [4000, 2800, 0]]);
+        assert!(blocks(&line, &solid([0, 300], [-500, 500], [0, 660])));
+        assert!(blocks(&line, &solid([0, 400], [-500, 500], [0, 660])));
+        // The flight's own box under the whole climb, and a first step 420 mm high the body walks out over: neither.
+        assert!(!blocks(&line, &solid([0, 4000], [-500, 500], [0, 2800])));
+        assert!(!blocks(&line, &solid([0, 300], [-500, 500], [0, 420])));
+    }
+
+    #[test]
+    fn a_wall_whose_face_the_body_walks_in_is_in_the_way_though_the_line_climbs_onto_it() {
+        // #8893, case 3. The line runs 4 m along a wall's face, 100 mm from it, with a standard body 240 mm in the
+        // wall; then straight up beside it and onto its top. The climb and the step onto the top by themselves are
+        // a ladder beside a deck, and carried. The walk along the face is not part of arriving at that pass.
+        let wall = solid([0, 5000], [-200, 0], [0, 1000]);
+        let along = |from: i64| {
+            line_mm(&[
+                [from, 0, 100],
+                [4000, 0, 100],
+                [4000, 1000, 100],
+                [4000, 1000, -100],
+            ])
+        };
+        assert!(blocks(&along(0), &wall));
+        assert!(!blocks(&along(0)[1..], &wall));
+        // The body's own width, 680 mm, along the line from the pass over the top (it begins 100 mm from the
+        // ladder): 500 mm along the face is within it, 600 mm is not.
+        assert!(!blocks(&along(3500), &wall));
+        assert!(blocks(&along(3400), &wall));
+    }
+
+    #[test]
+    fn a_block_the_feet_barely_rise_over_is_in_the_way() {
+        // #8893, case 4. The first block of the next flight up, 3000 to 3300 mm high, stands where a flight
+        // arrives. The feet pass over it from 2895 to 3005 mm, its top through the shin, and 299 mm after the
+        // centre leaves it they are a step under its top. The line climbs 110 mm over it and leaves 295 undone.
+        // No word about the floor the line arrives on is used: the same block is in the way wherever it stands.
+        let line = line_mm(&[[0, 2895, 0], [436, 3005, 0], [1936, 3383, 0]]);
+        assert!(blocks(&line, &solid([0, 436], [-500, 500], [3000, 3300])));
+        // A kerb the feet come within a step of the top of while over it is walked out over.
+        assert!(!blocks(&line, &solid([0, 436], [-500, 500], [3000, 3220])));
+    }
+
+    #[test]
+    fn two_runs_over_one_box_with_the_landing_outside_it_are_carried() {
+        // #8893, case 5. A flight of two runs in one box, 2700 mm high: up to half its height, out onto a half
+        // landing beyond its end, and back over it to its top. The first run leaves the box 1350 mm under its top
+        // and never comes near it, but the line is level from that pass to the second, which walks out on the top.
+        let flight = solid([0, 3000], [-1000, 1000], [0, 2700]);
+        let runs = |out: i64, up: i64| {
+            line_mm(&[
+                [0, 0, -500],
+                [3000, 1350 - up, -500],
+                [out, 1350 - up, -500],
+                [out, 1350 + up, 500],
+                [3000, 1350 + up, 500],
+                [0, 2700, 500],
+            ])
+        };
+        assert!(!blocks(&runs(3400, 0), &flight));
+        // A landing that rises 8 mm is level; one that rises 100 mm is a climb outside the box, and the first run
+        // is through it.
+        assert!(!blocks(&runs(3400, 4), &flight));
+        assert!(blocks(&runs(3400, 50), &flight));
+        // The landing's far side within the body's reach of the box's end, a metre along the line from either run:
+        // the body is in the box's end there.
+        assert!(!blocks(&runs(3341, 0), &flight));
+        assert!(blocks(&runs(3339, 0), &flight));
     }
 
     #[test]
