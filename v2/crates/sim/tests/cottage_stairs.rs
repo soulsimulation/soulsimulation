@@ -330,11 +330,11 @@ fn tag_of(own: &[Vec<i64>], ring: &[[i64; 2]; 4]) -> &'static str {
         })
 }
 
-/// What became of a body of `size` sent up each flight and down again: for each flight, `Ok` or where and why it
-/// stopped.
 /// Each flight, and `Ok` or where and why the body stopped.
 type Climbs = Vec<(Flight, Result<(), String>)>;
 
+/// What became of a body of `size` sent up each flight and down again: for each flight, `Ok` or where and why it
+/// stopped.
 fn climbs(text: &str, room: bool, size: Size) -> Climbs {
     let im = import_eden::load(text).expect("Eden loads");
     let (mut t, _) = common::town_reading(im, b"souls/cottage-stairs/1", room);
