@@ -1801,7 +1801,10 @@ impl<S: Store> Archiver<S> {
         for bundle in bundles {
             self.shelf.put(&bundle)?;
         }
-        for (k, v) in self.indexer.feed(&part.effects, &unseen, &self.bundler.after)? {
+        for (k, v) in self
+            .indexer
+            .feed(&part.effects, &unseen, &self.bundler.after)?
+        {
             self.put_view(&k, &v)?;
         }
         Ok(())

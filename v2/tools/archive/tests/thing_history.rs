@@ -390,8 +390,11 @@ fn started(store: &Memory, log: &Log, closed: ClosedKinds) {
     a.flush().expect("flushes");
 }
 
+/// A public file's key, and a node one of its rows names or a kind it counts.
+type Said<T> = Vec<(String, T)>;
+
 /// Every row of every public index file in `store`, and the kinds each count file counts.
-fn public_files(store: &Memory) -> (Vec<(String, Id)>, Vec<(String, String)>) {
+fn public_files(store: &Memory) -> (Said<Id>, Said<String>) {
     let (mut rows, mut counted) = (Vec::new(), Vec::new());
     for key in store.list(&format!("{PREFIX}history/")).expect("lists") {
         let bytes = store.get(&key).expect("get").expect("there").bytes;
@@ -422,9 +425,9 @@ fn a_remade_index_leaves_no_old_file_that_says_what_went_inside() {
     // The next world day: the cup goes into the chest, and nothing else happens that day.
     l.at += replica::history::DAY;
     l.carry(cup, (chest, None), ada, key(), vec![]);
-    // The day after: a body comes, so the remake passes the day the cup went in.
+    // The day after: a mug is made in the open, so the remake passes the day the cup went in.
     l.at += replica::history::DAY;
-    let b = l.body(2);
+    let mug = l.make("souls:cup", ground, Audience::Everyone, ada);
 
     let store = Memory::default();
     started(&store, &l, ClosedKinds::default());
@@ -442,7 +445,10 @@ fn a_remade_index_leaves_no_old_file_that_says_what_went_inside() {
     started(&store, &l, closed());
     let (rows, counted) = public_files(&store);
     assert_eq!(said(&rows), [day(0)], "only the take in the open is said");
-    assert!(rows.iter().any(|(k, n)| *k == day(2) && *n == b), "{rows:?}");
+    assert!(
+        rows.iter().any(|(k, n)| *k == day(2) && *n == mug),
+        "{rows:?}"
+    );
     let day_one: Vec<_> = counted
         .iter()
         .filter(|(k, _)| k.ends_with("/counts/day/00000001"))
@@ -451,7 +457,10 @@ fn a_remade_index_leaves_no_old_file_that_says_what_went_inside() {
     // Started once more, the files are the same: a blank file is not written again.
     let before = store.list(PREFIX).expect("lists");
     let bytes = |s: &Memory| -> Vec<Vec<u8>> {
-        before.iter().map(|k| s.get(k).unwrap().unwrap().bytes).collect()
+        before
+            .iter()
+            .map(|k| s.get(k).unwrap().unwrap().bytes)
+            .collect()
     };
     let was = bytes(&store);
     started(&store, &l, closed());
