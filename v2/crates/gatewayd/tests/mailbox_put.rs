@@ -16,7 +16,7 @@ use gatewayd::{Gateway, Log, mailbox, socket, world_link};
 use replica::edit::wire::{Asked, VERB, parameters_of};
 use replica::effects::Actor;
 use replica::encode::{Name, Value, encode, to_hex};
-use replica::ids::{Id, Scope};
+use replica::ids::{Id, Scope, Version};
 use replica::intents::{Hello, Intent, PROTOCOL};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UnixListener};
@@ -240,6 +240,12 @@ async fn an_agents_question_for_the_kept_edits_is_told_to_the_owner_as_a_questio
     })
     .await
     .expect("the agent is given the message");
+    let basis = Version {
+        lineage: Scope([4; 16]),
+        zone: Id::new(Scope([4; 16]), 0).unwrap(),
+        epoch: 1,
+        sequence: 1,
+    };
     for (sequence, asked, told) in [
         (1, Asked::Kept(0), mailbox::ASKS_KEPT),
         (2, Asked::Kept(41), mailbox::ASKS_KEPT),
@@ -251,7 +257,7 @@ async fn an_agents_question_for_the_kept_edits_is_told_to_the_owner_as_a_questio
             target: None,
             parameters: parameters_of(&asked),
             sequence,
-            basis: Value::Uint(0),
+            basis: basis.to_value(),
             expiry: i64::MAX,
             resources: Vec::new(),
             fallbacks: Vec::new(),
