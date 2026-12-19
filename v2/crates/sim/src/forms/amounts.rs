@@ -1224,31 +1224,47 @@ impl Cx<'_> {
                 *leave,
                 self.reserved,
             ),
-            // #8219: what the body holds of the kind, every one, each removed with what it holds; none held writes
-            // nothing and is never refused. One another run of the body's holds (reserved) stays in its hand.
+            // #8219: what the body holds of the kind, every one, each removed with what it holds. One another run of
+            // the body's holds (reserved) stays in its hand. None held is refused `not-held` (#8880), as a transfer
+            // out of what is held, but never in a leave: there it writes nothing, so a leave stays always accepted.
             // One that still holds some of what the form moves out of it is kept (#8854).
-            Bound::RemoveHeld { kind, moved } => Ok(self
-                .view
-                .held_by(self.body)
-                .into_iter()
-                .filter(|t| {
-                    self.view
-                        .kind(*t)
-                        .is_some_and(|k| plain(k.as_str()) == plain(kind.as_str()))
-                })
-                .filter(|t| !self.reserved.iter().any(|r| self.view.within(*r, *t)))
-                .filter(|t| !still_holds(&self.view, self.limits, *t, moved))
-                .map(|thing| {
-                    (
-                        thing,
-                        self.view.audience(thing),
-                        Body::Changes(vec![ChangeRec {
-                            change: Change::Remove { node: thing },
-                            rest: Rest::new(),
-                        }]),
-                    )
-                })
-                .collect()),
+            Bound::RemoveHeld { kind, moved, leave } => {
+                let held: Vec<Id> = self
+                    .view
+                    .held_by(self.body)
+                    .into_iter()
+                    .filter(|t| {
+                        self.view
+                            .kind(*t)
+                            .is_some_and(|k| plain(k.as_str()) == plain(kind.as_str()))
+                    })
+                    .filter(|t| !self.reserved.iter().any(|r| self.view.within(*r, *t)))
+                    .collect();
+                if held.is_empty() && !leave {
+                    return refuse(
+                        "not-held",
+                        format!(
+                            "{} holds no {}; next: take one in hand, then ask again",
+                            show(self.body),
+                            plain(kind.as_str())
+                        ),
+                    );
+                }
+                Ok(held
+                    .into_iter()
+                    .filter(|t| !still_holds(&self.view, self.limits, *t, moved))
+                    .map(|thing| {
+                        (
+                            thing,
+                            self.view.audience(thing),
+                            Body::Changes(vec![ChangeRec {
+                                change: Change::Remove { node: thing },
+                                rest: Rest::new(),
+                            }]),
+                        )
+                    })
+                    .collect())
+            }
             Bound::Take { what } => {
                 let thing = self.of(*what);
                 crate::slots::hands::not_held_by_another(

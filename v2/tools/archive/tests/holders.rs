@@ -1,0 +1,33 @@
+//! #8851: the archiver keeps who a body's Soul is and what is a crew, and searches no list of links for them. What it
+//! writes is what it wrote when it searched.
+
+use archive::{changes, script};
+
+/// The whole store of random histories, live, over a restart and made again: the sums are of the build that searched
+/// every link for each change (main at f504917afa). History 5 is left out: from main's engine
+/// it did not finish in four minutes (see #8851).
+#[test]
+fn random_histories_are_archived_as_when_every_link_was_searched() {
+    let (mut sums, mut rows) = (Vec::new(), Vec::new());
+    for seed in 1..=4 {
+        let w = script::world(2, 5, None);
+        let kinds = ["souls:body", "souls:cup", "souls:room"].map(|k| w.kinds[k].clone());
+        let made = changes::archived(seed, &w.header, w.tree, kinds.to_vec(), 300).unwrap();
+        println!("seed {seed}: {} {:?}", made.sum, made.rows);
+        rows.extend(made.rows.into_keys());
+        sums.push(made.sum);
+    }
+    // Between them the histories write each sort of row a change of holder has.
+    for kind in ["taken", "given", "lifted", "set-down", "put", "made"] {
+        let kind = format!("souls:{kind}");
+        assert!(rows.contains(&kind), "{kind}: {rows:?}");
+    }
+    assert_eq!(sums, SUMS);
+}
+
+const SUMS: [&str; 4] = [
+    "5dbf282103f66c10e1132178b58e8525427adc289582ff45f2417ffbc493e335",
+    "2500546adc87f2dfbe072b5c669c9e16cfb9b1f9d98f76db66e49b8d7f31caf6",
+    "3d77b67d32f1d1b624102fd59e35e470d79347aa97c1394f223b7bdecfee28ea",
+    "9d1aed216ea543fc4550ac73e00c2804d263172278c33ed7fcdeee966a34324d",
+];

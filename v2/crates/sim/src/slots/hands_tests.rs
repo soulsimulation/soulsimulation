@@ -821,7 +821,7 @@ fn i8632_a_thing_gone_by_contact_is_named_by_its_kind_and_one_never_there_by_its
     let mut w = world();
     let never = id(99);
     let unknown = format!(
-        "{} is not in the world (gone since it was seen, or never was); next: find one like it, then ask again",
+        "{} is not in the world as you see it (gone since it was seen, out of sight, or never was); next: find one like it, then ask again",
         show(never)
     );
     let r = w
