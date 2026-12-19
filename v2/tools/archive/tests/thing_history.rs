@@ -757,24 +757,19 @@ fn an_activity_that_starts_is_not_told_as_a_thing_made() {
 fn an_event_is_judged_by_the_changes_it_explains() {
     let mut l = Log::new();
     let (ground, everyone, world) = (l.ground, Audience::Everyone, Actor::World);
-    let ada = Actor::Soul(soul(1));
-    l.body(1);
     let chest = l.make("souls:room", ground, everyone, world);
     let inside = l.make("souls:cup", chest, everyone, world);
     let open = l.make("souls:cup", ground, everyone, world);
-    l.part(vec![entry(
-        open,
-        ada,
-        "souls:both",
-        vec![set(inside), set(open)],
-    )]);
+    let both = vec![set(inside), set(open)];
+    l.part(vec![entry(ground, god(), "souls:both", both)]);
     let first = Some(Event {
         changes: vec![0],
         ..event("souls:inside-only", BTreeMap::new())
     });
     let list = changes(vec![set(inside), set(open)]);
-    l.part(vec![(open, ada, everyone, list, first)]);
-    assert_eq!(told(&indexed(&l, closed())), [("souls:both", open, ada)]);
+    l.part(vec![(ground, god(), everyone, list, first)]);
+    let told_now = indexed(&l, closed());
+    assert_eq!(told(&told_now), [("souls:both", ground, god())]);
 }
 
 /// #8870 (4): a thing that leaves for the chest and comes back within one part is in the open for the rest of it; one
@@ -806,7 +801,7 @@ fn a_return_and_a_landing_are_judged_where_the_thing_ends_up() {
     let t = l.id();
     l.part(vec![
         (cup, ada, everyone, leave(t, cup, chest), None),
-        (chest, ada, everyone, back(t), None),
+        (ground, ada, everyone, back(t), None),
         entry(cup, ada, "souls:form-move", vec![]),
     ]);
     let mut shown = vec![(l.at / 1_000_000, "souls:form-move".to_owned(), cup, ada)];
