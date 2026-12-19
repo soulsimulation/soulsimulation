@@ -783,7 +783,7 @@ impl Activities {
                 name: "give.not-held",
                 detail: format!("{} is gone", show(thing)),
             })?;
-        let needs = usize::from(occupies(tree, &self.rules, &kind).unwrap_or(1).max(1));
+        let needs = usize::from(occupies(&self.rules, &kind).unwrap_or(1).max(1));
         let Some(hand) = free.first().filter(|_| free.len() >= needs) else {
             // #8867: a hand on a crew's load is not free either; leaving the crew frees it.
             let detail = match crate::slots::hands::on_load(tree, body) {

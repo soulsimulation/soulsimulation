@@ -95,14 +95,9 @@ pub fn in_slot(tree: &Tree, parent: Id, slot: u64) -> Option<Id> {
         .map(|n| n.id())
 }
 
-/// The hands a thing of kind `kind` (full name) occupies when held: 1 or 2, or none when it is not held in a hand. A
-/// kind the world's boot rules do not hold is read where the world defines it (#8867: a creator's two-handed kind was
-/// counted as one).
-pub fn occupies(tree: &Tree, rules: &Rules, kind: &str) -> Option<u8> {
-    match rules.kinds.get(kind) {
-        Some(k) => k.hands,
-        None => replica::kinds::defined::kind_named(tree, kind).and_then(|k| k.hands),
-    }
+/// The hands a thing of kind `kind` (full name) occupies when held: 1 or 2, or none when it is not held in a hand.
+pub fn occupies(rules: &Rules, kind: &str) -> Option<u8> {
+    rules.kinds.get(kind).and_then(|k| k.hands)
 }
 
 /// `body`'s hands that are free, as the tree stands (#8867): the one answer to whether a body has a hand free. A hand is
@@ -112,7 +107,7 @@ pub fn occupies(tree: &Tree, rules: &Rules, kind: &str) -> Option<u8> {
 pub fn free_hands(tree: &Tree, rules: &Rules, body: Id, all: &[Hand]) -> Vec<Hand> {
     let fills = |t: Id| {
         let kind = tree.handle(t).and_then(|x| tree.node(x));
-        if kind.is_some_and(|n| occupies(tree, rules, n.kind().as_str()) == Some(2)) {
+        if kind.is_some_and(|n| occupies(rules, n.kind().as_str()) == Some(2)) {
             2
         } else {
             1
@@ -274,11 +269,11 @@ pub fn still_off_load(c: &Controller, tree: &Tree, rules: &Rules, effects: &[Eff
         // What its hands hold once all of these are written, each thing by the hands it takes.
         let takes = |thing: Id, made: Option<&str>| {
             let hands = match made {
-                Some(kind) => occupies(tree, rules, kind),
+                Some(kind) => occupies(rules, kind),
                 None => tree
                     .handle(thing)
                     .and_then(|h| tree.node(h))
-                    .and_then(|n| occupies(tree, rules, n.kind().as_str())),
+                    .and_then(|n| occupies(rules, n.kind().as_str())),
             };
             usize::from(hands.unwrap_or(1).max(1))
         };
@@ -578,7 +573,7 @@ impl Holding {
             return refuse("take-needs-hands", format!("{} has no hands", show(body)));
         }
         let (kind, ..) = node_of(cx.tree, thing, None)?;
-        let Some(need) = occupies(cx.tree, &cx.log.rules, kind.as_str()) else {
+        let Some(need) = occupies(&cx.log.rules, kind.as_str()) else {
             return refuse(
                 "thing-not-carried",
                 format!("{} is not held in a hand", show(thing)),
