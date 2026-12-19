@@ -478,8 +478,8 @@ fn i8860_a_soul_in_a_standing_place_takes_a_hold_overhead_from_the_place() {
     assert_eq!(t.seat, Some(spot()), "still in the place");
 }
 
-/// The can 1.2 m east of the lift's cabin seat at its far stop.
-fn can_by_the_far_stop() -> Id {
+/// The can 1.2 m east of the lift's cabin seat at its low stop.
+fn can_by_the_stop() -> Id {
     id(8862)
 }
 
@@ -513,7 +513,7 @@ fn asked(
         .map(|f| (answer_in(&f).1, words_in(&f)))
 }
 
-/// A Soul seated in the lift's cabin, at its far stop, asks for a can 1.2 m from its seat: inside the old 1.5 m and
+/// A Soul seated in the lift's cabin, back at its low stop after a lap, asks for a can 1.2 m from its seat: inside the old 1.5 m and
 /// beyond a seated arm. A cabin's seat is left only by the lift's own form, so the body gets no rise and its legs
 /// are the seat's: measured by the arm, the take asked a walk of them and ended `resource-held`. Its arm is not
 /// measured there: the can is taken as before, the Soul still in its seat.
@@ -522,39 +522,36 @@ fn i8860_a_soul_seated_on_a_thing_that_moves_takes_as_before() {
     let made = || {
         let mut all = built();
         all.push(create(
-            can_by_the_far_stop(),
+            can_by_the_stop(),
             CAN,
             ground(),
-            Vec3::new(lift_at().x + 1_200_000, 0, lift_at().z + 4_000_000),
+            Vec3::new(lift_at().x + 1_200_000, 0, lift_at().z),
         ));
         world_of(zone_place(), all)
     };
     let run = lockstep_on(made(), bodies);
-    // Boarded by 7 s; the cabin leaves 8 s in and stands at its far stop from 12 s to 20 s.
+    // Boarded by 7 s; the cabin leaves 8 s in, stands at its far stop from 12 s to 20 s, and is back at its low
+    // stop from 24 s to 32 s, the Soul still in its seat.
     let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
     println!("#8860 rider boards: {boarded:?}");
     assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
     let (done, ran) = std::sync::mpsc::channel();
     run.world
         .events
-        .send(answers::Event::RunTo { tick: 255, done })
+        .send(answers::Event::RunTo { tick: 495, done })
         .unwrap();
     ran.recv().unwrap();
-    let took = asked(&run, 2, "test:take", can_by_the_far_stop(), 260, 340);
+    let took = asked(&run, 2, "test:take", can_by_the_stop(), 500, 580);
     let r = run.replay_on(made());
     println!(
         "#8860 rider takes: {took:?}; the can's parent {:?}, the rider's {:?}",
-        parent(&r, can_by_the_far_stop()),
+        parent(&r, can_by_the_stop()),
         parent(&r, w1())
     );
     run.stop();
     let (answer, words) = took.expect("the take ended within 4 s");
     assert_eq!(answer.map(|_| ()), Ok(()), "{words}");
-    assert_eq!(
-        parent(&r, can_by_the_far_stop()).0,
-        Some(w1()),
-        "in the hand"
-    );
+    assert_eq!(parent(&r, can_by_the_stop()).0, Some(w1()), "in the hand");
     assert_eq!(
         parent(&r, w1()),
         (Some(lift()), Some(1)),
