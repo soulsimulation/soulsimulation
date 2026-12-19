@@ -262,7 +262,7 @@ function asDrawn(want: Record<string, boolean | number | string> | undefined, e:
 export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyMap<string, Record<string, boolean | number | string>>, weather: OldWeather | null, at: number,
   ticks: ReadonlyMap<string, number> = new Map(), moved: ReadonlyMap<string, Placed> = new Map(), tilted: Set<string> = new Set(),
   hidden: ReadonlyMap<string, number> = new Map(), stash: Map<string, EntityLike> = new Map(), ground?: string | null,
-  holding: ReadonlySet<string> = new Set(), handOut: Set<string> = new Set(), only?: ReadonlySet<string>): WorldDiff | null {
+  holding: ReadonlySet<string> = new Set(), handOut: Set<string> = new Set(), only?: ReadonlySet<string>, removing: (id: string, after: number) => boolean = () => false): WorldDiff | null {
   const m = layer?.model, seq = layer?.seq;
   if (!m || typeof seq !== 'number') return null;
   const upserts: unknown[] = [], removes: string[] = [], handed: string[] = [];
@@ -275,9 +275,13 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
     // #8364: one taken into a hand leaves the layer at once, as the hand has it (and is drawn at once where it is set down)
     if (holding.has(id)) { handed.push(id); handOut.add(id); }
   }
-  // #8850, #8874: kept as the layer last drew it, also once drawn again: a removal still in the page's log (this one's, or the
-  // creators' kinds') may yet take it out, and it is drawn again from here
-  for (const id of stash.keys()) { const e = m.entities.get(id); if (e) stash.set(id, e); }
+  // #8850, #8874: one drawn again is kept, as the layer now draws it, while a removal in the page's log (this one's, or the
+  // creators' kinds') may yet take it out: it is drawn again from here. Then it is dropped. (One out of the layer keeps it.)
+  for (const id of stash.keys()) {
+    const e = m.entities.get(id);
+    if (!e || hidden.has(id)) continue;
+    if (handOut.has(id) || removing(id, seq)) stash.set(id, e); else stash.delete(id);
+  }
   for (const id of new Set([...things.keys(), ...moved.keys(), ...stash.keys()])) {
     if (hidden.has(id) || (only && !only.has(id))) continue;
     const back = !m.entities.has(id), e = m.entities.get(id) ?? stash.get(id), to = moved.get(id);
@@ -341,6 +345,9 @@ export class WorldState {
   /** #8850: whether a thing that leaves the world still has changes the picture has not reached (take-parts.ts): it stays
    *  until they and its leaving are drawn (`hand`). */
   keeps: (id: string) => boolean = () => false;
+  /** #8874: whether a diff in the page's log after sequence `after` removes entity `id` (EdgeLog.removes): the layer may still
+   *  apply it. */
+  removing: (id: string, after: number) => boolean = () => false;
   /** Node id → its old entity id, for every thing of the captured world the stream has shown. */
   private readonly captured = new Map<string, string>();
   /** The take tick each state was read at (a part's end; 0 from a snapshot); '' is the weather's. */
@@ -454,7 +461,7 @@ export class WorldState {
     this.check(layer);
     if (layer?.model && this.capturedGround === undefined) this.capturedGround = layer.fromStream ? null : layer.model.state?.ground?.palette ?? null;
     const ground = this.ground === null ? this.capturedGround : this.ground;
-    return worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, ground, this.holding, this.handOut);
+    return worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, ground, this.holding, this.handOut, undefined, this.removing);
   }
 
   /** #8850: these things as the picture has them now, and those gone from the world by now: the diff that puts them, and what
@@ -464,7 +471,7 @@ export class WorldState {
     for (const [id, o] of this.captured) if (within(this.nodes, id, ids)) only.add(o);
     this.frames(nodes);
     for (const id of removed) this.remove(id, 0);
-    return only.size ? worldDiff(layer, this.things, this.weather, 0, this.ticks, this.moved, this.tilted, this.hidden, this.stash, undefined, this.holding, this.handOut, only) : null;
+    return only.size ? worldDiff(layer, this.things, this.weather, 0, this.ticks, this.moved, this.tilted, this.hidden, this.stash, undefined, this.holding, this.handOut, only, this.removing) : null;
   }
 
   /** K5 (0.135): the moving frames as they stand at the time the page draws (take-parts.ts CarriedParts.frames): a
@@ -512,5 +519,9 @@ export class EdgeLog<T = unknown> {
     if (diff) this.world = appendEdge(this.world, diff);
     if (diff || speech !== this.speech) { this.speech = speech; this.edge = [...speech, ...this.world]; }
     return this.edge;
+  }
+  /** #8874: whether a diff in it after sequence `after` removes entity `id` (the layer applies none at or before its own). */
+  removes(id: string, after: number): boolean {
+    return this.world.some((d) => { const w = d as { seq?: number; diff?: { removes?: readonly string[] } }; return (w.seq ?? 0) > after && !!w.diff?.removes?.includes(id); });
   }
 }

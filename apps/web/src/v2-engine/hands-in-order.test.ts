@@ -106,7 +106,7 @@ async function page(steps: Step[], { made = false, delay = 1.2, full = NaN } = {
   };
   /** What body `id` is last said to hold (its prop). */
   const prop = (id: string) => (bridge as unknown as { tracks: Map<string, { held: { prop: unknown }[] }> }).tracks.get(id)!.held.at(-1)?.prop ?? null;
-  return { play, draw, truth, parts, prop, end: () => { setHandStep(null); layer.dispose(); } };
+  return { play, draw, truth, parts, world, prop, end: () => { setHandStep(null); layer.dispose(); } };
 }
 
 const sorts = [['a thing of the captured world', false], ["a thing of a creator's kind", true]] as const;
@@ -229,6 +229,17 @@ for (const [what, made] of sorts) {
 
   // (each from its last step and the timer's step after the tab is shown: before it, the picture may show a thing put in a
   // slot or taken out of the world when the part that says so is read, not this task's)
+  test(`#8874: ${what} gone and back, shown and hidden, leaves no kept copy of it once all is drawn`, async () => {
+    const away = (back: Step['to']): Step[] => [{ at: 2.3, to: 'b.7' }, { at: 3.15, to: 2 }, { at: 3.999, to: 'gone' }, { at: 4.42, to: back }, { at: 5.6, to: 'b.8' }, { at: 6.2, to: 1 }];
+    for (const [steps, hidden] of [[away(2), undefined], [away('b.7'), [3.5, 6.8]], [[{ at: 2.999, to: 'gone' }, { at: 3.638, to: 1 }, { at: 3.66, to: 'b.8' }, { at: 4.059, to: 2 }], [2.8, 5.4]]] as [Step[], [number, number] | undefined][]) {
+      const p = await page(steps, { made });
+      try {
+        p.play(9, hidden);
+        assert.equal((p.world as unknown as { stash: Map<string, unknown> }).stash.size, 0, `${JSON.stringify(steps.map((x) => x.to))}${hidden ? ', hidden' : ''}`);
+      } finally { p.end(); }
+    }
+  });
+
   test(`#8874: ${what} that comes and goes while the tab is hidden ends where the world has it, also when two diffs have one sequence`, async () => {
     assert.deepEqual((await run([{ at: 2.999, to: 'gone' }, { at: 3.857, to: 2 }, { at: 4.499, to: 'gone' }, { at: 5.073, to: 1 }, { at: 5.499, to: 'gone' }, { at: 6.043, to: 1 }], 8.2, [3.7, 6.7])).filter((w) => parseFloat(w) > 6.05), []);
     assert.deepEqual((await run([{ at: 2.499, to: 'gone' }, { at: 3.307, to: 1 }, { at: 3.489, to: 'b.7' }, { at: 3.795, to: 'b.8' }, { at: 4.136, to: 'b.7' }, { at: 4.499, to: 'gone' }], 7.7, [3.55, 6.2])).filter((w) => parseFloat(w) > 5.25), [], 'gone at the end');
