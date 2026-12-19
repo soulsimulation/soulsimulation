@@ -420,6 +420,24 @@ fn sweep(t: &sim::walk::town::Town, what: &str) -> BTreeSet<String> {
                 );
                 continue;
             }
+            // TEMPORARY (#8893 working dump, removed before the pull request is ready).
+            {
+                let hit: Vec<String> = met(&l.line, &all, ROOM)
+                    .iter()
+                    .map(|m| {
+                        let s = &all[m.solid];
+                        format!("{:?};{};{}", s.ring, s.y0, s.y1)
+                    })
+                    .collect();
+                println!(
+                    "XDUMP|{what}|{}|{:?}|{:?}|{:?}|{}",
+                    label(&t.tree, h),
+                    l.kind,
+                    now.blocked,
+                    l.line.iter().map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>(),
+                    hit.join("#")
+                );
+            }
             let e = by.entry(format!("{:?}", l.kind)).or_default();
             e[0] += 1;
             for (k, reach) in [CENTRE, BODY, ROOM].into_iter().enumerate() {
