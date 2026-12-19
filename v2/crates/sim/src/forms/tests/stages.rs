@@ -3,7 +3,7 @@
 //! and holds nobody, and a second Soul finishes it from the thing's own state.
 
 use super::*;
-use crate::forms::{Stages, bind_stages, holders, reservations};
+use crate::forms::{Stage, Stages, bind_stages, holders, reservations};
 use replica::effects::{ChangeRec, Envelope, Rest};
 use replica::world_model::{Audience, Draft, Node, plain};
 
@@ -334,5 +334,53 @@ fn a_long_form_run_whole_commits_each_stage_once_in_its_own_entry() {
     assert_eq!(
         bind_stages(&bad, "make").map_err(|r| r.name),
         Err("stage-field-unknown")
+    );
+}
+
+/// #8860: a later stage is measured by how the body is held when that stage begins, not when the run began. The run
+/// begins with the body on the floor; its first stage takes a standing place; its second approaches and takes. The
+/// world is asked the hand's reach for a body standing in a place. Before, the second stage's runner was never told,
+/// and asked as for a seated body.
+#[test]
+fn i8860_a_later_stage_is_measured_by_how_the_body_is_held_then() {
+    use replica::host::Held;
+    use skills::form_runner::{Effect as Fx, Of, Step};
+    let (mut b, body, chair, slot, _) = seat_bench();
+    b.snap.within = true;
+    let stages = Stages {
+        field: STAGE,
+        list: vec![
+            Stage {
+                steps: vec![Step::Sit {
+                    slot,
+                    lie: false,
+                    stand: true,
+                    on: None,
+                }],
+                effects: Vec::new(),
+            },
+            Stage {
+                steps: vec![
+                    Step::WalkTo {
+                        point: Name::new("souls:thing").expect("a name"),
+                        at: Vec3::ZERO,
+                        on: None,
+                        approach: true,
+                        face: None,
+                    },
+                    Step::Hand,
+                ],
+                effects: vec![Fx::Take { what: Of::This }],
+            },
+        ],
+    };
+    b.start_long(body, chair, &stages, intent(body, 0));
+    b.run(30_000_000);
+    let asked = b.snap.held_asked.borrow().clone();
+    println!("#8860 stages: asked as {asked:?}");
+    assert!(!asked.is_empty(), "the second stage asked the hand's reach");
+    assert!(
+        asked.iter().all(|h| *h == Held::Standing),
+        "asked as for a body standing in its place: {asked:?}"
     );
 }

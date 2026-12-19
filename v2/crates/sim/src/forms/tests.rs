@@ -104,9 +104,21 @@ struct Snap {
     /// Moves every round's point this much farther along x than the distance has it (#7374): a thing whose box is
     /// in reach while the point it is held by is not.
     round_off: i64,
+    /// How each ask of a hand's reach said the body was held, in order (#8860).
+    held_asked: std::cell::RefCell<Vec<replica::host::Held>>,
 }
 
 impl Geometry for Snap {
+    fn hand_reach(
+        &self,
+        _: Id,
+        _: Id,
+        _: Option<Vec3>,
+        held: replica::host::Held,
+    ) -> Option<replica::host::HandReach> {
+        self.held_asked.borrow_mut().push(held);
+        None
+    }
     fn within_reach(&self, _: Id, _: Id) -> Option<bool> {
         self.within.then_some(true)
     }
