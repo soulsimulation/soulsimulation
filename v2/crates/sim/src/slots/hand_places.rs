@@ -163,15 +163,15 @@ pub const SHOULDER_SEATED_HIGH: i64 = 600_000;
 /// seated body neither crouches nor stands up to reach.
 pub const SHOULDER_SEATED_LOW: i64 = 350_000;
 
-/// [`from_shoulder`] for a body seated at `seat` (#8860): its shoulder stays over its seat's point, between bent
+/// [`from_shoulder`] for a body seated at `sat` (#8860): its shoulder stays over its seat's point, between bent
 /// forward and upright ([`SHOULDER_SEATED_LOW`], [`SHOULDER_SEATED_HIGH`]), each scaled by the build's height.
-pub fn from_seated_shoulder(seat: Vec3, place: Vec3, build: Build) -> i64 {
+pub fn from_seated_shoulder(sat: Vec3, place: Vec3, build: Build) -> i64 {
     let (lo, hi) = (
-        seat.y + scaled(build, SHOULDER_SEATED_LOW),
-        seat.y + scaled(build, SHOULDER_SEATED_HIGH),
+        sat.y + scaled(build, SHOULDER_SEATED_LOW),
+        sat.y + scaled(build, SHOULDER_SEATED_HIGH),
     );
     with_height(
-        flat([seat.x, seat.z], [place.x, place.z]),
+        flat([sat.x, sat.z], [place.x, place.z]),
         (place.y - hi).max(lo - place.y).max(0),
     )
 }
@@ -685,12 +685,12 @@ mod tests {
                 assert!(from_shoulder(Vec3::ZERO, hold(far + 2_000), b) > arm(b));
             }
         }
-        // Seated 0.45 m up, a cup on the floor 0.6 m off is out of the seated arm and within the standing one's.
-        let seat = Vec3::new(0, 450_000, 0);
-        let cup = Vec3::new(600_000, 0, 0);
-        assert!(from_seated_shoulder(seat, cup, std) > arm(std));
-        assert!(from_shoulder(Vec3::ZERO, cup, std) <= arm(std));
-        // A cup on a table beside the seat, 0.6 m off and 0.8 m up, is taken seated.
-        assert!(from_seated_shoulder(seat, Vec3::new(600_000, 800_000, 0), std) <= arm(std));
+        // Seated 0.45 m up, a thing on the floor 0.6 m off is out of the seated arm and within the standing one's.
+        let sat = Vec3::new(0, 450_000, 0);
+        let low = Vec3::new(600_000, 0, 0);
+        assert!(from_seated_shoulder(sat, low, std) > arm(std));
+        assert!(from_shoulder(Vec3::ZERO, low, std) <= arm(std));
+        // A thing on a table beside it, 0.6 m off and 0.8 m up, is taken seated.
+        assert!(from_seated_shoulder(sat, Vec3::new(600_000, 800_000, 0), std) <= arm(std));
     }
 }
