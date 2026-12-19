@@ -221,24 +221,33 @@ fn whole(name: &str, header: &Header, tree: Tree, kind: &Name) {
 }
 
 fn main() {
-    let mut worlds = Vec::new();
-    let w = script::world(2, 5, None);
-    let kinds = ["souls:body", "souls:cup", "souls:room"].map(|k| w.kinds[k].clone());
-    worlds.push(("scripted", w.header.clone(), w.tree, kinds.to_vec()));
-    if let Some(path) = std::env::args().nth(1) {
-        let text = std::fs::read_to_string(path).expect("the facts");
-        let im = import_eden::load(&text).expect("the facts load");
-        let header = import_eden::header(im.nodes["world"], &im.rules).expect("a header");
-        let kinds = header.kinds[..3].to_vec();
-        worlds.push(("Eden", header, im.tree, kinds));
-    }
-    for (name, header, tree, kinds) in &mut worlds {
+    let facts = std::env::args()
+        .nth(1)
+        .map(|path| std::fs::read_to_string(path).expect("the facts"));
+    // Each world made afresh, as each history starts from a world nothing has saved yet.
+    let make = |eden: bool| {
+        if eden {
+            let im = import_eden::load(facts.as_deref().expect("the facts")).expect("the facts load");
+            let header = import_eden::header(im.nodes["world"], &im.rules).expect("a header");
+            let kinds = header.kinds[..3].to_vec();
+            ("Eden", header, im.tree, kinds)
+        } else {
+            let w = script::world(2, 5, None);
+            let kinds = ["souls:body", "souls:cup", "souls:room"].map(|k| w.kinds[k].clone());
+            ("scripted", w.header.clone(), w.tree, kinds.to_vec())
+        }
+    };
+    let eden: Vec<bool> = std::iter::once(false)
+        .chain(facts.is_some().then_some(true))
+        .collect();
+    for e in eden.iter().copied() {
         for seed in 1..=8 {
-            let copy = base(header, tree).and_then(|b| b.tree()).expect("a copy");
-            let made = archived(seed, header, copy, kinds.clone(), 400).expect("archived");
+            let (name, header, tree, kinds) = make(e);
+            let made = archived(seed, &header, tree, kinds, 400).expect("archived");
             println!("{name}, history {seed}: {} {:?}", made.sum, made.rows);
         }
     }
+    let worlds: Vec<_> = eden.iter().copied().map(make).collect();
     for (name, header, tree, kinds) in &worlds {
         table(name, header, tree, &kinds[1]);
     }
