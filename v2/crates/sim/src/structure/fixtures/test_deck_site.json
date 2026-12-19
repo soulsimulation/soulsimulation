@@ -118,7 +118,10 @@
   "sheet": {
    "admits": "thing",
    "kinds": [
-    "mars:test_sheet"
+    "mars:test_sheet",
+    "mars:test_mat",
+    "mars:test_ring_a",
+    "mars:test_ring_b"
    ],
    "most": 1,
    "at_mm": [

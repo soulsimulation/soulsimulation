@@ -339,7 +339,7 @@ fn tree_rules() -> TreeRules {
             ),
             (fullname(WALKER), k("family", &[], &[1, 2], None)),
             (fullname(VESSEL), k("thing", &[], &[], Some(1))),
-            (fullname(RACK), k("thing", &[], &[1], None)),
+            (fullname(RACK), k("thing", &[], &[1, 2, 3], None)),
             (fullname(PLANK), k("thing", &[], &[], Some(2))),
             (fullname(PAIR), k("activity", &[], &[], None)),
             (fullname(CARRY), k("activity", &[], &[1], None)),
