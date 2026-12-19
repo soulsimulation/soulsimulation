@@ -1225,7 +1225,8 @@ fn w3c_existing_text_store_redactions_refresh_publication_and_store_only_rebuild
     );
     assert_eq!(
         fresh,
-        archive::rebuild_bundles_with_redactions(&fetched, text.redactions()).unwrap()
+        archive::rebuild_bundles_with_redactions(&fetched, text.redactions(), Default::default())
+            .unwrap()
     );
     for bundle in &fresh {
         w3c_vectors(&fork.header, bundle);

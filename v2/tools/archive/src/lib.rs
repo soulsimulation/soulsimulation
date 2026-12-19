@@ -32,9 +32,10 @@ use directoryd::directory::store::{Store, When};
 use miniz_oxide::deflate::compress_to_vec;
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
 use replica::audience::{REFERENCE, WORDS};
-use replica::effects::{Header, Part, Refusal, State, read_id};
+use replica::effects::{Effect, Header, Part, Refusal, State, read_id};
 use replica::encode::{Name, Value, decode, encode};
 use replica::history::events::{ClosedKinds, Indexer};
+use replica::history::shown::Shown;
 use replica::history::{Bundle, DayIndex, WINDOW_LEAST, day_of, public_snapshot};
 use replica::ids::{Id, sha256};
 use replica::stream::public::{Projection, project, touched};
@@ -894,8 +895,11 @@ struct BasedHistory {
 pub struct Bundler {
     header: Option<Header>,
     redactions: Redactions,
+    /// The world before and after the effect being fed: as the public has it, with what is in a closed container left
+    /// out, when `shown` follows the whole of it (#8861).
     before: State,
     after: State,
+    shown: Option<Shown>,
     root: Id,
     open: Option<(i64, Value, View)>,
     based: Option<BasedHistory>,
@@ -912,6 +916,7 @@ impl Bundler {
             redactions: Redactions::default(),
             before: s.clone(),
             after: s,
+            shown: None,
             root,
             open: None,
             based: None,
@@ -931,6 +936,7 @@ impl Bundler {
             redactions,
             before: state.clone(),
             after: state,
+            shown: None,
             root: tree
                 .node(tree.root())
                 .ok_or_else(|| Refusal {
@@ -947,6 +953,39 @@ impl Bundler {
             stale: false,
         })
     }
+    /// A bundler not yet fed, to tell nothing of what is inside a thing of a `closed` kind (#8861).
+    pub fn keeping(mut self, closed: ClosedKinds) -> Self {
+        if !closed.is_empty() {
+            let (shown, public) = Shown::new(self.after, closed);
+            self.before = public.clone();
+            self.after = public;
+            self.shown = Some(shown);
+        }
+        self
+    }
+
+    /// The whole world as it stands after what was fed, what is in closed containers with it.
+    fn world(&self) -> &State {
+        self.shown.as_ref().map_or(&self.after, Shown::world)
+    }
+
+    /// What the public is told instead of `e`; none for `e` as it is.
+    fn told(&mut self, header: &Header, e: &Effect) -> R<Option<Vec<Effect>>> {
+        match &mut self.shown {
+            Some(shown) => shown.follow(header, e, &self.after),
+            None => Ok(None),
+        }
+    }
+
+    /// Both of the public's states at `sequence`: an entry not told leaves a gap, and what is told instead of one may be
+    /// several. The whole world's state checks that the log itself has none.
+    fn next(&mut self, sequence: u64) {
+        if self.shown.is_some() {
+            self.before.next = sequence;
+            self.after.next = sequence;
+        }
+    }
+
     fn projected(&self, header: &Header, state: &State) -> R<Value> {
         let public = self.redactions.scrub(project(header, state)?);
         replica::stream::public::validate_projection(header, &public)?;
@@ -1031,124 +1070,130 @@ impl Bundler {
         })?;
         let result = (|| {
             let mut done = Vec::new();
-            for (offset, e) in part.effects.iter().enumerate() {
-                self.after.apply_entry(header, e)?;
-                let start = match mode.anchor {
-                    Some(anchor) => e
-                        .envelope
-                        .at
-                        .checked_sub(anchor)
-                        .and_then(|n| n.div_euclid(WINDOW).checked_mul(WINDOW))
-                        .and_then(|n| anchor.checked_add(n))
-                        .ok_or_else(|| Refusal {
-                            name: "history-window",
-                            detail: "rolling range overflow".into(),
-                        })?,
-                    None => e.envelope.at,
-                };
-                let same = mode.open.as_ref().is_some_and(|o| o.start == start);
-                let mut probe = (!same).then(|| {
-                    View::new(
-                        Key {
-                            node: self.root,
-                            level: Level::Sampled,
-                            audience: Audience::Everyone,
-                        },
-                        header,
-                        &self.redactions,
-                    )
-                });
-                let view = if same {
-                    &mut mode.open.as_mut().expect("open window").view
-                } else {
-                    probe.as_mut().expect("candidate view")
-                };
-                let prior = view.output().records.len();
-                view.step(&self.before, e, &self.after, &self.redactions)?;
-                let kept = view.output().records.len() != prior;
-                let thinned = matches!(&e.body,replica::effects::Body::Changes(cs) if !cs.is_empty() && cs.iter().all(|c|matches!(&c.change,replica::effects::Change::Motion(_))))
-                    && !kept;
-                let rows = match (&self.public, touched(e)) {
-                    (Some(p), Some(t)) if !self.stale => {
-                        p.rows(header, &self.after, &self.redactions, &t)
+            for (offset, whole) in part.effects.iter().enumerate() {
+                let told = self.told(header, whole)?;
+                for e in told.as_deref().unwrap_or(std::slice::from_ref(whole)) {
+                    self.next(e.envelope.sequence);
+                    self.after.apply_entry(header, e)?;
+                    let start = match mode.anchor {
+                        Some(anchor) => e
+                            .envelope
+                            .at
+                            .checked_sub(anchor)
+                            .and_then(|n| n.div_euclid(WINDOW).checked_mul(WINDOW))
+                            .and_then(|n| anchor.checked_add(n))
+                            .ok_or_else(|| Refusal {
+                                name: "history-window",
+                                detail: "rolling range overflow".into(),
+                            })?,
+                        None => e.envelope.at,
+                    };
+                    let same = mode.open.as_ref().is_some_and(|o| o.start == start);
+                    let mut probe = (!same).then(|| {
+                        View::new(
+                            Key {
+                                node: self.root,
+                                level: Level::Sampled,
+                                audience: Audience::Everyone,
+                            },
+                            header,
+                            &self.redactions,
+                        )
+                    });
+                    let view = if same {
+                        &mut mode.open.as_mut().expect("open window").view
+                    } else {
+                        probe.as_mut().expect("candidate view")
+                    };
+                    let prior = view.output().records.len();
+                    view.step(&self.before, e, &self.after, &self.redactions)?;
+                    let kept = view.output().records.len() != prior;
+                    let thinned = matches!(&e.body,replica::effects::Body::Changes(cs) if !cs.is_empty() && cs.iter().all(|c|matches!(&c.change,replica::effects::Change::Motion(_))))
+                        && !kept;
+                    let rows = match (&self.public, touched(e)) {
+                        (Some(p), Some(t)) if !self.stale => {
+                            p.rows(header, &self.after, &self.redactions, &t)
+                        }
+                        _ => None,
+                    };
+                    if thinned {
+                        // Never observed: its rows are taken in if they can be told alone; if not, `before`'s projection
+                        // is worked out whole when it is next needed.
+                        match (self.public.as_mut(), rows) {
+                            (Some(p), Some(r)) => p.commit(r),
+                            _ => self.stale = true,
+                        }
+                        self.before.apply_entry(header, e)?;
+                        continue;
                     }
-                    _ => None,
-                };
-                if thinned {
-                    // Never observed: its rows are taken in if they can be told alone; if not, `before`'s projection
-                    // is worked out whole when it is next needed.
-                    match (self.public.as_mut(), rows) {
-                        (Some(p), Some(r)) => p.commit(r),
-                        _ => self.stale = true,
+                    if self.public.is_none() || self.stale {
+                        let v = self.projected(header, &self.before)?;
+                        match &mut self.public {
+                            Some(p) => {
+                                let r = p.whole(header, &self.before, v)?;
+                                p.commit(r);
+                            }
+                            None => self.public = Some(Projection::new(header, &self.before, v)?),
+                        }
+                        self.stale = false;
+                    }
+                    let rows = match rows {
+                        Some(r) => r,
+                        None => {
+                            let v = self.projected(header, &self.after)?;
+                            self.public.as_ref().expect("projected").whole(
+                                header,
+                                &self.after,
+                                v,
+                            )?
+                        }
+                    };
+                    let observe = kept || self.public.as_ref().expect("projected").changes(&rows);
+                    if observe {
+                        mode.anchor.get_or_insert(e.envelope.at);
+                        if !same {
+                            let public = self.public.as_mut().expect("projected");
+                            public.observed();
+                            let old = public.value()?;
+                            let observed_digest = public.digest();
+                            if let Some(open) = mode.open.take() {
+                                done.extend(self.close_based(header, &open)?);
+                            }
+                            mode.open = Some(BasedWindow {
+                                start,
+                                snapshot: public_snapshot(
+                                    &replica::history::seek::live_observation(header, &old)?,
+                                    &self.redactions,
+                                ),
+                                view: probe.take().expect("candidate view"),
+                                baseline: old,
+                                observed_digest,
+                                cursor: (record, offset as u64),
+                                rows: Vec::new(),
+                                base_hash: mode.base_hash,
+                            });
+                        }
+                        let public = self.public.as_mut().expect("projected");
+                        public.commit(rows);
+                        let delta = public.observe()?;
+                        let next = public.digest();
+                        let open = mode.open.as_mut().expect("observation window");
+                        let prior = std::mem::replace(&mut open.observed_digest, next.clone());
+                        open.rows.push(Value::Array(vec![
+                            Value::Uint(record),
+                            Value::Uint(offset as u64 + 1),
+                            Value::Uint(e.envelope.sequence),
+                            int(e.envelope.at),
+                            Value::Bytes(prior),
+                            Value::Bytes(next),
+                            delta,
+                        ]));
+                    } else {
+                        self.public.as_mut().expect("projected").commit(rows);
                     }
                     self.before.apply_entry(header, e)?;
-                    continue;
                 }
-                if self.public.is_none() || self.stale {
-                    let v = self.projected(header, &self.before)?;
-                    match &mut self.public {
-                        Some(p) => {
-                            let r = p.whole(header, &self.before, v)?;
-                            p.commit(r);
-                        }
-                        None => self.public = Some(Projection::new(header, &self.before, v)?),
-                    }
-                    self.stale = false;
-                }
-                let rows = match rows {
-                    Some(r) => r,
-                    None => {
-                        let v = self.projected(header, &self.after)?;
-                        self.public
-                            .as_ref()
-                            .expect("projected")
-                            .whole(header, &self.after, v)?
-                    }
-                };
-                let observe = kept || self.public.as_ref().expect("projected").changes(&rows);
-                if observe {
-                    mode.anchor.get_or_insert(e.envelope.at);
-                    if !same {
-                        let public = self.public.as_mut().expect("projected");
-                        public.observed();
-                        let old = public.value()?;
-                        let observed_digest = public.digest();
-                        if let Some(open) = mode.open.take() {
-                            done.extend(self.close_based(header, &open)?);
-                        }
-                        mode.open = Some(BasedWindow {
-                            start,
-                            snapshot: public_snapshot(
-                                &replica::history::seek::live_observation(header, &old)?,
-                                &self.redactions,
-                            ),
-                            view: probe.take().expect("candidate view"),
-                            baseline: old,
-                            observed_digest,
-                            cursor: (record, offset as u64),
-                            rows: Vec::new(),
-                            base_hash: mode.base_hash,
-                        });
-                    }
-                    let public = self.public.as_mut().expect("projected");
-                    public.commit(rows);
-                    let delta = public.observe()?;
-                    let next = public.digest();
-                    let open = mode.open.as_mut().expect("observation window");
-                    let prior = std::mem::replace(&mut open.observed_digest, next.clone());
-                    open.rows.push(Value::Array(vec![
-                        Value::Uint(record),
-                        Value::Uint(offset as u64 + 1),
-                        Value::Uint(e.envelope.sequence),
-                        int(e.envelope.at),
-                        Value::Bytes(prior),
-                        Value::Bytes(next),
-                        delta,
-                    ]));
-                } else {
-                    self.public.as_mut().expect("projected").commit(rows);
-                }
-                self.before.apply_entry(header, e)?;
+                self.next(whole.envelope.sequence + 1);
             }
             Ok(done)
         })();
@@ -1175,26 +1220,31 @@ impl Bundler {
             self.header = Some(header.clone());
         }
         let part = Part::read(bytes)?;
-        for e in &part.effects {
-            let start = e.envelope.at.div_euclid(WINDOW) * WINDOW;
-            if self.open.as_ref().is_some_and(|(s, _, _)| *s != start) {
-                done.extend(self.close()?);
+        for whole in &part.effects {
+            let told = self.told(header, whole)?;
+            for e in told.as_deref().unwrap_or(std::slice::from_ref(whole)) {
+                self.next(e.envelope.sequence);
+                let start = e.envelope.at.div_euclid(WINDOW) * WINDOW;
+                if self.open.as_ref().is_some_and(|(s, _, _)| *s != start) {
+                    done.extend(self.close()?);
+                }
+                if self.open.is_none() {
+                    let key = Key {
+                        node: self.root,
+                        level: Level::Sampled,
+                        audience: Audience::Everyone,
+                    };
+                    let view = View::new(key, header, &self.redactions);
+                    let snap = public_snapshot(&self.before, &self.redactions);
+                    self.open = Some((start, snap, view));
+                }
+                self.after.apply_entry(header, e)?;
+                if let Some((_, _, v)) = &mut self.open {
+                    v.step(&self.before, e, &self.after, &self.redactions)?;
+                }
+                self.before.apply_entry(header, e)?;
             }
-            if self.open.is_none() {
-                let key = Key {
-                    node: self.root,
-                    level: Level::Sampled,
-                    audience: Audience::Everyone,
-                };
-                let view = View::new(key, header, &self.redactions);
-                let snap = public_snapshot(&self.before, &self.redactions);
-                self.open = Some((start, snap, view));
-            }
-            self.after.apply_entry(header, e)?;
-            if let Some((_, _, v)) = &mut self.open {
-                v.step(&self.before, e, &self.after, &self.redactions)?;
-            }
-            self.before.apply_entry(header, e)?;
+            self.next(whole.envelope.sequence + 1);
         }
         Ok(done)
     }
@@ -1487,6 +1537,7 @@ impl<S: Store + Clone> Archiver<S> {
     /// (#8801). A based one is given them as it opens, where it derives its index.
     pub fn keeping(mut self, closed: ClosedKinds) -> Archiver<S> {
         self.indexer = Indexer::new(Redactions::default(), closed.clone());
+        self.bundler = self.bundler.keeping(closed.clone());
         self.closed = closed;
         self
     }
@@ -1537,7 +1588,8 @@ impl<S: Store + Clone> Archiver<S> {
         let mut out = Self {
             packer: Packer::open_based(store.clone(), prefix, &base)?,
             shelf: Shelf::new_based(store, prefix),
-            bundler: Bundler::from_base_with_redactions(&base, redactions.clone())?,
+            bundler: Bundler::from_base_with_redactions(&base, redactions.clone())?
+                .keeping(closed.clone()),
             indexer: Indexer::new(redactions.clone(), closed.clone()),
             closed,
             header,
@@ -1593,7 +1645,8 @@ impl<S: Store> Archiver<S> {
         let Some((_, base)) = &self.based else {
             return Ok(());
         };
-        let mut bundler = Bundler::from_base_with_redactions(base, redactions.clone())?;
+        let mut bundler = Bundler::from_base_with_redactions(base, redactions.clone())?
+            .keeping(self.closed.clone());
         let mut indexer = Indexer::new(redactions, self.closed.clone());
         // #7722: each bundle is written as it is made, under its content hash, and only its row is kept; no index names
         // it until every bundle is made. Held whole until the last (each with its decoded snapshot), a live fork's
@@ -1620,12 +1673,12 @@ impl<S: Store> Archiver<S> {
                     continue;
                 }
                 let part = Part::read(raw)?;
-                let unseen = indexer.unseen(&part.effects, &bundler.after);
+                let unseen = indexer.unseen(&part.effects, bundler.world());
                 keep(
                     &self.shelf,
                     bundler.feed_based(&self.header, first + offset as u64, raw)?,
                 )?;
-                views.extend(indexer.feed(&part.effects, &unseen, &bundler.after)?);
+                views.extend(indexer.feed(&part.effects, &unseen, bundler.world())?);
             }
         }
         keep(&self.shelf, bundler.finish()?.into_iter().collect())?;
@@ -1742,7 +1795,7 @@ impl<S: Store> Archiver<S> {
     fn feed_public(&mut self, n: u64, bytes: &[u8]) -> R<()> {
         // The bundler applies the part: its state is the world before it here, and as the part leaves it below.
         let part = Part::read(bytes)?;
-        let unseen = self.indexer.unseen(&part.effects, &self.bundler.after);
+        let unseen = self.indexer.unseen(&part.effects, self.bundler.world());
         let bundles = if self.bundler.based.is_some() {
             self.bundler.feed_based(&self.header, n, bytes)?
         } else {
@@ -1751,7 +1804,7 @@ impl<S: Store> Archiver<S> {
         for bundle in bundles {
             self.shelf.put(&bundle)?;
         }
-        let after = &self.bundler.after;
+        let after = self.bundler.world();
         for (k, v) in self.indexer.feed(&part.effects, &unseen, after)? {
             self.shelf.put_view(&k, &v)?;
         }
@@ -1979,13 +2032,18 @@ pub fn state_hash(tree: &mut Tree) -> R<String> {
 
 /// Bundles made again from what was fetched, as the archiver made them live.
 pub fn rebuild_bundles(f: &Fetched) -> R<Vec<Bundle>> {
-    rebuild_bundles_with_redactions(f, Redactions::default())
+    rebuild_bundles_with_redactions(f, Redactions::default(), ClosedKinds::default())
 }
-pub fn rebuild_bundles_with_redactions(f: &Fetched, redactions: Redactions) -> R<Vec<Bundle>> {
+pub fn rebuild_bundles_with_redactions(
+    f: &Fetched,
+    redactions: Redactions,
+    closed: ClosedKinds,
+) -> R<Vec<Bundle>> {
     let mut b = match &f.base {
         Some(base) => Bundler::from_base_with_redactions(base, redactions)?,
         None => Bundler::new(f.head.root, f.head.kind.clone()),
-    };
+    }
+    .keeping(closed);
     let mut out = Vec::new();
     for s in &f.segments {
         let h = Header::read(&s.header)?;

@@ -177,12 +177,7 @@ impl Unseen {
     /// the node it is at and those its changes touch; it is kept when the first is withheld, or all of the others are
     /// (a thing put into a closed container, said at the container).
     pub fn of(effects: &[Effect], before: &State, closed: &BTreeSet<String>) -> Unseen {
-        let mut places = Places {
-            before,
-            closed,
-            moved: BTreeMap::new(),
-            flights: BTreeMap::new(),
-        };
+        let mut places = Places::new(before, closed);
         let kept = |e: &Effect| {
             places.follow(&e.body);
             // Only an entry that can give a row is asked about: a tick's motion and fields are not.
@@ -204,22 +199,27 @@ impl Unseen {
                 .collect();
             let events = e.events.as_deref().unwrap_or_default();
             let at = !events.is_empty() && places.withheld(e.envelope.node);
-            let silent = |ev: &Event| {
-                let mut named = touched
+            let unsaid = |ev: &Event| {
+                let named = touched
                     .iter()
                     .enumerate()
                     .filter(|(i, _)| {
                         !matches!(e.body, Body::Changes(_)) || ev.changes.contains(&(*i as u64))
                     })
-                    .filter_map(|(_, n)| *n)
-                    .peekable();
-                at || (named.peek().is_some() && named.all(|n| nodes.contains(&n)))
+                    .filter_map(|(_, n)| *n);
+                silent(at, named.map(|n| nodes.contains(&n)))
             };
-            let events = (0..events.len()).filter(|i| silent(&events[*i])).collect();
+            let events = (0..events.len()).filter(|i| unsaid(&events[*i])).collect();
             Kept { events, nodes }
         };
         Unseen(effects.iter().map(kept).collect())
     }
+}
+
+/// Whether an event is not told: the node it is `at` is withheld, or it names nodes and each of them is.
+pub(super) fn silent(at: bool, named: impl Iterator<Item = bool>) -> bool {
+    let mut named = named.peekable();
+    at || (named.peek().is_some() && named.all(|n| n))
 }
 
 /// Where a node is, as far as it says who may know of it.
@@ -231,7 +231,7 @@ struct Place {
 }
 
 /// Where each node is as a part goes on: as it was before the part, but for what the part has made or moved so far.
-struct Places<'a> {
+pub(super) struct Places<'a> {
     before: &'a State,
     closed: &'a BTreeSet<String>,
     moved: BTreeMap<Id, Place>,
@@ -239,7 +239,16 @@ struct Places<'a> {
     flights: BTreeMap<Id, (Id, Option<Place>)>,
 }
 
-impl Places<'_> {
+impl<'a> Places<'a> {
+    pub(super) fn new(before: &'a State, closed: &'a BTreeSet<String>) -> Places<'a> {
+        Places {
+            before,
+            closed,
+            moved: BTreeMap::new(),
+            flights: BTreeMap::new(),
+        }
+    }
+
     fn place(&self, n: &NodeState) -> Place {
         Place {
             parent: n.parent,
@@ -254,7 +263,7 @@ impl Places<'_> {
     }
 
     /// Follows what an entry makes or moves. What it removes stays where it was, for that entry to be judged.
-    fn follow(&mut self, body: &Body) {
+    pub(super) fn follow(&mut self, body: &Body) {
         match body {
             Body::Changes(changes) => changes.iter().for_each(|c| self.make(&c.change)),
             Body::Transfer(TransferRec::Leave {
@@ -322,7 +331,7 @@ impl Places<'_> {
     }
 
     /// The nodes an entry makes, moves or touches: one for each of its changes (none for a link's), or a transfer's.
-    fn touched(&self, body: &Body) -> Vec<Option<Id>> {
+    pub(super) fn touched(&self, body: &Body) -> Vec<Option<Id>> {
         let node = |c: &Change| match c {
             Change::Create { node, .. }
             | Change::Remove { node }
@@ -361,6 +370,22 @@ impl Places<'_> {
             at = p.parent;
         }
         false
+    }
+
+    /// Whether `node` is in the world, as far as the part has gone.
+    pub(super) fn known(&self, node: Id) -> bool {
+        self.at(node).is_some()
+    }
+
+    /// The half of [`Places::withheld`] that asks of closed containers alone: whether `node` is inside one.
+    pub(super) fn inside(&self, node: Id) -> bool {
+        let up = |id: &Id| self.at(*id)?.parent;
+        std::iter::successors(up(&node), up).any(|id| self.at(id).is_some_and(|p| p.closes))
+    }
+
+    /// Whether what is put into `node` is inside a closed container.
+    pub(super) fn holds(&self, node: Id) -> bool {
+        self.at(node).is_some_and(|p| p.closes) || self.inside(node)
     }
 }
 
