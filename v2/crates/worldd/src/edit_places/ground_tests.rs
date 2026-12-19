@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{follow, judge_ground};
+use super::{GROUND_LOOKS, GroundDue, follow, judge_ground};
 use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
 use replica::encode::{Value, encode};
 use replica::ids::{Id, Scope};
@@ -32,8 +32,12 @@ fn wall(name: &'static str, at: [i64; 2], [w, d]: [i64; 2]) -> Thing {
 
 /// The card table and its chairs, as one box.
 fn table(at: [i64; 2], yaw: i64) -> Thing {
+    table_named("it", at, yaw)
+}
+
+fn table_named(name: &'static str, at: [i64; 2], yaw: i64) -> Thing {
     Thing(
-        "it",
+        name,
         "games/card_table",
         at,
         yaw,
@@ -54,6 +58,9 @@ struct World {
     entries: Json,
     kinds: Vec<(String, Json)>,
     ids: BTreeMap<String, Id>,
+    /// The places still to be judged, and the clock's tick.
+    due: GroundDue,
+    tick: i64,
 }
 
 fn facts(things: &[Thing]) -> (import_eden::Import, Vec<(String, Json)>) {
@@ -131,6 +138,8 @@ impl World {
             entries: Json::Obj(kinds.clone()),
             kinds,
             ids,
+            due: GroundDue::default(),
+            tick: 0,
         };
         w.judge(&BTreeSet::new(), true);
         w
@@ -148,8 +157,20 @@ impl World {
         self.ids[name]
     }
 
+    /// Judged as the clock judges, tick after tick until no place waits.
     fn judge(&mut self, things: &BTreeSet<Id>, every: bool) -> BTreeSet<Id> {
+        let mut out = self.judge_tick(things, every, GROUND_LOOKS);
+        while !self.due.is_empty() {
+            out.extend(self.judge_tick(&BTreeSet::new(), false, GROUND_LOOKS));
+        }
+        out
+    }
+
+    /// One tick's judging, with `looks` walk map lookups.
+    fn judge_tick(&mut self, things: &BTreeSet<Id>, every: bool, looks: u32) -> BTreeSet<Id> {
         let tree = self.town.tree.frozen();
+        self.tick += 1;
+        self.due.at_tick(self.tick, looks);
         judge_ground(
             &mut self.slots,
             &mut self.town,
@@ -158,6 +179,7 @@ impl World {
             &self.entries,
             things,
             every,
+            &mut self.due,
         )
     }
 
@@ -503,4 +525,110 @@ fn only_the_places_by_changed_ground_are_looked_at() {
     w.install("crate", [-10_000, -7_000]);
     let cut = w.town.take_recut();
     assert_eq!(w.slots.on_ground(ground, &cut).len(), 4, "{cut:?}");
+}
+
+/// A floor with 200 places nobody can stand at (#8871): fifty card tables packed close in a walled pen. Judged as on
+/// main, all in one tick, it makes about a thousand lookups; judged as the clock now does, no tick makes more than
+/// [`GROUND_LOOKS`] and one place's own, the answers come within twenty ticks (a second), and they are the same: the
+/// same places not offered, as a world opened again works out.
+#[test]
+fn two_hundred_places_without_ground_are_judged_a_bounded_number_a_tick() {
+    let (pitch, half) = (1_740, 840);
+    let mut things = Vec::new();
+    for j in 0..5_i64 {
+        for i in 0..10_i64 {
+            let name: &'static str = Box::leak(format!("t{j}{i}").into_boxed_str());
+            let at = [-7_830 + i * pitch, -3_480 + j * pitch];
+            things.push(table_named(name, at, 0));
+        }
+    }
+    let (x, z) = (7_830 + half, 3_480 + half);
+    things.push(wall("left", [-x - 1_500, 0], [1_500, z + 3_000]));
+    things.push(wall("right", [x + 1_500, 0], [1_500, z + 3_000]));
+    things.push(wall("behind", [0, -z - 1_500], [x + 3_000, 1_500]));
+    things.push(wall("front", [0, z + 1_500], [x + 3_000, 1_500]));
+    let (im, kinds) = facts(&things);
+    let ids: BTreeMap<String, Id> = im.nodes.iter().map(|(n, i)| (n.clone(), *i)).collect();
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let doors = sim::links::Doors::new(header, im.rules, im.tree.to_state().next);
+    let mut town = Town::new(im.tree, im.nodes["ground"], doors).unwrap();
+    town.set_entry(Vec3::new(-14_000_000, 0, -14_000_000));
+    let mut slots = Slots::new();
+    for p in crate::places::register(&mut town, &kinds).0 {
+        slots.add(p).unwrap();
+    }
+    let mut w = World {
+        town,
+        slots,
+        c: Controller::new(),
+        entries: Json::Obj(kinds.clone()),
+        kinds,
+        ids,
+        due: GroundDue::default(),
+        tick: 0,
+    };
+    let none = |w: &World| -> BTreeSet<(Id, u64)> {
+        let all = w.slots.every_place().map(|p| (p.thing, p.place.slot));
+        all.filter(|(t, s)| w.slots.no_ground(*t, *s)).collect()
+    };
+    let places = w.slots.every_place().count();
+    assert_eq!(places, 200);
+
+    // As on main: every place in the first tick.
+    let started = std::time::Instant::now();
+    w.judge_tick(&BTreeSet::new(), true, u32::MAX);
+    let unbounded = (w.due.spent(), started.elapsed());
+    assert!(w.due.is_empty());
+    let all_at_once = none(&w);
+    assert_eq!(all_at_once.len(), 200, "nobody can stand at any");
+    assert!(unbounded.0 >= 1_000, "{unbounded:?}");
+
+    // Bounded: the same answers, at most a second later.
+    for p in w.slots.every_place().cloned().collect::<Vec<_>>() {
+        w.slots.set_ground(p.thing, p.place.slot, true);
+    }
+    let (mut ticks, mut most, mut slowest) = (0, 0, std::time::Duration::ZERO);
+    let mut every = true;
+    while every || !w.due.is_empty() {
+        let started = std::time::Instant::now();
+        w.judge_tick(&BTreeSet::new(), std::mem::take(&mut every), GROUND_LOOKS);
+        slowest = slowest.max(started.elapsed());
+        most = most.max(w.due.spent());
+        ticks += 1;
+    }
+    eprintln!(
+        "200 places without ground: all in one tick {} looks, {:?}; bounded {ticks} ticks, at most {most} looks, \
+         slowest {slowest:?}",
+        unbounded.0, unbounded.1
+    );
+    assert!(most <= GROUND_LOOKS + 5, "{most}");
+    assert!(ticks <= 20, "{ticks} ticks");
+    assert_eq!(none(&w), all_at_once, "the same answers");
+    assert_eq!(none(&w.opened_again()), all_at_once, "as a start works out");
+}
+
+/// A thing that moves on a course is offered as its course offers it, and its places are never looked at (#8871): before,
+/// each was looked at and the answer thrown away.
+#[test]
+fn a_thing_on_a_course_is_not_looked_at() {
+    use sim::courses::punts::moorings;
+    let mut things = alcove(940);
+    things.push(table([0, 990], 0));
+    let mut w = World::new(&things);
+    assert_eq!(w.offered(), [2, 3, 4]);
+    let m = 1_000_000;
+    let pond = sim::ground::Water {
+        place: Id::new(Scope([0x36; 16]), 1).unwrap(),
+        ring: vec![[0, 0], [40 * m, 0], [40 * m, 12 * m], [0, 12 * m]],
+        line: Vec::new(),
+        width: 0,
+        level: m,
+    };
+    let course = moorings(&[pond], None, |_| true).remove(0).course;
+    let home = course.stations[0].at;
+    let it = w.id("it");
+    w.slots.moving(it, &course, home).unwrap();
+    assert_eq!(w.judge_tick(&BTreeSet::new(), true, GROUND_LOOKS), BTreeSet::from([it]));
+    assert_eq!(w.due.spent(), 0, "no look");
+    assert_eq!(w.offered(), [1, 2, 3, 4]);
 }
