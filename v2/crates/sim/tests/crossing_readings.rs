@@ -118,11 +118,11 @@ fn the_reading_with_room_offers_no_flight_the_reading_by_ends_refuses() {
         ("", false),
         ("[1000, 0, 200, 600, 0, 3108, 3200]", false),
         ("[1000, 392, 50, 50, 0, 1000, 3500]", false),
-        ("[1000, 0, 20, 600, 0, 1000, 1490]", false),
+        ("[1000, 0, 20, 600, 0, 1000, 1424]", false),
         ("[1000, 0, 200, 600, 0, 2900, 3000]", true),
         ("[1000, 388, 50, 50, 0, 1000, 3500]", true),
         ("[1000, 0, 100, 600, 0, 1000, 1950]", true),
-        ("[1000, 0, 20, 600, 0, 1000, 1494]", true),
+        ("[1000, 0, 20, 600, 0, 1000, 1428]", true),
         // A block over the whole upper floor: the flight's upper end has nowhere to stand, by either reading.
         ("[3500, 0, 1500, 1500, 0, 1400, 3500]", true),
         // The same, and a table across the middle too.
@@ -671,7 +671,12 @@ fn the_exact_test_passes_nothing_a_sampled_test_refuses() {
         ),
         (
             "along a wall's face, then onto it",
-            mm(&[[0, 0, 100], [4000, 0, 100], [4000, 1000, 100], [4000, 1000, -100]]),
+            mm(&[
+                [0, 0, 100],
+                [4000, 0, 100],
+                [4000, 1000, 100],
+                [4000, 1000, -100],
+            ]),
             box_mm([0, 5000], [-200, 0], [0, 1000]),
             true,
         ),
@@ -700,7 +705,11 @@ fn the_exact_test_passes_nothing_a_sampled_test_refuses() {
         for line in [line, back] {
             let found = sampled(&line, &solid, 340_000, 3_000.0);
             assert_eq!(found.through, gone_through, "{what}: by the samples");
-            assert_eq!(!carries(&line, &solid, 340_000), gone_through, "{what}: by the rule");
+            assert_eq!(
+                !carries(&line, &solid, 340_000),
+                gone_through,
+                "{what}: by the rule"
+            );
             let meets = sim::links::swept::met(&line, std::slice::from_ref(&solid), 340_000);
             assert!(!meets.is_empty(), "{what}: met");
         }

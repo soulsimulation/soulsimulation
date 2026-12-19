@@ -274,7 +274,12 @@ pub fn carries(line: &[Vec3], s: &Solid, reach: i64) -> bool {
     for k in (1..passes.len()).rev() {
         carried[k - 1] |= passes[k].level && carried[k];
     }
-    if !carried.contains(&true) || passes.iter().zip(&carried).any(|(pass, c)| pass.meets && !*c) {
+    if !carried.contains(&true)
+        || passes
+            .iter()
+            .zip(&carried)
+            .any(|(pass, c)| pass.meets && !*c)
+    {
         return false;
     }
     // The parts of the line further along it than the body's width from every carried pass, as spans of the distance
