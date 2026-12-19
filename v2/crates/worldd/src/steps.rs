@@ -2324,7 +2324,7 @@ impl Engine {
         c: &Controller,
         town: &mut sim::walk::town::Town,
         k: &Keeps,
-        now: Micros,
+        _now: Micros,
     ) -> bool {
         let Some(admit) = self
             .asm
