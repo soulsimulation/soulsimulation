@@ -1,5 +1,6 @@
 // The owner's box state (C15, #3685): a close's `reply` is kept as the agent's words, trimmed and cut to REPLY_MOST.
 import { strict as assert } from 'node:assert';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { NOTES_KEPT, OwnerBox, REPLY_MOST, line } from './box.ts';
 
@@ -62,4 +63,17 @@ test('#3781: an interim note is kept under its open message, which stays open un
   for (let k = 0; k < NOTES_KEPT + 2; k++) box.text(JSON.stringify({ note: { id: 'm2', reply: `n${k}` } }));
   assert.equal(other.notes!.length, NOTES_KEPT);
   assert.equal(other.notes!.at(-1), `n${NOTES_KEPT + 1}`);
+});
+
+test('#8881: a question of the creator\'s agent reads as one in the owner\'s box, an edit as an edit', () => {
+  // the words of gatewayd's mailbox.rs, `ASKS_KEPT`
+  const asks = /ASKS_KEPT: &str = "([^"]+)"/.exec(readFileSync(new URL('../../../crates/gatewayd/src/mailbox.rs', import.meta.url), 'utf8'))![1]!;
+  const read = (verb: string) => {
+    const box = new OwnerBox(), m = sent(box, 'what did I edit?', 'm1'), lines: string[] = [];
+    for (const phase of ['sent', 'receipt']) { box.text(JSON.stringify({ doing: { seq: 4, verb, phase } })); lines.push(line(m)); }
+    box.text(JSON.stringify({ close: { id: 'm1', state: 'done', outcome: 'ok' } }));
+    return [...lines, line(m)];
+  };
+  assert.deepEqual(read('souls:edit'), ['souls:edit sent', 'souls:edit receipt', 'done · souls:edit · ok']);
+  assert.deepEqual(read(asks), ['a question (which edits can be undone or redone) sent', 'a question (which edits can be undone or redone) receipt', 'done · a question (which edits can be undone or redone) · ok']);
 });

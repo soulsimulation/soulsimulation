@@ -24,7 +24,7 @@
 //! - **Take and put** are B4's transfer ([`crate::slots::transfer`], called, not edited): T1's leave and arrive under
 //!   one transfer id, into a free hand of the body or a slot of the node. A put moves a thing the body holds, or one
 //!   standing loose on what the body stands on (wheeled or pushed in, C12) within the form's reach of where the body
-//!   stands at the put (#7235: the world's [`crate::host::Geometry::within_reach`]; `not-held` beyond it).
+//!   stands at the put (#7235: the world's [`crate::host::Geometry::reach_gap`]; `out-of-reach` beyond it, #8799).
 //! - **Make** creates a thing of a kind into a free hand of the body or a slot of the node, written by its parent's
 //!   entry; a place that is not free is refused (`hands-full`, `slot-occupied`). It writes nothing about how long the
 //!   thing lasts: that is its kind's data (F10). The fields its `create` sets (#4104) are read against the made kind's
@@ -164,7 +164,7 @@ pub const F_ENTRY: u64 = 27;
 
 /// `kind`'s entry in `by_kind`: by its full name, or, for a kind written without its hash, the one revision loaded of
 /// that `namespace:name`.
-fn of_kind<'m, T>(by_kind: &'m BTreeMap<String, T>, kind: &str) -> Option<&'m T> {
+pub(super) fn of_kind<'m, T>(by_kind: &'m BTreeMap<String, T>, kind: &str) -> Option<&'m T> {
     by_kind.get(kind).or_else(|| {
         let mut same = by_kind.iter().filter(|(n, _)| plain(n) == plain(kind));
         match (same.next(), same.next()) {
@@ -490,9 +490,9 @@ pub(crate) struct Cx<'a> {
     pub stocks: &'a super::Stocks,
     /// Every kind's timed fields' defaults (#6371): a made thing has each set at the make.
     pub timed: &'a crate::timed::Defaults,
-    /// Whether the body, where it stands now, is within a form's reach of a thing (the world's geometry,
-    /// [`crate::host::Geometry::within_reach`]); `None` where it is not measured.
-    pub within_reach: &'a dyn Fn(Id) -> Option<bool>,
+    /// Whether a thing is within a form's reach of where the body stands now (the world's geometry,
+    /// [`crate::host::Geometry::reach_gap`]), or the words of why not; `None` where it is not measured.
+    pub within_reach: &'a dyn Fn(Id) -> Option<Result<(), String>>,
     /// Whether the world holds slot `slot` of a thing as a seat (#7898: a body's place, [`crate::slots::Slots`]): no
     /// thing is put or made into one.
     pub body_place: &'a dyn Fn(Id, u64) -> bool,
@@ -516,6 +516,7 @@ fn things(e: &Bound, this: Id) -> Vec<Id> {
         | Bound::Timed { .. }
         | Bound::End { .. }
         | Bound::RemoveHeld { .. }
+        | Bound::TransferHeld { .. }
         | Bound::Here => Vec::new(),
         Bound::Transfer { from, into, .. } => vec![of(from), of(into)],
         Bound::Make { .. } => vec![this],
@@ -559,6 +560,114 @@ fn mint(m: &mut Minter) -> R<Id> {
     })
 }
 
+/// [`Cx::fields`], on a view alone.
+fn fields_of<'l>(view: &View, limits: &'l Limits, node: Id) -> Option<&'l BTreeMap<u64, Limit>> {
+    if let Some(Value::Text(entry)) = view.field(node, F_ENTRY)
+        && let Some(fields) = of_kind(limits, entry.as_str())
+    {
+        return Some(fields);
+    }
+    of_kind(limits, view.kind(node)?.as_str())
+}
+
+/// #8854: whether `thing` still holds some of a field in `moved`, above that field's least: a form that moves those out
+/// of what is held never removes such a thing, so what did not fit is not lost.
+pub(super) fn still_holds(view: &View, limits: &Limits, thing: Id, moved: &[Name]) -> bool {
+    fields_of(view, limits, thing).is_some_and(|fields| {
+        fields.iter().any(|(n, l)| {
+            l.int
+                && moved.contains(&l.name)
+                && view.amount(thing, *n).unwrap_or(l.default) > l.min.unwrap_or(0)
+        })
+    })
+}
+
+/// #8854: the sets that move `amount` of field `field` to `node` out of what `body` holds of kind `kind`, but what is
+/// `busy` (another run has it in use, or it holds such a thing). Every thing held of that kind with such a field counts
+/// as one amount, drawn in order of their ids. The sets balance, and land in one part with the form's other effects, so
+/// the amount is in one place at every moment. Holding none is refused `not-held` and more than `node` has room for
+/// `no-room`, but never in a `leave`: that moves what there is and what fits.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn out_of_hands(
+    view: &View,
+    limits: &Limits,
+    node: Id,
+    body: Id,
+    (kind, field): (&Name, &Name),
+    amount: Amount,
+    leave: bool,
+    busy: &[Id],
+) -> R<Vec<Entry>> {
+    let on = |t: Id| {
+        fields_of(view, limits, t)?
+            .iter()
+            .find(|(_, l)| l.name == *field && l.int)
+            .map(|(n, l)| (t, *n, l, view.amount(t, *n).unwrap_or(l.default)))
+    };
+    let Some((_, to, into, has)) = on(node) else {
+        return match leave {
+            true => Ok(Vec::new()),
+            false => refuse(
+                "field-unknown",
+                format!("field {} of {}", field.as_str(), show(node)),
+            ),
+        };
+    };
+    let held: Vec<_> = view
+        .held_by(body)
+        .into_iter()
+        .filter(|t| {
+            view.kind(*t)
+                .is_some_and(|k| plain(k.as_str()) == plain(kind.as_str()))
+        })
+        .filter(|t| !busy.iter().any(|r| view.within(*r, *t)))
+        .filter_map(on)
+        .filter(|(_, _, l, _)| l.unit == into.unit)
+        .map(|(t, n, l, there)| (t, n, there, there.saturating_sub(l.min.unwrap_or(0)).max(0)))
+        .collect();
+    if held.is_empty() && !leave {
+        return refuse(
+            "not-held",
+            format!(
+                "{} holds no {}; next: take one in hand, then ask again",
+                show(body),
+                plain(kind.as_str())
+            ),
+        );
+    }
+    let room = into
+        .max
+        .map_or(i64::MAX - has.max(0), |m| m.saturating_sub(has).max(0));
+    let all = held.iter().fold(0i64, |n, h| n.saturating_add(h.3));
+    let asked = match amount {
+        Amount::Units(n) => n.min(all),
+        Amount::Room => room.min(all),
+    };
+    if asked > room && !leave {
+        return refuse(
+            "no-room",
+            format!(
+                "{} has room for {room}, {asked} asked; next: make room in it, or give it to one that has room",
+                show(node)
+            ),
+        );
+    }
+    let moved = asked.min(room);
+    let mut out = Vec::new();
+    let mut left = moved;
+    for (t, n, there, above) in held {
+        let some = left.min(above);
+        if some > 0 {
+            out.push(set(t, n, there - some, Some(-some)));
+        }
+        left -= some;
+    }
+    if moved > 0 {
+        out.push(set(node, to, has + moved, Some(moved)));
+    }
+    Ok(out)
+}
+
 impl Cx<'_> {
     fn of(&self, o: Of) -> Id {
         match o {
@@ -582,12 +691,7 @@ impl Cx<'_> {
     /// revision loaded of that `namespace:name`. Before, a transfer from a thing that borrows its entry (a Mars sink
     /// that borrows the sink's) was refused `field-unknown`: its own kind has no fields.
     fn fields(&self, node: Id) -> Option<&BTreeMap<u64, Limit>> {
-        if let Some(Value::Text(entry)) = self.view.field(node, F_ENTRY)
-            && let Some(fields) = of_kind(self.limits, entry.as_str())
-        {
-            return Some(fields);
-        }
-        of_kind(self.limits, self.view.kind(node)?.as_str())
+        fields_of(&self.view, self.limits, node)
     }
 
     /// Field `name` of a thing of kind `kind` made with it set to `to` (#4104), read against that kind's own field
@@ -753,7 +857,8 @@ impl Cx<'_> {
             return refuse(
                 "slot-occupied",
                 format!(
-                    "slot {slot} of {} is a body's place: it holds bodies, not things",
+                    "slot {slot} of {} is a body's place: it holds bodies, not things; next: choose a place that \
+                     holds things",
                     show(node)
                 ),
             );
@@ -764,17 +869,8 @@ impl Cx<'_> {
             .and_then(|v| crate::ground::scene::slot_most(&v, slot))
             .map_or(1, |m| usize::try_from(m).unwrap_or(usize::MAX))
             .max(1);
-        let held = self.view.holders(node, slot);
-        if held.len() >= most {
-            let names: Vec<String> = held.iter().map(|t| show(*t)).collect();
-            return refuse(
-                "slot-occupied",
-                format!(
-                    "slot {slot} of {} holds {} (most {most})",
-                    show(node),
-                    names.join(" and ")
-                ),
-            );
+        if self.view.holders(node, slot).len() >= most {
+            return Err(crate::slots::slot_taken(node, slot, most));
         }
         Ok(Frame {
             node,
@@ -797,10 +893,7 @@ impl Cx<'_> {
             .then(|| crate::ground::scene::slot_spot(&v, slot, &taken))
             .flatten();
         let Some(spot) = spot else {
-            return refuse(
-                "slot-occupied",
-                format!("every place of slot {slot} of {} is taken", show(into)),
-            );
+            return Err(crate::slots::slot_taken(into, slot, room));
         };
         Ok((
             Frame {
@@ -1090,9 +1183,25 @@ impl Cx<'_> {
                     ),
                 }
             }
+            Bound::TransferHeld {
+                field,
+                kind,
+                amount,
+                leave,
+            } => out_of_hands(
+                &self.view,
+                self.limits,
+                self.node,
+                self.body,
+                (kind, field),
+                *amount,
+                *leave,
+                self.reserved,
+            ),
             // #8219: what the body holds of the kind, every one, each removed with what it holds; none held writes
             // nothing and is never refused. One another run of the body's holds (reserved) stays in its hand.
-            Bound::RemoveHeld { kind } => Ok(self
+            // One that still holds some of what the form moves out of it is kept (#8854).
+            Bound::RemoveHeld { kind, moved } => Ok(self
                 .view
                 .held_by(self.body)
                 .into_iter()
@@ -1102,6 +1211,7 @@ impl Cx<'_> {
                         .is_some_and(|k| plain(k.as_str()) == plain(kind.as_str()))
                 })
                 .filter(|t| !self.reserved.iter().any(|r| self.view.within(*r, *t)))
+                .filter(|t| !still_holds(&self.view, self.limits, *t, moved))
                 .map(|thing| {
                     (
                         thing,
@@ -1137,15 +1247,8 @@ impl Cx<'_> {
                 match self.view.at(thing) {
                     Some(f) if f.node == self.body => {}
                     Some(f) if loose(f) => {
-                        if (self.within_reach)(thing) == Some(false) {
-                            return refuse(
-                                "not-held",
-                                format!(
-                                    "{} is not within reach of {}",
-                                    show(thing),
-                                    show(self.body)
-                                ),
-                            );
+                        if let Some(Err(words)) = (self.within_reach)(thing) {
+                            return refuse("out-of-reach", words);
                         }
                     }
                     _ => {
