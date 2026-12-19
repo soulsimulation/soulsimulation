@@ -3436,6 +3436,40 @@ fn i7196_a_left_out_things_place_is_the_nearest_free_slot() {
     );
 }
 
+/// #8745: a left-out place is another thing's only when its select says free slots `here` or at the `parent`; one
+/// that lists its choices is given one of them, and a body's place is never a thing's.
+#[test]
+fn i8745_a_left_out_place_is_another_things_only_by_its_select() {
+    let take = |text: &str| replica::rules::json::parse(text).unwrap();
+    let from = |set: &str| {
+        take(&format!(
+            r#"{{ "type": "slot", "select": {{ "of": "free_slots", "in": "{set}", "anchor": "me", "order": "nearest",
+            "rank": 1 }} }}"#
+        ))
+    };
+    for (set, other) in [("here", true), ("parent", true), ("this", false)] {
+        assert_eq!(selects_other_slot(&from(set)), other, "{set}");
+        assert_eq!(selects_thing_slot(&from(set)), !other, "{set}");
+    }
+    for no in [
+        r#"{ "type": "slot" }"#,
+        r#"{ "type": "thing", "select": { "of": "things", "in": "here" } }"#,
+    ] {
+        assert!(!selects_other_slot(&take(no)), "{no}");
+    }
+    let pegs = take(
+        r#"{ "slots": { "nook": { "admits": "body", "at_mm": [0, 0, 0] }, "a": { "admits": "thing", "at_mm": [1, 0, 0] },
+          "b": { "admits": "thing", "at_mm": [2, 0, 0] } } }"#,
+    );
+    let pick = |take: &Json| thing_slot_pick(&pegs, take, &|_| false, &|p| Some(i128::from(p[0])));
+    assert_eq!(pick(&from("here")).as_deref(), Some("a"));
+    let mut listed = from("here");
+    if let Json::Obj(o) = &mut listed {
+        o.push(("of".into(), take(r#"["b"]"#)));
+    }
+    assert_eq!(pick(&listed).as_deref(), Some("b"));
+}
+
 /// #7196 review: a bicycle the world chooses for `park` is judged within reach from where the put is made (the stand
 /// point the chosen stand names, `front`), not from where the body stands before its walk. A Soul beside its bicycle
 /// 15 m from the rack was accepted by the old rule and the bicycle went into the stand from 15 m away; it is now far
@@ -3476,6 +3510,85 @@ fn i7196_a_chosen_things_reach_is_judged_from_where_it_is_put() {
         Vec3::new(500_000, 0, 2_500_000),
         0
     ));
+}
+
+/// #8744: the next step of a thing too far from where it is put: a place to stand only when there is one now, else why
+/// there is none, else no place.
+#[test]
+fn i8744_a_thing_too_far_to_put_names_a_stand_point_only_when_there_is_one() {
+    use sim::moves::NoStand;
+    let thing = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+    let said = |stand| too_far_to_put("bike", thing, (13_800_000, 2_400_000), stand);
+    let measured = format!(
+        "bike: 13800 mm to {} from where it is put, reach 2400 mm",
+        replica::world_model::show(thing)
+    );
+    for (stand, next) in [
+        (
+            Ok([-54_000_000, 41_200_000]),
+            "; next: bring it nearer, then stand at (-54000, 41200) mm and ask again",
+        ),
+        (
+            Err(Some(NoStand::InSlot)),
+            "; next: rise, bring it nearer, then ask again",
+        ),
+        (
+            Err(Some(NoStand::NoPlace)),
+            "; no place a body may stand is there",
+        ),
+        (
+            Err(Some(NoStand::NotJoined)),
+            "; where it is put is not joined on foot to where the body stands",
+        ),
+        (Err(None), "; next: bring it nearer, then ask again"),
+    ] {
+        assert_eq!(said(stand), format!("{measured}{next}"));
+    }
+}
+
+/// #8799: where a put's walk ends, by how far its thing is from the walk's point: as any walk while the thing is in reach from
+/// every place such a walk may end, 300 mm round the point; past that on the point, or as little nearer the thing as keeps it
+/// in reach wherever the walk onto it ends, never more than those 300 mm. A body that stands that near already stays when it
+/// reaches from there. Both sides of each edge, in µm.
+#[test]
+fn i8799_a_puts_walk_ends_where_its_thing_is_in_reach() {
+    let bike = content_entry("vehicles/bicycle");
+    let reach = 2_400_000;
+    let stand = Vec3::new(0, 0, 0);
+    let at = |x| Vec3::new(x, 0, 0);
+    let put = |thing: i64, here| put_reach(&bike, stand, at(thing), here, 0);
+    for (here, usual, why) in [
+        (None, reach - 300_000, "in a slot, or not known"),
+        (Some(at(-5_000_000)), reach - 300_000, "walks to it"),
+        (Some(at(5_000_000)), reach - 300_000, "walks to it"),
+        (Some(at(-300_001)), reach - 300_000, "just too far to stay"),
+        (Some(at(-300_000)), reach - 300_000, "at its furthest"),
+        (Some(at(-250_000)), reach - 250_000, "behind it"),
+        (Some(stand), reach, "on it"),
+        (
+            Some(Vec3::new(0, 2_800_000, 0)),
+            reach - 300_000,
+            "on the floor above",
+        ),
+    ] {
+        assert_eq!(put(usual, here), PutReach::Usual, "{why}");
+        assert!(matches!(put(usual + 1, here), PutReach::At(_)), "{why}");
+        for (off, ends) in [
+            (reach - 55_000, 0),
+            (reach, 55_000),
+            (reach + 245_000, 300_000),
+            (reach + 300_000, 300_000),
+        ] {
+            if off > usual {
+                assert_eq!(put(off, here), PutReach::At(at(ends)), "{why}: {off}");
+            }
+        }
+        assert_eq!(
+            put(reach + 300_001, here),
+            PutReach::Not(i128::from(reach + 300_001), i128::from(reach)),
+            "{why}"
+        );
+    }
 }
 
 /// #7417: a Soul seated by a form whose links run from its Soul (`"from": "soul"`), here the story circle's member
@@ -4015,7 +4128,7 @@ fn a_selector_that_finds_nothing_says_what_where_and_next() {
         r#"{ "t:letter": { "forms": { "take": { "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand" }] } } },
         "t:sink": { "forms": { "turn_on": { "effects": [] } } } }"#,
     );
-    let at = |s: &str, far: bool| sought("k", &j(s), &kinds, far);
+    let at = |s: &str, far: bool| sought("k", &j(s), &kinds, far, None);
     let s = |kind: &str, set: &str| {
         format!(
             r#"{{ "of": "things", {kind} "in": "{set}", "anchor": "me", "order": "nearest", "rank": 1 }}"#
@@ -4096,6 +4209,11 @@ struct TableHeld {
 }
 
 fn table_held(cloak_ticket: bool) -> TableHeld {
+    table_of(37, cloak_ticket)
+}
+
+/// [`table_held`], with `pack` cards in the table's pack.
+fn table_of(pack: u64, cloak_ticket: bool) -> TableHeld {
     use replica::encode::Value;
     use replica::ids::{FIXTURE_SCOPE_A, Hash, Purpose};
     use replica::world_model::{FIXTURE_SCOPE_SOULS, parse_kinds, parse_world};
@@ -4121,8 +4239,8 @@ fn table_held(cloak_ticket: bool) -> TableHeld {
     };
     let world = format!(
         "{{1: [51, 52, 53], 2: {{}}, 3: [{{1: 1, 2: \"t28:ground\"}}, {{1: 2, 2: \"t28:walker\", 3: 1}}, \
-         {{1: 3, 2: \"t28:walker\", 3: 1}}, {{1: 4, 2: \"t28:walker\", 3: 1}}, {{1: 100, 2: \"eden:card_table\", 3: 1}}, \
-         {{1: 101, 2: \"test:cloakroom\", 3: 1}}, {{1: 10, 2: \"eden:table_hand\", 3: 2, 4: {hand}}}, \
+         {{1: 3, 2: \"t28:walker\", 3: 1}}, {{1: 4, 2: \"t28:walker\", 3: 1}}, {{1: 100, 2: \"eden:card_table\", 3: 1, 6: {{28: {pack}, 30: 1}}}}, \
+         {{1: 101, 2: \"test:cloakroom\", 3: 1}}, {{1: 10, 2: \"eden:table_hand\", 3: 2, 4: {hand}, 6: {{28: 4}}}}, \
          {{1: 11, 2: \"test:plank\", 3: 2, 4: 2}}, {{1: 12, 2: \"eden:table_hand\", 3: 3, 4: 1}}{ticket}], \
          4: [{}, {}, {}, {}, {}, {}]}}",
         link(300, "eden:player", 51, 100),
@@ -4157,7 +4275,11 @@ fn table_held(cloak_ticket: bool) -> TableHeld {
     let a = |n| Id::new(FIXTURE_SCOPE_A, n).unwrap();
     let soul = |n| Id::new(FIXTURE_SCOPE_SOULS, n).unwrap();
     let acts = Acts::new(
-        Json::object([("eden:card_table", table), ("test:cloakroom", cloak)]),
+        Json::object([
+            ("eden:card_table", table),
+            ("eden:table_hand", content_entry("games/table_hand")),
+            ("test:cloakroom", cloak),
+        ]),
         Vec::new(),
         header,
         Scope([0x28; 16]),
@@ -4199,6 +4321,7 @@ fn left_the_table_as_its_own_leave(
     also_down: &[&str],
 ) {
     use replica::effects::Change;
+    use replica::encode::Value;
     let a = |n| Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap();
     assert!(
         changes.contains(&Change::Remove { node: a(10) }),
@@ -4211,6 +4334,21 @@ fn left_the_table_as_its_own_leave(
     assert!(
         !changes.contains(&Change::Remove { node: a(12) }),
         "another player's hand is kept"
+    );
+    // #8854: the four cards it still held go back to the pack (37) with it, and into nothing else.
+    let counts: Vec<(Id, u64, Value)> = changes
+        .iter()
+        .filter_map(|c| match c {
+            Change::Set {
+                node, field, to, ..
+            } => Some((*node, *field, to.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        counts,
+        vec![(a(10), 28, Value::Uint(0)), (w.table, 28, Value::Uint(41))],
+        "its cards are back in the pack"
     );
     for gone in ["top51", "player51"] {
         assert!(
@@ -4313,6 +4451,8 @@ fn links_after(w: &TableHeld, changes: &[replica::effects::Change]) -> Vec<(Stri
                 );
             }
             Change::Remove { node } => assert!(removed.insert(*node), "removed twice: {changes:?}"),
+            // #8854: its cards put back in the pack.
+            Change::Set { field: 28, .. } => {}
             other => panic!("an unexpected change: {other:?}"),
         }
     }
@@ -4380,6 +4520,43 @@ fn i8297_a_retired_player_leaves_the_table_as_its_own_leave() {
     left_the_table_as_its_own_leave(&w, &changes_of(&out), &["guest51"]);
 }
 
+/// #8854: a pack with room for two of the four cards a retired or away player holds takes the two; the hand keeps the
+/// rest and is not removed, and the player is out of the table all the same.
+#[test]
+fn i8854_what_does_not_fit_stays_in_the_hand_of_a_player_who_is_gone() {
+    use replica::effects::Change;
+    use replica::encode::Value;
+    let hand = Id::new(replica::ids::FIXTURE_SCOPE_A, 10).unwrap();
+    for away in [false, true] {
+        let mut w = table_of(50, false);
+        let (soul, body) = (w.souls[0], w.bodies[0]);
+        let changes = changes_of(&if away {
+            w.acts.away_leaves(&w.tree, soul, body, 0, 1_000)
+        } else {
+            w.acts.retire_leaves(&w.tree, soul, body, 1_000)
+        });
+        let counts: Vec<(Id, Value)> = changes
+            .iter()
+            .filter_map(|c| match c {
+                Change::Set { node, to, .. } => Some((*node, to.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            counts,
+            vec![(hand, Value::Uint(2)), (w.table, Value::Uint(52))],
+            "away {away}"
+        );
+        assert!(
+            !changes.contains(&Change::Remove { node: hand }),
+            "the hand is kept, away {away}: {changes:?}"
+        );
+        assert!(changes.contains(&Change::Unlink {
+            link: w.links["player51"]
+        }));
+    }
+}
+
 /// #8297 on a thing that is not a game: a guest of a cloakroom whose Soul retires, or goes away, gives its ticket back as
 /// the cloakroom's own `collect` would, and keeps what else it holds (the plank).
 #[test]
@@ -4430,6 +4607,7 @@ fn i8297_a_leave_takes_nothing_back_that_is_in_use_or_once_its_write_was_refused
             soul,
             body,
             &effects,
+            w.acts.forms.amounts(),
             if refused {
                 &[]
             } else {
@@ -4538,7 +4716,7 @@ fn a_thing_selector_with_has_takes_only_things_with_the_field() {
         "a has that is not a name is not read"
     );
     // The refusal's words name the field.
-    let words = sought("into", &has, &kinds, false);
+    let words = sought("into", &has, &kinds, false, None);
     assert!(
         words.starts_with("into: nothing that holds water "),
         "{words}"
