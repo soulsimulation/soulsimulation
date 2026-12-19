@@ -1093,6 +1093,17 @@ impl Table {
     }
 }
 
+/// Where a body may stand at `p` on `node` beside the point `to` of it (#8812): on walkable ground, out of every doorway
+/// and off every stair, with a walk from there to `to` of at most [`DETOUR`] times their straight gap. `None` otherwise:
+/// a wall, a fence or water lies between. One walk measured at most.
+pub fn beside(g: &mut dyn Ground, node: Id, p: Vec3, to: Vec3) -> Option<Vec3> {
+    let (at, _) = g.stand(node, p)?;
+    (!g.passage(node, at)
+        && g.walk(node, at, node, to)
+            .is_some_and(|w| w <= DETOUR * flat(at, to)))
+    .then_some(at)
+}
+
 /// Between the rings [`within`] tries, and between neighbouring places on a ring, µm.
 pub const REACH_PITCH: i64 = 100_000;
 

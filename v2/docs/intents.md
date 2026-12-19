@@ -275,7 +275,18 @@ where it stepped off.
     creator (`edit.not-the-creator`), checks the rest off the clock thread and answers each batch once (rule 8): a
     receipt mapping each name to the id the world minted, or the refusal's name and the operation that failed (a
     thing whose solid would stand through another's: `edit.overlaps-thing`, #8001). Code:
-    `replica::edit::wire`. This adds a kind and two optional answer fields and changes no other kind's bytes
+    `replica::edit::wire`. With `8: first` and nothing else it is no edit but a question (#8862): which edits the
+    world still keeps for undo, the newest with 0, else those before the edit of that `first`. It is answered at once
+    to its asker alone, `{1: actor, 2: sequence, 3: 6, 4: [edit, ...], 5: older}` (`replica::edit::kept`: when, what,
+    which thing, in what, whether that is a closed container, whether it was undone or redone since, and by whom; at
+    most 64, the older ones counted), or refused `edit.not-the-creator`: only the world's creator is told, since the
+    public event index keeps silent on a closed container. Who that is the world reads each 30 s, so a hand-over counts
+    within that time; before its first read it refuses `edit.creator-not-read-yet`, which means ask again. An undo's or
+    redo's receipt lists its own entries (rule 8), and the edit it turned is the one whose `first` is among them.
+    Nothing is written: no part, no log row, no kept answer, and the creator's own mailbox calls it a question, not an
+    edit (#8881). The history is in memory, so a start has none. A world
+    before it refuses the question unread, `intent.edit-not-a-batch`.
+    This adds a kind and two optional answer fields and changes no other kind's bytes
     (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.
 16. **A set-down is a form verb, `hands:set-down`** (E4's caller, #3604): its target is the thing the actor's body
     holds, parameter 1 the placement word by its placements name under `place:` (`place:next_to`; here when
@@ -287,7 +298,13 @@ where it stepped off.
     `edit.would-bury`, `edit.overlaps-thing` where it would rest inside another thing's solid, ...). A place on the ground is kept clear of each standing body exactly as the map step cuts
     that body's own size class's ground round the thing (its radius, the cut's room and the grid's rounding,
     `ground::cut_round`; #6320): a medium, large or giant holder is never left off its own ground. With no such place
-    near, the refusal says to move and try again, or to set it down on a surface. Code: `worldd::setdown`; the
+    near, the refusal says to move and try again, or to set it down on a surface. It is put down only within the
+    reach a form's own put has (#8798: 1.5 m and what the body's size adds, `acts::reach_um`), on the plan from where
+    the body stands, sits or lies to the nearest point of the thing's outline where it would go. The reach is asked when
+    the place is chosen and again at the tick that writes it. Past it the refusal is `out-of-reach`: how far it is, how
+    far the body reaches, and a point to stand at from which the same words choose the same place; the thing stays in
+    the hand. `here` looks for a place only within the reach. What the world itself sets down (a leave's, a crew's) is
+    not asked this. Code: `worldd::setdown`; the
     daemon's `set-down` command sends it.
 
 **Step 0.** The five orders are ranked fallbacks, a held stance, follow, standing in a queue and taking part.

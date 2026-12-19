@@ -2,8 +2,9 @@
 //! in Chiba's frame (`sim::links::swept`). Two readings: each crossing's line as it is read by its ends alone
 //! (`Building::read_by_ends`), sampled every 10 mm and asked whole (the geometry), and a body walked by the engine's
 //! runner in the town as it is read today, sampled every tick (the movement). Prints what each met. Holds: Chiba's
-//! steps and the flights between its upper levels keep a body's room; exactly the five approaches to the first
-//! upper level that have ends do not, each passing through a partition or a table, and are `link-no-room`; the test
+//! steps and the flights between its upper levels keep a body's room; exactly four of the five approaches to the first
+//! upper level that have ends do not, each passing through a partition or the presenter's box, and are
+//! `link-no-room`, and read with room every walk up and down takes the fifth and meets nothing (#8413); the test
 //! world's stair and ladder keep theirs. The sweeps count, for a whole world, the crossings each reading offers.
 //! Needs the Mars campus's exported facts, as `chiba.rs` does:
 //! `cargo test -p sim --release --test chiba_crossings -- --ignored --nocapture`.
@@ -20,8 +21,8 @@ use replica::tree::{Handle, Tree};
 use replica::world_model::plain;
 use sim::ground::scene::{Solid, solids_under, xform_to};
 use sim::host::Runner;
-use sim::links::Kind;
 use sim::links::swept::met;
+use sim::links::{Kind, back};
 use sim::routes::Map;
 use sim::walk::node_of;
 use std::collections::{BTreeMap, BTreeSet};
@@ -125,7 +126,7 @@ fn nearest(map: &Map, node: Id, x: i64, z: i64) -> [i64; 3] {
 #[ignore = "needs the Mars campus's exported facts file"]
 fn chiba_crossings_against_chibas_solids() {
     // Read by its crossings' ends, as worlds are while `links::WHOLE_BODY` is off: the walks go through what stands
-    // in the approaches (printed). Read with room: no walk is planned up or down.
+    // in the approaches (printed). Read with room: every walk takes the one approach that is clear, and meets nothing.
     for room in [false, true] {
         println!(
             "\n==== the town read {} ====",
@@ -208,8 +209,8 @@ fn chiba_trace(room: bool) {
     println!("{steps} steps, {steps_met} of them meeting a solid (printed above); the rest clear");
     assert_eq!(steps_met, 0, "every step of Chiba keeps a body's room");
 
-    // Read with the room check, exactly the first upper level's five approaches are refused, and every flight
-    // above them is kept.
+    // Read with the room check, exactly four of the first upper level's five approaches are refused, and the
+    // fifth and every flight above them are kept.
     let roomy =
         sim::links::Building::read_with_room(&t.tree, thing, None, sim::ground::HUMAN_RADIUS)
             .expect("Chiba reads");
@@ -238,8 +239,12 @@ fn chiba_trace(room: bool) {
             "#{n} is an approach to the first upper level"
         );
     }
-    assert_eq!(no_room.len(), 5, "all five approaches that have ends");
-    // The town reads Chiba as it was asked to: with room, the same five are refused in it; by ends, none.
+    assert_eq!(
+        no_room.len(),
+        4,
+        "four of the five approaches that have ends"
+    );
+    // The town reads Chiba as it was asked to: with room, the same four are refused in it; by ends, none.
     if !room {
         let shut = (t.buildings.iter())
             .filter(|b| b.thing == thing)
@@ -292,13 +297,19 @@ fn chiba_trace(room: bool) {
                             "{name} {dir}, {at:?} to {goal_name} {to:?}: refused {}: {}",
                             e.name, e.detail
                         );
+                        assert!(
+                            !room,
+                            "{name} {dir}: read with room, {goal_name} is reached"
+                        );
                         break;
                     }
                 };
                 if room {
-                    panic!(
-                        "{name} {dir}: read with room, no walk between the lower level and {goal_name} is \
-                         planned through what stands in every approach"
+                    assert!(
+                        legs.iter()
+                            .filter_map(|l| l.link)
+                            .all(|k| no_room.iter().all(|n| links[*n].id != k)),
+                        "{name} {dir}: read with room, no walk takes a refused approach"
                     );
                 }
                 let crossed: Vec<String> = legs
@@ -313,6 +324,7 @@ fn chiba_trace(room: bool) {
                     .collect();
                 let mut tally = Tally::default();
                 let mut refused = None;
+                let mut outdoors = 0;
                 for _ in 0..12_000 {
                     if c.runs.is_empty() {
                         break;
@@ -323,17 +335,27 @@ fn chiba_trace(room: bool) {
                     }
                     let b = *c.controller.body(id(who)).unwrap();
                     let frame = b.pose.frame.node;
+                    // Read with room, a side approach is shut, and its walk may go round by the open ground.
                     assert!(
-                        level.contains_key(&frame),
-                        "the walk stays on Chiba's floors"
+                        level.contains_key(&frame) || (room && frame == t.ground),
+                        "{name} {dir}: the walk leaves Chiba's floors for {frame:?}"
                     );
-                    let x = xform_to(&t.tree, t.tree.handle(frame).unwrap(), ch).unwrap();
-                    tally.add(&all, x.point(b.pose.position).unwrap());
+                    outdoors += usize::from(frame == t.ground);
+                    let h = t.tree.handle(frame).unwrap();
+                    // In Chiba's own frame, from a floor of it or from the ground it stands on.
+                    let at = if frame == t.ground {
+                        let x = xform_to(&t.tree, ch, h).unwrap();
+                        back(&x, b.pose.position).unwrap()
+                    } else {
+                        let x = xform_to(&t.tree, h, ch).unwrap();
+                        x.point(b.pose.position).unwrap()
+                    };
+                    tally.add(&all, at);
                 }
                 on = *c.controller.body(id(who)).unwrap();
                 let arrived = arrived(&c, id(who)).map(|a| (a - began) / 1000);
                 println!(
-                    "{name} {dir} ({goal_name}): {at:?} to {to:?} across [{}]: arrived {arrived:?} ms, refused {refused:?}, ends on level {:?} at {:?}; {} ticks, centre inside a solid on {}",
+                    "{name} {dir} ({goal_name}): {at:?} to {to:?} across [{}]: arrived {arrived:?} ms, refused {refused:?}, ends on level {:?} at {:?}; {} ticks, {outdoors} of them outdoors, centre inside a solid on {}",
                     crossed.join(", "),
                     level.get(&node_of(&on)),
                     mm(on.pose.position),
@@ -341,29 +363,19 @@ fn chiba_trace(room: bool) {
                     tally.centre(),
                 );
                 tally.print(&names, &all, "ticks");
+                if room {
+                    assert!(
+                        refused.is_none() && arrived.is_some(),
+                        "{name} {dir}: read with room, the walk ends at {goal_name}"
+                    );
+                    assert!(
+                        tally.by.values().all(|h| h.body == 0),
+                        "{name} {dir}: read with room, the body passes through nothing"
+                    );
+                }
                 if refused.is_some() || arrived.is_none() {
                     break;
                 }
-            }
-        }
-    }
-    // The way back is the same link: read with room, a body standing on the first upper level, or on the top one,
-    // is given no walk down to the lower level either. It stays where it stands, on its level's own ground.
-    if room {
-        for (name, node) in [("the first upper level", f1), ("the top level", top)] {
-            let from = nearest(&map, node, 8_400, 300);
-            let to = nearest(&map, f0, 10_800, 225);
-            who += 1;
-            let on = stand(&t, id(who), node, um(from));
-            let mut c = Runner::new(TICK);
-            match walk(&mut c, &mut t, on, SPEED, f0, um(to)) {
-                Ok(_) => {
-                    panic!("a walk down from {name} is planned through an approach with no room")
-                }
-                Err(e) => println!(
-                    "down from {name} {from:?} to the lower level {to:?}: refused {}: {}",
-                    e.name, e.detail
-                ),
             }
         }
     }
@@ -544,159 +556,10 @@ fn risen_through(line: &[Vec3], solids: &[Solid]) -> Vec<(usize, i64)> {
 /// them, and one whose place is fixed fails them until it is taken off here. When the list is empty,
 /// `links::WHOLE_BODY` can go on. What stands in the way:
 ///
-/// - Chiba (the Mars campus): the south and north partitions, the projector table and the box beside it stand on
-///   every approach from the lower level to the first upper level (#8413).
-/// - Eden's cottages: the flight's top corner lies on the end wall's face, half the body in the wall.
+/// - Chiba (the Mars campus): four of the approaches from the lower level to the first upper level; the south and
+///   north partitions stand on one line each, the presenter's box on two (#8413).
 /// - Eden's towers and lighthouse: each flight's arrival passes through the first block of the next flight up.
 const REFUSED: &[(&str, &str)] = &[
-    (
-        "Eden",
-        "eden:cottage core-cottage@3 at (-60915, 0, -81575): Some([-130, 100, -1630]) to Some([2730, 3500, -1595])",
-    ),
-    (
-        "Eden",
-        "eden:cottage core-cottage@3 at (-66317, 0, -117544): Some([-130, 100, -1630]) to Some([2730, 3500, -1595])",
-    ),
-    (
-        "Eden",
-        "eden:cottage core-cottage@3 at (-87904, 0, -82262): Some([-130, 100, -1630]) to Some([2730, 3500, -1595])",
-    ),
-    (
-        "Eden",
-        "eden:cottage core-cottage@3 at (181517, 9, -70769): Some([198, 100, -1507]) to Some([2402, 2900, -1472])",
-    ),
-    (
-        "Eden",
-        "eden:cottage core-cottage@3 at (251929, 8256, -1584): Some([101, 100, -1801]) to Some([2501, 2900, -1767])",
-    ),
-    (
-        "Eden",
-        "eden:cottage core-cottage@3 at (263188, 1476, 114088): Some([-1143, 100, -630]) to Some([1493, 2800, -595])",
-    ),
-    (
-        "Eden",
-        "eden:cottage core-cottage@3 at (269069, 1400, 127180): Some([423, 100, -962]) to Some([2173, 2800, -927])",
-    ),
-    (
-        "Eden",
-        "eden:cottage core-cottage@3 at (277211, 1946, 114004): Some([158, 100, -630]) to Some([2442, 2800, -595])",
-    ),
-    (
-        "Eden",
-        "eden:cottage core-cottage@3 at (291267, 2907, 107292): Some([315, 100, -909]) to Some([2035, 2800, -874])",
-    ),
-    (
-        "Eden",
-        "eden:cottage core-cottage@3 at (297918, 2348, 99759): Some([376, 100, -901]) to Some([2224, 2800, -866])",
-    ),
-    (
-        "Eden",
-        "eden:cottage core-cottage@3 at (298582, 2593, 113080): Some([305, 100, -880]) to Some([2055, 2800, -845])",
-    ),
-    (
-        "Eden",
-        "eden:lighthouse core-lighthouse@3 at (96000, 100, 188000): Some([-1148, 5300, 919]) to Some([-1456, 7900, -34])",
-    ),
-    (
-        "Eden",
-        "eden:lighthouse core-lighthouse@3 at (96000, 100, 188000): Some([-292, 2700, 1455]) to Some([-1148, 5300, 919])",
-    ),
-    (
-        "Eden",
-        "eden:lighthouse core-lighthouse@3 at (96000, 100, 188000): Some([734, 100, 1343]) to Some([-292, 2700, 1455])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-1000, 0, -78000): Some([-210, 3100, 1048]) to Some([-827, 6100, 662])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-1000, 0, -78000): Some([-827, 6100, 662]) to Some([-1049, 9100, -24])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-1000, 0, -78000): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-161018, 0, -198570): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-165000, 0, -185000): Some([-389, 3100, 1939]) to Some([-1530, 6100, 1224])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-165000, 0, -185000): Some([973, 100, 1781]) to Some([-389, 3100, 1939])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-168982, 0, -171430): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-178570, 0, -188982): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-88000, 0, -158000): Some([-210, 2700, 1048]) to Some([-827, 5300, 662])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-88000, 0, -158000): Some([-827, 5300, 662]) to Some([-1049, 7900, -24])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-88000, 0, -158000): Some([532, 100, 973]) to Some([-210, 2700, 1048])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (114000, 0, 73000): Some([-210, 3100, 1048]) to Some([-827, 6100, 662])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (114000, 0, 73000): Some([-827, 6100, 662]) to Some([-1049, 9100, -24])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (114000, 0, 73000): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (69000, 0, 20000): Some([-210, 2900, 1048]) to Some([-827, 5700, 662])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (69000, 0, 20000): Some([532, 100, 973]) to Some([-210, 2900, 1048])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (82600, 9810, -150000): Some([-210, 3100, 1048]) to Some([-827, 6100, 662])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (82600, 9810, -150000): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
-    ),
-    (
-        "the Mars campus",
-        "eden:mars_fidelity_chiba mars-fidelity-chiba@1 at (-14643, 0, -28174): Some([10255, 374, 1425]) to Some([8330, 743, 1425])",
-    ),
-    (
-        "the Mars campus",
-        "eden:mars_fidelity_chiba mars-fidelity-chiba@1 at (-14643, 0, -28174): Some([10510, 374, 225]) to Some([8330, 743, 225])",
-    ),
-    (
-        "the Mars campus",
-        "eden:mars_fidelity_chiba mars-fidelity-chiba@1 at (-14643, 0, -28174): Some([10510, 374, 825]) to Some([8330, 743, 825])",
-    ),
-    (
-        "the Mars campus",
-        "eden:mars_fidelity_chiba mars-fidelity-chiba@1 at (-14643, 0, -28174): Some([8400, 374, -2600]) to Some([8400, 743, -304])",
-    ),
-    (
-        "the Mars campus",
-        "eden:mars_fidelity_chiba mars-fidelity-chiba@1 at (-14643, 0, -28174): Some([8400, 374, 3050]) to Some([8400, 743, 1430])",
-    ),
 ];
 
 /// [`REFUSED`]'s crossings of `world`, as [`sweep`] names them.
