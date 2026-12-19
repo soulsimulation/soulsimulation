@@ -36,8 +36,8 @@ export type Plan = {
   /** make.args.stairTurn: how far short of a wall a straight stair's line turns off sideways, metres; none: at the flight's end. */
   stairTurn?: number;
   /** make.args.bodyClear (#8883): how far, metres, the centre of the widest body the house is made for keeps from walls
-   *  and rails on its way up: a straight stair's line runs in the middle of the flight's clear width and turns off that
-   *  far short of a wall, and a landing's inside walls upstairs are TI_CLEAR thick. Absent: as before. */
+   *  and rails on its way up: a straight stair's line runs in the middle of the flight's clear width and its head turns
+   *  off that far short of a wall, and a landing's inside walls upstairs are TI_CLEAR thick. Absent: as before. */
   bodyClear?: number;
   warnings: string[];
 };

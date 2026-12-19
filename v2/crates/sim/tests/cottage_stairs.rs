@@ -366,6 +366,23 @@ fn climbs(text: &str, room: bool, size: Size) -> Vec<(Flight, Result<(), String>
         r.controller.add_built(humanoid(), body, build).unwrap();
         match t.plan_with_metrics(&body, fl.floors[1], hi) {
             Err(e) => {
+                // A plan of where this size stands round the head of the flight (each mark 50 mm; # stands), once.
+                if std::env::var("PLAN_AT").is_ok_and(|v| v == format!("{},{}", fl.at[0], fl.at[1]))
+                {
+                    let top = fl.line[fl.line.len() - 1];
+                    for j in (-24..=40i64).map(|j| top[1] + j * 50) {
+                        let row: String = (-80..=12i64)
+                            .map(|i| {
+                                if stands(&t, size, fl.floors[1], [top[0] + i * 50, j]) {
+                                    '#'
+                                } else {
+                                    '.'
+                                }
+                            })
+                            .collect();
+                        println!("PLAN z {j:6} x {}..: {row}", top[0] - 4000);
+                    }
+                }
                 let ends = [false, true].map(|top| end_of(&t, size, fl, top));
                 out.push((
                     fl.clone(),
