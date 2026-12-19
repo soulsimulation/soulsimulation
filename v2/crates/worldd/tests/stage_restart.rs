@@ -730,6 +730,13 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
         let held = last_put(&dir, *bowl);
         let down = soul.act_said("hands:set-down", Some(*bowl), here());
         println!("#8849 {name} at {}: {down:?}", now());
+        if down.is_ok() {
+            println!(
+                "#8849 DEBUG put {:?}, rows {:?}",
+                last_put(&dir, *bowl),
+                last_rows(&dir).get(&rider.1)
+            );
+        }
         let (refusal, said) = down.expect_err("refused under way");
         assert_eq!(refusal, "setdown.frame");
         let words = format!(
@@ -800,6 +807,21 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
         left(&run, now())
     );
     assert!(p.y > 2_060_000, "aloft");
+    let written = last_set(&dir, things["big_wheel"], F_SEAT_COURSES);
+    let written = match written {
+        Some(Value::Map(m)) => Course::read(&m[&slot])
+            .expect("a run")
+            .load()
+            .expect("it loads"),
+        other => panic!("the wheel's runs: {other:?}"),
+    };
+    println!(
+        "#8849 DEBUG the wheel's run as written last: t0 {} (before {}), at {:?}",
+        written.t0,
+        run.t0,
+        written.at(now())
+    );
+    println!("#8849 DEBUG rows {:?}", last_rows(&dir).get(&wheel.1));
     check(&mut wheel, stand_of("big_wheel", slot), WHEEL);
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
