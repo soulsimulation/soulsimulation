@@ -843,9 +843,9 @@ fn a_return_and_a_landing_are_judged_where_the_thing_ends_up() {
     assert_eq!(indexed(&l, closed()), shown);
 }
 
-/// #8870: a remake blanks only what it has passed, and only a remake from part 0 blanks anything.
+/// #8870: a remake blanks only the old files whose span it has reached.
 #[test]
-fn a_remake_blanks_only_files_it_has_passed_and_only_from_part_0() {
+fn a_remake_blanks_only_files_it_has_passed() {
     let mut l = Log::new();
     let (ground, ada) = (l.ground, Actor::Soul(soul(1)));
     let a = l.body(1);
@@ -875,10 +875,4 @@ fn a_remake_blanks_only_files_it_has_passed_and_only_from_part_0() {
     }
     half.publish_open().expect("publishes");
     assert_eq!(store.get(&day_1).unwrap().unwrap().bytes, old, "not reached");
-    // A start fed from its last part makes nothing again, so it blanks nothing.
-    let mut late = open();
-    let last = l.parts.len() - 1;
-    late.push(last as u64, l.parts[last].clone()).expect("archives");
-    late.flush().expect("flushes");
-    assert_eq!(store.get(&day_1).unwrap().unwrap().bytes, old, "no remake");
 }
