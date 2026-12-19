@@ -147,13 +147,17 @@ struct Lock {
 impl Lock {
     /// The world on the log `store` holds, the plank's grips as [`plank_grips`] gives them.
     fn on(store: Mem, one_hand: bool) -> Lock {
-        let mut cfg = config();
+        Lock::start(store, one_hand, world(), config())
+    }
+
+    /// [`Lock::on`], the world `world` served with `cfg`.
+    fn start(store: Mem, one_hand: bool, world: Replica, mut cfg: Config) -> Lock {
         cfg.lockstep = true;
         let rules = Rules {
             kinds: plank_grips(one_hand).into(),
             moves: Json::Obj(Vec::new()),
         };
-        let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
+        let world = answers::start(world, rules, store.clone(), cfg).expect("the world starts");
         Lock {
             run: Run {
                 world,
@@ -375,4 +379,150 @@ fn i8800_a_take_that_crosses_a_lift_of_one_hand_lands() {
     c.lift.expect("asked").expect("lifted");
     c.take.expect("taken");
     assert!(c.held && c.carried, "a holds the vessel and the load");
+}
+
+/// #8867: a third Soul, whose body stands beside a's, within reach of the vessel and within a give's reach of a.
+fn giver() -> Id {
+    id(8867)
+}
+fn giver_at() -> Vec3 {
+    Vec3::new(at1().x + 700_000, 0, at1().z + 400_000)
+}
+
+/// The world with [`giver`] standing at [`giver_at`], served with gives (an offer of the pair that names a thing).
+fn with_giver(store: Mem) -> Lock {
+    let mut changes = built();
+    changes.push(create(giver(), WALKER, ground(), giver_at()));
+    let world = world_of(zone_place(), changes);
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| {
+        let (town, ground) = town();
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let at = town.surfaces[&ground].place(giver(), frame, giver_at(), Quat::IDENTITY)?;
+        let mut b = bodies()?;
+        b.add_body(humanoid(), at)?;
+        Ok(b)
+    }));
+    let mut rules = tree_rules();
+    rules.souls.insert(giver());
+    cfg.engine = Some((
+        rules,
+        vec![
+            activity(CARRY, ["test:front", "test:back"]),
+            activity(PAIR, ["test:first", "test:second"]),
+        ],
+    ));
+    Lock::start(store, false, world, cfg)
+}
+
+/// The offer a give made, by the `souls:offer` event its receipt names (field 1, the offer; field 6, the thing).
+fn the_offer(run: &Run, entries: &[u64], thing: Id) -> Id {
+    let log = run.store.0.lock().unwrap().bytes.clone();
+    recover(&log)
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|rec| !sim::recorder::is_input(rec))
+        .flat_map(|rec| Part::read(&rec).unwrap().effects)
+        .filter(|e| entries.contains(&e.envelope.sequence))
+        .flat_map(|e| e.events.into_iter().flatten())
+        .find(|ev| ev.name.as_str() == "souls:offer" && ev.fields.get(&6) == Some(&thing.to_value()))
+        .and_then(|ev| replica::effects::read_id(ev.fields.get(&1)?).ok())
+        .expect("the give's offer")
+}
+
+/// The tick b asks the lift at, in [`gave`].
+const GIVE_LIFT_AT: i64 = 60;
+
+/// What became of the give and the lift that crossed it in [`gave`].
+#[derive(Debug)]
+struct Gave {
+    accept: Result<Vec<u64>, String>,
+    lift: Result<Vec<u64>, String>,
+    /// Where the vessel was once both were answered: in a's hand, and whether the load was carried.
+    held: bool,
+    carried: bool,
+    /// a's accept asked again once the load is down, when the first did not land: its answer, and whether a holds the
+    /// vessel then.
+    again: Option<(Result<Vec<u64>, String>, bool)>,
+}
+
+/// In lockstep: the crew is started by tick 3, the giver takes the vessel and offers it to a, b asks the lift at
+/// [`GIVE_LIFT_AT`] and a accepts the give at `accept_at`. The plank takes both hands of each carrier. When a does not
+/// hold the vessel once both are answered, the load is set down and a accepts again.
+fn gave(accept_at: i64) -> Gave {
+    let mut w = with_giver(Mem::with(Vec::new()));
+    let carry = w.crew();
+    let take = w.ask(4, giver(), "test:take", vessel(), BTreeMap::new());
+    w.to(40);
+    ended(&take).0.expect("the giver takes the vessel");
+    let offer = p(&[
+        (1, Value::Text(name(&fullname(PAIR)))),
+        (2, Value::Text(name("test:first"))),
+        (3, Value::Array(vec![w1().to_value()])),
+        (4, vessel().to_value()),
+    ]);
+    let offered = w.ask(41, giver(), "activity:offer", ground(), offer);
+    w.to(45);
+    let entries = ended(&offered).0.expect("the giver offers the vessel to a");
+    let offer = the_offer(&w.run, &entries, vessel());
+    let (lift, accept) = if accept_at < GIVE_LIFT_AT {
+        let accept = w.ask(accept_at, w1(), "activity:accept", offer, BTreeMap::new());
+        (w.ask(GIVE_LIFT_AT, w2(), "carry:lift", carry, the_plank()), accept)
+    } else {
+        let lift = w.ask(GIVE_LIFT_AT, w2(), "carry:lift", carry, the_plank());
+        (lift, w.ask(accept_at, w1(), "activity:accept", offer, BTreeMap::new()))
+    };
+    w.to(GIVE_LIFT_AT + 40);
+    let r = w.run.replay();
+    let held = in_hand_of(&r, w1(), vessel());
+    let carried = parent(&r, plank()).0 == Some(carry);
+    let mut out = Gave {
+        accept: ended(&accept).0,
+        lift: ended(&lift).0,
+        held,
+        carried,
+        again: None,
+    };
+    if !held {
+        if carried {
+            let down = w.ask(GIVE_LIFT_AT + 41, w2(), "carry:set-down", carry, BTreeMap::new());
+            w.to(GIVE_LIFT_AT + 80);
+            ended(&down).0.expect("set down");
+        }
+        let again = w.ask(GIVE_LIFT_AT + 81, w1(), "activity:accept", offer, BTreeMap::new());
+        w.to(GIVE_LIFT_AT + 120);
+        let held = in_hand_of(&w.run.replay(), w1(), vessel());
+        out.again = Some((ended(&again).0, held));
+    }
+    w.run.world.stop();
+    out
+}
+
+/// #8867: a give accepted in the tick a lift of the taker's crew is written is refused where it is written, as it should
+/// be, and its offer stands as it was: accepted again once the load is down, the vessel is in a's hand. Whichever tick
+/// the accept comes in, a never holds the vessel and the load at once, and a give that did not land can be taken still.
+#[test]
+fn i8867_a_give_refused_where_it_is_written_keeps_its_offer() {
+    let mut refused_at_write = 0;
+    for accept_at in GIVE_LIFT_AT - 2..=GIVE_LIFT_AT + 3 {
+        let g = gave(accept_at);
+        println!("#8867 accept at {accept_at}, lift at {GIVE_LIFT_AT}: {g:?}");
+        assert!(!(g.held && g.carried), "accept at {accept_at}: never both");
+        if g.held {
+            continue;
+        }
+        if g.accept.is_err() && g.lift.is_ok() {
+            refused_at_write += 1;
+        }
+        let (again, held) = g.again.expect("asked again");
+        assert!(
+            again.is_ok() && held,
+            "accept at {accept_at}: the offer is still open and the give lands: {again:?}"
+        );
+    }
+    println!("#8867 gives refused while the lift was written or after: {refused_at_write}");
 }
