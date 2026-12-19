@@ -104,7 +104,14 @@ path = "src/text.rs"
 name = "hostile"
 path = "hostile/main.rs"
 
+# #8851: the archiver's time for one change of holder, by the number of links, and the sum of what it writes.
+[[bin]]
+name = "holders"
+path = "src/holders.rs"
+
 [dependencies]
+archive = { path = "../archive" }
+directoryd = { path = "../../crates/directoryd" }
 replica = { path = "../../crates/replica" }
 # The `timers` bench runs the due list's scenario on a generated world (K9, #2672).
 sim = { path = "../../crates/sim" }
