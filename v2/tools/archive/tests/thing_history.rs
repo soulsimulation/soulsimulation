@@ -767,7 +767,12 @@ fn an_event_is_judged_by_the_changes_it_explains() {
         fields: BTreeMap::new(),
     };
     let (one, two) = (made(), made());
-    l.part(vec![entry(chest, god(), "souls:both", vec![one, set(chest)])]);
+    l.part(vec![entry(
+        chest,
+        god(),
+        "souls:both",
+        vec![one, set(chest)],
+    )]);
     let first = Some(Event {
         changes: vec![0],
         ..event("souls:inside-only", BTreeMap::new())
