@@ -157,15 +157,16 @@ export function weatherOf(sky: Record<number, unknown> | undefined | null): OldW
 export type Placed = { p: [number, number, number]; yaw: number; tilt?: [number, number] };
 type Q4 = [number, number, number, number];
 const Q = 2 ** 30;
-const rotate = (q: Q4, v: [number, number, number]): [number, number, number] => {
+/** Vector `v` turned by unit quaternion `q` (`[w, x, y, z]`); `mul`: `a` then `b` composed (bridge.ts too). */
+export const rotate = (q: Q4, v: [number, number, number]): [number, number, number] => {
   const [w, x, y, z] = q, [vx, vy, vz] = v;
   const tx = 2 * (y * vz - z * vy), ty = 2 * (z * vx - x * vz), tz = 2 * (x * vy - y * vx);
   return [vx + w * tx + (y * tz - z * ty), vy + w * ty + (z * tx - x * tz), vz + w * tz + (x * ty - y * tx)];
 };
-const mul = (a: Q4, b: Q4): Q4 => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+export const mul = (a: Q4, b: Q4): Q4 => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
   a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
 /** A body (bridge.ts isBody): a node with a public Soul, or one of a body kind. */
-const isBody = (n: NodeLike) => !!n.soul || /:(humanoid|body)$/.test(n.kind.split('@')[0]);
+export const isBody = (n: Pick<NodeLike, 'soul' | 'kind'>) => !!n.soul || /:(humanoid|body)$/.test(n.kind.split('@')[0]);
 const placeOf = (n: NodeLike) => JSON.stringify([n.parent, n.slot ?? null, n.pos, n.rot]);
 /** Whether a node is in a hand: a frame it rides in, at any depth, is a body. */
 export function inHand(nodes: ReadonlyMap<string, NodeLike>, id: string): boolean {
@@ -322,6 +323,8 @@ export class WorldState {
   private readonly nodes = new Map<string, NodeLike>();
   /** Each thing's place (parent, slot, position, turn) when the stream first showed it: the captured world's. */
   private readonly first = new Map<string, string>();
+  /** #8874: things back in the world since they left, not yet placed again (one in a hand is, once set down). */
+  private readonly returned = new Set<string>();
   /** Things first shown and not yet compared with the captured scene (the layer's world pose of their entity). */
   private readonly unchecked = new Set<string>();
   /** Old entity id → where v2 has a thing that has moved since, while it is not in a hand. */
@@ -364,6 +367,9 @@ export class WorldState {
     const tick = 'to' in c && typeof c.to === 'number' ? Math.ceil(c.to / TICK_US) : 0;
     for (const id of c.removed) if (!this.keeps(id)) this.remove(id, tick);
     let moves = false;
+    // #8874: back in the world after it left: drawn where the world has it now (`place`), also at its first place, never
+    // where the layer last had it
+    for (const n of c.nodes) if (!this.nodes.has(n.id) && this.first.has(n.id)) this.returned.add(n.id);
     for (const n of c.nodes) {
       if (n.origin && n.pos && !n.origin.includes('/')) this.captured.set(n.id, n.origin);
       this.nodes.set(n.id, n);
@@ -376,18 +382,17 @@ export class WorldState {
       if (!n.pos || n.origin.includes('/')) continue;
       const at = placeOf(n), was = this.first.get(n.id);
       if (was === undefined) { this.first.set(n.id, at); this.unchecked.add(n.id); }
-      else if (was !== at || this.moved.has(n.origin)) { this.origins.set(n.id, n.origin); this.ticks.set(n.origin, tick); moves = true; }
+      else if (was !== at || this.moved.has(n.origin) || this.returned.has(n.id)) { this.origins.set(n.id, n.origin); this.ticks.set(n.origin, tick); moves = true; }
     }
     // once every frame of this message is in: a thing of the captured world in a hand is not drawn by the layer
     this.hands(c.nodes, tick);
     if (moves) this.place();
   }
 
-  /** A node gone from the stream: its thing is not drawn by the layer from `tick`. #8874: where it was is kept (`moved`), so one
-   *  back at its first place is drawn there, not where it last was. */
+  /** A node gone from the stream: its thing is not drawn by the layer from `tick`. */
   private remove(id: string, tick: number): void {
     this.nodes.delete(id);
-    const o = this.origins.get(id); if (o) { forgetText(o); this.things.delete(o); this.ticks.delete(o); this.origins.delete(id); }
+    const o = this.origins.get(id); if (o) { forgetText(o); this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
     const was = this.captured.get(id); if (was) { this.hidden.set(was, tick); this.holding.delete(was); this.captured.delete(id); }
   }
 
@@ -416,9 +421,9 @@ export class WorldState {
   private place(): void {
     for (const [id, o] of this.origins) {
       const n = this.nodes.get(id);
-      if (!n?.pos || (!this.moved.has(o) && this.first.get(id) === placeOf(n))) continue;
+      if (!n?.pos || (!this.returned.has(id) && !this.moved.has(o) && this.first.get(id) === placeOf(n))) continue;
       const w = placedOf(this.nodes, id);
-      if (w) this.moved.set(o, w);
+      if (w) { this.moved.set(o, w); this.returned.delete(id); }
     }
   }
 

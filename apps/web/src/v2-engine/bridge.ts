@@ -21,7 +21,8 @@ import { kindEntry } from './kind-entries.ts';
 import { KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
 import { localIsoAt } from './source/sky-record.ts';
 import type { Fields } from './source/kinds-state.ts';
-import { thingState } from './world-state.ts';
+import { isBody, mul, rotate, thingState } from './world-state.ts'; // (#8874: one copy of each, out of this chunk)
+import { doingOf, nameOf, WOUND, type Doing, type Wound } from './doing.ts';
 import { heldValue, type HeldEntry, type HeldSet, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 
 /** What the reader's worker posts (v2/web/src/source/source.ts: NodeRec, PartRec, Pointer; only the fields read here). */
@@ -122,37 +123,10 @@ type TurnLine = { type: 'edge'; conversation: string; tick: number; at: number }
 
 /** One Soul as the old page's card shows it (B3-3): its public name and description, and what it is doing now. */
 export type V2Soul = { id: string; entityId: string; name: string; description: string; doing: Doing; state: 'awake' | Wound };
-/** What a Soul is doing, derived from the copy as the v2 page derives its status (v2/web/src/souls/souls.ts), never sent. */
-export type Doing = 'speaking' | 'walking' | 'standing' | Wound | (typeof DOING)[keyof typeof DOING] | `aboard — takes off in\u00a0${number}\u00a0s`;
 /** First-day round 4: how near the place it was put a thing on a course stands to be at its stop, µm. */
 const AT_STOP_UM = 500_000;
 /** How long the public lines (and the keys that say each line once) are kept, in world time. */
 const SAID_KEEP_US = 60_000_000;
-type Wound = 'idle' | 'zombie' | 'asleep';
-const WOUND = new Map<string, Wound | 'awake'>([['souls:awake', 'awake'], ['souls:idle', 'idle'], ['souls:zombie', 'zombie'], ['souls:asleep', 'asleep']]);
-/** Walking while its track has a sample within this long of the time shown (souls.ts WALKING_US). */
-const WALKING_US = 1_000_000;
-/** What the card and label say for the activity the body is drawn with (takes.ts `activityAt`): first day, 25 Nov, they
- *  said "Seated" for a rider standing in a balloon's basket and "Standing" for a dancer. */
-const DOING = {
-  sit: 'sitting', lie: 'lying down', ride: 'riding', 'climb-up': 'climbing', 'climb-down': 'climbing down', dance: 'dancing', read: 'reading', 'jumping-jacks': 'exercising',
-  pushups: 'exercising', situps: 'exercising', yoga: 'doing yoga', stretch: 'stretching',
-} as const;
-
-/** Speaking while a sentence of its own is on at `t`; then the world's wind-down word (B16); then what its drawn
- *  `activity` at `t` is (riding, sitting, lying down, dancing, exercising, reading…; sitting while in a slot when no
- *  activity is given); walking while it has a sample ahead of `t` or within the last second; else standing. */
-export function doingOf(n: NodeRec | null, samples: readonly { at: number }[], t: number, speaking: boolean, wound: { at: number; word: Wound | 'awake' } | undefined, activity?: string, takesOffIn?: number): Doing {
-  if (speaking) return 'speaking';
-  if (wound && wound.at <= t && wound.word !== 'awake') return wound.word;
-  // First-day round 4: aboard a balloon still at its stop, it says so and when it takes off; "riding" once under way
-  if (activity === 'ride' && takesOffIn !== undefined) return `aboard — takes off in\u00a0${takesOffIn}\u00a0s`; // "in N s" stays on one line
-  const shown = activity !== undefined ? DOING[activity as keyof typeof DOING] : n && n.slot !== null ? DOING.sit : undefined;
-  if (shown) return shown;
-  if (activity === 'walk') return 'walking';
-  const last = samples[samples.length - 1];
-  return samples.length > 1 && last && last.at > t - WALKING_US ? 'walking' : 'standing';
-}
 
 const Q = 2 ** 30;
 /** How far behind the newest part a chunk is made (B3-4): past a walker's next sample, which comes every 0.2 s (p99
@@ -171,16 +145,6 @@ export const PLAY_DELAY = 12;
 /** #5566: a part later than this after the one before it is counted late (`lateParts`): the play delay's 0.6 s. */
 export const LATE_PART_MS = 600;
 type Mat = { p: [number, number, number]; q: [number, number, number, number] };
-const rotate = (q: Mat['q'], v: [number, number, number]): [number, number, number] => {
-  const [w, x, y, z] = q, [vx, vy, vz] = v;
-  const tx = 2 * (y * vz - z * vy), ty = 2 * (z * vx - x * vz), tz = 2 * (x * vy - y * vx);
-  return [vx + w * tx + (y * tz - z * ty), vy + w * ty + (z * tx - x * tz), vz + w * tz + (x * ty - y * tx)];
-};
-const mul = (a: Mat['q'], b: Mat['q']): Mat['q'] => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
-  a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
-
-/** A body: a node with a public Soul (its body-of link), or one of a body kind. */
-const isBody = (n: NodeRec) => !!n.soul || /:(humanoid|body)$/.test(n.kind.split('@')[0]);
 const samePlace = (a: NodeRec, b: NodeRec) => a.parent === b.parent && a.slot === b.slot && a.pos.every((v, i) => v === b.pos[i]);
 /** World time the page keeps in chunks: 12 s, as useSouls keeps the socket's twelve one-second ones. */
 const KEEP_CHUNKS_US = 12_000_000;
@@ -1019,7 +983,6 @@ export class V2Bridge {
 }
 
 /** A body's name as the page lists it: its public name, else `Soul <n>` until the name is known. */
-const nameOf = (id: string, n: NodeRec) => n.name ?? `Soul ${id.split('.').pop()}`;
 
 /** The take entity id of a v2 body node (`<scope>.<counter>`). */
 export const entityOf = (id: string) => `v2_${id.replace(/[^0-9a-z]/gi, '_')}`;
