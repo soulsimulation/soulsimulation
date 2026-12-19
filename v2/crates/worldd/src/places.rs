@@ -314,7 +314,8 @@ pub fn ground_at_with(town: &mut Town, place: &PlaceAt, boxes: &mut Boxes) -> Gr
     if ends.is_empty() || !town.surfaces.contains_key(&place.floor) {
         return Ground::Unknown;
     }
-    // A building's floor is read with its building, whose walls stand on it and share its frame (as [`OwnSide`]).
+    // A building's floor is read with its building, whose walls stand on it and share its frame (as [`OwnSide`]), and the
+    // place's thing in that frame.
     let top = town
         .buildings
         .iter()
@@ -330,13 +331,15 @@ pub fn ground_at_with(town: &mut Town, place: &PlaceAt, boxes: &mut Boxes) -> Gr
             continue;
         };
         let reach = skills::form_runner::SIT_REACH + size.reach_more_mm() * 1000;
-        let own = own.get_or_insert_with(|| solids_in(view.tree, place.thing, place.floor));
+        let own = own.get_or_insert_with(|| solids_in(view.tree, place.thing, top));
         let mut stands = |(end, at): &(Vec3, Vec3)| match view
             .walk_end(place.floor, *end, reach, None, None, None, None)
         {
-            // A walk carried onto another floor is judged as before.
+            // A walk carried onto another floor, or a thing whose boxes are not read in the floor's frame, is judged as
+            // before.
             Ok((floor, from)) => {
                 floor != place.floor
+                    || own.is_empty()
                     || steps_onto(&view, size, (floor, top), from, *at, own, boxes)
             }
             Err(_) => false,
