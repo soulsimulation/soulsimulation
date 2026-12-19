@@ -2038,6 +2038,8 @@ mod form_walk_bodies;
 mod form_walk_marks;
 #[path = "acts/hand_place.rs"]
 mod hand_place;
+#[path = "acts/hands_full.rs"]
+mod hands_full;
 #[path = "acts/held_by_another.rs"]
 mod held_by_another;
 #[path = "acts/held_select.rs"]
@@ -2060,6 +2062,8 @@ mod named_args;
 mod no_reach;
 #[path = "acts/place_on_another.rs"]
 mod place_on_another;
+#[path = "acts/put_reach.rs"]
+mod put_reach;
 #[path = "acts/reopened.rs"]
 mod reopened;
 #[path = "acts/seat_held.rs"]

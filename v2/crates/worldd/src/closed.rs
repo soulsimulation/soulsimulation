@@ -81,6 +81,11 @@ impl Closed {
         self.kinds.is_empty()
     }
 
+    /// The closed kinds by plain name, for the public event index (`replica::history::events`, #8801).
+    pub fn names(&self) -> replica::history::events::ClosedKinds {
+        std::sync::Arc::new(self.kinds.keys().cloned().collect())
+    }
+
     /// Whether `entry`'s kind is a closed container, as [`Closed::of`] reads it: what is in it is kept from the public.
     pub fn closes(entry: &Json) -> bool {
         !Closed::of(&[(String::from("k:k"), entry.clone())]).is_empty()
@@ -110,6 +115,11 @@ impl Closed {
         !self.kinds.is_empty() && self.container_of(tree, id).is_some()
     }
 
+    /// Whether what is in `parent` is in a closed container: `parent` is one, or is in one at any depth (#8862).
+    pub fn holds(&self, tree: &Tree, parent: Id) -> bool {
+        !self.kinds.is_empty() && (self.rule(tree, parent).is_some() || self.hides(tree, parent))
+    }
+
     /// Whether the places of `thing` are inside a closed container, itself one or in one at any depth, whose rule's
     /// audience leaves out `soul` (#8745). The hider and the world's creator, whom only the sync thread knows
     /// ([`Withhold`]), are left out too: closed, never open, on a doubt.
@@ -122,6 +132,17 @@ impl Closed {
             self.rule(tree, id)
                 .is_some_and(|r| !Closed::in_audience(tree, id, r, soul))
         })
+    }
+
+    /// Whether `id` is in a closed container whose rule's audience leaves out the Soul of body `body` (#8812): for that
+    /// body, a thing that is not there. Every closed container above it counts, whichever it is directly in; the one who
+    /// put it there is left out as in [`Closed::keeps_places_from`].
+    pub(crate) fn hides_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
+        self.hides(tree, id)
+            && tree
+                .handle(id)
+                .and_then(|h| tree.node(h)?.parent())
+                .is_none_or(|up| self.keeps_places_from(tree, up, soul_of(tree, body)))
     }
 
     /// Every node of `tree` in a closed container, at any depth: those [`Closed::hides`].

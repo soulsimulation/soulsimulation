@@ -173,7 +173,13 @@ answered, how long it took and where each thing ended, to `record.json` and `rec
 ```
 node tools/playtest/room-two-ways/room.mjs residents --dir .local/<fresh folder>
 node tools/playtest/room-two-ways/room.mjs creator --dir .local/<fresh folder>
+node tools/playtest/room-two-ways/room.mjs carry --dir .local/<fresh folder>
 ```
+
+`carry` (#8802) has the two residents lift the bench and fourteen other things that need two, carry each 5 m over open
+ground and set it down; it fails when one is refused or falls short, by the world's own answer to where the thing is.
+When the public stream does not show the thing there within 15 s, the run says the picture is late, and counts those
+apart: that is no failed carry. `--film` records the bench from the page.
 
 ### A gathering rehearsed in a borrowed room
 
@@ -191,7 +197,8 @@ everyone leaves, the borrowed chair goes home and the next person sits down to a
 card table on the square and a notice board on the commons before the world starts; nothing is built.
 
 Each step records who sent which words, the world's answer, and what the public stream showed meanwhile (each body's
-place five times a second, read with `observer/new-engine/stream.mjs`). A step fails on an answer it does not take or
+place in each part of the stream, read with `observer/new-engine/stream.mjs`). It is looked at once it shows the moment
+of the answer; a step whose picture came more than 2 s late says so and is counted apart. A step fails on an answer it does not take or
 on a failed check: a body that changes place without the way between, a thing taken or put down out of reach. The
 run goes on after a failure and names the first of each kind: `refusal` (the world said no, with a reason), `setup`
 (the scenario's own) or `defect`. It writes `steps.md` and `steps.json` (names, words, outcomes and checks) and

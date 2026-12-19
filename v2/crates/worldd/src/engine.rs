@@ -65,6 +65,7 @@ use sim::timers::DueList;
 mod carry_room;
 mod fit_room;
 mod holding_stance;
+mod lift_room;
 mod raise;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
 #[path = "steps.rs"]
@@ -227,6 +228,10 @@ type Taking = (
 /// versions, and the carries on it, each by its activity and when it began; the geometry with its seated parts
 /// (#5571, [`with_seated`]), and those parts alone.
 type FixedRead = (sim::ground::Versions, Vec<(Id, Micros)>, Fixed, Seated);
+
+/// How a crew held its part as a seating's track took it up ([`Engine`]'s `set_held`): the load as it was held, its
+/// node's offset off its carriers (`Carry::held`) and whether it was lifted by its side holds (`Carry::across`).
+type SetHeld = (Load, Option<(Vec3, replica::pose::Quat)>, bool);
 
 /// The parts seated on a ground whose kinds give them no boxes of their own (#5571): a part lower than a step where it
 /// lies (`replica::kinds::place::FLAT`: a beam, a 2x4, a rail) has no walk outline, so neither the walkers' ground nor
@@ -444,7 +449,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 (*a, bodies)
             })
             .chain(e.asm.iter().flat_map(|asm| asm.fitting()).map(|(key, s)| {
-                let sweep = e.set_held.get(&key).and_then(|(load, _)| {
+                let sweep = e.set_held.get(&key).and_then(|(load, ..)| {
                     fit_room::sweep(self.live, key, s, load, [s.checked.1; 2])
                 });
                 self.loads.insert(key, (s.ground, sweep));
@@ -548,7 +553,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
         path: &dyn Fn(Id) -> Option<[sim::mover::Body; 2]>,
     ) -> bool {
         let e = &mut *self.e;
-        if let Some((load, _)) = e.set_held.get(&key)
+        if let Some((load, ..)) = e.set_held.get(&key)
             && let Some(asm) = e.asm.as_mut()
             && let Some(step) = asm.fit_step(key, at)
         {
@@ -708,8 +713,9 @@ pub struct Engine {
     /// Each crew's side carriers and their places while its part is on a seating's track (#5067): its carry, taken up
     /// again when the part comes back, keeps them.
     set_sides: BTreeMap<Id, Vec<(Id, [i64; 2])>>,
-    /// Each such crew's offset its node was held at off its carriers (#6152, `Carry::held`), kept the same way.
-    set_held: BTreeMap<Id, (Load, Option<(Vec3, replica::pose::Quat)>)>,
+    /// Each such crew's offset its node was held at off its carriers (#6152, `Carry::held`), and whether it was lifted
+    /// by its side holds (#8446, `Carry::across`), kept the same way.
+    set_held: BTreeMap<Id, SetHeld>,
     /// Carriers to walk back beside their crew's part on a refused seating's way back (#5067), by crew: each begun at
     /// the next tick its body is free to be carried (`Engine::tick`).
     walk_back: Vec<(Id, Id, crate::assembly::Walk)>,
@@ -1752,6 +1758,29 @@ fn kept_of(tree: &Tree, activity: Id) -> u64 {
         .unwrap_or(0)
 }
 
+/// Each of `carriers` with the hands its grip takes (#8800).
+fn needs(carriers: &[crate::assembly::Carrier]) -> impl Iterator<Item = (Id, usize)> + '_ {
+    carriers.iter().map(|h| (h.body, h.needs()))
+}
+
+/// `hands-full` for the first of `carriers` without the hands free that its grip of `load` takes
+/// ([`sim::slots::hands::free_for_grip`], #8800).
+fn hands_free(
+    c: &Controller,
+    tree: &Tree,
+    rules: &Rules,
+    load: Id,
+    carriers: impl Iterator<Item = (Id, usize)>,
+) -> R<()> {
+    for (body, need) in carriers {
+        if let Some(claims) = c.claims(body) {
+            let all = sim::slots::hands::hands(claims.family());
+            sim::slots::hands::free_for_grip(tree, rules, body, &all, need, load)?;
+        }
+    }
+    Ok(())
+}
+
 /// Whether crew `activity` carries a load: lifted, or its lift or landing being written (#7128).
 fn carrying<V, W, X>(
     carries: &BTreeMap<Id, V>,
@@ -2158,7 +2187,7 @@ impl Engine {
     #[cfg(test)]
     pub(crate) fn test_fitting(&mut self, asm: crate::assembly::Assembly, key: Id, load: Load) {
         self.asm = Some(asm);
-        self.set_held.insert(key, (load, None));
+        self.set_held.insert(key, (load, None, false));
     }
 
     #[cfg(test)]
@@ -3515,7 +3544,8 @@ impl Engine {
                     }
                     if let Some(carry) = self.carries.remove(&activity) {
                         self.set_sides.insert(activity, carry.sides);
-                        self.set_held.insert(activity, (carry.load, carry.held));
+                        self.set_held
+                            .insert(activity, (carry.load, carry.held, carry.across));
                     }
                     // Each carrier faces its hold as the part is set in.
                     face_holds(c, &carriers, from);
@@ -3763,6 +3793,19 @@ impl Engine {
                         _ => (f, k),
                     };
                     let crew = crew_at(f, k);
+                    // #8800: as a lift's carriers, each with the hands its grip takes, before anything is written.
+                    let (check, _) = asm.take_check(
+                        &tree,
+                        &self.activities,
+                        activity,
+                        part,
+                        (f, k),
+                        ground,
+                        a.verb == Verb::Unseat,
+                        reach,
+                        crew.as_ref(),
+                    )?;
+                    hands_free(c, &tree, &self.rules, part, needs(&check.carriers))?;
                     let taken = asm.take(
                         &mut tree,
                         &self.activities,
@@ -3928,6 +3971,50 @@ impl Engine {
                         .and_then(|h| tree.node(h))
                         .map(|n| n.audience())
                         .ok_or_else(|| refusal("activity-missing", show(activity)))?;
+                    // #8446: a load lifted by two opposed side holds keeps its own place and turn and goes straight up.
+                    let by_sides = self.by_side_holds(&tree, board, &load, lay.1, crew)?;
+                    if by_sides {
+                        // It is never turned to its carriers' line, and a way to a destination is searched for a load
+                        // held along that line: not proven for this one.
+                        if to.is_some() {
+                            return Err(refusal(
+                                "carry-unproven",
+                                format!(
+                                    "{}: a load lifted by its side holds is not turned, so its way to a destination \
+                                     is not proven; next: carry:lift it with no destination, then walk it",
+                                    show(board)
+                                ),
+                            ));
+                        }
+                        // The whole rise before it changes hands: past every fixed thing and seated part of its
+                        // ground, low ones too, read as its carriers' floor has them and as its steps will. Read with
+                        // the load lifted on a private copy, so its own resting box is not over it (on a slope that box
+                        // is measured from the ground under it, not from its carriers' feet).
+                        let mut projected = tree.frozen();
+                        let mut preview = Carry::new(
+                            activity,
+                            board,
+                            ground,
+                            audience,
+                            self.header.clone(),
+                            self.rules.clone(),
+                        );
+                        preview.load = load;
+                        preview.lift_as(&mut projected, now, f, k, lay, transfer, true)?;
+                        let fixed = fixed_seated(&projected, &self.loads, ground)
+                            .map_err(|e| refusal("carry-geometry", e))?
+                            .0;
+                        let floor = (f.y + k.y) / 2;
+                        let from = load.lying(lay)?;
+                        let up = Carry::straight_up(from, Carry::pose_at(f, k, load.carried)?);
+                        sim::activity::carry::rise_way(
+                            &fixed.seen_from(floor),
+                            &load,
+                            from,
+                            up,
+                            floor,
+                        )?;
+                    }
                     let fixed = match to {
                         Some(_) => {
                             // #5571: the parts seated on the ground are in the load's way too, but never the load's
@@ -3993,7 +4080,8 @@ impl Engine {
                     // #7128: it is written with the walkers' maps at the next tick, so it starts then; one written
                     // later starts when it is ([`Engine::lift_written`]).
                     let start = now + sim::activity::carry::HOIST_TICK;
-                    let times = carry.lift(&mut tree, start, f, k, lay, transfer)?;
+                    // #8446: kept where it lies or brought to its carriers' middle, decided once above.
+                    let times = carry.lift_as(&mut tree, start, f, k, lay, transfer, by_sides)?;
                     carry.sides = sides
                         .iter()
                         .map(|(b, at)| (*b, Carry::place_of(f, k, *at)))
@@ -4330,8 +4418,11 @@ impl Engine {
         // The places beside are judged for burying and contact as their landing will be (`landing_blockers`: a body's
         // contact and the walkers' ground cut round the load where it rests); unjudged, a place is not clear.
         let t: &Tree = tree;
+        let entries = Arc::clone(&self.entries);
+        let with = (&*entries, by.0);
         let rests = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
-            crate::setdown::landing_blockers(t, c, ground, q, band).is_ok_and(|v| v.is_empty())
+            crate::setdown::landing_blockers(t, with, c, ground, q, band)
+                .is_ok_and(|v| v.is_empty())
         };
         // #7353: straight down when no body outside the crew is there, then the nearest places beside: each judged in
         // turn by its landing's own guard, off the clock, before the load goes down (a Soul it would cut off too). The
@@ -4639,20 +4730,11 @@ impl Engine {
                 .handle(load)
                 .and_then(|h| tree.node(h))
                 .ok_or_else(|| refusal("carry-grips", show(load)))?;
-            let kind = n.kind().as_str();
             let at = n
                 .place()
                 .ok_or_else(|| refusal("carry-grips", show(load)))?;
-            let (front, back) = match self.activities.members(activity) {
-                Some([f, b, ..]) => (f.body, b.body),
-                _ => return Err(refusal("carry-grips", show(activity))),
-            };
-            let holds = match (self.grips.for_kind(kind), self.loads.for_kind(kind)) {
-                (Some(g), Some(l)) => {
-                    grips::assign(g, l, (at.position, at.orientation), front, back, sides)?
-                }
-                _ => Vec::new(),
-            };
+            let held = (at.position, at.orientation);
+            let holds = self.holds_for(activity, n.kind().as_str(), held, sides)?;
             Ok(Holds {
                 load,
                 phase: phase.to_owned(),
@@ -5603,7 +5685,7 @@ impl Engine {
             let tr = tree.get_or_insert_with(|| live.frozen());
             // A world tick can contain zero controller steps or end between them.
             for key in s.fitting().map(|(key, _)| key).collect::<Vec<_>>() {
-                if let Some((load, _)) = self.set_held.get(&key)
+                if let Some((load, ..)) = self.set_held.get(&key)
                     && let Some(step) = s.fit_step(key, now)
                 {
                     fit_room::Fit::new(tr, c, key, load).advance(
@@ -6014,9 +6096,10 @@ impl Engine {
             // Its side carriers keep their places, as they kept their grips (#5067).
             carry.sides = self.set_sides.remove(&activity).unwrap_or_default();
             // #6152: held off its carriers as it was before the set-in.
-            if let Some((load, held)) = self.set_held.remove(&activity) {
+            if let Some((load, held, across)) = self.set_held.remove(&activity) {
                 carry.load = load;
                 carry.held = held;
+                carry.across = across;
             } else if let Some(l) = self.held_load(tree, s.part, None) {
                 carry.load = l;
             }
@@ -6860,16 +6943,75 @@ impl Engine {
                 sides: &beside,
             };
             let holding = lifted.carriers(load.held()?)?;
+            // #8800: each carrier, a side one too, with the hands its grip takes.
+            hands_free(c, tree, &self.rules, board, needs(&holding))?;
             // E210: at the load's own height, its grips where a standing body holds it.
             let node = Carry::pose_at(f, k, load.carried)?;
-            lifted
-                .reach(load.held()?, node, xz(middle), axis)
-                .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
-            crate::assembly::out_of_reach(&holding, node)
-                .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
+            // #8446: by two opposed side holds the load is not brought between its carriers: it goes straight up
+            // from where it lies, so each hand is judged at its own hold there and at carrying height, and nobody,
+            // its carriers included, stands where it rises.
+            let stations = match axis {
+                Some(a) if crew == 2 => load.side_stations(names, xz(middle), a)?,
+                _ => None,
+            };
+            let node = match stations {
+                Some([back_at, front_at]) => {
+                    let from = load.lying(lay)?;
+                    let up = Carry::straight_up(from, node);
+                    for at in [from, up] {
+                        for h in &holding {
+                            let Err(r) = crate::assembly::out_of_reach(std::slice::from_ref(h), at)
+                            else {
+                                continue;
+                            };
+                            let to = if h.body == front { front_at } else { back_at };
+                            return Err(refusal(
+                                "carry-grip-out-of-reach",
+                                format!(
+                                    "{}; next: stand at ({}, {}) mm",
+                                    r.detail,
+                                    to[0] / 1000,
+                                    to[1] / 1000
+                                ),
+                            ));
+                        }
+                    }
+                    lift_room::bodies_clear(tree, c, ground, &load, [from, up])?;
+                    up
+                }
+                None => {
+                    lifted
+                        .reach(load.held()?, node, xz(middle), axis)
+                        .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
+                    crate::assembly::out_of_reach(&holding, node)
+                        .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
+                    node
+                }
+            };
             facing = Some((holding, node));
         }
         Ok((load, lay, facing))
+    }
+
+    /// Whether a crew of `crew` lifts `board`, lying turned `lay` and read as `load`, by two opposed side holds
+    /// (#8446, [`Load::side_holds`]): straight up from where it lies and held there off its carriers
+    /// ([`Carry::lift_as`]), never brought to their middle.
+    fn by_side_holds(
+        &self,
+        tree: &Tree,
+        board: Id,
+        load: &Load,
+        lay: replica::pose::Quat,
+        crew: usize,
+    ) -> R<bool> {
+        let Some(names) = tree
+            .handle(board)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| self.grips.for_kind(n.kind().as_str()))
+        else {
+            return Ok(false);
+        };
+        Ok(crew == 2 && load.lies_along(lay)?.is_some() && load.side_holds(names)?.is_some())
     }
 
     /// The part or load crew `activity` was opened on (#5373, #5412): its node's parent, when that is a part or a load.
@@ -7006,7 +7148,7 @@ impl Engine {
         // A part seated in a bay is never said ready (#5412 review): its unseat is judged at its commit by the
         // structure rule (B18, `Seating::write`), which this check does not run; `take_check` refuses it
         // `part.seated`.
-        asm.take_check(
+        let (taken, _) = asm.take_check(
             tree,
             &self.activities,
             activity,
@@ -7017,6 +7159,7 @@ impl Engine {
             slots.shared_reach(&[front, back]),
             crew.as_ref(),
         )?;
+        hands_free(c, tree, &self.rules, load, needs(&taken.carriers))?;
         Ok((load, "part:take"))
     }
 
@@ -8078,6 +8221,72 @@ impl Engine {
         }]);
         self.landing_waits.insert(ready.activity, findings.to_vec());
         Ok(vec![effect])
+    }
+
+    /// Each carrier's hold of crew `activity`'s load of `kind`, in its slot at `held`, its side carriers at `sides`;
+    /// none for a kind that states no grips.
+    fn holds_for(
+        &self,
+        activity: Id,
+        kind: &str,
+        held: (Vec3, replica::pose::Quat),
+        sides: &[(Id, [i64; 2])],
+    ) -> R<Vec<grips::Hold>> {
+        let (front, back) = match self.activities.members(activity) {
+            Some([f, b, ..]) => (f.body, b.body),
+            _ => return Err(refusal("carry-grips", show(activity))),
+        };
+        match (self.grips.for_kind(kind), self.loads.for_kind(kind)) {
+            (Some(g), Some(l)) => grips::assign(g, l, held, front, back, sides),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// Whether each carrier of a prepared lift, take or raise still has the hands its grip takes (#8800), just before its
+    /// commit: ticks pass while the walkers' maps are prepared, and a carrier may have taken something up in them.
+    pub fn hands_current(
+        &self,
+        c: &Controller,
+        tree: &Tree,
+        ready: &crate::assembly::Ready,
+    ) -> R<()> {
+        use replica::effects::{Body, TransferRec};
+        if let (crate::assembly::Step::Taken, Some((part, two))) =
+            (ready.step, self.raise_hands(ready.activity))
+        {
+            return hands_free(c, tree, &self.rules, part, two.into_iter());
+        }
+        let sides = match ready.step {
+            crate::assembly::Step::GenericLift => {
+                self.carry_commits.get(&ready.activity).map(|l| &l.0.sides)
+            }
+            crate::assembly::Step::Taken => self.taking.get(&ready.activity).map(|t| &t.4),
+            _ => None,
+        };
+        let into = replica::pose::Frame {
+            node: ready.activity,
+            slot: Some(sim::activity::carry::SLOT),
+        };
+        let load = ready.effects.iter().find_map(|e| match &e.body {
+            Body::Transfer(TransferRec::Leave { node, pose, .. }) if pose.frame == into => {
+                Some((*node, (pose.position, pose.orientation)))
+            }
+            _ => None,
+        });
+        let (Some(sides), Some((load, held))) = (sides, load) else {
+            return Ok(());
+        };
+        let Some(n) = tree.handle(load).and_then(|h| tree.node(h)) else {
+            return Ok(());
+        };
+        let holds = self.holds_for(ready.activity, n.kind().as_str(), held, sides)?;
+        let carriers = holds.iter().map(|h| (h.body, h.needs()));
+        hands_free(c, tree, &self.rules, load, carriers)
+    }
+
+    /// Nothing is written into a hand that a crew's load has (#8800, [`sim::slots::hands::still_off_load`]).
+    pub fn still_off_load(&self, c: &Controller, tree: &Tree, effects: &[Effect]) -> R<()> {
+        sim::slots::hands::still_off_load(c, tree, &self.rules, effects)
     }
 
     /// A prepared lift is still the crew's own just before its commit (#7128): a member may have left, cancelling

@@ -928,6 +928,16 @@ pub enum Effect {
         into_field: Option<Name>,
         amount: Amount,
     },
+    /// An amount of field `field` moved to the node itself out of what the body holds of kind `kind`
+    /// (`"from": {"held": <kind>}`, #8854): every thing of that kind in its hands counts as one amount, drawn in order
+    /// of their ids. In a leave (`leave`: the form takes the actor out of one role) holding none moves nothing, and what
+    /// there is no room for stays behind, so a leave is always accepted; any other form is refused for either.
+    TransferHeld {
+        field: Name,
+        kind: Name,
+        amount: Amount,
+        leave: bool,
+    },
     /// A thing of kind `kind` made into `into`, refused when that is not free (F4), with the fields `set` gives it
     /// (#4104): each by name, read against the made kind's own field when the world makes it.
     Make {
@@ -940,7 +950,9 @@ pub enum Effect {
     /// Every thing of kind `kind` the body holds removed (`"what": {"held": <kind>}`, #8219): what the actor holds of a
     /// kind, if it holds any. Holding none changes nothing and is never refused, as an `unlink` of the actor's own link
     /// that it does not hold: a leave that takes a held thing away stays always accepted.
-    RemoveHeld { kind: Name },
+    /// A thing that still holds some of a field in `moved` is kept (#8854): the fields this form moves out of what the
+    /// body holds of the kind ([`Effect::TransferHeld`]), so what did not fit is never removed with it.
+    RemoveHeld { kind: Name, moved: Vec<Name> },
     /// A `take` step's transfer (B4's, at its contact): `what` into a free hand of the body.
     Take { what: Of },
     /// A `put` step's transfer (B4's, at its contact): `what`, held by the body, into slot `slot` of the node, or of
@@ -1033,6 +1045,33 @@ pub enum Init {
 /// Binds form `form`'s effects with no thing arguments ([`bind_effects_with`]).
 pub fn bind_effects(entry: &Value, form: &str) -> Result<Vec<Effect>, Refusal> {
     bind_effects_args(entry, form, &Args::new())
+}
+
+/// Whether a form of `effects` is a leave: it takes the actor out of exactly one of the kind's roles (the form rules'
+/// `rolesLeft`).
+fn leaves_one_role(entry: &Value, effects: &[Value]) -> bool {
+    let out = effects.iter().filter(|e| {
+        e.get("change").and_then(Value::str) == Some("unlink")
+            && e.get("from").is_none_or(|f| f.str() == Some("actor"))
+            && e.get("link")
+                .and_then(Value::str)
+                .is_some_and(|l| entry.get("roles").and_then(|r| r.get(l)).is_some())
+    });
+    out.count() == 1
+}
+
+/// The fields a form of `effects` moves out of what the actor holds of `kind` (#8854).
+fn moved_out_of_held(effects: &[Value], kind: &Value) -> Result<Vec<Name>, Refusal> {
+    let plain = |k: &Value| k.str().and_then(|s| s.split('@').next().map(str::to_owned));
+    effects
+        .iter()
+        .filter(|e| e.get("change").and_then(Value::str) == Some("transfer"))
+        .filter(|e| {
+            let held = e.get("from").and_then(|f| f.get("held"));
+            held.is_some_and(|h| plain(h) == plain(kind))
+        })
+        .map(|e| a_name(text(e.get("field"), "transfer.field")?))
+        .collect()
 }
 
 /// The number of field `field` in the kind's `state`.
@@ -1421,6 +1460,21 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                     detail: "set.by: a whole number".into(),
                 })?,
             },
+            ("transfer", _) if e.get("from").and_then(|f| f.get("held")).is_some() => {
+                if e.get("into").and_then(Value::str) != Some("this") || e.get("into_field").is_some() {
+                    return refuse(
+                        "effect-malformed",
+                        "transfer.into: \"this\", the same field, out of what the actor holds",
+                    );
+                }
+                let kind = e.get("from").and_then(|f| f.get("held"));
+                Effect::TransferHeld {
+                    field: a_name(text(e.get("field"), "transfer.field")?)?,
+                    kind: a_name(text(kind, "transfer.from.held")?)?,
+                    amount: transfer_amount(e.get("amount"), args)?,
+                    leave: leaves_one_role(entry, effects),
+                }
+            }
             ("transfer", _) => {
                 let field = text(e.get("field"), "transfer.field")?;
                 let (from, into) = (of(e.get("from"), args)?, of(e.get("into"), args)?);
@@ -1458,6 +1512,7 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
             ("remove", _) => match e.get("what").and_then(|w| w.get("held")) {
                 Some(k) => Effect::RemoveHeld {
                     kind: a_name(text(Some(k), "remove.what.held")?)?,
+                    moved: moved_out_of_held(effects, k)?,
                 },
                 None => Effect::Remove {
                     what: of(e.get("what"), args)?,
@@ -2211,6 +2266,9 @@ pub struct Limits {
     /// The walk's free speed, µm a second, and the world's tick, µs (N7's walk needs both).
     pub speed: i64,
     pub tick: Micros,
+    /// Whether the run's walk right before a hand step ends on its point ([`crate::route::AT_SPOT`]), as one before a move
+    /// does (#8799): the world asks it when a hand reaches from there and might not from a walk's usual end.
+    pub on_spot: bool,
 }
 
 impl Default for Limits {
@@ -2220,8 +2278,29 @@ impl Default for Limits {
             step_move: 10_000_000,
             speed: 1_400_000,
             tick: 50_000,
+            on_spot: false,
         }
     }
+}
+
+/// Why a hand does not get to `thing` from where the body stands (#8799): how far it is and the reach, µm. For a `put`
+/// also the step that works from where the body is: as much nearer as it is too far, and the
+/// [`crate::route::AT_SPOT`] by which the next walk may end elsewhere. For a take there is none to name: bringing the
+/// thing nearer is the act refused, and the body had walked as near as it could.
+pub fn out_of_hand(thing: Id, (gap, reach): (i64, i64), put: bool) -> String {
+    let next = put.then(|| {
+        format!(
+            "; next: bring it at least {} mm nearer to the body, then ask again",
+            (gap - reach + crate::route::AT_SPOT + 999) / 1_000
+        )
+    });
+    format!(
+        "{} mm to {} from where the body stands, reach {} mm{}",
+        (gap + 999) / 1_000,
+        replica::world_model::show(thing),
+        reach / 1_000,
+        next.unwrap_or_default()
+    )
 }
 
 /// Why the world wakes a runner.
@@ -2319,6 +2398,8 @@ pub struct Runner {
     places: Option<Vec<replica::host::Made>>,
     /// The world's refusal the run ended by and its words, when its plan said why (#7192, [`Runner::words`]).
     words: Option<(Name, String)>,
+    /// Its hand step puts something and takes nothing ([`Runner::puts`]).
+    puts: bool,
 }
 
 impl Runner {
@@ -2382,7 +2463,15 @@ impl Runner {
             rising_out: false,
             makes: Vec::new(),
             places: None,
+            puts: false,
         }
+    }
+
+    /// Reads from the form's effects whether its hand step is a put alone, for the words of one out of reach (#8799).
+    pub fn puts(&mut self, effects: &[Effect]) {
+        let any = |f: fn(&Effect) -> bool| effects.iter().any(f);
+        self.puts =
+            any(|e| matches!(e, Effect::Put { .. })) && !any(|e| matches!(e, Effect::Take { .. }));
     }
 
     /// The kinds the form makes `here`, in its effects' order (#6520). With any, the effect's instant is when the
@@ -2612,10 +2701,11 @@ impl Runner {
                 // A walk right before a move ends on the point the move is reached from, as a walk to a granted
                 // standing spot does (0.135 E20): AT_GOAL short of it, the move's point can be out of its reach.
                 // An approach to a hand step's thing ends on its place too, so the body is within the world's reach
-                // ([`HAND_REACH`]); a form's own walk before a bare hand step arrives as it did.
+                // ([`HAND_REACH`]); a form's own walk before a bare hand step arrives as it did, but where the world
+                // asks it to end on its point ([`Limits::on_spot`], #8799).
                 let next = self.steps.get(self.at + 1);
                 if matches!(next, Some(Step::Move { .. }))
-                    || approach && matches!(next, Some(Step::Hand))
+                    || (approach || self.limits.on_spot) && matches!(next, Some(Step::Hand))
                 {
                     walk.arrive = crate::route::AT_SPOT;
                 }
@@ -2662,7 +2752,14 @@ impl Runner {
             // that found no way, a walk that stopped short, a thing moved meanwhile. Nothing is taken from afar.
             Step::Hand => {
                 if host.within_reach(self.node) == Some(false) {
-                    return self.end(host, name("out-of-reach"));
+                    let how = name("out-of-reach");
+                    return match host.reach_told(self.node) {
+                        Some(gap) => {
+                            let words = out_of_hand(self.node, gap, self.puts);
+                            self.end_saying(host, how, words)
+                        }
+                        None => self.end(host, how),
+                    };
                 }
                 if self.hand == Some(self.at) {
                     self.effect_now();
