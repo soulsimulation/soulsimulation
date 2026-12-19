@@ -242,7 +242,7 @@ fn main() {
         .chain(facts.is_some().then_some(true))
         .collect();
     for e in eden.iter().copied() {
-        for seed in 1..=8 {
+        for seed in 1..=4 {
             let (name, header, tree, kinds) = make(e);
             let made = archived(seed, &header, tree, kinds, 400).expect("archived");
             println!("{name}, history {seed}: {} {:?}", made.sum, made.rows);
