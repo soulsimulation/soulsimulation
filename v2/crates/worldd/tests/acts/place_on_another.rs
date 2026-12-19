@@ -1079,3 +1079,42 @@ fn i8799_a_thing_named_that_must_be_in_the_hand_is_refused_the_same_near_and_far
         assert!(all.iter().all(|a| a == &all[0]), "shut {shut}: {all:?}");
     }
 }
+
+/// #8809: a place named by the caller that does not take the thing. The tray's first place takes cups alone and its
+/// second takes tags. A held tag (light: no solids) named into the first is refused `child-not-admitted` and stays in
+/// the hand; named into the second it is put there, as before.
+#[test]
+fn i8809_a_named_place_that_does_not_take_a_light_thing_is_refused() {
+    let tray = id(161);
+    let tag = tags()[0];
+    for (slot, admitted) in [(1, false), (2, true)] {
+        let made = laid_out(
+            false,
+            &[],
+            vec![create(tray, TRAY, ground(), spot(-2_500_000, 6_000_000))],
+        );
+        let mut w = Laid::from(made, Mem::with(Vec::new()));
+        let got = take_then(
+            &mut w,
+            w1(),
+            tag,
+            "test:stow",
+            tray,
+            place("hook", tray, slot),
+        );
+        let at = parent(&w.now(), tag);
+        println!("#8809 place {slot}: {got:?}, the tag in {at:?}");
+        w.run.stop();
+        match admitted {
+            true => {
+                got.expect("the place that takes tags");
+                assert_eq!(at, (Some(tray), Some(2)));
+            }
+            false => {
+                let (name, words) = got.expect_err("the cups' place does not take a tag");
+                assert_eq!(name, "child-not-admitted", "{words}");
+                assert_eq!(at.0, Some(w1()), "still in the hand");
+            }
+        }
+    }
+}

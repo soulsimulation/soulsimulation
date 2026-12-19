@@ -14,6 +14,9 @@ use crate::world_model::{Audience, Draft, End, Kind, Link, Node, plain, takes, w
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The field naming the Soul Actions entry a thing borrows (27, the import's `F_ENTRY`): a Mars planter's `eden:planter`.
+const F_BORROWS: u64 = 27;
+
 /// What a commit is checked against: the kinds by full name (what each admits), the Souls the world knows, and each
 /// audience's members as resolved when written (T8).
 #[derive(Clone, Debug, Default)]
@@ -80,6 +83,15 @@ impl Rules {
         if list.is_some_and(|l| takes(l, plain(kind), &own.owner)) {
             return Ok(());
         }
+        // #8809: a thing that borrows another kind's entry (field 27) has that entry's places as its own, as its forms do.
+        if let Some(s) = slot
+            && self
+                .borrowed(tree, parent)
+                .and_then(|k| k.slots.get(&s))
+                .is_some_and(|l| takes(l, plain(kind), &own.owner))
+        {
+            return Ok(());
+        }
         let place = slot.map_or(String::new(), |s| format!(" slot {s}"));
         refuse(
             "child-not-admitted",
@@ -101,8 +113,130 @@ impl Rules {
             return false;
         };
         let (kind, of) = (c.kind().as_str(), p.kind().as_str());
-        self.admits(tree, child, kind, parent, of, Some(slot))
-            .is_err_and(|e| e.name == "child-not-admitted")
+        self.takes_in(tree, child, kind, parent, of, slot).is_err()
+    }
+
+    /// #8809: whether slot `slot` of `parent` takes `child` by kind (rule 5, [`Rules::admits`]), the one question a put
+    /// asks where it is judged (`sim::forms::amounts`, before the walk) and the write asks last ([`Rules::admits_written`]).
+    /// Refused only `child-not-admitted`, its words naming what the slot takes. A body is never asked here: where a body
+    /// goes is the seats' matter, and the kinds name no body's place. A node or a kind not known here is not judged: the
+    /// write says what is wrong.
+    pub fn takes_in(
+        &self,
+        tree: &Tree,
+        child: Id,
+        kind: &str,
+        parent: Id,
+        parent_kind: &str,
+        slot: u64,
+    ) -> R<()> {
+        if self.kinds.get(kind).is_some_and(|k| k.owner == "family") {
+            return Ok(());
+        }
+        match self.admits(tree, child, kind, parent, parent_kind, Some(slot)) {
+            Err(r) if r.name == "child-not-admitted" => {
+                let list = self.slot_list(tree, parent, parent_kind, slot);
+                let mut taken: Vec<&str> = list.iter().map(String::as_str).take(5).collect();
+                if taken.is_empty() {
+                    taken.push("nothing");
+                }
+                let more = list.len().saturating_sub(5);
+                let more = if more > 0 {
+                    format!(" and {more} more")
+                } else {
+                    String::new()
+                };
+                refuse(
+                    "child-not-admitted",
+                    format!("{}; it takes {}{more}", r.detail, taken.join(", ")),
+                )
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Every kind and category slot `slot` of `parent` lists: its own kind's, and the entry's it borrows (field 27).
+    fn slot_list(&self, tree: &Tree, parent: Id, parent_kind: &str, slot: u64) -> BTreeSet<String> {
+        let mut all: BTreeSet<String> = self
+            .kinds
+            .get(parent_kind)
+            .and_then(|k| k.slots.get(&slot))
+            .cloned()
+            .unwrap_or_default();
+        if let Some(l) = self.borrowed(tree, parent).and_then(|k| k.slots.get(&slot)) {
+            all.extend(l.iter().cloned());
+        }
+        all
+    }
+
+    /// The kind of the entry `node` borrows (field 27, a Mars planter's `eden:planter`), by its full or plain name: one
+    /// kind alone of that plain name, else none.
+    fn borrowed(&self, tree: &Tree, node: Id) -> Option<&Kind> {
+        let n = tree.node(tree.handle(node)?)?;
+        let Some(Value::Text(entry)) = n.fields().get(&F_BORROWS) else {
+            return None;
+        };
+        let entry = entry.as_str();
+        if let Some(k) = self.kinds.get(entry) {
+            return Some(k);
+        }
+        let mut same = self.kinds.iter().filter(|(n, _)| plain(n) == plain(entry));
+        match (same.next(), same.next()) {
+            (Some((_, k)), None) => Some(k),
+            _ => None,
+        }
+    }
+
+    /// #8809: [`Rules::takes_in`] asked of a part before it is written, on `tree` as it stands, as the write's last
+    /// check: every create, reparent or leave of `effects` that puts a node into a slot is taken there by kind, or the
+    /// first that is not is refused `child-not-admitted`. A node staying in the node and slot it is in (start-up spaces
+    /// things out again in their own slot) is not asked, nor one going in no slot (a drop, a fall, a set-down, which
+    /// asks the same rules of its own), nor a remove. Kinds made inside the same part are known.
+    pub fn admits_written(&self, tree: &Tree, effects: &[Effect]) -> R<()> {
+        let mut made: BTreeMap<Id, &str> = BTreeMap::new();
+        let node = |id: Id| tree.node(tree.handle(id)?);
+        for e in effects {
+            let placed: Vec<(Id, Option<&str>, Frame)> = match &e.body {
+                Body::Changes(rows) => rows
+                    .iter()
+                    .filter_map(|r| match &r.change {
+                        Change::Create {
+                            node, kind, pose, ..
+                        } => Some((*node, Some(kind.as_str()), pose.frame)),
+                        Change::Reparent { node, pose, .. } => Some((*node, None, pose.frame)),
+                        _ => None,
+                    })
+                    .collect(),
+                Body::Transfer(crate::effects::TransferRec::Leave { node, pose, .. }) => {
+                    vec![(*node, None, pose.frame)]
+                }
+                _ => Vec::new(),
+            };
+            for (child, new, frame) in placed {
+                if let Some(kind) = new {
+                    made.insert(child, kind);
+                }
+                let Some(slot) = frame.slot else {
+                    continue;
+                };
+                if new.is_none()
+                    && node(child)
+                        .is_some_and(|n| n.parent() == Some(frame.node) && n.slot() == Some(slot))
+                {
+                    continue;
+                }
+                let kind_of = |id: Id| {
+                    made.get(&id)
+                        .map(|k| (*k).to_owned())
+                        .or_else(|| node(id).map(|n| n.kind().as_str().to_owned()))
+                };
+                let (Some(kind), Some(of)) = (kind_of(child), kind_of(frame.node)) else {
+                    continue;
+                };
+                self.takes_in(tree, child, &kind, frame.node, &of, slot)?;
+            }
+        }
+        Ok(())
     }
 
     /// A create: its kind is known, its parent admits it, its audience is declared.

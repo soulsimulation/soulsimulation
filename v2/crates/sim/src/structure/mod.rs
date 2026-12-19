@@ -226,6 +226,10 @@ pub struct Structure {
     /// The kinds a standing part admits among its children, by plain name: its crews (B19's holders, 0.135 A2).
     crews: BTreeSet<String>,
     checks: std::sync::Arc<AtomicU64>,
+    /// #8809: every kind the rule read and what each takes, as a commit's rules hold them (none for the default): the
+    /// write's last check that a thing put into a slot is taken there ([`Structure::admits`]). Held once, as the clock
+    /// holds this rule, so a world with no bodies asks too.
+    takes: std::sync::Arc<replica::tree::Rules>,
 }
 
 /// One assembly as the rule sees it: its parts and their places, the joints between them, and the activities on its
@@ -327,7 +331,13 @@ impl Structure {
                     .and_then(|f| uint(Some(&f.default)))
             })
         };
-        let mut s = Structure::default();
+        let mut s = Structure {
+            takes: std::sync::Arc::new(replica::tree::Rules {
+                kinds: kinds.admits(),
+                ..Default::default()
+            }),
+            ..Structure::default()
+        };
         for k in defs.iter().filter(|k| k.joins()) {
             let set = k
                 .points
@@ -594,6 +604,21 @@ impl Structure {
 
     /// Checks the changes of `effects`, as if applied to `tree`, against the rule: the first part of a touched
     /// assembly left unsupported is refused (see the module's notes). A part touching no assembly is not checked.
+    /// #8809: the write's last check, by kind alone ([`replica::tree::Rules::admits_written`]): each thing a part puts
+    /// into a slot is one that slot takes, else the part is refused `child-not-admitted`. A put is judged before this,
+    /// where it is refused alone; this catches a writer that does not. Never asked with the default rule.
+    pub fn admits(&self, tree: &Tree, effects: &[Effect]) -> R<()> {
+        if self.takes.kinds.is_empty() {
+            return Ok(());
+        }
+        self.takes.admits_written(tree, effects)
+    }
+
+    /// The kinds rules the rule read ([`Structure::admits`]): what a put asks before it is written.
+    pub fn takes(&self) -> &replica::tree::Rules {
+        &self.takes
+    }
+
     pub fn check(&self, tree: &Tree, effects: &[Effect]) -> R<()> {
         if self.plans.is_empty() {
             return Ok(());
