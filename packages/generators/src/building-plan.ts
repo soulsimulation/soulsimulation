@@ -36,8 +36,8 @@ export type Plan = {
   /** make.args.stairTurn: how far short of a wall a straight stair's line turns off sideways, metres; none: at the flight's end. */
   stairTurn?: number;
   /** make.args.bodyClear (#8883): how far, metres, the centre of the widest body the house is made for keeps from walls
-   *  and rails on its way up: a straight stair's line runs in the middle of the flight's clear width, turns off that far
-   *  short of a wall, and the landing beside the stairwell leaves twice that clear. Absent: as before. */
+   *  and rails on its way up: a straight stair's line runs in the middle of the flight's clear width and turns off that
+   *  far short of a wall, and inside walls are TI_CLEAR thick. Absent: as before. */
   bodyClear?: number;
   warnings: string[];
 };
@@ -55,6 +55,10 @@ export const floorY = (k: number, fh: number) => k * fh + FLOOR0;
  *  layout with make.args.corridor (nav-connect/1, 2026-10-20): stored defs keep 1.0, so a building never changes shape. */
 /** make.args.bodyClear (#8883), metres, or 0 when a def has none (see Plan.bodyClear). */
 export const bodyClear = (args: Record<string, unknown>) => { const v = Number(args.bodyClear); return Number.isFinite(v) && v > 0 ? Math.min(0.6, v) : 0; };
+/** Inside walls' thickness where a def sets make.args.bodyClear (#8883): the passage beside a stairwell upstairs (a flight's
+ *  rail to the landing's wall) keeps 0.94 m clear, not 0.91 m. Every wall keeps its centre line, so what stands in a room
+ *  only gains room. */
+export const TI_CLEAR = 0.06;
 export const corridorOf = (args: Record<string, unknown>) => { const v = Number(args.corridor); return Number.isFinite(v) ? Math.max(1.0, Math.min(2.0, v)) : 1.0; };
 /**
  * Flight width for a stair strip `avail` m deep (from the wall the bands start at) holding `bands` flights side by side and a
@@ -145,13 +149,8 @@ function upperFloors(c: Ctx, p: Plan, ids: Ids, stairLo: number, groundStairRoom
   const { X0, X1, Z0, Z1 } = extents(c), Wc = X1 - X0;
   const inner = Z0 + c.t / 2;
   const landingIds: string[] = [];
-  // #8883 make.args.bodyClear: the passage between the stairwell's rail (0.03 m into the band) and the landing's wall
-  // (half an inside wall) leaves twice that clear, and the rooms in front give up to 0.1 m of their depth before the
-  // flights narrow for it. Absent: the corridor and the rooms' 2.2 m as before.
-  const clear = bodyClear(c.args);
-  const corr = clear ? Math.max(corridorOf(c.args), 2 * clear + 0.03 + TI / 2) : corridorOf(c.args);
-  const bands = c.floors > 2 ? 2 : 1, strip = bands * STAIR_W + corr;
-  const zL = Math.min(Z1 - (clear ? 2.1 : 2.2), inner + strip), width = bandWidth(zL - inner, bands, corr);
+  const bands = c.floors > 2 ? 2 : 1, strip = bands * STAIR_W + corridorOf(c.args);
+  const zL = Math.min(Z1 - 2.2, inner + strip), width = bandWidth(zL - inner, bands, corridorOf(c.args));
   for (let k = 1; k < c.floors; k++) {
     const landing = ids.take('landing'); landingIds[k] = landing;
     p.rooms.push({ id: landing, name: k === 1 ? 'Landing' : `Landing ${k}`, floor: k, kind: 'landing', rect: [X0, Z0, X1, zL] });

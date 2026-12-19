@@ -7,7 +7,7 @@
 // draws the same layout via `buildingGen.layout`.
 import { n, s, b, segmentColliders, rectPoly } from './geom.ts';
 import type { Baked, BakedSlot, Generator, LocalOBB, Opening, Room, Slot, Surface, Vec2, Link } from './types.ts';
-import { autoPlan, bodyClear, explicitPlan, SLAB, FLOOR0 } from './building-plan.ts';
+import { autoPlan, bodyClear, explicitPlan, SLAB, FLOOR0, TI_CLEAR } from './building-plan.ts';
 import { realize, architectureChecks, type Layout, type Checks } from './building-layout.ts';
 
 export const BUILDING_STYLES = ['cottage', 'townhouse', 'hall', 'barn', 'tower', 'pavilion', 'greenhouse', 'shed', 'shop', 'chapel'] as const;
@@ -86,7 +86,7 @@ export function buildingLayout(params: Record<string, unknown>, args: Record<str
   // #2434 (doorThings 2): every doorway takes a real door, so inside doorways are made as wide as an outside one
   if (args.doorThings === 2) plan.minDoorW = FITTED_MIN_W;
   if (Number(args.stairTurn) > 0) plan.stairTurn = Math.min(0.6, Number(args.stairTurn));
-  if (bodyClear(args) > 0) plan.bodyClear = bodyClear(args);
+  if (bodyClear(args) > 0) { plan.bodyClear = bodyClear(args); plan.ti = Math.min(plan.ti, TI_CLEAR); }
   const L = realize(plan);
   // #2383 a door-fitted revision (make.args.doorThings): every ground-floor doorway is bare, and a real door thing set in
   // it (buildingDoorFits) is the door. A doorway narrower than FITTED_MIN_W is widened to it, so the door's frame stands
