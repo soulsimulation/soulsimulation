@@ -878,6 +878,57 @@ mod tests {
     }
 
     #[test]
+    fn a_pass_on_the_level_through_a_solid_is_in_the_way_though_the_line_then_climbs_it() {
+        // Found by the read of #8893's first cure. A flight's box, 2700 mm high: the line goes straight through it
+        // on the level, round its foot, and up it. It is level from the pass through the box to the pass up it,
+        // but the first climbs nothing: it is not the lower run of that climb. The same near the foot, in the
+        // middle and near the top end.
+        let flight = solid([0, 3000], [-500, 500], [0, 2700]);
+        for x in [300, 1500, 2500] {
+            let line = line_mm(&[
+                [x, 0, -1500],
+                [x, 0, 1500],
+                [-500, 0, 1500],
+                [-500, 0, 0],
+                [0, 0, 0],
+                [3000, 2700, 0],
+                [3500, 2700, 0],
+            ]);
+            assert!(blocks(&line, &flight), "through it at {x}");
+            assert!(!blocks(&line[3..], &flight), "the climb alone");
+        }
+        // A platform 3 m square and 1 m high, crossed 1 m inside its edge on the level, then climbed by a ramp
+        // inside its outline 1.5 m away.
+        let platform = solid([0, 3000], [0, 3000], [0, 1000]);
+        let line = line_mm(&[
+            [-1000, 0, 1000],
+            [4000, 0, 1000],
+            [4000, 0, 2500],
+            [3000, 0, 2500],
+            [1000, 1000, 2500],
+            [1000, 1000, 1500],
+        ]);
+        assert!(blocks(&line, &platform));
+        assert!(!blocks(&line[2..], &platform), "the ramp alone");
+        // Two runs over one box, the landing outside it (case 5), with a lower run that climbs `h` mm: a step or
+        // less is not a run of the climb, more is.
+        let two = solid([0, 3000], [-1000, 1000], [0, 2700]);
+        let runs = |h: i64| {
+            line_mm(&[
+                [0, 0, -500],
+                [3000, h, -500],
+                [3400, h, -500],
+                [3400, h, 500],
+                [3000, h, 500],
+                [0, 2700, 500],
+            ])
+        };
+        assert!(blocks(&runs(200), &two));
+        assert!(blocks(&runs(220), &two));
+        assert!(!blocks(&runs(230), &two));
+    }
+
+    #[test]
     fn a_line_with_a_corner_names_the_stretch_that_meets() {
         let line = [
             Vec3::new(0, 0, 0),
