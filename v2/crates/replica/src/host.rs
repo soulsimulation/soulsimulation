@@ -137,6 +137,20 @@ pub enum MakePlan {
     Refused(Name, String),
 }
 
+/// How a body is held in a place of a thing while it reaches to take (#8860): the world measures its arm from where
+/// it is by this. A body held nowhere stands on its floor, whatever this says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Held {
+    /// Sitting or lying: measured with a seated span from its place.
+    #[default]
+    Seated,
+    /// Standing in a standing place: measured as a body standing there.
+    Standing,
+    /// In a place of a thing that moves, which only that thing's own forms take it out of: its arm is not measured,
+    /// so its take is done as before.
+    Riding,
+}
+
 /// A hand's reach to a thing it takes (#8860), µm: how far the nearest point the thing is held by (`hold`: a grip its
 /// kind names, else its origin; in the frame of the world's root) is from the body's shoulder, how far an arm of
 /// this body reaches from it, from how far across the floor a body standing at that height gets a hand to it
@@ -239,9 +253,10 @@ pub trait Host {
     }
     /// How a hand of the body gets to `node` to take it (#8860): from its shoulder to the nearest point the thing is
     /// held by, height included. With `from` (µm, the frame of the floor the body stands on), as it would stand there;
-    /// with none, where and as it is now (a seated body from its seat). `None` when the world does not say, or when
-    /// the body's Soul may not know where the thing is (a thing in a closed container that keeps it from that Soul).
-    fn hand_reach(&self, _node: Id, _from: Option<Vec3>) -> Option<HandReach> {
+    /// with none, where and as it is now: a body in a place of a thing as `held` says. `None` when the world does not
+    /// say (a body [`Held::Riding`] among them), or when the body's Soul may not know where the thing is (a thing in a
+    /// closed container that keeps it from that Soul).
+    fn hand_reach(&self, _node: Id, _from: Option<Vec3>, _held: Held) -> Option<HandReach> {
         None
     }
     /// The place `at` (µm, the frame of the floor the body stands on) as a place to stand a refusal may name

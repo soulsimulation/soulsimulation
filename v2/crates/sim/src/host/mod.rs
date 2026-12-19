@@ -142,6 +142,7 @@ pub trait Geometry {
         _body: Id,
         _node: Id,
         _from: Option<Vec3>,
+        _held: replica::host::Held,
     ) -> Option<replica::host::HandReach> {
         None
     }
@@ -430,9 +431,14 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
         self.geometry.reach_more(self.body)
     }
 
-    fn hand_reach(&self, node: Id, from: Option<Vec3>) -> Option<replica::host::HandReach> {
+    fn hand_reach(
+        &self,
+        node: Id,
+        from: Option<Vec3>,
+        held: replica::host::Held,
+    ) -> Option<replica::host::HandReach> {
         self.count();
-        self.geometry.hand_reach(self.body, node, from)
+        self.geometry.hand_reach(self.body, node, from, held)
     }
 
     fn stand_told(&self, at: Vec3) -> Option<replica::host::Stand> {

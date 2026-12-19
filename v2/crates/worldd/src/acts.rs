@@ -2231,7 +2231,9 @@ impl Geometry for Sight<'_> {
         body: Id,
         thing: Id,
         from: Option<Vec3>,
+        held: replica::host::Held,
     ) -> Option<replica::host::HandReach> {
+        use replica::host::Held;
         use sim::slots::hand_places as hp;
         if self.bodies.contains_key(&thing) || hidden_from(self.tree, self.kinds, thing, body) {
             return None;
@@ -2253,7 +2255,13 @@ impl Geometry for Sight<'_> {
                 .filter_map(|g| carried(self.tree, Some(thing), g))
                 .collect()
         };
-        let seated = from.is_none() && me.pose.support == replica::pose::Support::Slot;
+        // A body in a place of a thing, measured where it is: one a moving thing carries is not measured (only that
+        // thing's forms take it out, so no rise would bring it within its arm); one in a standing place stands there.
+        let in_place = from.is_none() && me.pose.support == replica::pose::Support::Slot;
+        if in_place && held == Held::Riding {
+            return None;
+        }
+        let seated = in_place && held == Held::Seated;
         let feet = match from {
             Some(at) => {
                 let floor = sim::walk::node_of(me);

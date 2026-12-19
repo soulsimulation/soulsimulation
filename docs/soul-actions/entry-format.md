@@ -809,7 +809,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   nothing moved ([#4086](https://github.com/soulsimulation/soulsimulation/issues/4086)). A `take` of the form's own
   thing is within reach only where an arm of the body gets to it from its shoulder, height included (the rule of a
   hand's place: 950 mm from a shoulder 700 to 1450 mm over the feet for the standard 1.75 m build; a seated body's
-  shoulder 350 to 600 mm over its seat; a lying body rises), measured to the nearest `grip` point of the thing's
+  shoulder 350 to 600 mm over its seat; a body in a standing place is measured as standing there; a lying body
+  rises; a body seated on a thing that moves is not measured, and takes as before), measured to the nearest `grip` point of the thing's
   kind, else to its place: the body walks to a place to stand that reaches, judged at that place's height. Kept
   short of that place it ends `out-of-reach`, the words naming the place; where no place reaches (the middle of a
   wide top) the take is done as before, within 1.5 m, and counted (`takes.beyond_arm` in `health.json`)

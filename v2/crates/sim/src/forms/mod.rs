@@ -2103,13 +2103,24 @@ impl Forms {
                 }
             )
         });
+        // How the body is held as the run begins: the world measures its arm by it while it is still there.
+        let held = w.places.as_ref().map_or_else(Default::default, |p| {
+            use replica::host::Held;
+            match p.slots.held_by(body) {
+                Some(s) if p.slots.moves(s) => Held::Riding,
+                Some(_) if p.slots.stance(body) == Some(crate::controller::Stance::Stand) => {
+                    Held::Standing
+                }
+                _ => Held::Seated,
+            }
+        });
         let lies = || {
             w.places.as_ref().and_then(|p| p.slots.stance(body))
                 == Some(crate::controller::Stance::Lie)
         };
         let in_hand = || {
             let arm = takes
-                .then(|| w.geometry.hand_reach(body, node, None))
+                .then(|| w.geometry.hand_reach(body, node, None, held))
                 .flatten();
             match arm {
                 Some(r) => r.reaches(0) && !lies(),
@@ -2447,6 +2458,7 @@ impl Forms {
         let mut runner = Runner::new(steps, node, limits);
         runner.makes(here);
         runner.puts(&effects);
+        runner.held(held);
         let kinds = amounts::kinds_named(w.tree, node, &effects);
         self.runs.insert(
             run,

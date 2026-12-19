@@ -289,7 +289,12 @@ impl Host for Arm {
         Some(HOLD_X - self.at.x <= 1_500_000)
     }
     /// The standard body's arm: 950 mm from a shoulder 700 to 1,450 mm over the feet.
-    fn hand_reach(&self, _: Id, from: Option<Vec3>) -> Option<replica::host::HandReach> {
+    fn hand_reach(
+        &self,
+        _: Id,
+        from: Option<Vec3>,
+        _: replica::host::Held,
+    ) -> Option<replica::host::HandReach> {
         self.arm_asked.set(self.arm_asked.get() + 1);
         if self.hidden {
             return None;

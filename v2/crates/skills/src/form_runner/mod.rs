@@ -2411,6 +2411,8 @@ pub struct Runner {
     takes: bool,
     /// Which plan of the approach before such a take is asked for ([`ArmPlan`]).
     arm: ArmPlan,
+    /// How the body was held in a place of a thing when the run began ([`Runner::held`], #8860).
+    held: replica::host::Held,
     /// The place the world's plan of that approach ended at, from which an arm of this body reaches the thing (µm,
     /// the frame of the floor the body stood on): what a take refused short of it names.
     stand: Option<Vec3>,
@@ -2513,12 +2515,19 @@ impl Runner {
             puts: false,
             takes: false,
             arm: ArmPlan::Here,
+            held: replica::host::Held::default(),
             stand: None,
         }
     }
 
     /// Reads from the form's effects whether its hand step is a put alone, for the words of one out of reach (#8799),
     /// and whether it takes the run's own thing, which an arm must reach (#8860).
+    /// Says how the body is held in a place of a thing as the run begins (#8860): by it the world measures its arm
+    /// while it is still there.
+    pub fn held(&mut self, held: replica::host::Held) {
+        self.held = held;
+    }
+
     pub fn puts(&mut self, effects: &[Effect]) {
         let any = |f: fn(&Effect) -> bool| effects.iter().any(f);
         self.puts =
@@ -2677,7 +2686,7 @@ impl Runner {
                 // a thing it takes, within its arm (#8860), where the world measures that.
                 let to_hand = approach && matches!(self.steps.get(self.at + 1), Some(Step::Hand));
                 let arm = (to_hand && self.takes)
-                    .then(|| host.hand_reach(self.node, None))
+                    .then(|| host.hand_reach(self.node, None, self.held))
                     .flatten();
                 if to_hand
                     && arm.map_or_else(
@@ -2754,8 +2763,9 @@ impl Runner {
                         _ => Some(None),
                     };
                     if let Some(end) = end {
-                        let at_end =
-                            end.and_then(|e| Some((e, host.hand_reach(self.node, Some(e))?)));
+                        let at_end = end.and_then(|e| {
+                            Some((e, host.hand_reach(self.node, Some(e), self.held)?))
+                        });
                         match at_end {
                             Some((e, r)) if r.reaches(ARM_SPARE) => self.stand = Some(e),
                             other => {
@@ -2886,11 +2896,11 @@ impl Runner {
                 // as its next step. Where the plan found no place that reaches, the take is done as before, and
                 // counted.
                 if self.takes
-                    && let Some(r) = host.hand_reach(self.node, None)
+                    && let Some(r) = host.hand_reach(self.node, None, self.held)
                     && !r.reaches(0)
                 {
                     let stand = self.stand.take().filter(|s| {
-                        host.hand_reach(self.node, Some(*s))
+                        host.hand_reach(self.node, Some(*s), self.held)
                             .is_some_and(|r| r.reaches(ARM_SPARE))
                     });
                     match stand.and_then(|s| host.stand_told(s)) {
@@ -2900,6 +2910,14 @@ impl Runner {
                         }
                         None => host.took_beyond_arm(),
                     }
+                } else if self.takes
+                    && self.held == replica::host::Held::Riding
+                    && host
+                        .hand_reach(self.node, None, replica::host::Held::Seated)
+                        .is_some_and(|r| !r.reaches(0))
+                {
+                    // A body a moving thing carries gets no rise, so its take is done as before, and counted.
+                    host.took_beyond_arm();
                 }
                 if self.hand == Some(self.at) {
                     self.effect_now();
