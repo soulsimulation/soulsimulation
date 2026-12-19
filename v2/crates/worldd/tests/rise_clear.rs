@@ -367,7 +367,11 @@ fn at_a_seat_whose_stand_point_lies_in_its_things_own_cut_the_rise_is_as_before(
         "the table's west seat: landed at {to:?}, {} µm from its stand point; path {path:?}",
         dist(to, stand)
     );
-    assert_eq!(to, (stand.0, stand.1 + 10_000), "the rise of before this rule");
+    assert_eq!(
+        to,
+        (stand.0, stand.1 + 10_000),
+        "the rise of before this rule"
+    );
     for p in &path {
         // The table's top: 2.45 m by 0.67 m about (23.0, 6.0) m.
         let over =
