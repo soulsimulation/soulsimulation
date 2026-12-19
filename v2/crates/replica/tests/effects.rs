@@ -429,3 +429,65 @@ fn a_built_part_is_the_read_part_and_a_bad_pose_is_refused_by_the_readers_name()
         "the fixtures hold motion and leaves"
     );
 }
+
+/// #8851: the links at a node, kept beside the links, say what a search of every link says, through a random run of
+/// inserts, replacements, removes and clears; and how many there are at a node does not grow with the links elsewhere.
+#[test]
+fn links_at_a_node_match_a_search_of_every_link() {
+    use replica::effects::{LinkState, Links};
+    use replica::ids::{Id, Scope};
+    use replica::world_model::{Audience, End};
+    use std::collections::BTreeSet;
+
+    let id = |n: u64| Id::new(Scope([0x51; 16]), n).expect("an id");
+    let link = |a: u64, b: u64| LinkState {
+        ty: replica::encode::Name::new("souls:member").expect("a name"),
+        ends: [id(a), id(b)],
+        owner: End::First,
+        audience: Audience::Everyone,
+    };
+    let mut seed = 0x8851_u64;
+    let mut roll = |n: u64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % n
+    };
+    let mut links = Links::default();
+    for step in 0..4_000 {
+        match roll(10) {
+            0..=5 => {
+                let (a, b) = (roll(40), roll(40));
+                links.insert(id(1_000 + roll(200)), link(a, b));
+            }
+            6..=8 => {
+                let k = id(1_000 + roll(200));
+                let was = links.get(&k).cloned();
+                assert_eq!(links.remove(&k), was);
+            }
+            _ if step % 1_000 == 999 => links.clear(),
+            _ => {}
+        }
+        let node = id(roll(40));
+        let searched: Vec<Id> = links
+            .iter()
+            .filter(|(_, l)| l.ends.contains(&node))
+            .map(|(k, _)| *k)
+            .collect();
+        let read: Vec<Id> = links.at(node).map(|(k, _)| k).collect();
+        assert_eq!(read, searched, "step {step}");
+        let some: BTreeSet<Id> = (0..4).map(|_| id(roll(40))).collect();
+        let searched: BTreeSet<Id> = links
+            .iter()
+            .filter(|(_, l)| l.ends.iter().any(|e| some.contains(e)))
+            .map(|(k, _)| *k)
+            .collect();
+        assert_eq!(links.touching(&some), searched, "step {step}");
+    }
+    let body = id(7);
+    let before = links.at(body).count();
+    let mut more = links.clone();
+    more.extend((0..10 * links.len() as u64 + 1_000).map(|n| (id(10_000 + n), link(100 + n, 200 + n))));
+    assert_eq!(more.at(body).count(), before);
+    assert_ne!(more, links);
+}

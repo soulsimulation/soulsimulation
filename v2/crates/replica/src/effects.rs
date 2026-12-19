@@ -1255,6 +1255,113 @@ pub struct LinkState {
     pub audience: Audience,
 }
 
+/// A state's links by id, and beside them the links at each node (#8851): what a body's links say, whether a node is
+/// in a crew and which links a leaving or removed subtree takes are read from those nodes' own links, never from a
+/// search of every link. It changes only through its own `insert`, `remove`, `clear` and `extend`, so the two never
+/// part; it reads as the map of links. Each link costs two more entries, one at each end.
+#[derive(Clone, Default)]
+pub struct Links {
+    all: BTreeMap<Id, LinkState>,
+    at: BTreeMap<Id, BTreeSet<Id>>,
+}
+
+impl Links {
+    /// Adds or replaces link `id`; the link it replaced, if any.
+    pub fn insert(&mut self, id: Id, link: LinkState) -> Option<LinkState> {
+        let old = self.remove(&id);
+        for end in link.ends {
+            self.at.entry(end).or_default().insert(id);
+        }
+        self.all.insert(id, link);
+        old
+    }
+
+    pub fn remove(&mut self, id: &Id) -> Option<LinkState> {
+        let link = self.all.remove(id)?;
+        for end in link.ends {
+            if let Some(ids) = self.at.get_mut(&end) {
+                ids.remove(id);
+                if ids.is_empty() {
+                    self.at.remove(&end);
+                }
+            }
+        }
+        Some(link)
+    }
+
+    pub fn clear(&mut self) {
+        self.all.clear();
+        self.at.clear();
+    }
+
+    /// The links with `node` at either end, in id order.
+    pub fn at(&self, node: Id) -> impl Iterator<Item = (Id, &LinkState)> + '_ {
+        self.at
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.all.get(id).map(|l| (*id, l)))
+    }
+
+    /// The ids of the links with an end in `nodes`, in id order.
+    pub fn touching(&self, nodes: &BTreeSet<Id>) -> BTreeSet<Id> {
+        nodes
+            .iter()
+            .filter_map(|n| self.at.get(n))
+            .flatten()
+            .copied()
+            .collect()
+    }
+}
+
+impl std::ops::Deref for Links {
+    type Target = BTreeMap<Id, LinkState>;
+
+    fn deref(&self) -> &BTreeMap<Id, LinkState> {
+        &self.all
+    }
+}
+
+impl<'a> IntoIterator for &'a Links {
+    type Item = (&'a Id, &'a LinkState);
+    type IntoIter = std::collections::btree_map::Iter<'a, Id, LinkState>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.all.iter()
+    }
+}
+
+impl Extend<(Id, LinkState)> for Links {
+    fn extend<I: IntoIterator<Item = (Id, LinkState)>>(&mut self, links: I) {
+        for (id, l) in links {
+            self.insert(id, l);
+        }
+    }
+}
+
+impl FromIterator<(Id, LinkState)> for Links {
+    fn from_iter<I: IntoIterator<Item = (Id, LinkState)>>(links: I) -> Links {
+        let mut out = Links::default();
+        out.extend(links);
+        out
+    }
+}
+
+/// Two link sets are equal when their links are: the links at each node follow from them.
+impl PartialEq for Links {
+    fn eq(&self, other: &Links) -> bool {
+        self.all == other.all
+    }
+}
+
+impl Eq for Links {}
+
+impl fmt::Debug for Links {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.all.fmt(f)
+    }
+}
+
 /// A subtree in flight (rule 14): its root, where it goes, and its nodes and the links they own, as they stood.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Flight {
@@ -1281,7 +1388,7 @@ pub struct State {
     pub root: Id,
     pub next: u64,
     pub nodes: BTreeMap<Id, NodeState>,
-    pub links: BTreeMap<Id, LinkState>,
+    pub links: Links,
     pub in_flight: BTreeMap<Id, Flight>,
     pub arrived: BTreeSet<Id>,
     pub timers: BTreeMap<Id, TimerState>,
@@ -1438,7 +1545,7 @@ impl State {
             root,
             next: 0,
             nodes: [(root, node)].into(),
-            links: BTreeMap::new(),
+            links: Links::default(),
             in_flight: BTreeMap::new(),
             arrived: BTreeSet::new(),
             timers: BTreeMap::new(),
@@ -1598,9 +1705,13 @@ impl State {
                     .collect();
                 let carried: Vec<Id> = self
                     .links
-                    .iter()
-                    .filter(|(_, l)| gone.contains(&l.ends[usize::from(l.owner == End::Second)]))
-                    .map(|(k, _)| *k)
+                    .touching(&gone)
+                    .into_iter()
+                    .filter(|k| {
+                        self.links.get(k).is_some_and(|l| {
+                            gone.contains(&l.ends[usize::from(l.owner == End::Second)])
+                        })
+                    })
                     .collect();
                 let links = carried
                     .iter()
@@ -1743,8 +1854,9 @@ impl State {
                 }
                 let gone = self.subtree(*node)?;
                 self.nodes.retain(|id, _| !gone.contains(id));
-                self.links
-                    .retain(|_, l| !gone.contains(&l.ends[0]) && !gone.contains(&l.ends[1]));
+                for link in self.links.touching(&gone) {
+                    self.links.remove(&link);
+                }
                 self.timers.retain(|_, t| !gone.contains(&t.node));
             }
             Change::Reparent { node, from, pose } => {
