@@ -2271,6 +2271,17 @@ impl Engine {
         crew: Id,
         now: Micros,
     ) -> Option<Carried<'_>> {
+        self.carried_part(tree, c, crew, self.working(c, crew, now))
+    }
+
+    /// [`Self::working_part`], with `busy` saying whether the crew is at other work now.
+    fn carried_part(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+        busy: bool,
+    ) -> Option<Carried<'_>> {
         let parent = member_parent(tree, crew)?;
         let (plan, parents) = self.scope(tree, parent)?;
         let members = self.activities.members(crew)?;
@@ -2278,7 +2289,7 @@ impl Engine {
         let goal = goal_of(tree, crew)?;
         let holds = holds_on(tree, crew)?;
         if goal.0 != plan
-            || self.working(c, crew, now)
+            || busy
             || !self.activities.started(crew)
             || self.kept.contains_key(&crew)
             || self.scope_leaving(tree, parent)
@@ -2322,7 +2333,12 @@ impl Engine {
         else {
             return false;
         };
-        let Some((carry, members, goal)) = self.working_part(tree, c, k.activity, now) else {
+        // #8717 part 1b: a landing being judged moves nothing, so it does not change where a carrier is to stand. The
+        // verdict is kept for the very pose that was judged ([`Engine::judge_landing`]). Were the carrier's order
+        // changed while the judging lasts and changed back after it, the carrier would step to its place anew, the
+        // load would turn with it by a little, and the verdict would never be for the pose the set-down is asked at.
+        let busy = self.moving_work(c, k.activity);
+        let Some((carry, members, goal)) = self.carried_part(tree, c, k.activity, busy) else {
             return false;
         };
         self.led.get(&k.activity) == Some(&k.led)
@@ -2364,11 +2380,15 @@ impl Engine {
     }
 
     pub(super) fn working(&self, c: &Controller, child: Id, now: Micros) -> bool {
+        self.judging(child, now) || self.moving_work(c, child)
+    }
+
+    /// [`Self::working`] but for a landing being judged, which is work that moves neither the crew nor its load.
+    fn moving_work(&self, c: &Controller, child: Id) -> bool {
         self.crew_busy(child)
             || self.finishing_holds.contains_key(&child)
             || self.carry_commits.contains_key(&child)
             || self.carry_landings.contains_key(&child)
-            || self.judging(child, now)
             || self.riding.iter().any(|(a, _)| *a == child)
             || self
                 .carries
