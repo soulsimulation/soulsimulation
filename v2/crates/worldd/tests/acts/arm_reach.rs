@@ -10,6 +10,10 @@
 //!   comes, and counted (the count is a gauge of the process, checked in `worldd`'s `measures`);
 //! - from a seat: a seated body takes what its arm reaches from the seat and rises for what it does not; a lying body
 //!   always rises;
+//! - from a standing place: the body is measured as standing there, so it steps out for a thing on the floor and
+//!   stays for a hold overhead;
+//! - seated on a thing that moves, which only that thing's forms take it out of: taken as before (the arm is not
+//!   measured, so no walk is asked of legs the seat holds);
 //! - kept off the place that reaches by a ring of bodies, inside the old 1.5 m: refused `out-of-reach`, with that
 //!   place as the next step, and nothing taken.
 //!
@@ -29,6 +33,25 @@ const COIN: &str = r#"{ "format": "souls-entry/1", "kind": "test:coin", "owner":
 
 /// The watering can's grip over its place, µm (`test:can`'s entry).
 const CAN_GRIP: i64 = 305_000;
+
+/// A place to stand in, of one body, with a `stand_in` that takes it: the body is held there standing.
+const SPOT: &str = r#"{ "format": "souls-entry/1", "kind": "test:spot", "owner": "thing",
+  "points": { "by": { "role": "stand", "at_mm": [0, 0, -600] } },
+  "slots": { "spot": { "admits": "body", "most": 1, "at_mm": [0, 0, 0], "stand": "by" } },
+  "forms": { "stand_in": { "who": "anyone", "starts": "act",
+    "takes": { "place": { "type": "slot",
+      "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
+    "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+    "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
+    "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "took_a_place" }] } } }"#;
+
+fn spot() -> Id {
+    id(8861)
+}
+/// The standing place, 4 m south of the site, µm.
+fn spot_at() -> Vec3 {
+    Vec3::new(site().x, 0, site().z - 4_000_000)
+}
 
 /// Clear ground west of the test world's fixtures, µm.
 fn site() -> Vec3 {
@@ -126,6 +149,7 @@ fn made(s: Scene) -> Replica {
         create(w1(), WALKER, g, s.from.0),
         create(w2(), WALKER, g, s.from.1),
         create(sofa(), SOFA, g, sofa_at()),
+        borrowing(create(spot(), CIRCLE, g, spot_at()), "test:spot", &[]),
     ];
     let (host, at) = match s.on {
         On::Ground(p) => (g, p),
@@ -165,6 +189,19 @@ fn walkers(s: Scene) -> Result<Bodies, replica::effects::Refusal> {
     for p in sofa_places(ground) {
         b.add_place(p)?;
     }
+    b.add_place(sim::slots::PlaceAt {
+        thing: spot(),
+        place: replica::moves::Place {
+            slot: 1,
+            height: 0,
+            stand: [0, -600_000],
+        },
+        point: spot_at(),
+        facing: Quat::IDENTITY,
+        floor: ground,
+        more: Vec::new(),
+        turns: Vec::new(),
+    })?;
     Ok(b)
 }
 
@@ -205,6 +242,7 @@ fn take(s: Scene, tag: &str, first: fn(&mut Client)) -> Taken {
                 let mut kinds = entries();
                 if let Json::Obj(o) = &mut kinds {
                     o.push(("test:coin".to_owned(), parse(COIN).unwrap()));
+                    o.push(("test:spot".to_owned(), parse(SPOT).unwrap()));
                 }
                 let (run, mut a, _) = serve_world(&tag, made(s), kinds, cfg, Mem::with(Vec::new()));
                 first(&mut a);
@@ -390,6 +428,135 @@ fn i8860_a_lying_soul_rises_to_take() {
     assert_ne!(t.seat, Some(sofa()), "risen");
     let (gap, arm) = t.shoulder(&s);
     assert!(gap <= arm, "taken from {gap} µm; its arm reaches {arm} µm");
+}
+
+/// A coin `at` from the standing place (its height included); the first walker starts 2 m south of the place.
+fn by_the_spot(at: Vec3) -> Scene {
+    let p = spot_at();
+    Scene {
+        coin: true,
+        on: On::Ground(Vec3::new(p.x + at.x, at.y, p.z + at.z)),
+        from: (
+            Vec3::new(p.x, 0, p.z - 2_000_000),
+            Vec3::new(p.x + 15_000_000, 0, p.z),
+        ),
+        height_mm: 1_750,
+    }
+}
+
+fn stands_in(a: &mut Client) {
+    let place = Value::Array(vec![Value::Array(vec![
+        Value::Bytes(b"place".to_vec()),
+        Value::Bytes(b"spot".to_vec()),
+    ])]);
+    a.act("test:stand_in", Some(spot()), p(&[(1, place)]))
+        .expect("standing in the place");
+}
+
+/// A body held in a standing place is measured as it stands. A coin on the floor 750 mm off is beyond a standing
+/// body's crouched reach (642 mm across the floor); a seated span would count it reached, from 883 mm. The Soul
+/// steps out of the place and takes it from within its arm.
+#[test]
+fn i8860_a_soul_in_a_standing_place_steps_out_for_a_thing_on_the_floor() {
+    let s = by_the_spot(Vec3::new(750_000, 0, 0));
+    let t = take(s, "standing-floor", stands_in);
+    assert_eq!(t.got, Ok(()), "{}", t.words);
+    assert_eq!(t.holder, Some(w1()), "in the hand");
+    assert_ne!(t.seat, Some(spot()), "stepped out of the place");
+    let (gap, arm) = t.shoulder(&s);
+    assert!(gap <= arm, "taken from {gap} µm; its arm reaches {arm} µm");
+}
+
+/// And the other way: a coin 1.6 m up, 300 mm off, is within a standing body's arm (its shoulder reaches 1.45 m up);
+/// a seated span from the floor would never reach it. The Soul takes it where it stands, still in the place.
+#[test]
+fn i8860_a_soul_in_a_standing_place_takes_a_hold_overhead_from_the_place() {
+    let s = by_the_spot(Vec3::new(300_000, 1_600_000, 0));
+    let t = take(s, "standing-high", stands_in);
+    assert_eq!(t.got, Ok(()), "{}", t.words);
+    assert_eq!(t.holder, Some(w1()), "in the hand");
+    assert_eq!(t.seat, Some(spot()), "still in the place");
+}
+
+/// The can 1.2 m east of the lift's cabin seat at its far stop.
+fn can_by_the_far_stop() -> Id {
+    id(8862)
+}
+
+/// One intent sent at `tick` and the world run to `to`: its answer and its words, if it ended by then.
+fn asked(
+    run: &Run,
+    sequence: u64,
+    verb: &str,
+    target: Id,
+    tick: i64,
+    to: i64,
+) -> Option<(Result<Vec<u64>, String>, String)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let bytes = intent_bytes(w1(), sequence, verb, Some(target), BTreeMap::new());
+    run.world
+        .events
+        .send(answers::Event::ArrivalAt {
+            tick,
+            bytes,
+            reply: tx,
+        })
+        .unwrap();
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: to, done })
+        .unwrap();
+    ran.recv().unwrap();
+    rx.try_iter()
+        .find(|f| answers::progress_of(f).is_none())
+        .map(|f| (answer_in(&f).1, words_in(&f)))
+}
+
+/// A Soul seated in the lift's cabin, at its far stop, asks for a can 1.2 m from its seat: inside the old 1.5 m and
+/// beyond a seated arm. A cabin's seat is left only by the lift's own form, so the body gets no rise and its legs
+/// are the seat's: measured by the arm, the take asked a walk of them and ended `resource-held`. Its arm is not
+/// measured there: the can is taken as before, the Soul still in its seat.
+#[test]
+fn i8860_a_soul_seated_on_a_thing_that_moves_takes_as_before() {
+    let mut all = built();
+    all.push(create(
+        can_by_the_far_stop(),
+        CAN,
+        ground(),
+        Vec3::new(lift_at().x + 1_200_000, 0, lift_at().z + 4_000_000),
+    ));
+    let run = lockstep_on(world_of(zone_place(), all), bodies);
+    // Boarded by 7 s; the cabin leaves 8 s in and stands at its far stop from 12 s to 20 s.
+    let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
+    println!("#8860 rider boards: {boarded:?}");
+    assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 255, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let took = asked(&run, 2, "test:take", can_by_the_far_stop(), 260, 340);
+    let r = run.replay();
+    println!(
+        "#8860 rider takes: {took:?}; the can's parent {:?}, the rider's {:?}",
+        parent(&r, can_by_the_far_stop()),
+        parent(&r, w1())
+    );
+    run.stop();
+    let (answer, words) = took.expect("the take ended within 4 s");
+    assert_eq!(answer.map(|_| ()), Ok(()), "{words}");
+    assert_eq!(
+        parent(&r, can_by_the_far_stop()).0,
+        Some(w1()),
+        "in the hand"
+    );
+    assert_eq!(
+        parent(&r, w1()),
+        (Some(lift()), Some(1)),
+        "still in its seat"
+    );
 }
 
 /// How far out the ring stands round the can, µm: a body kept outside it is inside the old limit (the can's half
