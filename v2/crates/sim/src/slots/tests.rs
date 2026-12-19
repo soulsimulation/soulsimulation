@@ -5501,3 +5501,228 @@ fn i8492_a_seated_seat_is_taken_at_the_next_place_that_lets_the_body_out() {
         Vec3::new(500_000, 0, 600_000),
     );
 }
+
+/// #8853, rule 1: a rise that steps off first looks for a point clear of the place it leaves ([`super::rise_clear`]).
+mod leaves_clear {
+    use std::cell::Cell;
+    use std::sync::Arc;
+
+    use replica::ids::{Id, Scope};
+    use replica::moves::Place;
+    use replica::pose::{Quat, Vec3};
+
+    use super::super::{
+        Around, Climb, Footing, Footprint, PlaceAt, RISE_LINES, Rise, Risen,
+        STANDARD_BUILD, find_rise,
+    };
+
+    fn id(n: u64) -> Id {
+        Id::new(Scope([0x88; 16]), n).unwrap()
+    }
+
+    /// The stand point, 300 mm in front of the place at the origin.
+    const STAND: i64 = 300_000;
+    /// A walk's room between two standard bodies (`Size::room_mm`).
+    const ROOM: i64 = 560_000;
+
+    /// A floor of the points `on` holds, counting each ground test.
+    struct Floor<F: Fn(Vec3) -> bool> {
+        on: F,
+        tests: Cell<usize>,
+    }
+
+    impl<F: Fn(Vec3) -> bool> Footing for Floor<F> {
+        fn stand(&self, p: Vec3) -> Option<Vec3> {
+            self.tests.set(self.tests.get() + 1);
+            (self.on)(p).then_some(Vec3::new(p.x, STANDARD_BUILD.hover_mm * 1000, p.z))
+        }
+        fn wet(&self, _: Vec3) -> bool {
+            false
+        }
+        fn sealed(&self, _: Vec3) -> bool {
+            false
+        }
+    }
+
+    fn floor<F: Fn(Vec3) -> bool>(on: F) -> Floor<F> {
+        Floor {
+            on,
+            tests: Cell::new(0),
+        }
+    }
+
+    /// A body seated at the origin, 450 mm up, in a thing whose own boxes are `own`.
+    fn rise(own: Footprint, stood: bool) -> Rise {
+        let at = PlaceAt {
+            thing: id(2),
+            place: Place {
+                slot: 1,
+                height: 450_000,
+                stand: [0, STAND],
+            },
+            point: Vec3::new(0, 450_000, 0),
+            facing: Quat::IDENTITY,
+            floor: id(3),
+            more: Vec::new(),
+            turns: Vec::new(),
+        };
+        Rise {
+            from: at.clone(),
+            here: at,
+            stood,
+            holds: false,
+            build: STANDARD_BUILD,
+            around: Arc::new(Around {
+                own,
+                places: Vec::new(),
+            }),
+        }
+    }
+
+    fn far(p: Vec3, x: i64, z: i64) -> i64 {
+        let (dx, dz) = (i128::from(p.x - x), i128::from(p.z - z));
+        (dx * dx + dz * dz).isqrt() as i64
+    }
+
+    /// A square of half-width `h` µm about the origin: a thing's own boxes.
+    fn square(h: i64) -> Footprint {
+        vec![[[-h, -h], [h, -h], [h, h], [-h, h]]]
+    }
+
+    /// On open floor the rise ends a walk's room past the stand point along the exit, by a way out; without the rule
+    /// (a dry run, BUILDSAFE) it is the stand point, as before. The same for a body that stood in its place.
+    #[test]
+    fn on_open_floor_it_ends_a_walks_room_past_the_stand_point() {
+        for stood in [false, true] {
+            let g = floor(|_| true);
+            let r = rise(Vec::new(), stood);
+            let clear = find_rise(&g, &r, &|_| false, None, true).expect("a rise");
+            let cost = g.tests.replace(0);
+            let before = find_rise(&g, &r, &|_| false, None, false).expect("a rise");
+            println!(
+                "stood {stood}: clear {clear:?} in {cost} ground tests; before {before:?} in {}",
+                g.tests.get()
+            );
+            assert_eq!(
+                clear,
+                Some(Risen::Steps {
+                    to: Vec3::new(0, 0, STAND + ROOM),
+                    way: true
+                })
+            );
+            assert_eq!(
+                before,
+                Some(Risen::Steps {
+                    to: Vec3::new(0, 0, STAND),
+                    way: true
+                })
+            );
+        }
+    }
+
+    /// A place reached by holds is climbed down as before, whatever is asked.
+    #[test]
+    fn a_place_with_holds_is_left_as_before() {
+        let g = floor(|_| true);
+        let mut r = rise(Vec::new(), false);
+        r.holds = true;
+        let clear = find_rise(&g, &r, &|_| false, None, true).expect("a rise");
+        assert_eq!(clear, Some(Risen::Down(Vec3::new(0, 0, STAND))));
+    }
+
+    /// With a cut all round the stand point (floor only within 500 mm of it) there is no point a walk's room from it:
+    /// the rise is the one before the rule. So it is with a body on the stand point: every step line starts within the
+    /// rise's distance of it.
+    #[test]
+    fn with_no_clear_point_or_a_body_on_the_stand_point_the_rise_is_as_before() {
+        let g = floor(|p| far(p, 0, STAND) < 500_000);
+        let r = rise(Vec::new(), false);
+        let clear = find_rise(&g, &r, &|_| false, None, true).expect("a rise");
+        let before = find_rise(&g, &r, &|_| false, None, false).expect("a rise");
+        assert_eq!(clear, before, "a cut behind the stand point");
+        assert!(before.is_some());
+
+        let g = floor(|_| true);
+        let taken = |p: Vec3| far(p, 0, STAND) < ROOM;
+        let clear = find_rise(&g, &r, &taken, None, true).expect("a rise");
+        let cost = g.tests.replace(0);
+        let before = find_rise(&g, &r, &taken, None, false).expect("a rise");
+        println!(
+            "a body on the stand point: {clear:?} in {cost} ground tests, before in {}",
+            g.tests.get()
+        );
+        assert_eq!(clear, before, "a body on the stand point");
+    }
+
+    /// A point in the way into another place (#6718) is never the first choice.
+    #[test]
+    fn it_keeps_out_of_the_ways_into_other_places() {
+        let g = floor(|_| true);
+        let r = rise(Vec::new(), false);
+        // Another place's way runs across the exit, 860 mm out.
+        let in_way = |p: Vec3| (p.z - (STAND + ROOM)).abs() < 315_000;
+        let clear = find_rise(&g, &r, &|_| false, Some(&in_way), true)
+            .expect("a rise")
+            .expect("a point");
+        println!("clear of the other way: {clear:?}");
+        assert!(!in_way(clear.to()));
+        assert!(far(clear.to(), 0, STAND) >= ROOM);
+    }
+
+    /// The step's line may lie off the floor only over the thing's own boxes and only nearer the place than its stand
+    /// point (a seat lies in its thing's own cut). A line that a way out allows, over the thing's own boxes for 400 mm,
+    /// is refused as a clear step, so the step never crosses the rest of its thing (a table's top past the seat).
+    #[test]
+    fn the_step_never_crosses_its_own_thing_past_the_stand_point() {
+        let out = Vec3::new(0, 0, STAND + ROOM);
+        let stand2 = i128::from(STAND) * i128::from(STAND);
+        // The thing's own cut ends 200 mm from the place, short of the stand point: the step out is clear.
+        let g = floor(|p| far(p, 0, 0) >= 200_000);
+        let r = rise(square(3_000_000), false);
+        let line = Climb::of(&g, &r.here, &r.around.own, &|_| false, r.build);
+        assert!(line.way_out(out) && line.way_clear(out, stand2, &|_| false));
+        assert_eq!(
+            find_rise(&g, &r, &|_| false, None, true).expect("a rise"),
+            Some(Risen::Steps { to: out, way: true })
+        );
+        // The same cut as another thing's (no own boxes there): not a clear step, and the rise is as before.
+        let bare = rise(Vec::new(), false);
+        assert_eq!(
+            find_rise(&g, &bare, &|_| false, None, true).expect("a rise"),
+            find_rise(&g, &bare, &|_| false, None, false).expect("a rise")
+        );
+        // The thing's own cut reaches 400 mm, past the stand point: a way out still, never a clear step.
+        let g = floor(|p| far(p, 0, 0) >= 400_000);
+        let line = Climb::of(&g, &r.here, &r.around.own, &|_| false, r.build);
+        assert!(line.way_out(out), "a way out, over the thing's own boxes");
+        assert!(
+            !line.way_clear(out, stand2, &|_| false),
+            "not a clear step: off the floor past the stand point"
+        );
+        let clear = find_rise(&g, &r, &|_| false, None, true).expect("a rise");
+        let before = find_rise(&g, &r, &|_| false, None, false).expect("a rise");
+        println!("own cut past the stand point: {clear:?}");
+        assert_eq!(clear, before);
+        assert!(before.is_some());
+    }
+
+    /// The cost, once per rise: at most [`RISE_LINES`] step lines are tried, each at most 25 samples of one ground test
+    /// (1.14 m from the place, every 50 mm) after one test of its end. Here every line fails at its far end (a
+    /// cut round the stand point, 470 to 550 mm out), the dearest case; then the rise is found as before.
+    #[test]
+    fn at_most_32_step_lines_are_tried() {
+        let g = floor(|p| !(470_000..550_000).contains(&far(p, 0, STAND)));
+        let r = rise(Vec::new(), false);
+        let clear = find_rise(&g, &r, &|_| false, None, true).expect("a rise");
+        let cost = g.tests.replace(0);
+        let before = find_rise(&g, &r, &|_| false, None, false).expect("a rise");
+        let was = g.tests.get();
+        println!("dearest: {cost} ground tests with the rule, {was} before it");
+        assert_eq!(clear, before);
+        assert!(cost > was, "the rule looked");
+        assert!(
+            cost <= was + RISE_LINES * 26,
+            "{cost} ground tests, over {was} and {RISE_LINES} lines of 26"
+        );
+    }
+}

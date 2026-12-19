@@ -50,6 +50,9 @@
 //!   held: it acts seated, leaves the world as any seated body does, and rises once there is floor near again.
 //! - **Rising onto a taken spot.** The stand point may be taken: [`clear_spot`] finds the nearest clear point, and the
 //!   body walks there by the mover. It never appears there.
+//! - **Rising clear of the place left** (#8853). A rise that steps off ends, where it can, a walk's room from the
+//!   place's stand point and off the line from it to the place, by a step that passes no body and no other thing
+//!   ([`rise_clear`]): the next body can stand there and sit at once. With no such point the rise is as below.
 //! - **Rising in a crowd** (#7469). A rise keeps the classes' distance apart from the bodies near it where it can; where
 //!   no point by a way out is that far from every body, it keeps at most two standard bodies' distance, then only
 //!   [`crate::controller::LANDING_ROOM`], never landing on a body, so a body allowed to sit is never kept seated by a
@@ -104,6 +107,10 @@ pub const RISE_STEP: i64 = 10_000;
 /// How many ways round its stand point a rise looks when its exit holds no point ([`rise_point`]): every 11.25
 /// degrees, 255 mm of arc at a giant's 1.3 m bound.
 pub const RISE_WAYS: i64 = 32;
+
+/// The most step lines a rise tries for a point clear of the place it leaves ([`rise_clear`], #8853): as many as the
+/// ways round a stand point ([`RISE_WAYS`]).
+pub const RISE_LINES: usize = RISE_WAYS as usize;
 
 /// Where a body of `build` rising from the seat `at` stands on `floor` (#1960): the seat's stand point when the body
 /// stands there, else the first point out from it along the seat's exit (from the slot to the stand point), every
@@ -291,13 +298,16 @@ impl Risen {
 /// `in_way` calls in the way into another seat (#6718): the one rule of a rise, for the world's ([`Slots::stand`]) and for
 /// BUILDSAFE's question whether an edit leaves one (`crate::edit::safety`, #8000). `None`: it has no way out.
 ///
-/// The rise search's point first ([`rise_search`]), off the seat's exit or for a body that stood only by a way out; then a
+/// With `leave_clear` (a rise that steps off, never a dry run nor BUILDSAFE's question, so what is admitted does not
+/// change), a point clear of the place it leaves first ([`rise_clear`], #8853). Then, as before it:
+/// the rise search's point ([`rise_search`]), off the seat's exit or for a body that stood only by a way out; then a
 /// climb out; then, for a seat with no holds, a point beside an exit that bodies take.
 pub(crate) fn find_rise(
     g: &dyn Footing,
     r: &Rise,
     taken: &dyn Fn(Vec3) -> bool,
     in_way: Option<&dyn Fn(Vec3) -> bool>,
+    leave_clear: bool,
 ) -> R<Option<Risen>> {
     let bound = rise_bound(r.build);
     let search = |holds: &dyn Fn(Vec3) -> bool| rise_search(&r.from, bound, holds);
@@ -305,6 +315,12 @@ pub(crate) fn find_rise(
     // The step's line is a way out, as a climb out's is: off the floor only over water or the seat's own thing, never
     // through another cut (a table in front of the chair); else it stands at the stand point at once.
     let clear = Climb::of(g, &r.here, &r.around.own, &|_| false, r.build);
+    // First, where it is asked and the place has no holds, a point clear of the place it leaves (#8853).
+    if leave_clear && !r.holds {
+        if let Some(to) = rise_clear(g, r, &clear, taken, in_way)? {
+            return Ok(Some(Risen::Steps { to, way: true }));
+        }
+    }
     // A point clear of the ways is kept only where the body would stand on it (below): else the rise is chosen as it is
     // with no ways to keep clear of, never newly climbed out or refused.
     let stands = |(p, on_exit): (Vec3, bool)| {
@@ -350,6 +366,74 @@ pub(crate) fn find_rise(
         ..clear
     };
     Ok(search(&|q| free(q) && beside.way_out(q))?.map(|(p, _)| Risen::Beside(p)))
+}
+
+/// A point for the body of `r` to step off to that leaves its place free for the next body (#8853): a body standing
+/// still within [`crate::controller::LANDING_ROOM`] of the line from a place's stand point to the place refuses the
+/// next sit there ([`way_taken`]), and one risen onto the stand point keeps the next one from standing on it. So, of
+/// the rise's own search round the seat's stand point (out along the exit first, then round it, nearest first:
+/// [`rise_search`]), the first point that
+/// - is at least a walk's room from the stand point, the seat's and the body's own place's
+///   ([`Size::room_mm`] of the rising body's class against a standard one: the next body is taken to be standard, 560
+///   mm for two; a larger next body may still find the stand point too near), and no farther from the seat's than that
+///   room and the body's own radius ([`rise_bound`]);
+/// - is not within [`crate::controller::LANDING_ROOM`] of the line from either stand point to the body's place;
+/// - is not `taken`, nor `in_way` into another place (#6718), and holds the body;
+/// - is reached by a straight step whose every sample is clear ([`Climb::way_clear`]): on the floor, or over the
+///   thing's own boxes nearer the place than its stand point is, and not `taken`, so the step passes no body, no
+///   landing under way and no other cut (never over a table's top past the seat).
+///
+/// The tests run in that order, the line last, and at most [`RISE_LINES`] lines are tried: once per rise, each line its
+/// samples (every [`CLIMB_SAMPLE`], 25 over 1.2 m) times one ground test and one `taken`. `None`: no such point, and
+/// the rise is as it was before this rule.
+fn rise_clear(
+    g: &dyn Footing,
+    r: &Rise,
+    clear: &Climb,
+    taken: &dyn Fn(Vec3) -> bool,
+    in_way: Option<&dyn Fn(Vec3) -> bool>,
+) -> R<Option<Vec3>> {
+    let place = clear.from;
+    let stands = [r.from.stand()?, r.here.stand()?];
+    let room = r.build.size.room_mm(Size::Standard) * 1000;
+    let d2 = |a: Vec3, b: Vec3| {
+        let (dx, dz) = (i128::from(a.x - b.x), i128::from(a.z - b.z));
+        dx * dx + dz * dz
+    };
+    // The distance², x and z, from `q` to the segment from `a` to `b`, as `way_taken` measures it.
+    let to_line2 = |q: Vec3, a: Vec3, b: Vec3| {
+        let (ux, uz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
+        let (wx, wz) = (i128::from(q.x - a.x), i128::from(q.z - a.z));
+        let len2 = ux * ux + uz * uz;
+        let t = (wx * ux + wz * uz).clamp(0, len2.max(1));
+        let (ex, ez) = if len2 == 0 {
+            (wx, wz)
+        } else {
+            (wx - ux * t / len2, wz - uz * t / len2)
+        };
+        ex * ex + ez * ez
+    };
+    let (room2, way2) = (
+        i128::from(room) * i128::from(room),
+        i128::from(crate::controller::LANDING_ROOM) * i128::from(crate::controller::LANDING_ROOM),
+    );
+    let own2 = d2(stands[1], place);
+    let lines = std::cell::Cell::new(0usize);
+    let holds = |q: Vec3| {
+        if lines.get() >= RISE_LINES
+            || stands
+                .iter()
+                .any(|&s| d2(q, s) < room2 || to_line2(q, s, place) < way2)
+            || taken(q)
+            || in_way.is_some_and(|w| w(q))
+            || !g.holds(q)
+        {
+            return false;
+        }
+        lines.set(lines.get() + 1);
+        clear.way_clear(q, own2, taken)
+    };
+    Ok(rise_search(&r.from, room + rise_bound(r.build), &holds)?.map(|(p, _)| p))
 }
 
 /// Whether a body of `build` held in place `spot` of seat `at`, sitting or standing (`stance`), has somewhere to rise
@@ -410,7 +494,7 @@ pub fn rises_out(
             build,
             around,
         };
-        return Ok(find_rise(&ground, &rise, &|_| false, None)?.is_some());
+        return Ok(find_rise(&ground, &rise, &|_| false, None, false)?.is_some());
     }
     let Some((p, on_exit)) = rise_point_by(floor, &from, body, build, &|_| false)? else {
         return Ok(false);
@@ -666,6 +750,36 @@ impl<'a> Climb<'a> {
                 && !self.ground.wet(p)
                 && !self.own.iter().any(|r| near_ring(r, [p.x, p.z], grow))
             {
+                return false;
+            }
+            on |= here;
+        }
+        on
+    }
+
+    /// Whether the straight line from `from` to `to`, sampled as [`Climb::way_out`] samples it, is a step that passes
+    /// nothing (#8853): each sample is on the floor, or lies on the boxes of the thing stepped off (grown by the body's
+    /// clearance) nearer `from` than `own2` (a distance², x and z: a seat lies in its thing's own cut as far as its stand
+    /// point); once on the floor it stays on it; and no sample is `near` a body. Never over water, so every such line
+    /// is a way out too.
+    fn way_clear(&self, to: Vec3, own2: i128, near: &dyn Fn(Vec3) -> bool) -> bool {
+        let from = self.from;
+        let grow = (self.build.size.radius_mm() + crate::ground::MARGIN + 10) * 1000;
+        let (dx, dz) = (i128::from(to.x - from.x), i128::from(to.z - from.z));
+        let n = (dx * dx + dz * dz).isqrt() as i64 / CLIMB_SAMPLE + 1;
+        let mut on = false;
+        for k in 0..=n {
+            let (sx, sz) = (dx * i128::from(k) / i128::from(n), dz * i128::from(k) / i128::from(n));
+            let p = Vec3::new(from.x + sx as i64, 0, from.z + sz as i64);
+            let here = self.ground.holds(p);
+            if !here
+                && (on
+                    || sx * sx + sz * sz >= own2
+                    || !self.own.iter().any(|r| near_ring(r, [p.x, p.z], grow)))
+            {
+                return false;
+            }
+            if near(p) {
                 return false;
             }
             on |= here;
@@ -4492,7 +4606,9 @@ impl Slots {
             facing: at.facing,
             build,
         };
-        let Some(risen) = find_rise(&ground, &rise, &taken, Some(&in_way))? else {
+        // Where it steps off (not a dry run, which changes no answer), it first looks for a point clear of the place it
+        // leaves (#8853).
+        let Some(risen) = find_rise(&ground, &rise, &taken, Some(&in_way), step_off && !ask)? else {
             // P4e: when a body standing at the stand point is the reason, the words name it.
             let by = rise_point(floor, from, body, build, &|_| false)?
                 .and_then(|p| {
