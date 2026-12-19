@@ -27,8 +27,8 @@ const TYPES: [&str; 5] = [
     "souls:body-of",
     "souls:member",
     "souls:owns",
-    "souls:body-of@2",
-    "souls:member@2",
+    "souls:body-of@1220abababababababababababababababababababababababababababababababab",
+    "souls:member@1220abababababababababababababababababababababababababababababababab",
 ];
 
 pub struct Changes {
