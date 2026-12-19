@@ -1215,9 +1215,11 @@ fn rises_from_clearance_chair(footprint: bool) {
         matches!(p.support, Support::Surface { .. }),
         "on the floor: {p:?}"
     );
+    // #8853: by a step off it ends clear of the place it leaves, a walk's room past the stand point (509 mm out) at the
+    // first point whose step is on the floor past the stand point; stood at once (no clear step), where it did before.
     assert_eq!(
         (p.position.x, p.position.z),
-        (0, 529_000),
+        (0, if footprint { 1_079_000 } else { 529_000 }),
         "the first supported point out"
     );
     let off = (p.position.z - stand.z).abs() + (p.position.x - stand.x).abs();
@@ -2286,7 +2288,7 @@ fn n14_a_seat_that_moves_with_its_cabin_is_boarded_and_left_only_at_a_stop() {
         assert!(d <= 50_001, "{d} um in one tick at {t}");
         last = now;
     }
-    // At the far stop it rises at that stop's stand point, 3 m on from where it got on.
+    // At the far stop it rises by that stop's stand point, 3 m on from where it got on.
     let now = 14_000_000;
     assert!(matches!(table.stopped(now), Ok(Some(s)) if s.station == 1));
     let n = rise_at(&mut w, b, now).expect("rises at the far stop");
@@ -2300,7 +2302,11 @@ fn n14_a_seat_that_moves_with_its_cabin_is_boarded_and_left_only_at_a_stop() {
         .stand()
         .expect("a point");
     assert!(matches!(p.support, Support::Surface { .. }));
-    assert_eq!((p.position.x, p.position.z), (stand.x, stand.z + 3_000_000));
+    // #8853: clear of the place it leaves, a walk's room past that stand point.
+    assert_eq!(
+        (p.position.x, p.position.z),
+        (stand.x, stand.z + 3_000_000 + 560_000)
+    );
     assert_eq!(w.slots.holder(w.chair), None);
 }
 
@@ -3314,7 +3320,11 @@ fn a_body_that_stood_over_its_things_box_comes_down_only_off_it() {
     }
     assert!(over > 0, "it crossed the cut");
     let p = w.c.body(b).expect("a body").pose;
-    assert_eq!((p.position.x, p.position.y, p.position.z), (0, 0, 529_000));
+    // #8853: clear of the place it leaves, a walk's room past the stand point (before: 529 mm out, beside it).
+    assert_eq!(
+        (p.position.x, p.position.y, p.position.z),
+        (0, 0, 1_079_000)
+    );
     assert!(matches!(p.support, Support::Surface { .. }));
 }
 
@@ -4009,7 +4019,7 @@ fn i6774_a_body_in_a_place_of_an_arrangement_is_turned_its_places_way() {
 }
 
 /// #5883 review: a dancer standing on an outer place of a floor's one slot of several places (E16) rises from its own
-/// place, within its own clearance of that place's stand point, never carried to the seat's stand point (the floor's
+/// place, a step clear of that place's stand point (#8853), never carried to the seat's stand point (the floor's
 /// middle, place 0's), where another dancer stands held in the slot (a body the floor's index does not hold).
 #[test]
 fn i5883_an_outer_dancer_rises_within_its_own_clearance() {
@@ -4097,7 +4107,13 @@ fn i5883_an_outer_dancer_rises_within_its_own_clearance() {
     let bound = super::rise_bound(w.c.build(outer).expect("a build"));
     let off = (i128::from(p.x - own.x).pow(2) + i128::from(p.z - own.z).pow(2)).isqrt();
     println!("outer dancer landed at {p:?}, {off} µm from its own stand point (bound {bound} µm)");
-    assert!(off <= i128::from(bound), "{off} µm from its own place");
+    // #8853: it steps clear of its own place, a walk's room from that place's stand point and no farther than that and
+    // its own clearance (before: within its clearance of it).
+    let room = Size::Standard.room_mm(Size::Standard) * 1000;
+    assert!(
+        (i128::from(room) - 1_000..=i128::from(room + bound)).contains(&off),
+        "{off} µm from its own place"
+    );
     let mid = super::spot_stand(&many, 0).expect("the middle");
     let apart = (i128::from(p.x - mid.x).pow(2) + i128::from(p.z - mid.z).pow(2)).isqrt();
     assert!(
@@ -5512,8 +5528,8 @@ mod leaves_clear {
     use replica::pose::{Quat, Vec3};
 
     use super::super::{
-        Around, Climb, Footing, Footprint, PlaceAt, RISE_LINES, Rise, Risen,
-        STANDARD_BUILD, find_rise,
+        Around, Climb, Footing, Footprint, PlaceAt, RISE_LINES, Rise, Risen, STANDARD_BUILD,
+        find_rise,
     };
 
     fn id(n: u64) -> Id {

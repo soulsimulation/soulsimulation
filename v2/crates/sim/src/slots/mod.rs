@@ -769,7 +769,10 @@ impl<'a> Climb<'a> {
         let n = (dx * dx + dz * dz).isqrt() as i64 / CLIMB_SAMPLE + 1;
         let mut on = false;
         for k in 0..=n {
-            let (sx, sz) = (dx * i128::from(k) / i128::from(n), dz * i128::from(k) / i128::from(n));
+            let (sx, sz) = (
+                dx * i128::from(k) / i128::from(n),
+                dz * i128::from(k) / i128::from(n),
+            );
             let p = Vec3::new(from.x + sx as i64, 0, from.z + sz as i64);
             let here = self.ground.holds(p);
             if !here
@@ -4608,7 +4611,8 @@ impl Slots {
         };
         // Where it steps off (not a dry run, which changes no answer), it first looks for a point clear of the place it
         // leaves (#8853).
-        let Some(risen) = find_rise(&ground, &rise, &taken, Some(&in_way), step_off && !ask)? else {
+        let Some(risen) = find_rise(&ground, &rise, &taken, Some(&in_way), step_off && !ask)?
+        else {
             // P4e: when a body standing at the stand point is the reason, the words name it.
             let by = rise_point(floor, from, body, build, &|_| false)?
                 .and_then(|p| {
