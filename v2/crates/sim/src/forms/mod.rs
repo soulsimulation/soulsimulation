@@ -409,6 +409,25 @@ struct FormRun {
     kinds: BTreeMap<Id, Name>,
 }
 
+/// Whether a put of loose `thing` is within `body`'s reach where it stands now (#7235), or the words of why not: the
+/// measure, as far as its Soul may be told it ([`Geometry::reach_told`], #8799). `None` where it is not measured.
+fn in_hand<G: Geometry>(geometry: &G, body: Id, thing: Id) -> Option<Result<(), String>> {
+    let (gap, reach) = geometry.reach_gap(body, thing)?;
+    Some(if gap <= reach {
+        Ok(())
+    } else {
+        Err(geometry.reach_told(body, thing).map_or_else(
+            || {
+                format!(
+                    "{} is not within reach of where the body stands",
+                    replica::world_model::show(thing)
+                )
+            },
+            |gap| form_runner::out_of_hand(thing, gap, true),
+        ))
+    })
+}
+
 /// #8300: the fields a run's effects set, by number, and the values they set them to.
 pub fn sets_of(effects: &[form_runner::Effect]) -> Vec<(u64, replica::encode::Value)> {
     effects
@@ -780,7 +799,8 @@ fn moves_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bo
 /// unlink of the actor's own, or the actor left where it stands (`here`). It holds at most the slot the body is in,
 /// never the whole thing. An unlink that passes the actor's link on (`to`, #6485: a leaver's turn) counts: it writes
 /// one link of the thing's to another member, and holding the whole thing for it would let a leave wait on another run.
-/// So does a removal of what the actor itself holds of a kind (#8219: a hand of cards laid down as its player leaves).
+/// So does a removal of what the actor itself holds of a kind (#8219: a hand of cards laid down as its player leaves),
+/// and the amount it gives back to the thing first (#8854).
 fn rise_out_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bool {
     use form_runner::Effect as E;
     !long
@@ -793,6 +813,7 @@ fn rise_out_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) ->
                     | E::Unlink { all: false, .. }
                     | E::Here
                     | E::RemoveHeld { .. }
+                    | E::TransferHeld { .. }
             )
         })
 }
@@ -2403,6 +2424,7 @@ impl Forms {
         let due = now.saturating_add(span(&steps, &limits).saturating_add(placing));
         let mut runner = Runner::new(steps, node, limits);
         runner.makes(here);
+        runner.puts(&effects);
         let kinds = amounts::kinds_named(w.tree, node, &effects);
         self.runs.insert(
             run,
@@ -2612,6 +2634,12 @@ impl Forms {
         other_slots(w, &self.slots_of, body, entry, form, args)
     }
 
+    /// The amount fields of every kind loaded ([`Forms::kinds`]), which a leave the world writes for a Soul reads
+    /// ([`leave_links`], #8854).
+    pub fn amounts(&self) -> &amounts::Limits {
+        &self.limits
+    }
+
     /// The amount fields of `kinds` (K3's, with their least and capacity), which F4's transfers read, and every
     /// state field, which a made thing's fields are read against (#4104). Called after [`Forms::new`] or
     /// [`Forms::recover`], and again when kinds load.
@@ -2756,7 +2784,7 @@ impl Forms {
         tree: &Tree,
         controller: &Controller,
         mint: &mut Minter,
-        within_reach: &dyn Fn(Id) -> Option<bool>,
+        within_reach: &dyn Fn(Id) -> Option<Result<(), String>>,
         body_place: &dyn Fn(Id, u64) -> bool,
         used: &dyn Fn(&Controller) -> Vec<(Id, Id)>,
         pick: &dyn Fn(&form_runner::Effect) -> bool,
@@ -3025,7 +3053,7 @@ impl Forms {
                 Some(r) => Err(r),
                 None => {
                     let (geometry, body) = (w.geometry, fr.body);
-                    let within = move |thing: Id| geometry.within_reach(body, thing);
+                    let within = move |thing: Id| in_hand(geometry, body, thing);
                     // #7898: the seats the world holds, which no thing is put or made into
                     let slots = w.places.as_ref().map(|p| &*p.slots);
                     let body_place = move |thing: Id, slot: u64| {
@@ -3365,7 +3393,7 @@ impl Forms {
                             ));
                             let (geometry, slots) =
                                 (w.geometry, w.places.as_ref().map(|p| &*p.slots));
-                            let within = move |thing: Id| geometry.within_reach(body, thing);
+                            let within = move |thing: Id| in_hand(geometry, body, thing);
                             let body_place = move |thing: Id, slot: u64| {
                                 slots.is_some_and(|s| s.place_in(thing, slot).is_some())
                             };
@@ -3665,7 +3693,9 @@ impl Forms {
             return self.finish(w, run, name("done"), now);
         }
         long.at += 1;
-        fr.runner = Runner::new(long.stages.list[at + 1].steps.clone(), fr.node, long.limits);
+        let next = &long.stages.list[at + 1];
+        fr.runner = Runner::new(next.steps.clone(), fr.node, long.limits);
+        fr.runner.puts(&next.effects);
         self.wake(w, run, Woke::Start, now);
     }
 
