@@ -824,7 +824,13 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 // While the thing stands the part is not taken up again.
                 for _ in 0..60 {
                     pass(&w, Duration::from_millis(250));
-                    assert_eq!(where_is(&w, stock).0, Some(w.ground));
+                    assert_eq!(
+                        where_is(&w, stock).0,
+                        Some(w.ground),
+                        "{tag}: taken up again {:?} after the refusal: {:?}",
+                        world_since(&w, blocked_at),
+                        looked(served_copy(&w).0.tree())
+                    );
                 }
                 assert_eq!(looked(served_copy(&w).0.tree()), Some(passed));
                 // The creator takes the thing away: nothing else is told to the build.

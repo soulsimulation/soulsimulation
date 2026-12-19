@@ -4825,7 +4825,7 @@ impl Assembly {
         plan: Id,
         joins: &std::collections::BTreeSet<Id>,
     ) {
-        self.skipped.retain(|(p, _), s| {
+        self.skipped.retain(|(p, slot), s| {
             if tree.handle(*p).is_none() {
                 return false;
             }
@@ -4833,7 +4833,19 @@ impl Assembly {
                 return true;
             }
             let moved = s.thing.is_some_and(|(t, was)| rested(tree, t) != was);
-            !moved && joins.is_subset(&s.joins)
+            let joined = !joins.is_subset(&s.joins);
+            if moved || joined {
+                eprintln!(
+                    "worldd: member.place-tried-again: place {slot} of {} is passed over no more: {}",
+                    show(*p),
+                    if moved {
+                        "the thing in its way is not where it was"
+                    } else {
+                        "a member has joined"
+                    }
+                );
+            }
+            !moved && !joined
         });
     }
 
