@@ -694,9 +694,9 @@ fn put_there(f: &Json, key: &str, node: Id, all: &skills::form_runner::Args) -> 
     }
 }
 
-/// Whether the kinds slot `slot` of `on` admits leave `thing` out ([`replica::tree::Rules::refuses_in`], over the world's
-/// kinds as the walkers' town carries them): never for no thing, or in a world with no bodies. The write asks this rule
-/// only for a thing with solids, so a thing without would be put there.
+/// Whether slot `slot` of `on` would refuse `thing` at the put ([`sim::forms::amounts::place_takes`], over the world's
+/// kinds as the walkers' town carries them; #8809): by kind, or a thing with solids into fixed ground. So a place the
+/// world chooses is never one the put refuses. Never for no thing, or in a world with no bodies.
 fn refused_there(
     tree: &Tree,
     bodies: Option<&Bodies>,
@@ -704,9 +704,41 @@ fn refused_there(
     on: Id,
     slot: u64,
 ) -> bool {
-    bodies
-        .zip(thing)
-        .is_some_and(|(b, t)| b.town.doors.rules.refuses_in(tree, t, on, slot))
+    bodies.zip(thing).is_some_and(|(b, t)| {
+        sim::forms::amounts::place_takes(tree, &b.town.doors.rules, t, on, slot).is_some()
+    })
+}
+
+/// #8809: a place the caller names for argument `key` that would refuse `thing` at the put, refused before any walk by
+/// the put's own question ([`refused_there`]), after [`other_refused`] so a place kept from the Soul is never described:
+/// `child-not-admitted` with what the slot takes, or `solid-into-slot`.
+fn named_refused(
+    tree: &Tree,
+    kinds: &Json,
+    b: &Bodies,
+    key: &str,
+    thing: Id,
+    on: Id,
+    slot: u64,
+) -> Option<Refusal> {
+    let show = replica::world_model::show;
+    let no = sim::forms::amounts::place_takes(tree, &b.town.doors.rules, thing, on, slot)?;
+    let rest = match no.name {
+        "child-not-admitted" => no
+            .detail
+            .split_once("; ")
+            .map_or(no.detail.as_str(), |(_, r)| r),
+        _ => return Some(refusal(no.name, format!("{key}: {}", no.detail))),
+    };
+    let place = slot_name(tree, kinds, on, slot).unwrap_or_else(|| format!("slot {slot}"));
+    Some(refusal(
+        no.name,
+        format!(
+            "{key}: {place} of {} does not take {}; {rest}",
+            show(on),
+            show(thing)
+        ),
+    ))
 }
 
 /// Where a left-out slot argument's places are ranked from, in the zone's frame: the act's node (`anchor` `this`),
@@ -5770,6 +5802,10 @@ impl Acts {
                         // Refused by the names the form runner's commit gives (`Forms::other_slots`, E14), here
                         // before the needs read the slot: a body, a thing private to another, an undeclared slot.
                         if let Some(e) = other_refused(tree, &self.kinds, b, body, key, *on, *s) {
+                            other = Some(e);
+                        } else if let Some(e) = put_there(f, key, *node, &all)
+                            .and_then(|t| named_refused(tree, &self.kinds, b, key, t, *on, *s))
+                        {
                             other = Some(e);
                         } else if let Some(e) = b
                             .slots

@@ -7,6 +7,8 @@ use super::*;
 
 const BOARD: &str = "eden:collage_board";
 const PAPER: &str = "eden:collage_paper";
+/// Not a rack and not a table: a board whose cells take mosaic tiles alone (#8809).
+const MOSAIC: &str = "eden:mosaic_board";
 const PEGS: &str = "test:pegs";
 const SORTER: &str = "test:sorter";
 const TAG: &str = "test:tag";
@@ -148,6 +150,10 @@ fn with_these() -> Json {
         (
             PAPER,
             include_str!("../../../../../content/kinds/collage/collage_paper.json"),
+        ),
+        (
+            MOSAIC,
+            include_str!("../../../../../content/kinds/art/mosaic_board.json"),
         ),
     ] {
         all.push((kind.into(), parse(text).unwrap()));
@@ -1117,4 +1123,60 @@ fn i8809_a_named_place_that_does_not_take_a_light_thing_is_refused() {
             }
         }
     }
+}
+
+/// #8809, not a rack and not a table, with the shipped entries: two Souls each mount a held collage paper in the same
+/// tick, the first into a cell of a mosaic board (whose cells take mosaic tiles alone), the second into a patch of the
+/// collage board. The first is refused `child-not-admitted` before anybody walks, saying what the cell takes, and its
+/// paper stays in its hand; the second, the control, is mounted. The log reads back to the same world.
+#[test]
+fn i8809_paper_named_into_a_mosaic_cell_is_refused_and_another_souls_mount_that_tick_is_done() {
+    use replica::hash::state_hash;
+    let mosaic = id(150);
+    let made = laid_out(
+        false,
+        &[],
+        vec![create(mosaic, MOSAIC, ground(), spot(1_500_000, 0))],
+    );
+    let mut w = Laid::from(made, Mem::with(Vec::new()));
+    let [one, two] = papers();
+    for got in w.acts(
+        1,
+        200,
+        &[
+            (w1(), "test:take", one, none()),
+            (w2(), "test:take", two, none()),
+        ],
+    ) {
+        got.expect("taken");
+    }
+    let got = w.acts(
+        201,
+        1_000,
+        &[
+            (w1(), "eden:mount", one, place("patch", mosaic, 1)),
+            (w2(), "eden:mount", two, place("patch", board(), 5)),
+        ],
+    );
+    println!("#8809 a mosaic cell and a collage patch in one tick: {got:?}");
+    let r = w.now();
+    let (name, words) = got[0]
+        .clone()
+        .expect_err("a mosaic cell does not take paper");
+    assert_eq!(name, "child-not-admitted", "{words}");
+    assert!(
+        words.contains("does not take") && words.contains("it takes eden:mosaic_tile; next: "),
+        "{words}"
+    );
+    assert_eq!(parent(&r, one).0, Some(w1()), "the paper still in the hand");
+    got[1].clone().expect("the collage patch takes paper");
+    assert_eq!(parent(&r, two), (Some(board()), Some(5)));
+    let hash = state_hash(r.tree()).expect("a hash");
+    let Laid { run, made, .. } = w;
+    let store = run.store.clone();
+    run.stop();
+    let again = Laid::from(made, store);
+    let read = state_hash(again.now().tree()).expect("a hash");
+    again.run.stop();
+    assert_eq!(hash, read, "the log reads back to the same world");
 }

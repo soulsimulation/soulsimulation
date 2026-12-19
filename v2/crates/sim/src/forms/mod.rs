@@ -2853,6 +2853,7 @@ impl Forms {
                 within_reach,
                 body_place,
                 kinds: &fr.kinds,
+                rules: &self.hand_rules,
             };
             // #6929: an activity over is told to each member at its own node, the effect's key on the first.
             if let form_runner::Effect::End { why, roles } = e {

@@ -105,22 +105,12 @@ impl Rules {
         )
     }
 
-    /// Whether a commit that puts `child` in slot `slot` of `parent` is refused `child-not-admitted` (rule 5), asked
-    /// before anybody walks there (#8745). A node or a kind not known here is not judged: the commit says what is wrong.
-    pub fn refuses_in(&self, tree: &Tree, child: Id, parent: Id, slot: u64) -> bool {
-        let node = |id: Id| tree.node(tree.handle(id)?);
-        let (Some(c), Some(p)) = (node(child), node(parent)) else {
-            return false;
-        };
-        let (kind, of) = (c.kind().as_str(), p.kind().as_str());
-        self.takes_in(tree, child, kind, parent, of, slot).is_err()
-    }
-
     /// #8809: whether slot `slot` of `parent` takes `child` by kind (rule 5, [`Rules::admits`]), the one question a put
     /// asks where it is judged (`sim::forms::amounts`, before the walk) and the write asks last ([`Rules::admits_written`]).
-    /// Refused only `child-not-admitted`, its words naming what the slot takes. A body is never asked here: where a body
-    /// goes is the seats' matter, and the kinds name no body's place. A node or a kind not known here is not judged: the
-    /// write says what is wrong.
+    /// Refused only `child-not-admitted`, its words only what the slot takes, by kind (`it takes test:cup`), at most five
+    /// and then how many more: kinds are all that was asked, and the caller names the place and the thing as its asker
+    /// may be told them. A body is never asked here: where a body goes is the seats' matter, and the kinds name no
+    /// body's place. A node or a kind not known here is not judged: the write says what is wrong.
     pub fn takes_in(
         &self,
         tree: &Tree,
@@ -134,7 +124,7 @@ impl Rules {
             return Ok(());
         }
         match self.admits(tree, child, kind, parent, parent_kind, Some(slot)) {
-            Err(r) if r.name == "child-not-admitted" => {
+            Err(e) if e.name == "child-not-admitted" => {
                 let list = self.slot_list(tree, parent, parent_kind, slot);
                 let mut taken: Vec<&str> = list.iter().map(String::as_str).take(5).collect();
                 if taken.is_empty() {
@@ -148,7 +138,7 @@ impl Rules {
                 };
                 refuse(
                     "child-not-admitted",
-                    format!("{}; it takes {}{more}", r.detail, taken.join(", ")),
+                    format!("it takes {}{more}", taken.join(", ")),
                 )
             }
             _ => Ok(()),
@@ -233,7 +223,14 @@ impl Rules {
                 let (Some(kind), Some(of)) = (kind_of(child), kind_of(frame.node)) else {
                     continue;
                 };
-                self.takes_in(tree, child, &kind, frame.node, &of, slot)?;
+                self.takes_in(tree, child, &kind, frame.node, &of, slot)
+                    .map_err(|r| crate::effects::Refusal {
+                        name: r.name,
+                        detail: format!(
+                            "slot {slot} does not take what is put there; {}",
+                            r.detail
+                        ),
+                    })?;
             }
         }
         Ok(())
@@ -774,5 +771,131 @@ mod balance_tests {
             ),
             Ok(())
         );
+    }
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+    use crate::world_model::{parse_kinds, parse_world};
+
+    /// A tray whose first place takes cups and second takes tags; a shelf of no places of its own that borrows the
+    /// tray's entry (field 27); a bench whose one place takes cups; a walker (a body). A tag (12) and the walker (14) on
+    /// the ground, the shelf (13), and a tag (15) loaded into the tray's first place, which takes any thing at load.
+    const KINDS: &str = "{1: \"t:ground\", 2: \"place\", 11: [\"thing\", \"body\"]}\n\
+        {1: \"t:tray\", 2: \"thing\", 6: {1: [\"thing\"], 2: [\"t:tag\"]}}\n\
+        {1: \"t:shelf\", 2: \"thing\"}\n\
+        {1: \"t:bench\", 2: \"thing\", 6: {1: [\"t:cup\"]}}\n\
+        {1: \"t:cup\", 2: \"thing\"}\n\
+        {1: \"t:tag\", 2: \"thing\"}\n\
+        {1: \"t:walker\", 2: \"family\"}";
+    const WORLD: &str = "{1: [], 2: {}, 3: [{1: 1, 2: \"t:ground\"}, {1: 10, 2: \"t:tray\", 3: 1}, \
+        {1: 12, 2: \"t:tag\", 3: 1}, {1: 13, 2: \"t:shelf\", 3: 1, 6: {27: \"t:tray\"}}, \
+        {1: 14, 2: \"t:walker\", 3: 1}, {1: 16, 2: \"t:bench\", 3: 1}, {1: 15, 2: \"t:tag\", 3: 10, 4: 1}], 4: []}";
+
+    fn id(n: u64) -> Id {
+        Id::new(crate::ids::FIXTURE_SCOPE_A, n).expect("an id")
+    }
+
+    /// The world, with the tray's first place then made to take cups alone: tag 15 sits in a place that no longer
+    /// takes it, as a world started before a kind changed.
+    fn world() -> (Tree, Rules) {
+        let kinds = parse_kinds(KINDS).expect("kinds");
+        let (tree, mut rules) =
+            Tree::load(&parse_world(&kinds, WORLD).expect("a world")).expect("loads");
+        let tray = rules
+            .kinds
+            .iter_mut()
+            .find(|(n, _)| plain(n) == "t:tray")
+            .expect("the tray")
+            .1;
+        tray.slots.insert(1, BTreeSet::from(["t:cup".to_owned()]));
+        (tree, rules)
+    }
+
+    fn pose(node: u64, slot: Option<u64>) -> Pose {
+        Pose {
+            frame: Frame {
+                node: id(node),
+                slot,
+            },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: if slot.is_some() {
+                Support::Slot
+            } else {
+                Support::None
+            },
+        }
+    }
+
+    fn moved(tree: &Tree, node: u64, to: u64, slot: Option<u64>) -> Vec<Effect> {
+        let n = tree
+            .node(tree.handle(id(node)).expect("there"))
+            .expect("a node");
+        let from = Frame {
+            node: n.parent().expect("a parent"),
+            slot: n.slot(),
+        };
+        vec![entry(
+            1,
+            id(to),
+            Audience::Everyone,
+            vec![Change::Reparent {
+                node: id(node),
+                from,
+                pose: pose(to, slot),
+            }],
+        )]
+    }
+
+    fn refused(r: R<()>) -> Option<&'static str> {
+        r.err().map(|e| e.name)
+    }
+
+    /// #8809: the write's last check. A tag into the cups' place is refused, saying what the place takes; into the tags'
+    /// place it is written (the control). The shelf's places are the tray's it borrows. A body is never asked. A thing
+    /// staying where it is, or going out in no slot, is not asked, though its place no longer takes it. A tag made into
+    /// the cups' place in the same part is refused by the kind its create names.
+    #[test]
+    fn i8809_the_write_asks_each_slot_put_by_kind_alone() {
+        let (tree, rules) = world();
+        let ask = |effects: Vec<Effect>| rules.admits_written(&tree, &effects);
+        let no = ask(moved(&tree, 12, 10, Some(1))).expect_err("the cups' place");
+        assert_eq!(no.name, "child-not-admitted");
+        assert!(no.detail.contains("it takes t:cup"), "{}", no.detail);
+        assert_eq!(
+            ask(moved(&tree, 12, 10, Some(2))),
+            Ok(()),
+            "the tags' place"
+        );
+        assert_eq!(ask(moved(&tree, 12, 13, Some(2))), Ok(()), "borrowed");
+        assert_eq!(
+            refused(ask(moved(&tree, 12, 13, Some(1)))),
+            Some("child-not-admitted"),
+            "borrowed, the cups' place"
+        );
+        assert_eq!(ask(moved(&tree, 14, 16, Some(1))), Ok(()), "a body");
+        assert_eq!(ask(moved(&tree, 15, 10, Some(1))), Ok(()), "stays");
+        assert_eq!(ask(moved(&tree, 15, 1, None)), Ok(()), "a way out");
+        let tag = rules
+            .kinds
+            .keys()
+            .find(|n| plain(n) == "t:tag")
+            .expect("the tag's kind")
+            .clone();
+        let made = vec![entry(
+            1,
+            id(10),
+            Audience::Everyone,
+            vec![Change::Create {
+                node: id(20),
+                kind: Name::new(&tag).expect("a name"),
+                pose: pose(10, Some(1)),
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            }],
+        )];
+        assert_eq!(refused(ask(made)), Some("child-not-admitted"), "made");
     }
 }
