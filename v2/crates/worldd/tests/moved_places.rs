@@ -903,3 +903,122 @@ fn a_place_nobody_can_stand_at_is_refused_by_name_until_the_table_is_moved_away(
         ),
     );
 }
+
+/// The thin walls of [`beyond_thin_walls`], the world's frame, mm: each one's middle and half sizes.
+const THIN_WALLS: [(&str, (i64, i64), [i64; 2]); 5] = [
+    // A pen 6.2 m by 6 m round the first table, its walls 200 mm thick and 2 m high: no way round into it.
+    ("pen-front", (-24_000, 3_000), [3_200, 100]),
+    ("pen-back", (-24_000, 9_200), [3_200, 100]),
+    ("pen-west", (-27_100, 6_100), [100, 3_000]),
+    ("pen-east", (-20_900, 6_100), [100, 3_000]),
+    // A wall 6 m long on the open ground in front of the second table, open at both ends.
+    ("thin", (-14_000, 3_000), [3_000, 100]),
+];
+
+/// [`world`] with two card tables, each with its north side against a wall 200 mm thick (#8852): `penned` inside a
+/// pen of four such walls, and `by_thin` against one wall on the open ground, with a way round each end of it.
+fn beyond_thin_walls() -> String {
+    let mut f = json::parse(&world()).unwrap();
+    let Json::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let on_ground = |id: &str, kind: &str, (x, z): (i64, i64), solids: &str| {
+        json::parse(&format!(
+            r#"{{"id": "{id}", "def": "{kind}@1", "ref": "{kind}@1", "parent": null,
+                "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "{id}",
+                "solids": [{solids}]}}"#
+        ))
+        .unwrap()
+    };
+    for (k, v) in top.iter_mut() {
+        if let ("things", Json::Arr(a)) = (k.as_str(), v) {
+            for (id, at, [w, d]) in THIN_WALLS {
+                let solid = format!("[0, 0, {w}, {d}, 0, 0, 2000, 5, 0]");
+                a.push(on_ground(id, "testworld-box", at, &solid));
+            }
+            // Each table's north side (its -z) touches its wall's face.
+            let table = "[0, 0, 840, 840, 0, 0, 940, 0, 0]";
+            for (id, x) in [("penned", -24_000), ("by_thin", -14_000)] {
+                a.push(on_ground(id, "core-card_table", (x, 3_100 + 840), table));
+            }
+        }
+    }
+    f.to_json()
+}
+
+/// Where `rows` pass through a wall of [`THIN_WALLS`]: each pair of rows in a row whose straight way between goes
+/// inside a wall's box, in words.
+fn through_walls(rows: &[Row]) -> Vec<String> {
+    let inside = |p: Vec3| {
+        THIN_WALLS.iter().find(|(_, (x, z), [w, d])| {
+            (p.x - x * 1_000).abs() < w * 1_000 && (p.z - z * 1_000).abs() < d * 1_000
+        })
+    };
+    let m = |v: Vec3| format!("({:.2}, {:.2})", v.x as f64 / 1e6, v.z as f64 / 1e6);
+    let mut out = Vec::new();
+    for w in rows.windows(2) {
+        let (a, b) = (w[0].at, w[1].at);
+        let n = (flat(a, b) / 20_000).max(1);
+        let hit = (0..=n).find_map(|k| {
+            inside(Vec3::new(
+                a.x + (b.x - a.x) * k / n,
+                0,
+                a.z + (b.z - a.z) * k / n,
+            ))
+        });
+        if let Some((wall, ..)) = hit {
+            out.push(format!(
+                "tick {} to {}: from {} to {} through {wall}",
+                w[0].tick,
+                w[1].tick,
+                m(a),
+                m(b)
+            ));
+        }
+    }
+    out
+}
+
+/// #8852: a card table's north side against a wall 200 mm thick. The place on that side has its stand point moved
+/// past the wall, where a body stands, and on main a body was handed into it from there, through the wall: inside a pen
+/// with no way round, and by a wall on the open ground. Now neither is offered: asked for by name, each is refused
+/// `place-no-ground`. The table's other sides are offered as before: its east place is taken and left (the control).
+/// No row of either body goes through a wall.
+#[test]
+fn a_place_past_a_thin_wall_is_not_taken_through_it() {
+    let walls = |dir: &Path, im: &import_eden::Import, body: Id| {
+        let things = [im.nodes["penned"], im.nodes["by_thin"]];
+        through_walls(&rows(dir, &im.tree, &things, body))
+    };
+    reopened_in(
+        (&beyond_thin_walls(), &["penned", "by_thin"], 1_500_000),
+        "beyond-thin-walls",
+        |a, b, me, other, im, dir| {
+            let (penned, by_thin) = (im.nodes["penned"], im.nodes["by_thin"]);
+            let inside = a.act("eden:sit_in", Some(penned), seat("north"));
+            if inside.is_ok() {
+                let _ = a.act("eden:leave", Some(penned), BTreeMap::new());
+            }
+            let past = b.act("eden:sit_in", Some(by_thin), seat("north"));
+            if past.is_ok() {
+                let _ = b.act("eden:leave", Some(by_thin), BTreeMap::new());
+            }
+            // The control: the same table's east place, on the wall's side of nothing.
+            a.done("eden:sit_in", by_thin, seat("east"));
+            a.form("leave", by_thin);
+            let through: Vec<String> = [("the first Soul", me), ("the second Soul", other)]
+                .into_iter()
+                .flat_map(|(who, body)| walls(dir, im, body).into_iter().map(move |w| format!("{who}: {w}")))
+                .collect();
+            for t in &through {
+                println!("  {t}");
+            }
+            assert!(through.is_empty(), "bodies went through a wall:\n{}", through.join("\n"));
+            for (what, answer) in [("in the pen", &inside), ("by the thin wall", &past)] {
+                let why = answer.as_ref().expect_err(what);
+                assert!(why.starts_with("place-no-ground"), "{what}: {why}");
+            }
+        },
+        None::<fn(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path)>,
+    );
+}
