@@ -247,6 +247,27 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         at.support = Support::Slot;
         ops.push(op);
     }
+    // Every other place that stock could fill is filled as well, so one place is open. With a second one ready the
+    // build takes the part there as soon as this place is passed over, which is a case of its own.
+    let open = slot_kind(&slots.iter().find(|v| v.0 == "joist_1_1").unwrap().1);
+    for (i, (_, slot)) in slots.iter().enumerate() {
+        if i as u64 + 1 == target || slot_kind(slot) != open {
+            continue;
+        }
+        let mut op = ground(slot_kind(slot), 0, 0);
+        let Op::Place {
+            name, parent, at, ..
+        } = &mut op
+        else {
+            unreachable!()
+        };
+        *name = 100 + i as u64;
+        *parent = Ref::New(1);
+        at.slot = Some(i as u64 + 1);
+        at.position = Vec3::ZERO;
+        at.support = Support::Slot;
+        ops.push(op);
+    }
     let rows = staging(slots, &root, true);
     let (_, dx, _, yaw) = rows.iter().find(|row| row.0 == "joist_1_1").unwrap();
     let mut joist = ground("mars:two_by_four", *dx, 1178);
