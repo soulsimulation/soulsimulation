@@ -667,7 +667,9 @@ fn bundled(log: &Log, closed: &ClosedKinds) -> Vec<Vec<u8>> {
         open.nodes.retain(|n, _| !shut(&world, closed, *n));
         let inside = |n: &Id| world.nodes.contains_key(n) && shut(&world, closed, *n);
         open.links.retain(|_, l| !l.ends.iter().any(inside));
-        let got = seek(&store, PREFIX, &log.header, at).expect("the moment").state;
+        let got = seek(&store, PREFIX, &log.header, at)
+            .expect("the moment")
+            .state;
         let seen = |s: &State| public_snapshot(s, &Redactions::default());
         assert_eq!(seen(&got), seen(&open), "the world at {} s", at / 1_000_000);
     }
@@ -732,7 +734,12 @@ fn a_saved_bundle_tells_nothing_of_what_is_in_a_closed_container() {
             audience: everyone,
         };
         l.part(vec![entry(a, ada, "souls:reached", vec![to_ring])]);
-        l.part(vec![entry(a, ada, "souls:let-go", vec![Change::Unlink { link }])]);
+        l.part(vec![entry(
+            a,
+            ada,
+            "souls:let-go",
+            vec![Change::Unlink { link }],
+        )]);
         // Over a window's edge, so that a bundle starts with the bag in there.
         l.at += 60_000_000;
         l.part(vec![entry(chest, ada, "souls:opened", vec![set(chest)])]);

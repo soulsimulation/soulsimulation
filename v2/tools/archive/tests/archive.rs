@@ -1191,7 +1191,13 @@ fn i8861_a_forks_bundles_tell_nothing_of_what_is_in_a_closed_container() {
     );
     for (at, node, parent) in [(60, ring, room), (61, bag, h.zone), (62, coin, bag)] {
         let body = cup(node, parent);
-        raws.push(w3c_fork_effect(&mut fork, at * 1_000_000, parent, everyone, body));
+        raws.push(w3c_fork_effect(
+            &mut fork,
+            at * 1_000_000,
+            parent,
+            everyone,
+            body,
+        ));
         truth.push((at * 1_000_000, fork.tree.to_state()));
     }
     for (at, to) in [(63, room), (150, h.zone), (152, room), (240, h.zone)] {
@@ -1209,7 +1215,13 @@ fn i8861_a_forks_bundles_tell_nothing_of_what_is_in_a_closed_container() {
         };
         for (at, node, body) in [(at, bag, leave), (at + 1, to, arrive)] {
             let body = Body::Transfer(body);
-            raws.push(w3c_fork_effect(&mut fork, at * 1_000_000, node, everyone, body));
+            raws.push(w3c_fork_effect(
+                &mut fork,
+                at * 1_000_000,
+                node,
+                everyone,
+                body,
+            ));
         }
         truth.push(((at + 1) * 1_000_000, fork.tree.to_state()));
     }
@@ -1238,8 +1250,7 @@ fn i8861_a_forks_bundles_tell_nothing_of_what_is_in_a_closed_container() {
     a.flush().unwrap();
     let f = fetch(&store, PREFIX).unwrap();
     let stored = stored_bundles(&store, PREFIX, &f).unwrap();
-    let again =
-        archive::rebuild_bundles_with_redactions(&f, Redactions::default(), closed.clone());
+    let again = archive::rebuild_bundles_with_redactions(&f, Redactions::default(), closed.clone());
     assert_eq!(stored, again.unwrap());
     for (at, world) in truth {
         let mut open = world.clone();

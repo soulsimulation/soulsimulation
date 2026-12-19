@@ -122,9 +122,14 @@ fn watch(socket: &Path, soul: Id, body: Id) -> Arc<std::sync::Mutex<Vec<(i64, Ve
     got
 }
 
-/// The public stream as its reader plays it, once it shows the world to `t`: its entries, and whether the public state
-/// holds `id` after each part that ends by each of `times`.
-fn stream(w: &Seeded, t: i64, id: Id, times: &[i64]) -> (Told, Vec<bool>) {
+/// The public stream as its reader plays it, once it shows the world to `t`: its entries, whether the public state
+/// holds `id` after each part that ends by each of `times`, and each part's span with whether it holds `id` after it.
+fn stream(
+    w: &Seeded,
+    t: i64,
+    id: Id,
+    times: &[i64],
+) -> (Told, Vec<bool>, Vec<(i64, i64, bool)>) {
     let world =
         json::parse(&std::fs::read_to_string(w.dir.join("views/world.json")).unwrap()).unwrap();
     let dir = w
@@ -152,7 +157,7 @@ fn stream(w: &Seeded, t: i64, id: Id, times: &[i64]) -> (Told, Vec<bool>) {
     let parts = dir.join("g").join(replica::encode::to_hex(generation));
     let baseline = std::fs::read(parts.join("baseline")).unwrap();
     let mut player = PublicPlayer::start(&header, &baseline).unwrap();
-    let (mut entries, mut held) = (Vec::new(), vec![false; times.len()]);
+    let (mut entries, mut held, mut spans) = (Vec::new(), vec![false; times.len()], Vec::new());
     for n in 0..=pointer.newest.unwrap() {
         let bytes = std::fs::read(parts.join(n.to_string())).unwrap();
         let p = StreamPart::read(&bytes).unwrap();
@@ -166,14 +171,16 @@ fn stream(w: &Seeded, t: i64, id: Id, times: &[i64]) -> (Told, Vec<bool>) {
         let Value::Map(state) = player.state() else {
             panic!("a public state")
         };
+        let holds = has(&encode(&state[&2]).unwrap(), id);
+        spans.push((p.from, p.to, holds));
         for (i, at) in times.iter().enumerate() {
             if p.to <= *at {
-                held[i] = has(&encode(&state[&2]).unwrap(), id);
+                held[i] = holds;
             }
         }
     }
     let place = "the public stream";
-    (Told { place, entries }, held)
+    (Told { place, entries }, held, spans)
 }
 
 /// The saved bundles in the world's public history, once they hold an entry at `t`: their entries, every bundle's bytes
@@ -347,7 +354,7 @@ async fn i8861_what_is_in_a_closed_container_is_told_to_nobody_who_could_not_see
     let times = [hid - 1, found - 1, last];
     let (from, ever) = (i64::MIN / 2, i64::MAX / 2);
 
-    let (streamed, stream_holds) = stream(&w, last, second, &times);
+    let (streamed, stream_holds, spans) = stream(&w, last, second, &times);
     let (saved, saved_bytes, saved_holds) = bundles(&w, last, second, &times);
     let of = |got: &Arc<std::sync::Mutex<Vec<(i64, Vec<u8>)>>>| got.lock().unwrap().clone();
     let end = Instant::now() + Duration::from_secs(30);
@@ -392,7 +399,12 @@ async fn i8861_what_is_in_a_closed_container_is_told_to_nobody_who_could_not_see
             ));
         }
     }
-    assert!(tells.is_empty(), "told in public:\n{}", tells.join("\n"));
+    assert!(
+        tells.is_empty(),
+        "told in public:\n{}\nthe mug hidden at {hid}, found at {found}, set down at {last}; the stream's parts \
+         (from, to, whether it holds the mug after): {spans:?}",
+        tells.join("\n")
+    );
     let own = Told {
         place: "its own view",
         entries: of(&its),
