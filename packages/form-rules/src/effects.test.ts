@@ -239,3 +239,20 @@ test('#8854: between two card tables no card is lost and neither can be emptied:
   act('b', 'give_back');
   assert.deepEqual([count('a', 'cards', 52), count('b', 'cards', 52), hands().length], [52, 52, 0], 'all of it can be given back');
 });
+
+test('#8880: a remove of what is held, holding none, is refused by name in any form but a leave, where it changes nothing', () => {
+  const table = kinds['eden:card_table'];
+  const lay = { ...table.forms!.give_back, needs: [], effects: [{ change: 'remove', what: { held: 'eden:table_hand' }, event: 'laid_down' }] };
+  const k = { ...kinds, 'eden:card_table': { ...table, forms: { ...table.forms, lay_down: lay } } as never };
+  const state = (hand: boolean): State => ({ actor: 'b1', now_us: 0, nodes: { room: { loose: ['t1', 'b1'] }, t1: { kind: 'eden:card_table', links: { player: ['b1'] } }, b1: { hands: { left: hand ? 'h1' : null, right: null } }, ...(hand ? { h1: { kind: 'eden:table_hand' } } : {}) } } as unknown as State);
+  const run = (form: string, hand: boolean) => effects({ kinds: k, act: { this: 't1', form }, state: state(hand), receipt: `r-${form}-${hand}` });
+  const none = run('lay_down', false);
+  assert.equal(none.verdict, 'no', JSON.stringify(none));
+  assert.deepEqual(['reason' in none && none.reason, 'detail' in none && none.detail], ['not_holding_kind', { kind: 'eden:table_hand' }]);
+  const one = run('lay_down', true);
+  assert.ok(one.verdict === 'yes' && 'changes' in one, JSON.stringify(one));
+  assert.deepEqual(one.changes.filter((c) => c.change === 'remove'), [{ change: 'remove', node: 'h1' }]);
+  // the shipped leave lays its hand down and, holding none, is still done
+  const left = run('leave', false);
+  assert.equal(left.verdict, 'yes', JSON.stringify(left));
+});

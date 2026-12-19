@@ -35,8 +35,8 @@
 //!
 //! - **Amounts, take and put, make and remove** (F4, #2769). [`bind_effects_with`] binds a form's effects with its
 //!   thing arguments: a `transfer` of an amount between two things ([`Effect::Transfer`]), a thing made into a hand or
-//!   a slot ([`Effect::Make`]), a thing removed ([`Effect::Remove`]) and what the body holds of a kind removed, if it
-//!   holds any ([`Effect::RemoveHeld`], #8219). A `take` or `put` step is a hand step: it runs
+//!   a slot ([`Effect::Make`]), a thing removed ([`Effect::Remove`]) and what the body holds of a kind removed, refused
+//!   when it holds none but in a leave ([`Effect::RemoveHeld`], #8219, #8880). A `take` or `put` step is a hand step: it runs
 //!   its move like a `move` step, and its contact is the instant of B4's transfer of the thing into a free hand or into
 //!   a slot of the node ([`Effect::Take`], [`Effect::Put`]). The world works each out against the tree (`sim::forms`).
 //!
@@ -948,11 +948,16 @@ pub enum Effect {
     /// Thing `what` removed: the node itself, one it contains or one the body holds (F4).
     Remove { what: Of },
     /// Every thing of kind `kind` the body holds removed (`"what": {"held": <kind>}`, #8219): what the actor holds of a
-    /// kind, if it holds any. Holding none changes nothing and is never refused, as an `unlink` of the actor's own link
-    /// that it does not hold: a leave that takes a held thing away stays always accepted.
+    /// kind. Holding none is refused `not-held` (#8880), as for [`Effect::TransferHeld`], but never in a leave
+    /// (`leave`: the form takes the actor out of one role): there it changes nothing, so a leave that takes a held thing
+    /// away stays always accepted.
     /// A thing that still holds some of a field in `moved` is kept (#8854): the fields this form moves out of what the
     /// body holds of the kind ([`Effect::TransferHeld`]), so what did not fit is never removed with it.
-    RemoveHeld { kind: Name, moved: Vec<Name> },
+    RemoveHeld {
+        kind: Name,
+        moved: Vec<Name>,
+        leave: bool,
+    },
     /// A `take` step's transfer (B4's, at its contact): `what` into a free hand of the body.
     Take { what: Of },
     /// A `put` step's transfer (B4's, at its contact): `what`, held by the body, into slot `slot` of the node, or of
@@ -1513,6 +1518,7 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                 Some(k) => Effect::RemoveHeld {
                     kind: a_name(text(Some(k), "remove.what.held")?)?,
                     moved: moved_out_of_held(effects, k)?,
+                    leave: leaves_one_role(entry, effects),
                 },
                 None => Effect::Remove {
                     what: of(e.get("what"), args)?,
