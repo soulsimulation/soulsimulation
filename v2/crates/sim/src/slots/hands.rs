@@ -473,7 +473,7 @@ pub fn gone(thing: Id, kind: Option<&str>) -> Refusal {
             show(thing)
         ),
         None => format!(
-            "{} is not in the world (gone since it was seen, or never was); next: find one like it, then ask again",
+            "{} is not in the world as you see it (gone since it was seen, out of sight, or never was); next: find one like it, then ask again",
             show(thing)
         ),
     };
