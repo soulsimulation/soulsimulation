@@ -384,7 +384,7 @@ fn a_body_risen_from_a_seat_at_a_table_leaves_it_free_for_the_next() {
     // The chair's stand point is off the floor (10 mm inside the chair's cut): where a walk to it ends with nobody
     // near is measured in a world with the leaver seated two chairs away, and the next one stands there.
     let alone = {
-        let (town, ground, chairs) = town();
+        let (town, ground, chairs) = self::town();
         let far: Vec<_> = [2, 0]
             .into_iter()
             .map(|k| chair_place(chairs[k], k, ground))

@@ -1955,7 +1955,7 @@ fn i8853_a_run_that_goes_on_at_its_thing_rises_onto_the_stand_point() {
     while held(&b).is_some() && b.now < 30_000_000 {
         b.tick();
     }
-    assert_eq!(held(&b), None, "out of the seat");
+    assert_eq!(held(&b), None, "out of its place");
     while b.c.carried(body) && b.now < 30_000_000 {
         b.tick();
     }

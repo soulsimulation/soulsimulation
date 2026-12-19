@@ -319,10 +319,9 @@ pub(crate) fn find_rise(
     // First, where it is asked and the place has no holds, a point clear of the place it leaves (#8853).
     if let Some(lines) = leave_clear
         && !r.holds
+        && let Some(to) = rise_clear(g, r, &clear, taken, in_way, lines)?
     {
-        if let Some(to) = rise_clear(g, r, &clear, taken, in_way, lines)? {
-            return Ok(Some(Risen::Steps { to, way: true }));
-        }
+        return Ok(Some(Risen::Steps { to, way: true }));
     }
     // A point clear of the ways is kept only where the body would stand on it (below): else the rise is chosen as it is
     // with no ways to keep clear of, never newly climbed out or refused.
