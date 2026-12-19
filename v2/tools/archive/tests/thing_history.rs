@@ -352,6 +352,7 @@ fn nothing_is_said_of_what_the_public_may_not_see_judged_as_the_world_stood() {
 
 /// A store that writes a public file over the one there, as a served world's does on a restart: a remake writes over
 /// what the last run left.
+#[derive(Clone, Copy)]
 struct Served<'a>(&'a Memory);
 
 impl Store for Served<'_> {
