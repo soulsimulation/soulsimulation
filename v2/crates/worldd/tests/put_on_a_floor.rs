@@ -392,6 +392,10 @@ impl Run {
         let (parent, p) = placed(&self.dir, bowl).expect("the bowl is in the log");
         if let Err(why) = said {
             assert_eq!(parent, *body, "refused, it stays in the hand");
+            // Then down where the Soul stands, so its hands are free for the next put.
+            let here = BTreeMap::from([(1, Value::Text(Name::new("place:here").unwrap()))]);
+            let freed = soul.act("hands:set-down", Some(bowl), here);
+            freed.unwrap_or_else(|e| panic!("set down here after {why}: {e}"));
             return Err(why);
         }
         let w = in_world(&self.im.tree, parent, p).expect("on a seeded node");
