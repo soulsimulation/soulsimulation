@@ -516,10 +516,18 @@ export class TakePeople {
       ...(typeof seatHeight === 'number' ? { seatHeight } : {}), ...(start ? { startSample: start } : {}) };
   }
 
+  /** #8856: body `id` at moment `t` of a window, read only and kept as long as the window: the fades ask for the same few past
+   *  moments on every frame, and each time the body's whole state was copied. */
+  private readonly past=new WeakMap<Take,Map<string,ReturnType<typeof sampleOne>>>();
+  private pastOne(take:Take,id:string,t:number):ReturnType<typeof sampleOne>{
+    const key=`${t}|${id}`;let kept=this.past.get(take);if(!kept)this.past.set(take,kept=new Map());
+    if(!kept.has(key))kept.set(key,sampleOne(take,id,t));
+    return kept.get(key);
+  }
   /** Actual immutable predecessor context. Only the current native anchor is reused for cosmetic arm origins. */
   private heldSample(id:string,tick:number,current:SampledHuman):SampledHuman|undefined{
     const window=[...this.heldWindows].reverse().find(([take,offset])=>tick>=offset&&tick<=offset+take.ticks);if(!window)return;
-    const [take,offset]=window,e=sampleOne(take,id,(tick-offset)*take.dt),src=recordOf(take,id);if(!e||!src)return;
+    const [take,offset]=window,e=this.pastOne(take,id,(tick-offset)*take.dt),src=recordOf(take,id);if(!e||!src)return;
     const body=recordedBody(src.body,e.state),nativeHands=nativeHandsOf(body),heldEntries=recordedHeldSet(e.state.heldEntries);
     if(!nativeHands||!heldEntries)return;
     const st=e.state as Record<string,unknown>,activity=e.activity??'idle';
@@ -566,7 +574,7 @@ export class TakePeople {
   private reachLeft(id:string,a:Pick<ActStreams,'t'|'v'>,k:number,tick:number):{prevReach?:SampledHuman['prevReach']}{
     if(!this.touching.has(id))return {};
     const dt=this.take.dt,left=(place:ReachPlace,at:number,more:{ran?:number;moved?:true}):{prevReach?:SampledHuman['prevReach']}=>{
-      const w=[...this.heldWindows].reverse().find(([take,offset])=>at>=offset&&at<=offset+take.ticks),e=w&&sampleOne(w[0],id,(at-w[1])*dt);
+      const w=[...this.heldWindows].reverse().find(([take,offset])=>at>=offset&&at<=offset+take.ticks),e=w&&this.pastOne(w[0],id,(at-w[1])*dt);
       return e?{prevReach:{at:place.at,hand:place.hand,from:[e.p[0],e.p[2]],yaw:e.yaw,age:(tick-at)*dt,...more}}:{};
     };
     const moved=this.reachMoved(this.reachPlaces(id,a,k,tick));
@@ -741,7 +749,7 @@ export class TakePeople {
           continue;
         }
         if(field==='gestureHand'){const hand=value==='left'?'left':'right',now=this.touching.get(id)?.at(-1);hands.set(id,hand);if(now&&now.t===tick+offset)now.hand=hand;continue;} // (written after the place, of the same tick)
-        if(field==='handAt'){const {handAt}=gestureHandOf({handAt:value},0);if(handAt&&onFeet(sampleOne(take,id,tick*take.dt)?.state)){let m=this.touching.get(id);if(!m)this.touching.set(id,m=[]);m.push({t:tick+offset,at:handAt,hand:hands.get(id)??'right'});}continue;}
+        if(field==='handAt'){const {handAt}=gestureHandOf({handAt:value},0);if(handAt&&onFeet(this.pastOne(take,id,tick*take.dt)?.state)){let m=this.touching.get(id);if(!m)this.touching.set(id,m=[]);m.push({t:tick+offset,at:handAt,hand:hands.get(id)??'right'});}continue;}
         if(field==='seatMove'){let m=this.seatMoves.get(id);if(!m)this.seatMoves.set(id,(m={t:[],v:[]}));m.t.push(tick+offset);m.v.push(seatMoveRecOf(value));continue;}
         if(field!=='activity'&&field!=='baseActivity'&&field!=='instrument')continue;
         if(field==='instrument'&&value!=='piano'&&value!=='keyboard'&&!this.acts.get(id)?.it)continue;
