@@ -283,7 +283,8 @@ where it stepped off.
     public event index keeps silent on a closed container. Who that is the world reads each 30 s, so a hand-over counts
     within that time; before its first read it refuses `edit.creator-not-read-yet`, which means ask again. An undo's or
     redo's receipt lists its own entries (rule 8), and the edit it turned is the one whose `first` is among them.
-    Nothing is written: no part, no log row, no kept answer. The history is in memory, so a start has none. A world
+    Nothing is written: no part, no log row, no kept answer, and the creator's own mailbox calls it a question, not an
+    edit (#8881). The history is in memory, so a start has none. A world
     before it refuses the question unread, `intent.edit-not-a-batch`.
     This adds a kind and two optional answer fields and changes no other kind's bytes
     (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.
