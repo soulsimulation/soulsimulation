@@ -161,6 +161,8 @@ pub struct SetDown {
     pub walk: bool,
     /// The thing's outline where it goes, on the plan of its new parent's frame, µm ([`gap`]).
     pub outline: Vec<Quad>,
+    /// The height of the floor or ground it rests on, µm in its new parent's frame; `None` on a top ([`gap`]).
+    pub rest: Option<i64>,
 }
 
 /// What a set-down reads: the tree, the admit rules, the ground for a body's middle (N9's), a kind's outlines (K3's
@@ -670,6 +672,14 @@ impl Me {
         }
     }
 
+    /// What its floor is read from ([`floor_under`]): the body itself, or the node it may be sent to.
+    fn on(&self, a: &Ask) -> Id {
+        match self {
+            Me::Body => a.body,
+            Me::At { node, .. } => *node,
+        }
+    }
+
     /// Its point in the root's frame.
     fn root(&self, w: &World, a: &Ask) -> R<Vec3> {
         match self {
@@ -709,7 +719,89 @@ fn spot_of(w: &World, a: &Ask, me: &Me) -> R<(Id, Vec3)> {
         Word::On | Word::Facing => unreachable!("not a spot on the ground"),
     };
     let r = select::resolve(w.tree, &spot, me.position(w, a), &|_, _| false)?;
+    if let (Word::In | Word::Middle, Some(place)) = (a.word, a.anchor)
+        && let Some(on) = floor_of(w, a, me, place, (r.frame, r.local))?
+    {
+        return Ok(on);
+    }
     Ok((r.frame, r.local))
+}
+
+/// The building a place is in and, when it gives one, its storey: `[building, storey?]`, as the creator's client
+/// writes a place it names (#6051).
+pub const F_PLACE_IN: u64 = 107;
+
+/// The floor a place's middle (`frame`'s point `local`) lies on, when the place names the building it is in
+/// ([`F_PLACE_IN`], #8886): of that building's floors ([`crate::links::F_LEVEL`]; only the storey it names, when it
+/// names one), those with ground a body may stand on at the middle, and of them the one nearest the asker's own height.
+/// That floor and the middle in its frame, so a thing put in the place rests on the place's own floor and never on
+/// the ground under or beside it. `None` for a place that names no building: it lies on the ground it stands in, as
+/// before. A building with no such floor there is refused `setdown.no-room`.
+fn floor_of(
+    w: &World,
+    a: &Ask,
+    me: &Me,
+    place: Id,
+    (frame, local): (Id, Vec3),
+) -> R<Option<(Id, Vec3)>> {
+    let tree = w.tree;
+    let n = tree
+        .handle(place)
+        .and_then(|h| tree.node(h))
+        .ok_or_else(|| err(show(place)))?;
+    let Some(Value::Array(within)) = n.fields().get(&F_PLACE_IN) else {
+        return Ok(None);
+    };
+    let Some(building) = within
+        .first()
+        .and_then(|v| replica::effects::read_id(v).ok())
+    else {
+        return Ok(None);
+    };
+    let storey = within.get(1).and_then(level);
+    let middle = root_of(tree, frame)?.point(local).map_err(err)?;
+    let own = me.root(w, a)?.y;
+    let mut best: Option<(i64, Id, Vec3)> = None;
+    let floors = tree.handle(building).and_then(|b| tree.children(b));
+    for &h in floors.unwrap_or(&[]) {
+        let Some(f) = tree.node(h) else { continue };
+        let Some(lv) = f.fields().get(&crate::links::F_LEVEL).and_then(level) else {
+            continue;
+        };
+        if storey.is_some_and(|s| s != lv) {
+            continue;
+        }
+        let x = root_of(tree, f.id())?;
+        let asked = into(&x, Vec3::new(middle.x, own, middle.z))?;
+        let Some((at, _)) = w.ground.stand(f.id(), asked) else {
+            continue;
+        };
+        let gap = (x.point(at).map_err(err)?.y - own).abs();
+        if best.is_none_or(|(g, ..)| gap < g) {
+            best = Some((gap, f.id(), at));
+        }
+    }
+    match best {
+        Some((_, floor, at)) => Ok(Some((floor, at))),
+        None => refuse(
+            "setdown.no-room",
+            format!(
+                "no floor of {}{} lies under the middle of {}; next: set it down on a surface, or here",
+                show(building),
+                storey.map_or(String::new(), |s| format!(" at storey {s}")),
+                show(place)
+            ),
+        ),
+    }
+}
+
+/// A whole number field (a floor's storey).
+fn level(v: &Value) -> Option<i64> {
+    match v {
+        Value::Uint(u) => i64::try_from(*u).ok(),
+        Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n),
+        _ => None,
+    }
 }
 
 /// The root turn the facing asks for, for a thing whose spot is root point `at`, its turn now `now`.
@@ -810,15 +902,49 @@ fn to_outline(q: [i64; 2], ring: &Quad) -> i64 {
         .unwrap_or(0)
 }
 
-/// How far root point `from` is on the plan from `outline` ([`SetDown::outline`], in the frame of `parent` as `tree`
-/// has it now), µm. Lookups only: a set-down is measured by it again as it is written (#8798).
-pub fn gap(tree: &Tree, parent: Id, outline: &[Quad], from: Vec3) -> R<i64> {
+/// How far root point `from`, where a body in node `on` is, lies from `outline` ([`SetDown::outline`], in the frame of
+/// `parent` as `tree` has it now), µm: on the plan; and where the thing rests on a floor or the ground at height `rest`
+/// ([`SetDown::rest`]) and the body is on another floor ([`floor_under`]), the height between the body's point and that
+/// floor counted with it (#8886), so a deck 1.6 m up is not within reach of a body on the ground beside it, and nothing
+/// is reached from further off than on the plan. Lookups only: a set-down is measured by it again as it is written
+/// (#8798).
+pub fn gap(
+    tree: &Tree,
+    parent: Id,
+    outline: &[Quad],
+    rest: Option<i64>,
+    on: Id,
+    from: Vec3,
+) -> R<i64> {
     let p = into(&root_of(tree, parent)?, from)?;
-    Ok(outline
+    let plan = outline
         .iter()
         .map(|r| to_outline([p.x, p.z], r))
         .min()
-        .unwrap_or(i64::MAX))
+        .unwrap_or(i64::MAX);
+    Ok(match rest {
+        Some(y) if plan < i64::MAX && floor_under(tree, parent) != floor_under(tree, on) => {
+            crate::reach::with_height(plan, p.y - y)
+        }
+        _ => plan,
+    })
+}
+
+/// The floor node `node` is on (#8886): the outermost of it and the ancestors above it in an unbroken line that carry
+/// a storey ([`crate::links::F_LEVEL`]: a room, then its floor), climbing past what carries none (a seat, a table);
+/// `None` for the open ground and what stands on it.
+pub fn floor_under(tree: &Tree, node: Id) -> Option<Id> {
+    let mut at = Some(node);
+    let mut floor = None;
+    while let Some(n) = at.and_then(|i| tree.node(tree.handle(i)?)) {
+        if n.fields().contains_key(&crate::links::F_LEVEL) {
+            floor = Some(n.id());
+        } else if floor.is_some() {
+            break;
+        }
+        at = n.parent();
+    }
+    floor
 }
 
 /// Where a body at `position` of frame `frame` is at world time `at`, µm in the root's frame: carried up the tree from
@@ -1002,7 +1128,7 @@ fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option
             for _ in 0..4 {
                 let k = |v: i64| i64::try_from(i128::from(v) * i128::from(out) / 1_000_000);
                 p = Vec3::new(at.x + k(d.x).ok()?, at.y, at.z + k(d.z).ok()?);
-                let short = want - c.gap(w.tree, p).ok()?;
+                let short = want - c.gap(w.tree, node, p).ok()?;
                 if short.abs() < 1_000 {
                     break;
                 }
@@ -1020,7 +1146,7 @@ fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option
                         < r.size.apart_mm(*size) * 1000
             });
             if crowded
-                || c.gap(w.tree, root).ok()? > most
+                || c.gap(w.tree, node, root).ok()? > most
                 || w.ground.passage(node, local)
                 || from.is_some_and(|(n, p)| !w.ground.may_reach(n, p, node, local))
             {
@@ -1047,7 +1173,7 @@ fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option
                     [again.chosen.pose.position.x, again.chosen.pose.position.z],
                     [c.chosen.pose.position.x, c.chosen.pose.position.z],
                 ) < PITCH / 2
-                && again.gap(w.tree, root).ok()? <= most
+                && again.gap(w.tree, node, root).ok()? <= most
             {
                 return Some(plan);
             }
@@ -1073,18 +1199,19 @@ struct Held {
 struct Choice {
     chosen: Chosen,
     outline: Vec<Quad>,
+    rest: Option<i64>,
 }
 
 impl Choice {
     /// How far root point `from` is from it: [`gap`], the one measure, as the set-down is measured again when it is
     /// written, so a body that did not move is never told otherwise by a rounding.
-    fn gap(&self, tree: &Tree, from: Vec3) -> R<i64> {
-        gap(tree, self.chosen.parent, &self.outline, from)
+    fn gap(&self, tree: &Tree, on: Id, from: Vec3) -> R<i64> {
+        gap(tree, self.chosen.parent, &self.outline, self.rest, on, from)
     }
 
-    /// Whether it is within `reach`, when one is given.
-    fn within(&self, tree: &Tree, reach: Option<&Reach>) -> R<bool> {
-        reach.map_or(Ok(true), |r| Ok(self.gap(tree, r.from)? <= r.um))
+    /// Whether it is within `reach` of a body in node `on`, when one is given.
+    fn within(&self, tree: &Tree, reach: Option<&Reach>, on: Id) -> R<bool> {
+        reach.map_or(Ok(true), |r| Ok(self.gap(tree, on, r.from)? <= r.um))
     }
 }
 
@@ -1159,7 +1286,8 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
         {
             at.y = y;
         }
-        let mut p = fx.point(at).map_err(err)?;
+        let floor = fx.point(at).map_err(err)?;
+        let mut p = floor;
         let (lo, hi) = match &chosen {
             Some(b) => {
                 p.y -= b.y0;
@@ -1193,8 +1321,9 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
                 k,
             },
             outline: outline_at(w.tree, thing, o, p, q, parent)?,
+            rest: Some(into(&root_of(w.tree, parent)?, floor)?.y),
         };
-        if !choice.within(w.tree, within.as_ref())? {
+        if !choice.within(w.tree, within.as_ref(), me.on(a))? {
             continue;
         }
         return Ok(choice);
@@ -1439,8 +1568,9 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
                     k,
                 },
                 outline: outline_at(tree, thing, o, p, q, parent)?,
+                rest: None,
             };
-            if choice.within(tree, a.reach.as_ref())? {
+            if choice.within(tree, a.reach.as_ref(), a.body)? {
                 return Ok(choice);
             }
             far.get_or_insert(choice);
@@ -1533,7 +1663,7 @@ pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
     };
     let choice = choose(w, a, &Me::Body, &what)?;
     if let Some(r) = &a.reach {
-        let far = choice.gap(tree, r.from)?;
+        let far = choice.gap(tree, a.body, r.from)?;
         if far > r.um {
             let next = match walk_to(w, a, r, &choice, &what) {
                 Some(p) => format!(
@@ -1553,7 +1683,11 @@ pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
             );
         }
     }
-    let Choice { chosen, outline } = choice;
+    let Choice {
+        chosen,
+        outline,
+        rest,
+    } = choice;
     let entries = if held {
         let transfer = mint(w.mint)?;
         let audience = tree
@@ -1616,6 +1750,7 @@ pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
         hand_off,
         walk: o.walk.is_some(),
         outline,
+        rest,
     })
 }
 
@@ -1676,6 +1811,7 @@ fn face(w: &mut World, a: &Ask, thing: Id, o: &Outlines, at: Micros) -> R<SetDow
         }),
         walk: o.walk.is_some(),
         outline: Vec::new(),
+        rest: None,
     })
 }
 
