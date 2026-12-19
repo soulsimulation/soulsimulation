@@ -759,17 +759,17 @@ fn an_event_is_judged_by_the_changes_it_explains() {
     let (ground, everyone, world) = (l.ground, Audience::Everyone, Actor::World);
     let chest = l.make("souls:room", ground, everyone, world);
     let inside = l.make("souls:cup", chest, everyone, world);
-    let open = l.make("souls:cup", ground, everyone, world);
-    let both = vec![set(inside), set(open)];
-    l.part(vec![entry(ground, god(), "souls:both", both)]);
+    // The chest itself is in the open.
+    let both = vec![set(inside), set(chest)];
+    l.part(vec![entry(chest, god(), "souls:both", both)]);
     let first = Some(Event {
         changes: vec![0],
         ..event("souls:inside-only", BTreeMap::new())
     });
-    let list = changes(vec![set(inside), set(open)]);
-    l.part(vec![(ground, god(), everyone, list, first)]);
+    let list = changes(vec![set(inside), set(chest)]);
+    l.part(vec![(chest, god(), everyone, list, first)]);
     let told_now = indexed(&l, closed());
-    assert_eq!(told(&told_now), [("souls:both", ground, god())]);
+    assert_eq!(told(&told_now), [("souls:both", chest, god())]);
 }
 
 /// #8870 (4): a thing that leaves for the chest and comes back within one part is in the open for the rest of it; one
