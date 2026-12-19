@@ -462,6 +462,11 @@ impl Measures {
             ",\"frozen\":{{\"kept\":{}}}",
             FROZEN_KEPT.load(Ordering::Relaxed)
         );
+        let _ = write!(
+            o,
+            ",\"takes\":{{\"beyond_arm\":{}}}",
+            TAKES_BEYOND_ARM.load(Ordering::Relaxed)
+        );
         STREAM.json("stream", &mut o);
         let _ = write!(o, ",\"stream_queue\":{{{}}}", STREAM_QUEUE.fields());
         let shown = STREAM_SHOWN_WALL_MS.load(Ordering::Relaxed);
@@ -937,6 +942,11 @@ pub struct Sunk {
 /// those since the oldest copy it keeps, a few ticks' worth unless a reader holds an old copy. Written by the clock
 /// thread after each tick it publishes.
 pub static FROZEN_KEPT: AtomicU64 = AtomicU64::new(0);
+
+/// The takes this process let through from where no arm of the body reached the thing, because the world's plan
+/// found no place to stand that reaches it (`takes.beyond_arm` in `health.json`, #8860). A count since the process
+/// started, with nothing about the thing or the body; not in the log or the state.
+pub static TAKES_BEYOND_ARM: AtomicU64 = AtomicU64::new(0);
 
 /// This process's sunk bodies.
 pub static SUNK: Sunk = Sunk {
@@ -1477,6 +1487,18 @@ mod tests {
         );
         // Zero thresholds never say low; an unread total is not a division by zero.
         assert!(!disk_low(0, 0, 0, 0, false));
+    }
+
+    /// #8860: the takes let through beyond the arm are a count in the health file, with nothing about any thing.
+    #[test]
+    fn i8860_the_health_file_counts_the_takes_beyond_the_arm() {
+        let before = TAKES_BEYOND_ARM.fetch_add(1, Ordering::Relaxed);
+        let text = Measures::default().health(0);
+        let (_, rest) = text
+            .split_once(",\"takes\":{\"beyond_arm\":")
+            .expect("the count is in the health file");
+        let (n, _) = rest.split_once('}').expect("a number");
+        assert!(n.parse::<u64>().expect("a number") > before, "{n}");
     }
 
     #[test]

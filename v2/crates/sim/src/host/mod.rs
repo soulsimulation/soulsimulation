@@ -136,6 +136,21 @@ pub trait Geometry {
     fn reach_told(&self, body: Id, node: Id) -> Option<(i64, i64)> {
         self.reach_gap(body, node)
     }
+    /// How a hand of `body` gets to `node` to take it ([`Host::hand_reach`], #8860); `None` by default.
+    fn hand_reach(
+        &self,
+        _body: Id,
+        _node: Id,
+        _from: Option<Vec3>,
+    ) -> Option<replica::host::HandReach> {
+        None
+    }
+    /// A place `body` may be told to stand at ([`Host::stand_told`], #8860); `None` by default.
+    fn stand_told(&self, _body: Id, _at: Vec3) -> Option<replica::host::Stand> {
+        None
+    }
+    /// One take from where no arm reaches ([`Host::took_beyond_arm`], #8860); not counted by default.
+    fn took_beyond_arm(&self) {}
     /// Where one surface step would put `body` ([`Host::step_position`]).
     fn step_position(&self, _body: Id, _input: ControllerInput, _dt: Micros) -> Option<Vec3> {
         None
@@ -413,6 +428,20 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
     fn reach_more(&self) -> i64 {
         self.count();
         self.geometry.reach_more(self.body)
+    }
+
+    fn hand_reach(&self, node: Id, from: Option<Vec3>) -> Option<replica::host::HandReach> {
+        self.count();
+        self.geometry.hand_reach(self.body, node, from)
+    }
+
+    fn stand_told(&self, at: Vec3) -> Option<replica::host::Stand> {
+        self.count();
+        self.geometry.stand_told(self.body, at)
+    }
+
+    fn took_beyond_arm(&self) {
+        self.geometry.took_beyond_arm();
     }
 
     fn step_position(&self, input: ControllerInput, dt: Micros) -> Option<Vec3> {
