@@ -406,6 +406,9 @@ impl Run {
     }
 }
 
+/// One put: what it is, the place, which Soul, where it stands (a node and a point there, mm), and what it should come to.
+type Row = (&'static str, Id, usize, (&'static str, [i64; 3]), Want);
+
 /// What a put should come to.
 enum Want {
     /// At rest on this node, its bottom this high, mm.
@@ -428,7 +431,7 @@ fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
     let plain = r.place([0, 8_000], None);
     let off = |m: [i64; 2]| [m[0] + 3_500, 0, m[1]];
     use Want::{On, Refused};
-    let rows: [(&str, Id, usize, (&str, [i64; 3]), Want); 9] = [
+    let rows: [Row; 9] = [
         (
             "a deck 1.6 m up, storey 0; the Soul on it",
             high,
