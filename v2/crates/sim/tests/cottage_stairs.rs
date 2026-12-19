@@ -21,6 +21,7 @@ use sim::ground::{BODY_HIGH, BODY_LOW, MARGIN};
 use sim::host::Runner;
 use sim::links::swept::in_the_way;
 use sim::links::{Building, F_STAIRS};
+use sim::routes::Map;
 use sim::unstick::Ladder;
 use sim::walk::town::Town;
 use std::collections::BTreeMap;
@@ -219,7 +220,33 @@ fn own_link(t: &Town, size: Size, room: bool, fl: &Flight) -> String {
     let b = Building::read_checked(&t.tree, fl.cottage, None, radius, room).unwrap();
     let l = b.link(fl.link).expect("the flight's link");
     let ends = l.ends.map(|e| e.is_some());
-    match l.blocked {
+    // The same link on the routes' map of this size: its portals at each end, and how far each end's middle lies off
+    // the nearest piece of its floor (mm).
+    let map = Map::build_for(&t.tree, t.ground, size, &|_| 0).unwrap();
+    let info = map.links().into_iter().find(|i| i.id == fl.link);
+    let (pieces, ..) = map.counts();
+    let off: Vec<String> = (l.ends.iter().flatten())
+        .map(|e| {
+            let m = e.middle();
+            let d = (0..pieces as u32)
+                .filter(|&q| map.patch_of(q).node == e.floor)
+                .map(|q| map.off_piece(q, [m.x / 1000, m.z / 1000]))
+                .min();
+            format!(
+                "end ({}, {}, {}) half {} mm: {d:?} mm off its floor's pieces",
+                m.x / 1000,
+                m.y / 1000,
+                m.z / 1000,
+                (e.b.x - e.a.x).abs().max((e.b.z - e.a.z).abs()) / 2000
+            )
+        })
+        .collect();
+    let on_map = format!(
+        "on the map: {:?}; {}",
+        info.map(|i| (i.blocked, i.ends, i.pieces)),
+        off.join("; ")
+    );
+    let what = match l.blocked {
         None => format!("crossable, ends {ends:?}"),
         Some(why) if why == "link-no-room" => {
             let by_ends = Building::read_checked(&t.tree, fl.cottage, None, radius, false).unwrap();
@@ -247,7 +274,8 @@ fn own_link(t: &Town, size: Size, room: bool, fl: &Flight) -> String {
             format!("{why}: in the way [{}]", ways.join("; "))
         }
         Some(why) => format!("{why}, ends {ends:?}"),
-    }
+    };
+    format!("{what}\n      {on_map}")
 }
 
 fn own_solids(t: &Town, cottage: Id) -> Vec<Vec<i64>> {
