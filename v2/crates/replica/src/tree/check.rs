@@ -109,8 +109,9 @@ impl Rules {
     /// asks where it is judged (`sim::forms::amounts`, before the walk) and the write asks last ([`Rules::admits_written`]).
     /// Refused only `child-not-admitted`, its words only what the slot takes, by kind (`it takes test:cup`), at most five
     /// and then how many more: kinds are all that was asked, and the caller names the place and the thing as its asker
-    /// may be told them. A body is never asked here: where a body goes is the seats' matter, and the kinds name no
-    /// body's place. A node or a kind not known here is not judged: the write says what is wrong.
+    /// may be told them. Nothing is asked of a body, going in or holding, nor of a slot the holder's kind does not
+    /// name: where a body goes is the seats' matter and what it holds the hands' (`sim::slots::hands`), the kinds
+    /// read from entries name no body's place, and a slot nobody declared is the put's own `slot-unknown`. A node or a kind not known here is not judged: the write says what is wrong.
     pub fn takes_in(
         &self,
         tree: &Tree,
@@ -120,7 +121,17 @@ impl Rules {
         parent_kind: &str,
         slot: u64,
     ) -> R<()> {
-        if self.kinds.get(kind).is_some_and(|k| k.owner == "family") {
+        let (kind, parent_kind) = (self.named(kind), self.named(parent_kind));
+        let body = |k: &str| self.kinds.get(k).is_some_and(|k| k.owner == "family");
+        if body(kind) || body(parent_kind) {
+            return Ok(());
+        }
+        // A slot the holder's kind does not name (nor the entry it borrows) is not judged here: a body's hands and
+        // seats are its own matter, and a slot nobody declared is the put's `slot-unknown`.
+        let named = |k: Option<&Kind>| k.is_some_and(|k| k.slots.contains_key(&slot));
+        if !named(self.kind(tree, parent, parent_kind).ok().as_deref())
+            && !named(self.borrowed(tree, parent))
+        {
             return Ok(());
         }
         match self.admits(tree, child, kind, parent, parent_kind, Some(slot)) {
@@ -145,13 +156,26 @@ impl Rules {
         }
     }
 
+    /// The name `kind` is held under here: its own, else the one kind of the same plain name. A running world's kinds
+    /// are pinned by its facts, and rules read from its entries hold the same kinds under other hashes (B20, #3356).
+    /// A kind held under neither is given back as it is, for a creator's kind the tree defines.
+    fn named<'k>(&'k self, kind: &'k str) -> &'k str {
+        if self.kinds.contains_key(kind) {
+            return kind;
+        }
+        let mut same = self.kinds.keys().filter(|n| plain(n) == plain(kind));
+        match (same.next(), same.next()) {
+            (Some(n), None) => n,
+            _ => kind,
+        }
+    }
+
     /// Every kind and category slot `slot` of `parent` lists: its own kind's, and the entry's it borrows (field 27).
     fn slot_list(&self, tree: &Tree, parent: Id, parent_kind: &str, slot: u64) -> BTreeSet<String> {
         let mut all: BTreeSet<String> = self
-            .kinds
-            .get(parent_kind)
-            .and_then(|k| k.slots.get(&slot))
-            .cloned()
+            .kind(tree, parent, parent_kind)
+            .ok()
+            .and_then(|k| k.slots.get(&slot).cloned())
             .unwrap_or_default();
         if let Some(l) = self.borrowed(tree, parent).and_then(|k| k.slots.get(&slot)) {
             all.extend(l.iter().cloned());
@@ -798,18 +822,21 @@ mod admission_tests {
     }
 
     /// The world, with the tray's first place then made to take cups alone: tag 15 sits in a place that no longer
-    /// takes it, as a world started before a kind changed.
+    /// takes it, as a world started before a kind changed. The rules hold the tray under another hash than the tree
+    /// pins, as rules read from a running world's entries do (B20).
     fn world() -> (Tree, Rules) {
         let kinds = parse_kinds(KINDS).expect("kinds");
         let (tree, mut rules) =
             Tree::load(&parse_world(&kinds, WORLD).expect("a world")).expect("loads");
-        let tray = rules
+        let name = rules
             .kinds
-            .iter_mut()
-            .find(|(n, _)| plain(n) == "t:tray")
+            .keys()
+            .find(|n| plain(n) == "t:tray")
             .expect("the tray")
-            .1;
+            .clone();
+        let mut tray = rules.kinds.remove(&name).expect("the tray");
         tray.slots.insert(1, BTreeSet::from(["t:cup".to_owned()]));
+        rules.kinds.insert("t:tray@other".to_owned(), tray);
         (tree, rules)
     }
 
@@ -854,7 +881,8 @@ mod admission_tests {
     }
 
     /// #8809: the write's last check. A tag into the cups' place is refused, saying what the place takes; into the tags'
-    /// place it is written (the control). The shelf's places are the tray's it borrows. A body is never asked. A thing
+    /// place it is written (the control). The shelf's places are the tray's it borrows. A body is never asked, nor what
+    /// goes into its hand. A thing
     /// staying where it is, or going out in no slot, is not asked, though its place no longer takes it. A tag made into
     /// the cups' place in the same part is refused by the kind its create names.
     #[test]
@@ -876,6 +904,11 @@ mod admission_tests {
             "borrowed, the cups' place"
         );
         assert_eq!(ask(moved(&tree, 14, 16, Some(1))), Ok(()), "a body");
+        assert_eq!(
+            ask(moved(&tree, 12, 14, Some(1))),
+            Ok(()),
+            "into a body's hand"
+        );
         assert_eq!(ask(moved(&tree, 15, 10, Some(1))), Ok(()), "stays");
         assert_eq!(ask(moved(&tree, 15, 1, None)), Ok(()), "a way out");
         let tag = rules

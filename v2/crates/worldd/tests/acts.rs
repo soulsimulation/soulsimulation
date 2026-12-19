@@ -127,6 +127,8 @@ fn kinds() -> Vec<(&'static str, String)> {
         "test:locker",
         "test:cup_rail",
         "test:tray",
+        // #8809: a board whose cells take mosaic tiles alone.
+        "eden:mosaic_board",
     ]
     .iter()
     .enumerate()

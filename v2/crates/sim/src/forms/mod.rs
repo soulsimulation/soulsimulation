@@ -2634,6 +2634,12 @@ impl Forms {
         other_slots(w, &self.slots_of, body, entry, form, args)
     }
 
+    /// #8809: every kind loaded and what each slot takes ([`Forms::kinds`]): the one rule a put asks, before the walk
+    /// and in its run ([`amounts::place_takes`]).
+    pub fn rules(&self) -> &replica::tree::Rules {
+        &self.hand_rules
+    }
+
     /// The amount fields of every kind loaded ([`Forms::kinds`]), which a leave the world writes for a Soul reads
     /// ([`leave_links`], #8854).
     pub fn amounts(&self) -> &amounts::Limits {

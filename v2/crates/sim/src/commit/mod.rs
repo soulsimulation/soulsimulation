@@ -224,13 +224,7 @@ fn part_guarded(
     })?;
     let part = Part::read(&bytes)?;
     structure.check(live.tree(), &part.effects)?;
-    if std::env::var_os("PROBE_8809").is_some() {
-        if let Err(r) = structure.admits(live.tree(), &part.effects) {
-            eprintln!("PROBE_8809 refused: {}", r.detail);
-        }
-    } else {
-        structure.admits(live.tree(), &part.effects)?;
-    }
+    structure.admits(live.tree(), &part.effects)?;
     Ok((part, bytes.len()))
 }
 
