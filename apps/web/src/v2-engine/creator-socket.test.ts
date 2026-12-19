@@ -80,6 +80,30 @@ test('#8862: the kept edits are asked with {8: first}; a world that does not kno
   assert.equal((await undo).t, 'receipt', 'the undo is answered by its own receipt');
 });
 
+test('#8881: with more edits left undone than one page holds, those redone since are read too', async () => {
+  // 100 edits made at 1 to 100, undone at 201 to 300 (the newest first), the oldest 30 redone at 401 to 430. The world
+  // tells the undone ones first, the next to redo at their head, then the rest, newest first.
+  const made = (n: number) => ({ at: n, by: 'me', turnedBy: 'me', things: [], more: 0 });
+  const undone = Array.from({ length: 70 }, (_, k) => ({ ...made(31 + k), first: 1_270 - k, state: 'undone', turned: 270 - k }));
+  const redone = Array.from({ length: 30 }, (_, k) => ({ ...made(30 - k), first: 1_430 - k, state: 'redone', turned: 430 - k }));
+  const pages = (all: { first: number }[]) => {
+    const asked: number[] = [];
+    const edit = async ({ kept }: { kept: number }) => {
+      asked.push(kept);
+      const rest = all.slice(kept ? all.findIndex((e) => e.first === kept) + 1 : 0);
+      return { t: 'kept', sequence: 1, version: null, edits: rest.slice(0, 64), older: Math.max(0, rest.length - 64) };
+    };
+    return { asked, read: (from: number) => V2Creator.prototype.kept.call({ open: async () => ({ edit }) } as never, from) };
+  };
+  const world = pages([...undone, ...redone]);
+  const told = (await world.read(350))!; // between the undoing and the redoing
+  assert.equal(told.filter((e) => e.state === 'redone').length, 30);
+  assert.deepEqual(world.asked, [0, undone[63]!.first]);
+  const old = pages(Array.from({ length: 100 }, (_, k) => ({ ...made(100 - k), first: 100 - k, state: 'made', turned: null })));
+  assert.equal((await old.read(90))!.length, 64);
+  assert.deepEqual(old.asked, [0], 'one page when its last was made before that time');
+});
+
 test('edits are numbered by the clock, never below the last, so the creator\'s agent (also by the clock) and the page never lock each other out', async () => {
   const sent: Uint8Array[] = [];
   let now = 5_000;

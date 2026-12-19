@@ -5000,6 +5000,23 @@ impl<'a> View<'a> {
         self.stand_near_shape(node, at, None, reach, from, door, true)
     }
 
+    /// [`crate::spots::beside`] over this town's ground: where a body may stand at `p` (µm, `node`'s frame) on the same
+    /// side of every wall as the point `to` of `node` (#8812).
+    pub fn stand_beside(&self, node: Id, p: Vec3, to: Vec3) -> Option<Vec3> {
+        let mut scratch = self.scratch.borrow_mut();
+        let mut g = Grounds {
+            tree: self.tree,
+            map: MapRef::Shared(self.map, &mut scratch),
+            surfaces: self.surfaces,
+            buildings: self.buildings,
+            ground: self.ground,
+            passages: self.passages,
+            door: None,
+            mouths: false,
+        };
+        crate::spots::beside(&mut g, node, p, to)
+    }
+
     /// [`View::stand_near_door`] for a thing whose footprint is `ring` (#4072: its corners in `node`'s frame, `at`
     /// its middle, and whether the walk ends on it): within `reach` of its outline, or on it
     /// ([`crate::spots::within_footprint`]); with no ring, of `at`. With `mouths` false, only places clear of every

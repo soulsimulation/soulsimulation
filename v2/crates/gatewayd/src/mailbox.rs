@@ -20,7 +20,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use replica::edit::wire as edits;
 use replica::encode::{Value, decode, to_hex};
+use replica::intents::Intent;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
@@ -496,6 +498,18 @@ pub fn on_states(gw: &Arc<Gateway>, frame: &[u8]) -> bool {
 /// A message id as the directory makes them (`m_<hex>`), safe to write into a frame as it is.
 pub fn id_like(id: &str) -> bool {
     (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// What the owner reads in place of the verb when their world's creator's agent only asks which edits the world keeps for
+/// undo (#8862): it is sent under the edits' verb and changes nothing (#8881).
+pub const ASKS_KEPT: &str = "a question (which edits can be undone or redone)";
+
+/// What the owner is told an intent of their agent's is ([`doing`]'s `verb`): its verb, or that it only asks.
+pub fn told_as(intent: &Intent) -> &str {
+    match intent.verb.as_str() {
+        edits::VERB if edits::kept_asked(&intent.parameters).is_some() => ASKS_KEPT,
+        verb => verb,
+    }
 }
 
 /// W10's `{"doing": …}` frame: an intent of the agent's, by sequence and verb, at a phase, with the outcome's name.
