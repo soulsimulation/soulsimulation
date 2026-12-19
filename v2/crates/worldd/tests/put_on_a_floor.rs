@@ -227,7 +227,7 @@ fn facts() -> String {
     };
     for (key, value) in top.iter_mut() {
         match (key.as_str(), value) {
-            ("kinds", Json::Arr(a)) => a.extend(["platform", "bowl"].iter().zip(0..).map(|(k, n)| {
+            ("kinds", Json::Arr(a)) => a.extend(["platform", "bowl"].iter().zip(0u64..).map(|(k, n)| {
                 json::parse(&format!(
                     r#"{{"ref":"core-{k}@1","hash":"{:064x}","name":"core:{k}","form":"point","layer":"solid","door":false,"mesh":false}}"#,
                     0x8886_0000 + n
@@ -291,7 +291,7 @@ impl Run {
         let said = String::from_utf8_lossy(&seeded.stderr);
         assert!(seeded.status.success(), "seed: {said}");
         let served = serve(&dir);
-        let mut soul = |n| {
+        let soul = |n| {
             let id = Id::new(Scope([0xc1; 16]), n).unwrap();
             let mut s = connect(&dir, Actor::Soul(id), lineage);
             s.act(JOIN, None, BTreeMap::new()).expect("born");
