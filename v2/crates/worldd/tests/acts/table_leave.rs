@@ -251,11 +251,20 @@ impl Game {
     }
 
     /// [`Game::all`], each refusal its reason and then, after `": "`, the words the world sends with it.
-    pub(super) fn all_said(&mut self, sent: Vec<Sent>, ticks: i64) -> Vec<Result<Vec<u64>, String>> {
+    pub(super) fn all_said(
+        &mut self,
+        sent: Vec<Sent>,
+        ticks: i64,
+    ) -> Vec<Result<Vec<u64>, String>> {
         self.answered(sent, ticks, true)
     }
 
-    fn answered(&mut self, sent: Vec<Sent>, ticks: i64, said: bool) -> Vec<Result<Vec<u64>, String>> {
+    fn answered(
+        &mut self,
+        sent: Vec<Sent>,
+        ticks: i64,
+        said: bool,
+    ) -> Vec<Result<Vec<u64>, String>> {
         let words = |f: &[u8]| -> String {
             let Ok(Value::Map(m)) = decode(f).map(|d| d.value) else {
                 return String::new();

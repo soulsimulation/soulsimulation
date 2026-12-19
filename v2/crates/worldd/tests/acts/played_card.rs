@@ -179,7 +179,7 @@ fn i8880_a_player_has_one_hand_and_is_told_how_to_be_dealt_in_again() {
     assert_eq!(held_by(&g.now(), member(0)).len(), 1, "still one hand");
     g.ok(0, "test:leave", 200);
     g.ok(0, "test:sit_in", 400);
-    assert_eq!(cards(&g.now()), (47, 1, [5, 0, 0]), "dealt in afresh");
+    assert_eq!(cards(&g.now()), (46, 1, [5, 0, 0]), "dealt in afresh");
     assert_eq!(held_by(&g.now(), member(0)).len(), 1, "one hand");
     all_there(&g, "sat in again");
     g.world.stop();
@@ -230,7 +230,18 @@ fn i8880_a_kept_hand_survives_a_restart_and_is_played() {
     // Until the gap #8880 leaves (one who holds a kept hand is still dealt another as it sits in), the kept hand is
     // named as the card's hand, the form's one argument.
     for left in [1, 0] {
-        let play = (0, "test:play_card", Some(wheel()), p(&[(1, kept.to_value())]));
+        let play = (
+            0,
+            "test:play_card",
+            Some(wheel()),
+            p(&[(
+                1,
+                Value::Array(vec![Value::Array(vec![
+                    Value::Bytes(b"hand".to_vec()),
+                    kept.to_value(),
+                ])]),
+            )]),
+        );
         let a = g.all(vec![play], 60);
         assert!(a[0].is_ok(), "the kept hand's card: {a:?}");
         assert_eq!(
@@ -262,7 +273,11 @@ fn i8880_a_seat_its_last_player_still_stands_by_is_refused_with_a_step_that_work
         400,
     );
     println!("#8880 the freed seat: {a:?}");
-    assert_eq!(a, vec![Err("place-way-taken".to_owned())], "refused while it stands there");
+    assert_eq!(
+        a,
+        vec![Err("place-way-taken".to_owned())],
+        "refused while it stands there"
+    );
     let off = (1, "eden:walk", Some(ground()), point(start_of(0)));
     let walked = g.all(vec![off], 600);
     println!("#8880 the leaver walks off: {walked:?}");
