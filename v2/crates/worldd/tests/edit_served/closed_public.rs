@@ -45,6 +45,9 @@ fn has(bytes: &[u8], id: Id) -> bool {
 /// A part of the public stream: from, to, and whether the public's world holds a thing after it.
 type Span = (i64, i64, bool);
 
+/// What a view was sent: each entry's world time and bytes, as they come.
+type Seen = Arc<std::sync::Mutex<Vec<(i64, Vec<u8>)>>>;
+
 struct Told {
     place: &'static str,
     entries: Vec<(i64, Vec<u8>)>,
@@ -72,7 +75,7 @@ impl Told {
 }
 
 /// Follows `soul`'s body on the view tier's socket, at `full`, as the gateway subscribes a Soul: every entry it is sent.
-fn watch(socket: &Path, soul: Id, body: Id) -> Arc<std::sync::Mutex<Vec<(i64, Vec<u8>)>>> {
+fn watch(socket: &Path, soul: Id, body: Id) -> Seen {
     let mut s = connect_socket(&socket.with_extension("views"));
     let follow = Value::Map([(2, body.to_value())].into());
     let request = BTreeMap::from([
@@ -383,7 +386,7 @@ async fn i8861_what_is_in_a_closed_container_is_told_to_nobody_who_could_not_see
 
     let (streamed, stream_holds, spans) = stream(&w, last, second, &times);
     let (saved, saved_bytes, saved_holds) = bundles(&w, last, second, &times);
-    let of = |got: &Arc<std::sync::Mutex<Vec<(i64, Vec<u8>)>>>| got.lock().unwrap().clone();
+    let of = |got: &Seen| got.lock().unwrap().clone();
     let end = Instant::now() + Duration::from_secs(30);
     while !of(&anothers)
         .iter()
