@@ -114,6 +114,7 @@ fn size<S: Store>(store: &S, key: &str) -> R<usize> {
 }
 
 /// `closed`: a plain kind whose contents the bundles keep from the public (#8861), to time what that costs.
+#[allow(clippy::disallowed_methods)] // A bench: it times the recording on the wall clock (K7 allows tools to).
 pub fn run(hours: i64, closed: Option<String>) -> R<()> {
     println!(
         "reference link (declared before the run): {} Mbit/s, {} ms round trip, {} round trips to open a connection, \

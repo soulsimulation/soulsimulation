@@ -442,6 +442,7 @@ async fn i8861_what_is_in_a_closed_container_is_told_to_nobody_who_could_not_see
     };
     assert!(
         !own.naming(second, hid, found).is_empty(),
-        "the Soul who hid it is told of it"
+        "the Soul who hid it is told of it: hidden at {hid}, found at {found}; what its view says of it:\n{}",
+        own.naming(second, from, ever).join("\n")
     );
 }
