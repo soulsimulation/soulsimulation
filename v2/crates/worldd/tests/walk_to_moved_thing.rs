@@ -933,12 +933,13 @@ fn i8812_a_walk_to_a_hidden_thing_tells_nobody_else_of_it() {
             .map(|n| n.fields.clone())
             .collect()
     };
-    let (started, ended) = (
-        ends(&told, answers::MOVE_STARTED),
-        ends(&told, MOVE_ENDED),
-    );
+    let (started, ended) = (ends(&told, answers::MOVE_STARTED), ends(&told, MOVE_ENDED));
     println!("the walk as everybody is told it: {started:?}, {ended:?}");
-    assert_eq!((started.len(), ended.len()), (1, 1), "its start and its end");
+    assert_eq!(
+        (started.len(), ended.len()),
+        (1, 1),
+        "its start and its end"
+    );
     let stood = last_end(&r.dir, &r.im.tree, r.me).at;
     assert!(flat(stood, at) < NEAR, "it went there: {stood:?}, {at:?}");
     // The thing's id as any field of any entry would hold it.

@@ -27,6 +27,11 @@ const BOX: &str = r#"{"closed": {"audience": {"rule": "creator"}, "fields": []}}
 /// the two the bodies hold still lying on the ground. Both list the same things in the same order, so each has the
 /// same id in both.
 fn facts(live: bool) -> String {
+    facts_with(live, &[])
+}
+
+/// [`facts`] with the things `more` after its own, the same in both worlds.
+fn facts_with(live: bool, more: &[String]) -> String {
     let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
     let Json::Obj(top) = &mut f else {
         panic!("facts")
@@ -70,6 +75,7 @@ fn facts(live: bool) -> String {
                     a.push(thing("held", "small", None, (20_000, 20_000)));
                     a.push(thing("mine", "small", None, (22_000, 20_000)));
                 }
+                a.extend(more.iter().map(|t| json::parse(t).unwrap()));
             }
             _ => {}
         }
@@ -83,7 +89,12 @@ const NOW: (i64, i64) = (-14_000, 10_000);
 
 /// The bodies on the walking map built from the world as it was, the world as it is now, and its closed kinds.
 fn bench() -> (Bodies, import_eden::Import, crate::closed::Closed) {
-    let im = import_eden::load(&facts(false)).expect("the map's world");
+    bench_with(&[])
+}
+
+/// [`bench`] with the things `more` in both worlds.
+fn bench_with(more: &[String]) -> (Bodies, import_eden::Import, crate::closed::Closed) {
+    let im = import_eden::load(&facts_with(false, more)).expect("the map's world");
     let ground = im.nodes["ground"];
     let root = im.nodes["world"];
     let v = Value::Map(BTreeMap::from([
@@ -109,7 +120,7 @@ fn bench() -> (Bodies, import_eden::Import, crate::closed::Closed) {
         sim::links::Doors::new(header, im.rules, next),
     )
     .expect("the map");
-    let live = import_eden::load(&facts(true)).expect("the world");
+    let live = import_eden::load(&facts_with(true, more)).expect("the world");
     assert_eq!(live.nodes, names, "each thing has one id in both");
     let placed: Vec<Moved> = [("walker", (0, 26)), ("holder", (10, 20))]
         .into_iter()
@@ -632,6 +643,70 @@ fn a_body_stood_up_at_a_moved_thing_steps_back_from_where_the_thing_is_now() {
         level(at, back),
         level(at, slot)
     );
+}
+
+/// A thing named `id` on the open ground at `at`, one box of it: its half sizes across x and z and its height, mm.
+fn solid(id: &str, at: (i64, i64), half: (i64, i64), high: i64) -> String {
+    let ((x, z), (hx, hz)) = (at, half);
+    format!(
+        r#"{{"id": "{id}", "def": "core-small@1", "ref": "core-small@1", "parent": null,
+            "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "{id}",
+            "solids": [[0, 0, {hx}, {hz}, 0, 0, {high}, 0, 0]]}}"#
+    )
+}
+
+/// #8812: a low thing 450 mm from a wall, the walker on the wall's other side. The walk ends beside the thing on the
+/// thing's own side of the wall, never across it; one walled in on every side keeps the thing's middle for its goal.
+#[test]
+fn a_walk_to_a_low_thing_beside_a_wall_ends_on_the_things_side_of_it() {
+    let panel = |id: &str, x: i64, z: i64, half: (i64, i64)| solid(id, (x, z), half, 2_000);
+    let more = [
+        solid("low", (0, 20_000), (45, 42), 84),
+        panel("wall", 0, 20_500, (4_000, 50)),
+        solid("shut-in", (0, 12_000), (45, 42), 84),
+        panel("north", 0, 11_550, (500, 50)),
+        panel("south", 0, 12_450, (500, 50)),
+        panel("west", -450, 12_000, (50, 500)),
+        panel("east", 450, 12_000, (50, 500)),
+    ];
+    let (mut b, live, closed) = bench_with(&more);
+    b.closed = Arc::new(closed);
+    let n = |name: &str| live.nodes[name];
+    let (walker, low, shut) = (n("walker"), n("low"), n("shut-in"));
+    let thing = Vec3::new(0, 0, 20 * M);
+    let id = Id::new(Scope([0x88; 16]), 21).unwrap();
+    let asked = Asked {
+        body: walker,
+        actor: Actor::Soul(walker),
+        ask: Ask::Walk {
+            node: low,
+            point: None,
+            gait: None,
+        },
+        fallbacks: Vec::new(),
+    };
+    let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+    assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+    let ended = until_ended(&mut b, &live.tree, 2_000).expect("the walk ends");
+    let at = b.pose(walker).expect("on the ground").1;
+    let told = b.away_of.get(&id).copied();
+    println!("{ended:?} at {at:?}, told {told:?}");
+    assert_eq!(ended, (id, Ok(())));
+    assert!(at.z < 20_450_000, "across the wall: {at:?}");
+    let off = level(at, thing);
+    assert!(
+        (182_000..1_000_000).contains(&off),
+        "{off} µm from its middle"
+    );
+
+    let closed = Arc::clone(&b.closed);
+    let world = World {
+        tree: &live.tree,
+        closed: &closed,
+    };
+    let to = b.goal(Some(&world), walker, shut, None).expect("a goal");
+    let middle = Vec3::new(0, 0, 12 * M);
+    assert!(level(to.point(), middle) < 1_000, "{to:?}");
 }
 
 /// #8812 point 3, by hand: why a walk to a thing on the Mars hall's projector table ended 1.42 m from the table. Prints

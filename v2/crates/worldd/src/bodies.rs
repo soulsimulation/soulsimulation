@@ -2293,10 +2293,12 @@ impl Bodies {
 
     /// #8812: where a walk to thing `node` at `t` ends when the walkers' ground does not go round it: the thing has
     /// boxes of its own, all lower than a step ([`sim::ground::STEP`]) and none wide enough to stand on
-    /// ([`sim::spots::ON_DEPTH`] in from each edge), and a body may stand at its middle. Beside it, on the walker's
-    /// side, a body's radius and the walk's clearance off its shape, where the granted place would be on top of it.
-    /// `None` for any other thing: the place is the spot table's. Read once as a walk starts (and as it is sent on):
-    /// its boxes, then at most [`OFF_LOW_STEPS`] measures of its shape.
+    /// ([`sim::spots::ON_DEPTH`] in from each edge), and a body may stand at its middle. Beside it, a body's radius and
+    /// the walk's clearance off its shape, where the granted place would be on top of it: on the walker's side, else the
+    /// nearest side to that of eight, the first where a body may stand with nothing between it and the thing
+    /// ([`sim::walk::town::View::stand_beside`]). `None` with no such side (a thing walled in), and for any other thing:
+    /// the place is the spot table's. Read once as a walk starts (and as it is sent on): its boxes, then for each side
+    /// tried at most [`OFF_LOW_STEPS`] measures of its shape and one short walk.
     fn off_low(
         &mut self,
         world: Option<&World<'_>>,
@@ -2329,16 +2331,15 @@ impl Bodies {
         if !self.town.view_for(body).ok()?.on_map(t.node, at) {
             return None;
         }
-        let tree = world.map_or(&self.town.tree, |w| w.tree);
-        let mut off = room;
-        for _ in 0..OFF_LOW_STEPS {
-            let p = beside(at, from, off);
-            let gap = select::gap(tree, node, t.node, p).ok()?;
-            if gap >= room {
+        for side in [0, 1, -1, 2, -2, 3, -3, 4] {
+            let tree = world.map_or(&self.town.tree, |w| w.tree);
+            let Some(p) = off_side(tree, node, t, from, room, side) else {
+                continue;
+            };
+            let view = self.town.view_for(body).ok()?;
+            if let Some(p) = view.stand_beside(t.node, p, at) {
                 return Some(Target::new(t.node, p));
             }
-            // No nearer way out than what is missing; a millimetre more, so the measure ends.
-            off += room - gap + 1_000;
         }
         None
     }
@@ -2388,8 +2389,7 @@ impl Bodies {
                         Ask::Walk { .. } => w.hides(t, body),
                         _ => w.closed.hides(w.tree, t),
                     };
-                    !hidden
-                        && (self.slots.place(t).is_some() || w.tree.handle(t).is_some())
+                    !hidden && (self.slots.place(t).is_some() || w.tree.handle(t).is_some())
                 }
                 None => self.slots.place(t).is_some() || self.town.tree.handle(t).is_some(),
             }),
@@ -4887,6 +4887,33 @@ mod map_tests {
 
 /// The most measures of a low thing's shape a walk to it takes to find the point beside it ([`Bodies::off_low`]).
 const OFF_LOW_STEPS: usize = 64;
+
+/// The nearest point `room` off the shape of `node` from its middle `t`, on the side toward `from` (the walker; as
+/// [`beside`]) turned by `side` eighths of a turn ([`Bodies::off_low`]). `None` when [`OFF_LOW_STEPS`] do not find it.
+fn off_side(
+    tree: &Tree,
+    node: Id,
+    t: Target,
+    from: Option<Vec3>,
+    room: i64,
+    side: i64,
+) -> Option<Vec3> {
+    let at = t.point();
+    let turn = Quat::from_yaw_mdeg(side * 45_000).ok()?;
+    let mut off = room;
+    for _ in 0..OFF_LOW_STEPS {
+        let p = beside(at, from, off);
+        let d = turn.rotate(Vec3::new(p.x - at.x, 0, p.z - at.z)).ok()?;
+        let p = Vec3::new(at.x + d.x, at.y, at.z + d.z);
+        let gap = select::gap(tree, node, t.node, p).ok()?;
+        if gap >= room {
+            return Some(p);
+        }
+        // No nearer way out than what is missing; a millimetre more, so the measure ends.
+        off += room - gap + 1_000;
+    }
+    None
+}
 
 /// How far from another Soul a walk to its body ends, µm (0.133 Q2): near enough to talk, out of its space.
 const SPEAKING: i64 = 1_200_000;

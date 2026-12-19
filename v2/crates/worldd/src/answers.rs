@@ -9310,10 +9310,7 @@ impl Clock {
         // 0.133: how far from its target a done walk ended, mm, taken however the move ends; not of one in a closed
         // container (#8812: its end is everybody's)
         let tree = self.replica.tree();
-        let away = self
-            .bodies
-            .as_mut()
-            .and_then(|b| b.away_public(tree, id));
+        let away = self.bodies.as_mut().and_then(|b| b.away_public(tree, id));
         // #5254: a walk to a point that ended short of it, sent again while bodies moved, never answers as arrived.
         let stopped = self
             .bodies
