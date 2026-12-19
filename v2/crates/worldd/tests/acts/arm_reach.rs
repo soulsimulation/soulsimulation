@@ -295,14 +295,14 @@ fn stands_still(run: &Run) {
         }
         speed == Vec3::ZERO
     };
-    let asked = std::time::Instant::now();
-    while !still() {
-        assert!(
-            asked.elapsed() < Duration::from_secs(5),
-            "the first walker's stop is in the log within 5 s of the answer"
-        );
+    // 250 looks 20 ms apart.
+    for _ in 0..250 {
+        if still() {
+            return;
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
+    panic!("the first walker's stop is in the log within 5 s of the answer");
 }
 
 fn nothing(_: &mut Client) {}
