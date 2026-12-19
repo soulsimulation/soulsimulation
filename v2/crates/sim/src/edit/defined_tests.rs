@@ -733,13 +733,13 @@ fn i8809_a_put_into_a_slot_that_does_not_take_the_thing_is_refused_in_the_run() 
     use skills::form_runner::{Effect as Bound, Of};
     let mut w = W::new();
     let (_, birdbath) = w.define(1, BIRDBATH).expect("a birdbath");
-    let cup = BIRDBATH.replace("gene:birdbath", "gene:cup");
-    w.define(2, &cup).expect("a cup");
+    let jar = BIRDBATH.replace("gene:birdbath", "gene:jar");
+    w.define(2, &jar).expect("a jar");
     let bay = r#"{"format":"souls-entry/1","kind":"gene:bay","owner":"thing",
-  "slots":{"bay":{"kinds":["gene:birdbath"],"at_mm":[0,0,600]},"shelf":{"kinds":["gene:cup"],"at_mm":[0,0,300]}}}"#;
+  "slots":{"bay":{"kinds":["gene:birdbath"],"at_mm":[0,0,600]},"shelf":{"kinds":["gene:jar"],"at_mm":[0,0,300]}}}"#;
     let (_, bay) = w
         .define(3, bay)
-        .expect("a bay with a place for a birdbath and one for a cup");
+        .expect("a bay with a place for a birdbath and one for a jar");
     let room = w.room;
     let names = w
         .edit(vec![
@@ -783,12 +783,12 @@ fn i8809_a_put_into_a_slot_that_does_not_take_the_thing_is_refused_in_the_run() 
             },
         )
     };
-    let no = put(2).expect_err("the shelf takes cups");
-    println!("the birdbath put on the cups' shelf: {no:?}");
+    let no = put(2).expect_err("the shelf takes jars");
+    println!("the birdbath put on the jars' shelf: {no:?}");
     assert_eq!(no.name, "child-not-admitted", "{}", no.detail);
     assert!(
         no.detail
-            .contains("it takes gene:cup; next: name a place that takes it"),
+            .contains("it takes gene:jar; next: name a place that takes it"),
         "{}",
         no.detail
     );
@@ -804,8 +804,8 @@ fn i8809_the_choice_asks_the_puts_own_question() {
     use crate::forms::amounts::{NO_RULES, place_takes};
     let mut w = W::new();
     let (_, birdbath) = w.define(1, BIRDBATH).expect("a birdbath");
-    let cup = BIRDBATH.replace("gene:birdbath", "gene:cup");
-    let (_, cup) = w.define(2, &cup).expect("a cup");
+    let jar = BIRDBATH.replace("gene:birdbath", "gene:jar");
+    let (_, jar) = w.define(2, &jar).expect("a jar");
     let bay = r#"{"format":"souls-entry/1","kind":"gene:bay","owner":"thing",
   "slots":{"bay":{"kinds":["gene:birdbath"],"at_mm":[0,0,600]}}}"#;
     let (_, bay) = w.define(3, bay).expect("a bay");
@@ -823,7 +823,7 @@ fn i8809_the_choice_asks_the_puts_own_question() {
             ),
             place(2, &full(&bay), Ref::Node(room), BTreeMap::new()),
             place(3, &full(&birdbath), Ref::Node(room), BTreeMap::new()),
-            place(4, &full(&cup), Ref::Node(room), BTreeMap::new()),
+            place(4, &full(&jar), Ref::Node(room), BTreeMap::new()),
         ])
         .expect("placed");
     let (fixed, plain, thing, other) = (names[&1], names[&2], names[&3], names[&4]);

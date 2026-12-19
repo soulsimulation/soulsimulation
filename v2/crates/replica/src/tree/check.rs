@@ -107,7 +107,7 @@ impl Rules {
 
     /// #8809: whether slot `slot` of `parent` takes `child` by kind (rule 5, [`Rules::admits`]), the one question a put
     /// asks where it is judged (`sim::forms::amounts`, before the walk) and the write asks last ([`Rules::admits_written`]).
-    /// Refused only `child-not-admitted`, its words only what the slot takes, by kind (`it takes test:cup`), at most five
+    /// Refused only `child-not-admitted`, its words only what the slot takes, by kind (`it takes test:jar`), at most five
     /// and then how many more: kinds are all that was asked, and the caller names the place and the thing as its asker
     /// may be told them. Nothing is asked of a body, going in or holding, nor of a slot the holder's kind does not
     /// name: where a body goes is the seats' matter and what it holds the hands' (`sim::slots::hands`), the kinds
@@ -803,14 +803,14 @@ mod admission_tests {
     use super::*;
     use crate::world_model::{parse_kinds, parse_world};
 
-    /// A tray whose first place takes cups and second takes tags; a shelf of no places of its own that borrows the
-    /// tray's entry (field 27); a bench whose one place takes cups; a walker (a body). A tag (12) and the walker (14) on
+    /// A tray whose first place takes jars and second takes tags; a shelf of no places of its own that borrows the
+    /// tray's entry (field 27); a bench whose one place takes jars; a walker (a body). A tag (12) and the walker (14) on
     /// the ground, the shelf (13), and a tag (15) loaded into the tray's first place, which takes any thing at load.
     const KINDS: &str = "{1: \"t:ground\", 2: \"place\", 11: [\"thing\", \"body\"]}\n\
         {1: \"t:tray\", 2: \"thing\", 6: {1: [\"thing\"], 2: [\"t:tag\"]}}\n\
         {1: \"t:shelf\", 2: \"thing\"}\n\
-        {1: \"t:bench\", 2: \"thing\", 6: {1: [\"t:cup\"]}}\n\
-        {1: \"t:cup\", 2: \"thing\"}\n\
+        {1: \"t:bench\", 2: \"thing\", 6: {1: [\"t:jar\"]}}\n\
+        {1: \"t:jar\", 2: \"thing\"}\n\
         {1: \"t:tag\", 2: \"thing\"}\n\
         {1: \"t:walker\", 2: \"family\"}";
     const WORLD: &str = "{1: [], 2: {}, 3: [{1: 1, 2: \"t:ground\"}, {1: 10, 2: \"t:tray\", 3: 1}, \
@@ -821,7 +821,7 @@ mod admission_tests {
         Id::new(crate::ids::FIXTURE_SCOPE_A, n).expect("an id")
     }
 
-    /// The world, with the tray's first place then made to take cups alone: tag 15 sits in a place that no longer
+    /// The world, with the tray's first place then made to take jars alone: tag 15 sits in a place that no longer
     /// takes it, as a world started before a kind changed. The rules hold the tray under another hash than the tree
     /// pins, as rules read from a running world's entries do (B20).
     fn world() -> (Tree, Rules) {
@@ -835,7 +835,7 @@ mod admission_tests {
             .expect("the tray")
             .clone();
         let mut tray = rules.kinds.remove(&name).expect("the tray");
-        tray.slots.insert(1, BTreeSet::from(["t:cup".to_owned()]));
+        tray.slots.insert(1, BTreeSet::from(["t:jar".to_owned()]));
         rules.kinds.insert("t:tray@other".to_owned(), tray);
         (tree, rules)
     }
@@ -880,18 +880,18 @@ mod admission_tests {
         r.err().map(|e| e.name)
     }
 
-    /// #8809: the write's last check. A tag into the cups' place is refused, saying what the place takes; into the tags'
+    /// #8809: the write's last check. A tag into the jars' place is refused, saying what the place takes; into the tags'
     /// place it is written (the control). The shelf's places are the tray's it borrows. A body is never asked, nor what
     /// goes into its hand. A thing
     /// staying where it is, or going out in no slot, is not asked, though its place no longer takes it. A tag made into
-    /// the cups' place in the same part is refused by the kind its create names.
+    /// the jars' place in the same part is refused by the kind its create names.
     #[test]
     fn i8809_the_write_asks_each_slot_put_by_kind_alone() {
         let (tree, rules) = world();
         let ask = |effects: Vec<Effect>| rules.admits_written(&tree, &effects);
-        let no = ask(moved(&tree, 12, 10, Some(1))).expect_err("the cups' place");
+        let no = ask(moved(&tree, 12, 10, Some(1))).expect_err("the jars' place");
         assert_eq!(no.name, "child-not-admitted");
-        assert!(no.detail.contains("it takes t:cup"), "{}", no.detail);
+        assert!(no.detail.contains("it takes t:jar"), "{}", no.detail);
         assert_eq!(
             ask(moved(&tree, 12, 10, Some(2))),
             Ok(()),
@@ -901,7 +901,7 @@ mod admission_tests {
         assert_eq!(
             refused(ask(moved(&tree, 12, 13, Some(1)))),
             Some("child-not-admitted"),
-            "borrowed, the cups' place"
+            "borrowed, the jars' place"
         );
         assert_eq!(ask(moved(&tree, 14, 16, Some(1))), Ok(()), "a body");
         assert_eq!(
