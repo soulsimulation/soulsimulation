@@ -532,6 +532,8 @@ fn only_the_places_by_changed_ground_are_looked_at() {
 /// [`GROUND_LOOKS`] and one place's own, the answers come within twenty ticks (a second), and they are the same: the
 /// same places not offered, as a world opened again works out.
 #[test]
+// The test times its own ticks to print what they cost; nothing it asserts reads the time.
+#[allow(clippy::disallowed_methods)]
 fn two_hundred_places_without_ground_are_judged_a_bounded_number_a_tick() {
     let (pitch, half) = (1_740, 840);
     let mut things = Vec::new();
