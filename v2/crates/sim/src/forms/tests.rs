@@ -1543,7 +1543,7 @@ fn i4187_a_new_act_waits_for_a_seat_taken_or_left_then_starts() {
                 assert_eq!(
                     (pose.position.x, pose.position.z),
                     (stand.x, stand.z + 560_000),
-                    "at the stand point"
+                    "clear of the place, a walk's room past the stand point"
                 );
             }
         }
@@ -2035,7 +2035,7 @@ fn e17_a_form_walk_from_inside_a_slot_is_done_from_inside_or_rises_first() {
     assert_eq!(
         (p.position.x, p.position.z),
         (stand.x, stand.z + 560_000),
-        "at the stand point"
+        "clear of the place, a walk's room past the stand point"
     );
 }
 
@@ -2306,7 +2306,11 @@ fn a_form_runs_rise_is_written_again_with_its_landing() {
     assert!(at > contact, "lands after the contact");
     assert_eq!(l[&2], fixture(1).to_value(), "on the chair's floor");
     // #8853: the run goes on at another thing: its rise leaves the place clear, a walk's room past the stand point (before: on it).
-    assert_eq!((x, z), (stand.x, stand.z + 560_000), "at the stand point");
+    assert_eq!(
+        (x, z),
+        (stand.x, stand.z + 560_000),
+        "clear of the place, a walk's room past the stand point"
+    );
     while b.now < at {
         assert!(b.c.carried(body), "carried until {at}, at {}", b.now);
         b.tick();
@@ -4895,7 +4899,7 @@ fn i7472_a_leave_is_accepted_while_another_run_holds_the_thing() {
     assert_eq!(
         (p.position.x, p.position.z),
         (stand.x, stand.z + 560_000),
-        "Ada stands at the stand point"
+        "Ada stands clear of the place, a walk's room past the stand point"
     );
     assert!(matches!(p.support, replica::pose::Support::Surface { .. }));
     assert!(
@@ -5112,7 +5116,7 @@ fn i7472_a_leave_with_every_exit_spot_taken_waits_named_and_steps_out_once_one_c
     assert_eq!(
         (p.x, p.z),
         (stand.x, stand.z + 560_000),
-        "at the stand point"
+        "clear of the place, a walk's room past the stand point"
     );
     assert!(b.forms.waits.is_empty(), "named once");
     b.clean();

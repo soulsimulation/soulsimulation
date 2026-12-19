@@ -300,7 +300,8 @@ impl Risen {
 ///
 /// With `leave_clear` (a rise that steps off and gives its place up, never a dry run nor BUILDSAFE's question, so what
 /// is admitted does not change), a point clear of the place it leaves first ([`rise_clear`], #8853), the step lines it
-/// tried counted into `leave_clear`. Then, as before it:
+/// tried counted into `leave_clear`, whose test says which points are in the way into a place a body holds (kept clear
+/// by this first choice only). Then, as before it:
 /// the rise search's point ([`rise_search`]), off the seat's exit or for a body that stood only by a way out; then a
 /// climb out; then, for a seat with no holds, a point beside an exit that bodies take.
 pub(crate) fn find_rise(
@@ -308,7 +309,7 @@ pub(crate) fn find_rise(
     r: &Rise,
     taken: &dyn Fn(Vec3) -> bool,
     in_way: Option<&dyn Fn(Vec3) -> bool>,
-    leave_clear: Option<&std::cell::Cell<usize>>,
+    leave_clear: Option<(&std::cell::Cell<usize>, &dyn Fn(Vec3) -> bool)>,
 ) -> R<Option<Risen>> {
     let bound = rise_bound(r.build);
     let search = |holds: &dyn Fn(Vec3) -> bool| rise_search(&r.from, bound, holds);
@@ -317,9 +318,9 @@ pub(crate) fn find_rise(
     // through another cut (a table in front of the chair); else it stands at the stand point at once.
     let clear = Climb::of(g, &r.here, &r.around.own, &|_| false, r.build);
     // First, where it is asked and the place has no holds, a point clear of the place it leaves (#8853).
-    if let Some(lines) = leave_clear
+    if let Some((lines, kept)) = leave_clear
         && !r.holds
-        && let Some(to) = rise_clear(g, r, &clear, taken, in_way, lines)?
+        && let Some(to) = rise_clear(g, r, &clear, taken, in_way, kept, lines)?
     {
         return Ok(Some(Risen::Steps { to, way: true }));
     }
@@ -381,7 +382,9 @@ pub(crate) fn find_rise(
 ///   room and the body's own radius ([`rise_bound`]);
 /// - is not within [`crate::controller::LANDING_ROOM`] of the line from either stand point to the body's place, nor of
 ///   any place of the body's own slot or that place's stand point, free or taken (a floor of several places);
-/// - is not `taken`, nor `in_way` into another place (#6718), and holds the body;
+/// - is not `taken`, nor `in_way` into another place (#6718), nor `kept` (in the way into a place a body holds: its
+///   own way out, and the way back to it), and holds the body within a step's height of the floor it leaves
+///   ([`crate::ground::STEP`], as a climb out lands) on ground not sealed off from the main ground;
 /// - is reached by a straight step whose every sample is clear ([`Climb::way_clear`]): on the floor, or in the one
 ///   stretch of the thing's own cut the place lies in ([`OwnCut`]), and not `taken`, so the step passes no body, no
 ///   landing under way and no other cut (never over a table's top past the seat).
@@ -391,13 +394,17 @@ pub(crate) fn find_rise(
 ///
 /// The tests run in that order, the line last, and at most [`RISE_LINES`] lines are tried, counted into `lines`: once
 /// per rise, each line its samples (every [`CLIMB_SAMPLE`], 25 over 1.2 m) times one ground test and one `taken`.
-/// `None`: no such point, and the rise is as it was before this rule.
+/// The most ground tests of one search, for a standard body: about 1,500 (one for each searched point that passes the
+/// tests before it, and 32 lines of 26), and up to 897 more to find the first floor point on the exit; a giant's
+/// search is wider. A rise in a crowd searches up to three times ([`Slots::stand`] relaxes its spacing twice), so
+/// three times that at most. Nothing per tick. `None`: no such point, and the rise is as it was before this rule.
 fn rise_clear(
     g: &dyn Footing,
     r: &Rise,
     clear: &Climb,
     taken: &dyn Fn(Vec3) -> bool,
     in_way: Option<&dyn Fn(Vec3) -> bool>,
+    kept: &dyn Fn(Vec3) -> bool,
     lines: &std::cell::Cell<usize>,
 ) -> R<Option<Vec3>> {
     let place = clear.from;
@@ -472,7 +479,10 @@ fn rise_clear(
             || spots.iter().any(|&s| d2(q, s) < way2)
             || taken(q)
             || in_way.is_some_and(|w| w(q))
-            || !g.holds(q)
+            || kept(q)
+            // It lands as a climb out does: within a step's height of the floor it leaves, never in ground sealed off
+            // from the main ground (it reaches 840 mm from the stand point, where the floor may be another level).
+            || !clear.landing(q).is_some_and(|l| clear.open(l))
         {
             return false;
         }
@@ -4669,21 +4679,7 @@ impl Slots {
                 })
             })
             .collect();
-        let in_way = |q: Vec3| {
-            ways.iter().any(|&(a, b)| {
-                let (ux, uz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
-                let (wx, wz) = (i128::from(q.x - a.x), i128::from(q.z - a.z));
-                let len2 = ux * ux + uz * uz;
-                let t = (wx * ux + wz * uz).clamp(0, len2.max(1));
-                let (ex, ez) = if len2 == 0 {
-                    (wx, wz)
-                } else {
-                    (wx - ux * t / len2, wz - uz * t / len2)
-                };
-                let room = i128::from(crate::controller::LANDING_ROOM);
-                ex * ex + ez * ez < room * room
-            })
-        };
+        let in_way = |q: Vec3| near_way(&ways, q);
         let ground = OnFloor {
             floor,
             floors: all,
@@ -4696,7 +4692,29 @@ impl Slots {
         // with more at the same thing, [`Slots::rise_stays`]), it first looks for a point clear of the place it leaves
         // (#8853).
         let lines = std::cell::Cell::new(0);
-        let leave = (step_off && !ask && !self.rise_near.contains(&body)).then_some(&lines);
+        // The first choice keeps out of the ways into the places bodies hold too (their own way out, and the way back
+        // to each): `in_way` reads only free places, and a point clear of a seated body can still lie on its line.
+        let held_ways: Vec<(Vec3, Vec3)> = self
+            .places
+            .iter()
+            .filter(|(k, p)| p.floor == at.floor && **k != (at.thing, at.place.slot))
+            .filter(|(_, p)| within(p.point, here.point, reach))
+            .flat_map(|((thing, slot), p)| {
+                (0..p.most()).filter_map(move |k| {
+                    if !held.contains_key(&(*thing, *slot, k)) {
+                        return None;
+                    }
+                    let d = p.facing.rotate(p.spot(k)).ok()?;
+                    Some((
+                        spot_stand(p, k)?,
+                        Vec3::new(p.point.x + d.x, 0, p.point.z + d.z),
+                    ))
+                })
+            })
+            .collect();
+        let kept = |q: Vec3| near_way(&held_ways, q);
+        let leave = (step_off && !ask && !self.rise_near.contains(&body))
+            .then_some((&lines, &kept as &dyn Fn(Vec3) -> bool));
         let risen = find_rise(&ground, &rise, &taken, Some(&in_way), leave)?;
         if !ask {
             self.rise_lines = lines.get();
@@ -4900,6 +4918,24 @@ fn way_refusal(thing: Id, (by, moving): (Id, bool)) -> Refusal {
             show(by)
         ),
     }
+}
+
+/// Whether `q` lies within [`crate::controller::LANDING_ROOM`] of one of `ways`, each the segment, x and z, from a
+/// place's stand point to the place: where a body standing still refuses a sit there ([`way_taken`]).
+fn near_way(ways: &[(Vec3, Vec3)], q: Vec3) -> bool {
+    ways.iter().any(|&(a, b)| {
+        let (ux, uz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
+        let (wx, wz) = (i128::from(q.x - a.x), i128::from(q.z - a.z));
+        let len2 = ux * ux + uz * uz;
+        let t = (wx * ux + wz * uz).clamp(0, len2.max(1));
+        let (ex, ez) = if len2 == 0 {
+            (wx, wz)
+        } else {
+            (wx - ux * t / len2, wz - uz * t / len2)
+        };
+        let room = i128::from(crate::controller::LANDING_ROOM);
+        ex * ex + ez * ez < room * room
+    })
 }
 
 /// The body in the way of `body`'s sit into place `spot` of seat `at` (P4e R1): of the other bodies on the seat's

@@ -153,6 +153,18 @@ fn world(
     stance: Stance,
     others: &[(Id, Vec3)],
 ) -> Bodies {
+    world_seated(town, ground, places, stance, others, &[])
+}
+
+/// [`world`] with each body of `sat` seated in the place of that index, first put on the floor where it is given.
+fn world_seated(
+    town: Town,
+    ground: Id,
+    places: &[PlaceAt],
+    stance: Stance,
+    others: &[(Id, Vec3)],
+    sat: &[(Id, usize, Vec3)],
+) -> Bodies {
     let frame = Frame {
         node: ground,
         slot: None,
@@ -165,6 +177,7 @@ fn world(
     // The leaver's first place on the floor, before it is handed into its place: beside the row's open end.
     let first = stand(leaver(), Vec3::new(25_100_000, 0, 8_000_000));
     let more: Vec<_> = others.iter().map(|&(who, p)| stand(who, p)).collect();
+    let sitters: Vec<_> = sat.iter().map(|&(who, _, p)| stand(who, p)).collect();
     let owns: Vec<_> = places
         .iter()
         .map(|p| {
@@ -174,12 +187,11 @@ fn world(
             )
         })
         .collect();
-    let placed = Placed::from([(
-        leaver(),
+    let in_place = |k: usize, stance: Stance| {
         (
             Pose {
                 frame: Frame {
-                    node: places[0].thing,
+                    node: places[k].thing,
                     slot: None,
                 },
                 position: Vec3::ZERO,
@@ -187,12 +199,19 @@ fn world(
                 support: Support::Slot,
             },
             Some(stance),
-        ),
-    )]);
+        )
+    };
+    let mut placed = Placed::from([(leaver(), in_place(0, stance))]);
+    for &(who, k, _) in sat {
+        placed.insert(who, in_place(k, Stance::Sit));
+    }
     let mut b = Bodies::new(town, TICK).unwrap();
     b.add_body_at(family(), first, &placed).unwrap();
     for m in more {
         b.add_body_at(family(), m, &Placed::new()).unwrap();
+    }
+    for m in sitters {
+        b.add_body_at(family(), m, &placed).unwrap();
     }
     for p in places {
         b.add_place(p.clone()).unwrap();
@@ -205,6 +224,9 @@ fn world(
     b.begin(0);
     b.step(4 * TICK);
     assert_eq!(b.slots.held_by(leaver()), Some(places[0].thing));
+    for &(who, k, _) in sat {
+        assert_eq!(b.slots.held_by(who), Some(places[k].thing));
+    }
     b
 }
 
@@ -405,10 +427,10 @@ fn a_body_risen_from_a_seat_at_a_table_leaves_it_free_for_the_next() {
     println!("a walk to that stand point with nobody near ends at {alone:?}");
     // Measured: with nobody near that walk ends 110 mm from the stand point, and with the leaver standing a walk's
     // room east of it, 89 mm farther west (200 mm from the stand point). So here the next one is held to standing
-    // nearer the place than the leaver and no more than the body's radius from where it stands alone, and its sit
+    // nearer the place than the leaver and no more than 100 mm from where it stands alone, and its sit
     // is accepted from there.
     let (seat, _) = ends(&places[0]);
-    next_sits_from(&mut b, &places[0], ground, &mut now, alone, 280_000);
+    next_sits_from(&mut b, &places[0], ground, &mut now, alone, 100_000);
     assert!(dist(alone, seat) < dist(to, seat));
 }
 
@@ -539,5 +561,50 @@ fn a_body_risen_in_a_row_of_seats_stands_in_no_neighbours_way() {
             (21_775_000..=24_225_000).contains(&p.0) && (5_665_000..=6_335_000).contains(&p.1);
         assert!(!over, "{p:?} over the table's top");
         assert!(to_line(*p, seat, to) <= 1_000, "{p:?} off the step's line");
+    }
+}
+
+/// The row fully seated: the leaver in the middle chair, a body seated on each side (the real dining chairs, 1.1 m
+/// apart). It never lands in a seated body's way (within the landing room of the line from that body's stand point to
+/// its place), nor nearer one than the landing room, and its step is never over the table's top.
+#[test]
+fn a_body_risen_between_two_seated_bodies_lands_in_neither_ones_way() {
+    let (town, ground, chairs) = town();
+    let places: Vec<_> = [1, 0, 2]
+        .into_iter()
+        .map(|k| chair_place(chairs[k], k, ground))
+        .collect();
+    let sat = [
+        (third(), 1, Vec3::new(22_900_000, 0, 8_000_000)),
+        (id(4), 2, Vec3::new(24_000_000, 0, 8_000_000)),
+    ];
+    let mut b = world_seated(town, ground, &places, Stance::Sit, &[], &sat);
+    let mut now = 4 * TICK;
+    let path = gets_up(&mut b, &places[0], &mut now);
+    let to = *path.last().unwrap();
+    let (seat, stand) = ends(&places[0]);
+    println!(
+        "between two seated bodies: {} step lines tried, landed at {to:?}, {} µm from its stand point; path {path:?}",
+        b.slots.rise_lines(),
+        dist(to, stand)
+    );
+    for beside in &places[1..] {
+        let (s, st) = ends(beside);
+        println!(
+            "a seated neighbour at {s:?}: {} µm from its way, {} µm from it",
+            to_line(to, st, s),
+            dist(to, s)
+        );
+        assert!(to_line(to, st, s) >= LANDING_ROOM, "in a seated body's way");
+        assert!(dist(to, s) >= LANDING_ROOM, "on a seated body");
+    }
+    for p in &path {
+        let over =
+            (21_775_000..=24_225_000).contains(&p.0) && (5_665_000..=6_335_000).contains(&p.1);
+        assert!(!over, "{p:?} over the table's top");
+        assert!(to_line(*p, seat, to) <= 1_000, "{p:?} off the step's line");
+    }
+    for &(who, k, _) in &sat {
+        assert_eq!(b.slots.held_by(who), Some(places[k].thing), "still seated");
     }
 }

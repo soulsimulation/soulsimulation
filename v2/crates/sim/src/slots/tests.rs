@@ -1220,7 +1220,7 @@ fn rises_from_clearance_chair(footprint: bool) {
     assert_eq!(
         (p.position.x, p.position.z),
         (0, if footprint { 1_069_000 } else { 529_000 }),
-        "the first supported point out"
+        "a walk's room past the stand point by a step off, else the first supported point out"
     );
     let off = (p.position.z - stand.z).abs() + (p.position.x - stand.x).abs();
     // #8853: a step off ends a walk's room out, and no farther than that and the body's radius.
@@ -5627,7 +5627,8 @@ mod leaves_clear {
         for stood in [false, true] {
             let g = floor(|_| true);
             let r = rise(Vec::new(), stood);
-            let clear = find_rise(&g, &r, &|_| false, None, Some(&Cell::new(0))).expect("a rise");
+            let clear = find_rise(&g, &r, &|_| false, None, Some((&Cell::new(0), &|_| false)))
+                .expect("a rise");
             let cost = g.tests.replace(0);
             let before = find_rise(&g, &r, &|_| false, None, None).expect("a rise");
             println!(
@@ -5657,7 +5658,8 @@ mod leaves_clear {
         let g = floor(|_| true);
         let mut r = rise(Vec::new(), false);
         r.holds = true;
-        let clear = find_rise(&g, &r, &|_| false, None, Some(&Cell::new(0))).expect("a rise");
+        let clear =
+            find_rise(&g, &r, &|_| false, None, Some((&Cell::new(0), &|_| false))).expect("a rise");
         assert_eq!(clear, Some(Risen::Down(Vec3::new(0, 0, STAND))));
     }
 
@@ -5668,14 +5670,16 @@ mod leaves_clear {
     fn with_no_clear_point_or_a_body_on_the_stand_point_the_rise_is_as_before() {
         let g = floor(|p| far(p, 0, STAND) < 500_000);
         let r = rise(Vec::new(), false);
-        let clear = find_rise(&g, &r, &|_| false, None, Some(&Cell::new(0))).expect("a rise");
+        let clear =
+            find_rise(&g, &r, &|_| false, None, Some((&Cell::new(0), &|_| false))).expect("a rise");
         let before = find_rise(&g, &r, &|_| false, None, None).expect("a rise");
         assert_eq!(clear, before, "a cut behind the stand point");
         assert!(before.is_some());
 
         let g = floor(|_| true);
         let taken = |p: Vec3| far(p, 0, STAND) < ROOM;
-        let clear = find_rise(&g, &r, &taken, None, Some(&Cell::new(0))).expect("a rise");
+        let clear =
+            find_rise(&g, &r, &taken, None, Some((&Cell::new(0), &|_| false))).expect("a rise");
         let cost = g.tests.replace(0);
         let before = find_rise(&g, &r, &taken, None, None).expect("a rise");
         println!(
@@ -5692,12 +5696,101 @@ mod leaves_clear {
         let r = rise(Vec::new(), false);
         // Another place's way runs across the exit, 860 mm out.
         let in_way = |p: Vec3| (p.z - (STAND + ROOM)).abs() < 315_000;
-        let clear = find_rise(&g, &r, &|_| false, Some(&in_way), Some(&Cell::new(0)))
-            .expect("a rise")
-            .expect("a point");
+        let clear = find_rise(
+            &g,
+            &r,
+            &|_| false,
+            Some(&in_way),
+            Some((&Cell::new(0), &|_| false)),
+        )
+        .expect("a rise")
+        .expect("a point");
         println!("clear of the other way: {clear:?}");
         assert!(!in_way(clear.to()));
         assert!(far(clear.to(), 0, STAND) >= ROOM);
+    }
+
+    /// The point it lands on is within a step's height of the floor it leaves and on ground not sealed off from the
+    /// main ground, as a climb out lands: past a terrace's edge 700 mm out (1 m up), or past the edge of a sealed
+    /// pocket, the point on the exit is passed over for one on its own level, on the main ground.
+    #[test]
+    fn it_lands_within_a_step_of_its_floor_on_the_main_ground() {
+        struct Levels {
+            up: i64,
+            sealed: bool,
+        }
+        impl Footing for Levels {
+            fn stand(&self, p: Vec3) -> Option<Vec3> {
+                let y = if p.z > 700_000 { self.up } else { 0 };
+                Some(Vec3::new(p.x, y + STANDARD_BUILD.hover_mm * 1000, p.z))
+            }
+            fn wet(&self, _: Vec3) -> bool {
+                false
+            }
+            fn sealed(&self, p: Vec3) -> bool {
+                self.sealed && p.z > 700_000
+            }
+        }
+        let r = rise(Vec::new(), false);
+        let out = Risen::Steps {
+            to: Vec3::new(0, 0, STAND + ROOM),
+            way: true,
+        };
+        let flat = Levels {
+            up: 0,
+            sealed: false,
+        };
+        let level = find_rise(
+            &flat,
+            &r,
+            &|_| false,
+            None,
+            Some((&Cell::new(0), &|_| false)),
+        );
+        assert_eq!(level.expect("a rise"), Some(out), "one level: on the exit");
+        for g in [
+            Levels {
+                up: 1_000_000,
+                sealed: false,
+            },
+            Levels {
+                up: 0,
+                sealed: true,
+            },
+        ] {
+            let clear = find_rise(&g, &r, &|_| false, None, Some((&Cell::new(0), &|_| false)))
+                .expect("a rise")
+                .expect("a point");
+            println!("up {} sealed {}: {clear:?}", g.up, g.sealed);
+            assert!(
+                clear.to().z <= 700_000,
+                "on its own level, on the main ground"
+            );
+            assert!(far(clear.to(), 0, STAND) >= ROOM, "and clear of the place");
+        }
+    }
+
+    /// A point in the way into a place a body holds is never the first choice (`in_way` reads only free places).
+    #[test]
+    fn it_keeps_out_of_the_ways_into_places_bodies_hold() {
+        let g = floor(|_| true);
+        let r = rise(Vec::new(), false);
+        // A held place's way runs across the exit, 860 mm out.
+        let kept = |p: Vec3| (p.z - (STAND + ROOM)).abs() < 315_000;
+        let clear = find_rise(&g, &r, &|_| false, None, Some((&Cell::new(0), &kept)))
+            .expect("a rise")
+            .expect("a point");
+        println!("clear of the held place's way: {clear:?}");
+        assert!(!kept(clear.to()));
+        assert!(far(clear.to(), 0, STAND) >= ROOM);
+        // The rise of before does not read it.
+        assert_eq!(
+            find_rise(&g, &r, &|_| false, None, None).expect("a rise"),
+            Some(Risen::Steps {
+                to: Vec3::new(0, 0, STAND),
+                way: true
+            })
+        );
     }
 
     /// The step's line may lie off the floor only in the one stretch of the thing's own cut the place lies in: over
@@ -5718,20 +5811,28 @@ mod leaves_clear {
         let line = Climb::of(&g, &r.here, &r.around.own, &|_| false, r.build);
         assert!(line.way_out(out) && line.way_clear(out, &own(STAND), &|_| false));
         assert_eq!(
-            find_rise(&g, &r, &|_| false, None, Some(&Cell::new(0))).expect("a rise"),
+            find_rise(&g, &r, &|_| false, None, Some((&Cell::new(0), &|_| false))).expect("a rise"),
             Some(Risen::Steps { to: out, way: true })
         );
         // The same cut as another thing's (no own boxes there): not a clear step, and the rise is as before.
         let bare = rise(Vec::new(), false);
         assert_eq!(
-            find_rise(&g, &bare, &|_| false, None, Some(&Cell::new(0))).expect("a rise"),
+            find_rise(
+                &g,
+                &bare,
+                &|_| false,
+                None,
+                Some((&Cell::new(0), &|_| false))
+            )
+            .expect("a rise"),
             find_rise(&g, &bare, &|_| false, None, None).expect("a rise")
         );
         // The thing's own cut reaches 400 mm, past the stand point (a stand point inside its thing's cut): the first
         // floor point on the exit is measured, 400 mm out, and the step out is clear, a walk's room past the stand point.
         let g = floor(|p| far(p, 0, 0) >= 400_000);
         let lines = Cell::new(0);
-        let clear = find_rise(&g, &r, &|_| false, None, Some(&lines)).expect("a rise");
+        let clear =
+            find_rise(&g, &r, &|_| false, None, Some((&lines, &|_| false))).expect("a rise");
         println!(
             "own cut past the stand point: {clear:?}, {} lines",
             lines.get()
@@ -5751,7 +5852,7 @@ mod leaves_clear {
         );
         let behind = Vec3::new(0, 0, -600_000);
         assert!(line.way_out(behind) && !line.way_clear(behind, &own(STAND), &|_| false));
-        let clear = find_rise(&g, &r, &|_| false, None, Some(&Cell::new(0)))
+        let clear = find_rise(&g, &r, &|_| false, None, Some((&Cell::new(0), &|_| false)))
             .expect("a rise")
             .expect("a point");
         println!("own cut to one side: {clear:?}");
@@ -5765,7 +5866,8 @@ mod leaves_clear {
     fn at_most_32_step_lines_are_tried() {
         let g = floor(|p| !(470_000..550_000).contains(&far(p, 0, STAND)));
         let r = rise(Vec::new(), false);
-        let clear = find_rise(&g, &r, &|_| false, None, Some(&Cell::new(0))).expect("a rise");
+        let clear =
+            find_rise(&g, &r, &|_| false, None, Some((&Cell::new(0), &|_| false))).expect("a rise");
         let cost = g.tests.replace(0);
         let before = find_rise(&g, &r, &|_| false, None, None).expect("a rise");
         let was = g.tests.get();
