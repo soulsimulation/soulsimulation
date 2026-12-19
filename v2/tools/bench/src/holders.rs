@@ -227,7 +227,8 @@ fn main() {
     // Each world made afresh, as each history starts from a world nothing has saved yet.
     let make = |eden: bool| {
         if eden {
-            let im = import_eden::load(facts.as_deref().expect("the facts")).expect("the facts load");
+            let im =
+                import_eden::load(facts.as_deref().expect("the facts")).expect("the facts load");
             let header = import_eden::header(im.nodes["world"], &im.rules).expect("a header");
             let kinds = header.kinds[..3].to_vec();
             ("Eden", header, im.tree, kinds)

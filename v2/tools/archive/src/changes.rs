@@ -210,7 +210,7 @@ impl Changes {
     /// The history's next part, as the log holds it. One the tree refuses (a node put into itself, a link whose node
     /// is gone) is passed over for another.
     pub fn next_part(&mut self) -> Vec<u8> {
-        loop {
+        for _ in 0..100_000 {
             let actor = match self.below(8) {
                 0 => Actor::World,
                 1 => Actor::Creator(Id::new(Scope([0xc0; 16]), 0).expect("an id")),
@@ -231,6 +231,7 @@ impl Changes {
                 return bytes;
             }
         }
+        panic!("seed {}: the tree took none of 100,000 parts", self.seed)
     }
 
     fn propose(&mut self) -> Vec<Entry> {
