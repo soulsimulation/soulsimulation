@@ -560,6 +560,106 @@ fn risen_through(line: &[Vec3], solids: &[Solid]) -> Vec<(usize, i64)> {
 ///   north partitions stand on one line each, the presenter's box on two (#8413).
 /// - Eden's towers and lighthouse: each flight's arrival passes through the first block of the next flight up.
 const REFUSED: &[(&str, &str)] = &[
+    (
+        "Eden",
+        "eden:lighthouse core-lighthouse@3 at (96000, 100, 188000): Some([-1148, 5300, 919]) to Some([-1456, 7900, -34])",
+    ),
+    (
+        "Eden",
+        "eden:lighthouse core-lighthouse@3 at (96000, 100, 188000): Some([-292, 2700, 1455]) to Some([-1148, 5300, 919])",
+    ),
+    (
+        "Eden",
+        "eden:lighthouse core-lighthouse@3 at (96000, 100, 188000): Some([734, 100, 1343]) to Some([-292, 2700, 1455])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-1000, 0, -78000): Some([-210, 3100, 1048]) to Some([-827, 6100, 662])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-1000, 0, -78000): Some([-827, 6100, 662]) to Some([-1049, 9100, -24])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-1000, 0, -78000): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-161018, 0, -198570): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-165000, 0, -185000): Some([-389, 3100, 1939]) to Some([-1530, 6100, 1224])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-165000, 0, -185000): Some([973, 100, 1781]) to Some([-389, 3100, 1939])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-168982, 0, -171430): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-178570, 0, -188982): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-88000, 0, -158000): Some([-210, 2700, 1048]) to Some([-827, 5300, 662])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-88000, 0, -158000): Some([-827, 5300, 662]) to Some([-1049, 7900, -24])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-88000, 0, -158000): Some([532, 100, 973]) to Some([-210, 2700, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (114000, 0, 73000): Some([-210, 3100, 1048]) to Some([-827, 6100, 662])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (114000, 0, 73000): Some([-827, 6100, 662]) to Some([-1049, 9100, -24])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (114000, 0, 73000): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (69000, 0, 20000): Some([-210, 2900, 1048]) to Some([-827, 5700, 662])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (69000, 0, 20000): Some([532, 100, 973]) to Some([-210, 2900, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (82600, 9810, -150000): Some([-210, 3100, 1048]) to Some([-827, 6100, 662])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (82600, 9810, -150000): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
+    (
+        "the Mars campus",
+        "eden:mars_fidelity_chiba mars-fidelity-chiba@2 at (-14643, 0, -28174): Some([10255, 374, 1425]) to Some([8330, 743, 1425])",
+    ),
+    (
+        "the Mars campus",
+        "eden:mars_fidelity_chiba mars-fidelity-chiba@2 at (-14643, 0, -28174): Some([10255, 374, 825]) to Some([8330, 743, 825])",
+    ),
+    (
+        "the Mars campus",
+        "eden:mars_fidelity_chiba mars-fidelity-chiba@2 at (-14643, 0, -28174): Some([8400, 374, -2600]) to Some([8400, 743, -304])",
+    ),
+    (
+        "the Mars campus",
+        "eden:mars_fidelity_chiba mars-fidelity-chiba@2 at (-14643, 0, -28174): Some([8400, 374, 3050]) to Some([8400, 743, 1430])",
+    ),
 ];
 
 /// [`REFUSED`]'s crossings of `world`, as [`sweep`] names them.
