@@ -215,7 +215,7 @@ fn end_of(t: &Town, size: Size, fl: &Flight, top: bool) -> String {
 
 /// The flight's own link, its building read alone for a body of `size`: crossable, or why not, and for a crossing
 /// with no room what is in the way.
-fn own_link(t: &Town, size: Size, room: bool, fl: &Flight) -> String {
+fn own_link(t: &Town, size: Size, room: bool, fl: &Flight, from: [Vec3; 2]) -> String {
     let radius = size.radius_mm();
     let b = Building::read_checked(&t.tree, fl.cottage, None, radius, room).unwrap();
     let l = b.link(fl.link).expect("the flight's link");
@@ -241,10 +241,29 @@ fn own_link(t: &Town, size: Size, room: bool, fl: &Flight) -> String {
             )
         })
         .collect();
+    // Which part of the map (pieces joined by walking and crossing) holds each end of the flight, where the body set out
+    // and where it was sent, and how many pieces of the end's floor its part holds.
+    let parts = map.parts(sim::routes::ALL);
+    let part = |q: Option<u32>| q.map(|q| parts[q as usize]);
+    let start = map.spot(fl.floors[0], from[0]).map(|s| s.piece);
+    let goal = map.spot(fl.floors[1], from[1]).map(|s| s.piece);
+    let ends_at = info.as_ref().map_or([None, None], |i| i.pieces);
+    let floor_pieces = |k: usize| {
+        let p = part(ends_at[k]);
+        (0..pieces as u32)
+            .filter(|&q| map.patch_of(q).node == fl.floors[k] && Some(parts[q as usize]) == p)
+            .count()
+    };
     let on_map = format!(
-        "on the map: {:?}; {}",
+        "on the map: {:?}; {}\n      parts: start {:?}, foot {:?} ({} pieces of its floor), top {:?} ({} pieces of its floor), goal {:?}",
         info.map(|i| (i.blocked, i.ends, i.pieces)),
-        off.join("; ")
+        off.join("; "),
+        part(start),
+        part(ends_at[0]),
+        floor_pieces(0),
+        part(ends_at[1]),
+        floor_pieces(1),
+        part(goal)
     );
     let what = match l.blocked {
         None => format!("crossable, ends {ends:?}"),
@@ -354,7 +373,7 @@ fn climbs(text: &str, room: bool, size: Size) -> Vec<(Flight, Result<(), String>
                         "{}: {}\n      the flight: {}\n      {}\n      {}",
                         e.name,
                         e.detail,
-                        own_link(&t, size, room, fl),
+                        own_link(&t, size, room, fl, [lo, hi]),
                         ends[0],
                         ends[1]
                     )),
