@@ -1119,6 +1119,8 @@ fn i8809_a_named_place_that_does_not_take_a_light_thing_is_refused() {
             false => {
                 let (name, words) = got.expect_err("the cups' place does not take a tag");
                 assert_eq!(name, "child-not-admitted", "{words}");
+                // Refused before the walk: the act's own words, naming the argument and the place.
+                assert!(words.starts_with("hook: cups of "), "{words}");
                 assert_eq!(at.0, Some(w1()), "still in the hand");
             }
         }

@@ -6214,6 +6214,22 @@ impl Acts {
                 }
                 continue;
             }
+            // #8809: a place the caller named, asked again now that the selectors have chosen the things, still before
+            // any walk: a thing a selector picked is judged as one the caller named ([`named_refused`]). Its other
+            // refusals were asked above.
+            if bodies.is_some()
+                && let Some(f) = entry.get("forms").and_then(|f| f.get(form))
+                && let Some(e) = all.iter().find_map(|(key, a)| match a {
+                    skills::form_runner::Arg::Slot(on, s) => put_there(f, key, *node, &all)
+                        .and_then(|t| {
+                            named_refused(tree, &self.kinds, self.forms.rules(), key, t, *on, *s)
+                        }),
+                    _ => None,
+                })
+            {
+                first.get_or_insert(e);
+                continue;
+            }
             // A thing's place the caller left out, which the form selects from this thing's free slots (a stand of a
             // rack, #7196), is the free one its selector ranks from the body; none free is refused by name, as a
             // body's seat is. After the things are chosen: a missing bicycle is told before its stand.
