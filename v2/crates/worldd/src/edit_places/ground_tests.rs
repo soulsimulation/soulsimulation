@@ -528,7 +528,7 @@ fn only_the_places_by_changed_ground_are_looked_at() {
 }
 
 /// A floor with 200 places nobody can stand at (#8871): fifty card tables packed close in a walled pen. Judged as on
-/// main, all in one tick, it makes about a thousand lookups; judged as the clock now does, no tick makes more than
+/// main, all in one tick, it makes a lookup for each place and each body size; judged as the clock now does, no tick makes more than
 /// [`GROUND_LOOKS`] and one place's own, the answers come within twenty ticks (a second), and they are the same: the
 /// same places not offered, as a world opened again works out.
 #[test]
@@ -581,7 +581,8 @@ fn two_hundred_places_without_ground_are_judged_a_bounded_number_a_tick() {
     assert!(w.due.is_empty());
     let all_at_once = none(&w);
     assert_eq!(all_at_once.len(), 200, "nobody can stand at any");
-    assert!(unbounded.0 >= 1_000, "{unbounded:?}");
+    // One lookup for each size the world has a walk map for, at each place.
+    assert!(unbounded.0 >= 200, "{unbounded:?}");
 
     // Bounded: the same answers, at most a second later.
     for p in w.slots.every_place().cloned().collect::<Vec<_>>() {
@@ -601,7 +602,8 @@ fn two_hundred_places_without_ground_are_judged_a_bounded_number_a_tick() {
          slowest {slowest:?}",
         unbounded.0, unbounded.1
     );
-    assert!(most <= GROUND_LOOKS + 5, "{most}");
+    let sizes = replica::kinds::sizes::Size::ALL.len() as u32;
+    assert!(most <= GROUND_LOOKS + sizes, "{most}");
     assert!(ticks <= 20, "{ticks} ticks");
     assert_eq!(none(&w), all_at_once, "the same answers");
     assert_eq!(none(&w.opened_again()), all_at_once, "as a start works out");
@@ -628,7 +630,10 @@ fn a_thing_on_a_course_is_not_looked_at() {
     let home = course.stations[0].at;
     let it = w.id("it");
     w.slots.moving(it, &course, home).unwrap();
-    assert_eq!(w.judge_tick(&BTreeSet::new(), true, GROUND_LOOKS), BTreeSet::from([it]));
+    assert_eq!(
+        w.judge_tick(&BTreeSet::new(), true, GROUND_LOOKS),
+        BTreeSet::from([it])
+    );
     assert_eq!(w.due.spent(), 0, "no look");
     assert_eq!(w.offered(), [1, 2, 3, 4]);
 }

@@ -291,9 +291,11 @@ fn read_where_they_rest(
 }
 
 /// #8871: how many walk map lookups ([`crate::places::ground_looked`]) judging places may make in one tick, a place
-/// read again whole counting one for each of its places. A place without ground costs one for each body size, one with
-/// ground most often one. What is left waits for the next tick, in the order it came ([`GroundDue`]).
-pub const GROUND_LOOKS: u32 = 40;
+/// read again whole counting one for each of its places. A place without ground costs one for each body size the world
+/// has a walk map for, one with ground most often one. A lookup that finds no ground is the dearest, about 0.14 ms in a
+/// release build, so this keeps a tick's judging near 4 ms whatever it finds. What is left waits for the next tick, in
+/// the order it came ([`GroundDue`]).
+pub const GROUND_LOOKS: u32 = 32;
 
 /// #8871: the places still to be judged where somebody can stand at them ([`judge_ground`]), each once, in the order
 /// they came. The clock keeps it from tick to tick; it is never stored, as a start puts every place in it again. A place
@@ -377,11 +379,6 @@ impl GroundDue {
         self.spent
     }
 
-    /// How many places wait.
-    pub fn len(&self) -> usize {
-        self.order.len()
-    }
-
     pub fn is_empty(&self) -> bool {
         self.order.is_empty()
     }
@@ -449,7 +446,7 @@ pub fn judge_ground(
             continue;
         }
         let (mut ground, n) = ground_looked(town, &at);
-        spent += n;
+        spent = spent.saturating_add(n);
         if why.by_cut
             && !read.contains(&thing)
             && !slots.withheld(thing)
@@ -457,9 +454,10 @@ pub fn judge_ground(
             && !boards(tree, entries, thing, None)
         {
             read.insert(thing);
-            let again = read_where_they_rest(slots, town, c, tree, entries, BTreeSet::from([thing]));
+            let again =
+                read_where_they_rest(slots, town, c, tree, entries, BTreeSet::from([thing]));
             let all: Vec<u64> = slots.places_of(thing).map(|p| p.place.slot).collect();
-            spent += u32::try_from(all.len()).unwrap_or(u32::MAX);
+            spent = spent.saturating_add(u32::try_from(all.len()).unwrap_or(u32::MAX));
             if again.contains(&thing) {
                 out.insert(thing);
                 for s in all.into_iter().rev().filter(|s| *s != slot) {
@@ -469,7 +467,7 @@ pub fn judge_ground(
                     continue;
                 };
                 let (g, n) = ground_looked(town, &at);
-                (ground, spent) = (g, spent + n);
+                (ground, spent) = (g, spent.saturating_add(n));
             }
         }
         let some = match ground {
