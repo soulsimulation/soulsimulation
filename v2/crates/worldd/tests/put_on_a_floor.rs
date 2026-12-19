@@ -379,12 +379,13 @@ impl Run {
         let on = self.id(on);
         let (soul, body) = &mut self.souls[who];
         let thing = Value::Array(vec![Value::Bytes(b"thing".to_vec()), bowl.to_value()]);
-        soul.act(
+        let took = soul.act(
             "eden:pick_up",
             Some(*body),
             BTreeMap::from([(1, Value::Array(vec![thing]))]),
-        )
-        .expect("the bowl in hand");
+        );
+        // A hand still full from an earlier refusal fails this row, not the run.
+        took.map_err(|e| format!("no bowl in hand: {e}"))?;
         soul.walk(on, at);
         let place = Value::Text(Name::new(&format!("place:{word}")).unwrap());
         let words = BTreeMap::from([(1, place), (2, anchor.to_value())]);
@@ -395,8 +396,10 @@ impl Run {
             // Then down where the Soul stands, so its hands are free for the next put.
             let here = BTreeMap::from([(1, Value::Text(Name::new("place:here").unwrap()))]);
             let freed = soul.act("hands:set-down", Some(bowl), here);
-            freed.unwrap_or_else(|e| panic!("set down here after {why}: {e}"));
-            return Err(why);
+            return Err(match freed {
+                Ok(_) => why,
+                Err(e) => format!("{why} (and set down here: {e})"),
+            });
         }
         let w = in_world(&self.im.tree, parent, p).expect("on a seeded node");
         Ok((parent, [w.x / 1_000, w.y / 1_000, w.z / 1_000]))
