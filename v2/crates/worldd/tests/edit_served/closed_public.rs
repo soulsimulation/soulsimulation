@@ -25,6 +25,16 @@ fn entries(d: &Path) -> PathBuf {
     out
 }
 
+/// `v` as a log entry; none when it is another sort of record (a subtree carried in).
+fn entry_of(v: &Value) -> Option<Effect> {
+    let part = Value::Map(BTreeMap::from([
+        (1, Value::Bytes([&[0x12, 0x20][..], &[0; 32]].concat())),
+        (2, Value::Array(vec![v.clone()])),
+    ]));
+    let part = replica::effects::Part::read(&encode(&part).unwrap()).ok()?;
+    part.effects.into_iter().next()
+}
+
 fn has(bytes: &[u8], id: Id) -> bool {
     let id = encode(&id.to_value()).unwrap();
     bytes.windows(id.len()).any(|w| w == id)
@@ -43,8 +53,8 @@ impl Told {
             .iter()
             .filter(|(at, b)| (from..to).contains(at) && has(b, id))
             .map(|(at, b)| {
-                let e = Effect::read(decode(b).unwrap().value).map_or_else(
-                    |_| String::from("a subtree carried in"),
+                let e = entry_of(&decode(b).unwrap().value).map_or_else(
+                    || String::from("a subtree carried in"),
                     |e| {
                         let said: Vec<&str> =
                             e.events.iter().flatten().map(|v| v.name.as_str()).collect();
@@ -100,7 +110,7 @@ fn watch(socket: &Path, soul: Id, body: Id) -> Arc<std::sync::Mutex<Vec<(i64, Ve
                 (Some(Value::Uint(9)), Some(Value::Bytes(b))) => decode(b).unwrap().value,
                 _ => continue,
             };
-            if let Ok(e) = Effect::read(entry.clone()) {
+            if let Some(e) = entry_of(&entry) {
                 let b = encode(&entry).unwrap();
                 out.lock().unwrap().push((e.envelope.at, b));
             }
@@ -185,7 +195,7 @@ fn bundles(w: &Seeded, t: i64, id: Id, times: &[i64]) -> (Told, Vec<Vec<u8>>, Ve
         let mut at = b.start;
         let mut out: Vec<(i64, Vec<u8>)> = Vec::new();
         for r in records.iter().rev() {
-            if let Ok(e) = Effect::read(r.clone()) {
+            if let Some(e) = entry_of(r) {
                 at = e.envelope.at;
             }
             // A subtree carried in stands before the arrival it lands with.
