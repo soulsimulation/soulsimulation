@@ -1454,7 +1454,7 @@ fn i8800_hands_that_hold_a_part_up_take_nothing_else() {
             (2, "no_free_hand"),
             "{phase}"
         );
-        for said in [replica::world_model::show(beam), "activity:leave".to_owned()] {
+        for said in [show(beam), "activity:leave".to_owned()] {
             assert!(got.detail.contains(&said), "{phase}: {}", got.detail);
         }
         assert_ne!(where_is(&r.w, joist).0, Some(lifter), "{phase}: not taken");
