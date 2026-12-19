@@ -12,7 +12,7 @@ import { V2Bridge } from './bridge.ts';
 import { seededLooksReady } from './take-bodies.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
-import { HumanViews, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
+import { HumanViews, REACH_LEAN_OUT, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
 import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
 import { RecordedGaitContinuity } from '../../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
 import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
@@ -181,6 +181,29 @@ test('#8856: the knees do not hitch in the frame the thing comes to the hand or 
           for (let i = 2; i < at.length - 1; i++) if (at[i - 1].activity === 'reach' && at[i].activity === 'reach') for (const knee of [0, 1]) {
             const out = step(i, knee) - Math.max(step(i - 1, knee), step(i + 1, knee));
             if (out > KNEE_HITCH) hitches.push(`${knee ? 'right' : 'left'} knee ${(step(i, knee) * 1000).toFixed(0)} mm at ${at[i].ms.toFixed(0)} ms, ${(out * 1000).toFixed(0)} more than beside it`);
+          }
+          assert.deepEqual(hitches, [], `${phase} s into the idle turns`);
+        }
+      });
+    }
+  } finally { setHumanGround(null); }
+});
+
+// #8874: nor in the frame a wave or a nod cuts the reach short, or while its feet are let go after it (over a while, not at once)
+test('#8874: the knees do not hitch in the frame a wave or a nod cuts a reach short, nor as its feet are let go', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const [what, r] of REACHES.filter(([, r]) => r.move)) await t.test(`${name}: ${what}`, () => {
+        for (const phase of [0, 5, 17.5]) {
+          const at: { ms: number; activity: string; knees: THREE.Vector3[] }[] = [], hitches: string[] = [];
+          play(tpl, r, phase, (f) => at.push({ ms: f.ms, activity: f.activity, knees: [...(f.body as unknown as { views: Map<string, { legs: { lower: THREE.Object3D }[] }> }).views.values()][0].legs.map((l) => l.lower.getWorldPosition(new THREE.Vector3()).sub(f.root.position)) }));
+          const step = (i: number, knee: number) => at[i].knees[knee].distanceTo(at[i - 1].knees[knee]);
+          const cut = at.findIndex((f, i) => i > 0 && at[i - 1].activity === 'reach' && f.activity !== 'reach');
+          for (let i = Math.max(cut, 2); cut > 0 && i < at.length - 1 && at[i].ms <= at[cut].ms + REACH_LEAN_OUT * 1000 + 100; i++) for (const knee of [0, 1]) {
+            const out = step(i, knee) - Math.max(step(i - 1, knee), step(i + 1, knee));
+            if (out > KNEE_HITCH) hitches.push(`${knee ? 'right' : 'left'} knee ${(step(i, knee) * 1000).toFixed(0)} mm at ${at[i].ms.toFixed(0)} ms (${at[i].activity}), ${(out * 1000).toFixed(0)} more than beside it`);
           }
           assert.deepEqual(hitches, [], `${phase} s into the idle turns`);
         }

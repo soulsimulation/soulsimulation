@@ -4,7 +4,7 @@ import { decode, encode } from 'cborg';
 import { moveRec } from './source/move-record.ts';
 import { holdClimbFrom, holdLineAt, onLineAt, recordHoldClimb, type HoldClimb } from './take-holds.ts';
 import { activityAt, chunkOf, TICK_US, type Body } from './takes.ts';
-import { doingOf } from './bridge.ts';
+import { doingOf } from './doing.ts';
 import { doingText } from '../place-names.ts';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';

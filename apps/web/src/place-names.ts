@@ -1,5 +1,6 @@
 import {EDEN_VIEWER_PLACES} from './WorldEdenPlaceData.ts';
 import {humanActivity} from './human-activity.ts';
+import { DOING } from './v2-engine/doing.ts';
 
 /** VF1: human names for the ids a Soul's "doing" can carry ("commons-bench-east", "walk:region-park",
  * "read:lib-armchair-sage"). Place data and World's activity-spot labels name what they know; a fixture id
@@ -52,9 +53,9 @@ const POSES:Record<string,string>={sit:'Sitting',walk:'Walking',idle:'Standing a
  pushups:'Doing push-ups',situps:'Doing sit-ups',bow:'Bowing',clap:'Clapping',nod:'Nodding','shake-head':'Shaking their head',
  cheer:'Cheering',point:'Pointing',jump:'Jumping',shrug:'Shrugging','look-around':'Looking around',slump:'Slumping',look:'Looking',
  touch:'Touching',operate:'Pressing',sing:'Singing','tell-story':'Telling a story'};
-/** Doings that only say the body's posture (the server's idle doing, and the new engine's card words: bridge.ts `doingOf`);
+/** Doings that only say the body's posture (the server's idle doing, and the new engine's card words: doing.ts `doingOf`);
  * a named pose the body is drawn in outranks them (trial of 0.137: "Standing" during a hug, while stargazing, at a gesture). */
-const POSTURE_DOINGS=new Set([IDLE_DOING,'standing','sitting','walking']);
+const POSTURE_DOINGS=new Set<string>([IDLE_DOING,'standing',DOING.sit,'walking']);
 /** The body's activity in words ("sit" → "Sitting"); ids become plain words, never raw. */
 export function activityWords(activity:string|undefined|null,soulId?:string){
  if(!activity)return '';
