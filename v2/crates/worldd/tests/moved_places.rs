@@ -990,8 +990,10 @@ fn a_place_past_a_thin_wall_is_not_taken_through_it() {
         let things = [im.nodes["penned"], im.nodes["by_thin"]];
         through_walls(&rows(dir, &im.tree, &things, body))
     };
+    // A body at a table is put at its middle: its east place's stand point, moved clear of the table, is 1.57 m from
+    // it, and a rise from that place stood a body 1.81 m from it on main.
     reopened_in(
-        (&beyond_thin_walls(), &["penned", "by_thin"], 1_500_000),
+        (&beyond_thin_walls(), &["penned", "by_thin"], 2_000_000),
         "beyond-thin-walls",
         |a, b, me, other, im, dir| {
             let (penned, by_thin) = (im.nodes["penned"], im.nodes["by_thin"]);
