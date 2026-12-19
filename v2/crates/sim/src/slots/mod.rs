@@ -309,7 +309,7 @@ pub(crate) fn find_rise(
     r: &Rise,
     taken: &dyn Fn(Vec3) -> bool,
     in_way: Option<&dyn Fn(Vec3) -> bool>,
-    leave_clear: Option<(&std::cell::Cell<usize>, &dyn Fn(Vec3) -> bool)>,
+    leave_clear: Option<LeaveClear<'_>>,
 ) -> R<Option<Risen>> {
     let bound = rise_bound(r.build);
     let search = |holds: &dyn Fn(Vec3) -> bool| rise_search(&r.from, bound, holds);
@@ -4919,6 +4919,10 @@ fn way_refusal(thing: Id, (by, moving): (Id, bool)) -> Refusal {
         ),
     }
 }
+
+/// What [`find_rise`]'s first choice reads: the count of step lines it tries, and the test of the points in the way
+/// into a place a body holds.
+pub type LeaveClear<'a> = (&'a std::cell::Cell<usize>, &'a dyn Fn(Vec3) -> bool);
 
 /// Whether `q` lies within [`crate::controller::LANDING_ROOM`] of one of `ways`, each the segment, x and z, from a
 /// place's stand point to the place: where a body standing still refuses a sit there ([`way_taken`]).
