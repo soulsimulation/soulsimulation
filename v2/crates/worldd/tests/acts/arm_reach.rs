@@ -519,14 +519,17 @@ fn asked(
 /// measured there: the can is taken as before, the Soul still in its seat.
 #[test]
 fn i8860_a_soul_seated_on_a_thing_that_moves_takes_as_before() {
-    let mut all = built();
-    all.push(create(
-        can_by_the_far_stop(),
-        CAN,
-        ground(),
-        Vec3::new(lift_at().x + 1_200_000, 0, lift_at().z + 4_000_000),
-    ));
-    let run = lockstep_on(world_of(zone_place(), all), bodies);
+    let made = || {
+        let mut all = built();
+        all.push(create(
+            can_by_the_far_stop(),
+            CAN,
+            ground(),
+            Vec3::new(lift_at().x + 1_200_000, 0, lift_at().z + 4_000_000),
+        ));
+        world_of(zone_place(), all)
+    };
+    let run = lockstep_on(made(), bodies);
     // Boarded by 7 s; the cabin leaves 8 s in and stands at its far stop from 12 s to 20 s.
     let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
     println!("#8860 rider boards: {boarded:?}");
@@ -538,7 +541,7 @@ fn i8860_a_soul_seated_on_a_thing_that_moves_takes_as_before() {
         .unwrap();
     ran.recv().unwrap();
     let took = asked(&run, 2, "test:take", can_by_the_far_stop(), 260, 340);
-    let r = run.replay();
+    let r = run.replay_on(made());
     println!(
         "#8860 rider takes: {took:?}; the can's parent {:?}, the rider's {:?}",
         parent(&r, can_by_the_far_stop()),
