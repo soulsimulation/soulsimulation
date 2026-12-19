@@ -1246,7 +1246,7 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
         }),
         _ => None,
     };
-    let seat = |slot| Frame {
+    let in_slot = |slot| Frame {
         node: ride,
         slot: Some(slot),
     };
@@ -1275,14 +1275,14 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
         (50, 10_000_000, 0, true),
     ] {
         let now = when * S;
-        let p = super::body_in_root(t, seat(1), Vec3::ZERO, &points, now).expect("where it is");
+        let p = super::body_in_root(t, in_slot(1), Vec3::ZERO, &points, now).expect("where it is");
         let want = free(1_000_000, 500_000, z);
         println!("#8849 across at {when} s: {p:?}, by hand {want:?}");
         assert!(near(p, want), "at {when} s: {p:?}, not {want:?}");
         // It gets off next by the far stop's stand point, then by its own.
-        let off = super::way_off(t, seat(1), &points, now).expect("a way off");
+        let off = super::way_off(t, in_slot(1), &points, now).expect("a way off");
         assert_eq!(off, Vec3::new(2_000_000, 0, way_z), "at {when} s");
-        let r = super::in_thing(t, seat(1), Vec3::ZERO, &points, now);
+        let r = super::in_thing(t, in_slot(1), Vec3::ZERO, &points, now);
         assert_eq!(r.is_err(), moving, "at {when} s: {r:?}");
         if let Err(r) = r {
             let by = free(2_000_000, 0, way_z);
@@ -1298,15 +1298,15 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
     // Round the ring: at 20 s it stands at its top (reached in 4.24 s from its first stop, left 10 s later), where
     // nobody gets off; a rider gets off next at its third stop, in reach, by the seat's own stand point.
     let now = 20 * S;
-    let p = super::body_in_root(t, seat(2), Vec3::ZERO, &points, now).expect("where it is");
+    let p = super::body_in_root(t, in_slot(2), Vec3::ZERO, &points, now).expect("where it is");
     let want = free(-4_000_000, 3_500_000, 3_000_000);
     println!("#8849 ring at its top: {p:?}, by hand {want:?}");
     assert!(near(p, want), "{p:?}, not {want:?}");
-    assert!(!super::rests(t, seat(2), &points, now), "aloft");
-    let off = super::way_off(t, seat(2), &points, now).expect("a way off");
+    assert!(!super::rests(t, in_slot(2), &points, now), "aloft");
+    let off = super::way_off(t, in_slot(2), &points, now).expect("a way off");
     assert_eq!(off, Vec3::new(-5_000_000, 0, 0));
     // At its first stop it rests where a rider gets off.
-    assert!(super::rests(t, seat(2), &points, 5 * S));
+    assert!(super::rests(t, in_slot(2), &points, 5 * S));
     // A body in no slot of the same thing is where it is, run or no run.
     let me = super::body_in_root(
         t,
