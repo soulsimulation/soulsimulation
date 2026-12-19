@@ -325,7 +325,7 @@ async fn i8861_what_is_in_a_closed_container_is_told_to_nobody_who_could_not_see
     // The creator links the stump to the first mug in it: an entry at the stump that names only the mug inside.
     let link = Op::Link {
         name: 1,
-        ty: Name::new("souls:tag").unwrap(),
+        ty: Name::new("eden:tag").unwrap(),
         ends: [Ref::Node(stump), Ref::Node(first)],
         owner: replica::world_model::End::First,
         field: 0,
@@ -392,10 +392,7 @@ async fn i8861_what_is_in_a_closed_container_is_told_to_nobody_who_could_not_see
         assert!(Instant::now() < end, "the one who stands by is told on");
         std::thread::sleep(Duration::from_millis(50));
     }
-    while !of(&its)
-        .iter()
-        .any(|(at, b)| *at >= found && has(b, body))
-    {
+    while !of(&its).iter().any(|(at, b)| *at >= found && has(b, body)) {
         assert!(Instant::now() < end, "the one who hid it is told on");
         std::thread::sleep(Duration::from_millis(50));
     }
