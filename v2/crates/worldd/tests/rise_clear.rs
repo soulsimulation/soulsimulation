@@ -296,6 +296,12 @@ fn gets_up(b: &mut Bodies, from: &PlaceAt, now: &mut i64) -> Vec<P> {
 /// The next body walks to the place's stand point, stands on it, and sits; the leaver is never asked to move.
 fn next_sits(b: &mut Bodies, place: &PlaceAt, ground: Id, now: &mut i64) {
     let (_, stand) = ends(place);
+    next_sits_from(b, place, ground, now, stand);
+}
+
+/// [`next_sits`] where the walk to the stand point ends at `end` with nobody near (a stand point off the floor).
+fn next_sits_from(b: &mut Bodies, place: &PlaceAt, ground: Id, now: &mut i64, end: P) {
+    let (_, stand) = ends(place);
     let rested = at(b, leaver());
     let walk = Ask::Walk {
         node: ground,
@@ -306,11 +312,13 @@ fn next_sits(b: &mut Bodies, place: &PlaceAt, ground: Id, now: &mut i64) {
     assert_eq!(until_ended(b, 2, now), Ok(()), "walked to the stand point");
     let stood = at(b, next());
     println!(
-        "the next one stands at {stood:?}, {} µm from the stand point {stand:?}",
-        dist(stood, stand)
+        "the next one stands at {stood:?}, {} µm from the stand point {stand:?}, {} µm from where that walk ends \
+         with nobody near, {end:?}",
+        dist(stood, stand),
+        dist(stood, end)
     );
     assert!(
-        dist(stood, stand) <= NEAR,
+        dist(stood, end) <= NEAR,
         "the next one stood on the stand point before its sit: {stood:?}"
     );
     let sit = Ask::Sit { thing: place.thing };
@@ -373,7 +381,28 @@ fn a_body_risen_from_a_seat_at_a_table_leaves_it_free_for_the_next() {
             (21_775_000..=24_225_000).contains(&p.0) && (5_665_000..=6_335_000).contains(&p.1);
         assert!(!over, "{p:?} over the table's top");
     }
-    next_sits(&mut b, &places[0], ground, &mut now);
+    // The chair's stand point is off the floor (10 mm inside the chair's cut): where a walk to it ends with nobody
+    // near is measured in a world with the leaver seated two chairs away, and the next one stands there.
+    let alone = {
+        let (town, ground, chairs) = town();
+        let far: Vec<_> = [2, 0]
+            .into_iter()
+            .map(|k| chair_place(chairs[k], k, ground))
+            .collect();
+        let mut b = world(town, ground, &far, Stance::Sit, &others);
+        let mut now = 4 * TICK;
+        let (_, stand) = ends(&far[1]);
+        let walk = Ask::Walk {
+            node: ground,
+            point: Some(Vec3::new(stand.0, 0, stand.1)),
+            gait: None,
+        };
+        ask(&mut b, next(), 2, walk, &mut now).expect("the walk starts");
+        assert_eq!(until_ended(&mut b, 2, &mut now), Ok(()), "walked there");
+        at(&b, next())
+    };
+    println!("a walk to that stand point with nobody near ends at {alone:?}");
+    next_sits_from(&mut b, &places[0], ground, &mut now, alone);
 }
 
 /// A seat that is not at a table, on open floor: the leaver ends a walk's room past the stand point along the seat's

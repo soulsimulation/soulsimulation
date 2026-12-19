@@ -27,6 +27,14 @@ const STEP_OFF: i64 = sim::slots::STEP_OFF;
 const SIT_START_UP: i64 = 600_000;
 /// The chair's stand distance: its stand point is 300 mm in front of its slot (`chair.diag`).
 const STAND: i64 = 300_000;
+/// How far past the stand point a body that gives its place up steps off (#8853): a walk's room between two
+/// standard bodies, so the next one can stand on the stand point.
+const CLEAR: i64 = 560_000;
+
+/// Where a rise from the chair lands with nobody near (#8853): clear of the place, on the seat's exit.
+fn clear() -> Vec3 {
+    Vec3::new(stand().x, 0, stand().z + CLEAR)
+}
 
 /// Where the mover first places the body: 2 m west of the chair.
 fn start() -> Vec3 {
@@ -388,12 +396,15 @@ fn seated() -> (Bodies, i64) {
 }
 
 /// A rise is a track: from contact to its landing no tick moves the body farther than the eased glide's peak, it lands
-/// at the stand point 600 ms after contact (± a tick), and from then on it faces the way the seat faces (before: 300 ms
+/// clear of the place (#8853) at a walk's pace after contact (± a tick), and from then on it faces the way the seat faces (before: 300 ms
 /// at a constant speed over the bound, then turned back to the way it faced before it sat).
 #[test]
 fn a_rise_glides_off_the_seat_and_stands_facing_the_seats_way() {
     let (mut b, mut now) = seated();
-    let bound = step_bound(STAND, STEP_OFF);
+    // #8853: the step off is to the point clear of the place, 860 mm, at a walk's pace (before: 300 mm in 600 ms).
+    let over = sim::slots::step_off_time(STAND + CLEAR);
+    assert!(over > STEP_OFF);
+    let bound = step_bound(STAND + CLEAR, over);
     ask(&mut b, 3, Ask::Rise, &mut now).expect("the rise starts");
     while in_chair(&b) {
         now += TICK;
@@ -432,7 +443,7 @@ fn a_rise_glides_off_the_seat_and_stands_facing_the_seats_way() {
     }
     let landed = landed.unwrap();
     assert!(
-        (landed - contact - STEP_OFF).abs() <= TICK,
+        (landed - contact - over).abs() <= TICK,
         "landed {} ms after contact",
         (landed - contact) / 1000
     );
@@ -440,8 +451,8 @@ fn a_rise_glides_off_the_seat_and_stands_facing_the_seats_way() {
     assert!(matches!(p.support, Support::Surface { .. }), "on its feet");
     assert_eq!(
         (p.position.x, p.position.z),
-        (stand().x, stand().z),
-        "at the stand point"
+        (clear().x, clear().z),
+        "clear of the place, a walk's room past the stand point"
     );
 }
 
@@ -615,7 +626,7 @@ fn a_rise_is_written_again_with_where_and_when_its_step_off_lands() {
     assert_eq!(rise.0, "souls:rise");
     assert_eq!(
         at,
-        contact + sim::slots::step_off_time(STAND),
+        contact + sim::slots::step_off_time(STAND + CLEAR),
         "the step off's own time"
     );
     assert!(at > end, "lands after the record's own end");
@@ -624,7 +635,8 @@ fn a_rise_is_written_again_with_where_and_when_its_step_off_lands() {
         pose(&b).frame.node.to_value(),
         "in the frame it stands in"
     );
-    assert_eq!((x, z), (stand().x, stand().z), "at the stand point");
+    // #8853: a bare rise gives the place up (before: at the stand point).
+    assert_eq!((x, z), (clear().x, clear().z), "clear of the place");
     while now < at {
         assert!(
             b.runner.controller.carried(body()),
@@ -999,10 +1011,11 @@ fn a_rise_waits_while_a_body_walks_across_the_stand_point() {
         now += TICK;
         b.step(now);
     }
+    // #8853: a bare rise gives the place up (before: onto the stand point).
     assert_eq!(
         place(&b),
-        (stand().x, stand().z),
-        "stepped off onto the stand point"
+        (clear().x, clear().z),
+        "stepped off clear of the place"
     );
 }
 

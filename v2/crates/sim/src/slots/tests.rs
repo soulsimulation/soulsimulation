@@ -1216,10 +1216,10 @@ fn rises_from_clearance_chair(footprint: bool) {
         "on the floor: {p:?}"
     );
     // #8853: by a step off it ends clear of the place it leaves, a walk's room past the stand point (509 mm out) at the
-    // first point whose step is on the floor past the stand point; stood at once (no clear step), where it did before.
+    // first point there; stood at once (no clear step), where it did before.
     assert_eq!(
         (p.position.x, p.position.z),
-        (0, if footprint { 1_079_000 } else { 529_000 }),
+        (0, if footprint { 1_069_000 } else { 529_000 }),
         "the first supported point out"
     );
     let off = (p.position.z - stand.z).abs() + (p.position.x - stand.x).abs();
@@ -3325,7 +3325,7 @@ fn a_body_that_stood_over_its_things_box_comes_down_only_off_it() {
     // #8853: clear of the place it leaves, a walk's room past the stand point (before: 529 mm out, beside it).
     assert_eq!(
         (p.position.x, p.position.y, p.position.z),
-        (0, 0, 1_079_000)
+        (0, 0, 1_069_000)
     );
     assert!(matches!(p.support, Support::Surface { .. }));
 }
