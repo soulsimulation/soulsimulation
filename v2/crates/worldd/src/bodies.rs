@@ -2293,7 +2293,7 @@ impl Bodies {
 
     /// #8812: where a walk to thing `node` at `t` ends when the walkers' ground does not go round it: the thing has
     /// boxes of its own, all lower than a step ([`sim::ground::STEP`]) and none wide enough to stand on
-    /// ([`sim::spots::ON_DEPTH`] in from each edge), and a body may stand at its middle. Beside it, a body's radius and
+    /// ([`sim::ground::scene::wide`], as the ground does), and a body may stand at its middle. Beside it, a body's radius and
     /// the walk's clearance off its shape, where the granted place would be on top of it: on the walker's side, else the
     /// nearest side to that of eight, the first where a body may stand with nothing between it and the thing
     /// ([`sim::walk::town::View::stand_beside`]). `None` with no such side (a thing walled in), and for any other thing:
@@ -2312,15 +2312,8 @@ impl Bodies {
         let (h, floor) = (tree.handle(node)?, tree.handle(t.node)?);
         let boxes = scene::solids_under(tree, h, floor).ok()?;
         let foot = boxes.iter().map(|b| b.y0).min()?;
-        let wide = |b: &scene::Solid| {
-            let side = |i: usize| {
-                let (p, q) = (b.ring[i], b.ring[i + 1]);
-                let d = |k: usize| i128::from(p[k] - q[k]).pow(2);
-                (d(0) + d(1)).isqrt()
-            };
-            side(0).min(side(1)) >= 2 * i128::from(sim::spots::ON_DEPTH)
-        };
-        if boxes.iter().any(|b| b.y1 - foot > STEP * 1000 || wide(b)) {
+        let high = |b: &scene::Solid| b.y1 - foot > STEP * 1000;
+        if boxes.iter().any(|b| high(b) || scene::wide(b)) {
             return None;
         }
         let room = (self.town.size_of(body).radius_mm() + MARGIN) * 1000;

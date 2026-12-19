@@ -709,6 +709,31 @@ fn a_walk_to_a_low_thing_beside_a_wall_ends_on_the_things_side_of_it() {
     assert!(level(to.point(), middle) < 1_000, "{to:?}");
 }
 
+/// #8812: a low thing wide enough to stand on, as the ground measures it (a mat 700 by 1800 mm, 50 mm high), is walked
+/// onto as before; one narrower than a body's footprint is walked up to.
+#[test]
+fn a_walk_to_a_low_thing_a_body_stands_on_ends_on_it() {
+    let more = [
+        solid("mat", (0, 32_000), (350, 900), 50),
+        solid("strip", (6_000, 32_000), (270, 900), 50),
+    ];
+    let (mut b, live, closed) = bench_with(&more);
+    let n = |name: &str| live.nodes[name];
+    let world = World {
+        tree: &live.tree,
+        closed: &closed,
+    };
+    let mut off = |name: &str, x: i64| {
+        let to = b.goal(Some(&world), n("walker"), n(name), None);
+        let to = to.expect("a goal").point();
+        println!("{name}: {to:?}");
+        level(to, Vec3::new(x, 0, 32 * M))
+    };
+    let (mat, strip) = (off("mat", 0), off("strip", 6 * M));
+    assert!(strip > 500_000, "the strip: {strip} µm from its middle");
+    assert!(mat < 1_000, "on the mat: {mat} µm from its middle");
+}
+
 /// #8812 point 3, by hand: why a walk to a thing on the Mars hall's projector table ended 1.42 m from the table. Prints
 /// each place the spot table tries round the table's middle (the fine ones out to 400 mm, then rings 700 mm apart),
 /// and the nearest clear ground on a 50 mm grid. With the table at the foot of the tiers' stair (before #8413) no place
