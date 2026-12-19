@@ -19,7 +19,8 @@
 //!   and whoever owns it ([`carries`]): wherever the body meets it, the body is on its way over its top, and it is
 //!   never under it. Each pass of the line over the solid's outline on which the body meets it brings the feet to
 //!   no lower than a step below the solid's top, where a box on a floor stops blocking a body; or climbs more of
-//!   it than it leaves undone and reaches that height within the body's reach beyond it; or is level with a pass
+//!   it than it leaves undone and reaches that height within the body's reach beyond it; or is the lower run of a
+//!   climb that goes on, after a level stretch off the solid, on a pass
 //!   that does. Beside the solid the body meets it only within its own width of such a pass. And nowhere over its
 //!   outline is any of the body's span below its underside. [`in_the_way`] leaves such a solid out. A table, a
 //!   partition and a soffit are never that: the line leaves them with their tops still standing over the feet, or
@@ -29,9 +30,10 @@
 //!   foot, the first block of the next flight up that the feet barely rise over, or a wall whose face the body
 //!   walks in before climbing onto it (#8893). The limits of telling by geometry: a box the line climbs by more
 //!   than it leaves undone, and out-climbs within the body's reach of leaving it, is taken for a coarse box under
-//!   the climb, whatever it is; a pass on the level through the foot of a solid that the line then climbs over is
-//!   taken for part of that climb; and beside a carried pass the body may meet the solid for its own width along
-//!   the line.
+//!   the climb, whatever it is (at the foot of a 35° flight a block 600 mm deep up to about 830 mm high); a pass
+//!   that climbs more than a step and ends level with the start of a carried pass over the same solid is taken
+//!   for the lower run of that climb, though nothing says the two runs lie side by side; and beside a carried
+//!   pass the body may meet the solid for its own width along the line.
 //!
 //! Not here: which solids are near a crossing (`Building::read_sized` gives the owning building's and what stands
 //! in it; what stands beside it on the open ground or on a neighbour is #8498).
@@ -98,9 +100,12 @@ pub fn in_the_way(line: &[Vec3], solids: &[Solid], reach: i64) -> Vec<Met> {
 ///     leaves undone (a wall crossed on the level, a table at a flight's foot, a block the feet barely rise over)
 ///     is not carried, however soon the line climbs past its top afterwards: a ladder just beyond a wall rises
 ///     with no length on the plan; or
-///   - the line is level ([`LEVEL`]) from it to a carried pass, next before or after it: two runs over one box with
-///     the landing between them outside it, or a corner just outside the box's edge. A line that climbs between
-///     two passes is not carried on the lower by the higher: a wall gone through and then passed over.
+///   - it is the lower run of a climb that goes on: on it the feet rise by more than a step, it ends at its
+///     highest, the line is level ([`LEVEL`]) from there to the next pass over the solid (before or after it on
+///     the line), which starts at its lowest, and that pass is carried. Two runs over one box with the landing
+///     between them outside it, or a corner just outside the box's edge. A line that climbs between two passes
+///     is not carried on the lower by the higher (a wall gone through and then passed over), and a pass on the
+///     level is no run of a climb (a box or a platform walked through, then climbed from its foot).
 /// - Every pass on which the body's span meets the solid's is carried.
 /// - Everywhere else the body meets the solid, it is beside it and arriving at a carried pass or leaving one: no
 ///   further along the line (on the plan) than the body's width, twice its reach, from that pass. A line that
@@ -237,10 +242,13 @@ pub fn carries(line: &[Vec3], s: &Solid, reach: i64) -> bool {
                         low,
                         high,
                         level,
+                        first: [down(f0), up(f0)],
+                        last: [0, 0],
                     });
                     passes.len() - 1
                 }
             };
+            passes[k].last = [down(f1), up(f1)];
             gap = Some([down(f1).min(by), up(f1).max(by)]);
             if t[1].0 == t[1].1 {
                 open = Some(k);
@@ -267,12 +275,31 @@ pub fn carries(line: &[Vec3], s: &Solid, reach: i64) -> bool {
                         && highs.iter().any(|h| h[0] - o[1] < r && o[0] - h[1] < r)))
         })
         .collect();
-    // Level from a carried pass to the next, or back to the one before.
-    for k in 1..passes.len() {
-        carried[k] |= passes[k].level && carried[k - 1];
-    }
-    for k in (1..passes.len()).rev() {
-        carried[k - 1] |= passes[k].level && carried[k];
+    // The lower run of a climb that goes on, level between, on a carried pass: up the line and down it, until
+    // nothing changes (a climb of several runs).
+    let (step, level) = (i128::from(BODY_LOW) * 1000, i128::from(LEVEL));
+    // Whether `low`, ending at `end`, is the lower run and `up`, starting at `start`, goes on from it.
+    let goes_on = |low: &Pass, end: [i128; 2], up: &Pass, start: [i128; 2]| {
+        low.high - low.low > step && low.high - end[0] <= level && start[1] - up.low <= level
+    };
+    loop {
+        let mut changed = false;
+        for k in 1..passes.len() {
+            let (a, b) = (&passes[k - 1], &passes[k]);
+            if !b.level || carried[k - 1] == carried[k] {
+                continue;
+            }
+            let lower_first = carried[k] && goes_on(a, a.last, b, b.first);
+            let lower_second = carried[k - 1] && goes_on(b, b.first, a, a.last);
+            if lower_first || lower_second {
+                carried[k - 1] = true;
+                carried[k] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
     }
     if !carried.contains(&true)
         || passes
@@ -340,6 +367,9 @@ struct Pass {
     high: i128,
     /// Whether the line is level ([`LEVEL`]) from the pass before to this one.
     level: bool,
+    /// The feet where it starts and where it ends, µm, each rounded down and up.
+    first: [i128; 2],
+    last: [i128; 2],
 }
 
 type P = [i128; 2];

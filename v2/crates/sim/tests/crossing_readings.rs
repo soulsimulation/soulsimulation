@@ -369,6 +369,11 @@ struct Sampled {
     /// meet the solid plainly within the body's width, along the line, of the samples with the centre plainly over
     /// it. Such a line is carried.
     plain: bool,
+    /// Read from one run of samples alone, with no word of any other run: the centre plainly over the outline and
+    /// the body plainly through the solid at a sample of a run on which the feet plainly rise by no more than a
+    /// step and never come near a step below the top. Whatever the line does afterwards, such a run is a pass on
+    /// the level through the solid, and nothing carried may hold one.
+    flat: bool,
 }
 
 /// µm: more than the exact test's rounding of a point (half a micrometre each way) and of a length.
@@ -424,6 +429,7 @@ fn sampled(line: &[Vec3], s: &Solid, reach: i64, spacing: f64) -> Sampled {
         under_loose: false,
         through: false,
         plain: false,
+        flat: false,
     };
     // Every sample in the line's order.
     let mut each: Vec<At> = Vec::new();
@@ -539,6 +545,12 @@ fn sampled(line: &[Vec3], s: &Solid, reach: i64, spacing: f64) -> Sampled {
     }
     for (&(i, j), ok) in runs.iter().zip(&excused) {
         out.through |= !*ok && each[i..=j].iter().any(|e| e.plain_over && e.plain_meets);
+        // By itself: a step or less of rise on the run and its neighbours, and never near the top.
+        let seg = &each[i.saturating_sub(1)..(j + 2).min(each.len())];
+        let (low, high, rise) = spread(seg);
+        out.flat |= each[i..=j].iter().any(|e| e.plain_over && e.plain_meets)
+            && high - low + 2.0 * rise + HAIR <= lo
+            && !seg.iter().any(|e| e.high);
     }
     let width = 2.0 * r + slack;
     let near_excused = |e: &At| {
@@ -612,6 +624,12 @@ fn differential(seed: u64, n: usize, spacing: f64) -> [usize; 4] {
         assert!(
             !lifted || !found.through,
             "case {k}: carried, and a sampled point is through it on no carried pass or far from one: {line:?} {:?} {reach}",
+            one[0]
+        );
+        // And by one run alone: nothing carried is walked through on the level.
+        assert!(
+            !lifted || !found.flat,
+            "case {k}: carried, and a run of samples is through it on the level: {line:?} {:?} {reach}",
             one[0]
         );
         let way = !in_the_way(&line, &one, reach).is_empty();
@@ -712,6 +730,44 @@ fn the_exact_test_passes_nothing_a_sampled_test_refuses() {
             );
             let meets = sim::links::swept::met(&line, std::slice::from_ref(&solid), 340_000);
             assert!(!meets.is_empty(), "{what}: met");
+            assert!(!found.flat || gone_through, "{what}: no pass on the level");
+        }
+    }
+    // A pass on the level through a solid the line then climbs from its foot (found by the read of #8893's first
+    // cure): seen by one run of samples alone, which knows nothing of the pass that follows, and refused by the rule.
+    let level = [
+        (
+            "straight through a flight's box, then up it",
+            mm(&[
+                [1500, 0, -1500],
+                [1500, 0, 1500],
+                [-500, 0, 1500],
+                [-500, 0, 0],
+                [0, 0, 0],
+                [3000, 2700, 0],
+                [3500, 2700, 0],
+            ]),
+            box_mm([0, 3000], [-500, 500], [0, 2700]),
+        ),
+        (
+            "across a platform, then up a ramp inside its outline",
+            mm(&[
+                [-1000, 0, 1000],
+                [4000, 0, 1000],
+                [4000, 0, 2500],
+                [3000, 0, 2500],
+                [1000, 1000, 2500],
+                [1000, 1000, 1500],
+            ]),
+            box_mm([0, 3000], [0, 3000], [0, 1000]),
+        ),
+    ];
+    for (what, line, solid) in level {
+        let back: Vec<Vec3> = line.iter().rev().copied().collect();
+        for line in [line, back] {
+            let found = sampled(&line, &solid, 340_000, 3_000.0);
+            assert!(found.flat, "{what}: by one run of samples");
+            assert!(!carries(&line, &solid, 340_000), "{what}: by the rule");
         }
     }
     // The cases are worth having: plenty of each answer.
