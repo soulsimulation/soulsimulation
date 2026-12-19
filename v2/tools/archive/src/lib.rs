@@ -44,6 +44,7 @@ use replica::world_model::Audience;
 use sim::checkpoint::replay;
 use sim::log::crc32c;
 
+pub mod changes;
 pub mod script;
 
 pub type R<T> = Result<T, Refusal>;
