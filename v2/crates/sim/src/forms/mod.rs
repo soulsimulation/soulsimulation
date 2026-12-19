@@ -428,6 +428,21 @@ fn in_hand<G: Geometry>(geometry: &G, body: Id, thing: Id) -> Option<Result<(), 
     })
 }
 
+/// #8860: how `body` is held in a place of a thing now, as a run or a stage of one begins: the world measures its
+/// arm by it while it is still there ([`replica::host::Held`]). One lookup of the body's place.
+fn held_as<G, R>(w: &World<'_, G, R>, body: Id) -> replica::host::Held {
+    use replica::host::Held;
+    w.places
+        .as_ref()
+        .map_or_else(Held::default, |p| match p.slots.held_by(body) {
+            Some(s) if p.slots.moves(s) => Held::Riding,
+            Some(_) if p.slots.stance(body) == Some(crate::controller::Stance::Stand) => {
+                Held::Standing
+            }
+            _ => Held::Seated,
+        })
+}
+
 /// #8300: the fields a run's effects set, by number, and the values they set them to.
 pub fn sets_of(effects: &[form_runner::Effect]) -> Vec<(u64, replica::encode::Value)> {
     effects
@@ -2103,17 +2118,7 @@ impl Forms {
                 }
             )
         });
-        // How the body is held as the run begins: the world measures its arm by it while it is still there.
-        let held = w.places.as_ref().map_or_else(Default::default, |p| {
-            use replica::host::Held;
-            match p.slots.held_by(body) {
-                Some(s) if p.slots.moves(s) => Held::Riding,
-                Some(_) if p.slots.stance(body) == Some(crate::controller::Stance::Stand) => {
-                    Held::Standing
-                }
-                _ => Held::Seated,
-            }
-        });
+        let held = held_as(w, body);
         let lies = || {
             w.places.as_ref().and_then(|p| p.slots.stance(body))
                 == Some(crate::controller::Stance::Lie)
@@ -3730,6 +3735,8 @@ impl Forms {
         let next = &long.stages.list[at + 1];
         fr.runner = Runner::new(next.steps.clone(), fr.node, long.limits);
         fr.runner.puts(&next.effects);
+        // The body may have taken or left a place in the stage before: measured as it is held now (#8860).
+        fr.runner.held(held_as(w, fr.body));
         self.wake(w, run, Woke::Start, now);
     }
 
