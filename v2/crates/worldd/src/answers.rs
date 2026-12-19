@@ -10006,7 +10006,7 @@ impl Clock {
                 && self.forms.stands_when_away(body)
             {
                 self.forms.stood_away(body);
-                started.extend(b.stand_away(body));
+                started.extend(b.stand_away(self.replica.tree(), body));
             } else if let Some(body) = body
                 && self.forms.held_near(self.replica.tree(), Some(&*b), body)
             {

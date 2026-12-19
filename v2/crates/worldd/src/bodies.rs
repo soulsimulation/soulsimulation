@@ -4210,12 +4210,13 @@ impl Bodies {
     /// through the slots. It is no move of the wind-down's, so the rule never holds it. Returns what that start
     /// answered, for the caller to answer: other intents' sits and rises it committed among them.
     /// #5774: a body held standing in a standing slot (a speaker at its lectern) steps off it onto the slot's own point,
-    /// where the next Soul to take the slot goes: once off, it walks back ([`Bodies::step_back_now`]).
-    pub fn stand_away(&mut self, body: Id) -> Vec<(Id, R<()>)> {
+    /// where the next Soul to take the slot goes: once off, it walks back ([`Bodies::step_back_now`]), away from where
+    /// `world` has the slot's thing.
+    pub fn stand_away(&mut self, world: &Tree, body: Id) -> Vec<(Id, R<()>)> {
         if self.slots.held_by(body).is_none() {
             return Vec::new();
         }
-        let back = self.away_from(body);
+        let back = self.away_from(world, body);
         let Ok(id) = self.mint.mint() else {
             return Vec::new();
         };
@@ -4239,8 +4240,9 @@ impl Bodies {
 
     /// What `body`, held standing in a standing slot, steps back from once off it (#5774): the slot's floor, the
     /// slot's thing where it stands on that floor (else the slot's point), and the way the slot faces, for a body that
-    /// steps off onto that very point. `None` for a seat or a bed.
-    fn away_from(&self, body: Id) -> Option<StepBack> {
+    /// steps off onto that very point. `None` for a seat or a bed. #8812: the thing's place is `world`'s, in which every
+    /// move is written; the walking map does not hear of each, while the slot's own point is filed again as it moves.
+    fn away_from(&self, world: &Tree, body: Id) -> Option<StepBack> {
         let standing = self
             .slots
             .seated()
@@ -4250,10 +4252,9 @@ impl Bodies {
             return None;
         }
         let at = self.slots.held_place(body)?;
-        let tree = &self.town.tree;
-        let centre = tree
+        let centre = world
             .handle(at.thing)
-            .and_then(|h| tree.node(h))
+            .and_then(|h| world.node(h))
             .filter(|n| n.parent() == Some(at.floor))
             .and_then(|n| n.place())
             .map_or(at.point, |p| p.position);

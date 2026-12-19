@@ -570,6 +570,64 @@ fn the_owner_of_a_closed_container_walks_to_what_is_in_it_and_nobody_else_does()
     assert_eq!(b.gap_of(Some(&world), inside, walker), None);
 }
 
+/// #8812: a body held standing at a thing that was moved since the walking map heard of it, its Soul away: once off the
+/// slot it walks back straight away from where the thing stands now, not from where it stood before.
+#[test]
+fn a_body_stood_up_at_a_moved_thing_steps_back_from_where_the_thing_is_now() {
+    let (mut b, live, closed) = bench();
+    b.closed = Arc::new(closed);
+    let n = |name: &str| live.nodes[name];
+    let (walker, moved, ground) = (n("walker"), n("moved"), n("ground"));
+    // Its slot, filed where the thing is now: 600 mm south of it, the body's back to the open ground.
+    let thing = Vec3::new(NOW.0 * 1_000, 0, NOW.1 * 1_000);
+    let slot = Vec3::new(thing.x, 0, thing.z + 600_000);
+    b.add_place(PlaceAt {
+        thing: moved,
+        place: replica::moves::Place {
+            slot: 1,
+            height: 0,
+            stand: [0, 0],
+        },
+        point: slot,
+        facing: Quat::from_yaw_mdeg(180_000).unwrap(),
+        floor: ground,
+        more: Vec::new(),
+        turns: Vec::new(),
+    })
+    .expect("its slot");
+    let now = b.runner.now;
+    b.slots
+        .restore(
+            &mut b.runner.controller,
+            walker,
+            (moved, Some(1)),
+            None,
+            None,
+            Stance::Stand,
+            now,
+        )
+        .expect("held standing in it");
+    let started = b.stand_away(&live.tree, walker);
+    assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+    assert!(b.step_back.contains_key(&walker), "it is to step back");
+    // Twenty seconds: the rise, then a metre's walk.
+    for _ in 0..400 {
+        let now = b.runner.now + 50_000;
+        b.step_jointly_in(&live.tree, now, &mut sim::controller::Alone);
+    }
+    assert_eq!(b.slots.held_by(walker), None, "off the slot");
+    assert!(!b.step_back.contains_key(&walker) && !b.live.contains_key(&walker));
+    let (frame, at) = b.pose(walker).expect("on the ground");
+    assert_eq!(frame, ground);
+    let back = Vec3::new(slot.x, 0, slot.z + STEP_BACK);
+    assert!(
+        level(at, back) < 100_000,
+        "{at:?}: {} µm from the point straight back from the thing, {} µm from the slot",
+        level(at, back),
+        level(at, slot)
+    );
+}
+
 /// #8812 point 3, by hand: why a walk to a thing on the Mars hall's projector table ended 1.42 m from the table. Prints
 /// each place the spot table tries round the table's middle (the fine ones out to 400 mm, then rings 700 mm apart),
 /// and the nearest clear ground on a 50 mm grid. With the table at the foot of the tiers' stair (before #8413) no place
