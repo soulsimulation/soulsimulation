@@ -13,10 +13,11 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use gatewayd::token::{Grant, Token, Tokens, ViewKey};
 use gatewayd::{Gateway, Log, mailbox, socket, world_link};
+use replica::edit::wire::{Asked, VERB, parameters_of};
 use replica::effects::Actor;
 use replica::encode::{Name, Value, encode, to_hex};
 use replica::ids::{Id, Scope};
-use replica::intents::{Hello, PROTOCOL};
+use replica::intents::{Hello, Intent, PROTOCOL};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UnixListener};
 use tokio::time::Instant;
@@ -206,6 +207,69 @@ async fn a7156_a_pages_message_reaches_the_agent_without_waiting_for_the_next_re
     println!(
         "#7156: the agent was given the page's message {waited:?} after the directory took it"
     );
+}
+
+/// #8881: the creator's agent that only asks which edits the world keeps for undo is told to the owner as asking, and
+/// one that undoes as editing: both are sent under the edits' verb.
+#[tokio::test]
+async fn an_agents_question_for_the_kept_edits_is_told_to_the_owner_as_a_question() {
+    let creator = Actor::Creator(Id::new(Scope([3; 16]), 1).unwrap());
+    let grant = Grant::Actor(creator);
+    let mut tokens = Tokens::default();
+    let token = Token::issue(grant).unwrap();
+    tokens.add(grant, token.hash());
+    let (gw, url) = start(tokens, "8881-asks").await;
+    let _ = gw.view_key.set(ViewKey::new(KEY));
+    let (addr, _held) = directory(grant).await;
+    let _ = gw.mailbox.set(mailbox::Mailbox {
+        addr,
+        key: "k".into(),
+    });
+    tokio::spawn(mailbox::run(gw.clone()));
+    let mut agent = connect(&url, token.reveal()).await;
+    let body = format!("view.{}.{}", gatewayd::unix_now() + 60, grant.to_text());
+    let view = format!("{body}.{}", to_hex(&ViewKey::new(KEY).mac(body.as_bytes())));
+    let mut page = connect(&url, &view).await;
+    page.send(Message::Text(
+        format!("put {}\nwhat did I edit?", grant.to_text()).into(),
+    ))
+    .await
+    .unwrap();
+    first_text(&mut agent, Duration::from_secs(5), |t| {
+        t.starts_with(r#"{"mail""#)
+    })
+    .await
+    .expect("the agent is given the message");
+    for (sequence, asked, told) in [
+        (1, Asked::Kept(0), mailbox::ASKS_KEPT),
+        (2, Asked::Kept(41), mailbox::ASKS_KEPT),
+        (3, Asked::Undo, VERB),
+    ] {
+        let intent = Intent {
+            actor: creator,
+            verb: Name::new(VERB).unwrap(),
+            target: None,
+            parameters: parameters_of(&asked),
+            sequence,
+            basis: Value::Uint(0),
+            expiry: i64::MAX,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        agent
+            .send(Message::Binary(encode(&intent.to_value()).unwrap().into()))
+            .await
+            .unwrap();
+        let (said, _) = first_text(&mut page, Duration::from_secs(5), |t| {
+            t.starts_with(r#"{"doing""#)
+        })
+        .await
+        .expect("the owner is told");
+        assert_eq!(said, mailbox::doing(sequence, told, "sent", None));
+    }
 }
 
 #[tokio::test]
