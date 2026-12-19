@@ -952,6 +952,43 @@ fn i8878_a_seat_hidden_in_a_crate_is_never_sat_on() {
     );
 }
 
+/// #8878: a Soul hidden in a closed wardrobe, which shuts out every opener, still acts on what it holds: its own copy
+/// has the thing, so it is never answered as one not in the world.
+#[test]
+fn i8878_a_soul_hidden_in_a_wardrobe_still_has_what_it_holds() {
+    let wardrobe = r#"{"id": "wardrobe", "def": "core-wardrobe@1", "ref": "core-wardrobe@1", "parent": null,
+        "pose": [-8000, 0, 30000, 0], "world": [-8000, 0, 30000, 0], "scale_ppm": 1000000, "name": "wardrobe",
+        "solids": [[0, 0, 575, 318, 0, 0, 1975, 0, 0]]}"#;
+    let mut text = json::parse(&with_crate(&[wardrobe])).unwrap();
+    let Json::Obj(top) = &mut text else {
+        panic!("facts")
+    };
+    for (k, v) in top.iter_mut() {
+        if let ("kinds", Json::Arr(a)) = (k.as_str(), v) {
+            a.push(
+                json::parse(&format!(
+                    r#"{{"ref": "core-wardrobe@1", "hash": "{}", "name": "core:wardrobe", "form": "point"}}"#,
+                    replica::encode::to_hex(&replica::ids::sha256(b"souls/testworld/core-wardrobe@1"))
+                ))
+                .unwrap(),
+            );
+        }
+    }
+    let mut r = Run::of("hidden-holder", &text.to_json(), "0,26");
+    let (wardrobe, cup) = (r.id("wardrobe"), r.id("cup"));
+    r.a.done("eden:walk", cup, BTreeMap::new());
+    r.a.done("eden:take", cup, BTreeMap::new());
+    assert_eq!(placed(&r.dir, cup).0, r.me, "in the hand");
+    r.a.done("eden:open", wardrobe, BTreeMap::new());
+    r.a.done("eden:hide_in", wardrobe, BTreeMap::new());
+    let sip = r.a.act("eden:sip", Some(cup), BTreeMap::new());
+    println!("#8878 hidden in the wardrobe, a sip of its own cup: {sip:?}");
+    assert!(
+        !sip.as_ref().is_err_and(|e| e.starts_with("thing-missing")),
+        "its own cup is in its copy: {sip:?}"
+    );
+}
+
 /// #8812: the Soul a closed container shows its contents to walks to a thing in it. No entry that another Soul is sent
 /// names the thing or says how far from it the walk ended; that other Soul's own walk to it is refused as one to a
 /// node that is not there. The same Soul's walk to a thing in the open names it and its distance, as ever.

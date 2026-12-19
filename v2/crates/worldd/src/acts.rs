@@ -4402,9 +4402,13 @@ fn kept_from(tree: &Tree, kinds: &Json, thing: Id, soul: Id) -> bool {
 
 /// Whether `id` is itself in a closed container that keeps it from the Soul of `body` (#8799): how far it is, and where
 /// one stands at it, is never told to that Soul. A closed container in the open is no such thing, only what it holds.
-/// The one rule a walk asks too ([`crate::closed::Closed::hides_from`], #8812, #8878).
+/// The one rule a walk asks too ([`crate::closed::Closed::hides_from`], #8812, #8878). What `body` itself holds, at any
+/// depth, is never hidden from it, also while it hides in a closed container: its Soul's copy has it, as the sync
+/// thread keeps a hidden body and what it holds in its own Soul's copy ([`crate::closed::Withhold`]).
 fn hidden_from(tree: &Tree, kinds: &Json, id: Id, body: Id) -> bool {
-    crate::closed::Closed::of(kinds.obj().unwrap_or(&[])).hides_from(tree, id, body)
+    let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
+    !std::iter::successors(Some(id), up).any(|n| n == body)
+        && crate::closed::Closed::of(kinds.obj().unwrap_or(&[])).hides_from(tree, id, body)
 }
 
 /// The thing inside a closed container, seen by anybody or not ([`crate::closed::Closed::hides`]), that form `form` on
