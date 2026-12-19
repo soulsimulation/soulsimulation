@@ -8,9 +8,10 @@ use std::sync::Arc;
 
 use archive::script;
 use archive::{Archiver, fetch, rebuild_views_with_redactions};
-use directoryd::directory::store::{Memory, Store};
+use directoryd::directory::store::{Memory, Store, When};
 use replica::effects::{
-    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Header, Part, Rest, TransferRec,
+    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Header, Part, Refusal, Rest,
+    TransferRec,
 };
 use replica::encode::{Name, Value, encode};
 use replica::history::events::{ClosedKinds, EventIndex};
@@ -349,6 +350,113 @@ fn nothing_is_said_of_what_the_public_may_not_see_judged_as_the_world_stood() {
     }
 }
 
+/// A store that writes a public file over the one there, as a served world's does on a restart: a remake writes over
+/// what the last run left.
+struct Served<'a>(&'a Memory);
+
+impl Store for Served<'_> {
+    fn get(&self, key: &str) -> Result<Option<directoryd::directory::store::Object>, Refusal> {
+        self.0.get(key)
+    }
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> Result<String, Refusal> {
+        match self.0.put(key, bytes, when) {
+            Err(e) if e.name == "precondition-failed" && when == When::Absent => {
+                match self.0.get(key)? {
+                    Some(old) if old.bytes == bytes => Ok(old.etag),
+                    Some(old) if !key.contains("/archive/") => {
+                        self.0.put(key, bytes, When::Is(&old.etag))
+                    }
+                    _ => Err(e),
+                }
+            }
+            other => other,
+        }
+    }
+    fn list(&self, prefix: &str) -> Result<Vec<String>, Refusal> {
+        self.0.list(prefix)
+    }
+}
+
+/// Archives all of `log` into `store` as a world starting again does, from part 0, its index to keep `closed`.
+fn started(store: &Memory, log: &Log, closed: ClosedKinds) {
+    let kind = log.kinds["souls:place"].clone();
+    let mut a = Archiver::open(Served(store), PREFIX, &log.header, log.ground, kind)
+        .expect("opens")
+        .keeping(closed);
+    for (n, p) in log.parts.iter().enumerate() {
+        a.push(n as u64, p.clone()).expect("archives");
+    }
+    a.flush().expect("flushes");
+}
+
+/// Every row of every public index file in `store`, and the kinds each count file counts.
+fn public_files(store: &Memory) -> (Vec<(String, Id)>, Vec<(String, String)>) {
+    let (mut rows, mut counted) = (Vec::new(), Vec::new());
+    for key in store.list(&format!("{PREFIX}history/")).expect("lists") {
+        let bytes = store.get(&key).expect("get").expect("there").bytes;
+        if key.contains("/events/") {
+            for r in EventIndex::read(&bytes).expect("an index").rows {
+                rows.push((key.clone(), r.node));
+            }
+        } else if key.contains("/counts/") {
+            let c = replica::history::events::Counts::read(&bytes).expect("counts");
+            for (_, kind) in c.counts.keys() {
+                counted.push((key.clone(), kind.as_str().to_owned()));
+            }
+        }
+    }
+    (rows, counted)
+}
+
+/// #8870: a world whose index was made by an older rule, started with one that keeps a closed container's contents:
+/// once the remake has passed them, no public file it did not write again still says what went inside.
+#[test]
+fn a_remade_index_leaves_no_old_file_that_says_what_went_inside() {
+    let mut l = Log::new();
+    let (ground, ada) = (l.ground, Actor::Soul(soul(1)));
+    let a = l.body(1);
+    let chest = l.make("souls:room", ground, Audience::Everyone, Actor::World);
+    let cup = l.make("souls:cup", ground, Audience::Everyone, Actor::World);
+    l.carry(cup, (a, Some(1)), ada, key(), vec![]);
+    // The next world day: the cup goes into the chest, and nothing else happens that day.
+    l.at += replica::history::DAY;
+    l.carry(cup, (chest, None), ada, key(), vec![]);
+    // The day after: a body comes, so the remake passes the day the cup went in.
+    l.at += replica::history::DAY;
+    let b = l.body(2);
+
+    let store = Memory::default();
+    started(&store, &l, ClosedKinds::default());
+    let (rows, _) = public_files(&store);
+    let said = |rows: &[(String, Id)]| {
+        rows.iter()
+            .filter(|(_, n)| *n == cup)
+            .map(|(k, _)| k.clone())
+            .collect::<Vec<_>>()
+    };
+    let day = |d: i64| format!("{PREFIX}history/everyone/events/{d:08}");
+    // The old rule said both moves of the cup.
+    assert_eq!(said(&rows), [day(0), day(1)], "the old rule's index");
+
+    started(&store, &l, closed());
+    let (rows, counted) = public_files(&store);
+    assert_eq!(said(&rows), [day(0)], "only the take in the open is said");
+    assert!(rows.iter().any(|(k, n)| *k == day(2) && *n == b), "{rows:?}");
+    let day_one: Vec<_> = counted
+        .iter()
+        .filter(|(k, _)| k.ends_with("/counts/day/00000001"))
+        .collect();
+    assert_eq!(day_one, Vec::<&(String, String)>::new(), "nothing counted");
+    // Started once more, the files are the same: a blank file is not written again.
+    let before = store.list(PREFIX).expect("lists");
+    let bytes = |s: &Memory| -> Vec<Vec<u8>> {
+        before.iter().map(|k| s.get(k).unwrap().unwrap().bytes).collect()
+    };
+    let was = bytes(&store);
+    started(&store, &l, closed());
+    assert_eq!(bytes(&store), was);
+}
+
 /// An event that explains every one of `n` changes, as an edit's and a form's do.
 fn says(what: &str, n: u64) -> Option<Event> {
     Some(Event {
@@ -619,5 +727,44 @@ fn an_activity_that_starts_is_not_told_as_a_thing_made() {
             ("souls:effect", ground, ada),
             ("souls:made", cup, ada),
         ]
+    );
+}
+
+/// #8870 (2): a damaged record, two things each inside the other, ends with a named refusal and does not hang.
+#[test]
+fn a_record_with_a_loop_ends_with_a_named_refusal() {
+    let mut l = Log::new();
+    let (cup, mug) = (l.id(), l.id());
+    let made = |node: Id, inside: Id, kind: Name| Change::Create {
+        node,
+        kind,
+        pose: pose(inside, None),
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let both = vec![
+        made(cup, mug, l.kinds["souls:cup"].clone()),
+        made(mug, cup, l.kinds["souls:cup"].clone()),
+    ];
+    let ada = Actor::Soul(soul(1));
+    l.part(vec![(l.ground, ada, Audience::Everyone, changes(both), None)]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let parts = l.parts.clone();
+    let (header, ground, kind) = (l.header.clone(), l.ground, l.kinds["souls:place"].clone());
+    std::thread::spawn(move || {
+        let store = Memory::default();
+        let mut a = Archiver::open(&store, PREFIX, &header, ground, kind)
+            .expect("opens")
+            .keeping(closed());
+        let pushed = parts
+            .into_iter()
+            .enumerate()
+            .try_for_each(|(n, p)| a.push(n as u64, p));
+        let _ = tx.send(pushed.err().map(|e| e.name));
+    });
+    let answer = rx.recv_timeout(std::time::Duration::from_secs(20));
+    assert!(
+        matches!(answer, Ok(Some(_))),
+        "the archiver answers with a named refusal; it gave {answer:?}"
     );
 }
