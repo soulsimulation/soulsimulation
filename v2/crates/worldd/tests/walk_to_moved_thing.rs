@@ -923,8 +923,8 @@ fn walks_begun(r: &Run, body: Id) -> usize {
 }
 
 /// #8878, from #8882: a chair in a closed crate. A body sat on it would name the seat to everybody by its pose, so the
-/// sit is refused before anything starts: to the Soul that opened the crate, and to another. Neither walks, and neither
-/// answer says where the chair is.
+/// sit is refused before anything starts: to the Soul that opened the crate, which is told why, and to another, as a
+/// chair not in the world. Neither walks, and neither answer says where the chair is.
 #[test]
 fn i8878_a_seat_hidden_in_a_crate_is_never_sat_on() {
     let chair = r#"{"id": "hidden-chair", "def": "core-chair@1", "ref": "core-chair@1", "parent": "crate",
@@ -937,8 +937,12 @@ fn i8878_a_seat_hidden_in_a_crate_is_never_sat_on() {
     let opened = r.a.act("eden:sit", Some(chair), BTreeMap::new());
     let not = r.b.act("eden:sit", Some(chair), BTreeMap::new());
     println!("#8878 sit on a hidden chair: the opener {opened:?}, another {not:?}");
-    for (who, got) in [("the opener", &opened), ("another", &not)] {
+    for (who, got, name) in [
+        ("the opener", &opened, "place-out-of-sight"),
+        ("another", &not, "thing-missing"),
+    ] {
         let why = got.as_ref().expect_err(who);
+        assert!(why.starts_with(name), "{who}: {why}");
         assert!(!why.contains(" mm"), "{who}: {why}");
     }
     assert_eq!(

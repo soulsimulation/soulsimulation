@@ -4407,6 +4407,44 @@ fn hidden_from(tree: &Tree, kinds: &Json, id: Id, body: Id) -> bool {
     crate::closed::Closed::of(kinds.obj().unwrap_or(&[])).hides_from(tree, id, body)
 }
 
+/// The thing inside a closed container, seen by anybody or not ([`crate::closed::Closed::hides`]), that form `form` on
+/// `node` puts the actor's own body in a place of (an effect that reparents `actor`): `node`, or the thing of a place an
+/// argument names (#8878).
+fn into_out_of_sight(
+    tree: &Tree,
+    kinds: &Json,
+    entry: &Json,
+    form: &str,
+    node: Id,
+    all: &skills::form_runner::Args,
+) -> Option<Id> {
+    let effects = entry.get("forms")?.get(form)?.get("effects")?.arr()?;
+    let moves_actor = effects.iter().any(|e| {
+        e.get("change").and_then(Json::str) == Some("reparent")
+            && e.get("what").and_then(Json::str) == Some("actor")
+    });
+    if !moves_actor {
+        return None;
+    }
+    let closed = crate::closed::Closed::of(kinds.obj().unwrap_or(&[]));
+    let slots = all.values().filter_map(|a| match a {
+        skills::form_runner::Arg::Slot(on, _) => Some(*on),
+        _ => None,
+    });
+    std::iter::once(node)
+        .chain(slots)
+        .find(|t| closed.hides(tree, *t))
+}
+
+/// `place-out-of-sight`'s words: why a body may not sit or lie on `on`, and the way on.
+fn out_of_sight_words(on: Id) -> String {
+    format!(
+        "{} is inside a closed container: a body there would show everybody where it is; next: take it out, then ask \
+         again",
+        replica::world_model::show(on)
+    )
+}
+
 /// The name of slot `slot` (1, 2, ... in its entry's order) of `thing`, by its entry.
 fn slot_name(tree: &Tree, kinds: &Json, thing: Id, slot: u64) -> Option<String> {
     let n = tree.node(tree.handle(thing)?)?;
@@ -5748,15 +5786,26 @@ impl Acts {
                     continue;
                 }
             };
-            // #8878: so is a thing the caller names, or the thing whose place it names, kept from the Soul so.
-            let named_hidden = all.values().find_map(|a| match a {
-                skills::form_runner::Arg::Node(t) | skills::form_runner::Arg::Slot(t, _) => {
-                    (by_soul && hidden_from(tree, &self.kinds, *t, body)).then_some(*t)
+            // #8878: so is a thing the caller names that is kept from the Soul so; a place it names on such a thing is
+            // answered as a place of a thing not in the world is (#8745): no such slot.
+            let hidden = |t: &Id| hidden_from(tree, &self.kinds, *t, body);
+            let named_hidden = all.iter().find_map(|(key, a)| match a {
+                skills::form_runner::Arg::Node(t) if hidden(t) => {
+                    Some(refusal("thing-missing", gone_words(*t)))
+                }
+                skills::form_runner::Arg::Slot(on, s) if hidden(on) => {
+                    Some(refusal("slot-unknown", format!("{key}: slot {s}")))
                 }
                 _ => None,
             });
-            if let Some(t) = named_hidden {
-                first.get_or_insert(refusal("thing-missing", gone_words(t)));
+            if let Some(r) = named_hidden.filter(|_| by_soul) {
+                first.get_or_insert(r);
+                continue;
+            }
+            // #8878, from #8882: a body that sits or lies in a place of a thing inside a closed container would name
+            // that thing to everybody by its pose. Refused before anything starts, also to a Soul that sees in.
+            if by_soul && let Some(on) = into_out_of_sight(tree, &self.kinds, entry, form, *node, &all) {
+                first.get_or_insert(refusal("place-out-of-sight", out_of_sight_words(on)));
                 continue;
             }
             let mut ambiguous = None;

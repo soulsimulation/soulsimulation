@@ -1148,31 +1148,43 @@ fn at_locker(
 /// Where a body stands in `now`, µm.
 fn stands_on(now: &Replica, who: Id) -> Vec3 {
     let t = now.tree();
-    t.node(t.handle(who).unwrap()).unwrap().place().unwrap().position
+    t.node(t.handle(who).unwrap())
+        .unwrap()
+        .place()
+        .unwrap()
+        .position
 }
 
 /// #8878: what a Soul asks of a thing in a closed locker that is not opened to it, beside it or 8 m off, with a way
 /// there or with none, held in the hand or not, is answered one way for each thing it asks about: as a thing not in the
-/// world, before any walk, naming nothing but what it asked for. The issue's case is the held tag put into the hidden
-/// tray with no way near (`souls:no-way` and the tray's coordinates on main); a form that needs nothing in the hand and
-/// names the hidden tray's place walked to its stand point; one whose thing the world chose was refused far off and
-/// begun near. The locker's owner keeps the full answer.
+/// world (a place on it: as a place of one), before any walk, naming nothing but what it asked for. The issue's case is
+/// the held tag put into the hidden tray with no way near (`souls:no-way` and the tray's coordinates on main); a form
+/// that needs nothing in the hand and names the hidden tray's place walked to its stand point; one whose thing the world
+/// chose was refused far off and begun near. The locker's owner keeps the full answer.
 #[test]
 fn i8878_a_hidden_thing_is_answered_the_same_near_or_far() {
     let (tray, tag) = (id(160), id(153));
     type Act = fn(&mut Laid) -> Result<(), (String, String)>;
-    // What is asked, what the locker holds, and the thing the answer is about.
-    let acts: [(&str, Act, (Id, &str)); 5] = [
-        ("take the hidden tag", |w| w.one(1, 1_200, w1(), "test:take", id(153), none()), (tag, TAG)),
+    // What is asked, what the locker holds, and the answer: that to a thing, or a place of one, not in the world.
+    let slot_unknown = ("slot-unknown".to_owned(), "hook: slot 2".to_owned());
+    let acts: [(&str, Act, (Id, &str), (String, String)); 5] = [
+        (
+            "take the hidden tag",
+            |w| w.one(1, 1_200, w1(), "test:take", id(153), none()),
+            (tag, TAG),
+            gone(tag),
+        ),
         (
             "put a held tag in the hidden tray",
             |w| take_then(w, w1(), tags()[0], "test:stow", id(160), none()),
             (tray, TRAY),
+            gone(tray),
         ),
         (
             "tuck a loose tag the world chooses into the hidden tray",
             |w| w.one(1, 1_200, w1(), "test:tuck", id(160), none()),
             (tray, TRAY),
+            gone(tray),
         ),
         (
             "tuck a loose tag named into the hidden tray",
@@ -1187,26 +1199,44 @@ fn i8878_a_hidden_thing_is_answered_the_same_near_or_far() {
                 w.one(1, 1_200, w1(), "test:tuck", id(160), named)
             },
             (tray, TRAY),
+            gone(tray),
         ),
         (
             "slide a loose tag onto the hidden tray's place, needing no hand",
-            |w| w.one(1, 1_200, w1(), "test:slide", tags()[0], place("hook", id(160), 2)),
+            |w| {
+                w.one(
+                    1,
+                    1_200,
+                    w1(),
+                    "test:slide",
+                    tags()[0],
+                    place("hook", id(160), 2),
+                )
+            },
             (tray, TRAY),
+            slot_unknown,
         ),
     ];
-    for (what, act, holds) in acts {
-        let about = holds.0;
+    for (what, act, holds, answer) in acts {
         let mut owners = Vec::new();
         for far in [Far::Near, Far::Way, Far::NoWay] {
             let (got, moved) = at_locker(far, false, holds, act);
             println!("#8878 {what}, {far:?}: {got:?}, walked {moved} µm");
-            assert_eq!(got, Err(gone(about)), "{what}, {far:?}");
+            assert_eq!(got.as_ref().err(), Some(&answer), "{what}, {far:?}");
             assert!(moved < 50_000, "{what}, {far:?}: walked {moved} µm");
             owners.push((far, at_locker(far, true, holds, act)));
         }
         // The owner: as before, so at least near and far differ, and never as a thing not in the world.
         println!("#8878 {what}, owner: {owners:?}");
-        assert!(owners.iter().all(|(_, (got, _))| got.as_ref().err() != Some(&gone(about))), "{what}: {owners:?}");
-        assert_ne!(owners[0].1, owners[2].1, "{what}: the owner is told near from far: {owners:?}");
+        assert!(
+            owners
+                .iter()
+                .all(|(_, (got, _))| got.as_ref().err() != Some(&answer)),
+            "{what}: {owners:?}"
+        );
+        assert_ne!(
+            owners[0].1, owners[2].1,
+            "{what}: the owner is told near from far: {owners:?}"
+        );
     }
 }

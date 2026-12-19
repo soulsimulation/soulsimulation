@@ -5056,7 +5056,9 @@ fn i8531_an_act_on_a_thing_gone_says_so_and_the_way_on() {
     println!("#8531 an act on a thing gone: {refused:?}: {words}");
     assert_eq!(refused, Err("thing-missing".to_owned()));
     assert!(
-        words.contains(" is not in the world (gone since it was seen, or never was)")
+        words.contains(
+            " is not in the world as you see it (gone since it was seen, out of sight, or never was)"
+        )
             && words.contains("; next: find one like it"),
         "what is missing and the way on: {words}"
     );
