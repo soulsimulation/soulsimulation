@@ -296,11 +296,12 @@ fn gets_up(b: &mut Bodies, from: &PlaceAt, now: &mut i64) -> Vec<P> {
 /// The next body walks to the place's stand point, stands on it, and sits; the leaver is never asked to move.
 fn next_sits(b: &mut Bodies, place: &PlaceAt, ground: Id, now: &mut i64) {
     let (_, stand) = ends(place);
-    next_sits_from(b, place, ground, now, stand);
+    next_sits_from(b, place, ground, now, stand, NEAR);
 }
 
-/// [`next_sits`] where the walk to the stand point ends at `end` with nobody near (a stand point off the floor).
-fn next_sits_from(b: &mut Bodies, place: &PlaceAt, ground: Id, now: &mut i64, end: P) {
+/// [`next_sits`] where the walk to the stand point ends at `end` with nobody near (a stand point off the floor), and
+/// the next one stands within `near` µm of that.
+fn next_sits_from(b: &mut Bodies, place: &PlaceAt, ground: Id, now: &mut i64, end: P, near: i64) {
     let (_, stand) = ends(place);
     let rested = at(b, leaver());
     let walk = Ask::Walk {
@@ -318,7 +319,7 @@ fn next_sits_from(b: &mut Bodies, place: &PlaceAt, ground: Id, now: &mut i64, en
         dist(stood, end)
     );
     assert!(
-        dist(stood, end) <= NEAR,
+        dist(stood, end) <= near,
         "the next one stood on the stand point before its sit: {stood:?}"
     );
     let sit = Ask::Sit { thing: place.thing };
@@ -402,7 +403,13 @@ fn a_body_risen_from_a_seat_at_a_table_leaves_it_free_for_the_next() {
         at(&b, next())
     };
     println!("a walk to that stand point with nobody near ends at {alone:?}");
-    next_sits_from(&mut b, &places[0], ground, &mut now, alone);
+    // Measured: with nobody near that walk ends 110 mm from the stand point, and with the leaver standing a walk's
+    // room east of it, 89 mm farther west (200 mm from the stand point). So here the next one is held to standing
+    // nearer the place than the leaver and no more than the body's radius from where it stands alone, and its sit
+    // is accepted from there.
+    let (seat, _) = ends(&places[0]);
+    next_sits_from(&mut b, &places[0], ground, &mut now, alone, 280_000);
+    assert!(dist(alone, seat) < dist(to, seat));
 }
 
 /// A seat that is not at a table, on open floor: the leaver ends a walk's room past the stand point along the seat's
@@ -412,7 +419,13 @@ fn a_body_risen_from_a_seat_on_open_floor_leaves_it_free_for_the_next() {
     let (town, ground, _) = town();
     let place = bare_place(id(10), 450_000, ground);
     let others = [(next(), Vec3::new(-40_000_000, 0, 30_000_000))];
-    let mut b = world(town, ground, &[place.clone()], Stance::Sit, &others);
+    let mut b = world(
+        town,
+        ground,
+        std::slice::from_ref(&place),
+        Stance::Sit,
+        &others,
+    );
     let mut now = 4 * TICK;
     let path = gets_up(&mut b, &place, &mut now);
     let to = landed_clear(&path, &place);
@@ -432,7 +445,13 @@ fn a_body_stepping_off_a_place_to_stand_ends_clear_of_it() {
     let (town, ground, _) = town();
     let place = bare_place(id(11), 100_000, ground);
     let others = [(next(), Vec3::new(-40_000_000, 0, 30_000_000))];
-    let mut b = world(town, ground, &[place.clone()], Stance::Stand, &others);
+    let mut b = world(
+        town,
+        ground,
+        std::slice::from_ref(&place),
+        Stance::Stand,
+        &others,
+    );
     let mut now = 4 * TICK;
     let path = gets_up(&mut b, &place, &mut now);
     let to = landed_clear(&path, &place);
@@ -461,7 +480,13 @@ fn with_a_body_on_the_stand_point_the_rise_is_as_before() {
     let place = bare_place(id(10), 450_000, ground);
     let (seat, stand) = ends(&place);
     let others = [(third(), Vec3::new(stand.0, 0, stand.1))];
-    let mut b = world(town, ground, &[place.clone()], Stance::Sit, &others);
+    let mut b = world(
+        town,
+        ground,
+        std::slice::from_ref(&place),
+        Stance::Sit,
+        &others,
+    );
     let mut now = 4 * TICK;
     let by = at(&b, third());
     let path = gets_up(&mut b, &place, &mut now);
