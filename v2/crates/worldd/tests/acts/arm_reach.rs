@@ -251,6 +251,7 @@ fn take(s: Scene, tag: &str, first: fn(&mut Client)) -> Taken {
                     .act("test:take", Some(thing()), BTreeMap::new())
                     .map(|_| ());
                 let words = a.detail().unwrap_or_default();
+                stands_still(&run);
                 let r = run.replay_on(made(s));
                 run.stop();
                 let taken = Taken {
@@ -267,6 +268,41 @@ fn take(s: Scene, tag: &str, first: fn(&mut Client)) -> Taken {
             .join()
             .expect("the scene's thread")
     })
+}
+
+/// Waits until the log has the first walker standing still: its last motion record there has no speed. The answer
+/// to a take is sent in the tick the walk ends and the hand takes; the body's stop is written after it, and until
+/// then the log has the last keyframe of the walk (one every 200 ms), up to four ticks short of where the body
+/// took. A place read before the stop is not where the take was made.
+fn stands_still(run: &Run) {
+    let still = || {
+        let log = run.store.0.lock().unwrap().bytes.clone();
+        let mut speed = Vec3::ZERO;
+        for rec in recover(&log).unwrap().records {
+            if sim::recorder::is_input(&rec) {
+                continue;
+            }
+            for e in Part::read(&rec).unwrap().effects {
+                let Body::Changes(cs) = &e.body else { continue };
+                for c in cs {
+                    if let Change::Motion(h) = &c.change
+                        && h.node == w1()
+                    {
+                        speed = h.linear;
+                    }
+                }
+            }
+        }
+        speed == Vec3::ZERO
+    };
+    let asked = std::time::Instant::now();
+    while !still() {
+        assert!(
+            asked.elapsed() < Duration::from_secs(5),
+            "the first walker's stop is in the log within 5 s of the answer"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn nothing(_: &mut Client) {}
