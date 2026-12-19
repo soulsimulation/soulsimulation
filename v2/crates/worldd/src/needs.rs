@@ -277,23 +277,21 @@ impl State<'_> {
         Some(out)
     }
 
-    /// The actor's body: its family's hands, each its occupant (a child of the hand's slot) or null; a two-handed
-    /// thing held fills a second hand. Returns what the hands hold.
+    /// The actor's body: its family's hands, each its occupant (a child of the hand's slot) or null. A hand that is not
+    /// free by [`sim::slots::hands::free_of`] holds what takes it: a two-handed thing held fills a second hand, and a
+    /// crew's load or a part held up the hands its grip takes (#8867), so a need of a free hand is decided as a take
+    /// is. Returns what the hands hold, a load not among them: it is the crew's, never the actor's to put or use.
     fn actor(&mut self) -> Vec<Id> {
-        let hands: Vec<u64> = self
+        let all: Vec<sim::slots::hands::Hand> = self
             .bodies
             .and_then(|b| b.runner.controller.claims(self.body))
-            .map(|c| {
-                sim::slots::hands::hands(c.family())
-                    .iter()
-                    .map(|h| h.slot)
-                    .collect()
-            })
+            .map(|c| sim::slots::hands::hands(c.family()))
             .unwrap_or_default();
-        let mut held: Vec<Option<Id>> = hands
+        let mut held: Vec<Option<Id>> = all
             .iter()
-            .map(|s| sim::slots::hands::in_slot(self.tree, self.body, *s))
+            .map(|h| sim::slots::hands::in_slot(self.tree, self.body, h.slot))
             .collect();
+        let things: Vec<Id> = held.iter().flatten().copied().collect();
         let two = |s: &Self, t: Id| {
             let kind = s.tree.handle(t).and_then(|h| s.tree.node(h));
             kind.and_then(|n| s.entry(n.kind().as_str()).cloned())
@@ -305,18 +303,29 @@ impl State<'_> {
                 })
                 .unwrap_or(false)
         };
-        let things: Vec<Id> = held.iter().flatten().copied().collect();
-        for t in &things {
-            if two(self, *t)
-                && let Some(free) = held.iter_mut().find(|h| h.is_none())
-            {
-                *free = Some(*t);
+        let on = sim::slots::hands::on_load(self.tree, self.body);
+        let free = sim::slots::hands::free_of(
+            &all,
+            |slot| sim::slots::hands::in_slot(self.tree, self.body, slot),
+            |t| if two(self, t) { 2 } else { 1 },
+            on.map_or(0, |on| on.hands),
+        );
+        // Each hand taken but empty, by the two-handed things held first, then by the load.
+        let mut takers = things
+            .iter()
+            .filter(|t| two(self, **t))
+            .copied()
+            .chain(on.map(|on| on.load).into_iter().cycle())
+            .take(all.len());
+        for (h, slot) in held.iter_mut().zip(&all) {
+            if h.is_none() && !free.iter().any(|f| f.slot == slot.slot) {
+                *h = takers.next();
             }
         }
-        let hands = hands
+        let hands = all
             .iter()
             .zip(&held)
-            .map(|(s, h)| (s.to_string(), h.map_or(Value::Null, |t| Value::Str(key(t)))))
+            .map(|(h, t)| (h.slot.to_string(), t.map_or(Value::Null, |t| Value::Str(key(t)))))
             .collect();
         // A body that is a node of the tree is read as one (a form done on the body itself reads its kind).
         let mut out = self
@@ -660,6 +669,13 @@ pub fn check(
                 replica::world_model::show(thing)
             ),
         });
+    }
+    // #8867: a hand on a crew's load, or on a part held up, is freed by leaving the crew, never by a put.
+    if name == "no_free_hand"
+        && let Some(on) = sim::slots::hands::on_load(tree, body)
+    {
+        let detail = sim::slots::hands::hands_on_load(body, on).detail;
+        return Err(Refusal { name, detail });
     }
     Err(Refusal { name, detail })
 }

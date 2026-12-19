@@ -7934,8 +7934,15 @@ impl Clock {
                 let Err(r) = self.commit_free(group.clone()) else {
                     continue;
                 };
+                // #8867: a give refused here keeps its offer.
+                if let (Some(id), Some(e)) = (of, self.engine.as_mut()) {
+                    e.give_unwritten(id);
+                }
                 self.group_refused(of, group, &r, false, now);
             }
+        }
+        if let Some(e) = self.engine.as_mut() {
+            e.gives_written();
         }
         // #5374: the start's bay waits, each in a part of its own: a refusal takes nothing else with it.
         let waits = self

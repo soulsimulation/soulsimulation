@@ -95,27 +95,54 @@ pub fn in_slot(tree: &Tree, parent: Id, slot: u64) -> Option<Id> {
         .map(|n| n.id())
 }
 
-/// The hands a thing of kind `kind` (full name) occupies when held: 1 or 2, or none when it is not held in a hand.
-pub fn occupies(rules: &Rules, kind: &str) -> Option<u8> {
-    rules.kinds.get(kind).and_then(|k| k.hands)
+/// The hands a thing of kind `kind` (full name) occupies when held: 1 or 2, or none when it is not held in a hand. A
+/// kind the world's boot rules do not hold is read where the world defines it (#8867: a creator's two-handed kind was
+/// counted as one).
+pub fn occupies(tree: &Tree, rules: &Rules, kind: &str) -> Option<u8> {
+    match rules.kinds.get(kind) {
+        Some(k) => k.hands,
+        None => replica::kinds::defined::kind_named(tree, kind).and_then(|k| k.hands),
+    }
 }
 
-/// `body`'s hands that are free: their slot holds nothing, and no two-handed thing held in another hand counts them.
+/// `body`'s hands that are free, as the tree stands (#8867): the one answer to whether a body has a hand free. A hand is
+/// free when its slot holds nothing, no two-handed thing held in another hand takes it too, and no crew's load or
+/// part held up takes it ([`on_load`], the hands its grip takes). Every question of a free hand asks this, or
+/// [`free_of`] where it reads what a hand holds from elsewhere.
 pub fn free_hands(tree: &Tree, rules: &Rules, body: Id, all: &[Hand]) -> Vec<Hand> {
+    let fills = |t: Id| {
+        let kind = tree.handle(t).and_then(|x| tree.node(x));
+        if kind.is_some_and(|n| occupies(tree, rules, n.kind().as_str()) == Some(2)) {
+            2
+        } else {
+            1
+        }
+    };
+    free_of(
+        all,
+        |slot| in_slot(tree, body, slot),
+        fills,
+        on_load(tree, body).map_or(0, |on| on.hands),
+    )
+}
+
+/// [`free_hands`] with what each hand's slot holds read by `held`, the hands a thing held takes by `fills` (one or two),
+/// and `load` hands taken by a crew's load ([`on_load`]). A thing held, or a load, takes the free hands last in `all`.
+pub fn free_of(
+    all: &[Hand],
+    held: impl Fn(u64) -> Option<Id>,
+    fills: impl Fn(Id) -> usize,
+    load: usize,
+) -> Vec<Hand> {
     let mut free = Vec::new();
-    let mut second = 0usize;
+    let mut more = load;
     for h in all {
-        match in_slot(tree, body, h.slot) {
+        match held(h.slot) {
             None => free.push(h.clone()),
-            Some(t) => {
-                let kind = tree.handle(t).and_then(|x| tree.node(x));
-                if kind.is_some_and(|n| occupies(rules, n.kind().as_str()) == Some(2)) {
-                    second += 1;
-                }
-            }
+            Some(t) => more += fills(t).saturating_sub(1),
         }
     }
-    free.truncate(free.len().saturating_sub(second));
+    free.truncate(free.len().saturating_sub(more));
     free
 }
 
@@ -150,7 +177,7 @@ pub fn on_load(tree: &Tree, body: Id) -> Option<OnLoad> {
 }
 
 /// `hands-full` for a body whose hands are on a crew's load (#8800), with the way out.
-fn hands_on_load(body: Id, on: OnLoad) -> Refusal {
+pub fn hands_on_load(body: Id, on: OnLoad) -> Refusal {
     Refusal {
         name: "hands-full",
         detail: format!(
@@ -180,8 +207,13 @@ pub fn free_for_grip(
 ) -> R<()> {
     let need = need.min(all.len());
     let free = free_hands(tree, rules, body, all).len();
-    if free >= need || on_load(tree, body).is_some_and(|on| on.load == load) {
+    let on = on_load(tree, body);
+    if free >= need || on.is_some_and(|on| on.load == load) {
         return Ok(());
+    }
+    // #8867: hands on another crew's load are counted as full; leaving that crew frees them.
+    if let Some(on) = on {
+        return Err(hands_on_load(body, on));
     }
     let held: Vec<String> = all
         .iter()
@@ -242,11 +274,11 @@ pub fn still_off_load(c: &Controller, tree: &Tree, rules: &Rules, effects: &[Eff
         // What its hands hold once all of these are written, each thing by the hands it takes.
         let takes = |thing: Id, made: Option<&str>| {
             let hands = match made {
-                Some(kind) => occupies(rules, kind),
+                Some(kind) => occupies(tree, rules, kind),
                 None => tree
                     .handle(thing)
                     .and_then(|h| tree.node(h))
-                    .and_then(|n| occupies(rules, n.kind().as_str())),
+                    .and_then(|n| occupies(tree, rules, n.kind().as_str())),
             };
             usize::from(hands.unwrap_or(1).max(1))
         };
@@ -546,7 +578,7 @@ impl Holding {
             return refuse("take-needs-hands", format!("{} has no hands", show(body)));
         }
         let (kind, ..) = node_of(cx.tree, thing, None)?;
-        let Some(need) = occupies(&cx.log.rules, kind.as_str()) else {
+        let Some(need) = occupies(cx.tree, &cx.log.rules, kind.as_str()) else {
             return refuse(
                 "thing-not-carried",
                 format!("{} is not held in a hand", show(thing)),
@@ -556,6 +588,10 @@ impl Holding {
         not_held_by_another(cx.c, frame_of(cx.tree, thing), body, thing)?;
         let free = free_hands(cx.tree, &cx.log.rules, body, &all);
         if free.len() < usize::from(need) {
+            // #8867: a hand on a crew's load is full too; the way out is to leave the crew.
+            if let Some(on) = on_load(cx.tree, body) {
+                return Err(hands_on_load(body, on));
+            }
             return refuse(
                 "hands-full",
                 format!("{} has {} free of {need} needed", show(body), free.len()),

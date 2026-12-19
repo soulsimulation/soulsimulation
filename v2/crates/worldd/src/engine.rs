@@ -9815,6 +9815,18 @@ impl Engine {
         std::mem::take(&mut self.out)
     }
 
+    /// The gives in what [`Engine::out`] gave are written, all but those refused ([`Engine::give_unwritten`]) (#8867).
+    pub fn gives_written(&mut self) {
+        self.activities.gives_written();
+    }
+
+    /// The give accepted by `intent` was refused where it is written (#8867): its offer stands as it was.
+    pub fn give_unwritten(&mut self, intent: Id) {
+        if let Err(r) = self.activities.give_unwritten(&mut self.due, intent) {
+            eprintln!("worldd: a refused give's offer was not kept: {r}");
+        }
+    }
+
     /// The start's bay waits (#5374), and those after a creator's edit (E209), each to be written in a part of its
     /// own, never with the tick's other entries.
     pub fn start_waits(&mut self) -> Vec<Effect> {

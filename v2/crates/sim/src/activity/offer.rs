@@ -136,6 +136,9 @@ pub(super) struct Offers {
     /// #7343: the offers that ended because their kind was withdrawn ([`Activities::end_withdrawn_offers`]): an
     /// answer to one is refused `kind-withdrawn`.
     pub(super) withdrawn: BTreeSet<Id>,
+    /// #8867: each give accepted and not yet written, by the accept's intent: its offer as it was, and its node's
+    /// activity, put back if the give is refused where it is written ([`Activities::give_unwritten`]).
+    giving: BTreeMap<Id, (Id, Open, Option<super::Live>)>,
 }
 
 /// The bodies in `room` at this instant: its children that the controller drives. An offer to a room asks these.
@@ -780,12 +783,14 @@ impl Activities {
                 name: "give.not-held",
                 detail: format!("{} is gone", show(thing)),
             })?;
-        let needs = usize::from(occupies(&self.rules, &kind).unwrap_or(1).max(1));
+        let needs = usize::from(occupies(tree, &self.rules, &kind).unwrap_or(1).max(1));
         let Some(hand) = free.first().filter(|_| free.len() >= needs) else {
-            return refuse(
-                "give.no-free-hand",
-                format!("{} has no free hand", show(body)),
-            );
+            // #8867: a hand on a crew's load is not free either; leaving the crew frees it.
+            let detail = match crate::slots::hands::on_load(tree, body) {
+                Some(on) => crate::slots::hands::hands_on_load(body, on).detail,
+                None => format!("{} has no free hand", show(body)),
+            };
+            return refuse("give.no-free-hand", detail);
         };
         let to = Frame {
             node: body,
@@ -809,11 +814,39 @@ impl Activities {
         // then the offer's end with the event, as a decline ends it. Every check is made before either is written.
         self.emit_part(tree, by, moved.to_vec())?;
         self.emit(tree, node, o.audience, by, GIVEN, fields, changes)?;
-        self.live.remove(&offer);
-        self.offers.open.remove(&offer);
+        // #8867: kept until the give is written; refused there, the offer stands as it was.
+        let live = self.live.remove(&offer);
+        if let Some(open) = self.offers.open.remove(&offer) {
+            self.offers.giving.insert(ask.intent, (offer, open, live));
+        }
         self.offers.timers.remove(&o.timer);
         due.cancel((o.expires, o.timer));
         Ok(offer)
+    }
+
+    /// The gives accepted since the last call are written (#8867): their offers are over.
+    pub fn gives_written(&mut self) {
+        self.offers.giving.clear();
+    }
+
+    /// The give accepted by `intent` was refused where it is written (#8867): nothing of it was written, so its offer
+    /// stands as it was, open to the bodies asked until it lapses at its own time.
+    pub fn give_unwritten(&mut self, due: &mut DueList, intent: Id) -> R<()> {
+        let Some((offer, open, live)) = self.offers.giving.remove(&intent) else {
+            return Ok(());
+        };
+        self.offers.timers.insert(open.timer, offer);
+        if let Some(live) = live {
+            self.live.insert(offer, live);
+        }
+        let timer = Timer {
+            node: open.asker,
+            id: open.timer,
+            due: open.expires,
+            name: name(OFFER_TIMER),
+        };
+        self.offers.open.insert(offer, open);
+        due.set(timer)
     }
 
     /// `ask.soul`, asked with `body`, declines `offer`: `souls:offer-declined`, addressed to the asker. When every body
