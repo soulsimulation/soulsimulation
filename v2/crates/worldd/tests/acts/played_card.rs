@@ -142,7 +142,7 @@ fn table_with(pack: u64, pile: u64) -> Game {
 /// `k`'s act `verb` at the table is refused and moves no card; the words it is refused with.
 fn refused(g: &mut Game, k: usize, verb: &str) -> String {
     let was = cards(&g.now());
-    let mut a = g.all(vec![(k, verb, Some(wheel()), BTreeMap::new())], 200);
+    let mut a = g.all_said(vec![(k, verb, Some(wheel()), BTreeMap::new())], 200);
     let why = a.remove(0).expect_err("refused");
     println!("#8880 {verb}: {why}");
     assert_eq!(cards(&g.now()), was, "{verb}: nothing moved");
@@ -227,8 +227,12 @@ fn i8880_a_kept_hand_survives_a_restart_and_is_played() {
     assert_eq!(cards(&g.now()), (52, 0, [2, 0, 0]), "after the restart");
     g.ok(0, "test:sit_in", 400);
     g.ok(0, "test:deal", 20);
+    // Until the gap #8880 leaves (one who holds a kept hand is still dealt another as it sits in), the kept hand is
+    // named as the card's hand, the form's one argument.
     for left in [1, 0] {
-        g.ok(0, "test:play_card", 60);
+        let play = (0, "test:play_card", Some(wheel()), p(&[(1, kept.to_value())]));
+        let a = g.all(vec![play], 60);
+        assert!(a[0].is_ok(), "the kept hand's card: {a:?}");
         assert_eq!(
             count(&g.now(), kept, 28, 0),
             left,
@@ -258,12 +262,12 @@ fn i8880_a_seat_its_last_player_still_stands_by_is_refused_with_a_step_that_work
         400,
     );
     println!("#8880 the freed seat: {a:?}");
+    assert_eq!(a, vec![Err("place-way-taken".to_owned())], "refused while it stands there");
     let off = (1, "eden:walk", Some(ground()), point(start_of(0)));
     let walked = g.all(vec![off], 600);
     println!("#8880 the leaver walks off: {walked:?}");
-    if a[0].is_err() {
-        g.ok(0, "test:sit_in", 400);
-    }
+    // The step it names, the way taken, works: once that one has walked off, the same act is done.
+    g.ok(0, "test:sit_in", 400);
     assert!(seated(&g.now(), member(0)));
     g.world.stop();
 }

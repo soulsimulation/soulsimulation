@@ -247,6 +247,27 @@ impl Game {
     /// The acts `sent` all arriving at the next tick, the world then run `ticks` on:
     /// their final answers.
     pub(super) fn all(&mut self, sent: Vec<Sent>, ticks: i64) -> Vec<Result<Vec<u64>, String>> {
+        self.answered(sent, ticks, false)
+    }
+
+    /// [`Game::all`], each refusal its reason and then, after `": "`, the words the world sends with it.
+    pub(super) fn all_said(&mut self, sent: Vec<Sent>, ticks: i64) -> Vec<Result<Vec<u64>, String>> {
+        self.answered(sent, ticks, true)
+    }
+
+    fn answered(&mut self, sent: Vec<Sent>, ticks: i64, said: bool) -> Vec<Result<Vec<u64>, String>> {
+        let words = |f: &[u8]| -> String {
+            let Ok(Value::Map(m)) = decode(f).map(|d| d.value) else {
+                return String::new();
+            };
+            match m.get(&2) {
+                Some(Value::Map(a)) => match a.get(&8) {
+                    Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                    _ => String::new(),
+                },
+                _ => String::new(),
+            }
+        };
         let (tx, rx) = std::sync::mpsc::channel();
         let n = sent.len();
         for (k, verb, target, args) in sent {
@@ -265,7 +286,10 @@ impl Game {
         let out: Vec<_> = rx
             .try_iter()
             .filter(|f| answers::progress_of(f).is_none())
-            .map(|f| answer_in(&f).1)
+            .map(|f| match answer_in(&f).1 {
+                Err(why) if said => Err(format!("{why}: {}", words(&f))),
+                r => r,
+            })
             .collect();
         assert_eq!(out.len(), n, "every act answered: {out:?}");
         out
