@@ -332,7 +332,10 @@ fn tag_of(own: &[Vec<i64>], ring: &[[i64; 2]; 4]) -> &'static str {
 
 /// What became of a body of `size` sent up each flight and down again: for each flight, `Ok` or where and why it
 /// stopped.
-fn climbs(text: &str, room: bool, size: Size) -> Vec<(Flight, Result<(), String>)> {
+/// Each flight, and `Ok` or where and why the body stopped.
+type Climbs = Vec<(Flight, Result<(), String>)>;
+
+fn climbs(text: &str, room: bool, size: Size) -> Climbs {
     let im = import_eden::load(text).expect("Eden loads");
     let (mut t, _) = common::town_reading(im, b"souls/cottage-stairs/1", room);
     t.prepare_classes([size]).unwrap();
@@ -343,7 +346,7 @@ fn climbs(text: &str, room: bool, size: Size) -> Vec<(Flight, Result<(), String>
     };
     let mut r = Runner::new(TICK);
     let mut ladder = Ladder::new();
-    let mut out: Vec<(Flight, Result<(), String>)> = Vec::new();
+    let mut out: Climbs = Vec::new();
     let mut walking: Vec<(usize, Id, [Vec3; 2])> = Vec::new();
     for (k, fl) in all.iter().enumerate() {
         let ends = fl.floors.map(|f| middle(&t, size, f));
@@ -414,7 +417,7 @@ fn climbs(text: &str, room: bool, size: Size) -> Vec<(Flight, Result<(), String>
                 if out[k].1.is_err() {
                     continue;
                 }
-                let body = r.controller.body(who).unwrap().clone();
+                let body = *r.controller.body(who).unwrap();
                 match walk(&mut r, &mut t, body, SPEED, all[k].floors[0], lo) {
                     Ok(legs) => ladder.add(who, who, SPEED, all[k].floors[0], lo, legs),
                     Err(e) => out[k].1 = Err(format!("down: {}: {}", e.name, e.detail)),
@@ -453,16 +456,15 @@ fn i8883_each_size_up_and_down_every_eden_cottage_flight() {
         .into_iter()
         .flat_map(|room| SIZES.map(|s| (room, s)))
         .collect();
-    let results: Vec<((bool, Size), Vec<(Flight, Result<(), String>)>)> =
-        std::thread::scope(|scope| {
-            let hs: Vec<_> = (jobs.iter())
-                .map(|&(room, size)| {
-                    let text = &text;
-                    scope.spawn(move || ((room, size), climbs(text, room, size)))
-                })
-                .collect();
-            hs.into_iter().map(|h| h.join().unwrap()).collect()
-        });
+    let results: Vec<((bool, Size), Climbs)> = std::thread::scope(|scope| {
+        let hs: Vec<_> = (jobs.iter())
+            .map(|&(room, size)| {
+                let text = &text;
+                scope.spawn(move || ((room, size), climbs(text, room, size)))
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
     let mut wrong = Vec::new();
     for ((room, size), rows) in &results {
         let ok = rows.iter().filter(|r| r.1.is_ok()).count();
