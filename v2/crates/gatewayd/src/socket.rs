@@ -21,6 +21,7 @@ use replica::intents::{Answer, Hello, PROTOCOL, answer_hello};
 
 use crate::Gateway;
 use crate::floor;
+use crate::mailbox;
 use crate::receipts::{Outcome, Who};
 use crate::resume::Cursor;
 use crate::times;
@@ -939,7 +940,7 @@ fn take_intent(
         return refuse(gw, grant, actor, intent.sequence, reason).map(|a| (a, true));
     }
     let left = intent.expiry.saturating_sub(unix_us());
-    let (sequence, verb) = (intent.sequence, intent.verb.clone());
+    let (sequence, told) = (intent.sequence, mailbox::told_as(&intent));
     // #5006: on a creator's grant, which several sockets hold, this intent's answers go to this socket; a sequence
     // another of them sent, out or lately answered, is refused here, on this socket, and never sent. #4978: on a
     // Soul's, one sent after another socket took the grant, or under a sequence another intent went under.
@@ -961,7 +962,7 @@ fn take_intent(
     {
         Sent::Sent => {
             // W10: told to the owner while a message given to this agent is open.
-            gw.sent_intent(&grant.key(), session, sequence, verb.as_str());
+            gw.sent_intent(&grant.key(), session, sequence, told);
             None
         }
         Sent::Restarting => {
