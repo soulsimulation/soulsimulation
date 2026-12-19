@@ -346,8 +346,8 @@ pub struct Bodies {
     /// Each started walk's target, and the point on it when it was sent to one, kept to its end however it ends
     /// (0.133): how far from it a done walk ended is measured then.
     walked_to: BTreeMap<Id, (Id, Option<Vec3>)>,
-    /// How far from its target each done walk ended, mm, until its end is written ([`Bodies::away`]).
-    away_of: BTreeMap<Id, u64>,
+    /// Each done walk's target and how far from it the walk ended, mm, until its end is written ([`Bodies::away`]).
+    away_of: BTreeMap<Id, (Id, u64)>,
     /// Each body's pose as last written to the log ([`Bodies::moved`]).
     logged: BTreeMap<Id, Pose>,
     /// Where each body crossing a link was last written in a tick's record (FOR-FABLE 8): `logged` keeps where it
@@ -2377,13 +2377,18 @@ impl Bodies {
 
     /// What the world knows of `ask` by `body`, for `replica::move_check::check`, the check a client runs (R8).
     /// #8513: whether its target is there is read from the world (a thing made after the walking map was built is in
-    /// it); one out of sight in a closed container is not.
+    /// it); one out of sight in a closed container is not. Its owner may walk to one (#8812), and no more: a body sat or
+    /// lying on a thing names it to everybody by its own pose.
     fn seen(&self, world: Option<&World<'_>>, body: Id, ask: &Ask) -> Seen {
         let t = ask.target();
         Seen {
             has: t.is_some_and(|t| match world {
                 Some(w) => {
-                    !w.hides(t, body)
+                    let hidden = match ask {
+                        Ask::Walk { .. } => w.hides(t, body),
+                        _ => w.closed.hides(w.tree, t),
+                    };
+                    !hidden
                         && (self.slots.place(t).is_some() || w.tree.handle(t).is_some())
                 }
                 None => self.slots.place(t).is_some() || self.town.tree.handle(t).is_some(),
@@ -2446,7 +2451,21 @@ impl Bodies {
 
     /// How far from its target done walk `id` ended, mm, once (0.133): taken when its end is written.
     pub fn away(&mut self, id: Id) -> Option<u64> {
-        self.away_of.remove(&id)
+        self.away_of.remove(&id).map(|(_, mm)| mm)
+    }
+
+    /// [`Bodies::away`] for the walk's end as everybody reads it: none where `tree` has its target in a closed
+    /// container now (#8812), which only those who see in may know of.
+    pub fn away_public(&mut self, tree: &Tree, id: Id) -> Option<u64> {
+        let (target, mm) = self.away_of.remove(&id)?;
+        (!self.closed.hides(tree, target)).then_some(mm)
+    }
+
+    /// [`Bodies::took`] for the move's start as everybody reads it: its target left out where `tree` has it in a
+    /// closed container now (#8812).
+    pub fn took_public(&mut self, tree: &Tree, id: Id) -> Option<(usize, Option<Id>)> {
+        let (rank, target) = self.took(id)?;
+        Some((rank, target.filter(|t| !self.closed.hides(tree, *t))))
     }
 
     /// The walks whose target or end distance is still kept: none once every walk has ended and been written.
@@ -3486,7 +3505,7 @@ impl Bodies {
                         .and_then(|p| self.gap_to(body, t, p))
                         .or_else(|| self.gap_of(world, t, body));
                     if let Some(mm) = gap {
-                        self.away_of.insert(id, mm);
+                        self.away_of.insert(id, (t, mm));
                         // A2-4: the body that has taken its point (#5619), else the other body nearest it, for its end
                         // beside how far short it stood.
                         if self.short.contains(&id)

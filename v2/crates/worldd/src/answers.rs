@@ -6344,8 +6344,8 @@ impl Clock {
     /// Writes the entry of open move `id`: event `event` with `{1: body, 2: how (once it ended; its name's bytes, since
     /// an event's text is a namespaced name), 3: [x, y, z] µm,
     /// 4: the node of its frame}`, where the body stands or sits. A move started also names the candidate of its ranked
-    /// list it took (C14): `5: its rank` (0 the intent's own) and `6: its target`. Its cause is the intent, so the
-    /// receipt finds it.
+    /// list it took (C14): `5: its rank` (0 the intent's own) and `6: its target`, left out when the target is in a
+    /// closed container (#8812: the entry is everybody's). Its cause is the intent, so the receipt finds it.
     fn note(&mut self, id: Id, event: &str, how: Option<&str>, at: Micros) {
         self.note_with(id, event, how, None, at);
     }
@@ -6367,7 +6367,8 @@ impl Clock {
     ) {
         let Some(o) = self.open.get(&id) else { return };
         let mut fields = BTreeMap::from([(1, o.body.to_value())]);
-        if let Some((rank, target)) = self.bodies.as_mut().and_then(|b| b.took(id)) {
+        let tree = self.replica.tree();
+        if let Some((rank, target)) = self.bodies.as_mut().and_then(|b| b.took_public(tree, id)) {
             fields.insert(5, Value::Uint(rank as u64));
             if let Some(t) = target {
                 fields.insert(6, t.to_value());
@@ -9306,8 +9307,13 @@ impl Clock {
         // A walk that ended as near its goal as the crowd there allows says so (A2-4); taken off first, so a move no
         // longer open leaves nothing behind.
         let short = self.bodies.as_mut().is_some_and(|b| b.short.remove(&id));
-        // 0.133: how far from its target a done walk ended, mm, taken however the move ends
-        let away = self.bodies.as_mut().and_then(|b| b.away(id));
+        // 0.133: how far from its target a done walk ended, mm, taken however the move ends; not of one in a closed
+        // container (#8812: its end is everybody's)
+        let tree = self.replica.tree();
+        let away = self
+            .bodies
+            .as_mut()
+            .and_then(|b| b.away_public(tree, id));
         // #5254: a walk to a point that ended short of it, sent again while bodies moved, never answers as arrived.
         let stopped = self
             .bodies

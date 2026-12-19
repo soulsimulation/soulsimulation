@@ -848,3 +848,118 @@ fn i8812_a_walk_to_a_low_boxed_thing_on_open_ground_ends_beside_it() {
         );
     }
 }
+
+/// Every entry of the world's log everybody is sent, in order: those for everyone that touch nothing in a closed
+/// container, by the rule the streams keep to (`worldd::closed::Inside`).
+fn everybodys(r: &Run) -> Vec<replica::effects::Effect> {
+    let entry = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/storage/crate.json"),
+    )
+    .unwrap();
+    let closed =
+        worldd::closed::Closed::of(&[("eden:crate".to_owned(), json::parse(&entry).unwrap())]);
+    assert!(!closed.is_empty(), "the crate is a closed container");
+    let mut inside = worldd::closed::Inside::new(&closed);
+    inside.seed(&r.im.tree);
+    parts(&r.dir)
+        .into_iter()
+        .flat_map(|p| p.effects)
+        .filter(|e| {
+            let hidden = inside.apply(e);
+            !hidden && e.envelope.audience == replica::world_model::Audience::Everyone
+        })
+        .collect()
+}
+
+/// #8812: the Soul a closed container shows its contents to walks to a thing in it. No entry that another Soul is sent
+/// names the thing or says how far from it the walk ended; that other Soul's own walk to it is refused as one to a
+/// node that is not there. The same Soul's walk to a thing in the open names it and its distance, as ever.
+#[test]
+fn i8812_a_walk_to_a_hidden_thing_tells_nobody_else_of_it() {
+    let mut f = json::parse(&world()).unwrap();
+    let Json::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    for (k, v) in top.iter_mut() {
+        match (k.as_str(), v) {
+            ("kinds", Json::Arr(a)) => a.push(
+                json::parse(&format!(
+                    r#"{{"ref": "core-crate@1", "hash": "{}", "name": "core:crate", "form": "point"}}"#,
+                    replica::encode::to_hex(&replica::ids::sha256(b"souls/testworld/core-crate@1"))
+                ))
+                .unwrap(),
+            ),
+            ("things", Json::Arr(a)) => {
+                a.push(
+                    json::parse(
+                        r#"{"id": "crate", "def": "core-crate@1", "ref": "core-crate@1", "parent": null,
+                            "pose": [-4000, 0, 30000, 0], "world": [-4000, 0, 30000, 0], "scale_ppm": 1000000,
+                            "name": "crate", "solids": [[0, 0, 285, 235, 0, 0, 570, 0, 0]]}"#,
+                    )
+                    .unwrap(),
+                );
+                a.push(
+                    json::parse(
+                        r#"{"id": "inside", "def": "core-cup@1", "ref": "core-cup@1", "parent": "crate",
+                            "pose": [0, 100, 0, 0], "scale_ppm": 1000000, "name": "inside"}"#,
+                    )
+                    .unwrap(),
+                );
+            }
+            _ => {}
+        }
+    }
+    let mut r = Run::of("hidden", &f.to_json(), "0,26");
+    let (crate_, inside, ground) = (r.id("crate"), r.id("inside"), r.id("ground"));
+    r.a.done("eden:open", crate_, BTreeMap::new());
+    r.a.done("eden:walk", ground, ground_point(2_000, 24_000));
+    let before = everybodys(&r).len();
+    let went = r.a.act("eden:walk", Some(inside), BTreeMap::new());
+    let refused = r.b.act("eden:walk", Some(inside), BTreeMap::new());
+    assert!(went.is_ok(), "the one it shows its contents to: {went:?}");
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|e| e.starts_with("node-missing")),
+        "{refused:?}"
+    );
+    let at = r.middle("crate");
+    let told = everybodys(&r).split_off(before);
+    let ends = |told: &[replica::effects::Effect], name: &str| -> Vec<BTreeMap<u64, Value>> {
+        told.iter()
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|n| n.name.as_str() == name)
+            .filter(|n| n.fields.get(&1).and_then(|v| read_id(v).ok()) == Some(r.me))
+            .map(|n| n.fields.clone())
+            .collect()
+    };
+    let (started, ended) = (
+        ends(&told, answers::MOVE_STARTED),
+        ends(&told, MOVE_ENDED),
+    );
+    println!("the walk as everybody is told it: {started:?}, {ended:?}");
+    assert_eq!((started.len(), ended.len()), (1, 1), "its start and its end");
+    let stood = last_end(&r.dir, &r.im.tree, r.me).at;
+    assert!(flat(stood, at) < NEAR, "it went there: {stood:?}, {at:?}");
+    // The thing's id as any field of any entry would hold it.
+    let id = encode(&inside.to_value()).unwrap();
+    for e in &told {
+        let bytes = encode(&e.to_value()).unwrap();
+        assert!(
+            !bytes.windows(id.len()).any(|w| w == id),
+            "everybody is told of {inside:?}: {e:?}"
+        );
+    }
+    assert!(!started[0].contains_key(&6), "{started:?}");
+    assert!(!ended[0].contains_key(&7), "{ended:?}");
+    // In the open: told as ever.
+    let before = everybodys(&r).len();
+    let still = r.id("still");
+    r.a.done("eden:walk", still, BTreeMap::new());
+    let told = everybodys(&r).split_off(before);
+    assert_eq!(
+        ends(&told, answers::MOVE_STARTED)[0].get(&6),
+        Some(&still.to_value())
+    );
+    assert!(ends(&told, MOVE_ENDED)[0].contains_key(&7));
+}
