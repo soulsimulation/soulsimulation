@@ -314,7 +314,7 @@ export class V2Bridge {
     // Only a live part's nodes describe its end; a history bundle's nodes precede its motion.
     const sampleTimes = p.to > p.from ? new Map<string, number>() : undefined;
     if (sampleTimes) for (const [id, , , at] of p.samples) sampleTimes.set(id, Math.max(at, sampleTimes.get(id) ?? -Infinity));
-    const quick = quickTransfers(p.carryChanges, p.removed), hands = this.handChanges(quick ?? p.carryChanges ?? [], !!quick);
+    const quick = quickTransfers(p.carryChanges, p.removed), hands = this.handChanges(quick ?? p.carryChanges ?? [], quick && p.nodes);
     const moved = this.nodesChanged(p.nodes, p.removed, p.from, p.to > p.from ? 'walk' : 'frame', sampleTimes, p.to, hands);
     this.reach(hands);
     for (const [id, frame, slot, at, x, y, z] of p.samples) this.sample(id, frame, slot, at, [x, y, z]);
@@ -525,13 +525,14 @@ export class V2Bridge {
   /** #8364: the takes and puts of a part, by the world's own time of each (its transfer records), read before its
    *  records are in: a thing whose frame was or now is a body's hand, with where its holder's hand meets it. A take's
    *  thing is met where it rests until then; a put's is met where it rests from then (`landed`, once the records are in).
-   *  #8850 `steps`: a part whose records do not say it all (`quickTransfers`). The copy and what each body holds
+   *  #8850 `steps`: the records of a part that do not say it all (`quickTransfers`). The copy and what each body holds
    *  follow each change at its own time, so every one is drawn, and met where the thing then is. One not in the copy (new,
-   *  or back in the world) has no rest to be met at: only when it is in the hand. */
-  private handChanges(changes: readonly CarryChange[], steps = false): HandChange[] {
+   *  or back in the world) has no rest to be met at: only when it is in the hand. #8874: it is in the copy from its first
+   *  change on, as its record has it, so a hand it leaves in the same part held it until then. */
+  private handChanges(changes: readonly CarryChange[], steps?: readonly NodeRec[] | null): HandChange[] {
     const out: HandChange[] = [];
     for (const c of changes) {
-      const n = this.nodes.get(c.node);
+      const r = steps?.find((x) => x.id === c.node), n = this.nodes.get(c.node) ?? (r && { ...r, parent: null });
       if (!c.pose || (n && isBody(n))) continue;
       const from = n?.parent && this.tracks.has(n.parent) ? n.parent : null, to = this.tracks.has(c.pose.parent) ? c.pose.parent : null;
       // a hand to another hand: each is a change of its own (a put from the one, a take into the other)

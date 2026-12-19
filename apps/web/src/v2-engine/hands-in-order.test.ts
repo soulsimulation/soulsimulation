@@ -62,7 +62,7 @@ async function page(steps: Step[], { made = false, delay = 1.2, full = NaN } = {
   const read = (m: object) => { for (const fn of heard) fn({ data: m } as MessageEvent); bridge.receive(m as never); };
   const body = (id: string, x: number) => node(id, 'souls:body@1', 'w.0', [x, 0, 600_000], { soul: `fixture-${id}`, at: T0 });
   const copy = (...things: object[]) => read({ t: 'snapshot', s: { nodes: [node('w.0', 'souls:place@1', null, [0, 0, 0]), node('k.1', 'souls:kind@1', null, [0, 0, 0], { defines: ROLL, entry: ENTRY }),
-    node('t.1', TABLE, 'w.0', [0, 0, 0], { slots: [[1, -400, 750, 0, 0, 1], [2, 400, 750, 0, 0, 1]] }), body('b.7', 0), body('b.8', 800_000), ...things], removed: [] } });
+    node('t.1', TABLE, 'w.0', [0, 0, 0], { slots: [[1, -400, 750, 0, 0, 1], [2, 400, 750, 0, 0, 1]] }), body('b.7', 0), body('b.8', 800_000), ...things], removed: things.length ? [] : [ID] } }); // as the reader reconciles a new copy with the last (source.ts reconcileSnapshot)
   copy(thing);
   const E = ['b.7', 'b.8'].map((id) => [id, entityWithLook(`v2_${id.replace('.', '_')}`, defaultLookOf(id))]);
   let next = 0;
@@ -184,5 +184,63 @@ for (const [what, made] of sorts) {
       const kept = [...(p.parts as unknown as { hands: Map<string, { line: { changes: unknown[] } }> }).hands.values()].map((h) => h.line.changes.length);
       assert.ok(kept.length === 1 && kept[0] <= 64, `${kept} changes kept`);
     } finally { p.end(); }
+  });
+}
+
+/** #8874: a sequence of steps from a fixed seed (mulberry32): the thing goes to a hand, a slot (from the other only by a hand)
+ *  or out of the world (at a part's end, and back a part or more later), and now and then a new full copy of the world comes,
+ *  or the tab is hidden for a while. `settled`: from when the picture must be right (a second after the last step, and the
+ *  timer's step after the tab is shown again). */
+function sequence(seed: number): { steps: Step[]; end: number; full: number; hidden?: [number, number]; settled: number } {
+  let a = seed >>> 0;
+  const rnd = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; };
+  const pick = <T,>(xs: readonly T[]) => xs[Math.floor(rnd() * xs.length)];
+  const steps: Step[] = [];
+  let t = 2 + rnd(), was: Step['to'] = 1;
+  for (let i = 0, n = 3 + Math.floor(rnd() * 8); i < n; i++) {
+    const to = pick((['b.7', 'b.8', 1, 2, 'gone'] as const).filter((x) => x !== was && !(typeof x === 'number' && typeof was === 'number')));
+    if (to === 'gone') t = Math.ceil((t + 0.01) / PART) * PART - 0.001;
+    else if (was === 'gone') t = Math.ceil(t / PART) * PART + 0.02 + rnd() * 0.4;
+    steps.push({ at: Math.round(t * 1000) / 1000, to }); was = to;
+    t += pick([0.02, 0.05, 0.1, 0.2, 0.3, 0.6, 1]) * (0.5 + rnd());
+  }
+  const last = steps.at(-1)!.at, full = rnd() < 0.3 ? Math.floor((2.5 + rnd() * (last - 2)) / PART) * PART : NaN;
+  const h0 = 2 + rnd() * (last - 1), hidden = rnd() < 0.5 ? [h0, h0 + 0.3 + rnd() * 3] as [number, number] : undefined;
+  return { steps, end: Math.max(last, hidden?.[1] ?? 0) + 1.5, full, ...(hidden ? { hidden } : {}), settled: Math.max(last + 1, hidden ? hidden[1] - 1.2 + 0.25 : 0) };
+}
+
+for (const [what, made] of sorts) {
+  const run = async (steps: Step[], end: number, hidden?: [number, number], full?: number) => { const p = await page(steps, { made, full }); try { return p.play(end, hidden); } finally { p.end(); } };
+
+  test(`#8874: ${what} out of a closed container that changes hands twice in one half second is in the first hand until the second takes it`, async () => {
+    for (const [one, two] of [[4.1, 4.3], [4.05, 4.08], [4.3, 4.45]]) {
+      assert.deepEqual(await run([{ at: 2.3, to: 'b.7' }, { at: 3.15, to: 2 }, { at: 3.999, to: 'gone' }, { at: one, to: 'b.7' }, { at: two, to: 'b.8' }, { at: 5.6, to: 1 }], 7), [], `taken at ${one} s, handed on at ${two} s`);
+    }
+    assert.deepEqual(await run([{ at: 2.999, to: 'gone' }, { at: 3.638, to: 1 }, { at: 3.66, to: 'b.8' }, { at: 4.059, to: 2 }], 6.9, [2.8, 5.4]), [], 'set down, taken and set down again while the tab is hidden');
+  });
+
+  test(`#8874: ${what} that leaves with no change to come and comes back to where it first was is drawn there`, async () => {
+    const back: Step[] = [{ at: 2.3, to: 'b.7' }, { at: 2.6, to: 2 }, { at: 3.999, to: 'gone' }, { at: 5.2, to: 1 }];
+    // (before it leaves, the picture has it nowhere from when the part that says it leaves is read: not this task's)
+    assert.deepEqual((await run(back, 7)).filter((w) => parseFloat(w) >= 5.2), []);
+    assert.deepEqual((await run(back, 7, [3.5, 6.5])).filter((w) => parseFloat(w) >= 5.55), [], 'while the tab is hidden');
+    assert.deepEqual((await run([{ at: 2.566, to: 'b.7' }, { at: 2.577, to: 'b.8' }, { at: 2.594, to: 2 }, { at: 3.999, to: 'gone' }, { at: 4.666, to: 1 }], 6.2, undefined, 4)).filter((w) => parseFloat(w) >= 4.7), [], 'in a new full copy of the world');
+  });
+
+  // (each from its last step and the timer's step after the tab is shown: before it, the picture may show a thing put in a
+  // slot or taken out of the world when the part that says so is read, not this task's)
+  test(`#8874: ${what} that comes and goes while the tab is hidden ends where the world has it, also when two diffs have one sequence`, async () => {
+    assert.deepEqual((await run([{ at: 2.999, to: 'gone' }, { at: 3.857, to: 2 }, { at: 4.499, to: 'gone' }, { at: 5.073, to: 1 }, { at: 5.499, to: 'gone' }, { at: 6.043, to: 1 }], 8.2, [3.7, 6.7])).filter((w) => parseFloat(w) > 6.05), []);
+    assert.deepEqual((await run([{ at: 2.499, to: 'gone' }, { at: 3.307, to: 1 }, { at: 3.489, to: 'b.7' }, { at: 3.795, to: 'b.8' }, { at: 4.136, to: 'b.7' }, { at: 4.499, to: 'gone' }], 7.7, [3.55, 6.2])).filter((w) => parseFloat(w) > 5.25), [], 'gone at the end');
+    assert.deepEqual((await run([{ at: 2.945, to: 'b.8' }, { at: 3.018, to: 2 }, { at: 3.499, to: 'gone' }], 7.2, [2.7, 5.7], 3)).filter((w) => parseFloat(w) > 4.75), [], 'gone in a new full copy of the world');
+  });
+
+  test(`#8874: ${what} in 400 random sequences, shown and hidden, ends where the world has it`, async () => {
+    const wrong: string[] = [];
+    for (let seed = 1; seed <= 400; seed++) {
+      const q = sequence(seed), late = (await run(q.steps, q.end, q.hidden, q.full)).filter((w) => parseFloat(w) > q.settled);
+      if (late.length) wrong.push(`seed ${seed}: ${late[0]}`);
+    }
+    assert.deepEqual(wrong, []);
   });
 }

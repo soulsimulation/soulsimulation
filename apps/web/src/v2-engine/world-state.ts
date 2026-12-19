@@ -274,8 +274,9 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
     // #8364: one taken into a hand leaves the layer at once, as the hand has it (and is drawn at once where it is set down)
     if (holding.has(id)) { handed.push(id); handOut.add(id); }
   }
-  // #8850: not one whose removal may still be in the page's log: it is drawn again from here once that is applied
-  for (const id of stash.keys()) if (!hidden.has(id) && m.entities.has(id) && !handOut.has(id)) stash.delete(id);
+  // #8850, #8874: kept as the layer last drew it, also once drawn again: a removal still in the page's log (this one's, or the
+  // creators' kinds') may yet take it out, and it is drawn again from here
+  for (const id of stash.keys()) { const e = m.entities.get(id); if (e) stash.set(id, e); }
   for (const id of new Set([...things.keys(), ...moved.keys(), ...stash.keys()])) {
     if (hidden.has(id) || (only && !only.has(id))) continue;
     const back = !m.entities.has(id), e = m.entities.get(id) ?? stash.get(id), to = moved.get(id);
@@ -382,10 +383,11 @@ export class WorldState {
     if (moves) this.place();
   }
 
-  /** A node gone from the stream: its thing is not drawn by the layer from `tick`. */
+  /** A node gone from the stream: its thing is not drawn by the layer from `tick`. #8874: where it was is kept (`moved`), so one
+   *  back at its first place is drawn there, not where it last was. */
   private remove(id: string, tick: number): void {
     this.nodes.delete(id);
-    const o = this.origins.get(id); if (o) { forgetText(o); this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
+    const o = this.origins.get(id); if (o) { forgetText(o); this.things.delete(o); this.ticks.delete(o); this.origins.delete(id); }
     const was = this.captured.get(id); if (was) { this.hidden.set(was, tick); this.holding.delete(was); this.captured.delete(id); }
   }
 
