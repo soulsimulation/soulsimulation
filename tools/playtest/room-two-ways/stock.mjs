@@ -54,6 +54,12 @@ export const CARRIED = [
   { name: 'stock rowboat', is: 'rowboat', at: [-6, -20], yaw: 90 },
 ];
 
+const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+/** Has the picture the thing set down? `seen` {parent, at} as the stream has it, `home` the ground it stood on, `from`
+ *  where it stood before the lift, `rest` where the world answers it is now (metres). On the ground is not enough: a
+ *  picture still from before the lift shows that too. It has left its first place and is where the world has it. */
+export const landedIn = (seen, { home, from, rest }) => !!seen && !!rest && seen.parent === home && apart(seen.at, from) > 1 && apart(seen.at, rest) <= 0.05;
+
 /** A thing walked round has one box, its entry's bounds, as the world gives a thing its creator places. The bowl has none. */
 const solidsOf = (k, e) => (k === 'bowl' ? [] : [[0, 0, Math.round(e.geometry.bounds_mm[0] / 2), Math.round(e.geometry.bounds_mm[2] / 2), 0, 0, e.geometry.bounds_mm[1], 0, 0]]);
 const slotsOf = (e) => Object.entries(e.slots ?? {}).map(([id, s], i) => ({ n: i + 1, id, kind: s.posture === 'sit' ? 'seat' : s.admits, at: s.at_mm, yaw: s.yaw_mdeg ?? 0, capacity: s.most ?? 1 }));

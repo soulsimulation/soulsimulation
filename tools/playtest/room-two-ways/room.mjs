@@ -17,7 +17,7 @@ import { startWorld, stopWorld } from '../arena/new-engine/world.mjs';
 import { sharedRun } from '../lib/served-run.mjs';
 import { closeViewers, pageKey, streamViewer } from '../observer/new-engine/stream.mjs';
 import { pairCreator } from '../rack-bay/rack-bay.mjs';
-import { CARRIED, LAYOUT, POCKET, stockFacts } from './stock.mjs';
+import { CARRIED, LAYOUT, POCKET, landedIn, stockFacts } from './stock.mjs';
 
 const side = process.argv[2], flag = process.argv.indexOf('--dir'), filmed = process.argv.includes('--film');
 if (!['residents', 'creator', 'carry'].includes(side) || (filmed && side !== 'carry')) { console.error('room.mjs residents|creator|carry [--film, with carry] [--dir <folder>]'); process.exit(2); }
@@ -26,7 +26,7 @@ mkdirSync(dir, { recursive: true });
 writeFileSync(join(dir, 'facts.json'), JSON.stringify(stockFacts(side === 'carry' ? CARRIED : undefined)));
 
 const run = sharedRun(), facts = join(dir, 'facts.json');
-const page = filmed ? await (await import('../arena/new-engine/old-page.mjs')).startOldPage({ facts, dir: join(dir, 'p'), log: console.error, signal: run.signal }) : null;
+const page = filmed ? await (await import('../arena/new-engine/old-page.mjs')).startOldPage({ history: true, facts, dir: join(dir, 'p'), log: console.error, signal: run.signal }) : null;
 const world = page?.world ?? await startWorld({ facts, dir: join(dir, 'w'), history: true, env: { BRAIN_MODE: 'fake' } });
 run.onStop(() => (page ? page.stop() : stopWorld(world)));
 const rows = [], ids = {}, t0 = Date.now();
@@ -81,11 +81,31 @@ function where() {
   return out;
 }
 async function stand(label) { await sleep(700); const at = where(); rows.push({ part, who: 'page', command: label, at_s: (Date.now() - t0) / 1000, outcome: 'seen', where: at }); return at; }
-/** Waits until the stream has thing `k` back in `home` (the ground it stood on), its crew's hands off it. → ms since `since` */
-async function landed(k, home, since, limit = 15_000) {
-  const node = () => viewer.nodes.get(pageKey(ids[k])), seen = await viewer.until(() => node()?.parent === home, limit), ms = Date.now() - since;
-  if (!seen) throw new Error(`the stream did not show the ${k} on the ground in ${limit / 1000} s; it last had ${JSON.stringify(where()[k])} ${viewer.errors.join(' ')}`);
-  return ms;
+/** Where the world itself has thing `k` standing on `home`, metres, from the creator's `describe`; null when not in 5 s. */
+async function restOf(god, k, home) {
+  for (const end = Date.now() + 5000; Date.now() < end; await sleep(200)) {
+    const d = await god('describe', ids[k]);
+    if (d.ok && d.in?.[0] && pageKey(d.in[0].id) === home) return d.at.map((m) => Math.round(m * 100) / 100);
+  }
+  return null;
+}
+/** Follows the stream until it has thing `k` set down (`landedIn`) where the world has it. → {rest, ms}: the world's place,
+ *  and how long after `since` the stream had it still there; `ms` null when the picture did not show it within `limit`. */
+async function landed(god, k, { home, from, since, limit = 15_000 }) {
+  let rest = null, at = '', still = since;
+  const asked = restOf(god, k, home).then((r) => { if (!r) throw new Error(`the world does not have the ${k} on the ground 5 s after its set-down`); rest = r; });
+  const watch = (async () => {
+    for (; Date.now() - since < limit; await sleep(100)) {
+      if (viewer.errors.length) throw new Error(`the stream failed: ${viewer.errors.join(' ')}`);
+      const n = viewer.nodes.get(pageKey(ids[k])), seen = n && { parent: n.parent, at: n.pos.map(metres) };
+      if (JSON.stringify(seen) !== at) { at = JSON.stringify(seen); still = Date.now(); }
+      if (landedIn(seen, { home, from, rest })) return still - since;
+      if (rest && Math.hypot(rest[0] - from[0], rest[2] - from[2]) <= 1) return null;   // it was not carried: nothing to wait for
+    }
+    return null;
+  })();
+  const [ms] = await both(watch, asked);
+  return { rest, ms, waited: Date.now() - since };
 }
 const both = (...p) => Promise.all(p);
 
@@ -177,9 +197,10 @@ async function residents() {
 
 /** Two residents lift each thing of CARRIED by its ends, carry it along its lane and set it down. */
 async function carry() {
-  const [a, b] = await both(...['ada', 'bo'].map((l) => pairSeat({ world, dir: join(dir, 'seats'), label: l, owner: `p-${l}`, name: l[0].toUpperCase() + l.slice(1) })));
+  // the creator changes nothing here: its `describe` is the world's own answer to where a thing is, beside the picture
+  const [god, a, b] = await both(pairCreator({ world, worldDir: world.dir, dir }), ...['ada', 'bo'].map((l) => pairSeat({ world, dir: join(dir, 'seats'), label: l, owner: `p-${l}`, name: l[0].toUpperCase() + l.slice(1) })), page ? null : registerCreator(world));
   await meet([a, b]);
-  const ada = hand(a, 'ada'), bo = hand(b, 'bo'), short = [];
+  const ada = hand(a, 'ada'), bo = hand(b, 'bo'), short = [], late = [];
   for (const { is, at } of CARRIED) {
     part = `the ${is}`;
     const from = (await stand('before'))[is].at, refused = () => rows.filter((r) => r.part === part && r.outcome.startsWith('refused'));
@@ -188,22 +209,27 @@ async function carry() {
     const take = filmed && is === CARRIED[0].is ? await film(at) : null;
     ids.crew = (await ada('carry offer @bo --wait')).crew;
     // Bo's own copy must have the offer before Bo answers it: a seat decides from what it has been told
-    for (let i = 0; i < 25 && !JSON.stringify(await b.cli('look')).includes(ids.crew); i++) await sleep(200);
+    let told = false;
+    for (let i = 0; i < 25 && !(told = JSON.stringify(await b.cli('look')).includes(ids.crew)); i++) await sleep(200);
+    if (!told) throw new Error(`script error: Bo's own copy never had the offer to carry the ${is}, in 25 looks, so nothing was accepted`);
     await bo('carry accept Ada --wait');
     await ada(`carry lift @crew @${is} --wait`);
     await stand('lifted');
     await ada(`carry to @crew ${at[0] + 8},${at[1]} --wait`);
     await ada('carry set-down @crew --wait');
-    const ms = landed(is, home, Date.now()); ms.catch(() => {});
+    const down = landed(god, is, { home, from, since: Date.now() }); down.catch(() => {});
     await both(ada('carry leave @crew --wait'), bo('carry leave @crew --wait'));
-    const late = await ms;
-    rows.push({ part, who: 'page', command: 'on the ground in the stream, ms after the set-down was answered', outcome: `${late}` });
+    const { rest: to, ms, waited } = await down, moved = Math.hypot(to[0] - from[0], to[2] - from[2]);
     delete ids.crew;
-    const to = (await stand('after'))[is], moved = Math.hypot(to.at[0] - from[0], to.at[2] - from[2]);
-    console.error(`${is}: ${moved.toFixed(2)} m, ${refused().length} refused, at rest ${to.at[1]} m up, on the ground in the stream ${late} ms after the set-down's answer`);
+    await stand('after');
+    const shown = ms !== null ? `in the picture ${ms} ms after the set-down's answer` : moved <= 1 ? 'it never left its place' : `the picture is late by ${(waited / 1000).toFixed(1)} s or more`;
+    if (ms === null && moved > 1) late.push(is);
+    rows.push({ part, who: 'world', command: 'where it is now', outcome: JSON.stringify(to) }, { part, who: 'page', command: 'the set-down', outcome: shown });
+    console.error(`${is}: ${moved.toFixed(2)} m, ${refused().length} refused, at rest ${to[1]} m up; ${shown}`);
     if (take) console.error(JSON.stringify(await take.stop()));
-    if (refused().length || moved < 5 || to.at[1] !== from[1]) short.push(`${is}: ${moved.toFixed(2)} m, ${refused().map((r) => r.outcome).join(', ') || 'no refusal'}`);
+    if (refused().length || moved < 5 || to[1] !== from[1]) short.push(`${is}: ${moved.toFixed(2)} m, ${refused().map((r) => r.outcome).join(', ') || 'no refusal'}`);
   }
+  console.error(`${CARRIED.length - short.length} of ${CARRIED.length} carried; late pictures: ${late.length}${late.length ? ` (${late.join(', ')})` : ''}`);
   if (short.length) throw new Error(`not carried 5 m and set down: ${short.join('; ')}`);
 }
 
