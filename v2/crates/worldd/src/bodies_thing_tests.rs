@@ -610,10 +610,16 @@ fn a_body_stood_up_at_a_moved_thing_steps_back_from_where_the_thing_is_now() {
     let started = b.stand_away(&live.tree, walker);
     assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
     assert!(b.step_back.contains_key(&walker), "it is to step back");
-    // Twenty seconds: the rise, then a metre's walk.
+    // Twenty seconds: the rise, then a metre's walk. Each tick as the world runs it: the bodies' step, then the commit,
+    // which starts the rise once the planner has its reach.
     for _ in 0..400 {
         let now = b.runner.now + 50_000;
-        b.step_jointly_in(&live.tree, now, &mut sim::controller::Alone);
+        for (_, how) in b.step_jointly_in(&live.tree, now, &mut sim::controller::Alone) {
+            assert_eq!(how, Ok(()), "a move of its ended so");
+        }
+        for (_, r) in b.start_committed_in(&live.tree, Vec::new()) {
+            assert!(r.is_ok(), "the rise starts: {r:?}");
+        }
     }
     assert_eq!(b.slots.held_by(walker), None, "off the slot");
     assert!(!b.step_back.contains_key(&walker) && !b.live.contains_key(&walker));
