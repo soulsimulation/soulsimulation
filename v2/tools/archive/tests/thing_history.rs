@@ -425,6 +425,9 @@ fn a_remade_index_leaves_no_old_file_that_says_what_went_inside() {
     // The next world day: the cup goes into the chest, and nothing else happens that day.
     l.at += replica::history::DAY;
     l.carry(cup, (chest, None), ada, key(), vec![]);
+    // An hour busy enough for a file of its own, all of it at the cup in the chest.
+    let busy = (0..1_000).map(|_| entry(cup, ada, "souls:form-move", vec![]));
+    l.part(busy.collect());
     // The day after: a mug is made in the open, so the remake passes the day the cup went in.
     l.at += replica::history::DAY;
     let mug = l.make("souls:cup", ground, Audience::Everyone, ada);
@@ -439,12 +442,17 @@ fn a_remade_index_leaves_no_old_file_that_says_what_went_inside() {
             .collect::<Vec<_>>()
     };
     let day = |d: i64| format!("{PREFIX}history/everyone/events/{d:08}");
-    // The old rule said both moves of the cup.
-    assert_eq!(said(&rows), [day(0), day(1)], "the old rule's index");
+    let hour = format!("{}/00", day(1));
+    // The old rule said both moves of the cup, and the busy hour had a file of its own.
+    let mut old = said(&rows);
+    old.dedup();
+    assert_eq!(old, [day(0), hour.clone()], "the old rule's index");
 
     started(&store, &l, closed());
     let (rows, counted) = public_files(&store);
     assert_eq!(said(&rows), [day(0)], "only the take in the open is said");
+    assert!(store.get(&hour).expect("get").is_some(), "the hour's file is there");
+    assert!(!rows.iter().any(|(k, _)| *k == hour), "and empty");
     assert!(
         rows.iter().any(|(k, n)| *k == day(2) && *n == mug),
         "{rows:?}"
@@ -738,4 +746,83 @@ fn an_activity_that_starts_is_not_told_as_a_thing_made() {
             ("souls:made", cup, ada),
         ]
     );
+}
+
+/// #8870 (4): an event that explains one change in the open and one inside is told; one that explains only the change
+/// inside is not, whatever else its entry changes.
+#[test]
+fn an_event_is_judged_by_the_changes_it_explains() {
+    let mut l = Log::new();
+    let (ground, everyone, world) = (l.ground, Audience::Everyone, Actor::World);
+    let ada = Actor::Soul(soul(1));
+    let chest = l.make("souls:room", ground, everyone, world);
+    let inside = l.make("souls:cup", chest, everyone, world);
+    let open = l.make("souls:cup", ground, everyone, world);
+    l.part(vec![entry(open, ada, "souls:both", vec![set(inside), set(open)])]);
+    let first = Some(Event {
+        changes: vec![0],
+        ..event("souls:inside-only", BTreeMap::new())
+    });
+    let list = changes(vec![set(inside), set(open)]);
+    l.part(vec![(open, ada, everyone, list, first)]);
+    assert_eq!(told(&indexed(&l, closed())), [("souls:both", open, ada)]);
+}
+
+/// #8870 (4): a thing that leaves for the chest and comes back within one part is in the open for the rest of it; one
+/// that went over the end of a part is judged where it lands, at the time it lands.
+#[test]
+fn a_return_and_a_landing_are_judged_where_the_thing_ends_up() {
+    let mut l = Log::new();
+    let (ground, everyone, world) = (l.ground, Audience::Everyone, Actor::World);
+    let ada = Actor::Soul(soul(1));
+    let chest = l.make("souls:room", ground, everyone, world);
+    let cup = l.make("souls:cup", ground, everyone, world);
+    let (lineage, zone) = (l.header.lineage, l.header.zone);
+    let leave = |transfer, node, to: Id| {
+        Body::Transfer(TransferRec::Leave {
+            transfer,
+            node,
+            lineage,
+            zone,
+            pose: pose(to, None),
+        })
+    };
+    let back = |transfer| {
+        Body::Transfer(TransferRec::Return {
+            transfer,
+            reason: name("souls:refused"),
+        })
+    };
+    let t = l.id();
+    l.part(vec![
+        (cup, ada, everyone, leave(t, cup, chest), None),
+        (chest, ada, everyone, back(t), None),
+        entry(cup, ada, "souls:form-move", vec![]),
+    ]);
+    let mut shown = vec![(l.at / 1_000_000, "souls:form-move".to_owned(), cup, ada)];
+    // Over the end of a part: into the chest, back into it from a leave for the ground, and out to the ground.
+    let bag = l.make("souls:cup", ground, everyone, world);
+    let coin = l.make("souls:cup", bag, everyone, world);
+    for (to, lands, seen) in [
+        (chest, true, false),
+        (ground, false, false),
+        (ground, true, true),
+    ] {
+        let t = l.id();
+        l.part(vec![(bag, ada, everyone, leave(t, bag, to), None)]);
+        let ends = if lands {
+            let arrive = TransferRec::Arrive {
+                transfer: t,
+                carried: Vec::new(),
+            };
+            (to, ada, everyone, Body::Transfer(arrive), None)
+        } else {
+            (chest, ada, everyone, back(t), None)
+        };
+        l.part(vec![ends, entry(coin, ada, "souls:form-move", vec![])]);
+        if seen {
+            shown.push((l.at / 1_000_000, "souls:form-move".to_owned(), coin, ada));
+        }
+    }
+    assert_eq!(indexed(&l, closed()), shown);
 }
