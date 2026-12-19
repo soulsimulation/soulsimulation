@@ -3089,7 +3089,7 @@ fn i8632_each_effect_names_a_thing_gone_by_its_kind_or_says_it_never_was() {
 
     // Never there and nothing kept: the short id, and the words say so.
     let unknown = format!(
-        "{} is not in the world (gone since it was seen, or never was); next: find one like it, then ask again",
+        "{} is not in the world as you see it (gone since it was seen, out of sight, or never was); next: find one like it, then ask again",
         show(never)
     );
     assert_eq!(
