@@ -74,7 +74,8 @@ fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
 /// the body's admitted radius and full height, including feet below the map's step-over band. Lying and slotted
 /// bodies use the same conservative horizontal reach (radius plus admitted height) as `assembly::others`. One held
 /// where its thing lists no point is at the point the thing's entry gives (`entries`, the world's, by kind), at world
-/// time `now` (#8827).
+/// time `now` (#8827); one in a seat that runs about its thing where its run has it at `now`, and one on a thing away on
+/// its own course is in nobody's way (#8849).
 pub fn landing_blockers(
     tree: &Tree,
     (entries, now): (&Json, Micros),
@@ -112,20 +113,19 @@ pub fn landing_blockers(
         let from = tree
             .handle(body.pose.frame.node)
             .ok_or_else(|| bad(format!("no frame for {}", show(id))))?;
-        let slot = match body.pose.frame.slot {
-            Some(slot) => match scene::slot_point(tree, from, slot) {
-                Some(p) => p,
-                None => e4::in_thing(
-                    tree,
-                    body.pose.frame,
-                    Vec3::ZERO,
-                    &|thing, slot| point_of(tree, entries, thing, slot),
-                    now,
-                )
-                .map_err(|r| bad(format!("no slot for {}: {r}", show(id))))?,
-            },
-            None => Vec3::ZERO,
-        };
+        // A rider on a thing away on its own course is not where the tree has it, and not in the way of a landing.
+        if e4::carried_away(tree, body.pose.frame, now) {
+            continue;
+        }
+        // Its slot's point, where its run has it now for a seat that runs about its thing (#8849).
+        let slot = e4::body_on(
+            tree,
+            body.pose.frame,
+            Vec3::ZERO,
+            &|thing, slot| point_of(tree, entries, thing, slot),
+            now,
+        )
+        .map_err(|r| bad(format!("no slot for {}: {r}", show(id))))?;
         let in_frame = body
             .pose
             .position
@@ -397,8 +397,8 @@ fn standing(copy: &Replica, entries: &Json, body: Id, pose: Option<Pose>, at: Mi
 /// Every Soul's body where it is, in the root's frame, with its size class: no place is chosen within its own class's
 /// clearance of one, as that class's ground is cut round the thing (#6320). One held in a slot is at the slot's point,
 /// as [`e4::body_in_root`] has it (#8827); where neither its thing nor the thing's entry (`entries`) gives one, the
-/// thing's own place is kept clear for it. One riding what is under way at world time `at` is left out: it is not where
-/// the tree has it.
+/// thing's own place is kept clear for it. One in a seat that runs about its thing is where its run has it at world
+/// time `at` (#8849); one on a thing away on its own course is left out: it is not where the tree has it.
 fn stood(
     tree: &Tree,
     entries: &Json,
@@ -417,7 +417,7 @@ fn stood(
                 slot: None,
                 ..frame
             };
-            if !e4::rests(tree, frame, &points, at) {
+            if e4::carried_away(tree, frame, at) {
                 return None;
             }
             let at = e4::body_in_root(tree, frame, position, &points, at)
@@ -862,7 +862,7 @@ pub fn still_near(
     near(
         tree,
         c,
-        e4::body_in_root(tree, frame, position, &points, at)?,
+        e4::resting_in_root(tree, frame, position, &points, at)?,
     )
 }
 
