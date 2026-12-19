@@ -375,6 +375,7 @@ impl GroundDue {
     }
 
     /// How many lookups this tick has made.
+    #[cfg(test)]
     pub fn spent(&self) -> u32 {
         self.spent
     }
