@@ -2497,7 +2497,9 @@ impl Slots {
         self.by_body.keys().copied()
     }
 
-    /// Whether `thing` moves (on a course, #3603) or has seats that move with their cabin (N14): a ride or a boat.
+    /// Whether `thing` moves (on a course, #3603) or has seats that move with their cabin (N14): a ride or a boat. A
+    /// question about the thing; whether a body in one of its places rides is [`crate::reach::rides`]'s, of its own seat
+    /// (#8971): one in a seat that stays still on a ride does not.
     pub fn moves(&self, thing: Id) -> bool {
         self.moving.contains_key(&thing)
             || self

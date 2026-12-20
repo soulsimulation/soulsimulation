@@ -786,7 +786,28 @@ type AtFarStop = (
 /// #8917: a Soul seated in the lift's cabin, carried to its far stop (there from 12 s to 20 s), asks `verb` of
 /// `target`: the answer and its words, what holds the target after, and what the Soul is in.
 fn asked_at_the_far_stop(made: impl Fn() -> Replica, verb: &str, target: Id) -> AtFarStop {
-    let run = lockstep_on(made(), bodies);
+    watched_at_the_far_stop(made, verb, target, target)
+}
+
+/// [`asked_at_the_far_stop`], reading what holds `watch` after (#8971: a thing a selector picks, not the act's own).
+fn watched_at_the_far_stop(
+    made: impl Fn() -> Replica,
+    verb: &str,
+    target: Id,
+    watch: Id,
+) -> AtFarStop {
+    kinds_at_the_far_stop(made, verb, (target, watch), entries())
+}
+
+/// [`asked_at_the_far_stop`], reading what holds `watch` after (#8971: a thing a selector picks, not the act's own),
+/// in a world whose entries are `kinds`.
+fn kinds_at_the_far_stop(
+    made: impl Fn() -> Replica,
+    verb: &str,
+    (target, watch): (Id, Id),
+    kinds: Json,
+) -> AtFarStop {
+    let run = lockstep_kinds(made(), bodies, Mem::with(Vec::new()), kinds);
     let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
     assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
     let (done, ran) = std::sync::mpsc::channel();
@@ -798,7 +819,7 @@ fn asked_at_the_far_stop(made: impl Fn() -> Replica, verb: &str, target: Id) -> 
     let got = asked(&run, 2, verb, target, 260, 340);
     let r = run.replay_on(made());
     let tree = r.tree();
-    let held = tree.handle(target).and_then(|h| tree.node(h)?.parent());
+    let held = tree.handle(watch).and_then(|h| tree.node(h)?.parent());
     let seat = parent(&r, w1());
     println!(
         "#8917 rider at the far stop, {verb}: {got:?}; the target's parent {held:?}, the rider's {seat:?}"
@@ -873,4 +894,152 @@ fn i8917_a_rider_at_the_far_stop_presses_what_is_beside_it_only() {
         ) && !words.contains("rise"),
         "the press by the low stop: {words}"
     );
+}
+
+/// #8971: a hand-only take (`take_here`: its hand step made where the body is, no walk before it) from a rider at the
+/// lift's far stop is measured at intake from where its seat is now. A can 1.2 m beside the far stop is taken; on main
+/// intake measured from the low stop and refused it "walk to it first", a step a rider cannot take.
+#[test]
+fn i8971_a_rider_at_the_far_stop_takes_by_hand_a_can_beside_it() {
+    let (answer, words, held, seat) =
+        asked_at_the_far_stop(by_the_far_stop, "test:take_here", can_by_the_stop());
+    assert_eq!(answer, Ok(()), "{words}");
+    assert_eq!(held, Some(w1()), "in the hand");
+    assert_eq!(seat, (Some(lift()), Some(1)), "still in its seat");
+}
+
+/// #8971: and a can by the low stop, about 4 m away, is refused with a rider's words: how far it is from where the
+/// body rides, and wait for a stop or get off, never a walk or "from where the body stands". On main intake passed it
+/// (measured from the low stop) and the hand step refused it with a standing body's words.
+#[test]
+fn i8971_a_rider_at_the_far_stop_is_refused_by_hand_a_can_by_the_low_stop_with_rider_words() {
+    let (answer, words, held, seat) =
+        asked_at_the_far_stop(by_the_low_stop, "test:take_here", can_by_the_stop());
+    assert!(
+        matches!(
+            answer.as_ref().map_err(String::as_str),
+            Err("out_of_reach" | "out-of-reach")
+        ),
+        "{answer:?}: {words}"
+    );
+    told_from_the_ride(&words, 3_500..=4_300);
+    assert!(
+        !words.contains("walk") && !words.contains("stands"),
+        "{words}"
+    );
+    assert_eq!(held, Some(ground()), "not taken");
+    assert_eq!(seat, (Some(lift()), Some(1)), "still in its seat");
+}
+
+/// #8971: the test world with one can 1.2 m east of the cabin seat at the far stop ([`can_by_the_stop`]), another
+/// 1.2 m east of it at the low stop, and a third, the act's own ([`the_act_s_can`]), 1.6 m east of it at the far stop.
+fn cans_by_both_stops() -> Replica {
+    let mut all = built();
+    for (can, east, north) in [
+        (can_by_the_stop(), 1_200_000, 4_000_000),
+        (id(8971), 1_200_000, 0),
+        (the_act_s_can(), 1_600_000, 4_000_000),
+    ] {
+        all.push(create(
+            can,
+            CAN,
+            ground(),
+            Vec3::new(lift_at().x + east, 0, lift_at().z + north),
+        ));
+    }
+    world_of(zone_place(), all)
+}
+
+/// #8971: the can a `take_nearest` is asked of: a selector never picks the act's own thing.
+fn the_act_s_can() -> Id {
+    id(8972)
+}
+
+/// #8971: a selector anchored on the rider (`take_nearest`, asked of a third can: the nearest other can here) is
+/// measured from where its seat is now: at the far stop it picks the can beside the far stop, and the one by the low
+/// stop stays on the ground. On main the rider was at the low stop for the selector.
+#[test]
+fn i8971_a_rider_s_nearest_is_by_where_its_seat_is_now() {
+    let (answer, words, held, seat) = watched_at_the_far_stop(
+        cans_by_both_stops,
+        "test:take_nearest",
+        the_act_s_can(),
+        can_by_the_stop(),
+    );
+    assert_eq!(answer, Ok(()), "{words}");
+    // The can beside the far stop is in the hand; had the selector picked the one by the low stop, this one would
+    // still be on the ground.
+    assert_eq!(
+        held,
+        Some(w1()),
+        "the can beside the far stop is in the hand"
+    );
+    assert_eq!(seat, (Some(lift()), Some(1)), "still in its seat");
+}
+
+/// #8971: a closed locker that keeps what it holds from everyone (nobody owns it), and the can on its shelf.
+fn locker() -> Id {
+    id(8973)
+}
+fn can_in_the_locker() -> Id {
+    id(8974)
+}
+
+/// #8971: the test world with the locker 1.2 m east of the cabin seat at its low stop, a can on its shelf.
+fn locker_by_the_low_stop() -> Replica {
+    let mut all = built();
+    all.push(create(
+        locker(),
+        "test:locker",
+        ground(),
+        Vec3::new(lift_at().x + 1_200_000, 0, lift_at().z),
+    ));
+    let (on, mut can) = create(can_in_the_locker(), CAN, locker(), Vec3::ZERO);
+    if let Change::Create { pose, .. } = &mut can {
+        pose.frame.slot = Some(1);
+        pose.support = Support::Slot;
+    }
+    all.push((on, can));
+    world_of(zone_place(), all)
+}
+
+/// #8971: the test entries with the locker's.
+fn with_the_locker() -> Json {
+    let Json::Obj(mut kinds) = entries() else {
+        unreachable!("the entries")
+    };
+    kinds.push((
+        "test:locker".into(),
+        parse(
+            r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
+      "points": { "front": { "role": "stand", "at_mm": [0, 0, 900], "yaw_mdeg": 180000 } },
+      "slots": { "shelf": { "admits": "thing", "most": 1, "at_mm": [0, 1000, 0], "stand": "front" } },
+      "closed": { "audience": { "rule": "owner" }, "fields": [] },
+      "geometry": { "bounds_mm": [1600, 1800, 1000] } }"#,
+        )
+        .unwrap(),
+    ));
+    Json::Obj(kinds)
+}
+
+/// #8971 (R43's read): a rider at the far stop asks a hand-only take of a can kept from it in a closed locker by the
+/// low stop, about 4 m away. It is told nothing of where the can is: no distance, no next step that names a stop. The
+/// gate is intake's earlier check (#8878): a thing kept from the Soul in a closed container is answered
+/// `thing-missing`, before any reach, so the rider's words with their distance (`needs::hand_reach`) are never
+/// reached for it.
+#[test]
+fn i8971_a_rider_is_told_no_distance_to_a_thing_kept_in_a_closed_locker() {
+    let (answer, words, held, seat) = kinds_at_the_far_stop(
+        locker_by_the_low_stop,
+        "test:take_here",
+        (can_in_the_locker(), can_in_the_locker()),
+        with_the_locker(),
+    );
+    assert_eq!(answer, Err("thing-missing".to_owned()), "{words}");
+    assert!(
+        !words.contains(" mm") && !words.contains("rides in"),
+        "no distance told: {words}"
+    );
+    assert_eq!(held, Some(locker()), "still in the locker");
+    assert_eq!(seat, (Some(lift()), Some(1)), "still in its seat");
 }

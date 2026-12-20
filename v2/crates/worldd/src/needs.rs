@@ -1610,11 +1610,25 @@ pub fn hand_reach(
         return Ok(());
     };
     if !by_hand_here(&steps)
-        || crate::acts::world_at(tree, body).or(body_at).is_none()
+        || crate::acts::body_measured(tree, body, body_at).is_none()
         || crate::acts::world_at(tree, node).is_none()
         || crate::acts::within_reach(tree, entry, body, body_at, node, more)
     {
         return Ok(());
+    }
+    // #8971: a body a moving thing carries walks nowhere: it is told how far, and a rider's next step.
+    let frame = tree.handle(body).and_then(|h| tree.node(h)).and_then(|n| {
+        Some(replica::pose::Frame {
+            node: n.parent()?,
+            slot: Some(n.slot()?),
+        })
+    });
+    if frame.is_some_and(|f| sim::reach::rides(tree, f)) {
+        let gap = crate::acts::reach_gap_of(tree, entry, body, body_at, node, more);
+        return Err(Refusal {
+            name: "out_of_reach",
+            detail: skills::form_runner::out_of_ride(node, gap),
+        });
     }
     Err(Refusal {
         name: "out_of_reach",

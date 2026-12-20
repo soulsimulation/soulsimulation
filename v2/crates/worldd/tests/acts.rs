@@ -573,7 +573,15 @@ fn entries() -> Json {
       "geometry": { "bounds_mm": [760, 360, 240] },
       "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }],
         "steps": [{ "step": "take" }],
-        "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } },
+        "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] },
+        "take_here": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }],
+        "steps": [{ "step": "take", "from": "here" }],
+        "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] },
+        "take_nearest": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }],
+        "takes": { "item": { "type": "thing", "select": { "of": "things", "kind": "test:can", "in": "here",
+          "anchor": "me", "order": "nearest", "rank": 1 } } },
+        "steps": [], "effects": [{ "change": "reparent", "what": { "arg": "item" }, "into": "actor_hand",
+          "event": "taken" }] } },
       "motion": { "how": "one_hand" }, "loose": { "ever": true } }"#,
     )
     .unwrap();
@@ -2434,6 +2442,16 @@ fn lockstep_from(
     make: fn() -> Result<Bodies, replica::effects::Refusal>,
     store: Mem,
 ) -> Run {
+    lockstep_kinds(built, make, store, entries())
+}
+
+/// [`lockstep_from`] with the world's entries `kinds` (#8971: the test entries and one more).
+fn lockstep_kinds(
+    built: Replica,
+    make: fn() -> Result<Bodies, replica::effects::Refusal>,
+    store: Mem,
+    kinds: Json,
+) -> Run {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| make()));
@@ -2445,7 +2463,7 @@ fn lockstep_from(
         ],
     ));
     let rules = Rules {
-        kinds: entries().into(),
+        kinds: kinds.into(),
         moves: Json::Obj(Vec::new()),
     };
     let world = answers::start(built, rules, store.clone(), cfg).expect("the world starts");
