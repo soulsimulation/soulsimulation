@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use archive::changes::Changes;
 use archive::script;
 use archive::{
     Archiver, fetch, rebuild_bundles_with_redactions, rebuild_views_with_redactions, seek,
@@ -19,6 +20,7 @@ use replica::effects::{
 use replica::encode::{Name, Value, encode};
 use replica::history::events::{ClosedKinds, EventIndex};
 use replica::history::public_snapshot;
+use replica::history::shown::Shown;
 use replica::ids::{Id, Scope};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::views::Redactions;
@@ -1136,4 +1138,75 @@ fn a_carried_link_with_an_end_inside_does_not_stop_the_bundler() {
     l.part(vec![(ground, world, everyone, arrive, None)]);
     let told = bundled(&l, &closed());
     assert!(!told.iter().any(|b| names(b, ring)));
+}
+
+/// What the public's copy must be of `world`, flights or not (#8938): every node in the open as the world has it; no
+/// node that is inside; every link of a node in the open whose ends the copy has; no link the world lacks or with an
+/// end inside; no flight the world has ended.
+fn whole(world: &State, public: &State, closed: &ClosedKinds, at: &str) {
+    let flying = |n: &Id| world.in_flight.values().any(|f| f.nodes.contains_key(n));
+    let open = |n: &Id| world.nodes.contains_key(n) && !shut(world, closed, *n);
+    for (id, n) in world.nodes.iter().filter(|(id, _)| open(id)) {
+        assert_eq!(public.nodes.get(id), Some(n), "{at}: a node in the open");
+    }
+    for id in public.nodes.keys() {
+        assert!(open(id) || flying(id), "{at}: the copy has {id:?}");
+    }
+    for (id, l) in world.links.iter() {
+        let owner = l.ends[usize::from(l.owner == End::Second)];
+        let has =
+            |n: &Id| public.nodes.contains_key(n) || !(world.nodes.contains_key(n) || flying(n));
+        if open(&owner) && l.ends.iter().all(has) {
+            assert_eq!(public.links.get(id), Some(l), "{at}: a link in the open");
+        }
+    }
+    for (id, l) in public.links.iter() {
+        let carried = |f: &replica::effects::Flight| f.links.get(id) == Some(l);
+        let there = world.links.get(id) == Some(l) || world.in_flight.values().any(carried);
+        let inside = |n: &Id| world.nodes.contains_key(n) && !open(n);
+        assert!(
+            there && !l.ends.iter().any(inside),
+            "{at}: the copy has link {id:?}"
+        );
+    }
+    for t in public.in_flight.keys() {
+        assert!(
+            world.in_flight.contains_key(t),
+            "{at}: the copy has flight {t:?}"
+        );
+    }
+}
+
+/// #8938: random histories with a closed kind, links, returns and flights over the ends of parts, fed as the bundler
+/// feeds them: the public's copy refuses nothing it is told, and after each part is the world without what is inside.
+#[test]
+fn random_histories_never_stop_the_public_copy_nor_part_it_from_the_world() {
+    let runs = [1, 2, 3, 4].map(|s| (s, false));
+    for (seed, private) in runs.into_iter().chain([1, 4, 5, 8].map(|s| (s, true))) {
+        let w = script::world(2, 5, None);
+        let kinds = ["souls:body", "souls:cup", "souls:room"].map(|k| w.kinds[k].clone());
+        let mut tree = w.tree;
+        archive::changes::base(&w.header, &mut tree).expect("a base");
+        let (mut shown, mut public) = Shown::new(tree.to_state(), closed());
+        let mut history = Changes::new(seed, w.header.clone(), tree, kinds.to_vec());
+        if private {
+            history = history.private();
+        }
+        for n in 0..300 {
+            let at = format!("seed {seed}, private {private}, part {n}");
+            let part = Part::read(&history.next_part()).expect("a part");
+            for e in &part.effects {
+                let told = shown.follow(&w.header, e, &public).expect("followed");
+                for t in told.as_deref().unwrap_or(std::slice::from_ref(e)) {
+                    public.next = t.envelope.sequence;
+                    let taken = public.apply_entry(&w.header, t);
+                    taken.unwrap_or_else(|r| {
+                        panic!("{at}: the copy refuses, {}: {}", r.name, r.detail)
+                    });
+                }
+                public.next = e.envelope.sequence + 1;
+            }
+            whole(shown.world(), &public, &closed(), &at);
+        }
+    }
 }
