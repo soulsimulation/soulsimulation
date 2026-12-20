@@ -549,12 +549,10 @@ fn i8941_a_bare_sit_restarted_mid_wait_leaves_no_wait_and_no_second_telling() {
 #[test]
 fn i8941_two_still_bodies_in_a_form_sits_way_are_each_told_once_by_one_clock() {
     let t = table_at();
-    let mut starts = at_the_table();
-    starts[2] = Vec3::new(t.x + 1_000_000, 0, t.z + 640_000);
-    let mut g = Game::standing(starts, None);
+    let mut g = Game::standing(at_the_table(), None);
     let first = g.each_at(
         vec![(0, (0, "test:sit_in", Some(wheel()), BTreeMap::new()))],
-        200,
+        40,
     );
     let named = told_to_move(&g);
     let r = g.now();
@@ -612,14 +610,15 @@ fn i8941_two_still_bodies_in_a_form_sits_way_are_each_told_once_by_one_clock() {
     g.world.stop();
 }
 
-/// #8941, the hiding branch through a real closed kind, on both sit paths: the one standing still in the way is in a
-/// closed locker nobody owns (`Game::standing`), so the closed kinds' rule keeps it from the one who sits. The sit waits
-/// as before; no `souls:make-way` is written, the receipt's note says "somebody", and the 60 s refusal
-/// (`place-way-taken`) says "somebody" too, never the body's name. The same world with that body on the open ground
-/// names it in both and tells it once: the control that the branch, not the words alone, is what is reached.
+/// #8941, the hiding branch through a real closed kind, on both sit paths: the open ground is in a closed locker the
+/// one who sits owns (`Game::standing`), so it sees all as before while the one standing still in its way may not see
+/// it, and the closed kinds' one rule keeps the two from each other. The sit waits as before; no `souls:make-way` is
+/// written, the receipt's note says "somebody", and so does the 60 s refusal (`place-way-taken`), never the body's
+/// name. The same world without the locker names it in both and tells it once: the control that the branch, not the
+/// words alone, is what is reached.
 ///
 /// On the bare path a body hidden when first named counts as told for that wait although no make-way was written: were
-/// it to come out of the locker during the same wait it would not be told then. That fails closed (nobody learns of a
+/// the two to see each other later in the same wait, it would not be told then. That fails closed (nobody learns of a
 /// body it may not see); it is noted here, not changed.
 #[test]
 fn i8941_a_body_kept_from_the_one_who_sits_is_never_named_on_either_path() {
@@ -629,20 +628,11 @@ fn i8941_a_body_kept_from_the_one_who_sits_is_never_named_on_either_path() {
         ("form", at_the_table(), "test:sit_in", wheel()),
     ] {
         for hidden in [false, true] {
-            let mut g = Game::standing(starts, hidden.then_some(1));
-            let parent = |g: &Game| {
-                let r = g.now();
-                let t = r.tree();
-                t.node(t.handle(member(1)).unwrap()).unwrap().parent()
-            };
-            println!("#8941 d {what} hidden {hidden}: parent {:?}", parent(&g));
+            let mut g = Game::standing(starts, hidden.then_some(0));
             let a = g.all_said(vec![(0, verb, Some(thing), BTreeMap::new())], 1_300);
             let words = way_words(&g);
             let told = told_to_move(&g);
-            println!(
-                "#8941 d {what} hidden {hidden}: {a:?}; note {words:?}; told {told:?}; parent {:?}",
-                parent(&g)
-            );
+            println!("#8941 d {what} hidden {hidden}: {a:?}; note {words:?}; told {told:?}");
             let why = a[0].as_ref().expect_err("refused at the bound");
             assert!(
                 why.starts_with("place-way-taken: "),

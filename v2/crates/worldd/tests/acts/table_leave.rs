@@ -73,10 +73,10 @@ pub(super) struct Game {
     locker: bool,
 }
 
-/// #8941: a closed container nobody owns, so nobody but the world sees into it ([`Game::standing`]).
+/// #8941: a closed container whose owner alone sees into it ([`Game::standing`]).
 pub(super) const LOCKER: &str = "test:locker";
 pub(super) fn locker() -> Id {
-    id(740)
+    id(750)
 }
 
 /// The table's world on `store`'s log, from `initial`, its players standing at `starts` as built, with the closed
@@ -212,43 +212,47 @@ impl Game {
         )
     }
 
-    /// #8941: the table with nobody at it, each player standing at `starts` as built; with `hidden`, that player is in
-    /// the closed locker ([`LOCKER`], nobody's, 30 m off), as a body in a closed booth is: kept from the others by the
-    /// closed kinds' rule, while its body stands where `starts` has it.
-    pub(super) fn standing(starts: [Vec3; 3], hidden: Option<usize>) -> Game {
-        Game::built(false, BTreeMap::new(), starts, hidden)
+    /// #8941: the table with nobody at it, each player standing at `starts` as built. With `owner`, the open ground and
+    /// all on it are in a closed locker ([`LOCKER`]) that player owns: it sees all as before, and the others may not see
+    /// it (the closed kinds' rule, `Closed::hides_from`), so it and any other are kept from each other.
+    pub(super) fn standing(starts: [Vec3; 3], owner: Option<usize>) -> Game {
+        Game::built(false, BTreeMap::new(), starts, owner)
     }
 
     fn built(
         private_top: bool,
         fields: BTreeMap<u64, Value>,
         starts: [Vec3; 3],
-        hidden: Option<usize>,
+        owner: Option<usize>,
     ) -> Game {
         let at = table_at();
         let g = ground();
-        let mut built = vec![
-            create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
-            create(wheel(), WHEEL, g, at),
-        ];
-        if let Change::Create { fields: f, .. } = &mut built[1].1 {
+        // #8941: with an owner, the open ground is in the closed locker, which that player owns.
+        let mut built = match owner {
+            Some(_) => vec![
+                create(locker(), LOCKER, zone_place(), Vec3::ZERO),
+                create(g, OPEN_GROUND, locker(), Vec3::ZERO),
+            ],
+            None => vec![create(g, OPEN_GROUND, zone_place(), Vec3::ZERO)],
+        };
+        built.push(create(wheel(), WHEEL, g, at));
+        if let Some((_, Change::Create { fields: f, .. })) = built.last_mut() {
             *f = fields;
         }
-        if hidden.is_some() {
-            built.push(create(
-                locker(),
-                LOCKER,
-                g,
-                Vec3::new(at.x + 30_000_000, 0, at.z),
-            ));
-        }
         for k in 0..3 {
-            let (parent, at) = if hidden == Some(k) {
-                (locker(), Vec3::ZERO)
-            } else {
-                (g, starts[k])
-            };
-            built.push(create(member(k), WALKER, parent, at));
+            built.push(create(member(k), WALKER, g, starts[k]));
+        }
+        if let Some(k) = owner {
+            built.push((
+                locker(),
+                Change::Link {
+                    link: id(751),
+                    ty: name(replica::audience::OWNS),
+                    ends: [member(k), locker()],
+                    owner: replica::world_model::End::Second,
+                    audience: Audience::Everyone,
+                },
+            ));
         }
         // A cup on the ground, off the table.
         built.push(create(
@@ -263,13 +267,13 @@ impl Game {
         }
         let store = Mem::with(Vec::new());
         Game {
-            world: opened(&initial, &store, starts, hidden.is_some()),
+            world: opened(&initial, &store, starts, owner.is_some()),
             initial,
             store,
             seq: [0; 3],
             t: 0,
             starts,
-            locker: hidden.is_some(),
+            locker: owner.is_some(),
         }
     }
 
