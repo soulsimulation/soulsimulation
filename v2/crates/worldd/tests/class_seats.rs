@@ -839,3 +839,127 @@ fn a_large_guest_whose_way_out_is_taken_rises_beside_it_and_walks_away() {
         panic!("{e}");
     }
 }
+
+/// #8729: the party scene with two walls, 0.9 m apart, along the way to the cake's standing place (the host's: 1.6 m
+/// short of the table's middle, `eden:party`'s `by_the_cake`), from 0.5 m south of the table's near end to 2.3 m
+/// short of it. A standard body (radius 280 mm) walks between them; a large one (500 mm) has no ground there, nor within
+/// its walk's reach of the cake's place (520 mm): the walls' outer faces are 650 mm off, the open end 1.9 m.
+fn alcove_facts() -> String {
+    let text = party_facts();
+    let last = "[390,-1140,6,6,0,755,1755,0,0]]";
+    assert_eq!(text.matches(last).count(), 1, "the party table's last solid");
+    text.replacen(
+        last,
+        "[390,-1140,6,6,0,755,1755,0,0],[550,-2350,100,1150,0,-1,1500,0,0],[-550,-2350,100,1150,0,-1,1500,0,0]]",
+        1,
+    )
+}
+
+/// One world of `class` in [`alcove_facts`]'s scene: its Soul walks to a start west of the table, puts on its body and
+/// asks to host the party (`eden:host_the_party`, a walk to the cake's place, then standing in it): the host's end, and
+/// the classes the world's published place classes say cannot take the cake's place.
+fn hosts(class: &str, height: i64) -> (Result<(), String>, Vec<String>) {
+    let text = alcove_facts();
+    let im = import_eden::load(&text).expect("the scene loads");
+    let d = scratch(&format!("c8729{}", &class[..2]));
+    let (served, socket, body) = serve(&d, &text, "-5,-1", class, height, 1);
+    let lineage = im.nodes["world"].scope();
+    let ground = im.nodes["ground"];
+    let mut s = connect(&socket);
+    let out = (|| {
+        walk_to(&mut s, lineage, ground, body, 1, -5_000_000, 1_000_000)
+            .map_err(|e| format!("never at its start: {e}"))?;
+        if class != "standard" {
+            let words = BTreeMap::from([(
+                worldd::words::WORDS,
+                Value::Bytes(class.as_bytes().to_vec()),
+            )]);
+            let mut worn = Err(String::new());
+            for n in 0..10 {
+                std::thread::sleep(Duration::from_secs(1));
+                worn = act(
+                    &mut s,
+                    lineage,
+                    body,
+                    2 + n,
+                    skills::wear::VERB,
+                    None,
+                    BTreeMap::from([(1, Value::Map(words.clone()))]),
+                );
+                if !worn
+                    .as_ref()
+                    .is_err_and(|e| e.starts_with("body-change-stale"))
+                {
+                    break;
+                }
+            }
+            worn.map_err(|e| format!("never in its body: {e}"))?;
+        }
+        act(
+            &mut s,
+            lineage,
+            body,
+            20,
+            "eden:host_the_party",
+            Some(im.nodes[TABLE]),
+            BTreeMap::new(),
+        )?;
+        last_row(&d.join("w"), |(b, pose, _)| {
+            *b == body && pose.support == Support::Slot
+        })
+        .map(|_| ())
+        .map_err(|e| format!("hosting, but not in the cake's place: {e}"))
+    })();
+    let fact = std::fs::read_to_string(d.join("w").join(worldd::place_classes::FILE))
+        .ok()
+        .and_then(|t| json::parse(&t).ok());
+    let cannot = fact
+        .as_ref()
+        .and_then(|f| f.get("places"))
+        .and_then(Json::arr)
+        .into_iter()
+        .flatten()
+        .filter(|p| p.get("slot").and_then(Json::str) == Some("at_the_cake"))
+        .filter_map(|p| p.get("cannot").and_then(Json::arr))
+        .flatten()
+        .filter_map(|c| c.str().map(str::to_owned))
+        .collect();
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    (out, cannot)
+}
+
+/// #8729: a large body asking to host where no ground holds a large body within its walk's reach of the cake's place is
+/// refused with the reason (its size: no place a large body can stand, though a standard one can) and a next step, as
+/// the published place classes say (they name large for the place). A standard body hosts there. On main the large
+/// body's walk was sent to the bare point, off its walk map, and refused "no route to … destination-gone".
+#[test]
+fn i8729_a_body_too_large_for_a_place_is_told_why_and_what_next() {
+    let ((standard, std_cannot), (large, large_cannot)) = std::thread::scope(|sc| {
+        let a = sc.spawn(|| hosts("standard", 1_750));
+        let b = sc.spawn(|| hosts("large", 2_500));
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    println!("HOST standard | {standard:?} | cannot {std_cannot:?}");
+    println!("HOST large | {large:?} | cannot {large_cannot:?}");
+    standard.expect("a standard body hosts at the cake");
+    assert!(std_cannot.is_empty(), "a standard body can take the place");
+    assert_eq!(large_cannot, ["large"], "the place classes name large for the cake's place");
+    let e = large.expect_err("a large body has no place to stand at the cake");
+    assert!(
+        e.starts_with(sim::planner::NO_WAY),
+        "refused as no way there: {e}"
+    );
+    for gone in ["destination-gone", "no route"] {
+        assert!(!e.contains(gone), "not a missing route ({gone}): {e}");
+    }
+    for words in [
+        "no place to stand within",
+        "for a large body",
+        "a standard body has room to stand there",
+        "next: another place that a large body can use",
+        "or a smaller body",
+    ] {
+        assert!(e.contains(words), "the refusal says \"{words}\": {e}");
+    }
+}
