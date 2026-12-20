@@ -4337,10 +4337,11 @@ fn i9081_a_view_token_holds_its_worlds_grants_and_fits_the_frame_at_any_account_
     let mut theirs: Vec<BTreeSet<String>> = vec![BTreeSet::new(); WORLDS];
     {
         let db = pairing.db.lock().unwrap();
+        let tx = db.unchecked_transaction().unwrap();
         for (n, souls) in theirs.iter_mut().enumerate() {
             for _ in 0..SOULS_EACH {
                 let grant = grant_text("soul", Id::new(Scope(random::<16>()), 1).unwrap());
-                db.execute(
+                tx.execute(
                     "INSERT INTO soul_profiles_v1(grant_text, world) VALUES (?1, ?2)",
                     params![grant, world(n)],
                 )
@@ -4349,6 +4350,7 @@ fn i9081_a_view_token_holds_its_worlds_grants_and_fits_the_frame_at_any_account_
                 souls.insert(grant);
             }
         }
+        tx.commit().unwrap();
     }
     // A Soul paired for world-00 and retired, as the first day leaves them; and one whose request named no world.
     let (_, retired) = pair_in(&pairing, &a.account, &world(0));
