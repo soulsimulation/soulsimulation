@@ -859,34 +859,71 @@ fn an_offer_in_a_later_role_is_filled_by_the_accepts() {
 
 /// #8991: an offer ended with its withdrawn kind is remembered, with the bodies it asked, only until its lapse time.
 /// Before then the body it asked is told `kind-withdrawn`; at its lapse time the memory is dropped, and the offer is
-/// one the world does not know (`offer-missing`), as any lapsed offer is. Before, it was kept for good.
+/// one the world does not know (`offer-missing`), as any lapsed offer is. So it is for one whose node the world ended
+/// as it ends a withdrawn kind's (its asker let go, then what is left of it goes), and for one whose node is still
+/// there and is forgotten at that moment (`Activities::forgotten`, here as an expired proposal), which drops every
+/// timer entry of its node. Before, both were kept for good.
 #[test]
 fn i8991_a_withdrawn_offer_is_forgotten_at_its_lapse_time() {
     let mut w = world(3, 0xe9);
-    let b1 = w.bodies[1];
-    let offer = w.offer(0, BTreeSet::from([b1]), 1_000);
+    let (b0, b1) = (w.bodies[0], w.bodies[1]);
+    let kept = w.offer(0, BTreeSet::from([b1]), 1_000);
+    let ended = w.offer(0, BTreeSet::from([b1]), 1_000);
     w.acts.withdraw_kind(&n(PAIR));
     w.acts.end_withdrawn_offers(&mut w.tree, 2_000);
-    let early = w
-        .accept(1, offer, 3_000)
-        .expect_err("its kind was withdrawn");
-    assert_eq!(early.name, "kind-withdrawn", "{}", early.detail);
+    w.leave(0, ended, 2_500);
+    w.acts
+        .end_withdrawn(&mut w.tree, &mut w.c, ended, &[b0], 2_500);
+    assert!(w.tree.handle(ended).is_none(), "its node is gone");
+    assert!(w.tree.handle(kept).is_some(), "its node is still there");
+    for offer in [kept, ended] {
+        let early = w
+            .accept(1, offer, 3_000)
+            .expect_err("its kind was withdrawn");
+        assert_eq!(
+            early.name,
+            "kind-withdrawn",
+            "{}: {}",
+            show(offer),
+            early.detail
+        );
+    }
     w.lapse_until(1_000 + LASTS);
-    assert!(
-        w.acts.offers.withdrawn.contains_key(&offer),
-        "kept until its lapse time"
-    );
+    for offer in [kept, ended] {
+        assert!(
+            w.acts.offers.withdrawn.contains_key(&offer),
+            "{}: kept until its lapse time",
+            show(offer)
+        );
+    }
+    // At its lapse time the node still there is ended as an expired proposal and forgotten
+    // ([`Activities::forgotten`], as a node whose thing is gone is): its lapse timer is kept for the memory.
+    let expired = w.acts.expire(&mut w.tree, 1_000 + LASTS);
+    assert_eq!(expired, vec![kept], "the node still there expires");
     w.lapse_until(1_000 + LASTS + 1);
-    assert!(
-        w.acts.offers.withdrawn.is_empty(),
-        "dropped at its lapse time"
+    assert_eq!(
+        w.acts
+            .offers
+            .withdrawn
+            .keys()
+            .map(|o| show(*o))
+            .collect::<Vec<_>>(),
+        Vec::<String>::new(),
+        "each dropped at its lapse time"
     );
-    let late = w.accept(1, offer, 1_000 + LASTS + 2).expect_err("lapsed");
-    assert_eq!(late.name, "offer-missing", "{}", late.detail);
+    for offer in [kept, ended] {
+        let late = w.accept(1, offer, 1_000 + LASTS + 2).expect_err("lapsed");
+        assert_eq!(
+            late.name,
+            "offer-missing",
+            "{}: {}",
+            show(offer),
+            late.detail
+        );
+    }
     println!(
-        "#8991 withdrawn offer {}: {} at 3 ms, {} after its lapse",
-        show(offer),
-        early.name,
-        late.name
+        "#8991 withdrawn offers {} (node forgotten) and {} (node ended): kind-withdrawn at 3 ms, offer-missing after their lapse",
+        show(kept),
+        show(ended)
     );
 }
