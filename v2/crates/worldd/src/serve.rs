@@ -9143,13 +9143,14 @@ mod header_tests {
                 Support::None
             },
         };
-        let create = |node: Id, kind: &str, at: Pose, fields: BTreeMap<u64, Value>| Change::Create {
-            node,
-            kind: Name::new(kind).unwrap(),
-            pose: at,
-            audience: Audience::Everyone,
-            fields,
-        };
+        let create =
+            |node: Id, kind: &str, at: Pose, fields: BTreeMap<u64, Value>| Change::Create {
+                node,
+                kind: Name::new(kind).unwrap(),
+                pose: at,
+                audience: Audience::Everyone,
+                fields,
+            };
         let commit = |tree: &mut replica::tree::Tree, changes: Vec<Change>| {
             let effect = Effect {
                 envelope: Envelope {
@@ -9188,16 +9189,32 @@ mod header_tests {
         let mut tree = replica::tree::Tree::start(root, Name::new(&ground).unwrap());
         // The shelf borrows the tray's entry by its plain name (field 27), as an imported map row does.
         let borrows = BTreeMap::from([(27, Value::Text(Name::new("trial:tray").unwrap()))]);
-        commit(&mut tree, vec![create(id(1), &shelf, pose(root, None), borrows)])
-            .expect("the shelf");
+        commit(
+            &mut tree,
+            vec![create(id(1), &shelf, pose(root, None), borrows)],
+        )
+        .expect("the shelf");
         assert_eq!(
-            commit(&mut tree, vec![create(id(2), &tag, pose(id(1), Some(tags)), BTreeMap::new())]),
+            commit(
+                &mut tree,
+                vec![create(
+                    id(2),
+                    &tag,
+                    pose(id(1), Some(tags)),
+                    BTreeMap::new()
+                )]
+            ),
             Ok(()),
             "a tag into the shelf's borrowed tags' place"
         );
         let refused = commit(
             &mut tree,
-            vec![create(id(3), &tag, pose(id(1), Some(cups)), BTreeMap::new())],
+            vec![create(
+                id(3),
+                &tag,
+                pose(id(1), Some(cups)),
+                BTreeMap::new(),
+            )],
         )
         .expect_err("the cups' place");
         assert_eq!(refused.name, "child-not-admitted", "{refused:?}");
