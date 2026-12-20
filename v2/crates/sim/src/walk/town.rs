@@ -4549,12 +4549,14 @@ pub const TOP_TOO_HIGH: &str = "walk.top-too-high";
 /// counted per world in its health (`sunk`), never repaired by moving the body.
 pub const BODY_SUNK: &str = "walk.body-sunk";
 
-/// A route refused `no-route` to spot `to` (on the map `map` of the open ground `open`) is refused
-/// [`TOP_TOO_HIGH`] instead when `to` lies on a floor no link leads onto from anywhere else whose top there is more
-/// than two steps ([`crate::ground::STEP`]) above the open ground under it: a stair, a ramp or a ladder reaches such a
-/// top, never a step up (N3 gives a tread only up to two steps).
+/// A route refused `no-route` to spot `to` (on the map `map` of the open ground `open`), unless for a link too narrow
+/// for the body, is refused [`TOP_TOO_HIGH`] instead when `to` lies on a floor no link leads onto from anywhere else
+/// whose top there is more than two steps ([`crate::ground::STEP`]) above the open ground under it: a stair, a ramp or
+/// a ladder reaches such a top, never a step up (N3 gives a tread only up to two steps).
 fn too_high(map: &Map, tree: &Tree, open: Id, to: Spot, e: Refusal) -> Refusal {
-    if e.name != "no-route" {
+    // #8950: a route refused for a link too narrow for this body (a cottage's flight for a large one) is a stair that
+    // does lead there: said as it is, never as "no stair leads onto it" (this size's map keeps no end of that flight).
+    if e.name != "no-route" || e.detail.contains("link-too-narrow") {
         return e;
     }
     let node = map.patch_of(to.piece).node;
