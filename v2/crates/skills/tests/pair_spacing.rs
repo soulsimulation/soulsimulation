@@ -328,3 +328,41 @@ fn a_place_beyond_a_narrow_gap_is_approached_from_the_open_side() {
         assert!(!g.fields.contains_key(&F_SHORT));
     }
 }
+
+/// #8875: a walker along a wall, a body standing ahead of it and off the wall. The walk's push away from that body
+/// points partly into the wall, which the guard counts as moving away; the mover takes that part off at the wall, and
+/// what is left carries the walker toward the body. The guard reads the step the mover would take before it walks, so
+/// no tick of an ordinary walk ends nearer the body than both radii and slack (two moving bodies each keep half).
+#[test]
+fn a_walk_along_a_wall_keeps_its_room_from_a_body_ahead_when_the_wall_turns_its_step() {
+    const WALL: i64 = 600_000;
+    let room = 2 * ROOM + SLACK;
+    let mut closest = i64::MAX;
+    for (dx, dz) in [(150_000, 280_000), (200_000, 250_000), (250_000, 200_000), (100_000, 310_000)] {
+        let start = Vec3::new(0, 0, WALL);
+        let other = Vec3::new(dx, 0, WALL - dz);
+        assert!(gap(start, other) >= room, "starts with its room");
+        let mut g = Ground::new(1, start, other, None);
+        g.width = WALL;
+        let mut route = Route::new(
+            vec![Leg {
+                to: Vec3::new(3_000_000, 0, WALL),
+                link: None,
+            }],
+            SPEED,
+            TICK,
+        );
+        for _ in 0..40 {
+            let _ = route.step(&mut g);
+            g.now += TICK;
+            closest = closest.min(gap(g.at, other));
+            assert!(
+                gap(g.at, other) >= room - 1_000,
+                "from ({dx}, {dz}) off the wall: {} µm at {:?}",
+                gap(g.at, other),
+                g.at
+            );
+        }
+    }
+    println!("#8875 along the wall: nearest {closest} µm");
+}
