@@ -85,12 +85,14 @@ export type ViewGrant = { token: string; expires: number; owned: { grant: string
  * short-lived gateway view token for the account's Souls and worlds. The token is held in memory alone: never put in an
  * address, a log or storage, and the request is not cached and sends no referrer or cookie.
  */
-export async function exchange(directory: string, session: Session, post: typeof fetch = globalThis.fetch): Promise<ViewGrant> {
+export async function exchange(directory: string, session: Session, post: typeof fetch = globalThis.fetch, world: string | null = null): Promise<ViewGrant> {
   const bearer = 'bearer' in session ? await session.bearer() : null;
+  // #9081: with the page's world named, the token holds that world's grants alone, so an account of any size signs in
+  const asked = { ...('testName' in session ? { name: session.testName } : {}), ...(world ? { world } : {}) };
   const res = await post(`${directory.replace(/\/$/, '')}/v1/account/view-token`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
-    body: 'testName' in session ? JSON.stringify({ name: session.testName }) : '',
+    body: Object.keys(asked).length ? JSON.stringify(asked) : '',
     cache: 'no-store',
     credentials: 'omit',
     referrerPolicy: 'no-referrer',

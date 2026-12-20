@@ -4308,3 +4308,169 @@ fn i9071_a_view_token_leaves_out_retired_souls_and_fits_the_gateways_frame() {
         "the case is one the gateway refused"
     );
 }
+
+/// #9081: a page's view token holds its own world's grants, so an account of any size signs in. An account with 1,002
+/// live grants spread over 25 worlds (40 Souls in each, a Soul whose world was never said, and its creator grant for
+/// two worlds it made), and a retired Soul: the token each world's page asks for names that world's Souls, the Soul of
+/// no known world, and the creator grant only where the account made the world; never a Soul of another world or a
+/// retired one, and its sign-in fits the gateway's 4 KiB frame. Before, every page got all 1,002 (about 46 KB), and the
+/// gateway closed the sign-in 1009. A request naming no world (an older page, a tool) still gets the whole account's.
+#[test]
+fn i9081_a_view_token_holds_its_worlds_grants_and_fits_the_frame_at_any_account_size() {
+    use crate::accounts::serve::{App, now, run};
+    use crate::accounts::start::TEST_ISSUER;
+    use crate::accounts::view::{ViewKey, grant_text};
+    use crate::directory::store::{Memory, Store as ObjectStore, When};
+    use crate::worlds::{create::NameRecord, list::Worlds};
+    use replica::encode::Name;
+    use replica::ids::{Id, Scope};
+    use serde_json::json;
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+    const WORLDS: usize = 25;
+    const SOULS_EACH: usize = 40;
+    let world = |n: usize| format!("world-{n:02}");
+    let (pairing, _) = store();
+    let accounts = crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap();
+    let a = accounts.sign_in(TEST_ISSUER, "first", now()).unwrap();
+    // Each world's Souls, kept as an approval keeps a Soul's world (`note_world`).
+    let mut theirs: Vec<BTreeSet<String>> = vec![BTreeSet::new(); WORLDS];
+    {
+        let db = pairing.db.lock().unwrap();
+        for (n, souls) in theirs.iter_mut().enumerate() {
+            for _ in 0..SOULS_EACH {
+                let grant = grant_text("soul", Id::new(Scope(random::<16>()), 1).unwrap());
+                db.execute(
+                    "INSERT INTO soul_profiles_v1(grant_text, world) VALUES (?1, ?2)",
+                    params![grant, world(n)],
+                )
+                .unwrap();
+                accounts.own(&a.account, &grant, None).unwrap();
+                souls.insert(grant);
+            }
+        }
+    }
+    // A Soul paired for world-00 and retired, as the first day leaves them; and one whose request named no world.
+    let (_, retired) = pair_in(&pairing, &a.account, &world(0));
+    accounts.own(&a.account, &retired, None).unwrap();
+    pairing
+        .retire_many(&a.account, std::slice::from_ref(&retired), T0)
+        .expect("retired");
+    let nowhere = grant_text("soul", Id::new(Scope(random::<16>()), 1).unwrap());
+    accounts.own(&a.account, &nowhere, None).unwrap();
+    // The account made world-00 and world-01; another creator the rest.
+    let creator = grant_text("creator", a.principal);
+    accounts.own(&a.account, &creator, None).unwrap();
+    let bucket: &'static Memory = Box::leak(Box::default());
+    let mut rows = Vec::new();
+    for n in 0..WORLDS {
+        let record = NameRecord {
+            name: world(n),
+            lineage: [n as u8; 16],
+            zone: Id::new(Scope([n as u8; 16]), 1).unwrap(),
+            creator: if n < 2 {
+                a.principal
+            } else {
+                Id::new(Scope([0xee; 16]), 0).unwrap()
+            },
+            source: [8; 16],
+        };
+        bucket
+            .put(
+                &NameRecord::key(&record.name),
+                &record.to_bytes().unwrap(),
+                When::Absent,
+            )
+            .unwrap();
+        rows.push(json!({"name": record.name, "lineage": to_hex(&record.lineage),
+            "zone": crate::accounts::principal_text(record.zone),
+            "creator": crate::accounts::principal_text(record.creator)}));
+    }
+    bucket
+        .put(
+            crate::worlds::list::KEY,
+            &serde_json::to_vec(&json!({ "worlds": rows })).unwrap(),
+            When::Absent,
+        )
+        .unwrap();
+    let objects: &'static (dyn ObjectStore + Send + Sync) = bucket;
+    let live = WORLDS * SOULS_EACH + 2;
+    assert!(live >= 1000, "{live} live grants");
+    let app = Arc::new(App {
+        store: accounts,
+        verifier: None,
+        test_sign_in: true,
+        view_key: Some(ViewKey::new(&[1; 32])),
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: Some(Worlds::new(
+            crate::directory::Directory::new(objects, Name::new("fixture").unwrap()),
+            std::collections::BTreeMap::new(),
+            Box::new(|_| Ok(())),
+        )),
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || run(listener, app));
+    let ask = |body: serde_json::Value| {
+        let (status, got) = served(&addr, "/v1/account/view-token", None, &body);
+        assert_eq!(status, 200, "{got}");
+        let owned: BTreeSet<String> = got["owned"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["grant"].as_str().unwrap().to_owned())
+            .collect();
+        let token = got["token"].as_str().expect("a token").to_owned();
+        (owned, token)
+    };
+    // The page signs in with `{1: token}`: a CBOR map of one, its key, and a text of the token's length.
+    let frame = |token: &str| {
+        replica::encode::encode(&replica::encode::Value::Map(
+            [(1, replica::encode::Value::Text(Name::new(token).unwrap()))].into(),
+        ))
+        .unwrap()
+        .len()
+    };
+    let most = replica::intent_decode::LIMITS.frame_bytes as usize;
+    for n in 0..WORLDS {
+        let (owned, token) = ask(json!({"name": "first", "world": world(n)}));
+        let mut want = theirs[n].clone();
+        want.insert(nowhere.clone());
+        if n < 2 {
+            want.insert(creator.clone());
+        }
+        assert_eq!(owned, want, "{}: its own grants, every one", world(n));
+        let named: BTreeSet<&str> = token
+            .rsplit_once('.')
+            .unwrap()
+            .0
+            .splitn(3, '.')
+            .nth(2)
+            .unwrap()
+            .split('/')
+            .collect();
+        assert_eq!(
+            named,
+            want.iter().map(String::as_str).collect(),
+            "{}: the token names them",
+            world(n)
+        );
+        assert!(frame(&token) <= most, "{}: {} bytes", world(n), frame(&token));
+    }
+    // An older page names no world: the whole account's live grants, past the frame, as every page's were before.
+    let (owned, token) = ask(json!({"name": "first"}));
+    assert_eq!(owned.len(), live, "every live grant, the retired one left out");
+    assert!(!owned.contains(&retired));
+    assert!(frame(&token) > most, "the case is one the gateway refused");
+    // A world that is not a world's name is refused by name.
+    let (status, got) = served(
+        &addr,
+        "/v1/account/view-token",
+        None,
+        &json!({"name": "first", "world": "Not A World"}),
+    );
+    assert_eq!((status, got["refused"].as_str()), (400, Some("world")));
+}

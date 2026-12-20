@@ -603,23 +603,44 @@ impl Pairing {
         .map(|r| r.unwrap_or(false))
     }
 
-    /// #9071: which of `grants` are retired Souls', in one read. The account's grants are never deleted, so a view
-    /// token leaves these out: one that named every Soul an account ever had outgrew the gateway's sign-in frame.
-    pub fn retired_among<'a>(
+    /// Which of `grants` are Souls' that a view token for `world` leaves out, under one hold of the store: a retired
+    /// Soul's (#9071: the account's grants are never deleted, so a token that named every Soul an account ever had
+    /// outgrew the gateway's sign-in frame), and with a world, a Soul's that is paired for other worlds only (#9081: a
+    /// token for every world grew with the account). A Soul whose world was never said (its request named none) is in
+    /// every world's token: the directory cannot tell which world has it.
+    pub fn left_out_of_view<'a>(
         &self,
         grants: impl IntoIterator<Item = &'a str>,
+        world: Option<&str>,
     ) -> Result<std::collections::BTreeSet<String>, &'static str> {
         let db = self.db.lock().expect("the store");
-        let mut q = store(db.prepare_cached(
+        let mut retired = store(db.prepare_cached(
             "SELECT 1 FROM soul_profiles_v1 WHERE grant_text = ?1 AND retired_at IS NOT NULL",
         ))?;
-        let mut retired = std::collections::BTreeSet::new();
-        for g in grants {
-            if is_soul_grant(g) && store(q.exists(params![g]))? {
-                retired.insert(g.to_owned());
+        // the worlds a Soul is paired for, as `worlds_of` reads them
+        let mut worlds = store(db.prepare_cached(
+            "SELECT world FROM paired_world_tokens_v1 WHERE grant_text = ?1
+             UNION SELECT world FROM soul_profiles_v1 WHERE grant_text = ?1 AND world IS NOT NULL",
+        ))?;
+        let mut out = std::collections::BTreeSet::new();
+        for g in grants.into_iter().filter(|g| is_soul_grant(g)) {
+            let elsewhere = match world {
+                Some(w) => {
+                    let mut theirs = store(worlds.query_map(params![g], |r| r.get::<_, String>(0)))?;
+                    let (mut any, mut here) = (false, false);
+                    for t in theirs.by_ref() {
+                        any = true;
+                        here |= store(t)? == w;
+                    }
+                    any && !here
+                }
+                None => false,
+            };
+            if elsewhere || store(retired.exists(params![g]))? {
+                out.insert(g.to_owned());
             }
         }
-        Ok(retired)
+        Ok(out)
     }
 
     /// The Souls `account` holds and has not retired, each with its device, world, profile and picture, in grant
