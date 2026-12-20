@@ -971,7 +971,7 @@ mod tests {
                 mix.int(-2_000_000, 2_000_000),
             );
             let board = mix.int(100_000, 3_000_000);
-            let spread = board + 1_500_000;
+            let spread = board + mix.int(0, 1_500_000);
             let own = mix.solids(1, slot, spread, 1_000_000);
             let near = mix.solids(2, slot, spread, 1_000_000);
             let p = mix.within(slot, board);
@@ -1004,7 +1004,7 @@ mod tests {
             }
         }
         assert!(
-            crossed > 2_000 && clear > 2_000 && dropped > 2_000,
+            crossed > 2_000 && clear > 2_000 && dropped > 1_000,
             "the cases try both answers and drop solids: {crossed} crossed, {clear} clear, {dropped} dropped some"
         );
         // A doorway's wall: where the straight way past a doorway meets its middle line, within a reach and half its
@@ -1018,7 +1018,8 @@ mod tests {
             );
             let far = mix.int(300_000, 1_200_000) + skills::form_runner::REACH;
             let y = mix.int(-500_000, 1_000_000);
-            let solids = mix.solids(4, middle, far + 3_000_000, 1_500_000);
+            let spread = far + mix.int(0, 3_000_000);
+            let solids = mix.solids(4, middle, spread, 1_500_000);
             let x = mix.within(Vec3::new(middle.x, y, middle.z), far);
             let before = solids
                 .iter()
@@ -1038,7 +1039,7 @@ mod tests {
             }
         }
         assert!(
-            walled > 1_000 && open > 1_000 && dropped > 2_000,
+            walled > 2_000 && open > 2_000 && dropped > 1_000,
             "the cases try both answers and drop solids: {walled} walled, {open} open, {dropped} dropped some"
         );
     }
