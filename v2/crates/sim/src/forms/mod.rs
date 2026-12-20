@@ -3360,6 +3360,24 @@ impl Forms {
                     .map(|(_, r)| r);
                 match taken {
                     Some(Ok(n)) => {
+                        // #8853: a sit that waited on a still body has its whole step from now, and its act is due
+                        // again by it, as a leave whose way out cleared.
+                        if self.still_way.remove(&run).is_some() {
+                            fr.due = now
+                                .saturating_add(span(fr.runner.ahead(), fr.runner.limits()))
+                                .min(fr.intent.expiry);
+                            self.late.push(run);
+                            if let Some((&id, _)) = self.by_timer.iter().find(|(_, r)| **r == run)
+                                && w.due.clear(body, id).is_ok()
+                            {
+                                let _ = w.due.set(crate::timers::Timer {
+                                    node: body,
+                                    id,
+                                    due: fr.due,
+                                    name: name("souls:form-deadline"),
+                                });
+                            }
+                        }
                         fr.mv = Some(n);
                         // A sit, lie or standing slot's move is a record for viewers, as a move's is (P4d D6).
                         if let Some(r) = w.moves.record(n) {
@@ -3401,6 +3419,17 @@ impl Forms {
                                 .intent
                                 .expiry
                                 .min(end.saturating_add(fr.runner.limits().tick));
+                            // Its deadline's timer moves with it, as a leave's does when its way out clears.
+                            if let Some((&id, _)) = self.by_timer.iter().find(|(_, r)| **r == run)
+                                && w.due.clear(body, id).is_ok()
+                            {
+                                let _ = w.due.set(crate::timers::Timer {
+                                    node: body,
+                                    id,
+                                    due: fr.due,
+                                    name: name("souls:form-deadline"),
+                                });
+                            }
                             self.in_way.push(InWay {
                                 waiter: body,
                                 intent: fr.intent.id,
