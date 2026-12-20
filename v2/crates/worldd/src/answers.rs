@@ -4363,10 +4363,10 @@ impl Clock {
                 .and_then(|(c, _)| self.first_hidden(c.body, c.named, None));
             let done = checked.and_then(|(c, maps)| {
                 if let Some(gone) = hidden {
-                    return Err(Refusal {
+                    return Err(Told::from(Refusal {
                         name: "thing-missing",
                         detail: acts::gone_words(gone),
-                    });
+                    }));
                 }
                 crate::setdown::still_held(self.replica.tree(), &c)?;
                 crate::setdown::still_near(

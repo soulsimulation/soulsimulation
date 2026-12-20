@@ -128,8 +128,10 @@ prove interrupted pending operations or crash replay.
    keeps the asker from the places of the node to stand on. Its words are made from the same value: `stand at (x, z)
    mm` on the open ground, `stand at (x, y, z) mm on <node>` elsewhere; words cut at 240 bytes leave the field whole.
    It is in the answer alone, which goes to its asker; no event carries it. Today a set-down
-   out of reach carries one (as its place is chosen, and again as it is written, where the body stood), and a crew's
-   lift or take whose asker is the carrier out of reach of its grip (the other carrier's answer has the words alone).
+   out of reach carries one (as its place is chosen, and again as it is written, where the body stood), a rider's set-down
+   while its seat runs (the ride and the stand point of the stop it gets off at next, in the ride's own axes: its
+   seat carries it there, and it asks again), and a crew's lift or take whose asker is the carrier out of reach of its
+   grip (the other carrier's answer has the words alone).
    Bytes refused before an actor and a sequence are read get `{3: 5, 4: reason}`. How an act
    ends later (done, failed, timed out) is I4's. A form's act is due by its run's start plus its steps' own time (its
    walk, moves and pauses, C20), a walk's by its planned route's time from when it is planned (C29), and a sit's, a

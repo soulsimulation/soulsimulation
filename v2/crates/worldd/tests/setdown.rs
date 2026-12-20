@@ -2357,10 +2357,22 @@ mod makes {
         fn put_from(
             &mut self,
             word: replica::kinds::place::Word,
-            mut who: Who,
+            who: Who,
             others: &[Who],
             entries: &Json,
         ) -> Result<worldd::setdown::Checked, Refusal> {
+            self.put_told(word, who, others, entries)
+                .map_err(replica::effects::Told::words_only)
+        }
+
+        /// [`Here::put_from`], a refusal with the place to stand it names (#8833).
+        fn put_told(
+            &mut self,
+            word: replica::kinds::place::Word,
+            mut who: Who,
+            others: &[Who],
+            entries: &Json,
+        ) -> Result<worldd::setdown::Checked, replica::effects::Told> {
             let ask = worldd::setdown::Ask {
                 id: id(99),
                 soul: ada(),
@@ -2385,7 +2397,6 @@ mod makes {
                 &BTreeMap::new(),
                 Vec::new(),
             )
-            .map_err(replica::effects::Told::words_only)
         }
     }
 
@@ -2471,26 +2482,42 @@ mod makes {
             let fields = BTreeMap::from([(replica::schedule::F_SEAT_COURSES, seats)]);
             let mut h = holding_by(s, fields);
             let who = h.seated();
-            h.put_from(here, who, &[], &entries)
+            h.put_told(here, who, &[], &entries)
         };
         let off = format!("by ({}, {}) mm", s.x / 1000 - 2_000, s.z / 1000 + 2_400);
         for (i, t) in stops.iter().enumerate() {
             let up = table.at(*t).unwrap().0.y / 1000;
-            let got = put(*t).map(|_| ()).map_err(|r| (r.name, r.detail));
-            println!("#8827 stop {i}, {up} mm up: {got:?}");
+            let got = put(*t).map(|_| ());
+            // #8833: where the rider gets off next, a fact beside the words: the wheel and the stand point in the
+            // wheel's own axes, to ask again from.
+            let fact = got.as_ref().err().and_then(|t| t.place.as_ref().map(|p| p.stand));
+            let got = got.map_err(|t| t.words_only()).map_err(|r| (r.name, r.detail));
+            println!("#8827 stop {i}, {up} mm up: {got:?}; #8833 {fact:?}");
             match got {
                 Ok(()) => assert!(gets_off.contains(&i), "stop {i}, {up} mm up"),
                 Err((name, why)) => {
                     assert!(!gets_off.contains(&i), "stop {i}: {why}");
                     assert_eq!(name, "setdown.frame");
                     assert!(why.contains(&off), "{why}");
+                    let f = fact.unwrap_or_else(|| panic!("stop {i}: a place as a fact: {why}"));
+                    assert_eq!(
+                        (f.on, f.at[0], f.at[2], f.again),
+                        (id(22), -2_000_000, 2_400_000, true),
+                        "stop {i}"
+                    );
+                    // Followed: a rider does not walk, its seat carries it there; asked again at a stop where
+                    // riders get off, the same set-down is done (the other arm of this match).
                 }
             }
         }
         // Between two stops, the second of them by the platform too.
         let turning = stops[0] - 1_000_000 + sim::courses::rides::SEAT_STOP + 1_000_000;
         assert_ne!(table.at(turning).unwrap().1, Vec3::ZERO);
-        let r = put(turning).map(|_| ()).expect_err("it turns");
+        let t = put(turning).map(|_| ()).expect_err("it turns");
+        // #8833: under way too, the fact is the same place on the wheel.
+        let f = t.place.as_ref().expect("a place as a fact").stand;
+        assert_eq!((f.on, f.at[0], f.at[2], f.again), (id(22), -2_000_000, 2_400_000, true));
+        let r = t.words_only();
         assert_eq!(r.name, "setdown.frame", "{}", r.detail);
     }
 

@@ -469,7 +469,9 @@ pub fn check(
         Some(p) => p.frame.slot.is_none(),
         None => placed(copy.tree(), a.body)?.0.slot.is_none(),
     };
-    let tree = standing(copy, entries, a.body, pose, a.at)?;
+    // #8833: a rider refused while what it rides is under way is told where it gets off next as a fact too.
+    let tree = standing(copy, entries, a.body, pose, a.at)
+        .map_err(|r| way_off_told(copy.tree(), entries, a.body, pose, a.at, r))?;
     let open = town.ground;
     let hand = tree
         .handle(a.thing)
@@ -552,6 +554,46 @@ pub fn check(
         open: frame.node == open,
         named: a.named(),
     })
+}
+
+/// #8833: `r`, the refusal of a set-down asked by a rider of a seat that runs about its thing while it may not act from
+/// its place (`e4::in_thing`), with where it gets off next (`e4::way_off`) as a fact beside the words that say it: the
+/// thing it rides and the stand point in that thing's own axes, true wherever the thing is, to ask again from. The
+/// words are `r`'s own. Any other refusal is `r` alone.
+fn way_off_told(
+    tree: &Tree,
+    entries: &Json,
+    body: Id,
+    pose: Option<Pose>,
+    at: Micros,
+    r: Refusal,
+) -> Told {
+    let points = |thing, slot| point_of(tree, entries, thing, slot);
+    let frame = pose
+        .map(|p| p.frame)
+        .or_else(|| placed(tree, body).ok().map(|p| p.0));
+    let off = frame
+        .filter(|f| r.name == "setdown.frame" && !e4::rests(tree, *f, &points, at))
+        .and_then(|f| Some((f.node, e4::way_off(tree, f, &points, at)?)));
+    let Some((ride, p)) = off else {
+        return r.into();
+    };
+    let bare = format!(
+        "{} is under way with you on it; next: get off at its next stop, then ask again",
+        show(ride)
+    );
+    Told {
+        refusal: r,
+        place: Some(Box::new(replica::effects::Place {
+            stand: Stand {
+                on: ride,
+                at: [p.x, p.y, p.z],
+                again: true,
+            },
+            about: Some(ride),
+            bare,
+        })),
+    }
 }
 
 /// #8833: why [`check`] planned nothing, as its asker is answered it: a place out of reach names where to stand for it
