@@ -329,7 +329,7 @@ try {
         await r2.both(['ada', 'carry', 'leave', rc], ['di', 'carry', 'leave', rc]);
         sc.marks.frame4 = at(); save(); log('shade: six lift the cloth');
         const who = ['ada', 'bo', 'cy', 'di', 'eve', 'fay'], [a, b, ...sides] = who;
-        await Promise.all([r2.run(a, 'carry', 'grip', ids.cloth, 'back'), r2.run(b, 'carry', 'grip', ids.cloth, 'front'), ...sides.map((x, k) => r2.run(x, 'carry', 'grip', ids.cloth, k % 2 ? 'left' : 'right', '--from', '1.3'))]);
+        await Promise.all([r2.run(a, 'carry', 'grip', ids.cloth, 'back'), r2.run(b, 'carry', 'grip', ids.cloth, 'front'), ...sides.map((x, k) => r2.run(x, 'carry', 'grip', ids.cloth, 'side', String(sh.sideGrips(sides.length)[k])))]);
         const cc = await crewOf(a, [b, ...sides]);
         sc.marks.cloth6 = at();
         await r2.run(a, 'part', 'take', cc, ids.cloth);

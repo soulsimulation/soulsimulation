@@ -86,6 +86,22 @@ test('the rails\' and the cloth\'s carriers stand where the client\'s plain grip
   }
 });
 
+test('each of the cloth\'s side carriers stands beside a grip of its own (#9022)', async () => {
+  // The world pairs side carriers with the grips between the cloth's ends by where they stand along it: two beside the
+  // same place were 0.37 to 0.50 m from the grips it gave them, and the six's take was refused out of reach.
+  for (const [build, n] of [[buildFour, 4], [buildSix, 6], [takeDown, 4]]) {
+    const said = await lines(build, n);
+    const sides = said.filter((w) => w[1] === 'carry' && w[2] === 'grip' && w[3] === 'cloth' && !/^(back|front)$/.test(w[4]));
+    assert.ok(sides.every((w) => w[4] === 'side'), `${build.name}: by its grip's number`);
+    const numbers = sides.map((w) => Number(w[5]));
+    assert.equal(new Set(numbers).size, numbers.length, `${build.name}: no two at one grip`);
+    assert.deepEqual(numbers.sort(), n === 6 ? [1, 2, 3, 4] : [2, 3], build.name);
+  }
+  // the cloth's grips between its ends, from its entry: as many as six carriers' sides
+  const inner = Object.entries(entry('shade_cloth').points).filter(([k, p]) => p.role === 'grip' && !/back|front/.test(k));
+  assert.equal(inner.length, 4);
+});
+
 test('the cloth passes between the bents\' posts (#7179)', () => {
   const cloth = entry('shade_cloth');
   assert.ok(between(cloth) > 0, `the cloth's outline inside the posts' inner faces: ${between(cloth)} mm to spare`);

@@ -267,8 +267,10 @@ export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, 
   const carryTo = carryAround({ run, both });
   // Two hold each frame standing, either side of it, wide of it and off its line, clear of the beams and their
   // carriers: where the client's own `carry grip <frame> left|right` stands them (#8997).
+  const held = new Map();
   const hold = async (f, left, right) => {
-    await both([left, 'carry', 'grip', f, 'left'], [right, 'carry', 'grip', f, 'right']);
+    const at = await both([left, 'carry', 'grip', f, 'left'], [right, 'carry', 'grip', f, 'right']);
+    held.set(left, at[0]?.to).set(right, at[1]?.to);
     return crew(left, right, f);
   };
   // Each frame by Ada and Bo from the stand into its upright; two take it over where it stands and they let go.
@@ -320,9 +322,10 @@ export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, 
   await both(['ada', 'carry', 'leave', crewD], ['bo', 'carry', 'leave', crewD]);
   // Each frame out by Ada and Bo, its holders letting go once they have it, back into its slot on the stand.
   for (const [f, h, holders, slot] of [[fb, downB, ['cy', 'di'], 'frame_2'], [fa, downA, ['ed', 'fy'], 'frame_1']]) {
-    await both(['ada', 'carry', 'grip', f, 'back'], ['bo', 'carry', 'grip', f, 'front']);
+    const ends = await both(['ada', 'carry', 'grip', f, 'back'], ['bo', 'carry', 'grip', f, 'front']);
     const out = await crew('ada', 'bo', f);
     for (const holder of holders) await run(holder, 'carry', 'leave', h);
+    await stepIn(both, holders, held, ends);
     await run('ada', 'part', 'unseat', out, f);
     await carryTo(out, ['ada', 'bo'], stand, slot);
     await run('ada', 'part', 'put', out, stand, slot);
@@ -336,6 +339,33 @@ export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, 
 export function roundTheBay([x, z]) {
   const p = (a, b) => `${+(a).toFixed(2)},${+(b).toFixed(2)}`;
   return { east: [p(x - 4.5, z - 4), p(x + 2.4, z - 4), p(x + 2.4, z)] };
+}
+
+/** How far inside a frame's line a holder who let go of it steps, m (#9022): two bodies' room (0.56 m) and a walk's
+ *  0.3 m end tolerance, plus a margin, from the frame's carriers on its line. */
+export const STEP_IN = 1;
+/**
+ * Where a holder who let go of a frame steps to, as `x,z` (m): from where it held (`at`: beside the frame and off its
+ * line, outside its bay), across the line its two carriers stand on (`a`, `b`, where their grips stood them) to STEP_IN
+ * on the other side, inside the bay the frame leaves (#9022). Left where it held, it stood in the frame's way to its
+ * stand: a carrier held up 0.5 m off its place, 0.58 m from it, and the way round ended `goal-unreachable`. Null when a
+ * place is not known.
+ */
+export function insideOf(at, a, b, by = STEP_IN) {
+  if (![at, a, b].every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))) return null;
+  const d = [b[0] - a[0], b[1] - a[1]], l = Math.hypot(...d);
+  if (!l) return null;
+  const u = [d[0] / l, d[1] / l], t = (at[0] - a[0]) * u[0] + (at[1] - a[1]) * u[1];
+  const foot = [a[0] + u[0] * t, a[1] + u[1] * t], n = [at[0] - foot[0], at[1] - foot[1]], off = Math.hypot(...n);
+  if (!off) return null;
+  const p = [foot[0] - (n[0] / off) * by, foot[1] - (n[1] / off) * by];
+  return p.map((v) => +v.toFixed(3)).join(',');
+}
+/** The holders who let go of a frame step inside its bay, out of its way (`insideOf`), each by its own walk. `held`:
+ *  where each held (its grip's answer, `to`); `ends`: the frame carriers' grip answers. */
+async function stepIn(both, holders, held, ends) {
+  const steps = holders.map((s) => [s, insideOf(held.get(s), ends[0]?.to, ends[1]?.to)]).filter(([, p]) => p);
+  if (steps.length) await both(...steps.map(([s, p]) => [s, 'act', `walk:${p}`, '--wait']));
 }
 
 /**
@@ -482,12 +512,13 @@ export async function buildTwoBays({ run, both }, bodies, { bays, tall }, to = A
 export async function takeDownTwoBays({ run, both }, bodies, { bays }, homes, stands) {
   const all = both;
   const crew = crewOf({ run }, bodies), take = takeAfter({ run, both }), carryTo = carryAround({ run, both });
-  const down = [];
+  const down = [], held = new Map();
   for (const k of [1, 0]) {
     const { bay, fa, fb, beams } = bays[k], t = TEAMS[k];
     // two hold each frame, either side of it and off its line, clear of the beam carriers
     const hold = async (f, [left, right]) => {
-      await both([left, 'carry', 'grip', f, 'left'], [right, 'carry', 'grip', f, 'right']);
+      const at = await both([left, 'carry', 'grip', f, 'left'], [right, 'carry', 'grip', f, 'right']);
+      held.set(left, at[0]?.to).set(right, at[1]?.to);
       return crew(left, [right], f);
     };
     const holdA = await hold(fa, t.a), holdB = await hold(fb, t.b);
@@ -505,9 +536,10 @@ export async function takeDownTwoBays({ run, both }, bodies, { bays }, homes, st
     // each frame out by the beam carriers, its two holders letting go once they have it
     for (const [f, h, holders] of [[fb, holdB, t.b], [fa, holdA, t.a]]) {
       const [stand, slot] = stands[f], [back2, front2] = [back, front];
-      await both([back2, 'carry', 'grip', f, 'back'], [front2, 'carry', 'grip', f, 'front']);
+      const ends = await both([back2, 'carry', 'grip', f, 'back'], [front2, 'carry', 'grip', f, 'front']);
       const out = await crew(front2, [back2], f);
       for (const holder of holders) await run(holder, 'carry', 'leave', h);
+      await stepIn(both, holders, held, ends);
       await take(front2, 'unseat', out, f, [[back2, 'carry', 'grip', f, 'back'], [front2, 'carry', 'grip', f, 'front']]);
       await carryTo(out, [back2, front2], stand, slot);
       await run(front2, 'part', 'put', out, stand, slot);

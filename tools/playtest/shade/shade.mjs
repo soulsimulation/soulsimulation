@@ -95,6 +95,12 @@ async function seatRail(r, bodies, ids, rail, slot, stop, a, b, crew = null) {
   return crew;
 }
 
+/** Which of the cloth's grips between its ends (`carry grip <cloth> side <n>`, counted from its back, the world's
+ *  `side_places`: the first on its + side, then alternating) its side carriers stand at, in order: two at its middle
+ *  two, one on each side; four at all four (#9022: each beside its own grip, since the world pairs side carriers with
+ *  grips by where they stand along it, and two beside the same place were out of reach of theirs). */
+export const sideGrips = (n) => (n === 2 ? [2, 3] : Array.from({ length: n }, (_, k) => k + 1));
+
 /** The cloth by a crew of four or six: the first at its back, the second at its front, the rest beside it. Taken from
  *  where it lies (`take`) or off the rails (`unseat`), carried through the points `to` in turn, put `into` a slot or
  *  set down where the crew stands (`into` a point it was carried to). The first
@@ -106,7 +112,7 @@ async function cloth(r, bodies, ids, who, how, to, into) {
   await Promise.all([
     r.run(a, 'carry', 'grip', ids.cloth, 'back'),
     r.run(b, 'carry', 'grip', ids.cloth, 'front'),
-    ...sides.map((s, k) => r.run(s, 'carry', 'grip', ids.cloth, k % 2 ? 'left' : 'right')),
+    ...sides.map((s, k) => r.run(s, 'carry', 'grip', ids.cloth, 'side', String(sideGrips(sides.length)[k]))),
   ]);
   const crew = await crewOf(r, bodies, a, [b, ...sides]);
   await r.run(a, 'part', how, crew, ids.cloth);
