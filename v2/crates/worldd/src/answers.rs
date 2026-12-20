@@ -4520,8 +4520,14 @@ impl Clock {
     /// each is refused at once (`edit.no-checker`); one that places nothing (a world without the engine's rules)
     /// refuses it `setdown-off`.
     fn makes_out(&mut self, now: Micros) {
-        let clock = self.opened(now);
-        for (key, pose, kinds) in self.forms.make_asks() {
+        let asks = self.forms.make_asks();
+        // #8906: where a maker's ride has it is read by the clock, not at a tick the world owes. Only when one asks:
+        // a tick counted from past its start says so to the recorder.
+        let clock = match asks.is_empty() {
+            true => now,
+            false => self.opened(now),
+        };
+        for (key, pose, kinds) in asks {
             let soul = match self.open.get(&key.intent).map(|o| o.actor) {
                 Some(Actor::Soul(s)) => s,
                 _ => key.body,
