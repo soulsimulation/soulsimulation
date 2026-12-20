@@ -109,10 +109,13 @@ export function beamMouth([x, z], slot) {
   const side = /_l$/.test(slot) ? -1 : 1;
   return `${+(x + side * (BEAM_LINE + Number(BEAM_OUT))).toFixed(3)},${z}`;
 }
-/** How far off a frame's line its holders stand in the take-down (m), clear of the beam carriers (souls#6998). */
+/** How far off a frame's line its holders stand (m), its entry's `crew.hold_mm` (#9070): where the world's own build
+ *  holds a frame, in its plane. */
 export const HOLD_OUT = metres(FRAME_CREW.hold_mm[1][2]);
-/** How far from a frame's middle its holders stand while the beams go in (m): 0.4 m past its side grips, clear of the
- *  beam carriers there and within a hand's 0.7 m of the grip. */
+/** How far from a frame's middle its holders stand (m), its entry's `crew.hold_mm` (#9070): 0.35 m past its edge, as
+ *  the world's own build stands them, within a hand's 0.7 m of the grip there. Its beams' carriers pass them inside the
+ *  frames' planes with two bodies' room (the test's check). Before, 1.6 m out and 0.5 m off its line, 1.1 m from the
+ *  hands at its edge: no world build takes a frame from there (`part.grip-out-of-reach`). */
 export const HOLD_WIDE = metres(FRAME_CREW.hold_mm[1][0]);
 
 /** The template's facts with its own rack yard, exported with the Mars map. Nothing is added. → the facts' path */
