@@ -6621,7 +6621,7 @@ impl Clock {
                 let Some(course) = n.fields().get(&F_COURSE) else {
                     continue;
                 };
-                let seats = n
+                let runs = n
                     .parent()
                     .and_then(|p| tree.node(tree.handle(p)?))
                     .and_then(|p| match p.fields().get(&F_SEAT_COURSES) {
@@ -6631,13 +6631,13 @@ impl Clock {
                 // Its seat: the one whose course it rides; one whose run was laid again since (from another time),
                 // the one with the same stops.
                 let stops = |c: &Value| Course::read(c).map(|c| (c.stations, c.shape));
-                if let Some((ride, seats)) = seats
+                if let Some((ride, runs)) = runs
                     && n.slot().is_none()
                     && stops(course).is_some()
-                    && let Some((slot, _)) = seats
+                    && let Some((slot, _)) = runs
                         .iter()
                         .find(|(_, c)| *c == course)
-                        .or_else(|| seats.iter().find(|(_, c)| stops(c) == stops(course)))
+                        .or_else(|| runs.iter().find(|(_, c)| stops(c) == stops(course)))
                 {
                     found.insert(n.id(), (ride, *slot, 0));
                 }
@@ -6697,10 +6697,10 @@ impl Clock {
                 slot: Some(slot),
             };
             let points = |thing, slot| crate::edit_places::point_of(tree, &self.boot, thing, slot);
-            let seat = sim::setdown::slot_course(tree, frame);
+            let own = sim::setdown::slot_course(tree, frame);
             // Its seat's run was laid again (another start): it rides that, as its seat does.
             if on_course
-                && let Some(c) = &seat
+                && let Some(c) = &own
                 && n.fields().get(&F_COURSE) != Some(c)
             {
                 let mut e = ended(n.audience());
@@ -6730,7 +6730,7 @@ impl Clock {
                 // at its own stand point.
                 None => {
                     if on_course
-                        && seat.is_some()
+                        && own.is_some()
                         && !sim::setdown::rests(tree, frame, &points, now)
                     {
                         continue;

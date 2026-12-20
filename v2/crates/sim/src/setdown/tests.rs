@@ -1355,7 +1355,7 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
     // #8926: what a rider leaves on a seat. Under way to a stop riders get off at, it stays on the seat, where the
     // run has it (the thing's own axes); standing at such a stop too, until the world puts it down there.
     for (when, z) in [(20, 10_000_000), (35, 20_000_000), (50, 10_000_000)] {
-        let left = super::left_on(t, in_slot(1), &points, when * S).expect("a seat that runs");
+        let left = super::left_on(t, in_slot(1), &points, when * S).expect("a slot that runs");
         println!("#8926 across at {when} s: left {left:?}");
         assert_eq!(
             left,
@@ -1363,7 +1363,7 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
             "at {when} s"
         );
     }
-    let (p, rides) = super::left_on(t, in_slot(2), &points, 20 * S).expect("a seat that runs");
+    let (p, rides) = super::left_on(t, in_slot(2), &points, 20 * S).expect("a slot that runs");
     assert!(
         rides && near(p, Vec3::new(-4_000_000, 3_500_000, 3_000_000)),
         "{p:?}"
@@ -1371,9 +1371,9 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
     // A seat with no way off (no stop in reach; a run that cannot be read) carries it nowhere: it is left at the
     // seat's own stand point, never at the thing's origin (main: `Vec3::ZERO`, the thing's middle).
     for slot in [3, 4] {
-        let left = super::left_on(t, in_slot(slot), &points, 20 * S).expect("a seat with a run");
-        println!("#8926 seat {slot}, no way off: left {left:?}");
-        assert_eq!(left, (Vec3::new(-1_000_000, 0, 0), false), "seat {slot}");
+        let left = super::left_on(t, in_slot(slot), &points, 20 * S).expect("a slot with a run");
+        println!("#8926 slot {slot}, no way off: left {left:?}");
+        assert_eq!(left, (Vec3::new(-1_000_000, 0, 0), false), "slot {slot}");
     }
     // #8926, pinned (right on main too): three stops across and back. Under way, a rider gets off next at the stop
     // ahead, on the way out and on the way back down alike; the stop on the rise is at the rise's height, and the last
@@ -1389,7 +1389,7 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
         let off = super::way_off(t, in_slot(6), &points, when * S).expect("a way off");
         println!("#8926 three stops at {when} s: off at {off:?}");
         assert_eq!(off, Vec3::new(4_000_000, y, z), "at {when} s");
-        let left = super::left_on(t, in_slot(6), &points, when * S).expect("a seat that runs");
+        let left = super::left_on(t, in_slot(6), &points, when * S).expect("a slot that runs");
         assert!(left.1, "at {when} s it rides on: {left:?}");
     }
     let r = super::in_thing(t, in_slot(6), Vec3::ZERO, &points, 80 * S).expect_err("under way");
