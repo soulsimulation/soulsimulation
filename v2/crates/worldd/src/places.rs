@@ -1018,7 +1018,7 @@ mod tests {
             );
             let far = mix.int(300_000, 1_200_000) + skills::form_runner::REACH;
             let y = mix.int(-500_000, 1_000_000);
-            let solids = mix.solids(4, middle, far + 1_000_000, 2_000_000);
+            let solids = mix.solids(4, middle, far + 3_000_000, 1_500_000);
             let x = mix.within(Vec3::new(middle.x, y, middle.z), far);
             let before = solids
                 .iter()
@@ -1038,7 +1038,7 @@ mod tests {
             }
         }
         assert!(
-            walled > 1_000 && open > 1_000 && dropped > 1_000,
+            walled > 1_000 && open > 1_000 && dropped > 2_000,
             "the cases try both answers and drop solids: {walled} walled, {open} open, {dropped} dropped some"
         );
     }
