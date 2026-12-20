@@ -1045,10 +1045,10 @@ impl Projection {
                 None if t.aloft => None,
                 None => return None,
             };
-            if let Some(n) = n {
-                if crate::kinds::defined::is_definition(n.kind.as_str()) {
-                    return None;
-                }
+            if let Some(n) = n
+                && crate::kinds::defined::is_definition(n.kind.as_str())
+            {
+                return None;
             }
             let row = match n {
                 Some(n) if public(n.audience) => {
