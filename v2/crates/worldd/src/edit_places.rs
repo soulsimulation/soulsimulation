@@ -245,7 +245,6 @@ fn read_where_they_rest(
 ) -> BTreeSet<Id> {
     let ground = Some(town.ground);
     let mut done = BTreeSet::new();
-    let mut buildings = None;
     for thing in things {
         if slots.place(thing).is_none() {
             continue;
@@ -270,12 +269,11 @@ fn read_where_they_rest(
         if places.is_empty() {
             continue;
         }
-        let buildings = buildings.get_or_insert_with(|| town.buildings.clone());
         let on = town.ground;
         let view = town.view();
         for p in &mut places {
             let floor_y = p.point.y - p.place.height;
-            crate::places::stand_clear(&view, buildings, on, p, floor_y);
+            crate::places::stand_clear(&view, on, p, floor_y);
         }
         if !slots.follow(thing, places) {
             continue;
@@ -298,7 +296,7 @@ fn read_where_they_rest(
 pub const GROUND_LOOKS: u32 = 16;
 
 /// #8871: what reading a thing's places again whole costs against [`GROUND_LOOKS`], beside one lookup for each of its
-/// places: the thing's entry and the town's buildings are read again, and each stand point stepped clear. Sized from the
+/// places: the thing's entry is read again, and each stand point stepped clear. Sized from the
 /// Eden 2026 measure (`ground_tests::eden_judging_cost_a_tick`). A read again that the tick cannot pay for waits at the
 /// front for the next tick, which begins with it.
 pub const READ_AGAIN_LOOKS: u32 = 8;
@@ -602,10 +600,16 @@ impl Judging<'_> {
                 for s in all.into_iter().rev().filter(|s| *s != slot) {
                     self.due.first((thing, s), why.start);
                 }
-                let Some(at) = self.slots.place_in(thing, slot).cloned() else {
+                let Some(now) = self.slots.place_in(thing, slot).cloned() else {
                     return true;
                 };
-                let (g, n) = ground_looked(self.town, &at);
+                // #8943: a place the read again left as it was has the ground just looked at for it, as the town is
+                // the same; its looks are charged again, so the tick judges what it judged before.
+                let (g, n) = if now == at {
+                    (ground, n)
+                } else {
+                    ground_looked(self.town, &now)
+                };
                 (ground, *self.spent) = (g, self.spent.saturating_add(n));
             }
         }
@@ -902,7 +906,7 @@ impl Projection {
                     continue;
                 }
                 let mut installed = p.clone();
-                crate::places::stand_clear(view, buildings, ground, &mut installed, floor_y);
+                crate::places::stand_clear(view, ground, &mut installed, floor_y);
                 let stand = installed.stand().ok().map(|s| Vec3::new(s.x, floor_y, s.z));
                 let endpoint = stand.and_then(|s| {
                     view.stand_near_shape(p.floor, s, None, reach, None, None, false)
@@ -961,10 +965,6 @@ impl Projection {
             Ref::Node(id) => id,
             Ref::New(n) => names[&n],
         };
-        let buildings = match &town {
-            Some(t) if self.0.iter().any(|d| !d.1.is_empty()) => t.buildings.clone(),
-            _ => Vec::new(),
-        };
         for (thing, own) in self.1 {
             if slots.place(thing).is_some() {
                 slots.footprint(thing, own);
@@ -989,7 +989,7 @@ impl Projection {
                 let view = t.view();
                 for p in &mut places {
                     let floor_y = p.point.y - p.place.height;
-                    crate::places::stand_clear(&view, &buildings, ground, p, floor_y);
+                    crate::places::stand_clear(&view, ground, p, floor_y);
                 }
             }
             slots.replace(thing, places)?;

@@ -4159,6 +4159,11 @@ impl Ground for Grounds<'_> {
         })
     }
 
+    /// A spot is at the point asked, in whole mm ([`Map::spot_for`]).
+    fn stands_where_asked(&self) -> bool {
+        true
+    }
+
     fn passage(&self, node: Id, p: Vec3) -> bool {
         in_passage_indexed(
             self.buildings,
@@ -4893,6 +4898,25 @@ impl<'a> View<'a> {
     /// entry known ([`Town::set_entry`]), false.
     pub fn sealed(&self, node: Id, at: Vec3) -> bool {
         sealed_on(self.map, self.entry, node, at)
+    }
+
+    /// The town's buildings, as this view reads them: borrowed, so a caller that asks the view its questions and reads
+    /// the buildings beside them copies none (#8943).
+    pub fn buildings(&self) -> &'a [Building] {
+        self.buildings
+    }
+
+    /// Whether `p` (µm, `node`'s frame) lies in a doorway's clearance or on a stair ([`in_passage`] with no boxes):
+    /// only the links with an end on `node` are tested, through the town's index of them ([`Passages`]), the same
+    /// answer as testing every link of every building, as a link with no end on `node` is in no passage there (#8943).
+    /// No building is skipped by its box on the open ground, as [`in_passage`] with no boxes skips none.
+    pub fn in_passage(&self, node: Id, p: Vec3) -> bool {
+        let links = self.passages.on.get(&node).map_or(&[][..], |v| &v[..]);
+        links.iter().any(|&(bi, li)| {
+            let b = &self.buildings[bi as usize];
+            let l = &b.links[li as usize];
+            link_passage(b, l, self.ground, node, p, None, false, CLEARS) != Lies::Clear
+        })
     }
 
     /// Whether this view's body size has dry ground at `at` (µm, `node`'s frame) on its walk map: the spot a walk's

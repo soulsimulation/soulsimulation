@@ -420,6 +420,14 @@ pub trait Ground {
     fn mouth(&self, _node: Id, _p: Vec3) -> bool {
         false
     }
+    /// Whether [`Ground::stand`] gives the point it was asked, to the millimetre across x and z, as a walk map's spot
+    /// does. Then every place of one of [`within`]'s rings lies nearer the target than any place of the next ring
+    /// ([`REACH_PITCH`] apart), and with no walker to measure a walk for, the nearest place is on the first ring that
+    /// has one: the rings past it are not tried (#8943). A ground that cannot tell says `false`, and every ring is
+    /// tried.
+    fn stands_where_asked(&self) -> bool {
+        false
+    }
     /// The walking distance from `a` on node `an` to `b` on node `bn`, never through a wall; `None` with no way there.
     fn walk(&mut self, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64>;
     /// Whether a walk from `a` to `b` may find a way: `false` only when none can (no portal or link joins them),
@@ -1438,7 +1446,12 @@ fn rings(
     let t = target.point();
     // Places by a bound below their cost: the straight way there plus the weighted gap.
     let mut order: Vec<(i64, i64, i64, Vec3)> = Vec::new();
+    // With no walker a place's cost is its gap alone, and a ring's places are all nearer than the next ring's.
+    let nearest_ring = from.is_none() && g.stands_where_asked();
     for ring in 1..=reach / REACH_PITCH {
+        if nearest_ring && !order.is_empty() {
+            break;
+        }
         let n = 6_283 * ring / 1_000;
         for k in 0..n {
             let off = Quat::from_yaw_mdeg(k * 360_000 / n)
