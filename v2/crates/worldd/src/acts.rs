@@ -4144,13 +4144,31 @@ const NEAR_MM: i64 = 1_500;
 /// A node's place in the zone's frame, µm: its position from its slot's point ([`slot_at`]), carried up the tree
 /// through each parent's place, turns included.
 pub(crate) fn world_at(tree: &Tree, node: Id) -> Option<Vec3> {
+    world_when(tree, node, None)
+}
+
+/// [`world_at`] at world time `now` when given (#9049): each node on a course of its own on the way up (a punt rowed
+/// out, a balloon aloft) where its course has it then ([`replica::schedule::course::place_at`]), not where it was
+/// placed.
+fn world_when(tree: &Tree, node: Id, now: Option<Micros>) -> Option<Vec3> {
     let n = tree.node(tree.handle(node)?)?;
-    let at = n.place().map_or(Vec3::ZERO, |p| p.position);
+    let at = n
+        .place()
+        .map_or(Vec3::ZERO, |p| placed_at(&n, p.position, now));
     let at = match slot_at(tree, &n) {
         Some(s) => at.plus(s).ok()?,
         None => at,
     };
-    carried(tree, n.parent(), at)
+    carried_when(tree, n.parent(), at, now)
+}
+
+/// Where node `n`, placed at `placed` in its parent's frame, is at world time `now` (#9049): where its course has it, if
+/// it has one; else, or with no time, where it was placed.
+fn placed_at(n: &replica::tree::NodeRef<'_>, placed: Vec3, now: Option<Micros>) -> Vec3 {
+    match now {
+        Some(t) => replica::schedule::course::place_at(n.fields(), placed, t).0,
+        None => placed,
+    }
 }
 
 /// Where body `body`, its controller pose `pose`, is in the zone's frame at world time `now` (#8971): one in a slot by
@@ -4172,14 +4190,14 @@ pub(crate) fn body_where(
             .and_then(|n| entry_in(kinds, tree, &n));
         let points = |thing, slot| crate::edit_places::point_of(tree, kinds, thing, slot);
         let found = sim::reach::body_now(tree, pose, within.as_deref(), (&points, now), |n, p| {
-            Some((n, carried(tree, Some(n), p)?))
+            Some((n, carried_when(tree, Some(n), p, Some(now))?))
         });
         if let Some((_, at)) = found {
             return Some(at);
         }
     }
-    pose.and_then(|p| carried(tree, Some(p.frame.node), p.position))
-        .or_else(|| world_at(tree, body))
+    pose.and_then(|p| carried_when(tree, Some(p.frame.node), p.position, Some(now)))
+        .or_else(|| world_when(tree, body, Some(now)))
 }
 
 /// Where node `node`, an act's target, is in the zone's frame at world time `now` (#8990): one in a seat that runs about
@@ -4193,7 +4211,7 @@ pub(crate) fn body_where(
 /// gives no turn), so what is under the one in the seat moves with it by the same step. A node with no parent (the
 /// zone's root) is where the tree has it.
 pub(crate) fn node_where(tree: &Tree, kinds: &Json, node: Id, now: Micros) -> Option<Vec3> {
-    let still = world_at(tree, node)?;
+    let still = world_when(tree, node, Some(now))?;
     let mut up = node;
     for _ in 0..64 {
         let n = tree.node(tree.handle(up)?)?;
@@ -4216,7 +4234,7 @@ pub(crate) fn node_where(tree: &Tree, kinds: &Json, node: Id, now: Micros) -> Op
             let seated = if up == node {
                 still
             } else {
-                world_at(tree, up)?
+                world_when(tree, up, Some(now))?
             };
             return still.plus(moving.minus(seated).ok()?).ok();
         }
@@ -4242,13 +4260,19 @@ pub(crate) fn body_measured(tree: &Tree, body: Id, body_at: Option<Vec3>) -> Opt
 /// A position in node `frame`'s frame carried into the zone's: through each node's place up the tree, turns included,
 /// and the point of each slot a node stands in ([`slot_at`]) (a seated body's controller pose is in its seat's frame).
 fn carried(tree: &Tree, frame: Option<Id>, local: Vec3) -> Option<Vec3> {
+    carried_when(tree, frame, local, None)
+}
+
+/// [`carried`], each node on the way up placed where it is at world time `now` when given ([`placed_at`], #9049).
+fn carried_when(tree: &Tree, frame: Option<Id>, local: Vec3, now: Option<Micros>) -> Option<Vec3> {
     let mut at = local;
     let mut up = frame;
     for _ in 0..64 {
         let Some(p) = up else { return Some(at) };
         let pn = tree.node(tree.handle(p)?)?;
         if let Some(pp) = pn.place() {
-            at = pp.orientation.rotate(at).ok()?.plus(pp.position).ok()?;
+            let to = placed_at(&pn, pp.position, now);
+            at = pp.orientation.rotate(at).ok()?.plus(to).ok()?;
         }
         if let Some(s) = slot_at(tree, &pn) {
             at = at.plus(s).ok()?;

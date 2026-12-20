@@ -1213,3 +1213,82 @@ fn i9005_a_thing_in_a_riders_hand_is_measured_where_its_seat_is_now() {
     );
     assert_eq!(after, (Some(w1()), Some(1)), "still in the rider's hand");
 }
+
+/// #9049: the can that lies in the vessel.
+fn can_in_the_vessel() -> Id {
+    id(9049)
+}
+
+/// #9049: the test world with the vessel (300 mm east of the first walker, as built) on a course of its own: from
+/// where it was placed, once, 20 m east at 5 m/s from world time 0, and standing there for good (as a punt rowed out
+/// stands where it was steered). A can lies in it.
+fn the_vessel_rowed_out() -> Replica {
+    use replica::schedule::course::{Course, Shape, Station};
+    let placed = Vec3::new(at1().x + 300_000, 0, at1().z);
+    let course = Course {
+        stations: [placed, Vec3::new(placed.x + 20_000_000, 0, placed.z)]
+            .map(|at| Station { at, dwell: 0 })
+            .to_vec(),
+        shape: Shape::Once,
+        speed: 5_000_000,
+        t0: 0,
+        within: 10_000_000,
+    };
+    let mut all: Vec<_> = built()
+        .into_iter()
+        .map(|(parent, c)| match c {
+            Change::Create {
+                node,
+                kind,
+                pose,
+                audience,
+                mut fields,
+            } if node == vessel() => {
+                fields.insert(replica::schedule::F_COURSE, course.to_value());
+                (
+                    parent,
+                    Change::Create {
+                        node,
+                        kind,
+                        pose,
+                        audience,
+                        fields,
+                    },
+                )
+            }
+            c => (parent, c),
+        })
+        .collect();
+    all.push(create(can_in_the_vessel(), CAN, vessel(), Vec3::ZERO));
+    world_of(zone_place(), all)
+}
+
+/// #9049: a thing on a thing under way on a course of its own (a punt rowed out, a balloon aloft) is measured where
+/// its course has it now, not where it was placed. The vessel, placed 300 mm from the first walker, has gone 20 m east
+/// on its course; the first walker, still where it stood, asks to take the can in it from where it stands. It is 20 m
+/// off: refused as beyond its reach. On main the can was measured where the vessel was placed, and taken.
+#[test]
+fn i9049_a_thing_on_a_vessel_under_way_is_measured_where_its_course_has_it() {
+    let run = lockstep_kinds(
+        the_vessel_rowed_out(),
+        bodies,
+        Mem::with(Vec::new()),
+        entries(),
+    );
+    let got = asked(&run, 1, "test:take_here", can_in_the_vessel(), 100, 180);
+    let after = parent(&run.replay_on(the_vessel_rowed_out()), can_in_the_vessel());
+    run.stop();
+    println!(
+        "#9049 the first walker asks for the can in the vessel 20 m out: {got:?}; the can then in {after:?}"
+    );
+    let (answer, words) = got.expect("the take ended within 4 s");
+    assert!(
+        matches!(
+            answer.as_ref().map_err(String::as_str),
+            Err("out_of_reach" | "out-of-reach")
+        ),
+        "{answer:?}: {words}"
+    );
+    assert!(words.contains("beyond its reach"), "{words}");
+    assert_eq!(after, (Some(vessel()), None), "still in the vessel");
+}
