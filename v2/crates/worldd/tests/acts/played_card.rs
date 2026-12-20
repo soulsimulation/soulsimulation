@@ -209,7 +209,9 @@ fn i8880_the_refused_deal_names_steps_that_work() {
 
 /// #8880: 54 cards about: the pack has no room for the last two of a leaver's hand, so they stay in it. They are there
 /// after a restart. Sitting in is refused while it holds them, before and after a restart, with `sit_back_in` as the
-/// way, at a table nobody else is at; that seats it with the one hand and deals none, and it plays them.
+/// way, at a table nobody else is at, and giving the hand back is refused, as the pack has no room for it whole.
+/// `sit_back_in` seats it with the one hand and deals none; once another is dealt in, the pack has room and it plays
+/// them.
 #[test]
 fn i8880_a_kept_hand_survives_a_restart_and_is_played() {
     let sum = |g: &Game| {
@@ -248,9 +250,11 @@ fn i8880_a_kept_hand_survives_a_restart_and_is_played() {
         "with the one hand it holds"
     );
     assert_eq!(cards(&g.now()), (52, 0, [2, 0, 0]), "and nothing dealt");
+    // A card goes through the pack to the pile, so a full pack takes none; a second player dealt in makes room.
+    g.ok(1, "test:sit_in", 400);
     g.ok(0, "test:deal", 20);
-    for left in [1, 0] {
-        g.ok(0, "test:play_card", 60);
+    for (k, left) in [(0, 1), (1, 1), (0, 0)] {
+        g.ok(k, "test:play_card", 60);
         assert_eq!(
             count(&g.now(), kept, 28, 0),
             left,
@@ -259,7 +263,7 @@ fn i8880_a_kept_hand_survives_a_restart_and_is_played() {
         assert_eq!(sum(&g), 54);
     }
     g = g.reopen();
-    assert_eq!((cards(&g.now()).1, sum(&g)), (2, 54), "replayed");
+    assert_eq!((cards(&g.now()).1, sum(&g)), (3, 54), "replayed");
     g.world.stop();
 }
 

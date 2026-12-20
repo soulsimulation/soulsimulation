@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "test:lending_desk (#8880): `hand` `holds_none`, one book at a time. It passes when no hand holds the kind, compared without the revision; refused `holding_kind`, its fix is first a form ready now that needs the kind held and makes the act's links (renew, while open), then one that removes what is held of the kind (take_back, while staffed), then put. A held thing of no known kind is refused, never passed; beside another key, or not a name, the need is malformed.",
+ "about": "test:lending_desk (#8880): `hand` `holds_none`, one book at a time. It passes when no hand holds the kind, compared without the revision; refused `holding_kind`, its fix is first a form ready now that needs the kind held and makes the act's links (renew, while open), then one that removes what is held of the kind (take_back, while staffed), then put. A held thing of no known kind is refused, never passed; a hand on a crew's load (`true`, full, naming nothing) holds no kind; beside another key, or not a name, the need is malformed.",
  "cases": [
   {
    "name": "lend_holding_none",
@@ -370,6 +370,105 @@
      [
       "b1/hand/right",
       null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "lend_with_a_hand_on_a_crews_load_holds_no_kind",
+   "act": {
+    "this": "d1",
+    "form": "lend"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "test:lending_desk"
+     },
+     "b1": {
+      "hands": {
+       "left": true,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes",
+    "read": [
+     [
+      "b1/hand/left",
+      true
+     ],
+     [
+      "b1/hand/right",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "lend_with_a_hand_on_a_load_and_a_book_in_the_other_is_refused",
+   "act": {
+    "this": "d1",
+    "form": "lend"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "test:lending_desk"
+     },
+     "b1": {
+      "hands": {
+       "left": true,
+       "right": "k1"
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "k1": {
+      "kind": "test:book"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "holding_kind",
+    "need": 0,
+    "detail": {
+     "kind": "test:book"
+    },
+    "fix": {
+     "form": "renew"
+    },
+    "read": [
+     [
+      "b1/hand/left",
+      true
+     ],
+     [
+      "b1/hand/right",
+      "k1"
      ]
     ]
    }
