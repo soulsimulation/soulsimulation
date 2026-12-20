@@ -13813,15 +13813,11 @@ fn io(e: std::io::Error) -> Refusal {
 fn actual_holders(tree: &replica::tree::Tree, groups: &[(Id, Vec<Id>)]) -> BTreeSet<Id> {
     let mut holders = BTreeSet::new();
     for (activity, members) in groups {
+        // #9096: read as B18 reads a crew's holders ([`grips::holders_of`]), on the load its holds are on.
         if let Some(holds) = engine::holds_on(tree, *activity)
-            && holds.phase != sim::activity::carry::grips::RELEASED
+            && let Some(on) = sim::activity::carry::grips::holders_of(Some(&holds), holds.load)
         {
-            holders.extend(
-                holds
-                    .holds
-                    .iter()
-                    .filter_map(|h| members.contains(&h.body).then_some(h.body)),
-            );
+            holders.extend(on.into_iter().filter(|b| members.contains(b)));
         }
     }
     holders

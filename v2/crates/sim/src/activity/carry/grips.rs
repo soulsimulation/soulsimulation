@@ -1061,4 +1061,49 @@ mod tests {
         );
         assert!(check.is_ok(), "{check:?}");
     }
+
+    /// #9096: one reading of who holds a part. Live holds on it name its holders, first in a crew's order; released,
+    /// or on another load, nobody; no holds said, nobody named and the crew's order as it joined.
+    #[test]
+    fn i9096_holders_are_read_one_way() {
+        let (part, other) = (id(1), id(2));
+        let (helper, a, b) = (id(10), id(11), id(12));
+        let holds = |load: Id, phase: &str| Holds {
+            load,
+            phase: phase.to_owned(),
+            since: 0,
+            until: None,
+            holds: [a, b]
+                .into_iter()
+                .map(|body| Hold {
+                    body,
+                    grip: "foot".to_owned(),
+                    at: Vec3::ZERO,
+                    hands: [Vec3::ZERO, Vec3::new(0, 300_000, 0)],
+                })
+                .collect(),
+        };
+        let held = holds(part, HELD);
+        let joined = [helper, a, b];
+        assert_eq!(
+            holders_of(Some(&held), part),
+            Some([a, b].into_iter().collect())
+        );
+        assert_eq!(
+            holders_first(&joined, Some(&held), part),
+            vec![a, b, helper],
+            "the helper joined first, the holders lead"
+        );
+        for h in [holds(part, RELEASED), holds(other, HELD)] {
+            assert_eq!(
+                holders_of(Some(&h), part),
+                Some(Default::default()),
+                "{}",
+                h.phase
+            );
+            assert_eq!(holders_first(&joined, Some(&h), part), joined.to_vec());
+        }
+        assert_eq!(holders_of(None, part), None, "no holds said");
+        assert_eq!(holders_first(&joined, None, part), joined.to_vec());
+    }
 }
