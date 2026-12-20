@@ -1,5 +1,5 @@
 //! #9074: a too-narrow answer names only presets whose class has a way to the goal, not every class that fits the first
-//! link too narrow. On N2's test world a giant body outside the building asks to walk to the top of its one stair. The
+//! link too narrow. On N2's test world a giant body outside the building asks to walk to its upper floor by its one stair. The
 //! front door is 1,500 mm wide, the stair 1,000 mm: the door is the first link too narrow for a giant (2,720 mm with
 //! its clearance), and a large body (1,120 mm) fits it but not the stair, so the large preset is never named. The
 //! medium one (900 mm) has a way up, and is named first.
@@ -69,6 +69,26 @@ fn i9074_a_class_that_fits_the_door_but_not_the_stair_is_not_named() {
         node: ground,
         slot: None,
     };
+    // The goal: the point on the upper floor nearest the stair's top where a giant itself could stand (the stair's top
+    // is not, for any class above standard), so each class's own route is refused for its way, never its goal.
+    let to = (-40..=40i64)
+        .flat_map(|i| (-40..=40i64).map(move |j| (i * 200_000, j * 200_000)))
+        .filter(|&(dx, dz)| {
+            town.surfaces_for(Size::Giant).unwrap()[&up]
+                .place(
+                    id(999),
+                    Frame {
+                        node: up,
+                        slot: None,
+                    },
+                    Vec3::new(top.x + dx, 0, top.z + dz),
+                    Quat::IDENTITY,
+                )
+                .is_ok()
+        })
+        .min_by_key(|(dx, dz)| dx * dx + dz * dz)
+        .map(|(dx, dz)| Vec3::new(top.x + dx, 0, top.z + dz))
+        .expect("a place a giant stands on upstairs");
     let body = (0..=40i64)
         .flat_map(|i| (-20..=20i64).map(move |j| (j * 500_000, -i * 500_000)))
         .find_map(|(dx, dz)| {
@@ -106,7 +126,7 @@ fn i9074_a_class_that_fits_the_door_but_not_the_stair_is_not_named() {
             actor: Actor::Soul(id(1)),
             ask: Ask::Walk {
                 node: up,
-                point: Some(top),
+                point: Some(to),
                 gait: None,
             },
             fallbacks: vec![],
@@ -135,7 +155,7 @@ fn i9074_a_class_that_fits_the_door_but_not_the_stair_is_not_named() {
         let r = bodies
             .town
             .view_for_size(size)
-            .map(|v| v.plan(&cb, up, top).map(|legs| legs.len()));
+            .map(|v| v.plan(&cb, up, to).map(|legs| legs.len()));
         println!(
             "diag {}: {:?}",
             size.name(),
@@ -146,7 +166,7 @@ fn i9074_a_class_that_fits_the_door_but_not_the_stair_is_not_named() {
         .town
         .view_for_size(Size::Standard)
         .unwrap()
-        .plan(&cb, up, top)
+        .plan(&cb, up, to)
         .unwrap();
     println!(
         "diag narrow for giant: {:?}; links {:?}",
