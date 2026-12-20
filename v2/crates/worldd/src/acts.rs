@@ -2241,7 +2241,8 @@ impl Geometry for Sight<'_> {
     /// it, #8990), measured by the node's own entry (#4086).
     fn reach_gap(&self, body: Id, node: Id) -> Option<(i64, i64)> {
         let seen = self.read(body)?;
-        let b = carried(self.tree, seen.parent, seen.position)?;
+        // #9049: a body on a thing under way on its own course (a rider in a punt rowed out) where the course has it.
+        let b = carried_when(self.tree, seen.parent, seen.position, Some(self.now))?;
         let n = self.tree.node(self.tree.handle(node)?)?;
         let entry = entry_in(self.kinds, self.tree, &n);
         let entry = entry.as_deref().unwrap_or(&Json::Null);
@@ -2323,7 +2324,7 @@ impl Geometry for Sight<'_> {
             }
             None => {
                 let seen = self.read(body)?;
-                carried(self.tree, seen.parent, seen.position)?
+                carried_when(self.tree, seen.parent, seen.position, Some(self.now))?
             }
         };
         let (gap, hold) = holds

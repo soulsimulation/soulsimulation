@@ -1223,16 +1223,26 @@ fn can_in_the_vessel() -> Id {
 /// where it was placed, once, 20 m east at 5 m/s from world time 0, and standing there for good (as a punt rowed out
 /// stands where it was steered). A can lies in it.
 fn the_vessel_rowed_out() -> Replica {
+    vessel_on_course(0)
+}
+
+/// The test world with the vessel on its course from world time 0, first standing at home for `dwell` µs, then once
+/// 20 m east at 5 m/s, and a can in it.
+fn vessel_on_course(dwell: i64) -> Replica {
     use replica::schedule::course::{Course, Shape, Station};
     let placed = Vec3::new(at1().x + 300_000, 0, at1().z);
     let course = Course {
-        stations: [placed, Vec3::new(placed.x + 20_000_000, 0, placed.z)]
-            .map(|at| Station { at, dwell: 0 })
-            .to_vec(),
+        stations: vec![
+            Station { at: placed, dwell },
+            Station {
+                at: Vec3::new(placed.x + 20_000_000, 0, placed.z),
+                dwell: 0,
+            },
+        ],
         shape: Shape::Once,
         speed: 5_000_000,
         t0: 0,
-        within: 10_000_000,
+        within: 20_000_000,
     };
     let mut all: Vec<_> = built()
         .into_iter()
@@ -1291,4 +1301,124 @@ fn i9049_a_thing_on_a_vessel_under_way_is_measured_where_its_course_has_it() {
     );
     assert!(words.contains("beyond its reach"), "{words}");
     assert_eq!(after, (Some(vessel()), None), "still in the vessel");
+}
+
+/// #9049: the entries with the vessel given a seat and a `board` that walks to it and sits (as the lift's, with no ride
+/// of its own and nothing set off): what carries its rider is the vessel's own course.
+fn with_a_seat_in_the_vessel() -> Json {
+    let Json::Obj(mut all) = entries() else {
+        unreachable!("the entries")
+    };
+    let more = parse(
+        r#"{ "points": { "low": { "role": "stand", "at_mm": [0, 0, -800], "yaw_mdeg": 0 } },
+      "slots": { "cabin": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 450, 0], "stand": "low" } },
+      "board": { "who": "anyone", "starts": "act",
+        "takes": { "seat": { "type": "slot",
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
+        "needs": [{ "need": "slot_free", "slot": { "arg": "seat" } }],
+        "steps": [{ "step": "walk_to", "point": { "arg": "seat" } }, { "step": "sit", "slot": { "arg": "seat" } }],
+        "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "boarded" }] } }"#,
+    )
+    .unwrap();
+    let Json::Obj(more) = more else {
+        unreachable!("an object")
+    };
+    let get = |key: &str| {
+        more.iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+            .unwrap()
+    };
+    for (kind, entry) in &mut all {
+        if kind.as_str() != VESSEL {
+            continue;
+        }
+        let Json::Obj(fields) = entry else {
+            unreachable!("the vessel's entry")
+        };
+        for (key, value) in fields.iter_mut() {
+            match (key.as_str(), value) {
+                ("points", Json::Obj(points)) => {
+                    let Json::Obj(low) = get("points") else {
+                        unreachable!("points")
+                    };
+                    points.extend(low);
+                }
+                ("forms", Json::Obj(forms)) => forms.push(("board".into(), get("board"))),
+                _ => {}
+            }
+        }
+        fields.push(("slots".into(), get("slots")));
+    }
+    Json::Obj(all)
+}
+
+/// #9049: the test world with the vessel on a course of its own: standing at home for 8 s of world time (the first
+/// walker boards it there), then once 20 m east at 5 m/s, there for good; a can in it.
+fn the_vessel_rowed_out_later() -> Replica {
+    vessel_on_course(8_000_000)
+}
+
+/// #9049: the walkers' bodies, with the vessel's seat ([`with_a_seat_in_the_vessel`]) as a served world registers it.
+fn walkers_and_the_vessels_seat() -> Result<Bodies, replica::effects::Refusal> {
+    let mut b = bodies()?;
+    let at = Vec3::new(at1().x + 300_000, 0, at1().z);
+    b.add_place(sim::slots::PlaceAt {
+        thing: vessel(),
+        place: replica::moves::Place {
+            slot: 1,
+            height: 450_000,
+            stand: [0, -800_000],
+        },
+        point: Vec3::new(at.x, 450_000, at.z),
+        facing: Quat::IDENTITY,
+        floor: ground(),
+        more: Vec::new(),
+        turns: Vec::new(),
+    })?;
+    Ok(b)
+}
+
+/// #9049: a rider seated in a vessel under way is measured where the vessel's course has it, as the can in the vessel
+/// is. The first walker boards the vessel at home; the vessel then goes 20 m east on its course, and the rider asks to
+/// take the can in the vessel from its seat. The can is beside it: the take is done. Measured at the vessel's home and
+/// the can 20 m out, it was admitted at intake and then refused mid-run.
+#[test]
+fn i9049_a_rider_in_a_vessel_under_way_takes_a_can_in_it() {
+    let run = lockstep_kinds(
+        the_vessel_rowed_out_later(),
+        walkers_and_the_vessels_seat,
+        Mem::with(Vec::new()),
+        with_a_seat_in_the_vessel(),
+    );
+    let boarded = asked(&run, 1, "test:board", vessel(), 1, 140);
+    assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 260, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let rider = parent(&run.replay_on(the_vessel_rowed_out_later()), w1());
+    assert_eq!(
+        rider,
+        (Some(vessel()), Some(1)),
+        "the rider is in the vessel"
+    );
+    let got = asked(&run, 2, "test:take_here", can_in_the_vessel(), 265, 345);
+    let after = parent(
+        &run.replay_on(the_vessel_rowed_out_later()),
+        can_in_the_vessel(),
+    );
+    run.stop();
+    println!(
+        "#9049 the rider takes the can in the vessel 20 m out: {got:?}; the can then in {after:?}"
+    );
+    let (answer, words) = got.expect("the take ended within 4 s");
+    assert_eq!(answer.map(|_| ()), Ok(()), "{words}");
+    assert_eq!(
+        after,
+        (Some(w1()), Some(1)),
+        "the can is in the rider's hand"
+    );
 }
