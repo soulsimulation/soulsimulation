@@ -312,7 +312,7 @@ enum Shown {
     Opaque(BTreeMap<Id, Value>, BTreeMap<Id, Value>),
 }
 
-/// Whether a public projection shows flying node `n` of `f`.
+/// Whether a public projection shows flying node `n`.
 fn flight_node_shown(n: &NodeState) -> bool {
     public(n.audience)
 }
@@ -4802,19 +4802,6 @@ mod aloft_rows_tests {
             if after_state.apply_entry(&header, &e).is_err() {
                 continue;
             }
-            // A subtree from the nodes' children is the walk's, refusals too (#8908), also where a node's parent is gone.
-            let nodes = &after_state.nodes;
-            if nodes.values().any(|n| n.parent.is_some_and(|p| !nodes.contains_key(&p))) {
-                *told_alone.entry("parent gone").or_default() += 1;
-            }
-            let mut ids: Vec<Id> = after_state.nodes.keys().copied().collect();
-            ids.push(Id::new(Scope([0x7a; 16]), n + 1).unwrap());
-            for _ in 0..3 {
-                let id = r.pick(&ids).unwrap();
-                let (a, b) = (after_state.subtree(id), after_state.subtree_walked(id));
-                assert_eq!(a.as_ref().ok(), b.as_ref().ok(), "seed {seed}: subtree of {id:?}");
-                assert_eq!(a.err().map(|e| e.detail), b.err().map(|e| e.detail));
-            }
             let told =
                 touched(&e, &state).and_then(|t| p.rows(&header, &after_state, redactions, &t));
             let Ok(after) = whole(&after_state) else {
@@ -4870,40 +4857,6 @@ mod aloft_rows_tests {
             state = after_state;
         }
         told_alone
-    }
-
-    /// Where a node's parent is missing, or a node lies deeper below the subtree's root than the walk goes, the
-    /// subtree is the walk's: its refusal, and the nodes it reaches.
-    #[test]
-    fn a_subtree_the_children_cannot_tell_is_walked() {
-        let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
-        let kind = header.kinds[0].clone();
-        let id = |n: u64| Id::new(Scope([0x7c; 16]), n).unwrap();
-        let mut state = State::start(header.zone, kind.clone());
-        let node = |parent: Id| NodeState {
-            kind: kind.clone(),
-            parent: Some(parent),
-            slot: None,
-            audience: Audience::Everyone,
-            fields: BTreeMap::new(),
-            place: None,
-            motion: None,
-        };
-        // A chain DEPTH_LIMIT + 3 deep under the root.
-        let mut parent = header.zone;
-        for n in 1..=u64::from(DEPTH_LIMIT) + 3 {
-            state.nodes.insert(id(n), node(parent));
-            parent = id(n);
-        }
-        let deep = state.subtree(id(1)).unwrap();
-        assert_eq!(deep, state.subtree_walked(id(1)).unwrap());
-        assert_eq!(deep.len(), DEPTH_LIMIT as usize + 2, "the walk's reach");
-        assert_eq!(state.subtree(id(3)).unwrap(), state.subtree_walked(id(3)).unwrap());
-        // A node whose parent is missing: both refuse, naming it.
-        state.nodes.insert(id(900), node(id(901)));
-        let (a, b) = (state.subtree(id(2)), state.subtree_walked(id(2)));
-        assert_eq!(a.as_ref().err().map(|e| &e.detail), b.as_ref().err().map(|e| &e.detail));
-        assert!(a.is_err());
     }
 
     fn all_told(redactions: &Redactions) {

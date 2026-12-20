@@ -106,10 +106,6 @@ path = "hostile/main.rs"
 
 # #8851: the archiver's time for one change of holder, by the number of links, and the sum of what it writes.
 [[bin]]
-name = "o17scratch"
-path = "src/o17scratch.rs"
-
-[[bin]]
 name = "holders"
 path = "src/holders.rs"
 
