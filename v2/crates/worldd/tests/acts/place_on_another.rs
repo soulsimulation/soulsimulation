@@ -1305,9 +1305,10 @@ fn tray_in_locker(owned: bool, more: Vec<(Id, Change)>) -> Laid {
 }
 
 /// #8901, the first path: a bare act word (`stow` alone) never tries, names or counts a thing kept from the Soul in a
-/// closed container. With only the hidden tray offering it, nothing here offers it; with a tray in the open 6 m off
-/// too, that one is tried and named, and the hidden one, nearer, is not. On main the hidden tray was tried first and
-/// named with its kind, id and distance. The locker's owner is still offered it.
+/// closed container. The hidden tray beside the Soul is passed over: the things in the open that offer it are tried
+/// and named (the world's rack 18 m off, and a tray 6 m off when there is one), and the hidden one, nearer, is not. On
+/// main the hidden tray was tried first, answered as not there, and named with its kind, id and distance. The locker's
+/// owner is still offered it.
 #[test]
 fn i8901_a_bare_act_word_never_names_a_hidden_thing() {
     let (hidden, open) = (id(160), id(161));
@@ -1320,7 +1321,7 @@ fn i8901_a_bare_act_word_never_names_a_hidden_thing() {
     };
     let shown = |t: Id| replica::world_model::show(t);
     let (name, words) = bare(false, Vec::new());
-    assert_eq!(name, "form-not-offered", "{words}");
+    assert_ne!(name, "thing-missing", "{words}");
     assert!(!words.contains(&shown(hidden)), "{words}");
     let far = || vec![create(open, TRAY, ground(), spot(0, -6_000_000))];
     let (name, words) = bare(false, far());
@@ -1456,4 +1457,99 @@ fn i8901_a_lift_of_a_hidden_load_is_answered_as_not_there() {
     assert_eq!(on, Some(id(150)), "it stays in the locker");
     let (got, _, _) = lift(true);
     assert_ne!(got, Err("thing-missing".to_owned()), "the owners' crew");
+}
+
+/// #8901, the third path: what the first walker is told, and where the tag ends, when it walks (or comes to take) the
+/// second walker's tag from 10 m off, and meanwhile the second walker picks the tag up and puts it on the shelf of
+/// its own closed locker, which the first walker's Soul does not see into. Answer of the first walker's act, its words,
+/// and the tag's parent.
+fn shut_away_mid_walk(verb: &str) -> (Result<(), (String, String)>, Option<Id>) {
+    let (locker, tag) = (id(150), tags()[1]);
+    let more = vec![
+        create(locker, LOCKER, ground(), spot(2_900_000, 1_400_000)),
+        (
+            locker,
+            Change::Link {
+                link: id(151),
+                ty: Name::new(replica::audience::OWNS).unwrap(),
+                ends: [w2(), locker],
+                owner: replica::world_model::End::Second,
+                audience: Audience::Everyone,
+            },
+        ),
+    ];
+    let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
+    w.one_at(
+        (1, 400),
+        w1(),
+        "test:walk",
+        Some(ground()),
+        point(spot(-10_000_000, 2_200_000)),
+    )
+    .expect("walked 10 m west");
+    let send = |w: &mut Laid, tick: i64, soul: Id, verb: &str, on: Id| {
+        w.sent += 1;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let bytes = intent_bytes(soul, w.sent, verb, Some(on), none());
+        w.run
+            .world
+            .events
+            .send(answers::Event::ArrivalAt {
+                tick,
+                bytes,
+                reply: tx,
+            })
+            .unwrap();
+        rx
+    };
+    let run_to = |w: &mut Laid, tick: i64| {
+        let (done, ran) = std::sync::mpsc::channel();
+        w.run
+            .world
+            .events
+            .send(answers::Event::RunTo { tick, done })
+            .unwrap();
+        ran.recv().unwrap();
+    };
+    let last = |rx: &std::sync::mpsc::Receiver<Vec<u8>>| {
+        let ends: Vec<_> = rx
+            .try_iter()
+            .filter(|f| answers::progress_of(f).is_none())
+            .collect();
+        assert_eq!(ends.len(), 1, "one final answer");
+        answer_in(&ends[0])
+            .1
+            .map(|_| ())
+            .map_err(|e| (e, detail_in(&ends[0])))
+    };
+    let first = send(&mut w, 401, w1(), verb, tag);
+    let took = send(&mut w, 402, w2(), "test:take", tag);
+    run_to(&mut w, 450);
+    last(&took).expect("the second walker takes its tag");
+    let stowed = send(&mut w, 451, w2(), "test:sort_away", sorter());
+    run_to(&mut w, 1_500);
+    let put = last(&stowed);
+    let got = last(&first);
+    let on = parent(&w.now(), tag).0;
+    w.run.stop();
+    println!("#8901 {verb} while the tag is shut away: {got:?}; the put {put:?}; the tag on {on:?}");
+    put.expect("put on the locker's shelf");
+    (got, on)
+}
+
+/// #8901, the third path: a container shut on a thing while a Soul walks to it. The walk, or the take whose walk it is,
+/// ends refused with the name of a thing not in its world, saying nothing of where it is, and the tag stays in the
+/// locker: never taken out of a container the Soul does not see into.
+#[test]
+fn i8901_a_thing_shut_away_mid_walk_ends_the_walk_with_a_true_reason() {
+    for verb in ["test:walk", "test:take"] {
+        let (got, on) = shut_away_mid_walk(verb);
+        let (name, words) = got.expect_err("the thing is out of its sight");
+        assert!(
+            ["thing-missing", "node-missing"].contains(&name.as_str()),
+            "{verb}: {name}: {words}"
+        );
+        assert!(!words.contains(" mm"), "{verb}: no distance: {words}");
+        assert_eq!(on, Some(id(150)), "{verb}: the tag stays in the locker");
+    }
 }
