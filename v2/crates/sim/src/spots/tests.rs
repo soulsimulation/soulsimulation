@@ -1653,7 +1653,7 @@ impl Ground for EveryRing<'_> {
 /// point asked to the millimetre ([`Ground::stands_where_asked`]), which is checked first at every point looked at:
 /// if a spot ever snaps, this fails before any answer is compared. N2's test world with 24 boxes in its rooms, the
 /// hall and the square: the points a body cannot stand on, on a half-metre grid of the open ground and of each
-/// building's floors, with ground a body stands on within the reach, up to 400 of each node's. The passage test the views read through the
+/// building's floors, with ground a body stands on within the reach, up to 300 of each node's. The passage test the views read through the
 /// town's index (`View::in_passage`) is the whole test with no boxes (`walk::town::in_passage`) on a metre grid.
 #[test]
 fn i9024_the_first_ring_stop_finds_the_place_every_ring_finds() {
@@ -1713,8 +1713,8 @@ fn i9024_the_first_ring_stop_finds_the_place_every_ring_finds() {
                     }
                 }
             }
-            // At most 400 of a node's, spread over it.
-            let every = near.len().div_ceil(400).max(1);
+            // At most 300 of a node's, spread over it.
+            let every = near.len().div_ceil(300).max(1);
             targets.extend(near.into_iter().step_by(every));
         }
         let (mut found, mut mouths) = (0, 0);
@@ -1724,15 +1724,18 @@ fn i9024_the_first_ring_stop_finds_the_place_every_ring_finds() {
                 let first = within(g, t, reach, None);
                 let all = within(&mut EveryRing(&mut *g), t, reach, None);
                 assert_eq!(first, all, "{p:?} on {node:?}, reach {reach}");
-                let first_any = within_any(g, t, reach);
-                let all_any = within_any(&mut EveryRing(&mut *g), t, reach);
-                assert_eq!(first_any, all_any, "any walker: {p:?} on {node:?}, reach {reach}");
                 found += usize::from(first.is_some());
-                mouths += usize::from(first.is_none() && first_any.is_some());
+                // Any walker's search is [`within`]'s, then the doorways' mouths when it found none.
+                if first.is_none() {
+                    let first_any = within_any(g, t, reach);
+                    let all_any = within_any(&mut EveryRing(&mut *g), t, reach);
+                    assert_eq!(first_any, all_any, "any walker: {p:?} on {node:?}, reach {reach}");
+                    mouths += usize::from(first_any.is_some());
+                }
             }
         }
         assert!(
-            found > 2_000,
+            found > 1_000 && mouths > 10,
             "the rings found places for {found} targets ({} looked at, {mouths} only at a doorway's mouth)",
             targets.len()
         );

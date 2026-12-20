@@ -902,9 +902,9 @@ mod tests {
             lo + i64::try_from(self.next() % span).unwrap()
         }
 
-        /// A point within `far` of `at` across x and z, at `at`'s height: on the edge of that disc one time in four.
+        /// A point within `far` of `at` across x and z, at `at`'s height: on the edge of that disc one time in two.
         fn within(&mut self, at: Vec3, far: i64) -> Vec3 {
-            if self.int(0, 3) == 0 {
+            if self.int(0, 1) == 0 {
                 let q = Quat::from_yaw_mdeg(self.int(0, 359_999)).unwrap();
                 let off = q.rotate(Vec3::new(0, 0, far)).unwrap();
                 return Vec3::new(at.x + off.x, at.y, at.z + off.z);
@@ -917,18 +917,22 @@ mod tests {
             }
         }
 
-        /// A solid round a point within 3 m of the origin: a box turned any way (wound either way, sometimes no wider
-        /// than a line), a sheared box, a line (two ways round) or a point; its height span anywhere from 1 m below to 3 m above.
-        fn solid(&mut self) -> Solid {
+        /// A solid round a point within `spread` of `at` across x and z, its sides up to twice `size` long: a box turned
+        /// any way (wound either way, sometimes no wider than a line), a sheared box, a line (two ways round) or a
+        /// point; its height span anywhere from 1 m below to 3 m above.
+        fn solid(&mut self, at: Vec3, spread: i64, size: i64) -> Solid {
             const M: i64 = 1_000_000;
-            let c = [self.int(-3 * M, 3 * M), self.int(-3 * M, 3 * M)];
-            let mut u = [self.int(-2 * M, 2 * M), self.int(-2 * M, 2 * M)];
+            let c = [
+                at.x + self.int(-spread, spread),
+                at.z + self.int(-spread, spread),
+            ];
+            let mut u = [self.int(-size, size), self.int(-size, size)];
             let v = match self.int(0, 4) {
                 0 => {
                     let k = self.int(-2_000, 2_000);
                     [-u[1] * k / 1_000, u[0] * k / 1_000]
                 }
-                1 => [self.int(-2 * M, 2 * M), self.int(-2 * M, 2 * M)],
+                1 => [self.int(-size, size), self.int(-size, size)],
                 2 => [0, 0],
                 3 => [-u[0], -u[1]],
                 _ => {
@@ -946,8 +950,11 @@ mod tests {
             }
         }
 
-        fn solids(&mut self, most: i64) -> Vec<Solid> {
-            (0..self.int(0, most)).map(|_| self.solid()).collect()
+        /// Up to `most` of [`Mix::solid`].
+        fn solids(&mut self, most: i64, at: Vec3, spread: i64, size: i64) -> Vec<Solid> {
+            (0..self.int(0, most))
+                .map(|_| self.solid(at, spread, size))
+                .collect()
         }
     }
 
@@ -957,14 +964,16 @@ mod tests {
         let grow = body_half();
         // Boarding: a step from a place within the boarding reach onto the slot (`board_from`).
         let (mut crossed, mut clear, mut dropped) = (0, 0, 0);
-        for case in 0..4_000 {
+        for case in 0..20_000 {
             let slot = Vec3::new(
                 mix.int(-2_000_000, 2_000_000),
                 mix.int(-500_000, 1_000_000),
                 mix.int(-2_000_000, 2_000_000),
             );
             let board = mix.int(100_000, 3_000_000);
-            let (own, near) = (mix.solids(3), mix.solids(6));
+            let spread = board + 1_500_000;
+            let own = mix.solids(1, slot, spread, 1_000_000);
+            let near = mix.solids(2, slot, spread, 1_000_000);
             let p = mix.within(slot, board);
             // As it was before #8943: every solid of the floor, at every point of the step.
             let n = (sim::spots::flat(p, slot) / BOARD_STEP).max(1);
@@ -995,7 +1004,7 @@ mod tests {
             }
         }
         assert!(
-            crossed > 200 && clear > 200 && dropped > 200,
+            crossed > 2_000 && clear > 2_000 && dropped > 2_000,
             "the cases try both answers and drop solids: {crossed} crossed, {clear} clear, {dropped} dropped some"
         );
         // A doorway's wall: where the straight way past a doorway meets its middle line, within a reach and half its
@@ -1009,7 +1018,7 @@ mod tests {
             );
             let far = mix.int(300_000, 1_200_000) + skills::form_runner::REACH;
             let y = mix.int(-500_000, 1_000_000);
-            let solids = mix.solids(6);
+            let solids = mix.solids(4, middle, far + 1_000_000, 2_000_000);
             let x = mix.within(Vec3::new(middle.x, y, middle.z), far);
             let before = solids
                 .iter()
