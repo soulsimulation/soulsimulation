@@ -515,18 +515,22 @@ async fn a_crew_restarted_after_setting_its_load_down_ends_its_goal() {
     let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     file.set_len(ends[ended - 1] as u64).unwrap();
     drop(file);
-    // A start reads from the newest checkpoint: none is past the cut (one is taken each 8 MiB of log).
-    let kept: Vec<String> = std::fs::read_dir(dir.join("checkpoints"))
-        .map(|d| {
-            d.flatten()
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .collect()
+    // A start reads from its newest checkpoint (`ckpt-<record>`): one past the cut goes with the records it follows.
+    let past: Vec<std::path::PathBuf> = std::fs::read_dir(dir.join("checkpoints"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            name.strip_prefix("ckpt-")
+                .and_then(|n| n.parse::<usize>().ok())
+                .is_some_and(|n| n > ended)
         })
-        .unwrap_or_default();
-    assert!(
-        kept.iter().all(|k| k == "ckpt-00000000000000000000"),
-        "only the start's checkpoint: {kept:?}"
-    );
+        .collect();
+    println!("#8910: checkpoints past the cut: {past:?}");
+    for p in past {
+        std::fs::remove_file(p).unwrap();
+    }
     assert!(
         matches!(last_set(&dir, crew, F_GOAL), Some(Value::Array(v)) if v.len() == 2),
         "the cut log keeps the goal"
