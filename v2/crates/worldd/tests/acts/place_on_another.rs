@@ -2016,17 +2016,19 @@ fn i8920_a_join_a_start_and_an_accept_of_a_hidden_activity_are_answered_as_not_t
 }
 
 /// #8920 A: a set-down next to a tray 8 m off, and the tray shut away in a closed locker by the locker's owner at the
-/// same tick, before the set-down's check comes back. Whatever the check answered (here that the place is out of
-/// reach, with how far it is), the hiding rule is asked at the commit of what the words named at the intake: the
-/// set-down ends as a thing not in the world and the tag stays in the hand. On main a refused check was answered as
-/// it stood, with the distance to a thing by then out of sight. A Soul that owns the locker too is told as before.
+/// same tick, before the set-down's check is made. Whatever the check answered (here that the place is out of reach,
+/// with how far it is, measured on a copy of the world in which the tray is already in the locker), the hiding rule is
+/// asked at the commit of what the words named at the intake: the set-down ends as a thing not in the world and the
+/// tag stays in the hand. On main a refused check was answered as it stood, with the distance to a thing out of
+/// sight. A Soul that owns the locker too is told as before.
 #[test]
 fn i8920_a_refused_set_down_by_a_thing_shut_away_says_nothing_of_it() {
     let (locker, tray, tag) = (id(150), id(160), tags()[0]);
     let down = |owned: bool| {
         let mut more = vec![
-            create(locker, LOCKER, ground(), spot(-2_000_000, 2_200_000)),
-            // 8 m from the first walker; the second walks up to it first, to shut it away from within its reach.
+            // Both 8 m from the first walker, so the tray is out of its hand's reach before and after it is shut away;
+            // the second walks up to them first, to shut it away from within its own reach.
+            create(locker, LOCKER, ground(), spot(2_500_000, -5_500_000)),
             create(tray, TRAY, ground(), spot(0, -6_000_000)),
         ];
         let owners = if owned { vec![w2(), w1()] } else { vec![w2()] };
