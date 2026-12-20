@@ -156,6 +156,40 @@ fn made_under(dir: &Path, node: Id) -> Id {
     })
 }
 
+/// Where each body stands, as the log's last body rows have it: the node it stands on and its point there.
+fn stood_on(dir: &Path) -> BTreeMap<Id, (Id, Vec3)> {
+    let mut at = BTreeMap::new();
+    let bytes = std::fs::read(dir.join("log")).unwrap_or_default();
+    for r in sim::log::recover(&bytes)
+        .map(|r| r.records)
+        .unwrap_or_default()
+    {
+        let Ok(p) = Part::read(&r) else { continue };
+        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                at.insert(b, (pose.frame.node, pose.position));
+            }
+        }
+    }
+    at
+}
+
+/// The motion samples written for node `node`, in order: each said in its parent's frame.
+fn samples_of(dir: &Path, node: Id) -> Vec<Pose> {
+    effects(dir)
+        .into_iter()
+        .filter_map(|e| match e.body {
+            Body::Changes(cs) => Some(cs),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|c| match c.change {
+            Change::Motion(h) if h.node == node => Some(h.pose),
+            _ => None,
+        })
+        .collect()
+}
+
 /// `p` moved `by` µm east.
 fn east(p: Vec3, by: i64) -> Vec3 {
     Vec3::new(p.x + by, p.y, p.z)
@@ -234,6 +268,35 @@ async fn i8784_a_crew_offered_on_the_hall_floor_lifts_walks_and_sets_down_there(
         east(ends("rack_beam.json", at)[1], 3 * M),
     )
     .await;
+    // #8784 review: carriers on a floor hold their grips there, so a put they would not reach is refused by name (it was
+    // let through: no carrier counted as holding). Taken up again where it rests, then put 2.5 m up over the floor.
+    let here = Vec3::new(rest.position.x, 0, rest.position.z);
+    let again = gather_on(
+        &mut a,
+        &mut b,
+        &dir,
+        floor,
+        floor,
+        ends("rack_beam.json", here),
+    )
+    .await
+    .expect("offered again at the floor");
+    a.act("carry:lift", again, BTreeMap::from([(1, beam.to_value())]))
+        .await
+        .expect("lifted again");
+    let high = BTreeMap::from([
+        (1, floor.to_value()),
+        (3, Value::Array(vec![int(here.x), int(2_500_000), int(here.z)])),
+    ]);
+    let put = a.act_told_at("part:put", again, high).await;
+    println!("a put out of reach on the floor: {put:?}");
+    let Err((name, words, _)) = put else {
+        panic!("a put its carriers do not reach is refused");
+    };
+    assert!(name.contains("reach"), "{name}: {words}");
+    b.act("carry:set-down", again, BTreeMap::new())
+        .await
+        .expect("set down");
     drop(served);
     println!("rests: {rest:?}");
     assert_eq!(rest.frame.node, floor, "set down on the hall's floor");
@@ -284,6 +347,23 @@ async fn i8784_a_crew_walked_into_a_building_is_held_at_the_doorway_and_its_memb
     )
     .await
     .expect("offered on the open ground");
+    // A lift with its members on two floors (the back just inside the hall's door) is refused, saying what to do.
+    let places = ends("rack_beam.json", at);
+    b.act("eden:walk", floor, point(Vec3::new(0, 0, -18 * M)))
+        .await
+        .expect("the back steps into the hall");
+    let apart = a
+        .act_told_at("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
+        .await;
+    println!("a lift on two floors: {apart:?}");
+    let Err((name, words, _)) = apart else {
+        panic!("never lifted by members on two floors");
+    };
+    assert_eq!(name, "carry-floors-apart");
+    assert!(words.len() <= 240 && words.contains("next: walk"), "{words}");
+    b.act("eden:walk", ground, point(places[0]))
+        .await
+        .expect("the back walks back to its place");
     a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
         .await
         .expect("lifted");
@@ -297,12 +377,30 @@ async fn i8784_a_crew_walked_into_a_building_is_held_at_the_doorway_and_its_memb
         panic!("a crew is never walked onto another floor");
     };
     assert_eq!(name, "souls:crew-held-up");
-    assert!(words.contains("floor"), "it says why: {words}");
+    assert!(words.contains("another floor"), "it says why: {words}");
+    // Bounded, and a next step in the client's own words: carried to a clear point on its floor, or set down.
+    assert!(words.len() <= 240, "{} bytes: {words}", words.len());
+    assert!(
+        words.contains("; next: carry ") && words.contains("carry set-down ") && !words.contains(" here"),
+        "a next step: {words}"
+    );
     assert!(
         broke(&dir).is_empty(),
         "nothing set down: {:?}",
         broke(&dir)
     );
+    // Held: nobody steps onto the hall's floor, and nobody moves on.
+    let held = stood_on(&dir);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let later = stood_on(&dir);
+    for body in [body_of(&dir, a.id), body_of(&dir, b.id)] {
+        let ((n0, p0), (n1, p1)) = (held[&body], later[&body]);
+        assert_eq!((n0, n1), (ground, ground), "on the open ground still");
+        assert!(
+            (p1.x - p0.x).abs() <= 20_000 && (p1.z - p0.z).abs() <= 20_000,
+            "stood still: {p0:?} then {p1:?}"
+        );
+    }
     // The last row: every member leaves at once.
     for s in [&mut a, &mut b] {
         s.act("activity:leave", carry, BTreeMap::new())
@@ -360,6 +458,30 @@ async fn i8784_a_crew_upstairs_carries_and_sets_down_and_a_restart_sets_it_down_
     .await;
     println!("rests: {rest:?}");
     assert_eq!(rest.frame.node, floor, "set down upstairs");
+    // The crew's node, said on the open ground, is where its carriers held it upstairs: read back into the first
+    // floor's frame, every sample is between where they stood, from the lift to the set-down, over that floor.
+    let samples = samples_of(&dir, carry);
+    let x = sim::ground::scene::xform_to(
+        &im.tree,
+        im.tree.handle(floor).unwrap(),
+        im.tree.handle(ground).unwrap(),
+    )
+    .unwrap();
+    let [back, front] = ends("rack_beam.json", at);
+    let mid_z = (back.z + front.z) / 2;
+    assert!(samples.len() > 10, "{} samples", samples.len());
+    for s in &samples {
+        assert_eq!(s.frame.node, ground, "said on the open ground");
+        let (p, _) = sim::activity::carry::back_onto(&x, s.position, s.orientation).unwrap();
+        assert!(
+            p.x >= at.x - 600_000
+                && p.x <= at.x + 2 * M + 600_000
+                && (p.z - mid_z).abs() <= 600_000
+                && p.y >= at.y - 100_000
+                && p.y <= at.y + 1_500_000,
+            "a sample off its carriers upstairs: {p:?} (they stood from {back:?} and {front:?}, 2 m east)"
+        );
+    }
     assert!(
         (rest.position.y - at.y).abs() < 200_000,
         "on the first floor's surface: {:?}",

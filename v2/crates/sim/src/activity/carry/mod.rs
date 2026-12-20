@@ -181,6 +181,11 @@ pub const F_HELD: u64 = 163;
 /// crew holds anything again. A walk that still names the crew is refused with it, never walked as its Soul's own. Only
 /// on the node, so it survives another restart and goes with its crew. 151: 150 is `structure::F_BRACED`.
 pub const F_SET_DOWN: u64 = 151;
+/// The floor a crew's load was lifted on (#8784), a field of its activity node: `[floor id]`, written with each lift
+/// (the open ground's id for a lift there). The carry works in that floor's frame; a restart, which keeps no carry,
+/// sets a load still held down on that floor. Only on the node, so it survives a restart. 164: the next free after
+/// [`F_HELD`] (163).
+pub const F_FLOOR: u64 = 164;
 /// A part's origin (#5453, task 1 of the take-down), a field of the part's own node: `[pose]`, where it lay or stood
 /// before a crew first took it up from rest (its support and the slot of it it was in, if any, its position and turn
 /// there), as [`Pose::to_value`] writes a pose; `[]` once it is laid back there. Written in the same part as the take
@@ -2211,6 +2216,8 @@ pub fn node_way(
     from: (Vec3, Quat),
     to: (Vec3, Quat),
 ) -> R<()> {
+    // #8784: read from its carriers' height, as a step and a set-down read it.
+    let fixed = &*fixed.seen_from(floor);
     let d = |a: i64, b: i64| i128::from(a - b).pow(2);
     let far = (d(from.0.x, to.0.x) + d(from.0.y, to.0.y) + d(from.0.z, to.0.z)).isqrt();
     // A turn moves its ends: counted as a quarter circle of its half length at most.
@@ -2854,7 +2861,8 @@ impl Carry {
         self.write(tree, at, entries)
     }
 
-    /// Starts a set-down's track (#5067) at `at` from the node's pose `from` (the open ground's frame), `height` above
+    /// Starts a set-down's track (#5067) at `at` from the node's pose `from` (the carry's ground's frame: its carriers'
+    /// floor, #8784), `height` above
     /// its carriers' floor: the node keeps its turn and goes straight down until the held load is where it rests on
     /// `node`, its middle over `rest`'s point on the floor turned `rest`'s turn (in `node`'s frame, [`Carry::rests_on`],
     /// [`Load::resting`]). Returns the track's times.
@@ -2972,12 +2980,13 @@ impl Carry {
         self.log.write(tree, at, entries)
     }
 
-    /// The frame's pose for carriers at `front` and `back` (µm, the open ground's frame), at [`HEIGHT`].
+    /// The frame's pose for carriers at `front` and `back` (µm, the frame of the floor they stand on), at [`HEIGHT`].
     pub fn pose(front: Vec3, back: Vec3) -> R<(Vec3, Quat)> {
         Carry::pose_at(front, back, HEIGHT)
     }
 
-    /// The frame's pose for carriers at `front` and `back` (µm, the open ground's frame), `height` above their feet
+    /// The frame's pose for carriers at `front` and `back` (µm, the frame of the floor they stand on), `height` above
+    /// their feet
     /// (#5067: a carry's own, [`Load::carried`]).
     pub fn pose_at(front: Vec3, back: Vec3, height: i64) -> R<(Vec3, Quat)> {
         let c = Vec3::new(
@@ -2988,7 +2997,8 @@ impl Carry {
         Ok((c, yaw_toward([front.x - back.x, front.z - back.z])?))
     }
 
-    /// The node's pose with its carriers at `front` and `back` (µm, the open ground's frame, #6152): their pose at its
+    /// The node's pose with its carriers at `front` and `back` (µm, the frame of the floor they stand on, #6152): their
+    /// pose at its
     /// carrying height ([`Carry::pose_at`]) and the offset it is held at ([`Carry::held`]).
     pub fn node_at(&self, front: Vec3, back: Vec3) -> R<(Vec3, Quat)> {
         self.held_off(Carry::pose_at(front, back, self.load.carried)?)

@@ -1339,10 +1339,20 @@ impl Feet {
     }
 }
 
-/// #8784: where an activity of `kind` named at `place` is made. Activities live on the open ground (and on their own
-/// thing, B10), never on a floor: one named at a floor that does not take it is made under the nearest node holding that
-/// floor that does, the open ground, as if it had been named. Any other place as named.
-fn on_floor_ground(tree: &Tree, rules: &Rules, kind: &Name, place: Id) -> Id {
+/// Whether `kind` is a carry: an activity whose kind has the slot a load rides in, for a thing (0.135 C4).
+fn is_carry(rules: &Rules, kind: &str) -> bool {
+    rules.kinds.get(kind).is_some_and(|k| {
+        k.owner == "activity"
+            && k.slots
+                .get(&sim::activity::carry::SLOT)
+                .is_some_and(|s| s.contains("thing"))
+    })
+}
+
+/// #8784: where a carry of `kind` named at `place` is made. A carry lives on the open ground, never on a building's
+/// floor: one named at a place that does not take it is made under the nearest node holding that place that does (for
+/// a floor, the open ground), as if it had been named. Any other activity, and a place that takes it, as named.
+fn carry_ground(tree: &Tree, rules: &Rules, kind: &Name, place: Id) -> Id {
     let takes = |n: &replica::tree::NodeRef<'_>| {
         rules
             .kinds
@@ -1352,7 +1362,7 @@ fn on_floor_ground(tree: &Tree, rules: &Rules, kind: &Name, place: Id) -> Id {
     let Some(n) = tree.handle(place).and_then(|h| tree.node(h)) else {
         return place;
     };
-    if plain(n.kind().as_str()) != sim::ground::scene::FLOOR || takes(&n) {
+    if !is_carry(rules, kind.as_str()) || takes(&n) {
         return place;
     }
     let mut at = n.parent();
@@ -1366,6 +1376,54 @@ fn on_floor_ground(tree: &Tree, rules: &Rules, kind: &Name, place: Id) -> Id {
         at = up.parent();
     }
     place
+}
+
+/// #8784: a lift by crew `activity`, its front on `ground`, with `members` the one node all its members stand on (None:
+/// several). `carry-floors-apart` when they stand on several (a doorway between them); `carry-floor-moves` when
+/// `ground` or a node holding it keeps a course (a deck that sails), whose frame a carry does not follow. The words say
+/// what to do, under [`WORDS_MOST`] bytes.
+fn one_floor(tree: &Tree, activity: Id, ground: Id, members: Option<Id>) -> R<()> {
+    if members != Some(ground) {
+        return Err(refusal(
+            "carry-floors-apart",
+            bounded(format!(
+                "the members of {} stand on more than one floor; a crew lifts with all of them on one; next: walk each \
+                 to its place on {}",
+                show(activity),
+                show(ground)
+            )),
+        ));
+    }
+    let mut up = Some(ground);
+    while let Some(n) = up.and_then(|id| tree.node(tree.handle(id)?)) {
+        if n.fields().contains_key(&replica::schedule::F_COURSE) {
+            return Err(refusal(
+                "carry-floor-moves",
+                bounded(format!(
+                    "{} moves with {}; a crew carries only on a floor that stays put; next: lift it where it is still",
+                    show(ground),
+                    show(n.id())
+                )),
+            ));
+        }
+        up = n.parent();
+    }
+    Ok(())
+}
+
+/// The most bytes a crew's words (a refusal's detail, a held walk's reason) take: an answer's detail stays short.
+pub const WORDS_MOST: usize = 240;
+
+/// `s` cut to [`WORDS_MOST`] bytes at a character's edge, `...` marking a cut.
+fn bounded(s: String) -> String {
+    if s.len() <= WORDS_MOST {
+        return s;
+    }
+    let mut end = WORDS_MOST - 3;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &s[..end])
 }
 
 /// Where a body with pose `pose` stands at world time `now` (0.135 E21, [`sim::reach::body_now`]): a seated, lying or
@@ -2055,15 +2113,15 @@ fn stands(c: &Controller, body: Id) -> R<(Id, Vec3)> {
 }
 
 impl Engine {
-    /// #8784: the one node every member of `activity` with a body stands on, its feet's frame; None when they stand on
-    /// several, or none has a body.
+    /// #8784: the one node every member of `activity` with a body stands on (where [`stands`] reads it: a seated or
+    /// riding one on the node its place is on); None when they stand on several, or none has a body.
     fn members_floor(&self, c: &Controller, activity: Id) -> Option<Id> {
         let mut on = self
             .activities
             .members(activity)?
             .iter()
             .filter_map(|m| c.body(m.body))
-            .map(|b| b.pose.frame.node);
+            .map(|b| sim::index::place_of(b).0);
         let first = on.next()?;
         on.all(|n| n == first).then_some(first)
     }
@@ -3030,7 +3088,7 @@ impl Engine {
             Verb::Propose => {
                 let kind = param_kind(&a.params, 1, "propose-needs-a-kind")?;
                 let place =
-                    on_floor_ground(&tree, &self.rules, &kind, target("propose-needs-a-place")?);
+                    carry_ground(&tree, &self.rules, &kind, target("propose-needs-a-place")?);
                 e.propose(&mut tree, &mut self.mint, ask, &kind, place)?;
             }
             Verb::Offer => {
@@ -3041,7 +3099,7 @@ impl Engine {
                     _ => BTreeSet::new(),
                 };
                 let place =
-                    on_floor_ground(&tree, &self.rules, &kind, target("offer-needs-a-place")?);
+                    carry_ground(&tree, &self.rules, &kind, target("offer-needs-a-place")?);
                 // An activity its entry plays through forms on its own thing (a harvest's picks) is offered at a thing
                 // of that kind: on the open ground no member would hold its role's link there, and every form refused.
                 if let Some(at) = at_its_thing(&self.entries, &kind)
@@ -4091,12 +4149,7 @@ impl Engine {
                     .and_then(|h| tree.node(h))
                     .map(|n| n.kind().as_str().to_owned())
                     .ok_or_else(|| refusal("activity-missing", show(activity)))?;
-                let carries = self.rules.kinds.get(&kind).is_some_and(|k| {
-                    k.owner == "activity"
-                        && k.slots
-                            .get(&sim::activity::carry::SLOT)
-                            .is_some_and(|s| s.contains("thing"))
-                });
+                let carries = is_carry(&self.rules, &kind);
                 if !carries {
                     return Err(refusal("not-a-carry", plain(&kind).to_owned()));
                 }
@@ -4125,6 +4178,11 @@ impl Engine {
                     ));
                 }
                 let ((ground, f), (_, k)) = (stands(c, front)?, stands(c, back)?);
+                // #8784: a lift is made with every member on one floor, read in that floor's frame; and never on a
+                // floor that may move (a deck on a course), whose frame a carry does not follow yet.
+                if a.verb == Verb::Lift && !self.carries.contains_key(&activity) {
+                    one_floor(&tree, activity, ground, self.members_floor(c, activity))?;
+                }
                 // #5067: a lift or a set-down asked while the load is on its way down waits until it rests; a set-down
                 // asked during the lift waits for the lift's end.
                 if let Some(c) = self.carries.get(&activity)
@@ -4300,7 +4358,8 @@ impl Engine {
                             let ask = WayAsk {
                                 intent: a.id,
                                 load,
-                                fixed: Arc::new(fixed),
+                                // #8784: read from its carriers' height, as its steps will read it.
+                                fixed: Arc::new(fixed.seen_from((f.y + k.y) / 2).into_owned()),
                                 front: xz(f),
                                 back: xz(k),
                                 to: xz(to),
@@ -4330,6 +4389,9 @@ impl Engine {
                     // #7128: it is written with the walkers' maps at the next tick, so it starts then; one written
                     // later starts when it is ([`Engine::lift_written`]).
                     let start = now + sim::activity::carry::HOIST_TICK;
+                    // #8784: the floor it is lifted on, kept on the crew's node, so a restart sets it down there.
+                    let on = Value::Array(vec![ground.to_value()]);
+                    self.set_goal(&mut tree, start, activity, vec![(sim::activity::carry::F_FLOOR, on)])?;
                     // #8446: kept where it lies or brought to its carriers' middle, decided once above.
                     let times = carry.lift_as(&mut tree, start, f, k, lay, transfer, by_sides)?;
                     carry.sides = sides
@@ -5054,11 +5116,12 @@ impl Engine {
         else {
             return Vec::new();
         };
-        let Some(ground) = tree
-            .handle(activity)
-            .and_then(|n| tree.node(n))
-            .and_then(|n| n.parent())
-        else {
+        // #8784: a carry's own ground (its carriers' floor, whose frame its node's pose is read in), else the node's.
+        let Some(ground) = self.carries.get(&activity).map(|k| k.ground).or_else(|| {
+            tree.handle(activity)
+                .and_then(|n| tree.node(n))
+                .and_then(|n| n.parent())
+        }) else {
             return Vec::new();
         };
         let grips = tree
@@ -5349,10 +5412,17 @@ impl Engine {
             let Some((ground, audience, here)) = found else {
                 continue;
             };
-            // #8784: a crew whose members all stand on one floor in the node's ground works on that floor: its load is
-            // set down there, from where the node is, said in that floor's frame.
-            let (ground, here) = self
-                .members_floor(c, activity)
+            // #8784: a crew lifted on a floor works on that floor: its load is set down there, from where the node is,
+            // said in that floor's frame. The floor kept at its lift, else the one its members stand on.
+            let kept = tr
+                .handle(activity)
+                .and_then(|h| tr.node(h))
+                .and_then(|n| match n.fields().get(&sim::activity::carry::F_FLOOR) {
+                    Some(Value::Array(v)) => v.first().and_then(|v| read_id(v).ok()),
+                    _ => None,
+                });
+            let (ground, here) = kept
+                .or_else(|| self.members_floor(c, activity))
                 .and_then(|f| {
                     let (_, x) = sim::activity::carry::node_frame(tr, activity, f)?;
                     let at = sim::activity::carry::back_onto(&x, here.0, here.1).ok()?;
@@ -10167,34 +10237,21 @@ impl Engine {
                 continue;
             };
             let walking = moving(led.front) == Some(led.walk);
-            // #8784: held where a member would step onto another floor: its walk stops, told why.
-            if let Some(&(who, from, to)) = self.crossing.get(a) {
-                if walking {
-                    out.push((
-                        *a,
-                        led.walk,
-                        format!(
-                            "{} would step from {} onto {}: a crew carries its load on the floor it stands on, and is \
-                             not walked through a doorway or up a stair; still held; next: carry set-down {} here, or \
-                             carry to {} a point on {}",
-                            show(who),
-                            show(from),
-                            show(to),
-                            show(*a),
-                            show(*a),
-                            show(from)
-                        ),
-                    ));
-                }
+            // #8784: held where a member would step onto another floor: its walk stops, told why and where to go.
+            let crossing = self.crossing.get(a).copied().filter(|_| walking);
+            if crossing.is_none() && self.crossing.contains_key(a) {
                 continue;
             }
             // #5571: a carrier about to walk into a seated part stops the walk (and the crew's orders, a turn finishing
             // after it included) before it does.
-            let into = self.walking_into_seated(c, *a, led, carry, walking);
-            let off = match into {
+            let into = match crossing {
                 Some(_) => None,
-                None if !walking => continue,
-                None => match self.off(c, *a, Some(led.front)) {
+                None => self.walking_into_seated(c, *a, led, carry, walking),
+            };
+            let off = match (crossing, into) {
+                (Some(_), _) | (_, Some(_)) => None,
+                (None, None) if !walking => continue,
+                (None, None) => match self.off(c, *a, Some(led.front)) {
                     Some(o) if o.over > HELD_UP.max(led.from + HELD_SLACK) => Some(o),
                     _ => continue,
                 },
@@ -10220,10 +10277,9 @@ impl Engine {
             )
             .map(|g| {
                 let bodies = crew_at(&self.activities, c, *a);
-                // #5571: points that leave the way on to the walk's goal clear.
-                let to = self
-                    .activities
-                    .members(*a)
+                // #5571: points that leave the way on to the walk's goal clear; #8784: none for a goal on another
+                // floor, said in that floor's frame.
+                let to = crossing.is_none().then_some(()).and_then(|()| self.activities.members(*a))
                     .and_then(|m| m.first())
                     .and_then(|m| goal_ends(carry, led, m.body, (f, b)))
                     .and_then(|g| held_goal(carry, g));
@@ -10239,40 +10295,50 @@ impl Engine {
                 )
             })
             .unwrap_or_default();
-            let said = match (into, off) {
-                (Some((who, part, holder)), _) => format!(
+            let said = match (crossing, into, off) {
+                (Some((who, from, to)), _, _) => format!(
+                    "{} would step from {} onto {}, another floor; a crew carries on the floor it stands on",
+                    show(who),
+                    show(from),
+                    show(to)
+                ),
+                (None, Some((who, part, holder)), _) => format!(
                     "{} would walk into {}, seated in {}",
                     show(who),
                     show(part),
                     show(holder)
                 ),
-                (None, Some(o)) => off_words(
+                (None, None, Some(o)) => off_words(
                     &o,
                     in_the_way(tree, carry.ground, *a, o.at, o.place, &others),
                 ),
-                (None, None) => continue,
+                (None, None, None) => continue,
             };
             told_now.push((*a, [l.x, l.z], aside.clone()));
-            out.push((
-                *a,
-                led.walk,
-                match aside.is_empty() {
-                    false => format!(
-                        "{said}; still held; next: carry to {} {}{}, then on",
-                        show(*a),
-                        points(&aside),
-                        if walls_read {
-                            ""
-                        } else {
-                            " (clear of bodies; walls here not read)"
-                        }
-                    ),
-                    true => format!(
-                        "{said}; still held; no point to carry it to is clear; next: carry set-down {}",
-                        show(*a)
-                    ),
-                },
-            ));
+            let words = match (crossing, aside.is_empty()) {
+                // #8784: no way on through the door: carried aside on its own floor, or set down there.
+                (Some(_), false) => format!(
+                    "{said}; still held; next: carry to {} {}, or carry set-down {}",
+                    show(*a),
+                    points(&aside),
+                    show(*a)
+                ),
+                (_, false) => format!(
+                    "{said}; still held; next: carry to {} {}{}, then on",
+                    show(*a),
+                    points(&aside),
+                    if walls_read {
+                        ""
+                    } else {
+                        " (clear of bodies; walls here not read)"
+                    }
+                ),
+                (_, true) => format!(
+                    "{said}; still held; no point to carry it to is clear; next: carry set-down {}",
+                    show(*a)
+                ),
+            };
+            out.push((*a, led.walk, bounded(words)));
         }
         for (a, held, aside) in told_now {
             let (h, t) = self.aside_told.entry(a).or_default();

@@ -4304,3 +4304,57 @@ mod on_its_own_floor {
         assert!(floors > 0 && boxes > 0);
     }
 }
+
+/// #8784: a pose said in a floor's frame is said in its building's parent's frame by the floor's move there
+/// ([`super::onto`]: turned, then carried), and read back where it was ([`super::back_onto`]); a point on the floor's
+/// x axis lands along the turned axis, off the floor's origin.
+#[test]
+fn a_pose_on_a_turned_floor_is_said_in_its_parents_frame_and_read_back() {
+    let parent = Id::new(Scope([0x84; 16]), 1).expect("an id");
+    let x = Xform {
+        pos: Vec3::new(-60_000_000, 3_000_000, 12_000_000),
+        rot: Quat::from_yaw_mdeg(90_000).unwrap(),
+    };
+    let floor = Id::new(Scope([0x84; 16]), 2).expect("an id");
+    let p = Vec3::new(2_000_000, 0, 0);
+    let q = Quat::from_yaw_mdeg(30_000).unwrap();
+    let pose = Pose {
+        frame: Frame {
+            node: floor,
+            slot: None,
+        },
+        position: p,
+        orientation: q,
+        support: Support::Surface {
+            surface: floor,
+            height: 0,
+        },
+    };
+    let out = super::onto(&x, parent, pose).unwrap();
+    assert_eq!(out.frame.node, parent);
+    assert_eq!(
+        out.support,
+        Support::Surface {
+            surface: parent,
+            height: 0
+        }
+    );
+    let turned = x.rot.rotate(p).unwrap();
+    assert_eq!(out.position, x.pos.plus(turned).unwrap());
+    assert_eq!(out.position.y, 3_000_000, "at the floor's height");
+    assert!(
+        (out.position.x + 60_000_000).abs() <= 2 && ((out.position.z - 12_000_000).abs() - 2_000_000).abs() <= 2,
+        "2 m along the turned axis: {:?}",
+        out.position
+    );
+    let (back, bq) = super::back_onto(&x, out.position, out.orientation).unwrap();
+    let near = |a: i64, b: i64| (a - b).abs() <= 2;
+    assert!(
+        near(back.x, p.x) && near(back.y, p.y) && near(back.z, p.z),
+        "read back where it was: {back:?}"
+    );
+    let (a, b) = (bq.parts(), q.parts());
+    let dot: i128 = (0..4).map(|i| i128::from(a[i]) * i128::from(b[i])).sum();
+    let one: i128 = b.iter().map(|v| i128::from(*v).pow(2)).sum();
+    assert!(dot.abs() * 1000 >= one * 999, "turned back as it was: {bq:?} {q:?}");
+}
