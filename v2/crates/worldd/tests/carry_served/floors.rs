@@ -439,3 +439,60 @@ async fn i8784_probe_leave_after_the_building_door() {
         }
     }
 }
+
+/// The last row on its own: a carry the world broke off (here a restart) whose load would come down on a third Soul is
+/// kept held, judged again each tick (#7259); each member's leave is still answered at once (main: the first leave
+/// waited while the Soul stood there, and was never answered).
+#[tokio::test(flavor = "multi_thread")]
+async fn i8784_after_a_break_off_every_member_leaves_at_once() {
+    let d = scratch("i8784d");
+    let facts = floors_world(&d);
+    let socket = d.join("s");
+    let (dir, souls, served) = seed_and_serve(&d, &facts, (3, 30), &socket, 3);
+    served.line("listening ", 180);
+    let im = import_eden::load(&facts).unwrap();
+    let (ground, beam) = (im.nodes["ground"], im.nodes["door-beam"]);
+    let lineage = im.nodes["world"].scope();
+    let (url, tokens) = gateway(&socket, &souls).await;
+    let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
+    let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
+    let mut c = Soul::connect(&url, souls[2], lineage, &tokens[2]).await;
+    let at = beam_mm("door-beam");
+    let carry = gather_on(&mut a, &mut b, &dir, ground, ground, at)
+        .await
+        .expect("offered on the open ground");
+    // A third Soul stands over the beam's middle, where it lies low enough to stand over.
+    c.act("eden:walk", ground, point(Vec3::new(at.x + 150_000, 0, at.z)))
+        .await
+        .expect("the third Soul stands by the beam's middle");
+    let lifted = a
+        .act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
+        .await;
+    println!("the lift: {lifted:?}");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    drop(served);
+    drop((a, b, c));
+    let socket = d.join("t");
+    let again = super::hoist::serve_again(&dir, &socket);
+    again.line("listening ", 180);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    println!("after the restart: broke {:?}", broke(&dir));
+    let (url, tokens) = gateway(&socket, &souls).await;
+    let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
+    let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
+    for (n, s) in [(1, &mut a), (2, &mut b)] {
+        s.send("activity:leave", carry, BTreeMap::new()).await;
+        let r = tokio::time::timeout(Duration::from_secs(20), s.answer()).await;
+        println!("leave {n}: {r:?}");
+        r.unwrap_or_else(|_| panic!("member {n}'s leave was not answered within 20 s"))
+            .expect("a leave is always accepted");
+    }
+    let evs: Vec<String> = effects(&dir)
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .map(|ev| ev.name.as_str().to_owned())
+        .filter(|n| n.contains("carry") || n.contains("waiting") || n.contains("left"))
+        .collect();
+    println!("events: {evs:?}");
+    drop(again);
+}
