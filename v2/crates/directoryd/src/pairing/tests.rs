@@ -4439,9 +4439,9 @@ fn i9081_a_view_token_holds_its_worlds_grants_and_fits_the_frame_at_any_account_
         .len()
     };
     let most = replica::intent_decode::LIMITS.frame_bytes as usize;
-    for n in 0..WORLDS {
+    for (n, souls) in theirs.iter().enumerate() {
         let (owned, token) = ask(json!({"name": "first", "world": world(n)}));
-        let mut want = theirs[n].clone();
+        let mut want = souls.clone();
         want.insert(nowhere.clone());
         if n < 2 {
             want.insert(creator.clone());

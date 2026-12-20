@@ -291,13 +291,14 @@ async fn unreadable(socket: &mut WebSocket, e: &axum::Error) {
     if !matches!(told, Ok(Ok(()))) {
         return;
     }
-    // Its client's close cannot be read past the unread message: held until it ends the socket, or the linger does.
+    // Nothing past the unread message can be read, its client's own close neither (the stream has ended): the socket
+    // is held for the linger, unless a close does come.
     let _ = tokio::time::timeout(CLOSE_LINGER, async {
         loop {
             match socket.recv().await {
-                Some(Ok(Message::Close(_))) | None => break,
+                Some(Ok(Message::Close(_))) => break,
                 Some(Ok(_)) => {}
-                Some(Err(_)) => std::future::pending::<()>().await,
+                Some(Err(_)) | None => std::future::pending::<()>().await,
             }
         }
     })
