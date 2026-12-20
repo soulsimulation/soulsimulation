@@ -1625,7 +1625,7 @@ fn w3c_existing_text_store_redactions_refresh_publication_and_store_only_rebuild
             bytes
         );
     }
-    let reopened = Archiver::open_based_with_redactions(
+    let mut reopened = Archiver::open_based_with_redactions(
         &store,
         PREFIX,
         &base,
@@ -1633,9 +1633,11 @@ fn w3c_existing_text_store_redactions_refresh_publication_and_store_only_rebuild
         Default::default(),
     )
     .unwrap();
+    // #8939: closed, the reopened archive drops the bundle the refresh replaced in the window it ends in.
+    reopened.flush().unwrap();
     drop(reopened);
     assert_eq!(stored_bundles(&store, PREFIX, &fetched).unwrap(), fresh);
-    // #8939: the reopen removes the bundles the last run left that its remake did not write again.
+    // #8939: the closed reopen removes the bundle the refresh replaced, which no index names.
     assert_eq!(
         m20_store_sum_but_the_ten_cups(&store),
         "b8a9b061cbf4feab01fd77d9db559a302e1cf963112458489338e2f053c87655",
