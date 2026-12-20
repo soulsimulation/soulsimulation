@@ -319,7 +319,7 @@ fn a_lift_into_a_box_over_the_load_is_refused_with_both_heights() {
     assert_eq!(
         why.detail,
         "lifted, it reaches from 150 to 1835 mm above the floor; the box at (9000, 19000) mm is from 1700 to 1900 mm \
-         above the floor"
+         above the floor; next: clear what is in its way"
     );
     // One above its top as carried, the floor under it, and a box beside it stop nothing.
     assert_eq!(
@@ -348,6 +348,95 @@ fn a_lift_into_a_box_over_the_load_is_refused_with_both_heights() {
         lift_way(&over(1_700_000, 1_900_000), &low, from, to, 0),
         Ok(())
     );
+}
+
+/// #8961: carriers who stand off a lying load's line bring it between them as they lift it, onto what stands beside
+/// it: refused, and the next names where its front and back stand to lift it where it lies, from which the same lift
+/// is admitted. A rack's beam and a load that is no rack's. Fails on main, whose refusal named no next.
+#[test]
+fn a_lift_onto_what_is_beside_it_names_where_to_lift_it_from() {
+    let generic = Load::of(&held_at_its_sides([2400, 80, 60], 40)).expect("a load");
+    for load in [stated()["mars:rack_beam"], generic] {
+        let lay = (Vec3::new(10 * M, 0, 20 * M), Quat::IDENTITY);
+        let from = load.lying(lay).expect("it lies");
+        let x = from.1.rotate(Vec3::new(M, 0, 0)).unwrap();
+        let (a, middle) = ([x.x, x.z], [from.0.x, from.0.z]);
+        let [b, f] = load.places();
+        // Its carriers 0.45 m off its line, on its left; a seated part 0.1 m to 1.1 m off its side there, 3 m high.
+        let off = |along: i64| {
+            let p = Load::stand_at(middle, a, [along, 450_000]);
+            Vec3::new(p[0], 0, p[1])
+        };
+        let to = Carry::pose_at(off(f), off(b), load.carried).unwrap();
+        let (l, w) = (load.half_length + 100_000, load.half_width);
+        let beside = Fixed::with_heights(
+            vec![
+                [
+                    [-l, w + 100_000],
+                    [l, w + 100_000],
+                    [l, w + 1_100_000],
+                    [-l, w + 1_100_000],
+                ]
+                .map(|p| Load::stand_at(middle, a, p)),
+            ],
+            vec![[0, 3 * M]],
+        );
+        let why = lift_way(&beside, &load, from, to, 0).expect_err("refused");
+        assert_eq!(why.name, "carry-load-blocked");
+        let next = why
+            .detail
+            .split("; next: lift it where it lies, front at ")
+            .nth(1)
+            .unwrap_or_else(|| panic!("a place to lift it from: {}", why.detail));
+        let n: Vec<i64> = next
+            .split(|c: char| !(c.is_ascii_digit() || c == '-'))
+            .filter(|t| !t.is_empty())
+            .map(|t| t.parse::<i64>().unwrap() * 1000)
+            .collect();
+        let [fx, fz, bx, bz] = n[..] else {
+            panic!("two places: {next}")
+        };
+        let there =
+            Carry::pose_at(Vec3::new(fx, 0, fz), Vec3::new(bx, 0, bz), load.carried).unwrap();
+        assert_eq!(
+            lift_way(&beside, &load, from, there, 0),
+            Ok(()),
+            "{}",
+            why.detail
+        );
+        assert!(
+            why.detail.len() <= replica::intents::DETAIL_MOST - 30,
+            "{}",
+            why.detail
+        );
+    }
+}
+
+/// #8961: a shallow load's straight way through a gap narrower than its carriers' bodies is no proof: its rectangle
+/// passes, its carriers do not. The way is searched, which walks them too, and there is none. Through a gap wide
+/// enough for them it is proven straight, as before. Fails on main, which proved the narrow gap straight (`Ok(None)`).
+#[test]
+fn a_straight_way_through_a_gap_its_carriers_cannot_walk_is_not_proven() {
+    let load = Load::of(&held_at_its_sides([2400, 80, 60], 40)).expect("a load");
+    let [b, f] = load.places();
+    let (back, front) = ([b, 0], [f, 0]);
+    let to = [f + 6 * M, 0];
+    // A wall 2 m ahead of the front, 0.2 m thick and 10 m long across the way, with a gap about the line.
+    let wall = |gap: i64| {
+        let x = f + 2 * M;
+        Fixed::with_heights(
+            vec![
+                rect(x, -5 * M, x + 200_000, -gap / 2),
+                rect(x, gap / 2, x + 200_000, 5 * M),
+            ],
+            vec![[0, 3 * M]; 2],
+        )
+    };
+    // 0.4 m: the load's 60 mm passes, a body's 0.56 m does not.
+    let narrow = load.way_to(&wall(400_000), front, back, to);
+    assert!(narrow.is_err(), "{narrow:?}");
+    // 1.2 m: both pass, straight on.
+    assert_eq!(load.way_to(&wall(1_200_000), front, back, to), Ok(None));
 }
 
 /// The loads the library has, 40: the 31 before #8885 and the nine tall kinds. A kind that newly reads as a load is a

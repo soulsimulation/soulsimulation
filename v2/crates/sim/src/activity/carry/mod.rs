@@ -1133,7 +1133,11 @@ impl Load {
     pub fn way_to(&self, fixed: &Fixed, front: Xz, back: Xz, to: Xz) -> R<Option<Vec<turn::Ends>>> {
         let span = len([front[0] - back[0], front[1] - back[1]]);
         let met = match sweep_met(&[back, front, to], fixed, self, span) {
-            Ok(Ok(_)) => return Ok(None),
+            // #8961: proven straight only when its carriers' bodies pass too; else the search, which walks them.
+            Ok(Ok(_)) if turn::straight_bodies_clear(fixed, &[back, front, to], span) => {
+                return Ok(None);
+            }
+            Ok(Ok(_)) => None,
             Ok(Err(met)) => Some(met),
             // A way shorter than the carriers stand apart is not swept; the search answers it.
             Err(_) => None,
@@ -1908,7 +1912,9 @@ pub fn rise_way(
 /// outline as it is carried against every box that reaches into the heights between its top at rest and its top as
 /// carried. A box it already meets where it lies (one it stands against, its own) is not counted: the rise brings it
 /// into nothing new there, and its first step may leave it ([`Carry::began_in`]). One outline, once per lift. Else
-/// `carry-load-blocked` with the heights compared: the load's as carried and the box's.
+/// `carry-load-blocked` with the heights compared, the load's as carried and the box's, and the next: where its two
+/// carriers stand to lift it from where it lies ([`Load::places`] along it), when lifted from there it meets nothing
+/// (#8961: carriers off its line bring it between them, onto what is beside it), else to clear what is in its way.
 pub fn lift_way(
     fixed: &Fixed,
     load: &Load,
@@ -1916,12 +1922,62 @@ pub fn lift_way(
     to: (Vec3, Quat),
     floor: i64,
 ) -> R<()> {
+    let Some((k, top)) = lift_meets(fixed, load, from, to, floor)? else {
+        return Ok(());
+    };
+    let next = match lift_stations(load, from)? {
+        Some([back, front])
+            if lift_meets(
+                fixed,
+                load,
+                from,
+                Carry::pose_at(
+                    Vec3::new(front[0], floor, front[1]),
+                    Vec3::new(back[0], floor, back[1]),
+                    load.carried,
+                )?,
+                floor,
+            )?
+            .is_none() =>
+        {
+            format!(
+                "lift it where it lies, front at ({}, {}) mm, back at ({}, {}) mm",
+                front[0] / 1000,
+                front[1] / 1000,
+                back[0] / 1000,
+                back[1] / 1000
+            )
+        }
+        _ => "clear what is in its way".to_owned(),
+    };
+    refuse(
+        "carry-load-blocked",
+        format!(
+            "lifted, it reaches from {} to {} mm above the floor; the box at ({}, {}) mm is {}; next: {next}",
+            top[0] / 1000,
+            top[1] / 1000,
+            fixed.quads[k][0][0] / 1000,
+            fixed.quads[k][0][1] / 1000,
+            span_words(fixed.heights[k])
+        ),
+    )
+}
+
+/// [`lift_way`]'s judgement: the first box of `fixed` the load lifted from `from` to `to` newly meets, and its
+/// heights as carried there (µm above `floor`), or None.
+fn lift_meets(
+    fixed: &Fixed,
+    load: &Load,
+    from: (Vec3, Quat),
+    to: (Vec3, Quat),
+    floor: i64,
+) -> R<Option<(usize, [i64; 2])>> {
     let (q, top) = outline_at(load, to, floor)?;
     // A load lying at a pose with no outline along the ground is in nothing by that measure.
     let lies = outline_at(load, from, floor).ok();
     let rest_top = lies.map_or(top[0], |(_, rest)| rest[1]);
     if top[1] <= rest_top {
-        return Ok(());
+        return Ok(None);
     }
     let stops = |k: &usize| {
         let [lo, hi] = fixed.heights[*k];
@@ -1929,20 +1985,31 @@ pub fn lift_way(
         let began = lies.is_some_and(|(at, rest)| lo < rest[1] && hi > rest[0] && overlap(&at, f));
         lo < top[1] && hi > rest_top && !began && overlap(&q, f)
     };
-    match fixed.near(bounds(&q)).into_iter().find(stops) {
-        Some(k) => refuse(
-            "carry-load-blocked",
-            format!(
-                "lifted, it reaches from {} to {} mm above the floor; the box at ({}, {}) mm is {}",
-                top[0] / 1000,
-                top[1] / 1000,
-                fixed.quads[k][0][0] / 1000,
-                fixed.quads[k][0][1] / 1000,
-                span_words(fixed.heights[k])
-            ),
-        ),
-        None => Ok(()),
+    Ok(fixed
+        .near(bounds(&q))
+        .into_iter()
+        .find(stops)
+        .map(|k| (k, top)))
+}
+
+/// Where the back and the front carrier of `load` stand on the plan (µm) to lift it from where it lies, its carry's
+/// node at `from`: along the node's +x (from the back toward the front), at [`Load::places`] from its middle. None
+/// when that axis is upright, with no line on the plan.
+fn lift_stations(load: &Load, from: (Vec3, Quat)) -> R<Option<[Xz; 2]>> {
+    let x = from
+        .1
+        .rotate(Vec3::new(1_000_000, 0, 0))
+        .map_err(pose_refusal)?;
+    let a = [x.x, x.z];
+    if 2 * len(a) < 1_000_000 {
+        return Ok(None);
     }
+    let middle = [from.0.x, from.0.z];
+    let [b, f] = load.places();
+    Ok(Some([
+        Load::stand_at(middle, a, [b, 0]),
+        Load::stand_at(middle, a, [f, 0]),
+    ]))
 }
 
 /// Whether `load` may go from its node at `from` to its node at `to` (position in a straight line, turn blended, as
