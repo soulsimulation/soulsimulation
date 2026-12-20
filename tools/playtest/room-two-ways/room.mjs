@@ -246,12 +246,13 @@ async function carry() {
     await bo('carry accept Ada --wait');
     // #8885: the pinned client's `carry grip` reads a load by its longest side, so at a tall thing carried standing it
     // puts a carrier off the wrong end; it is not asked for these. The lift's refusal names who stands too far and
-    // the point to stand at: that carrier walks there and the lift is asked again, twice at most (one walk each). Each
+    // the point to stand at: that carrier walks there and the lift is asked again, four times at most (which end the front
+    // is told depends on where the back stands then, so the first answer can change once the back has walked). Each
     // such refusal stays in the record, marked as followed, and is counted apart.
     for (let n = 0; ; n++) {
       const a = await ada(`carry lift @crew @${is} --wait`), why = a.detail ?? a.receipt?.answers?.at(-1)?.detail ?? '';
       const to = (a.reason ?? a.code ?? a.receipt?.answers?.at(-1)?.reason) === 'carry-grip-out-of-reach' && /^the (front|back) stands .*next: stand at \((-?\d+), (-?\d+)\) mm/.exec(why);
-      if (!to || n === 2) break;
+      if (!to || n === 4) break;
       rows.at(-1).followed = true; placed[is] = (placed[is] ?? 0) + 1;
       await (to[1] === 'front' ? ada : bo)(`act walk:${to[2] / 1000},${to[3] / 1000} --wait`);
     }
