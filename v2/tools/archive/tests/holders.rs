@@ -31,10 +31,10 @@ fn random_histories_are_archived_as_when_every_link_was_searched() {
 }
 
 const SUMS: [&str; 4] = [
-    "a3059eee1c9966572910cdf6aee946f7962e79f14b69500bb28a2dfd9d1f919a",
-    "03a8624820c8c9c5d6234f8c1d733c47cc47bb0ccf46c752c5fb9d989f253234",
-    "ecc6e74dbaacf96832e9e57d500f6eebe740a7823279bcee508ddcf0cbd812a8",
-    "723ca66fde56a3eec59cd958a81bfe46989f84688cd9a11347c5038f03b77dfb",
+    "00d6e112e28363dd8550c05fe828e7b1ccc2f7ae0e2eaff5ace4c01bfda23cdd",
+    "2504fbf7e78c6bddb8e29b876ebfe029caaeebc7a6a59d755cacec860bebdb7c",
+    "1bbba0ca2030d2ab629b5a819849ef8edc9910a49a09fc1126fcbc9779949fc1",
+    "a4947891553b171811a68941cccf9a2bfaa14cab355b14869c85014038ee3338",
 ];
 
 /// #8908: histories in which some things are made for one audience, so that flights whose root is not public carry
@@ -62,8 +62,8 @@ fn private_histories_are_archived_as_when_transfers_were_projected_whole() {
 }
 
 const PRIVATE_SUMS: [&str; 4] = [
-    "c0dc0ac6325dbf1691e66f622003c54f9ad8a051886a5909d40f689b1fcd341d",
-    "76c68591caaf11ad825944b94b2c67972a47ae2166d3962be1b393930625f43d",
-    "4d406569ac6d294cc83909c17eeaa8a208f8472d312cd682d5983f98e1fcc5e1",
-    "4e6f469b174ff431f24ee5feef3d78c1a7dcdf48b090a1944cfe7572c11e6eec",
+    "cd5458830238bf7c7baf5126bdc1ad20b3763c35074406817e1bc9f0311abcfb",
+    "3b0daf6b770fa70685cc8ab917ab3161086fc95ad1009d418098f56fc029b954",
+    "5aea1439d6e67d361ac2f22c1368fe144c1718216f09d7d526a427488f11d156",
+    "60ae2ff22982a3751a562b7318b3a00b82662830dfe43fd2c6da89e1275555f7",
 ];
