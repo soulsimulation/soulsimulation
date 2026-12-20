@@ -4969,3 +4969,27 @@ fn i9048_a_held_things_place_is_its_riders_plus_its_offset() {
         );
     }
 }
+
+/// #9046: a thing waits on the place-classes jobs out that judge it, never on later jobs of other things; the
+/// edit checker gone, on none.
+#[test]
+fn a_thing_waits_only_on_the_place_classes_jobs_that_judge_it() {
+    let id = |n| Id::new(replica::ids::Scope([0xab; 16]), n).unwrap();
+    let (a, b, c) = (id(1), id(2), id(3));
+    let mut out = PlacesOut::default();
+    out.sent(&BTreeSet::from([a]));
+    out.sent(&BTreeSet::from([b]));
+    assert!(out.judging(a) && out.judging(b) && !out.judging(c));
+    out.back(false);
+    assert!(!out.judging(a), "its job back while a later one is out");
+    assert!(out.judging(b));
+    out.sent(&BTreeSet::from([c]));
+    out.back(false);
+    assert!(!out.judging(b) && out.judging(c));
+    out.back(false);
+    out.back(false);
+    assert!(!out.judging(c), "an answer with none out changes nothing");
+    out.sent(&BTreeSet::from([a, b]));
+    out.back(true);
+    assert!(!out.judging(a) && !out.judging(b), "the checker gone");
+}
