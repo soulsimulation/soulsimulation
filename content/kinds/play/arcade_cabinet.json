@@ -2,8 +2,11 @@
   "format": "souls-entry/1",
   "kind": "eden:arcade_cabinet",
   "owner": "thing",
-  "state": { "on": { "n": 28, "type": "bool", "default": true, "audience": { "rule": "everyone" } } },
+  "state": {
+    "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } }, "on": { "n": 28, "type": "bool", "default": true, "audience": { "rule": "everyone" } } },
   "points": {
+    "grip_left": { "role": "grip", "at_mm": [-310, 900, 0], "hand_offsets_mm": [[0, 0, -275], [0, 0, 275]] },
+    "grip_right": { "role": "grip", "at_mm": [310, 900, 0], "hand_offsets_mm": [[0, 0, -275], [0, 0, 275]] },
     "player": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 },
     "joystick": { "role": "grip", "at_mm": [-150, 1200, 280] },
     "power": { "role": "contact", "at_mm": [250, 1100, 300] }

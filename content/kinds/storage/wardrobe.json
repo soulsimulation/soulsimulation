@@ -3,6 +3,7 @@
   "kind": "eden:wardrobe",
   "owner": "thing",
   "state": {
+    "carry_crew": { "n": 30, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } },
     "open": {
       "n": 28,
       "type": "bool",
@@ -21,6 +22,8 @@
     }
   },
   "points": {
+    "grip_left": { "role": "grip", "at_mm": [-555, 900, 0], "hand_offsets_mm": [[0, 0, -248], [0, 0, 248]] },
+    "grip_right": { "role": "grip", "at_mm": [555, 900, 0], "hand_offsets_mm": [[0, 0, -248], [0, 0, 248]] },
     "stand": {
       "role": "stand",
       "at_mm": [

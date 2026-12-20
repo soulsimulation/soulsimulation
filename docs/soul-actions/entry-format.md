@@ -180,8 +180,12 @@ about the vertical (or none), lies as a crew's set-down leaves it (`Load::restin
 E203): its middle over the place's point, its lowest side at that point's height, its front face up, its top along the
 turn's +x. A place into a slot stands as the slot says; a place whose turn already lies or leans is kept as stated.
 
-Carried together (Engine v2 B9, 0.135 C2), a load is what its entry states: its longest side is carried lengthways, its
-width is the larger of its other two sides, its two outermost `grip` points along its length are where its two carriers
+Carried together (Engine v2 B9, 0.135 C2), a load is what its entry states: it is carried along the side its grips are on,
+the one on which its outermost `grip` points are farthest apart (its longest side breaks a tie; #8885), so grips at the two
+ends of a level side carry a tall thing standing, its upright kept and its foot at least 50 mm off the floor, and grips up
+its height lay it lengthways. The world never tilts or lays a load down to pass a door: a load too tall for a way is
+refused before the lift with both heights. Its
+width is the larger of its other two sides, its two outermost `grip` points along that side are where its two carriers
 hold it (each stands beyond its grip, off that end of the load: below), and `state.carry_crew`'s default is how many must carry it (else
 `state.hold_crew`'s, how many hold it standing: 0.135 C6, so a part one holds standing can take four to carry). A kind
 whose `motion.how` is `two_souls` gives that crew a grip each, the outermost at most 0.36 m in from its ends: the check
@@ -1241,7 +1245,7 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 | `bounded` | a link without `most`; state, links, forms or parts over the budget (`BUDGET`: 32 forms, 48 for a body's family, which cannot be split) | slots and lists carry `most` |
 | `way-out` | a form no sequence of forms can reach (a chain of needs with no start), or a form for its holder on a thing that offers no way to hold it (no take; for a vehicle, no drive seat a body can take) | no |
 | `moves` | a thing says neither how it moves nor how long it lasts loose | no |
-| `crew` | a thing whose `motion.how` is `two_souls` says no `state.carry_crew`, has fewer `grip` points than that crew, or has its outermost grips not apart along its longest side, or more than 0.36 m in from its ends (#8802). The kinds that stood so when the rule came are listed in `tools/entry/cases/no-crew-grips.json`; a kind that gets its grips leaves the list | no |
+| `crew` | a thing whose `motion.how` is `two_souls` says no `state.carry_crew`, has fewer `grip` points than that crew, or has its outermost grips not apart along one of its sides (the side they are farthest apart on is the one it is carried along, #8885), or more than 0.36 m in from its ends (#8802). The kinds that stood so when the rule came are listed in `tools/entry/cases/no-crew-grips.json`; a kind that gets its grips leaves the list | no |
 | `card` | no card, or a card whose purpose text is over 80 characters | no (a card that is given must name a text entry) |
 | `no-labels` | a mood word in the card | no |
 | `refs` | a kind that is not loaded, or kinds in a circle | no |

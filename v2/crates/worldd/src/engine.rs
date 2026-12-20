@@ -4036,6 +4036,25 @@ impl Engine {
                             up,
                             floor,
                         )?;
+                    } else {
+                        // #8885: any other lift brings the load into its carriers' hands between them. As it is
+                        // carried there it meets no fixed thing or seated part in the heights between its top where it
+                        // lies and its top as carried (a ceiling or a shelf over a tall thing), or nothing is written:
+                        // one outline, once a lift, read as its steps will read it. What it already meets where it
+                        // lies, its own resting box too, is not counted. Here and not in the checks a crew's `ready`
+                        // shares, which run more often than a lift and build no scene.
+                        let fixed = fixed_seated(&tree, &self.loads, ground)
+                            .map_err(|e| refusal("carry-geometry", e))?
+                            .0;
+                        let floor = (f.y + k.y) / 2;
+                        sim::activity::carry::lift_way(
+                            &fixed.seen_from(floor),
+                            &load,
+                            load.lying(lay)?,
+                            Carry::pose_at(f, k, load.carried)?,
+                            floor,
+                        )
+                        .map_err(|r| refusal(r.name, format!("{}: {}", show(board), r.detail)))?;
                     }
                     let fixed = match to {
                         Some(_) => {

@@ -95,7 +95,12 @@ test('#8802: a kind that says two Souls move it and gives a crew no usable grips
   assert.deepEqual(crew(but(e => { delete e.state.carry_crew; })), [['crew', 'state.carry_crew']], 'no crew said');
   assert.deepEqual(crew(but(e => { e.points.grip_left.at_mm[0] = -100; })), [['crew', 'points']], 'a grip too far in from its end');
   assert.deepEqual(crew(but(e => { e.state.carry_crew.default = 4; })), [['crew', 'points']], 'fewer grips than its crew');
-  assert.deepEqual(crew(but(e => { e.geometry.bounds_mm = [600, 600, 600]; e.points.grip_left.at_mm = [0, 440, -250]; e.points.grip_right.at_mm = [0, 440, 250]; })), [['crew', 'points']], 'a cube with both grips at the middle of its long side');
+  assert.deepEqual(crew(but(e => { e.geometry.bounds_mm = [600, 600, 600]; e.points.grip_left.at_mm = [0, 440, 0]; e.points.grip_right.at_mm = [0, 440, 0]; })), [['crew', 'points']], 'both grips at one point: apart along no side');
+  // #8885: the side it is carried along is the one its grips are on, not its longest.
+  assert.deepEqual(crew(but(e => { e.geometry.bounds_mm = [600, 600, 600]; e.points.grip_left.at_mm = [0, 440, -250]; e.points.grip_right.at_mm = [0, 440, 250]; })), [], 'a cube held at the ends of its z side');
+  assert.deepEqual(crew(but(e => { e.geometry.bounds_mm = [700, 1700, 700]; e.points.grip_left.at_mm = [-330, 900, 0]; e.points.grip_right.at_mm = [330, 900, 0]; })), [], 'a tall thing held at the ends of a level side is carried standing');
+  assert.deepEqual(crew(but(e => { e.geometry.bounds_mm = [700, 1700, 700]; e.points.grip_left.at_mm = [0, 100, 0]; e.points.grip_right.at_mm = [0, 1600, 0]; })), [], 'a tall thing held at its foot and its top is laid lengthways');
+  assert.deepEqual(crew(but(e => { e.geometry.bounds_mm = [1200, 1700, 700]; e.points.grip_left.at_mm = [-100, 900, 0]; e.points.grip_right.at_mm = [100, 900, 0]; })), [['crew', 'points']], 'level grips too far in from the ends of their side');
   assert.deepEqual(crew(but(e => { delete e.points.grip_left; e.motion.how = 'fixed'; })), [], 'what is fixed needs none');
   assert.ok(C.checkText(JSON.stringify(but(e => { delete e.points.grip_left; }))).findings[0].fix.includes('"grip"'));
 });
@@ -105,7 +110,15 @@ test('#8802: the kinds still without crew grips are exactly those listed, and on
   const without = all.filter(e => e?.motion?.how === 'two_souls' && crewGripFault(e)).map(e => e.kind);
   assert.deepEqual(without.sort(), [...C.NO_CREW_GRIPS].sort());
   // The list only gets shorter: lower this with every kind that leaves it, never raise it.
-  assert.ok(C.NO_CREW_GRIPS.length <= 12, `${C.NO_CREW_GRIPS.length} kinds without crew grips, over 12: give the new one its grips`);
+  assert.ok(C.NO_CREW_GRIPS.length <= 3, `${C.NO_CREW_GRIPS.length} kinds without crew grips, over 3: give the new one its grips`);
+  // #8885: the nine tall kinds are carried standing, each along a level side.
+  for (const k of ['arcade_cabinet', 'bookcase', 'bookshelf', 'conference_question', 'fridge', 'podium', 'screen', 'wall_board', 'wardrobe']) {
+    const e = all.find(e => e?.kind === `eden:${k}`);
+    assert.equal(crewGripFault(e), null, k);
+    const g = e.points;
+    assert.equal(g.grip_left.at_mm[1], g.grip_right.at_mm[1], `${k}: its end grips at one height`);
+    assert.ok(g.grip_right.at_mm[0] - g.grip_left.at_mm[0] > e.geometry.bounds_mm[0] - 100, `${k}: at the ends of its x side`);
+  }
   const listed = JSON.parse(readFileSync(root + 'content/kinds/seating/bench.json', 'utf8'));
   listed.kind = C.NO_CREW_GRIPS[0];
   assert.deepEqual(C.checkText(JSON.stringify(listed)).findings.map(f => f.rule), ['crew']);
