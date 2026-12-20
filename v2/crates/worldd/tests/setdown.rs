@@ -45,6 +45,11 @@ use worldd::answers::{self, Config, JOIN, Join};
 use worldd::bodies::Bodies;
 use worldd::checkers::Rules;
 
+mod body_steps;
+/// #8886: a put in a place on a raised deck rests on the deck; reach between floors counts height.
+mod put_on_a_floor;
+mod world_child;
+
 thread_local! {
     /// The acts that had their one progress answer (C20) on this test's thread.
     static PROGRESSED: std::cell::RefCell<std::collections::BTreeSet<(Vec<u8>, u64)>> =

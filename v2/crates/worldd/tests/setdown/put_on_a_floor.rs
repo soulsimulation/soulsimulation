@@ -4,7 +4,8 @@
 //! as the creator's client names them, under the open ground with the building and the storey (field 107). Two Souls
 //! act through the world's socket. Every reading is from the world's log and its answers. No mind runs.
 //!
-//! `cargo test -p worldd --test put_on_a_floor -- --nocapture` from `v2/`.
+//! `cargo test -p worldd --test setdown put_on_a_floor -- --nocapture` from `v2/`; a module of the set-down tests, so
+//! it adds no test binary.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -24,10 +25,8 @@ use replica::rules::json::{self, Value as Json};
 use replica::world_model::Audience;
 use worldd::answers::{self, JOIN};
 
-mod body_steps;
-use body_steps::{in_world, parts};
-mod world_child;
-use world_child::SpawnWorld;
+use crate::body_steps::{in_world, parts};
+use crate::world_child::SpawnWorld;
 
 /// A place's outline, and the building and storey it is in, as the creator's client writes them.
 const OUTLINE: u64 = 11;
