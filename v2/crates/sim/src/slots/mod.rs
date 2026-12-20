@@ -1046,6 +1046,10 @@ fn free_in(used: &[(Id, Id)], tree: &Tree, thing: Id, by: &[Id]) -> R<()> {
 /// #8794: the refusal of a place nobody can stand at to take it ([`Slots::set_ground`]).
 pub const PLACE_NO_GROUND: &str = "place-no-ground";
 
+/// #9009: the refusal of a place asked for while it waits to be judged again, past what one tick judges for intents
+/// ([`Slots::set_judging`]): its answer is not yet known, and is within a few ticks.
+pub const PLACE_JUDGING: &str = "place-judging";
+
 /// #8726: the refusal of a sit, lie, join or rise on a thing that is carried ([`Slots::withhold`]).
 pub const THING_NOT_AT_REST: &str = "thing-not-at-rest";
 
@@ -1446,10 +1450,23 @@ pub struct Slots {
     /// #8794: the places nobody can stand at to take them, not offered until somebody can ([`Slots::set_ground`]).
     /// Worked out from the ground, never stored: a world opened again works it out again.
     no_ground: BTreeSet<Key>,
+    /// #9009: the places asked for while they wait to be judged again, past what one tick judges for intents: neither
+    /// offered nor refused [`PLACE_NO_GROUND`] on an answer that may be old, but refused [`PLACE_JUDGING`] until judged
+    /// ([`Slots::set_judging`]). Never stored.
+    judging: BTreeSet<Key>,
     /// #8794: the places by the ground they are taken from: the floor and each of its squares
     /// ([`crate::ground::SQUARE`]) within [`GROUND_NEAR`] of where a walk to one ends. So ground cut again gives the
     /// places on it with one lookup a square ([`Slots::on_ground`]).
     by_ground: BTreeMap<(Id, (i32, i32)), BTreeSet<Key>>,
+    /// #9016: how far the world's clock has got, the start of the newest tick due, given by the world each tick
+    /// ([`Slots::set_clock`]). A restarted world runs the ticks it owes, each at its own past start: whether a seat or
+    /// a thing on a course stands at a stop, for a rise, a board or a leave, is judged where the clock has it
+    /// ([`Slots::judged`]), never at an owed tick's start.
+    newest_due: Option<Micros>,
+    /// #9016: the clock's time when a judgement read it past the tick's start: told to the recorder as the tick's
+    /// `Late` input ([`Slots::counted_late`]), so a replay judges at the same time; 0 when none was (a clock past a
+    /// tick's start is past 0). Atomic, so a judgement keeps it through `&self` wherever the slots are read.
+    counted_late: std::sync::atomic::AtomicI64,
 }
 
 /// How far from where a walk to a place ends ground cut again has the place judged again, µm (#8794): beyond a step clear
@@ -1474,6 +1491,30 @@ fn ground_of(at: &PlaceAt) -> BTreeSet<(Id, (i32, i32))> {
 impl Slots {
     pub fn new() -> Slots {
         Slots::default()
+    }
+
+    /// #9016: how far the world's clock has got for the tick about to run (`None`: no further than its start).
+    pub fn set_clock(&mut self, newest_due: Option<Micros>) {
+        self.newest_due = newest_due;
+    }
+
+    /// #9016: the time a judgement of where a moving seat or thing stands is made at for a tick starting at `now`: the
+    /// clock's, when it has got past `now`, which is then kept for [`Slots::counted_late`].
+    fn judged(&self, now: Micros) -> Micros {
+        match self.newest_due {
+            Some(due) if due > now => {
+                self.counted_late
+                    .store(due, std::sync::atomic::Ordering::Relaxed);
+                due
+            }
+            _ => now,
+        }
+    }
+
+    /// #9016: the clock's time a judgement read this tick past its start, once: the world records it as the tick's
+    /// `Late` input.
+    pub fn counted_late(&mut self) -> Option<Micros> {
+        Some(std::mem::take(self.counted_late.get_mut())).filter(|t| *t > 0)
     }
 
     /// Gives `body`'s admitted build, whose standing reach a seat's height is compared with ([`standing_reach`]).
@@ -1653,6 +1694,7 @@ impl Slots {
         let Some(r) = self.runs.get(&key) else {
             return Ok(None);
         };
+        let now = self.judged(now);
         match r.table.stopped(now) {
             Ok(Some(s)) if s.left >= left => match r.stops.get(&s.station) {
                 Some(p) => Ok(Some((p, r.own.contains(&s.station)))),
@@ -1692,6 +1734,7 @@ impl Slots {
         let Some((t, home)) = self.moving.get(&thing) else {
             return Ok(());
         };
+        let now = self.judged(now);
         let here = t.at(now).map(|(p, _)| p);
         match (t.stopped(now), here) {
             (Ok(Some(s)), Ok(p)) if s.left >= left && p == *home => Ok(()),
@@ -1727,6 +1770,7 @@ impl Slots {
     /// it, so nobody is walked to a cabin that is away. The refusal says when the next is back at its stop, world µs, so
     /// a client can time itself.
     pub fn boardable_seat(&self, thing: Id, now: Micros) -> R<()> {
+        let now = self.judged(now);
         let mut back: Option<Micros> = None;
         let mut any = false;
         for (_, r) in self.runs.range((thing, 0)..=(thing, u64::MAX)) {
@@ -1895,6 +1939,7 @@ impl Slots {
             .collect();
         for key in keys {
             self.no_ground.remove(&key);
+            self.judging.remove(&key);
             let Some(at) = self.places.remove(&key) else {
                 continue;
             };
@@ -1953,6 +1998,29 @@ impl Slots {
         self.no_ground.contains(&(thing, slot))
     }
 
+    /// #9009: `thing`'s place in `slot` was asked for while it waits to be judged again (`judging` true), or has been
+    /// judged (false). While it waits so it is not offered, and asked for by name it is refused [`PLACE_JUDGING`]:
+    /// whether somebody can stand at it is not yet known. A place of a thing on a course is never so (its ground is
+    /// not judged), nor one no longer held. Returns whether that changed; a change is a seat change
+    /// ([`Slots::changes`]), so a queue for the thing is woken when it is judged.
+    pub fn set_judging(&mut self, thing: Id, slot: u64, judging: bool) -> bool {
+        let key = (thing, slot);
+        let changed = if judging && !self.moves(thing) && self.places.contains_key(&key) {
+            self.judging.insert(key)
+        } else {
+            self.judging.remove(&key)
+        };
+        if changed {
+            self.changed.push(thing);
+        }
+        changed
+    }
+
+    /// #9009: whether `thing`'s place in `slot` waits to be judged again, asked for ([`Slots::set_judging`]).
+    pub fn judging(&self, thing: Id, slot: u64) -> bool {
+        self.judging.contains(&(thing, slot))
+    }
+
     /// #8794: why `thing`'s place in `slot` (with none, the first such place of it) is not offered to `body` though
     /// nobody holds all of it: nobody can stand where it is taken from. `None` when that is not why, and for a body
     /// seated in another place of `thing`, which moves over to it without standing up (#7265).
@@ -1960,9 +2028,25 @@ impl Slots {
         if self.seated_in(body).is_some_and(|(t, _)| t == thing) {
             return None;
         }
+        let range = (thing, slot.unwrap_or(0))..=(thing, slot.unwrap_or(u64::MAX));
+        // #9009: a place that waits to be judged again is not refused on an answer that may be old.
+        if let Some((_, n)) = self
+            .judging
+            .range(range.clone())
+            .find(|key| self.unheld_spot(**key, &|_| true).is_some())
+        {
+            return Some(Refusal {
+                name: PLACE_JUDGING,
+                detail: format!(
+                    "slot {n} of {}: where somebody can stand to take this place is being worked out again; next: ask \
+                     again in a moment",
+                    show(thing)
+                ),
+            });
+        }
         let (_, n) = *self
             .no_ground
-            .range((thing, slot.unwrap_or(0))..=(thing, slot.unwrap_or(u64::MAX)))
+            .range(range)
             .find(|key| self.unheld_spot(**key, &|_| true).is_some())?;
         Some(Refusal {
             name: PLACE_NO_GROUND,
@@ -2334,7 +2418,7 @@ impl Slots {
     /// The lowest free place of the seat `key` that `ok` keeps (#8492: one that takes the body, [`Slots::takes`]); none of
     /// a seat nobody can stand at (#8794).
     fn free_spot_where(&self, key: Key, ok: &dyn Fn(u32) -> bool) -> Option<u32> {
-        if self.no_ground.contains(&key) {
+        if self.no_ground.contains(&key) || self.judging.contains(&key) {
             return None;
         }
         self.unheld_spot(key, ok)
@@ -2351,7 +2435,7 @@ impl Slots {
     pub fn free_places(&self, thing: Id, slot: u64) -> Vec<u32> {
         let at = self.places.get(&(thing, slot));
         let most = at
-            .filter(|_| !self.no_ground(thing, slot))
+            .filter(|_| !self.no_ground(thing, slot) && !self.judging(thing, slot))
             .map_or(0, PlaceAt::most);
         (0..most)
             .filter(|k| !self.held.contains_key(&(thing, slot, *k)))
@@ -2719,7 +2803,7 @@ impl Slots {
                         show(r.thing),
                         self.runs
                             .get(&key)
-                            .map_or(String::new(), |run| back(run, now))
+                            .map_or(String::new(), |run| back(run, self.judged(now)))
                     ),
                 );
             }

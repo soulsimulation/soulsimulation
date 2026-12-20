@@ -4117,14 +4117,14 @@ impl ClassGround for ClassGrounds<'_> {
 }
 
 impl Grounds<'_> {
-    /// Whether a body of class `size` standing at `p` (µm, `node`'s frame) would be in a doorway or on a stair: within
-    /// [`CLEAR`] of a link's end or of its width along its line, as a walker is kept (A3: no standing place narrows a
-    /// doorway or a stair for others; #5254).
     /// `body`'s abilities, as its own walk has them ([`View`]'s `wet`): a walker's where the town keeps none.
     fn has(&self, body: Id) -> Mask {
         self.water.map_or(super::water::WALKER, |w| w.has(body))
     }
 
+    /// Whether a body of class `size` standing at `p` (µm, `node`'s frame) would be in a doorway or on a stair: within
+    /// [`CLEAR`] of a link's end or of its width along its line, as a walker is kept (A3: no standing place narrows a
+    /// doorway or a stair for others; #5254).
     fn passage_within(&self, node: Id, p: Vec3, _size: Size) -> bool {
         passage_named(
             self.buildings,
@@ -5279,6 +5279,14 @@ impl<'a> View<'a> {
             *r = p;
         }
         Some((floor, ring, middle))
+    }
+
+    /// #8950: the first link on `legs` (a route a body of another class takes) too narrow for this view's class, said
+    /// as a route refused for it says it ([`Map::too_narrow_words`]).
+    pub fn too_narrow_on(&self, legs: &[Leg]) -> Option<String> {
+        legs.iter()
+            .filter_map(|l| l.link)
+            .find_map(|id| self.map.too_narrow_words(id))
     }
 
     /// The legs a form's walk takes from where `body` stands to `goal` (µm, `node`'s frame), across the links on the

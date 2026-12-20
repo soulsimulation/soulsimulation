@@ -2316,6 +2316,56 @@ fn n14_a_seat_that_moves_with_its_cabin_is_boarded_and_left_only_at_a_stop() {
     assert_eq!(w.slots.holder(w.chair), None);
 }
 
+/// #9016: where a seat that moves with its cabin stands is judged where the world's clock has it. A restarted world runs
+/// the ticks it owes, each at its own past start: at a tick that starts while the cabin stands at its own stop, with the
+/// clock already on the way to the far stop, its rider's rise is refused as away and it stays carried in its seat, and
+/// the seat is not boarded; the clock's time read is kept for the tick's `Late` input. With the clock no further than
+/// the tick, the same rise is made there.
+#[test]
+fn i9016_a_moving_seat_is_judged_where_the_clock_has_it() {
+    let mut w = world(chair());
+    let table = cabin(&mut w);
+    let b = w.bodies[0];
+    let name = |r: Result<u64, replica::effects::Refusal>| r.map(|_| ()).map_err(|e| e.name);
+    let n = sit_at(&mut w, 0, 0).expect("boarded at its stop");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    let now = 5_000_000;
+    assert!(contact < now, "seated by then");
+    w.run(now);
+    assert!(
+        matches!(table.stopped(now), Ok(Some(s)) if s.station == 0 && s.left >= crate::links::boarding::CROSSING),
+        "the tick starts with the cabin at its own stop"
+    );
+    let clock = 11_500_000;
+    assert!(
+        matches!(table.stopped(clock), Ok(None)),
+        "by the clock it is between stops"
+    );
+    assert_eq!(w.slots.counted_late(), None);
+    w.slots.set_clock(Some(clock));
+    assert_eq!(name(rise_at(&mut w, b, now)), Err("boarding-frame-away"));
+    assert_eq!(
+        w.slots.counted_late(),
+        Some(clock),
+        "the clock's time, read"
+    );
+    assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
+    assert_eq!(w.slots.held_by(b), Some(w.chair), "still held in its place");
+    let slot = w.slots.place(w.chair).expect("the chair").place.slot;
+    assert!(!w.slots.at_own_stop(w.chair, slot, now), "not boarded");
+    let r = w
+        .slots
+        .boardable_seat(w.chair, now)
+        .expect_err("its cabin is away");
+    assert_eq!(r.name, "boarding-frame-away");
+    // The clock no further than the tick: judged at the tick's start, nothing read past it.
+    w.slots.set_clock(Some(now));
+    let _ = w.slots.counted_late();
+    assert!(w.slots.boardable_seat(w.chair, now).is_ok());
+    rise_at(&mut w, b, now).expect("rises at its own stop");
+    assert_eq!(w.slots.counted_late(), None);
+}
+
 #[test]
 fn n14_a_rider_whose_legs_another_claim_takes_is_never_set_down_between_stops() {
     let mut w = world(chair());

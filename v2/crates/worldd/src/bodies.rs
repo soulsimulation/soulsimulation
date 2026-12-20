@@ -2597,6 +2597,33 @@ impl Bodies {
                 let (t, point) = *self.walked_to.get(&id)?;
                 let to = self.goal(world, body, t, point).ok()?;
                 let from = self.pose(body)?;
+                // #8950: a body of a larger class with no way there that a standard body has (a cottage's stair, for a
+                // large one) is told the first link on the standard body's way too narrow for it, as a route refused
+                // for it says it: the link, both widths and a next step. At most two route searches, on this refused
+                // walk only. #9040: only when its own refusal is a missing way (not off its ground, nor a lack of an
+                // ability, where a smaller body is the wrong advice).
+                if let Some(b) = self.runner.controller.body(body).cloned()
+                    && self.town.size_of(body) > Size::Standard
+                    && self.town.view_for(body).is_ok_and(|v| {
+                        v.plan(&b, to.node, to.point())
+                            .is_err_and(|e| sim::routes::no_way(&e))
+                    })
+                    && let Some(legs) = self
+                        .town
+                        .view_for_size(Size::Standard)
+                        .ok()
+                        .and_then(|v| v.plan(&b, to.node, to.point()).ok())
+                    && let Some(words) = self
+                        .town
+                        .view_for(body)
+                        .ok()
+                        .and_then(|v| v.too_narrow_on(&legs))
+                {
+                    return Some(Refusal {
+                        name: "spot-none-free",
+                        detail: format!("it cannot be reached by this body: {words}"),
+                    });
+                }
                 let view = self.town.view_for(body).ok()?;
                 (
                     "spot-none-free",
@@ -3312,7 +3339,7 @@ impl Bodies {
             }
             // A refusal of one body's input is the controller's and leaves the others going; its walk ends by name.
             // A skill that panics is ended by K11's wrapper in the runner (`unit-panicked`); the tick goes on.
-            let order_lines = crate::orders::step(self, at);
+            let order_lines = crate::orders::step(self, at, world.map(|w| w.tree));
             self.wind_step(at);
             self.step_back_now();
             let mut planned = std::mem::take(&mut self.planned);

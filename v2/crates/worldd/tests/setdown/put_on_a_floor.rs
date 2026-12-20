@@ -41,7 +41,16 @@ const LOW_Y: i64 = 400;
 /// A deck high enough to stand under (#8964), above a body's height, so the open ground beneath it is not cut.
 const LOFT: [i64; 2] = [-16_000, -8_000];
 const LOFT_Y: i64 = 2_400;
+/// #9014: a deck 2.4 m up as the loft is, over ground that is level under it and rises past its east (+x) edge, 0.4 m a
+/// metre from 1 m past it, to 2 m: its own terrain tile, [`SLOPE_TILE`], so no other deck's ground moves.
+const SLOPE: [i64; 2] = [-70_000, 70_000];
+/// The tile under [`SLOPE`]: x -80 to -60 m, z 60 to 80 m, in 1 m cells.
+const SLOPE_TILE: [i64; 2] = [-4, 3];
 /// Where the bowls lie, mm, one for each put, 0.6 m apart along x.
+/// #9034: two levels of one thing side by side (storey 0 at 0.3 m, west; storey 1 at 0.6 m, east, with steps).
+const SPLIT: [i64; 2] = [16_000, 8_000];
+const SPLIT_LO_Y: i64 = 300;
+const SPLIT_HI_Y: i64 = 600;
 const BOWLS: i64 = 14;
 const BOWLS_AT: [i64; 2] = [-4_000, 12_000];
 
@@ -230,7 +239,34 @@ fn deck(id: &str, [x, z]: [i64; 2], y: i64) -> Json {
     .unwrap()
 }
 
-fn facts() -> String {
+/// #9034: a thing of two levels side by side, as facts: storey 0 (`SPLIT_LO_Y` up) its west half, storey 1
+/// (`SPLIT_HI_Y` up) its east half, with steps of 0.2 m down storey 1's +z side to the ground.
+fn split() -> Json {
+    let [x, z] = SPLIT;
+    let mut floors = vec![
+        format!(
+            r#"{{"level":0,"y":{SPLIT_LO_Y},"polygon":[[-3000,-4000],[0,-4000],[0,4000],[-3000,4000]]}}"#
+        ),
+        format!(
+            r#"{{"level":1,"y":{SPLIT_HI_Y},"polygon":[[0,-4000],[3000,-4000],[3000,4000],[0,4000]]}}"#
+        ),
+    ];
+    for k in 1..SPLIT_HI_Y / 200 {
+        let (top, z0) = (SPLIT_HI_Y - 200 * k, 4_000 + 700 * (k - 1));
+        floors.push(format!(
+            r#"{{"level":1,"y":{top},"polygon":[[500,{z0}],[2500,{z0}],[2500,{z1}],[500,{z1}]]}}"#,
+            z1 = z0 + 700
+        ));
+    }
+    json::parse(&format!(
+        r#"{{"id":"split","def":"core-platform@1","ref":"core-platform@1","parent":null,"pose":[{x},0,{z},0],
+            "world":[{x},0,{z},0],"scale_ppm":1000000,"name":"split","solids":[],"floors":[{}]}}"#,
+        floors.join(",")
+    ))
+    .unwrap()
+}
+
+fn facts(slope: bool) -> String {
     let mut f = json::parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
     let Json::Obj(top) = &mut f else {
         panic!("facts")
@@ -248,6 +284,10 @@ fn facts() -> String {
                 a.push(deck("high", HIGH, HIGH_Y));
                 a.push(deck("low", LOW, LOW_Y));
                 a.push(deck("loft", LOFT, LOFT_Y));
+                a.push(split());
+                if slope {
+                    a.push(deck("slope", SLOPE, LOFT_Y));
+                }
                 let [x, z] = BOWLS_AT;
                 a.extend((0..BOWLS).map(|n| {
                     let x = x + 600 * n;
@@ -257,8 +297,8 @@ fn facts() -> String {
                     ))
                     .unwrap()
                 }));
-                // Two crates, tall enough that each cuts the floor it stands on.
-                a.extend((0..2).map(|n| {
+                // Crates, tall enough that each cuts the floor it stands on (two for the deck, three for #9034).
+                a.extend((0..5).map(|n| {
                     let x = 5_000 + 1_000 * n;
                     json::parse(&format!(
                         r#"{{"id":"crate_{n}","def":"core-bowl@1","ref":"core-bowl@1","parent":null,"pose":[{x},0,{z},0],
@@ -270,7 +310,57 @@ fn facts() -> String {
             _ => {}
         }
     }
+    // #9014: the slope's own terrain tile; the ground is level wherever there is none.
+    if slope {
+        top.push(("ground".into(), slope_ground()));
+    }
     f.to_json()
+}
+
+/// The ground of [`SLOPE_TILE`]: 21 by 21 heights, mm, level at 0 to 1 m past the slope deck's east edge (x -66 m),
+/// rising 0.4 m a metre to 2 m at x -61 m.
+fn slope_ground() -> Json {
+    let x0 = SLOPE_TILE[0] * 20;
+    let mut heights = Vec::new();
+    for _z in 0..=20 {
+        for i in 0..=20i64 {
+            let x = x0 + i;
+            heights.extend(
+                ((x + 66).clamp(0, 5) * 400)
+                    .to_le_bytes()
+                    .iter()
+                    .take(4)
+                    .copied(),
+            );
+        }
+    }
+    let [tx, tz] = SLOPE_TILE;
+    json::parse(&format!(
+        r#"{{"tileM":20,"tiles":[{{"tx":{tx},"tz":{tz},"heights":"{}","classes":"{}"}}]}}"#,
+        b64(&heights),
+        b64(&[0; 400])
+    ))
+    .unwrap()
+}
+
+/// Standard base64, as the facts carry terrain.
+fn b64(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = c
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (k, b)| n | u32::from(*b) << (16 - 8 * k));
+        for k in 0..4 {
+            out.push(if k <= c.len() {
+                A[(n >> (18 - 6 * k) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
 }
 
 /// One served world, its creator and its two Souls.
@@ -288,7 +378,13 @@ type Came = Result<(Id, [i64; 3]), String>;
 
 impl Run {
     fn open(tag: &str) -> Run {
-        let text = facts();
+        Run::open_with(tag, false)
+    }
+
+    /// [`Run::open`], with the slope deck and its own ground tile when `slope` (#9014): a world with a terrain tile judges
+    /// places off it otherwise, so only the test that needs it has it.
+    fn open_with(tag: &str, slope: bool) -> Run {
+        let text = facts(slope);
         let im = import_eden::load(&text).expect("the facts load");
         let lineage = im.nodes["world"].scope();
         let d = std::env::temp_dir().join(format!("put-floor-{tag}-{}", std::process::id()));
@@ -435,6 +531,16 @@ impl Run {
 /// One put: what it is, the place, which Soul, where it stands (a node and a point there, mm), and what it should come to.
 type Row = (&'static str, Id, usize, (&'static str, [i64; 3]), Want);
 
+/// #9034: a [`Row`] that names the thing put.
+type NamedRow = (
+    &'static str,
+    &'static str,
+    Id,
+    usize,
+    (&'static str, [i64; 3]),
+    Want,
+);
+
 /// What a put should come to.
 enum Want {
     /// At rest on this node, its bottom this high, mm.
@@ -534,8 +640,15 @@ fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
         ),
     ];
     let mut wrong = Vec::new();
+    // #9034: the place to stand and the words of the refusal from the room under the upper floor, read as that row is
+    // answered (not whatever the last refusal left).
+    let mut under = None;
     for (what, place, who, from, want) in rows {
+        STAND.with(|s| s.set(None));
         let came = r.put(who, from, "in", place);
+        if place == upper && who == 1 {
+            under = Some((STAND.with(std::cell::Cell::get), came.clone()));
+        }
         let named = |id: Id| {
             let found = r.im.nodes.iter().find(|(_, n)| **n == id);
             found.map_or("another node", |(k, _)| k.as_str()).to_owned()
@@ -556,12 +669,15 @@ fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
     }
     // #8898: from the room under it, the place to stand for the upper floor's place is on that floor (the storey), as a
     // fact and in the words.
-    let s = STAND.with(std::cell::Cell::get);
+    let (s, came) = under.expect("the row from the room under the upper floor");
     println!("#8886 | the upper floor from the room under it: field 9 {s:?} |");
-    if s.map(|s| s.on) != Some(r.id("building/floor-1")) {
-        wrong.push(format!(
-            "from the room under the upper floor: field 9 {s:?}"
-        ));
+    match (s, &came) {
+        (Some(s), Err(why))
+            if s.on == r.id("building/floor-1")
+                && why.ends_with(&format!("; next: {}, then ask again", s.clause(false))) => {}
+        _ => wrong.push(format!(
+            "from the room under the upper floor: field 9 {s:?}, {came:?}"
+        )),
     }
     // Two crates put in one place on the deck: the first stands at the place's middle and cuts the deck there, and the
     // second still goes onto the deck, beside it, not refused for want of a floor.
@@ -587,6 +703,109 @@ fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
         _ => wrong.push(format!(
             "the crates at {rested:?}, the place's middle {middle:?}"
         )),
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
+}
+
+/// #9034, served: which floor a place's thing rests on.
+///
+/// - **Stacked floors, the middle taken.** A place over the building's two storeys naming the building but no storey:
+///   a Soul in the room under puts a crate in it, then another. The first takes the middle of the lower floor; the
+///   second still rests on the lower floor, the asker's own, beside the first, not on the floor above where the middle
+///   is free (before #9034 the floor whose middle was free won, out of the Soul's reach).
+/// - **Two levels side by side (the control).** A place on either level of `split`, naming no storey, rests on the
+///   level under its middle whatever the asker's height: on the higher from the ground, on the lower from the higher.
+/// - **At the place's own height.** A place on the high deck 0.1 m in from its stepped edge, a crate at its middle: a
+///   bowl put in it rests on the deck, at the deck's height, never on a step's tread beside it.
+#[test]
+fn i9034_a_place_rests_its_thing_on_the_floor_under_it_nearest_the_asker_and_at_its_own_height() {
+    let mut r = Run::open("floors");
+    let in_building = |p: [i64; 3]| {
+        let w = in_world(
+            &r.im.tree,
+            r.id("building"),
+            Vec3::new(p[0] * 1_000, p[1] * 1_000, p[2] * 1_000),
+        )
+        .expect("the building is placed");
+        [w.x / 1_000, w.z / 1_000]
+    };
+    let stacked = in_building([500, 0, 3_500]);
+    let both = r.place(stacked, Some(("building", None)));
+    let hi = r.place([SPLIT[0] + 2_300, SPLIT[1]], Some(("split", None)));
+    let lo = r.place([SPLIT[0] - 700, SPLIT[1]], Some(("split", None)));
+    let edge = r.place([HIGH[0] - 1_000, HIGH[1] + 3_900], Some(("high", Some(0))));
+    use Want::{On, Refused};
+    let rows: [NamedRow; 6] = [
+        (
+            "stacked floors, no storey named; the Soul in the room under: the first crate",
+            "crate_2",
+            both,
+            1,
+            ("building/floor-0", [-900, 0, 3_500]),
+            On("building/floor-0", 0),
+        ),
+        (
+            "the same, the middle taken: the second crate",
+            "crate_3",
+            both,
+            1,
+            ("building/floor-0", [-900, 0, 3_500]),
+            On("building/floor-0", 0),
+        ),
+        (
+            "two levels side by side, a place on the higher; the Soul on the ground beside it",
+            "bowl_0",
+            hi,
+            0,
+            ("ground", [SPLIT[0] + 3_500, 0, SPLIT[1]]),
+            On("split/floor-1", SPLIT_HI_Y),
+        ),
+        (
+            "the same levels, a place on the lower; the Soul on the higher",
+            "bowl_1",
+            lo,
+            0,
+            ("split/floor-1", [400, SPLIT_HI_Y, 0]),
+            On("split/floor-0", SPLIT_LO_Y),
+        ),
+        (
+            "the high deck by its stepped edge: a crate at the place's middle",
+            "crate_4",
+            edge,
+            0,
+            ("high/floor-0", [-1_000, HIGH_Y, 2_900]),
+            On("high/floor-0", HIGH_Y),
+        ),
+        (
+            "the same place, its middle taken: a bowl rests on the deck, not on a tread",
+            "bowl_2",
+            edge,
+            0,
+            ("high/floor-0", [-1_000, HIGH_Y, 2_900]),
+            On("high/floor-0", HIGH_Y),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (what, thing, place, who, from, want) in rows {
+        let came = r.put_named(who, thing, from, "in", place);
+        let named = |id: Id| {
+            let found = r.im.nodes.iter().find(|(_, n)| **n == id);
+            found.map_or("another node", |(k, _)| k.as_str()).to_owned()
+        };
+        let said = match &came {
+            Ok((on, at)) => format!("at rest on {} at {at:?} mm", named(*on)),
+            Err(why) => format!("refused {why}"),
+        };
+        println!("#9034 | {what} | {said} |");
+        let right = match (&want, &came) {
+            (On(node, y), Ok((on, at))) => *on == r.id(node) && (at[1] - y).abs() <= 5,
+            (Refused(name), Err(why)) => why.starts_with(name),
+            _ => false,
+        };
+        if !right {
+            wrong.push(format!("{what}: {said}"));
+        }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
@@ -843,5 +1062,51 @@ fn i8992_from_a_deck_a_place_deep_under_it_is_reached_by_getting_down_first() {
     println!("#8992 put: {done:?}; the bowl on {parent:?} at {p:?}");
     done.expect("put down from the place named");
     assert_eq!(parent, ground, "the bowl is on the open ground");
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// #9014: "get down first" only from another level than the place's own. A place on the open ground under a deck 2.4 m
+/// up, asked from the open ground 1.6 m up the slope east of it, 8 m from the place: the body stands on the place's own
+/// ground, so it is told to walk nearer, never to get down (a walk from that high on the slope is judged by its height
+/// and may end on the deck, so on main it was told to get down first, though it stands on the ground).
+#[test]
+fn i9014_from_the_ground_up_a_slope_a_place_under_a_deck_is_walked_nearer_to() {
+    let mut r = Run::open_with("slope-under", true);
+    let under = r.place(SLOPE, None);
+    let (ground, bowl) = (r.id("ground"), r.id("bowl_0"));
+    let dir = r.dir.clone();
+    let (soul, body) = &mut r.souls[0];
+    let body = *body;
+    let thing = Value::Array(vec![Value::Bytes(b"thing".to_vec()), bowl.to_value()]);
+    soul.act(
+        "eden:pick_up",
+        Some(body),
+        BTreeMap::from([(1, Value::Array(vec![thing]))]),
+    )
+    .expect("a bowl in hand");
+    soul.walk(ground, [SLOPE[0] + 8_000, 1_600, SLOPE[1]]);
+    let (on, at) = placed(&dir, body).expect("the body is in the log");
+    let w = in_world(&r.im.tree, on, at).expect("placed");
+    println!("#9014 up the slope: on {on:?} at {w:?}");
+    assert_eq!(on, ground, "it stands on the open ground");
+    assert!(w.y > 1_200_000, "well up the slope: {w:?}");
+    let place = Value::Text(Name::new("place:in").unwrap());
+    let words = BTreeMap::from([(1, place), (2, under.to_value())]);
+    let (soul, _) = &mut r.souls[0];
+    let why = soul
+        .act("hands:set-down", Some(bowl), words)
+        .expect_err("out of reach from up the slope");
+    let stand = STAND.with(std::cell::Cell::get);
+    println!("#9014 from up the slope: {why}; field 9 {stand:?}");
+    assert!(why.starts_with("out-of-reach"), "{why}");
+    assert!(
+        !why.contains("get down"),
+        "never get down from the ground: {why}"
+    );
+    assert!(
+        why.ends_with("; next: walk nearer to that place, then ask again"),
+        "walk nearer: {why}"
+    );
+    assert_eq!(stand, None, "no place to stand as a fact");
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }

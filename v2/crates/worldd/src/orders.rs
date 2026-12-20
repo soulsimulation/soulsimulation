@@ -104,10 +104,11 @@ impl Where for World<'_> {
             .free(c, body, thing)
             .and_then(|s| self.slots.way_to(thing, s));
         let place = crate::unstick::place_shown(self.closed, self.tree, thing, to);
-        (
-            crate::unstick::thing_shown(self.closed, self.tree, thing),
-            to.filter(|_| place),
-        )
+        (self.thing_named(thing), to.filter(|_| place))
+    }
+    fn thing_named(&self, thing: Id) -> bool {
+        // #9020: the queue's own entries (its waits and its take) by the same rule as its head's make-way.
+        crate::unstick::thing_shown(self.closed, self.tree, thing)
     }
 }
 impl World<'_> {
@@ -123,10 +124,12 @@ fn available(slots: &Slots, thing: Id) -> bool {
 }
 
 /// #8871: whether nobody can stand at any place of `thing` to take it ([`Slots::no_ground`]): a queue for it would wait
-/// for good, as no place of it is offered until its thing, or what stands in the way, moves.
+/// for good, as no place of it is offered until its thing, or what stands in the way, moves. A place that waits to be
+/// judged again, asked for (#9009, [`Slots::judging`]), is not known to have no ground.
 fn no_ground_at_all(slots: &Slots, thing: Id) -> bool {
     let mut of = slots.places_of(thing).peekable();
-    of.peek().is_some() && of.all(|p| slots.no_ground(thing, p.place.slot))
+    of.peek().is_some()
+        && of.all(|p| slots.no_ground(thing, p.place.slot) && !slots.judging(thing, p.place.slot))
 }
 
 /// `body` is resolved by the authenticated actor's world membership, never taken from the submitted field.
@@ -211,6 +214,7 @@ fn accept_seen(
             slots: &b.slots,
             approaches: &BTreeMap::new(),
             closed: &b.closed,
+            // The town's tree: nothing here asks the closed kinds' rule (no wait, make-way or take is written).
             tree,
         };
         if exact {
@@ -278,8 +282,13 @@ fn approaches(b: &mut Bodies, now: Micros) -> (BTreeMap<Id, Approach>, Vec<(Move
 }
 
 /// Seat events wake the queue; its skills run before this tick's one controller step. Returns the lines its
-/// approaches asked of the planner.
-pub fn step(b: &mut Bodies, now: Micros) -> Vec<(Moved, Vec3)> {
+/// approaches asked of the planner. `world`, the world's tree as it is now, is what the closed kinds' rule is asked of
+/// (#9020), as a waiting sit's is; without it, the town's.
+pub fn step(
+    b: &mut Bodies,
+    now: Micros,
+    world: Option<&replica::tree::Tree>,
+) -> Vec<(Moved, Vec3)> {
     let (approaches, asked) = approaches(b, now);
     let changed = b.slots.changes();
     // A climb out of a seat (E11d) is seen as the body's own motion; its record is not kept here.
@@ -290,7 +299,8 @@ pub fn step(b: &mut Bodies, now: Micros) -> Vec<(Moved, Vec3)> {
             slots: &b.slots,
             approaches: &approaches,
             closed: &b.closed,
-            tree,
+            // #9020: the town's tree is its ground's; a closed container is a node of the world's.
+            tree: world.unwrap_or(tree),
         };
         for slot in changed {
             if available(&b.slots, slot) {
@@ -361,6 +371,7 @@ pub fn resume(b: &mut Bodies, parts: &[Part], now: Micros) -> R<()> {
             slots: &b.slots,
             approaches: &BTreeMap::new(),
             closed: &b.closed,
+            // The town's tree: nothing here asks the closed kinds' rule (no wait, make-way or take is written).
             tree,
         };
         b.orders.resume(&mut b.runner.controller, &w, parts, now)?;
@@ -401,6 +412,7 @@ pub fn end(b: &mut Bodies, body: Id, reason: &str, now: Micros) {
             slots: &b.slots,
             approaches: &BTreeMap::new(),
             closed: &b.closed,
+            // The town's tree: nothing here asks the closed kinds' rule (no wait, make-way or take is written).
             tree,
         };
         b.orders
