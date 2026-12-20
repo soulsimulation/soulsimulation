@@ -2281,4 +2281,14 @@ fn i8898_a_turned_box_meets_what_its_outline_meets() {
         square.meets(a, b),
         "its bounds alone cover a point 3 m off it"
     );
+    // A footprint of no size (a thing with no outline) meets the wall it lies in, and none off it.
+    let (on, beside) = (off(0), off(3_000_000));
+    assert!(
+        foot.meets([on.x, on.z], [on.x, on.z]),
+        "a point on the wall"
+    );
+    assert!(
+        !foot.meets([beside.x, beside.z], [beside.x, beside.z]),
+        "a point 3 m off it"
+    );
 }

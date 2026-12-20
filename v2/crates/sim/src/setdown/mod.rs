@@ -212,7 +212,8 @@ impl Foot {
                     .fold((i128::MAX, i128::MIN), |(a, b), d| (a.min(d), b.max(d)))
             };
             let ((alo, ahi), (blo, bhi)) = (span(ring), span(&quad));
-            if ahi.min(bhi) <= alo.max(blo) {
+            // Strictly, as the bounds are: a footprint of no size (a point) meets a box it lies inside.
+            if !(alo < bhi && blo < ahi) {
                 return false;
             }
         }
