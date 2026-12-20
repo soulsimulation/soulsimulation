@@ -1033,7 +1033,10 @@ impl Bundler {
         let result = (|| {
             let mut done = Vec::new();
             for (offset, e) in part.effects.iter().enumerate() {
+                let t = std::time::Instant::now();
                 self.after.apply_entry(header, e)?;
+                o17("fb.after", t);
+                let t = std::time::Instant::now();
                 let start = match mode.anchor {
                     Some(anchor) => e
                         .envelope
@@ -1067,6 +1070,8 @@ impl Bundler {
                 let prior = view.output().records.len();
                 view.step(&self.before, e, &self.after, &self.redactions)?;
                 let kept = view.output().records.len() != prior;
+                o17("fb.view", t);
+                let t = std::time::Instant::now();
                 let thinned = matches!(&e.body,replica::effects::Body::Changes(cs) if !cs.is_empty() && cs.iter().all(|c|matches!(&c.change,replica::effects::Change::Motion(_))))
                     && !kept;
                 let rows = match (&self.public, touched(e, &self.before)) {
@@ -1075,6 +1080,8 @@ impl Bundler {
                     }
                     _ => None,
                 };
+                o17("fb.rows", t);
+                let t = std::time::Instant::now();
                 if thinned {
                     // Never observed: its rows are taken in if they can be told alone; if not, `before`'s projection
                     // is worked out whole when it is next needed.
@@ -1131,10 +1138,15 @@ impl Bundler {
                             base_hash: mode.base_hash,
                         });
                     }
+                    o17("fb.pre", t);
+                    let t = std::time::Instant::now();
                     let public = self.public.as_mut().expect("projected");
                     public.commit(rows);
                     let delta = public.observe()?;
+                    o17("fb.observe", t);
+                    let t = std::time::Instant::now();
                     let next = public.digest();
+                    o17("fb.digest", t);
                     let open = mode.open.as_mut().expect("observation window");
                     let prior = std::mem::replace(&mut open.observed_digest, next.clone());
                     open.rows.push(Value::Array(vec![
@@ -1149,7 +1161,9 @@ impl Bundler {
                 } else {
                     self.public.as_mut().expect("projected").commit(rows);
                 }
+                let t = std::time::Instant::now();
                 self.before.apply_entry(header, e)?;
+                o17("fb.before", t);
             }
             Ok(done)
         })();
@@ -1792,15 +1806,21 @@ impl<S: Store> Archiver<S> {
         }
         let at = part.effects.iter().map(|e| e.envelope.at).max();
         self.reached = self.reached.max(at).or(Some(i64::MIN));
+        let t = std::time::Instant::now();
         let unseen = self.indexer.unseen(&part.effects, &self.bundler.after);
+        o17("unseen", t);
+        let t = std::time::Instant::now();
         let bundles = if self.bundler.based.is_some() {
             self.bundler.feed_based(&self.header, n, bytes)?
         } else {
             self.bundler.feed(&self.header, bytes)?
         };
+        o17("feed_based", t);
+        let t = std::time::Instant::now();
         for bundle in bundles {
             self.shelf.put(&bundle)?;
         }
+        o17("shelf", t);
         for (k, v) in self
             .indexer
             .feed(&part.effects, &unseen, &self.bundler.after)?
@@ -1824,16 +1844,23 @@ impl<S: Store> Archiver<S> {
             if n != self.packer.next {
                 return refuse("archive-gap", "physical source does not follow");
             }
+            let t = std::time::Instant::now();
             if sim::recorder::is_input(&bytes) {
                 sim::recorder::read(&bytes)?;
             } else {
                 tree.apply(&self.header, &Part::read(&bytes)?)?;
             }
+            o17("tree", t);
         }
+        let t = std::time::Instant::now();
         if !(self.based.is_some() && sim::recorder::is_input(&bytes)) {
             self.feed_public(n, &bytes)?;
         }
-        self.packer.push(n, bytes)
+        o17("public", t);
+        let t = std::time::Instant::now();
+        let r = self.packer.push(n, bytes);
+        o17("packer", t);
+        r
     }
 
     /// Closes what is open: the object, the window and the day's index.
@@ -2243,4 +2270,10 @@ pub fn seek<S: Store>(store: &S, prefix: &str, header: &Header, at: i64) -> R<Se
         "history-none",
         format!("no bundle in the year before {at} µs"),
     )
+}
+
+fn o17(what: &str, t: std::time::Instant) {
+    if std::env::var_os("O17T").is_some() {
+        eprintln!("O17T {what} {:.3}", t.elapsed().as_secs_f64() * 1e3);
+    }
 }

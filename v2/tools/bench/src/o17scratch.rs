@@ -121,6 +121,36 @@ fn step(
 }
 
 
+/// The whole archiver, from a saved state: µs of one carry, the median of 200.
+fn whole(name: &str, header: &Header, tree: Tree, kind: &Name) {
+    let mut tree = tree;
+    let (nodes, links) = {
+        let s = tree.to_state();
+        (s.nodes.len(), s.links.len())
+    };
+    let base = base(header, &mut tree).expect("a base");
+    let store = Shared(Arc::new(Memory::default()));
+    let mut a = Archiver::open_based(store, "worlds/whole/", &base).expect("opens");
+    let (mut next, mut record, mut took) = (tree.next(), 0, Vec::new());
+    let mut push = |by, what: Vec<Entry>| {
+        let count = what.len() as u64;
+        let bytes = part(header, next, 1_000_000, by, what);
+        let t = Instant::now();
+        a.push(record, bytes).expect("archives");
+        (next, record) = (next + count, record + 1);
+        t.elapsed().as_secs_f64() * 1e6
+    };
+    push(Actor::World, cast(header.zone, kind));
+    for n in 0..60 {
+        let to = [(own(BODIES[0]), Some(1)), (header.zone, None)][n as usize % 2];
+        took.push(push(Actor::Soul(soul(1)), carry(header, n, to, false)));
+    }
+    println!(
+        "whole archiver, {name}, {nodes} nodes, {links} links: one carry {:.1} µs",
+        median(took)
+    );
+}
+
 fn main() {
     use replica::stream::public::{Projection, project, touched};
     let w = script::world(200, 90, None);
@@ -189,4 +219,7 @@ fn main() {
         "per effect ms: tree apply (part) {:.2}, state clone {:.2}, state apply {:.2}, touched+rows {:.3}, commit+observe+digest {:.2}",
         median(tt), median(tc), median(ta), median(tr), median(to)
     );
+    let w = script::world(200, 90, None);
+    let kind = w.kinds["souls:cup"].clone();
+    whole("made up", &w.header, w.tree, &kind);
 }
