@@ -5841,7 +5841,7 @@ impl Clock {
                 .as_ref()
                 .and_then(|e| e.held_by_crew_of(tree, crew, a.body))
         });
-        let part = self.engine.as_ref().is_none_or(|e| e.takes_part(tree, a));
+        let part = self.engine.as_ref().is_none_or(|e| e.has_part_in(tree, a));
         let aboard = matches!(
             a.verb,
             engine::Verb::Steer | engine::Verb::Land | engine::Verb::Stop

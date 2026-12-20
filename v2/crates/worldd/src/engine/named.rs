@@ -108,7 +108,11 @@ mod tests {
         for verb in [Verb::Unseat, Verb::Lower] {
             let a = act(verb, &[(1, part.to_value())]);
             assert_eq!(a.named(Some(&[part]), true), (Vec::new(), None), "{verb:?}");
-            assert_eq!(a.named(Some(&[id(21)]), true), (vec![part], None), "{verb:?}");
+            assert_eq!(
+                a.named(Some(&[id(21)]), true),
+                (vec![part], None),
+                "{verb:?}"
+            );
             assert_eq!(a.named(None, false), (vec![part], Some(id(10))), "{verb:?}");
             // With no part named it lowers what the crew holds.
             assert_eq!(
@@ -129,8 +133,14 @@ mod tests {
             Verb::Put,
             &[(1, bay.to_value()), (2, Value::Uint(1)), (4, joins)],
         );
-        assert_eq!(put.named(Some(&[load]), true), (vec![bay, a, b], Some(id(10))));
-        assert_eq!(put.named(None, false), (vec![bay, a, b, load], Some(id(10))));
+        assert_eq!(
+            put.named(Some(&[load]), true),
+            (vec![bay, a, b], Some(id(10)))
+        );
+        assert_eq!(
+            put.named(None, false),
+            (vec![bay, a, b, load], Some(id(10)))
+        );
         let raise = act(Verb::Raise, &[(1, load.to_value())]);
         assert_eq!(raise.named(Some(&[]), true), (vec![load], Some(id(10))));
         assert_eq!(raise.named(Some(&[load]), true), (Vec::new(), Some(id(10))));
@@ -146,12 +156,19 @@ mod tests {
         let (x, y) = (id(50), id(51));
         for verb in [Verb::Lift, Verb::Take] {
             let a = act(verb, &[(1, x.to_value()), (3, y.to_value())]);
-            assert_eq!(a.named(Some(&[x]), true), (vec![x], Some(id(10))), "{verb:?}");
+            assert_eq!(
+                a.named(Some(&[x]), true),
+                (vec![x], Some(id(10))),
+                "{verb:?}"
+            );
         }
         let goal = act(Verb::Goal, &[(1, x.to_value()), (3, y.to_value())]);
         assert_eq!(goal.named(None, false), (vec![x, y], Some(id(10))));
         for verb in [Verb::Propose, Verb::Offer] {
-            assert_eq!(act(verb, &[]).named(None, false), (Vec::new(), Some(id(10))));
+            assert_eq!(
+                act(verb, &[]).named(None, false),
+                (Vec::new(), Some(id(10)))
+            );
         }
     }
 }
