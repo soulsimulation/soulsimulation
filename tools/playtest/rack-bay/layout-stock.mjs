@@ -114,14 +114,18 @@ function loadProfile(entry, geometry) {
   const up = lays ? d : h;
   const halfWidth = Math.max(...geometry.bounds.filter((_, i) => i !== axis)) / 2;
   const endClear = BODY_RADIUS + 60;
+  // `carry_mm` in its own frame: along its long axis from its middle (`p[axis] - middle`, as the world's stations and
+  // a Soul's client read it, #9070), across on the plan as it is carried (its own z for a length along x or laid from
+  // y, its own -x for a length along z).
   const carry = places.carry_mm;
-  const ends = carry ? [carry[0][2], carry[1][2]] : [
+  const acrossOf = (p) => (axis === 2 ? -p[0] : p[2]);
+  const ends = carry ? [carry[0][axis] - middle, carry[1][axis] - middle] : [
     back - (up <= BODY_LOW ? Math.max(long / 2 + back + endClear, 250) : 350),
     front + (up <= BODY_LOW ? Math.max(long / 2 - front + endClear, 250) : 350),
   ];
   // Each `put_off_mm` off its line on opposite sides, the front on its left, else as `carry_mm` says.
   const off = places.put_off_mm;
-  const [backX, frontX] = off !== undefined ? [-off, off] : carry ? [carry[0][0], carry[1][0]] : [0, 0];
+  const [backX, frontX] = off !== undefined ? [-off, off] : carry ? [acrossOf(carry[0]), acrossOf(carry[1])] : [0, 0];
   const axial = [[ends[1], frontX], [ends[0], backX]];
   for (const [i, grip] of along.slice(1, crew - 1).entries()) {
     axial.push([grip, (i % 2 === 0 ? 1 : -1) * (halfWidth + 450)]);

@@ -203,7 +203,7 @@ test('all pickup stations keep the standard body diameter in two dimensions', ()
     const opts = options();
     const entry = structuredClone(opts.kindEntries.get(kind));
     // Its carriers `span` along it either side of its middle, the front `across` to its left, the back as far right.
-    entry.crew = { carry_mm: [[-across, 0, -span], [across, 0, span]] };
+    entry.crew = { carry_mm: [[across, 0, -span], [-across, 0, span]] };
     entry.state.carry_crew.default = crew;
     opts.kindEntries.set(kind, entry);
     return layoutStock(plan, [0, 0, 0], opts);

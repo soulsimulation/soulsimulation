@@ -489,12 +489,14 @@ fn a_leave_and_rejoin_in_one_tick_replace_the_old_walk() {
 fn shipped_parts_say_where_their_crews_stand_in_their_crew_section() {
     use replica::rules::json::parse;
     use worldd::engine::Stated;
-    for (file, along, off) in [
-        ("deck_beam", 760, Some(450)),
-        ("plywood_sheet", 1264, None),
-        ("rack_upright_12ft", 1860, None),
-        ("stair_flight", 1595, None),
-        ("two_by_four", 1082, None),
+    // Each on its own long axis (R88): the deck beam's z, the sheet's, the two-by-four's and the stair's x, the 12 ft
+    // upright's y from its middle 1829 mm up (the world's stations and the client read `p[axis] - middle`).
+    for (file, carry, off) in [
+        ("deck_beam", [[0, 0, -760], [0, 0, 760]], Some(450)),
+        ("plywood_sheet", [[-1264, 0, 0], [1264, 0, 0]], None),
+        ("rack_upright_12ft", [[0, -31, 0], [0, 3689, 0]], None),
+        ("stair_flight", [[-1595, 0, 0], [1595, 0, 0]], None),
+        ("two_by_four", [[-1082, 0, 0], [1082, 0, 0]], None),
     ] {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../content/kinds/construction");
@@ -523,11 +525,7 @@ fn shipped_parts_say_where_their_crews_stand_in_their_crew_section() {
             assert_eq!(f.default, Value::Uint(60));
         }
         let crew = entry_crew(&format!("construction/{file}.json"));
-        assert_eq!(
-            crew.carry_mm,
-            Some([[0, 0, -along], [0, 0, along]]),
-            "{file}"
-        );
+        assert_eq!(crew.carry_mm, Some(carry), "{file}");
         assert_eq!(crew.put_off_mm, off, "{file}");
     }
 }

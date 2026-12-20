@@ -96,8 +96,9 @@ impl Physical {
                 .collect::<Vec<_>>()
         };
         let state = |e: &Json, k: &str| e.get("state").and_then(|s| s.get(k)).cloned();
-        // #9070: where a load's crew stands (`crew`) is where the build stands it, so a change to it is physical.
-        ["geometry", "points", "slots", "children", "motion", "crew"]
+        // Where a load's crew stands (`crew`, #9006) is beside the meaning and in no kind's hash: a creator's
+        // revision of it alone keeps the kind's name and is no new physical reading (a world holding one starts).
+        ["geometry", "points", "slots", "children", "motion"]
             .iter()
             .all(|k| a.get(k) == b.get(k))
             && links(a) == links(b)
@@ -295,5 +296,33 @@ impl Physical {
         }
         next.preserves(&self.structure)?;
         Ok(Some(next))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #9070 (R88): a world whose creator revised only where a load's crew stands (`crew`, admitted since #9006)
+    /// starts: the two revisions are one physical reading.
+    #[test]
+    fn i9070_a_revision_of_only_a_loads_crew_is_compatible_and_a_world_holding_one_starts() {
+        let bytes = include_str!("../../../../../content/kinds/construction/deck_beam.json");
+        let first = replica::rules::json::parse(bytes).unwrap();
+        let mut second = first.clone();
+        if let Json::Obj(rows) = &mut second {
+            let crew = rows.iter_mut().find(|(k, _)| k == "crew").unwrap();
+            crew.1 = replica::rules::json::parse(
+                r#"{"carry_mm": [[0, 0, -700], [0, 0, 700]], "put_off_mm": 500}"#,
+            )
+            .unwrap();
+        }
+        assert!(Physical::compatible(&first, &second));
+        let k = first.get("kind").and_then(Json::str).unwrap().to_owned();
+        let read = Physical::read(
+            &Arc::new(Json::Obj(Vec::new())),
+            vec![(k.clone(), first), (k, second)],
+        );
+        assert!(read.consistent().is_ok());
     }
 }

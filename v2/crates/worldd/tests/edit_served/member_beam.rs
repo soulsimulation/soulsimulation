@@ -440,7 +440,9 @@ fn a_joined_follow_names_its_own_member_and_keeps_a_distinct_order_id() {
     }
 }
 
-// The refused distance is a synthetic negative control. A served take at actual stations is the positive.
+// #9070: the rail's carriers stand where its entry's `crew` says (`carry_mm` along it, `put_off_mm` off its line on
+// opposite sides, the front on its left), as the world's build stands them; both reach their authored hands from
+// there. The refused distance is a synthetic negative control. A served take at actual stations is the positive.
 #[test]
 fn rail_stations_leave_both_authored_hands_in_reach() {
     use sim::activity::carry::{Load, grips};
@@ -449,17 +451,19 @@ fn rail_stations_leave_both_authored_hands_in_reach() {
     let entry = json::parse(bytes).unwrap();
     let load = Load::of(&entry).unwrap();
     let grips = grips::grips_of(&entry).unwrap();
-    let [back, front] = load.places();
-    let station = |i, z| Stood {
+    let said = entry_crew("carpentry/timber_rail.json");
+    let [back, front] = said.carry_mm.unwrap().map(|p| p[2] * 1000);
+    let off = said.put_off_mm.unwrap() * 1000;
+    let station = |i, x, z| Stood {
         body: Id::new(Scope([8; 16]), i).unwrap(),
-        feet: Vec3::new(0, 0, z),
+        feet: Vec3::new(x, 0, z),
         reach: 2_060_000,
     };
     let crew = Crew {
         load: &load,
         grips: &grips,
-        front: station(1, front),
-        back: station(2, back),
+        front: station(1, -off, front),
+        back: station(2, off, back),
         sides: &[],
     };
     let mut carriers = crew.carriers(load.held().unwrap()).unwrap();
@@ -479,7 +483,7 @@ fn rail_stations_leave_both_authored_hands_in_reach() {
         .into_iter()
         .min()
         .unwrap();
-    carriers[0].feet.z = sign * (inner + 795_000);
+    carriers[0].feet = Vec3::new(0, 0, sign * (inner + 795_000));
     let r = out_of_reach(&carriers, held).unwrap_err();
     assert_eq!(r.name, "part.grip-out-of-reach");
     assert!(r.detail.contains("795 mm"), "{r:?}");

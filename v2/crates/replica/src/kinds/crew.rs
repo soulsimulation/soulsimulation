@@ -73,7 +73,8 @@ impl Crew {
                 return Ok(None);
             };
             let point = |p: &Json| -> Option<[i64; 3]> {
-                let mm = |v: &Json| mm(v).filter(|n| n.abs() <= BOUNDS_MOST_MM);
+                let mm =
+                    |v: &Json| mm(v).filter(|n| n.unsigned_abs() <= BOUNDS_MOST_MM.unsigned_abs());
                 match p.arr()? {
                     [x, y, z] => Some([mm(x)?, mm(y)?, mm(z)?]),
                     _ => None,
@@ -161,6 +162,12 @@ mod tests {
             let e = read(text).expect_err(text);
             assert!(e.starts_with(path), "{text}: {e}");
         }
+        // The least whole number there is, whose size no i64 holds, is refused as any other past the bound.
+        let least = format!(
+            r#"{{"crew": {{"hold_mm": [[{}, 0, 0], [1, 0, 0]]}}}}"#,
+            i64::MIN
+        );
+        assert!(read(&least).unwrap_err().starts_with("crew.hold_mm:"));
         assert_eq!(
             read(r#"{"crew": {"carry_mm": [[0, 0, -1000000], [0, 0, 1000000]], "put_off_mm": 1000000}}"#)
                 .map(|c| c.map(|c| c.put_off_mm)),

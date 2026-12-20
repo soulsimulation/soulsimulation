@@ -1566,8 +1566,8 @@ fn working_side(
 }
 
 /// What a load's entry says of where its crew stands (its `crew` section, #9006): none when it says nothing, refused
-/// `member.stance-invalid` when it does not read. The world's build stands its crews there, as a Soul's client does
-/// (#9070: one source).
+/// `member.stance-invalid` when it does not read. The world's build reads it as a Soul's client does (#9070): its
+/// carriers as far along the part; across its line they differ by design (see [`stations`]).
 fn crew_of(entry: Option<&Json>) -> R<Option<replica::kinds::crew::Crew>> {
     entry
         .map(replica::kinds::crew::Crew::read)
@@ -1576,11 +1576,13 @@ fn crew_of(entry: Option<&Json>) -> R<Option<replica::kinds::crew::Crew>> {
         .map_err(|e| refusal("member.stance-invalid", e))
 }
 
-/// End stations follow the lying load's own axis: where its entry's `crew.carry_mm` stands its back and front carriers
-/// along it (`z`), each `crew.put_off_mm` off its line (else the place's own `x`), on opposite sides unless one side of
-/// the place it goes into is open ([`open_side`]); with no `carry_mm`, [`Load::places`] on its line. The build keeps a
-/// carry's places from its take to its seating, so its carriers stand off the line as they will at the place (#9070).
-/// Standing carriers approach the existing grips: a holder where `crew.hold_mm` says, else [`grips::stance_for`].
+/// End stations follow the lying load's own axis: its back and front carriers as far along it as its entry's
+/// `crew.carry_mm` says (along its own long axis from its middle, as a Soul's client reads it), each `crew.put_off_mm`
+/// off its line on opposite sides, the front on its left (else across as `carry_mm` says), unless one side of the place
+/// it goes into is open ([`open_side`]); with no `carry_mm`, [`Load::places`] on its line. Across the line this differs
+/// from a client by design: a client stands them on it while the part is not seated. The build keeps a carry's places
+/// from its take to its seating, so its carriers stand off the line as they will at the place (#9070). Standing
+/// carriers approach the existing grips: a holder where `crew.hold_mm` says, else [`grips::stance_for`].
 fn stations(
     load: &Load,
     grips: &[Grip],
@@ -1614,8 +1616,22 @@ fn stations(
             .and_then(|c| c.put_off_mm)
             .map(um)
             .transpose()?;
+        // A place in the load's own frame as the carry has it (#9070): along its own long axis from its middle, its +
+        // end ahead (the client's `p[axis] - middle`), and across it on the plan as the load is turned to be carried
+        // (`Load::turn`: its length along +x, across +z; a load held the other way round turned back by a half turn).
+        let round = load.turn.rotate(load.long).is_ok_and(|v| v.x < 0);
+        let carried = |p: [i64; 3]| -> R<[i64; 2]> {
+            let v = Vec3::new(um(p[0])?, um(p[1])?, um(p[2])?)
+                .minus(load.middle)
+                .and_then(|v| load.turn.rotate(v))
+                .map_err(|_| invalid_station())?;
+            Ok(if round { [-v.x, -v.z] } else { [v.x, v.z] })
+        };
         let ([back, front], [back_x, front_x]) = match crew.as_ref().and_then(|c| c.carry_mm) {
-            Some([b, f]) => ([um(b[2])?, um(f[2])?], [um(b[0])?, um(f[0])?]),
+            Some([b, f]) => {
+                let ([b, bx], [f, fx]) = (carried(b)?, carried(f)?);
+                ([b, f], [bx, fx])
+            }
             None => (load.places(), [0, 0]),
         };
         let (front_x, back_x) = match off {
@@ -1820,6 +1836,90 @@ mod station_tests {
         );
     }
 
+    /// #9070 (R88): for each shipped part with `crew.carry_mm`, laid as it is carried, the world's build stands its
+    /// back and front carriers as far along it as a Soul's client does. The client's formula (soul
+    /// `src/carry/carry.mjs`, `loadOf` and `gripSpot`), restated: along = `p[axis] - middle` for the entry's back and
+    /// front places `p` (mm, its own frame; `axis` its long axis, `middle` half its height when that is y, else 0),
+    /// from the load's middle on the plan along its + end. Across, the two differ by design: the world stands them
+    /// `put_off_mm` off the line on opposite sides (the front on its left), the client on the line while unseated.
+    #[test]
+    fn i9070_each_parts_carriers_stand_as_far_along_it_as_the_client_says() {
+        for (file, off) in [
+            ("construction/deck_beam.json", 450_000),
+            ("construction/rack_beam.json", 450_000),
+            ("carpentry/timber_rail.json", 450_000),
+            ("construction/plywood_sheet.json", 0),
+            ("construction/two_by_four.json", 0),
+            ("construction/stair_flight.json", 0),
+            ("construction/rack_upright_12ft.json", 0),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../content/kinds")
+                .join(file);
+            let bytes = std::fs::read_to_string(path).unwrap();
+            let entry = parse(&bytes).unwrap();
+            let k = entry.get("kind").and_then(Json::str).unwrap().to_owned();
+            let text = replica::kinds::entry::entry_to_kind(&bytes).unwrap();
+            let mut kinds = replica::kinds::Kinds::default();
+            let full = kinds.load(&[(&k, &text)])[0].clone();
+            let carry = replica::kinds::crew::Crew::read(&entry)
+                .unwrap()
+                .and_then(|c| c.carry_mm)
+                .unwrap();
+            let bounds: Vec<i64> = entry
+                .get("geometry")
+                .and_then(|g| g.get("bounds_mm"))
+                .and_then(Json::arr)
+                .unwrap()
+                .iter()
+                .map(|v| match v {
+                    Json::Int(n) => i64::try_from(*n).unwrap(),
+                    _ => panic!("a bound"),
+                })
+                .collect();
+            let entries = Json::Obj(vec![(k.clone(), entry)]);
+            let stated = Stated::read(&entries);
+            let load = &stated.loads[&k];
+            // Laid as it is carried, at the origin.
+            let pose = load.turn;
+            let bodies = [1, 2].map(|n| Id::new(Scope([7; 16]), n).unwrap());
+            let got = stations(
+                load,
+                &stated.grips[&k],
+                (Vec3::ZERO, pose),
+                &entries,
+                &full,
+                &bodies.map(|id| (id, replica::kinds::sizes::Size::Standard)),
+                |_, _| None,
+            )
+            .unwrap();
+            // The client's: its long axis and middle, and its line on the plan, its + end ahead.
+            let axis = [load.long.x, load.long.y, load.long.z]
+                .iter()
+                .position(|&c| c != 0)
+                .unwrap();
+            let middle = if axis == 1 { bounds[1] / 2 } else { 0 };
+            let along = carry.map(|p| (p[axis] - middle) * 1_000);
+            let mid = pose.rotate(load.middle).unwrap();
+            let line = pose.rotate(load.long).unwrap();
+            let l = (line.x as f64).hypot(line.z as f64);
+            let (ux, uz) = (line.x as f64 / l, line.z as f64 / l);
+            // The front first, then the back.
+            for (p, (a, across)) in got.iter().zip([(along[1], -off), (along[0], off)]) {
+                let (dx, dz) = ((p.x - mid.x) as f64, (p.z - mid.z) as f64);
+                let (said_along, said_across) = (dx * ux + dz * uz, uz * dx - ux * dz);
+                assert!(
+                    (said_along - a as f64).abs() <= 1.0,
+                    "{file}: along {said_along} vs the client's {a}"
+                );
+                assert!(
+                    (said_across - across as f64).abs() <= 1.0,
+                    "{file}: across {said_across} vs {across}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn lying_end_stations_use_the_part_fields_from_the_served_catalogue() {
         let bytes = include_str!("../../../../content/kinds/construction/deck_beam.json");
@@ -1871,8 +1971,8 @@ mod station_tests {
         );
     }
 
-    /// #9070: the build stands a crew where the part's entry says (`crew`), one source for a Soul's client and the
-    /// world: a standing frame's holders at `hold_mm`, refused when that is beyond a grip's reach of their hands; a
+    /// #9070: the build stands a crew where the part's entry says (`crew`), the source a Soul's client reads too: a
+    /// standing frame's holders at `hold_mm`, refused when that is beyond a grip's reach of their hands; a
     /// lying part's carriers at `carry_mm`, `put_off_mm` off its line; with no section, its own places on its line; a
     /// section that does not read refused `member.stance-invalid`.
     #[test]
