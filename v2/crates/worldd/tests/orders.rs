@@ -445,7 +445,9 @@ fn i8871_a_queue_for_a_thing_nobody_can_stand_at_is_told_so() {
         })
     };
     tick(&mut b, &mut now);
-    assert_eq!(ended(&b).as_deref(), Some(sim::slots::PLACE_NO_GROUND));
+    // An order's end names its reason in the world's words.
+    let told = format!("souls:{}", sim::slots::PLACE_NO_GROUND);
+    assert_eq!(ended(&b), Some(told));
     assert!(b.orders.open(id(1)).is_none(), "not left to wait");
     assert!(takes(&b).is_empty());
 
