@@ -1388,11 +1388,15 @@ impl Skill for Route {
             clearance,
             self.slide.map(|(t, _)| t),
         );
-        if !spaces.is_empty()
-            && step != [0, 0]
-            && near.iter().any(|n| dist(n) <= clearance(n) + 2 * stride)
-        {
-            step = surface_step(host, p, step, self.tick, &near, clearance);
+        if step != [0, 0] && near.iter().any(|n| dist(n) <= clearance(n) + 2 * stride) {
+            if !spaces.is_empty() {
+                step = surface_step(host, p, step, self.tick, &near, clearance);
+            } else if host.step_position(walking(step), self.tick).is_some() {
+                // #8875: an ordinary walk keeps its half of the gap in the step the mover takes, not only the one asked:
+                // along a wall the mover takes off the part of a step that points into it, which the guard counted as
+                // moving away from a body ahead. A world that cannot preview a step walks the step asked.
+                step = surface_step(host, p, step, self.tick, &near, |n| clearance(n) + SLACK);
+            }
         }
         // Held: the guard cut its step to under half (read at the leg's end next tick, A2-2).
         self.short = len(step) * 2 < len(want);
