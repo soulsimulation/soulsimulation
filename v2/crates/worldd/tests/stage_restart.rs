@@ -203,9 +203,9 @@ fn connect(dir: &Path, n: u64, seq: u64, lineage: Scope) -> Client {
     Client(s, soul, seq, lineage, step(dir))
 }
 
-/// N2's test world with the stage at [`AT`], as facts; the stage's and the body's entries copied, as shipped, to
-/// `entries`.
-fn facts(entries: &Path) -> String {
+/// N2's test world with the stage at [`AT`], as facts, without the things named in `skip`; the stage's and the body's
+/// entries copied, as shipped, to `entries`.
+fn facts_without(entries: &Path, skip: &[&str]) -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     std::fs::create_dir_all(entries).unwrap();
     for (from, to) in [
@@ -237,7 +237,7 @@ fn facts(entries: &Path) -> String {
             }
             ("things", Json::Arr(a)) => {
                 let deck = format!("[[0,0,{DECK_X},{DECK_Z},0,0,{DECK_Y},0,0]]");
-                a.extend(THINGS.iter().map(|(id, k, [x, z], yaw)| {
+                a.extend(THINGS.iter().filter(|t| !skip.contains(&t.0)).map(|(id, k, [x, z], yaw)| {
                     let solids = match *k {
                         "stage" => deck.as_str(),
                         "bowl" => "[[0,0,80,80,0,0,60,0,0]]",
@@ -307,7 +307,12 @@ fn scratch(name: &str) -> PathBuf {
 
 /// The test world seeded in `d`: its folder, its lineage and its things by name.
 fn seeded(d: &Path) -> (PathBuf, Scope, BTreeMap<String, Id>) {
-    let text = facts(&d.join("entries"));
+    seeded_without(d, &[])
+}
+
+/// [`seeded`] without the things named in `skip`.
+fn seeded_without(d: &Path, skip: &[&str]) -> (PathBuf, Scope, BTreeMap<String, Id>) {
+    let text = facts_without(&d.join("entries"), skip);
     let path = d.join("facts.json");
     std::fs::write(&path, &text).unwrap();
     let im = import_eden::load(&text).expect("the facts load");
@@ -327,7 +332,11 @@ fn seeded(d: &Path) -> (PathBuf, Scope, BTreeMap<String, Id>) {
         "{}",
         String::from_utf8_lossy(&seeded.stderr)
     );
-    let names = THINGS.iter().map(|t| t.0).chain(["ground"]);
+    let names = THINGS
+        .iter()
+        .map(|t| t.0)
+        .filter(|t| !skip.contains(t))
+        .chain(["ground"]);
     let things = names.map(|k| (k.to_owned(), im.nodes[k])).collect();
     (dir, im.nodes["world"].scope(), things)
 }
@@ -1214,6 +1223,191 @@ fn i8906_a_rider_is_where_its_ride_has_it_after_a_restart_mid_ride() {
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
     assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// #9010: a bowl left on the cable car on its way up, in a world seeded without the things in `skip`: its folders, the
+/// world serving it, the seat's run, the cable car, the bowl and the clock's step.
+struct LeftUp {
+    d: PathBuf,
+    dir: PathBuf,
+    served: Option<Served>,
+    run: sim::courses::Table,
+    ride: Id,
+    bowl: Id,
+    step: i64,
+}
+
+/// A Soul boards the cable car at its valley station with a bowl in hand and leaves it on the way up to the mountain
+/// station: the bowl stays on its seat, in the cable car (#8926).
+fn left_on_the_way_up(tag: &str, skip: &[&str]) -> LeftUp {
+    use replica::schedule::F_SEAT_COURSES;
+    use replica::schedule::course::Course;
+    const S: i64 = 1_000_000;
+    // The cable car's seats' runs as a world writes them; then a new world of the same facts, its clock stepped.
+    let d = scratch(tag);
+    let (dir, _, things) = seeded_without(&d, skip);
+    let served = serve(&dir);
+    let from = answers::now();
+    let mut runs: BTreeMap<u64, sim::courses::Table> = loop {
+        if let Some(Value::Map(m)) = last_set(&dir, things["cable_car"], F_SEAT_COURSES) {
+            break m
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        *k,
+                        Course::read(v).expect("a run").load().expect("it loads"),
+                    )
+                })
+                .collect();
+        }
+        assert!(
+            answers::now() - from < 30 * S,
+            "the cable car's runs written"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    // A moment when the cable car stands at its valley station for a minute and more, so that its rider boards.
+    let step = (0..400_000)
+        .map(|s| s * S)
+        .find(|s| {
+            runs[&1]
+                .stopped(answers::now() + s)
+                .ok()
+                .flatten()
+                .is_some_and(|st| st.station == 0 && (60..120).contains(&(st.left / S)))
+        })
+        .expect("a moment when it stands at its valley station");
+    let d = scratch(&format!("{tag}-stepped"));
+    let (dir, lineage, things) = seeded_without(&d, skip);
+    std::fs::write(dir.with_file_name("step"), step.to_string()).unwrap();
+    let served = serve(&dir);
+    let (ride, bowl) = (things["cable_car"], things["bowl_2"]);
+    let (mut soul, body) = born(&dir, 1, lineage);
+    soul.act("eden:pick_up", Some(body), item(bowl))
+        .expect("a bowl in hand");
+    soul.act("eden:board", Some(ride), BTreeMap::new())
+        .expect("aboard the cable car");
+    let (on, slot, ..) = last_rows(&dir)[&body];
+    assert_eq!(on, ride, "aboard the cable car");
+    let slot = slot.expect("in a seat");
+    let run = runs.remove(&slot).expect("its seat's run");
+    let up = |at: i64| {
+        run.at(at).expect("on its run").1 != Vec3::ZERO && run.next(at, None, 1)[0].station == 1
+    };
+    let from = answers::now();
+    while !up(answers::now() + step) {
+        assert!(
+            answers::now() - from < 200 * S,
+            "the cable car's run up comes"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    soul.act(answers::LEAVE, None, BTreeMap::new())
+        .expect("a leave is never refused");
+    let put = last_put(&dir, bowl);
+    println!("#9010 {tag}: left on the way up, its bowl at {put:?}");
+    assert!(
+        put.is_some_and(|(on, _)| on == ride),
+        "{put:?}: on its seat"
+    );
+    LeftUp {
+        d,
+        dir,
+        served: Some(served),
+        run,
+        ride,
+        bowl,
+        step,
+    }
+}
+
+/// The bowl left on the cable car next written, within `within` s: the stop its seat stood at then (by `run`), what
+/// the bowl is on, and how far it lies from the stand point `stand`, mm in the world.
+fn put_off(
+    up: &LeftUp,
+    run: &sim::courses::Table,
+    within: i64,
+    stand: [i64; 2],
+) -> (Option<usize>, Id, i64) {
+    const S: i64 = 1_000_000;
+    let rode = last_put(&up.dir, up.bowl);
+    let from = answers::now();
+    let (put, at) = loop {
+        let put = last_put(&up.dir, up.bowl);
+        if put != rode {
+            break (put, answers::now() + up.step);
+        }
+        assert!(
+            answers::now() - from < within * S,
+            "the bowl left on the cable car is put down"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stood = run.stopped(at).ok().flatten().map(|s| s.station);
+    let (on, p) = put.expect("put");
+    let (dx, dz) = (p.x / 1000 - stand[0], p.z / 1000 - stand[1]);
+    let far = ((dx * dx + dz * dz) as f64).sqrt() as i64;
+    println!(
+        "#9010 put down at {put:?}, {far} mm from the stand point, its seat stopped at {stood:?}"
+    );
+    (stood, on, far)
+}
+
+/// #9010 (#8926): a thing still riding when the world restarts is found again from the tree and put down where its
+/// seat's riders get off. A bowl is left on the cable car on its way up; the world stops while it rides and starts
+/// again from its folder; the bowl is put down beside the mountain station's stand point once the seat stands there.
+#[test]
+fn i9010_a_thing_riding_when_the_world_restarts_is_put_down_at_the_stop_after() {
+    let mut up = left_on_the_way_up("i9010-restart", &[]);
+    // The world stops while the bowl rides, and starts again.
+    up.served = None;
+    up.served = Some(serve(&up.dir));
+    let mountain = [CABLE[0] + 5_000, CABLE[1] - 59_500];
+    let (stood, on, far) = put_off(&up, &up.run, 300, mountain);
+    let LeftUp {
+        d, served, ride, ..
+    } = up;
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    assert_ne!(on, ride, "off the ride");
+    assert_eq!(
+        stood,
+        Some(1),
+        "put down while its seat stood at the mountain station"
+    );
+    assert!(
+        (250..=2_000).contains(&far),
+        "beside the stand point, not on it: {far} mm"
+    );
+}
+
+/// #9010 (#8926): a thing left on a ride whose next stop has no room for it rides on, and is put down at the stop
+/// after: never at the stop with no room, never off its seat between stops. Without the bowl that marks it, the open
+/// ground does not reach the cable car's mountain station (it is cut over the box of what stands on it), so nothing can
+/// be put down there. A bowl left on the way up rides up and back down, and is put down beside the valley station's
+/// stand point.
+#[test]
+fn i9010_a_thing_whose_next_stop_has_no_room_rides_on_to_the_stop_after() {
+    let up = left_on_the_way_up("i9010-no-room", &["bowl_far"]);
+    let valley = [CABLE[0] - 5_000, CABLE[1] + 59_800];
+    let (stood, on, far) = put_off(&up, &up.run, 600, valley);
+    let LeftUp {
+        d, served, ride, ..
+    } = up;
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    assert_ne!(on, ride, "off the ride");
+    assert_eq!(
+        stood,
+        Some(0),
+        "put down while its seat stood at the valley station, not at the mountain station"
+    );
+    assert!(
+        (250..=2_000).contains(&far),
+        "beside the stand point, not on it: {far} mm"
+    );
 }
 
 /// #8827: a thing put down is kept clear of where a Soul in a place is, and of nowhere else, whether or not its thing

@@ -3521,6 +3521,33 @@ pub struct Acts {
     /// The forms of the world's things whose walk point no body reaches, as the start worked them out (#7365,
     /// [`crate::no_reach`]): such a form is refused by the reason's name before any walk.
     no_reach: Arc<crate::no_reach::NoReach>,
+    /// #9046: the things whose place classes the edit checker judges again ([`Acts::places_sent`]), one set a job:
+    /// until its job is back, a listing of one of them proved for every class may be stale.
+    places_out: PlacesOut,
+}
+
+/// #9046: the place-classes jobs out on the edit checker, oldest first, each the things it judges again. The checker
+/// takes them in order and answers each once (`Event::PlacesNoneTake`), so each answer is the front job's.
+#[derive(Debug, Default)]
+struct PlacesOut(std::collections::VecDeque<BTreeSet<Id>>);
+
+impl PlacesOut {
+    fn sent(&mut self, touched: &BTreeSet<Id>) {
+        self.0.push_back(touched.clone());
+    }
+
+    /// The front job is back, or (`all`, the edit checker gone) none will come back.
+    fn back(&mut self, all: bool) {
+        match all {
+            true => self.0.clear(),
+            false => _ = self.0.pop_front(),
+        }
+    }
+
+    /// Whether a job out judges `thing` again.
+    fn judging(&self, thing: Id) -> bool {
+        self.0.iter().any(|t| t.contains(&thing))
+    }
 }
 
 /// A form's links from a body that sat it on a seat of another thing (E14b: a lecture's listener on the hall's
@@ -4186,23 +4213,43 @@ pub(crate) fn body_where(
 /// its thing (another rider, a thing in a cabin's slot) where its run has it, read as [`body_where`] reads a body in a
 /// slot ([`sim::reach::body_now`]), not at its slot's still point; any other where the tree has it ([`world_at`]).
 /// What intake measures a target from: its reach ([`within_reach`]) and a selector's `this` anchor.
+///
+/// #9005: so is one further down, under the nearest node above it that sits in a seat that runs (a thing in a rider's
+/// hand, one resting on a thing in a cabin's slot): where the tree has it, moved as that seat's run moves the one in
+/// it. A seat's run moves its slot's point and never turns it (`sim::setdown`'s slot now is a point, the run's table
+/// gives no turn), so what is under the one in the seat moves with it by the same step. A node with no parent (the
+/// zone's root) is where the tree has it.
 pub(crate) fn node_where(tree: &Tree, kinds: &Json, node: Id, now: Micros) -> Option<Vec3> {
-    let n = tree.node(tree.handle(node)?)?;
-    let frame = replica::pose::Frame {
-        node: n.parent()?,
-        slot: n.slot(),
-    };
-    if frame.slot.is_none() || sim::setdown::slot_course(tree, frame).is_none() {
-        return world_at(tree, node);
+    let still = world_at(tree, node)?;
+    let mut up = node;
+    for _ in 0..64 {
+        let n = tree.node(tree.handle(up)?)?;
+        let Some(parent) = n.parent() else {
+            return Some(still);
+        };
+        let frame = replica::pose::Frame {
+            node: parent,
+            slot: n.slot(),
+        };
+        if frame.slot.is_some() && sim::setdown::slot_course(tree, frame).is_some() {
+            let place = n.place()?;
+            let pose = replica::pose::Pose {
+                frame,
+                position: place.position,
+                orientation: place.orientation,
+                support: replica::pose::Support::Slot,
+            };
+            let moving = body_where(tree, kinds, up, Some(&pose), now)?;
+            let seated = if up == node {
+                still
+            } else {
+                world_at(tree, up)?
+            };
+            return still.plus(moving.minus(seated).ok()?).ok();
+        }
+        up = parent;
     }
-    let place = n.place()?;
-    let pose = replica::pose::Pose {
-        frame,
-        position: place.position,
-        orientation: place.orientation,
-        support: replica::pose::Support::Slot,
-    };
-    body_where(tree, kinds, node, Some(&pose), now)
+    None
 }
 
 /// Where intake measures body `body` from, in the zone's frame: one the tree holds in a slot at `body_at` ([`body_where`],
@@ -5242,6 +5289,7 @@ impl Acts {
             stocks: Arc::default(),
             timed_defaults,
             no_reach: Arc::default(),
+            places_out: PlacesOut::default(),
         }
     }
 
@@ -5746,6 +5794,17 @@ impl Acts {
             }
         }
         self.no_reach = Arc::new(next);
+    }
+
+    /// #9046: the place classes of `touched` are sent to be judged again, off the clock.
+    pub fn places_sent(&mut self, touched: &BTreeSet<Id>) {
+        self.places_out.sent(touched);
+    }
+
+    /// #9046: a judgement of place classes is back (its listing made again by [`Acts::places_again`] first), or none
+    /// will come back (`all`, the edit checker gone): a thing waits only on the jobs out that judge it.
+    pub fn places_back(&mut self, all: bool) {
+        self.places_out.back(all);
     }
 
     /// The world's stocked containers (#4837, [`crate::stock`]): a take from one gives the thing it makes the fields
@@ -6843,6 +6902,21 @@ impl Acts {
                 && !self.forms.known(intent.id)
                 && let Some(e) = self.no_reach.refusal(tree, *node, form)
             {
+                // #9046: a listing proved for every class whose thing's place classes are being judged again (its
+                // ground changed since) may be stale: said so by name, never refused on it.
+                let e = match self.no_reach.all_classes(*node, form)
+                    && self.places_out.judging(*node)
+                {
+                    true => Refusal {
+                        name: sim::slots::PLACE_JUDGING,
+                        detail: format!(
+                            "{form} walks to a place of {}: which bodies can stand to take it is being worked out \
+                             again; next: ask again in a moment",
+                            crate::no_reach::id_text(*node)
+                        ),
+                    },
+                    false => e,
+                };
                 first.get_or_insert(e);
                 continue;
             }
