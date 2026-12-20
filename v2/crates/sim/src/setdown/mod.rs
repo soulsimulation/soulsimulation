@@ -1451,10 +1451,7 @@ fn walk_to_or_down(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -
                 continue;
             };
             let Ok(root) = fx.point(local) else { continue };
-            if crowded(root)
-                || c.gap(w.tree, node, root).ok()? > most
-                || g.passage(node, local)
-            {
+            if crowded(root) || c.gap(w.tree, node, root).ok()? > most || g.passage(node, local) {
                 continue;
             }
             if from.is_some_and(|(n, p)| !g.may_reach(n, p, node, local)) {
