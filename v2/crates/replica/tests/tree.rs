@@ -39,6 +39,7 @@ fn rules() -> Rules {
         souls: [dd(100), dd(101)].into(),
         audiences: BTreeMap::new(),
         plain: Default::default(),
+        lends: Default::default(),
     }
 }
 

@@ -2,7 +2,9 @@
  * is connected; not paired or away is 'off', and an inbox not known yet (loading, or its fetch failed) is 'unknown', so
  * neither ever looks connected. The words go into the button's accessible name. */
 export type GodAgentState = { live: 'on' | 'off' | 'unknown'; words: string };
-export function godAgentState(paired: boolean, inbox: { connected: boolean; unknown?: true } | null, inboxError = false, pending = 0, v2: boolean | null = false): GodAgentState {
+export function godAgentState(paired: boolean, inbox: { connected: boolean; unknown?: true; unavailable?: true } | null, inboxError = false, pending = 0, v2: boolean | null = false): GodAgentState {
+  // #9073: the page cannot reach the world, so nothing is known of the agent: said so, never "agent not connected"
+  if (inbox?.unavailable) return { live: 'unknown', words: pending ? `world unavailable, ${pending} pairing request${pending === 1 ? '' : 's'}` : 'world unavailable' };
   // #7517: on a world the new engine runs (`v2`) only the inbox knows whether the agent is paired, so until it has said
   // the button is 'unknown' too, never "agent not connected". #7583: so is a world whose status has not come yet
   // (`v2` null): the page does not know which engine runs it, nor whether the agent is paired.
@@ -21,11 +23,13 @@ export const inboxKnows = (inbox: { unknown?: true } | null): boolean => !!inbox
 /** What God Mode shows in place of the command box (null: the agent is paired and connected, so the box itself). With
  *  `grant` (a world the new engine runs) or a paired agent, it is 'checking' until the inbox has said (#7517: after a
  *  reload it said "Not connected" and gave the line again while the agent was connected). */
-export type GatewayState = 'checking' | 'no-answer' | 'not-paired' | 'connecting' | 'not-connected';
+export type GatewayState = 'checking' | 'no-answer' | 'not-paired' | 'connecting' | 'not-connected' | 'world-unavailable';
 /** #8060: the longest the panel says only that it is checking. After it the state is 'no-answer': it says the world has
  *  not said, and gives the line, so nobody waits without end. The world's word, when it comes, still decides. */
 export const CHECKING_MOST_MS = 5000;
-export function gatewayState(paired: boolean, inbox: { connected: boolean; unknown?: true } | null, grant: string | null, waited = false): GatewayState | null {
+export function gatewayState(paired: boolean, inbox: { connected: boolean; unknown?: true; unavailable?: true } | null, grant: string | null, waited = false): GatewayState | null {
+  // #9073: the page's box socket is down: the world is unavailable, as the Soul card says, not the agent not connected
+  if (inbox?.unavailable) return 'world-unavailable';
   if (paired && inbox?.connected && !inbox.unknown) return null;
   if ((paired || grant) && !inboxKnows(inbox)) return waited ? 'no-answer' : 'checking';
   return grant ? 'not-connected' : !paired ? 'not-paired' : 'connecting';

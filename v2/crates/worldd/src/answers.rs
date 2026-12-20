@@ -3913,7 +3913,15 @@ impl Clock {
                         name: TEXT_NOT_A_NAME,
                         detail: String::new(),
                     }),
-                    Some(b) => crate::orders::accept_asked(b, &intent, body, id, now, hidden),
+                    Some(b) => crate::orders::accept_asked(
+                        b,
+                        self.replica.tree(),
+                        &intent,
+                        body,
+                        id,
+                        now,
+                        hidden,
+                    ),
                     None => Err(Refusal {
                         name: "orders-off",
                         detail: String::new(),
@@ -9443,7 +9451,15 @@ impl Clock {
                         body: None,
                         reflex: false,
                     };
-                    match crate::orders::accept(b, &order, follower, id, now) {
+                    match crate::orders::accept_in(
+                        b,
+                        self.replica.tree(),
+                        &order,
+                        follower,
+                        id,
+                        now,
+                        false,
+                    ) {
                         Ok(()) => {
                             self.follows.insert(a, (follower, id));
                         }
@@ -9661,7 +9677,7 @@ impl Clock {
                 body: None,
                 reflex: false,
             };
-            match crate::orders::accept_with_arrival(b, &order, walker, id, now, exact) {
+            match crate::orders::accept_in(b, self.replica.tree(), &order, walker, id, now, exact) {
                 Ok(()) => {
                     self.carry_follows.insert(
                         (a, walker),
@@ -12438,6 +12454,16 @@ pub fn start<S: Storage + 'static>(
                         if let Some(w) = &c.walkers {
                             w.offer_map(&b, c.replica.version(), 0);
                         }
+                        // #9074: a too-narrow answer names the world's own presets, each in the class `wear <name>`
+                        // gives (the catalogue may hold a name twice; `find` is what a wear by name finds). An empty
+                        // list says no body fits.
+                        b.set_presets(c.wear.iter().flat_map(|w| {
+                            w.catalogue.presets().filter_map(|p| {
+                                w.catalogue
+                                    .find(&p.name)
+                                    .map(|q| (p.name.clone(), q.build.size))
+                            })
+                        }));
                         c.bodies = Some(b);
                         // The activities the log holds, so their members speak in them and leave them again (E26).
                         if let (Some(e), Some(b)) = (c.engine.as_mut(), c.bodies.as_mut())

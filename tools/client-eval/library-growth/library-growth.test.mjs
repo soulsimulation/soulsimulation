@@ -56,3 +56,25 @@ test('compare: a case that changed, one that did not, and one whose repeats diff
   assert.deepEqual([totals(after, 'old').completed, totals(after, 'old').first, totals(after, 'old').own], [4, 2, 4]);
   assert.match(markdown(before, after), /\| lamp \| reading lamp \| 3 → 4 \| 1 → 2 \| eden:floor_lamp \(1\) \| eden:floor_lamp \(2\) \| .*no-such-act ×1 \| changed \|/);
 });
+
+test('#8884: a refusal\'s `try` that is one act is asked once, as an agent takes the first suggestion; its thing\'s own or not is said', async () => {
+  // As the addition's reading lamp asked `switch_off`: the client refuses it (it offers `turn_off`) and names an act.
+  const n = `${'ab'.repeat(16)}-7`, r = `${'cd'.repeat(16)}-8`;
+  const seat = (tryAct, takes) => { const said = []; return { said, cli: async (...w) => {
+    said.push(w.join(' '));
+    if (w[0] === 'find') return { found: [{ id: n, kind: 'trial:reading_lamp@1' }, { id: r, kind: 'eden:radio@1' }], more: 0 };
+    if (w[0] === 'look') return { holding: [] };
+    if (w[1]?.startsWith('walk:') || w[0] === 'stop' || takes.includes(w[1])) return { phase: 'done' };
+    return { ok: false, code: 'act-not-offered', detail: 'it does not offer that act', ...(tryAct && w[1] === `switch_off:${n}` ? { try: { act: tryAct, name: 'x' } } : {}) };
+  } }; };
+  const lamp = { id: 'reading-lamp', group: 'old', start: [1, 2], find: 'reading lamp', act: 'switch_off', kind: 'eden:floor_lamp', undo: 'switch_on' };
+  const own = seat(`turn_off:${n}`, [`turn_off:${n}`]), mine = await ask(own, lamp);
+  assert.deepEqual([mine.completed, mine.byTry, mine.asks, mine.accepted], [true, true, 2, { place: 1, kind: 'trial:reading_lamp', name: undefined, act: 'turn_off', own: true }]);
+  assert.deepEqual(mine.tries, [{ asked: `switch_off:${n}`, try: `turn_off:${n}`, own: true }]);
+  assert.ok(!own.said.some((w) => w.startsWith('act switch_on:')), 'a try\'s act is not undone by the request\'s own undo');
+  const other = await ask(seat(`switch_off:${r}`, [`switch_off:${r}`]), lamp);
+  assert.deepEqual([other.completed, other.byTry, other.accepted.own, other.tries[0].own], [true, true, false, false], 'another thing\'s act: followed, and said so');
+  const none = await ask(seat(null, [`switch_off:${r}`]), lamp);
+  assert.deepEqual([none.byTry, none.tries, none.accepted.place, none.asks], [false, [], 2, 2], 'no try: down the list as before');
+  assert.equal(totals([{ rows: [mine, other, none] }], 'old').byTry, 2);
+});

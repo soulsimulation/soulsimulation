@@ -209,11 +209,11 @@ fn i8950_a_large_soul_asking_to_go_upstairs_in_a_cottage_is_told_why_and_what_ne
     standard.expect("a standard body walks up the same stair");
     let e = large.expect_err("a large body is told it cannot go up");
     for words in [
-        "spot-none-free: it cannot be reached by this body",
+        "spot-none-free: link ",
         "link-too-narrow",
         "the flight of stairs is 950 mm wide",
-        "a large body is 1000 mm wide, 1120 mm with its clearance",
-        "next: no way there fits a large body, so walk somewhere else, or wear a smaller body: wear <preset> of a smaller class",
+        "a large body needs 1120 mm with its clearance",
+        "next: walk somewhere else, or wear a smaller body",
     ] {
         assert!(e.contains(words), "the answer says \"{words}\": {e}");
     }

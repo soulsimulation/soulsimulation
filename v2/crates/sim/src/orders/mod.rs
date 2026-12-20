@@ -4,7 +4,9 @@
 //! - **One intent starts one.** [`Orders::accept`] reads an order intent and starts its skill (`skills::orders`) on
 //!   the body under a driver of its own, claiming what the skill's shape claims (B1, T9). Its record is an entry on
 //!   the body carrying K13b's [`ORDER`] event (`{1: intent, 2: verb, 3: target node, 4: [0, 0, 0], 5: expiry}`) with
-//!   the intent itself as field 6, so the log alone hands it back after a restart ([`Orders::resume`]).
+//!   the intent itself as field 6, so the log alone hands it back after a restart ([`Orders::resume`]). It is for
+//!   everyone, but where its target may not be named ([`Where::thing_named`]: a closed container or a thing in one)
+//!   it is for the ordering body alone (#9055); the world's log keeps it whole either way.
 //! - **Ends, each a named effect** (K13b's [`ORDER_ENDED`]): [`EXPIRED`] at its expiry, [`CANCELLED`] by a
 //!   `souls:cancel` naming its sequence, [`REPLACED`] by an intent whose field 10 names it, [`TARGET_GONE`] when the
 //!   leader or the slot is gone, and [`DISPLACED`] when another claim took what it held (B2's cancel rules: a body
@@ -197,7 +199,9 @@ pub trait Where: Ground {
         (true, None)
     }
     /// Whether a queue's own public entries may name the thing its line is for (#9020): [`WAITS`]' field 2 and its
-    /// words (field 4), and [`TAKE`]'s field 2, by the rule [`Where::way_named`] names its thing by. By default yes.
+    /// words (field 4), and [`TAKE`]'s field 2, by the rule [`Where::way_named`] names its thing by. Asked of any
+    /// order's target too: where it says no, the order's own record ([`ORDER`]) is written for the ordering body alone
+    /// (#9055). By default yes.
     fn thing_named(&self, _thing: Id) -> bool {
         true
     }
@@ -598,6 +602,11 @@ impl Orders {
     }
 
     fn entry(&mut self, o: &Order, at: Micros, ev: Event) {
+        self.entry_for(o, at, ev, Audience::Everyone);
+    }
+
+    /// [`Orders::entry`], for `audience`.
+    fn entry_for(&mut self, o: &Order, at: Micros, ev: Event, audience: Audience) {
         // #9056: a text a world refuses (rule 10, `text-not-a-name`: a bare refusal name) would make it refuse the tick's
         // whole batch of order effects, dropping every other order's end, take and input with it, and no sim test
         // commits a batch to see that. Every text an order effect logs is a name, and a sim test that writes one that
@@ -616,7 +625,7 @@ impl Orders {
                 at,
                 cause: Cause::Intent(o.intent),
                 actor: o.actor,
-                audience: Audience::Everyone,
+                audience,
                 node: o.body,
             },
             body: Entry::Changes(Vec::new()),
@@ -775,7 +784,15 @@ impl Orders {
                 ev.fields
                     .insert(7, Value::Array(vec![Value::Uint(1), int(tick)]));
             }
-            self.entry(&order, now, ev);
+            // #9055: its 3 and its intent (6) name the target, so where that may not be named (a closed container or a
+            // thing in one) the record is the ordering body's own, as an act's words are. The world keeps it whole: a
+            // restart reads its own log whatever an entry's audience.
+            let audience = if to == body || w.thing_named(to) {
+                Audience::Everyone
+            } else {
+                Audience::Of(body)
+            };
+            self.entry_for(&order, now, ev, audience);
         }
         // The claim cancelled any order this body held before (B2): it ends now, displaced.
         self.sweep(c, w, now);
