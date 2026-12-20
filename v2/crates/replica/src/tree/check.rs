@@ -236,11 +236,13 @@ impl Rules {
             return Some(k);
         }
         let p = plain(entry.as_str());
-        let mut of = self.kinds.iter().filter(|(n, _)| plain(n) == p);
-        match (of.next(), of.next()) {
-            (Some((_, k)), None) => Some(k),
-            _ => None,
-        }
+        let mut of = self
+            .kinds
+            .iter()
+            .filter(|(n, _)| plain(n) == p)
+            .map(|(_, k)| k);
+        let first = of.next()?;
+        of.all(|k| k == first).then_some(first)
     }
 
     /// The hands `node` takes when held (section 18): 1 or 2, or none when it is not held in a hand. Read from the entry
