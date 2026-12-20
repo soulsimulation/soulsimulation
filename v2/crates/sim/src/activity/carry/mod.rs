@@ -83,11 +83,17 @@
 //!   on the carry ([`Carry::way`]) and said to its audience at the lift (`souls:carry-way`, worldd's engine): its
 //!   carriers walk it pose by pose, each tick checked as above.
 //!
+//! - **On a building's floor (#8784).** A crew's node is always a child of the open ground, whose frame holds every
+//!   building, and never changes parent. The carry works in the frame of the floor its carriers stand on at the lift
+//!   ([`Carry::ground`]): its track, its fixed geometry ([`Fixed::of`], from that floor's own surface) and its set-down
+//!   are said there, and only the node's own samples are written in the open ground's frame ([`node_frame`],
+//!   [`onto`]). A member's step onto another node (a doorway, a stair's top step) is not taken: worldd's engine holds
+//!   the crew and stops its walk, told why.
+//!
 //! Not here, proposed as tasks: carriers that swing about their grips (a corner between 1.2 m corridors); stairs;
 //! turning with three carriers or more; a sweep that counts the sides' bodies; a blocked
-//! set-down; walking on after a restart; the gathering walk to the ends (the carriers start at their places); moving
-//! the group's node to the floor's frame as one transfer when it crosses the door (E23 rule 9: it stays a child of the
-//! open ground, whose frame holds the building).
+//! set-down; walking on after a restart; the gathering walk to the ends (the carriers start at their places); a crew
+//! carried from one floor onto another (through a doorway, up a stair).
 
 pub mod grips;
 pub mod raise;

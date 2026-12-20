@@ -346,3 +346,96 @@ async fn i8784_probe_leave_after_the_doorway() {
         }
     }
 }
+
+/// Probe (#8784, not kept): a beam carried from the open ground through the building's front door (1.5 m, the building
+/// turned 33 degrees), on main: the walk's answer, then each member's leave with a deadline.
+#[tokio::test(flavor = "multi_thread")]
+async fn i8784_probe_leave_after_the_building_door() {
+    use replica::pose::Quat;
+    let d = scratch("i8784q");
+    let turn = Quat::from_yaw_mdeg(testworld::BUILDING_YAW_MDEG).unwrap();
+    let origin = Vec3::new(testworld::BUILDING_X * 1000, 0, 0);
+    let to_world = |p: Vec3| origin.plus(turn.rotate(p).unwrap()).unwrap();
+    let mid = to_world(Vec3::new(-5_000_000, 0, -9_200_000));
+    let mut f = json::parse(&world(&d)).unwrap();
+    let json::Value::Obj(top) = &mut f else { panic!() };
+    let num = |v: i64| json::Value::Int(i128::from(v));
+    for (k, v) in top.iter_mut() {
+        if let ("things", json::Value::Arr(a)) = (k.as_str(), v) {
+            a.push(json::Value::Obj(vec![
+                ("id".into(), json::Value::s("bdoor-beam")),
+                ("def".into(), json::Value::s("testworld-rack-beam@1")),
+                ("ref".into(), json::Value::s("testworld-rack-beam@1")),
+                ("parent".into(), json::Value::Null),
+                (
+                    "pose".into(),
+                    json::Value::Arr(
+                        [mid.x / 1000, 0, mid.z / 1000, testworld::BUILDING_YAW_MDEG].map(num).to_vec(),
+                    ),
+                ),
+                ("scale_ppm".into(), num(1_000_000)),
+                ("name".into(), json::Value::s("a rack beam")),
+            ]));
+        }
+    }
+    let facts = f.to_json();
+    let socket = d.join("s");
+    let (dir, souls, served) = seed_and_serve(&d, &facts, (-50, -16), &socket, 2);
+    served.line("listening ", 180);
+    let im = import_eden::load(&facts).unwrap();
+    let (ground, floor, beam) = (
+        im.nodes["ground"],
+        im.nodes["building/floor-0"],
+        im.nodes["bdoor-beam"],
+    );
+    let lineage = im.nodes["world"].scope();
+    let (url, tokens) = gateway(&socket, &souls).await;
+    let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
+    let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
+    let [back, front] = Load::of(&construction("rack_beam.json")).unwrap().places();
+    let end = |along: i64| to_world(Vec3::new(-5_000_000, 0, -9_200_000 + along));
+    a.send("eden:walk", ground, point(end(front))).await;
+    b.send("eden:walk", ground, point(end(back))).await;
+    println!("PROBE2 walks: {:?} {:?}", a.answer().await, b.answer().await);
+    let partner = body_of(&dir, b.id);
+    let offered = a
+        .act(
+            "activity:offer",
+            ground,
+            BTreeMap::from([
+                (1, carry_kind(&dir)),
+                (2, Value::Text(Name::new(FRONT).unwrap())),
+                (3, Value::Array(vec![partner.to_value()])),
+            ]),
+        )
+        .await
+        .unwrap();
+    let carry = carry_made(&dir, &offered);
+    b.act("activity:accept", carry, BTreeMap::new()).await.unwrap();
+    println!(
+        "PROBE2 lift: {:?}",
+        a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())])).await
+    );
+    let walked = a
+        .act_told_at("eden:walk", floor, point(Vec3::new(-4_000_000, 0, -4_500_000)))
+        .await;
+    println!("PROBE2 walk: {walked:?}; broke {:?}", broke(&dir));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    for (n, s) in [(1, &mut a), (2, &mut b)] {
+        s.send("activity:leave", carry, BTreeMap::new()).await;
+        let r = tokio::time::timeout(Duration::from_secs(40), s.answer()).await;
+        println!("PROBE2 leave {n}: {r:?}; broke {:?}", broke(&dir));
+    }
+    let evs: Vec<String> = effects(&dir)
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .map(|ev| ev.name.as_str().to_owned())
+        .filter(|n| n.contains("carry") || n.contains("set-down") || n.contains("left") || n.contains("waiting"))
+        .collect();
+    println!("PROBE2 events: {evs:?}");
+    while let Ok(l) = served.lines.try_recv() {
+        if l.contains("worldd:") {
+            println!("PROBE2 world: {l}");
+        }
+    }
+}
