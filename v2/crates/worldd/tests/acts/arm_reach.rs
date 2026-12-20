@@ -1142,3 +1142,62 @@ fn i8990_a_target_riding_a_seat_that_runs_is_measured_where_its_seat_is_now() {
         "the rider is in the second walker's hand"
     );
 }
+
+/// #9005: the can the first walker holds as it rides.
+fn can_in_hand() -> Id {
+    id(9005)
+}
+
+/// #9005: the test world with the second walker standing by the far stop and the first holding a can.
+fn second_by_the_far_stop_a_can_in_hand() -> Replica {
+    let mut all: Vec<_> = built()
+        .into_iter()
+        .map(|(parent, c)| match c {
+            Change::Create { node, .. } if node == w2() => {
+                create(w2(), WALKER, ground(), by_the_far_stop_on_foot())
+            }
+            c => (parent, c),
+        })
+        .collect();
+    let (on, mut can) = create(can_in_hand(), CAN, w1(), Vec3::ZERO);
+    if let Change::Create { pose, .. } = &mut can {
+        pose.frame.slot = Some(1);
+        pose.support = Support::Slot;
+    }
+    all.push((on, can));
+    world_of(zone_place(), all)
+}
+
+/// #9005: a thing one level below a seat that runs (in its rider's hand) is measured where the seat's run has it, as
+/// the rider is (#8990). The first walker rides the lift's cabin to its far stop with a can in hand; the second,
+/// standing 1.2 m from the cabin there, asks to take the can from where it stands. The can is within its reach, so the
+/// take is refused only as the can is in another's hand (`held-by-another`, naming the rider). Before, the can was
+/// carried up from the cabin seat's still point at the low stop, 4 m off, and the take was refused `out-of-reach`.
+#[test]
+fn i9005_a_thing_in_a_riders_hand_is_measured_where_its_seat_is_now() {
+    let run = lockstep_kinds(
+        second_by_the_far_stop_a_can_in_hand(),
+        second_walker_by_the_far_stop,
+        Mem::with(Vec::new()),
+        entries(),
+    );
+    let held = parent(&run.replay_on(second_by_the_far_stop_a_can_in_hand()), can_in_hand());
+    assert_eq!(held, (Some(w1()), Some(1)), "the can in the rider's hand");
+    let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
+    assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 255, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let rider = parent(&run.replay_on(second_by_the_far_stop_a_can_in_hand()), w1());
+    assert_eq!(rider, (Some(lift()), Some(1)), "the rider is in the cabin");
+    let got = asked_by(&run, (w2(), 1), "test:take_here", can_in_hand(), 260, 340);
+    let after = parent(&run.replay_on(second_by_the_far_stop_a_can_in_hand()), can_in_hand());
+    run.stop();
+    println!("#9005 the second walker asks for the can in the rider's hand at the far stop: {got:?}; the can then in {after:?}");
+    let (answer, words) = got.expect("the take ended within 4 s");
+    assert_eq!(answer.map(|_| ()), Err("held-by-another".to_owned()), "{words}");
+    assert_eq!(after, (Some(w1()), Some(1)), "still in the rider's hand");
+}
