@@ -13,14 +13,11 @@ struct Build {
     activity: Id,
     part: Id,
     joins: [(Id, Cause); 2],
-    /// The place of the plan its part is seated in.
-    slot: u64,
 }
 
-/// `other_seated`: the yard's second frame already stands in the bay's `upright_a` (#9091), so the build seats this
-/// one in `upright_b`, on the bay's other side.
-fn frame_world(d: &Path, other_seated: bool) -> String {
-    let (facts, slots) = yard_world(d);
+/// `turned`: the site's bay turned a half turn (#9091), so its `upright_a` lies on the world's + z of its middle.
+fn frame_world(d: &Path, turned: bool) -> String {
+    let (facts, _) = yard_world(d);
     let mut facts = json::parse(&facts).unwrap();
     let json::Value::Obj(top) = &mut facts else {
         panic!("facts")
@@ -40,19 +37,12 @@ fn frame_world(d: &Path, other_seated: bool) -> String {
     o.retain(|(k, _)| k != "slot");
     set(frame, "parent", json::Value::Null);
     set(frame, "pose", json::parse("[65000,0,-25500,0]").unwrap());
-    if other_seated {
-        let other = things
+    if turned {
+        let bay = things
             .iter_mut()
-            .find(|t| t.get("id").and_then(json::Value::str) == Some("yard-frame-2"))
+            .find(|t| t.get("id").and_then(json::Value::str) == Some("site-bay"))
             .unwrap();
-        set(other, "parent", json::Value::s("site-bay"));
-        set(other, "pose", json::parse("[0,0,-1448,0]").unwrap());
-        let n = slots["upright_a"];
-        set(
-            other,
-            "slot",
-            json::parse(&format!(r#"{{"n":{n}}}"#)).unwrap(),
-        );
+        set(bay, "pose", json::parse("[65000,0,-24000,180000]").unwrap());
     }
     facts.to_json()
 }
@@ -82,7 +72,7 @@ fn setup_hold(
     start: (i64, i64),
     only_bents: bool,
     hold: Option<[[i64; 3]; 2]>,
-    other_seated: bool,
+    turned: bool,
 ) -> Build {
     let d = scratch(tag);
     let (facts, file, site, stock) = if shade {
@@ -94,7 +84,7 @@ fn setup_hold(
         )
     } else {
         (
-            frame_world(&d, other_seated),
+            frame_world(&d, turned),
             "rack_bay.json",
             "site-bay",
             "yard-frame-1",
@@ -200,7 +190,6 @@ fn setup_hold(
         activity,
         part: nodes[stock],
         joins,
-        slot: if other_seated { 2 } else { 1 },
     }
 }
 
@@ -297,14 +286,14 @@ fn member_frame() {
 /// not `HOLD_STAND` beyond its edge in its plane) is taken there (#9070) and held there once seated: each holder as far
 /// along the part's x as it says, and `out` off its plane outside what it is seated in. `outside` says which way that
 /// is on the world's z for the place this part goes into (the plan stands square to the world's axes, its places on
-/// its z): -1 for one at the plan's - z, +1 for one at its + z. Before, the holding stance walked its holders back to
+/// its z): -1 for one on the world's - z of the plan's middle, +1 for one on its + z. Before, the holding stance walked its holders back to
 /// `stance_for`'s place, HOLD_STAND beyond the edge, on the plane.
 fn held_where_said(
     tag: &str,
     shade: bool,
     half_width: i64,
     [along, out]: [i64; 2],
-    other_seated: bool,
+    turned: bool,
     outside: i64,
 ) {
     let hold = [[-along, 0, out], [along, 0, out]];
@@ -318,7 +307,7 @@ fn held_where_said(
         (64, -31),
         shade,
         Some(hold),
-        other_seated,
+        turned,
     );
     let (b, child) = reach(b, half_width, Some(hold));
     let w = &b.w;
@@ -370,7 +359,7 @@ fn i9091_a_frame_is_held_seated_where_its_entry_says() {
     held_where_said("ms-hold", false, 609_500, [1_200, 300], false, -1);
 }
 
-/// With `upright_a` filled, the frame goes into `upright_b`, at the bay's + z: outside is + z.
+/// With the bay turned a half turn, its `upright_a` is at the world's + z of its middle: outside is + z.
 #[test]
 fn i9091_a_frame_on_the_other_side_is_held_outside_there() {
     held_where_said("ms-holdb", false, 609_500, [1_200, 300], true, 1);
@@ -678,7 +667,7 @@ fn seated(b: &Build, child: Id, required_holders: usize) {
     });
     let (copy, _) = served_copy(w);
     let tree = copy.tree();
-    assert_eq!(worldd::assembly::in_slot(tree, plan, b.slot), Some(b.part));
+    assert_eq!(worldd::assembly::in_slot(tree, plan, 1), Some(b.part));
     assert_eq!(where_is(w, child).0, Some(b.part));
     assert_eq!(worldd::engine::holds_on(tree, child).unwrap().load, b.part);
     let bodies = b.joins.map(|j| j.0);
