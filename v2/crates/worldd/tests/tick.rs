@@ -1300,6 +1300,35 @@ fn cabin_config(open: i64, planned: BTreeMap<u64, u64>, late: BTreeMap<u64, u64>
     cfg
 }
 
+/// #9041: [`replay_late_on`] run `extra` ticks past the log's last, its acts' answers read as they stand then (an act
+/// still open is `Err("open")`, its progress answers counted).
+fn replay_late_past(log: &[u8], mut cfg: Config, extra: i64) -> Replayed {
+    let again = Mem::with(Vec::new());
+    cfg.lockstep = true;
+    let r = answers::start(lamp_world().replica, toggles::rules(), again.clone(), cfg).unwrap();
+    let asked: Vec<_> = script(log).into_iter().map(|(t, b)| at(&r, t, b)).collect();
+    let ran = run_to(&r, last_tick(log) + extra);
+    let answers = asked
+        .iter()
+        .map(|a| {
+            let frames: Vec<Vec<u8>> = a.try_iter().collect();
+            let progress = frames.iter().filter(|f| answers::is_progress(f)).count();
+            match frames.iter().find(|f| !answers::is_progress(f)) {
+                Some(f) => answer_frame(f),
+                None => Err(format!("open, {progress} progress answers")),
+            }
+        })
+        .collect();
+    r.stop();
+    let records = recover(&bytes(&again)).unwrap().records;
+    Replayed {
+        effects: recorder::effect_hash(&records),
+        state: ran.state.to_vec(),
+        answers,
+        late: late(&bytes(&again)),
+    }
+}
+
 /// The ticks of `log` at which an intent was taken.
 fn intent_ticks(log: &[u8]) -> std::collections::BTreeSet<u64> {
     let records = recover(log).unwrap().records;
@@ -1351,7 +1380,10 @@ fn i9041_a_late_only_the_slots_read_replays_in_lockstep_and_without_it_the_sit_l
     let recorded = as_recorded(&log, vec![sat.clone()]);
     println!("#9041 free-running: {recorded:?}");
     let clock = ((JUMP + BEHIND) * LATE_TICK) as u64;
-    assert!(sat.is_err(), "the sit is refused: its cabin is away by the clock: {sat:?}");
+    assert!(
+        sat.is_err(),
+        "the sit is refused: its cabin is away by the clock: {sat:?}"
+    );
     let [(tick, due)]: [(u64, u64); 1] = recorded
         .late
         .clone()
@@ -1376,7 +1408,7 @@ fn i9041_a_late_only_the_slots_read_replays_in_lockstep_and_without_it_the_sit_l
         with, recorded,
         "the replay gives the same answer, ends in the same state and writes the same effects"
     );
-    let without = replayed(BTreeMap::new());
+    let without = replay_late_past(&log, cabin_config(OPEN, planned(&log), BTreeMap::new()), 0);
     println!("#9041 replayed without it: {without:?}");
     assert!(
         without.answers[0].is_ok(),
@@ -1385,7 +1417,10 @@ fn i9041_a_late_only_the_slots_read_replays_in_lockstep_and_without_it_the_sit_l
     );
     assert!(without.late.is_empty(), "and records no Late input");
     assert_ne!(without.state, recorded.state, "it ends in another state");
-    assert_ne!(without.effects, recorded.effects, "and writes other effects");
+    assert_ne!(
+        without.effects, recorded.effects,
+        "and writes other effects"
+    );
 }
 
 /// #8670: a lockstep run of #8614's world given `fed` as its late ticks ([`Config::late`]), acts open two ticks: the

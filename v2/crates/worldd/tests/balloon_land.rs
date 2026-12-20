@@ -271,14 +271,30 @@ fn i9041_a_balloon_is_boarded_left_and_ends_its_trip_where_the_clock_has_it() {
     let aloft = BOARDING + 30 * S;
     let back = home_at(&own, home, aloft).expect("it comes back to its stop") + CROSSING;
     let flying = aloft + S;
-    assert_eq!(home_at(&own, home, start), Some(start), "at its stop at the tick");
-    assert_ne!(home_at(&own, home, aloft), Some(aloft), "aloft by the clock");
-    assert_ne!(home_at(&own, home, flying), Some(flying), "aloft at the later tick");
+    assert_eq!(
+        home_at(&own, home, start),
+        Some(start),
+        "at its stop at the tick"
+    );
+    assert_ne!(
+        home_at(&own, home, aloft),
+        Some(aloft),
+        "aloft by the clock"
+    );
+    assert_ne!(
+        home_at(&own, home, flying),
+        Some(flying),
+        "aloft at the later tick"
+    );
 
     let mut slots = Slots::new();
     slots.moving(thing, &own, home).unwrap();
     at_stop(&slots, start);
-    assert_eq!(slots.counted_late(), None, "on time, nothing read past the tick");
+    assert_eq!(
+        slots.counted_late(),
+        None,
+        "on time, nothing read past the tick"
+    );
     // The clock past the tick: judged aloft.
     slots.set_clock(Some(aloft));
     away(&slots, start);
@@ -312,5 +328,9 @@ fn i9041_a_balloon_is_boarded_left_and_ends_its_trip_where_the_clock_has_it() {
         (vec![(thing, ends.clone())], Some(back)),
         "the trip ends where the clock has it home, and the clock's time is read"
     );
-    assert_eq!(trip(None), (Vec::new(), None), "judged at the tick: still aloft");
+    assert_eq!(
+        trip(None),
+        (Vec::new(), None),
+        "judged at the tick: still aloft"
+    );
 }
