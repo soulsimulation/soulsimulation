@@ -2807,3 +2807,247 @@ fn i8991_one_aboard_a_hidden_carrier_steers_it_and_one_not_aboard_is_told_it_is_
         );
     }
 }
+
+/// #9076: the made-up world with a closed locker beside the walkers, owned by the second walker's Soul and by the
+/// first's too when `owned`, and the second walker's tray in the open, which a body may sit by: a place of the tray's,
+/// registered as a served world registers a body's place.
+fn tray_to_sit_by(owned: bool) -> Laid {
+    let (locker, tray) = (id(150), id(160));
+    let mut more = vec![
+        create(locker, LOCKER, ground(), spot(-2_000_000, 2_200_000)),
+        create(tray, TRAY, ground(), spot(-100_000, 1_400_000)),
+    ];
+    let owners = if owned { vec![w2(), w1()] } else { vec![w2()] };
+    for (who, link) in owners.into_iter().zip([id(151), id(152)]) {
+        more.push((
+            locker,
+            Change::Link {
+                link,
+                ty: Name::new(replica::audience::OWNS).unwrap(),
+                ends: [who, locker],
+                owner: replica::world_model::End::Second,
+                audience: Audience::Everyone,
+            },
+        ));
+    }
+    let made = laid_out(false, &[], more);
+    let store = Mem::with(Vec::new());
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let (town, g) = town();
+        let mut all = walkers((town, g))?;
+        all.add_place(sim::slots::PlaceAt {
+            thing: tray,
+            place: replica::moves::Place {
+                slot: 3,
+                height: 0,
+                stand: [0, 600_000],
+            },
+            point: spot(-100_000, 2_000_000),
+            facing: Quat::IDENTITY,
+            floor: g,
+            more: Vec::new(),
+            turns: Vec::new(),
+        })?;
+        Ok(all)
+    }));
+    cfg.engine = Some((tree_rules(), Vec::new()));
+    let rules = Rules {
+        kinds: with_these().into(),
+        moves: Json::Obj(Vec::new()),
+    };
+    let world = answers::start(made.frozen(), rules, store.clone(), cfg).expect("the world starts");
+    let run = Run {
+        world,
+        store,
+        path: std::path::PathBuf::new(),
+    };
+    Laid { run, made, sent: 0 }
+}
+
+/// #9076: the first walker, 10 m off, queues for the tray (`souls:queue`, to sit), its record for everyone as the tray
+/// stands in the open; three ticks later, while it walks to its spot, the second walker shuts the tray away in its own
+/// locker. Every entry of the world's log, and the order's intent.
+fn queued_then_shut_away(owned: bool) -> (Vec<Effect>, Id) {
+    let tray = id(160);
+    let mut w = tray_to_sit_by(owned);
+    w.one_at(
+        (1, 400),
+        w1(),
+        "test:walk",
+        Some(ground()),
+        point(spot(-10_000_000, 2_200_000)),
+    )
+    .expect("walked 10 m west");
+    w.sent += 1;
+    let queue = Intent {
+        actor: Actor::Soul(w1()),
+        verb: name("souls:queue"),
+        target: Some(Target::Node(tray)),
+        parameters: BTreeMap::from([(1, Value::Text(name("eden:sit")))]),
+        sequence: w.sent,
+        basis: Version {
+            lineage: LINEAGE,
+            zone: Id::new(LINEAGE, 0).unwrap(),
+            epoch: 1,
+            sequence: 0,
+        }
+        .to_value(),
+        // World time: a lockstep world's starts at 0, 50 ms a tick.
+        expiry: 401 * 50_000 + 120_000_000,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    let (tx, _queued) = std::sync::mpsc::channel();
+    w.run
+        .world
+        .events
+        .send(answers::Event::ArrivalAt {
+            tick: 401,
+            bytes: encode(&queue.to_value()).unwrap(),
+            reply: tx,
+        })
+        .unwrap();
+    let shut = w.one_at((404, 420), w2(), "test:shut_away", Some(tray), none());
+    assert_eq!(shut, Ok(()), "the tray is shut away");
+    assert_eq!(parent(&w.now(), tray).0, Some(id(150)), "in the locker");
+    let (done, ran) = std::sync::mpsc::channel();
+    w.run
+        .world
+        .events
+        .send(answers::Event::RunTo { tick: 900, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let store = w.run.store.clone();
+    w.run.stop();
+    let effects: Vec<Effect> = recover(&store.0.lock().unwrap().bytes)
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|rec| !sim::recorder::is_input(rec))
+        .flat_map(|rec| Part::read(&rec).unwrap().effects)
+        .collect();
+    let record = effects
+        .iter()
+        .find(|e| {
+            e.envelope.node == w1()
+                && e.events
+                    .iter()
+                    .flatten()
+                    .any(|ev| ev.name.as_str() == sim::host::restart::ORDER)
+        })
+        .expect("the queue's record");
+    assert_eq!(
+        record.envelope.audience,
+        Audience::Everyone,
+        "for everyone: the tray was in the open"
+    );
+    let Cause::Intent(order) = record.envelope.cause else {
+        panic!("the record's cause is its intent")
+    };
+    (effects, order)
+}
+
+/// The names of the events an entry carries.
+fn events_of(e: &Effect) -> Vec<&str> {
+    e.events
+        .iter()
+        .flatten()
+        .map(|ev| ev.name.as_str())
+        .collect()
+}
+
+/// #9076: a queue for a thing in the open, its record for everyone and naming it, and the thing then shut away in a
+/// closed container the queueing Soul does not see into. The queue ends `souls:order-target-gone` at once, as for a
+/// thing taken away, and its order writes nothing after: no take, so no public entry ties the thing to the container.
+/// On main it ran on, the head walking to the hidden tray's place and its take written under the public record. A Soul
+/// that owns the locker too sees in: its queue is not ended so.
+#[test]
+fn i9076_a_queued_thing_shut_away_ends_the_queue_and_nothing_public_ties_it_after() {
+    let (effects, order) = queued_then_shut_away(false);
+    let ours: Vec<&Effect> = effects
+        .iter()
+        .filter(|e| e.envelope.cause == Cause::Intent(order))
+        .collect();
+    for e in ours
+        .iter()
+        .filter(|e| !events_of(e).contains(&sim::orders::INPUT))
+    {
+        println!(
+            "#9076 {} {:?} {:?}",
+            e.envelope.sequence,
+            e.envelope.audience,
+            events_of(e)
+        );
+    }
+    let ended: Vec<&&Effect> = ours
+        .iter()
+        .filter(|e| events_of(e).contains(&sim::host::restart::ORDER_ENDED))
+        .collect();
+    assert_eq!(ended.len(), 1, "it ends once");
+    let reason = ended[0]
+        .events
+        .iter()
+        .flatten()
+        .find_map(sim::orders::end_reason);
+    assert_eq!(
+        reason,
+        Some(sim::orders::TARGET_GONE),
+        "as for a thing taken away"
+    );
+    let tray = id(160);
+    let shut = effects
+        .iter()
+        .filter(|e| match &e.body {
+            Body::Changes(cs) => cs
+                .iter()
+                .any(|c| matches!(c.change, Change::Reparent { node, .. } if node == tray)),
+            Body::Transfer(replica::effects::TransferRec::Leave { node, .. }) => *node == tray,
+            _ => false,
+        })
+        .map(|e| e.envelope.sequence)
+        .min()
+        .expect("the shut-away's entry: the tray leaves the ground");
+    let end = ended[0].envelope.sequence;
+    assert!(shut < end, "ended after the tray was shut away");
+    assert!(
+        ours.iter()
+            .all(|e| !events_of(e).contains(&sim::orders::TAKE)),
+        "no take"
+    );
+    let after: Vec<u64> = ours
+        .iter()
+        .filter(|e| e.envelope.sequence > end)
+        .map(|e| e.envelope.sequence)
+        .collect();
+    assert!(
+        after.is_empty(),
+        "nothing of the order after its end: {after:?}"
+    );
+    let between: Vec<Vec<&str>> = ours
+        .iter()
+        .filter(|e| shut < e.envelope.sequence && e.envelope.sequence < end)
+        .map(|e| events_of(e))
+        .collect();
+    assert!(
+        between.iter().flatten().all(|n| *n == sim::orders::INPUT),
+        "between the shut and the end, its walk's inputs alone: {between:?}"
+    );
+    // The control: an owner of the locker sees the tray in it, and its queue is not ended as gone.
+    let (effects, order) = queued_then_shut_away(true);
+    let gone = effects
+        .iter()
+        .filter(|e| e.envelope.cause == Cause::Intent(order))
+        .flat_map(|e| e.events.iter().flatten())
+        .filter_map(sim::orders::end_reason)
+        .collect::<Vec<_>>();
+    println!("#9076 an owner's queue ends {gone:?}");
+    assert!(
+        !gone.contains(&sim::orders::TARGET_GONE),
+        "an owner's queue goes on: {gone:?}"
+    );
+}

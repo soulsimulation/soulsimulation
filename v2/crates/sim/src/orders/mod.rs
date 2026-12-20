@@ -9,7 +9,8 @@
 //!   it is for the ordering body alone (#9055); the world's log keeps it whole either way.
 //! - **Ends, each a named effect** (K13b's [`ORDER_ENDED`]): [`EXPIRED`] at its expiry, [`CANCELLED`] by a
 //!   `souls:cancel` naming its sequence, [`REPLACED`] by an intent whose field 10 names it, [`TARGET_GONE`] when the
-//!   leader or the slot is gone, and [`DISPLACED`] when another claim took what it held (B2's cancel rules: a body
+//!   leader or the slot is gone (a queue's thing carried into a closed container its Soul does not see into is gone
+//!   for it, #9076), and [`DISPLACED`] when another claim took what it held (B2's cancel rules: a body
 //!   that walks away has left its queue). A queue's head that took its slot ends [`DONE`].
 //! - **Every input it produces is logged** as an entry on the body whose cause is the order's intent and whose actor
 //!   is the order's Soul: each controller input of its skill when it changes ([`INPUT`]), the stance a hold sets, and
@@ -204,6 +205,13 @@ pub trait Where: Ground {
     /// (#9055). By default yes.
     fn thing_named(&self, _thing: Id) -> bool {
         true
+    }
+    /// Whether `thing` is in a closed container whose audience leaves out the Soul of `body` (#9076): for that body, a
+    /// thing that is not there. A queue's thing carried in while the queue is open ends it [`TARGET_GONE`], as a thing
+    /// taken away does, so none of its later entries (its take among them) ties the thing to that container. By
+    /// default no.
+    fn kept_from(&self, _thing: Id, _body: Id) -> bool {
+        false
     }
 }
 
@@ -972,7 +980,10 @@ impl Orders {
                 let gone = match &o.order.what {
                     What::Hold { .. } => false,
                     What::Follow { leader, .. } => c.body(*leader).is_none(),
-                    What::Queue { slot, .. } => w.slot(*slot).is_none(),
+                    // #9076: a thing that may no longer be named, kept from this body's Soul, is gone for it.
+                    What::Queue { slot, .. } => {
+                        w.slot(*slot).is_none() || (!w.thing_named(*slot) && w.kept_from(*slot, *b))
+                    }
                 };
                 // A body on another floor than its line's has no way to it on this one (B7c): ended by name.
                 let elsewhere = match &o.order.what {

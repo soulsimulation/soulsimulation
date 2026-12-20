@@ -588,6 +588,51 @@ impl Game {
         out
     }
 
+    /// #9076: how many entries carrying an event named `name` the world's view for each of `audiences` holds (its root,
+    /// at the full level) on the world's own log: everyone's is what the public stream writes, and a Soul's stream is
+    /// everyone's and its own audience's.
+    pub(super) fn seen(&self, name: &str, audiences: &[Audience]) -> Vec<usize> {
+        use replica::views::{Key, Level, Redactions};
+        let parts: Vec<Part> = recover(&self.store.0.lock().unwrap().bytes)
+            .unwrap()
+            .records
+            .into_iter()
+            .filter(|rec| !sim::recorder::is_input(rec))
+            .map(|rec| Part::read(&rec).unwrap())
+            .collect();
+        let header = self.initial.header();
+        let state = self.initial.tree().to_state();
+        let keys: Vec<Key> = audiences
+            .iter()
+            .map(|a| Key {
+                node: state.root,
+                level: Level::Full,
+                audience: *a,
+            })
+            .collect();
+        let views = replica::views::build(&state, header, &parts, &keys, &Redactions::default())
+            .expect("the views");
+        let names = |r: &Value| {
+            let v = Value::Map(
+                [
+                    (1, header.hash().to_value()),
+                    (2, Value::Array(vec![r.clone()])),
+                ]
+                .into(),
+            );
+            Part::read(&encode(&v).unwrap())
+                .expect("an entry")
+                .effects
+                .iter()
+                .flat_map(|e| e.events.iter().flatten())
+                .any(|ev| ev.name.as_str() == name)
+        };
+        views
+            .iter()
+            .map(|v| v.records.iter().filter(|(_, r)| names(r)).count())
+            .collect()
+    }
+
     /// `k`'s act at the table, done.
     pub(super) fn ok(&mut self, k: usize, verb: &str, ticks: i64) {
         let a = self.all(vec![(k, verb, Some(wheel()), BTreeMap::new())], ticks);
