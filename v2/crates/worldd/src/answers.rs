@@ -7870,11 +7870,11 @@ impl Clock {
                 None => self.start_listed(id, act, args, intent, tick, now),
             };
             match r {
-                Ok(sim::forms::Asked::Applied(_)) => self.form_ended(id, "done".into(), None, now),
+                Ok(sim::forms::Asked::Applied(_)) => self.form_ended(id, "done".into(), None, None, now),
                 Ok(sim::forms::Asked::Started(run)) => self.form_started(id, run, now),
                 Ok(_) => {}
                 // A list whose last alternatives cannot start ends as the run before them would have (#8276).
-                Err(r) if again => self.form_ended(id, r.name.to_owned(), Some(r.detail), now),
+                Err(r) if again => self.form_ended(id, r.name.to_owned(), Some(r.detail), None, now),
                 Err(r) => self.end(id, |c| c.refused(actor, sequence, &r)),
             }
         }
@@ -8068,7 +8068,9 @@ impl Clock {
             if self.next_listed(id, &mut why, &mut how) {
                 continue;
             }
-            self.form_ended(id, how, why, now);
+            // #8833: no step of a form names its place as a fact yet (a hand move out of reach, a swing: the
+            // follow-up's); the answer is ready for the one that does.
+            self.form_ended(id, how, why, None, now);
         }
         // An act that waited on its body's posture step gets its run's deadline and progress answer as it starts.
         for (id, run) in self.forms.started_late() {
@@ -8394,9 +8396,18 @@ impl Clock {
     /// A form's run ended: an entry naming how (and for a walk that stalled, what blocked it: C21), then its intent's
     /// answer, a receipt when `done`, else a refusal with `why` as its words (what blocked the walk; a move out of
     /// reach: how far and the reach, #5019 follow-up), which only a blocked walk's entry carries too.
-    fn form_ended(&mut self, id: Id, how: String, why: Option<String>, now: Micros) {
+    /// #8833: `place` is the place to stand `why` names, when the step that refused named one: answered as
+    /// [`Clock::told`] answers an engine act's, the fact beside the words or neither.
+    fn form_ended(
+        &mut self,
+        id: Id,
+        how: String,
+        why: Option<String>,
+        place: Option<Box<replica::effects::Place>>,
+        now: Micros,
+    ) {
         let Some(o) = self.open.get(&id) else { return };
-        let (actor, sequence) = (o.actor, o.sequence);
+        let (actor, sequence, body) = (o.actor, o.sequence, o.body);
         let noted = match &why {
             Some(w) if how == acts::BLOCKED => format!("{how}: {w}"),
             _ => how.clone(),
@@ -8418,8 +8429,16 @@ impl Clock {
         } else {
             self.end(id, |c| {
                 let mut a = c.refusal(actor, sequence, &how);
-                if let Answer::Refused { detail, .. } = &mut a {
-                    *detail = why.as_deref().and_then(replica::intents::answer_detail);
+                if let Answer::Refused { detail, stand, .. } = &mut a {
+                    let tell = place
+                        .as_deref()
+                        .filter(|p| c.forms.tells_stand(c.replica.tree(), p, body));
+                    let words = match (&place, tell) {
+                        (Some(p), None) => Some(p.bare.as_str()),
+                        _ => why.as_deref(),
+                    };
+                    *detail = words.and_then(replica::intents::answer_detail);
+                    *stand = tell.map(|p| p.stand);
                 }
                 a
             });
