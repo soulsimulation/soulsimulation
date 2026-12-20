@@ -483,6 +483,55 @@ pub fn states_load(entry: &Json) -> bool {
             .any(|(_, p)| p.get("hand_offsets_mm").is_some())
 }
 
+/// Which carrier of a crew: its front, its back, or a side carrier by its body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holder {
+    Front,
+    Back,
+    Side(Id),
+}
+
+/// A carrier out of reach of its grip as its crew lifts or takes (#8833): the refusal's name, its words up to its
+/// next step, which carrier it is, and where that one stands to reach its grip, on the plan of the ground the crew
+/// stands on, µm. The point is a value, so who answers can give it as a fact and no reader takes it out of the words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OffGrip {
+    pub name: &'static str,
+    pub words: String,
+    pub who: Holder,
+    pub to: Xz,
+}
+
+/// Why a check of a crew and its grips refuses ([`Load::lift_grips`], [`Load::side_grips`], a take's).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoLift {
+    Refused(Refusal),
+    OffGrip(OffGrip),
+}
+
+impl From<Refusal> for NoLift {
+    fn from(r: Refusal) -> NoLift {
+        NoLift::Refused(r)
+    }
+}
+
+impl NoLift {
+    /// The refusal in words alone, the point as the open ground's plan gives it: `...; next: stand at (x, z) mm`.
+    pub fn said(self) -> Refusal {
+        match self {
+            NoLift::Refused(r) => r,
+            NoLift::OffGrip(o) => Refusal {
+                name: o.name,
+                detail: format!(
+                    "{}; next: {}",
+                    o.words,
+                    replica::intents::stand_words([o.to[0], 0, o.to[1]], None)
+                ),
+            },
+        }
+    }
+}
+
 impl Load {
     /// Choose a height on a copy of the kind's load, before checking reach or starting a track.
     /// Walkers of every size keep the same hand height. Stature still limits reach independently.
@@ -904,11 +953,27 @@ impl Load {
         sides: &[(Id, Xz)],
         names: &[grips::Grip],
     ) -> R<()> {
+        self.side_grips(crew, front, back, middle, axis, sides, names)
+            .map_err(NoLift::said)
+    }
+
+    /// [`Load::check_sides`], a carrier out of reach of its grip told as a fact beside its words ([`OffGrip`], #8833).
+    #[allow(clippy::too_many_arguments)]
+    pub fn side_grips(
+        &self,
+        crew: usize,
+        front: Xz,
+        back: Xz,
+        middle: Xz,
+        axis: Option<Xz>,
+        sides: &[(Id, Xz)],
+        names: &[grips::Grip],
+    ) -> Result<(), NoLift> {
         if crew > self.most() {
-            return refuse(
-                "carry-crew-too-large",
-                format!("{crew} carrying; it has {} grips", self.most()),
-            );
+            return Err(NoLift::Refused(Refusal {
+                name: "carry-crew-too-large",
+                detail: format!("{crew} carrying; it has {} grips", self.most()),
+            }));
         }
         let a = axis.unwrap_or([front[0] - back[0], front[1] - back[1]]);
         let l = len(a);
@@ -943,21 +1008,21 @@ impl Load {
             let off = len([at[0] - edge[0], at[1] - edge[1]]);
             if off > GRIP_REACH {
                 let to = Load::stand_at(middle, a, [along, sign * (self.half_width + SIDE_REACH)]);
-                return refuse(
-                    "carry-grip-out-of-reach",
-                    format!(
+                return Err(NoLift::OffGrip(OffGrip {
+                    name: "carry-grip-out-of-reach",
+                    words: format!(
                         "the side carrier {} stands {} mm from {}, its grip between its ends in order along the load, at ({}, {}) \
-                         mm; at most {} mm; next: stand at ({}, {}) mm",
+                         mm; at most {} mm",
                         replica::world_model::show(*who),
                         off / 1000,
                         Load::grip_name(names, k + 1),
                         edge[0] / 1000,
                         edge[1] / 1000,
                         GRIP_REACH / 1000,
-                        to[0] / 1000,
-                        to[1] / 1000,
                     ),
-                );
+                    who: Holder::Side(*who),
+                    to,
+                }));
             }
         }
         Ok(())
@@ -997,11 +1062,26 @@ impl Load {
         axis: Option<Xz>,
         names: &[grips::Grip],
     ) -> R<()> {
+        self.lift_grips(crew, front, back, middle, axis, names)
+            .map_err(NoLift::said)
+    }
+
+    /// [`Load::check_lift`], an end carrier out of reach of its grip told as a fact beside its words ([`OffGrip`],
+    /// #8833).
+    pub fn lift_grips(
+        &self,
+        crew: usize,
+        front: Xz,
+        back: Xz,
+        middle: Xz,
+        axis: Option<Xz>,
+        names: &[grips::Grip],
+    ) -> Result<(), NoLift> {
         if (crew as u64) < self.crew {
-            return refuse(
-                "carry-crew-too-small",
-                format!("{crew} carrying; it takes {}", self.crew),
-            );
+            return Err(NoLift::Refused(Refusal {
+                name: "carry-crew-too-small",
+                detail: format!("{crew} carrying; it takes {}", self.crew),
+            }));
         }
         let d = [front[0] - back[0], front[1] - back[1]];
         // 0.135 C4: the grips lie along the load's own long axis, so carriers beside it are not at its grips. #5067:
@@ -1021,9 +1101,23 @@ impl Load {
             Some(_) if crew == 2 => self.side_holds(names)?,
             _ => None,
         };
-        for (who, at, along, k, place) in [
-            ("front", front, self.hold_along(self.grips[1]), fk, f_at),
-            ("back", back, self.hold_along(self.grips[0]), bk, b_at),
+        for (who, end, at, along, k, place) in [
+            (
+                "front",
+                Holder::Front,
+                front,
+                self.hold_along(self.grips[1]),
+                fk,
+                f_at,
+            ),
+            (
+                "back",
+                Holder::Back,
+                back,
+                self.hold_along(self.grips[0]),
+                bk,
+                b_at,
+            ),
         ] {
             let grip = match side {
                 Some(pair) => Load::stand_at(middle, a, pair[k]),
@@ -1039,19 +1133,19 @@ impl Load {
                     None => [place, 0],
                 };
                 let p = Load::stand_at(middle, a, station);
-                return refuse(
-                    "carry-grip-out-of-reach",
-                    format!(
-                        "the {who} stands {} mm from {} at ({}, {}) mm; at most {} mm; next: stand at ({}, {}) mm",
+                return Err(NoLift::OffGrip(OffGrip {
+                    name: "carry-grip-out-of-reach",
+                    words: format!(
+                        "the {who} stands {} mm from {} at ({}, {}) mm; at most {} mm",
                         off / 1000,
                         Load::grip_name(names, k),
                         grip[0] / 1000,
                         grip[1] / 1000,
                         GRIP_REACH / 1000,
-                        p[0] / 1000,
-                        p[1] / 1000,
                     ),
-                );
+                    who: end,
+                    to: p,
+                }));
             }
         }
         Ok(())

@@ -330,6 +330,86 @@ async fn side_holds_a_crew_of_two_lifts_walks_and_sets_down_from_both_directions
     }
 }
 
+/// #8833: a carrier out of reach of its grip is told where to stand as a fact, on a load that is no part of an
+/// assembly: a long table, two carriers, each across the table from its own hold. The lift's refusal carries the
+/// place (the answer's field 9: the ground it stands on, the point in that ground's frame, asked again from there) to
+/// the carrier it names when that one asks, and its words say the same point; the other carrier, asking, gets the
+/// words alone, for the place is not its own step. Each walks to its own fact as it stands, reading no words, and
+/// the lift is done.
+#[tokio::test(flavor = "multi_thread")]
+async fn side_holds_a_carrier_out_of_reach_is_told_where_to_stand_as_a_fact_and_walks_there() {
+    let mut y = yard("side-stand", None).await;
+    let wrong = beside(1, -900_000);
+    let carry = crew_at(&mut y.souls, &y.dir, y.ground, &y.bodies, &[0, 1], &wrong).await;
+    still(&y.dir, &y.bodies).await;
+    let lift = BTreeMap::from([(1, y.table.to_value())]);
+    // Asked by each before anybody moves: one refusal, naming one carrier. That one's answer carries the fact.
+    let mut first = Vec::new();
+    for k in 0..2 {
+        let got = y.souls[k]
+            .act_told_at("carry:lift", carry, lift.clone())
+            .await;
+        first.push(got.expect_err("out of reach"));
+    }
+    assert_eq!(first[0].1, first[1].1, "one refusal, whoever asks");
+    assert_eq!(
+        first.iter().filter(|r| r.2.is_some()).count(),
+        1,
+        "the carrier the refusal names is told the place as a fact, the other in words alone: {first:?}"
+    );
+    let (mut walked, mut done) = (Vec::new(), false);
+    'rounds: for round in 0..4 {
+        for k in 0..2 {
+            let got = y.souls[k]
+                .act_told_at("carry:lift", carry, lift.clone())
+                .await;
+            let Err((name, why, stand)) = got else {
+                done = true;
+                break 'rounds;
+            };
+            println!("#8833 round {round}, carrier {k}: {name}: {why}; field 9 {stand:?}");
+            assert_eq!(name, "carry-grip-out-of-reach");
+            assert!(why.contains("; next: stand at ("), "its words: {why}");
+            let Some(s) = stand else {
+                continue;
+            };
+            assert_eq!(
+                (s.on, s.again),
+                (y.ground, true),
+                "on its ground, to ask again"
+            );
+            assert!(
+                why.ends_with(&format!("; next: {}", s.clause(true))),
+                "the words say the fact's own point: {why}"
+            );
+            assert!(moves_of(&y.dir, y.table).is_empty(), "nothing moved");
+            y.souls[k]
+                .walk_to_stand(s)
+                .await
+                .expect("walks to the place the fact names");
+            still(&y.dir, &y.bodies).await;
+            let at = stood(&y.dir)[&y.bodies[k]];
+            let off =
+                (i128::from(at.x - s.at[0]).pow(2) + i128::from(at.z - s.at[2]).pow(2)).isqrt();
+            assert!(
+                off <= 300_000,
+                "carrier {k} stands at its place: {off} µm off"
+            );
+            walked.push(k);
+        }
+    }
+    println!("#8833 side holds: walked {walked:?}");
+    assert!(done, "lifted once each stands where its fact said");
+    walked.sort_unstable();
+    assert_eq!(walked, [0, 1], "each carrier walked once, to its own place");
+    lifted(&y.dir, carry).await;
+    y.souls[1]
+        .act("carry:set-down", carry, BTreeMap::new())
+        .await
+        .expect("set down again");
+    drop(y.served);
+}
+
 /// What a side lift refuses, each before the table changes hands: carriers on the wrong sides of it (told where to
 /// stand), a lift to a destination, and once it is held, a turn. Then a fixed thing over the table that it would rise
 /// into; one above its top as it is held does not stop it.

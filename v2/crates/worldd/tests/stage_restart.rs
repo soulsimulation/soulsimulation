@@ -154,11 +154,22 @@ impl Client {
                     Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
                     _ => String::new(),
                 };
+                // #8833: its place to stand, the fact beside the words (field 9), when it carries one.
+                let stand = a.get(&9).map(|v| {
+                    replica::intents::Stand::from_value(v)
+                        .unwrap_or_else(|| panic!("field 9 is a place to stand: {v:?}"))
+                });
+                STAND.with(|s| s.set(stand));
                 Err((t.as_str().to_owned(), said))
             }
             other => panic!("an answer: {other:?}"),
         }
     }
+}
+
+thread_local! {
+    /// #8833: the place to stand the last refusal carried, if it carried one.
+    static STAND: std::cell::Cell<Option<replica::intents::Stand>> = const { std::cell::Cell::new(None) };
 }
 
 struct Served(Child);
@@ -735,6 +746,17 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
             Err((refusal, said)) if refusal == "setdown.frame" && said.contains(&words) => {}
             other => faults.push(format!(
                 "{name}: set down {other:?}, not refused with {words}"
+            )),
+        }
+        // #8833: and as a fact, in a frame that moves: the ride itself and the stop's stand point in the ride's own
+        // axes, to ask again from, and marked as no walk target: its seat carries it there.
+        let fact = STAND.with(std::cell::Cell::get);
+        println!("#8833 {name}: field 9 {fact:?}");
+        let there = [stand[0] * 1000, stand[1] * 1000, stand[2] * 1000];
+        match fact {
+            Some(s) if s.on == *ride && s.at == there && s.again && s.carried => {}
+            other => faults.push(format!(
+                "{name}: field 9 {other:?}, not {there:?} on its ride, carried there"
             )),
         }
         if last_put(&dir, *bowl) != held {
