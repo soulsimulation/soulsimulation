@@ -760,7 +760,7 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     let gate = stand_of("carousel", slot);
     faults.extend(check(&mut carousel, gate, CAROUSEL));
     assert_ne!(
-        speed(run, now()),
+        speed(turns, now()),
         Vec3::ZERO,
         "both answered while it turned"
     );
