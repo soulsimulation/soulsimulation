@@ -1914,6 +1914,106 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
     })
 }
 
+/// Works out where a thing nobody holds is put down by the world (#8926: what a Soul left on a seat that carried it
+/// on, put down where the seat's riders get off): the nearest place round point `local` of node `on` (a floor or the
+/// ground; the spot itself first) that fits, by the choice an asked set-down's `here` makes: on a surface, clear of
+/// every other thing's footprint and of `bodies` (each a body where it stands, or a point kept free for one, µm in the
+/// root's frame, with its size class). No reach is asked: nobody holds it. Its entries move it there from where the
+/// tree has it. Refused as [`plan`] is: `setdown.no-room`, `setdown.no-surface`.
+pub fn plan_left(
+    w: &mut World,
+    thing: Id,
+    on: Id,
+    local: Vec3,
+    bodies: &[(Vec3, Size)],
+) -> R<SetDown> {
+    let tree = w.tree;
+    let h = tree.handle(thing).ok_or_else(|| err(show(thing)))?;
+    let n = tree.node(h).ok_or_else(|| err(show(thing)))?;
+    let from = Frame {
+        node: n.parent().ok_or_else(|| err(show(thing)))?,
+        slot: n.slot(),
+    };
+    let audience = n.audience();
+    let o = outlines_of(w, h).unwrap_or(Outlines {
+        clear: [0, 0],
+        walk: None,
+        front: true,
+    });
+    let walk = o.walk.is_some();
+    let held = Held {
+        thing,
+        o,
+        now: root_of(tree, thing)?.rot,
+        feet: feet(w, &BTreeSet::from([thing]), &BTreeSet::new())?,
+    };
+    let a = Ask {
+        soul: thing,
+        body: thing,
+        what: What::Held(thing),
+        word: Word::Here,
+        anchor: None,
+        facing: Facing::AsItWas,
+        bodies,
+        reach: None,
+    };
+    let me = Me::At {
+        node: on,
+        local,
+        root: root_of(tree, on)?.point(local).map_err(err)?,
+    };
+    let Choice {
+        chosen,
+        outline,
+        rest,
+    } = on_ground(w, &a, &me, &held)?;
+    let entries = if chosen.parent == from.node {
+        vec![(
+            thing,
+            audience,
+            Body::Changes(vec![ChangeRec {
+                change: Change::Reparent {
+                    node: thing,
+                    from,
+                    pose: chosen.pose,
+                },
+                rest: Rest::new(),
+            }]),
+        )]
+    } else {
+        let transfer = mint(w.mint)?;
+        vec![
+            (
+                thing,
+                audience,
+                Body::Transfer(TransferRec::Leave {
+                    transfer,
+                    node: thing,
+                    lineage: w.header.lineage,
+                    zone: w.header.zone,
+                    pose: chosen.pose,
+                }),
+            ),
+            (
+                chosen.parent,
+                audience,
+                Body::Transfer(TransferRec::Arrive {
+                    transfer,
+                    carried: Vec::new(),
+                }),
+            ),
+        ]
+    };
+    Ok(SetDown {
+        chosen,
+        entries,
+        hand_off: None,
+        walk,
+        outline,
+        rest,
+    })
+}
+
 /// The word `facing`: the thing turned where it rests, its position untouched.
 fn face(w: &mut World, a: &Ask, thing: Id, o: &Outlines, at: Micros) -> R<SetDown> {
     let tree = w.tree;

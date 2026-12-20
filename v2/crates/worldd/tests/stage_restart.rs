@@ -624,10 +624,13 @@ fn stand_of(kind: &str, slot: u64) -> [i64; 3] {
 
 /// #8849: a Soul on a seat that runs about its thing is where its run has it, and is told the stop it gets off at next.
 /// Two Souls ride, a bowl in hand each: the carousel and the cable car. While the carousel turns, a set-down is refused
-/// with the stop the seat comes to next, and the Soul that leaves then has its bowl put at that stop's stand point, on
-/// the floor: the carousel's own gate. The same while the cable car runs to its mountain station: its next stop is
-/// there, 119 m from where its rider got on. Before, each bowl was put at the middle of its ride, and the cable car's rider was sent
-/// back to the valley station. The stand points are the shipped entries' numbers. (The big wheel's gondola aloft, and a
+/// with the stop the seat comes to next. The same while the cable car runs to its mountain station: its next stop is
+/// there, 119 m from where its rider got on.
+///
+/// #8926: the Soul that leaves then has its bowl left on its seat, riding on with it, and put down by the world once
+/// the seat stands at that stop: on the floor beside the stop's stand point, clear of it, so a third Soul boards the
+/// carousel past it and a fourth picks it up. On main the bowl was written at once at the stop's stand point itself,
+/// for the cable car 119 m ahead of its cabin and half a minute before it came. The stand points are the shipped entries' numbers. (The big wheel's gondola aloft, and a
 /// rider after a restart in the middle of a run: #8906.)
 #[test]
 fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there() {
@@ -764,11 +767,53 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
         }
         soul.act(answers::LEAVE, None, BTreeMap::new())
             .expect("a leave is never refused");
+        // #8926: the bowl stays on the seat, in the ride, where the seat's run has it: not yet at the stop.
         let put = last_put(&dir, *bowl);
-        println!("#8849 {name}: left, its bowl at {put:?}");
+        println!("#8926 {name}: left, its bowl at {put:?}");
         let want = Vec3::new(stand[0] * 1000, stand[1] * 1000, stand[2] * 1000);
-        if put != Some((*ride, want)) {
-            faults.push(format!("{name}: bowl at {put:?}, not {want:?} on its ride"));
+        match put {
+            Some((on, p)) if on == *ride && p != want => {}
+            other => faults.push(format!(
+                "{name}: bowl at {other:?}, not on its seat in its ride"
+            )),
+        }
+        faults
+    };
+    // #8926: the bowl left on a seat gets off with it: written again only once the seat stands at the stop its riders
+    // get off at (`station`), and then on the floor beside that stop's stand point, not on it (0.25 m to 2 m away), so
+    // a rider stood there is not on it.
+    let landed = |name: &str, ride: Id, bowl: Id, run: &Table, station: usize, stand: [i64; 2]| {
+        let mut faults = Vec::new();
+        let rode = last_put(&dir, bowl);
+        let from = answers::now();
+        let (put, at) = loop {
+            let put = last_put(&dir, bowl);
+            if put != rode {
+                break (put, now());
+            }
+            if answers::now() - from > 150 * S {
+                return vec![format!("{name}: the bowl left on its seat was never put down")];
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let stood = run.stopped(at).ok().flatten().map(|s| s.station);
+        println!("#8926 {name}: its bowl put down at {put:?}, its seat stopped at {stood:?}");
+        if stood != Some(station) {
+            faults.push(format!(
+                "{name}: put down while its seat was at {stood:?}, not standing at stop {station}"
+            ));
+        }
+        match put {
+            Some((on, p)) if on != ride => {
+                let (dx, dz) = (p.x / 1000 - stand[0], p.z / 1000 - stand[1]);
+                let far = ((dx * dx + dz * dz) as f64).sqrt() as i64;
+                if !(250..=2_000).contains(&far) {
+                    faults.push(format!(
+                        "{name}: bowl {far} mm from the stand point, not beside it"
+                    ));
+                }
+            }
+            other => faults.push(format!("{name}: bowl at {other:?}, not on the floor")),
         }
         faults
     };
@@ -786,6 +831,15 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
         Vec3::ZERO,
         "both answered while it turned"
     );
+    let stop = turns.next(now(), None, 1)[0].station;
+    faults.extend(landed(
+        "carousel",
+        things["carousel"],
+        things["bowl"],
+        turns,
+        stop,
+        [CAROUSEL[0] + gate[0], CAROUSEL[1] + gate[2]],
+    ));
 
     // The cable car, on its way to the mountain station: its rider gets off next there, not where it got on. (After a
     // restart in the middle of the run a set-down is taken from where the rider got on, on main too: #8906.)
@@ -801,6 +855,15 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
         "it got on at the valley station"
     );
     faults.extend(check(&mut cable, mountain, CABLE));
+    assert!(up(now()), "both answered on its way up");
+    faults.extend(landed(
+        "cable_car",
+        things["cable_car"],
+        things["bowl_2"],
+        run,
+        1,
+        [CABLE[0] + mountain[0], CABLE[1] + mountain[2]],
+    ));
 
     // A third Soul boards the carousel while it stands, past what was left at its gate; a fourth picks that bowl up
     // there (a Soul in a seat is held by it and takes nothing).

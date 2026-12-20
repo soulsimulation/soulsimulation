@@ -8495,6 +8495,33 @@ impl Engine {
         )
     }
 
+    /// #8926: where the world puts down `thing`, which nobody holds (what a Soul left on a seat that carried it on):
+    /// the ordinary choice of a set-down's `here` round point `local` of floor or ground `on`
+    /// ([`sim::setdown::plan_left`]), on a surface and clear of every other thing and of `bodies`, read on the walkers'
+    /// own ground. Lookups only: nothing is written here.
+    pub fn put_left(
+        &mut self,
+        tree: &Tree,
+        town: &mut sim::walk::town::Town,
+        thing: Id,
+        (on, local): (Id, Vec3),
+        bodies: &[(Vec3, replica::kinds::sizes::Size)],
+    ) -> R<sim::setdown::SetDown> {
+        let none = |_: &Name| None;
+        let (rules, header, mint) = (&self.rules, &self.header, &mut self.mint);
+        town.with_ground(|_, ground| {
+            let mut w = sim::setdown::World {
+                tree,
+                rules,
+                ground,
+                outlines: &none,
+                header,
+                mint,
+            };
+            sim::setdown::plan_left(&mut w, thing, on, local, bodies)
+        })
+    }
+
     /// #8920: whether `id` is an activity or an offer the engine knows though it has no node in the world: an open
     /// offer without a node of its own, or one ended with its withdrawn kind. A join, a start or an accept of one is
     /// answered by the engine's own rules (`kind-withdrawn`), never as a thing that is not there.

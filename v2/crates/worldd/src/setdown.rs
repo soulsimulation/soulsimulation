@@ -418,7 +418,7 @@ fn standing(copy: &Replica, entries: &Json, body: Id, pose: Option<Pose>, at: Mi
 /// as [`e4::body_in_root`] has it (#8827); where neither its thing nor the thing's entry (`entries`) gives one, the
 /// thing's own place is kept clear for it. One in a seat that runs about its thing is where its run has it at world
 /// time `at` (#8849); one on a thing away on its own course is left out: it is not where the tree has it.
-fn stood(
+pub(crate) fn stood(
     tree: &Tree,
     entries: &Json,
     bodies: &[Who],
