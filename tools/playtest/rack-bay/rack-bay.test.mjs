@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { exportFacts } from '../arena/new-engine/world.mjs';
-import { AT, TEMPLATE, SPARE, buildAndTakeDown, buildTwoBays, runner, spareFrame, stageBatch, takeDownTwoBays, templateFacts } from './rack-bay.mjs';
+import { AT, TEMPLATE, SPARE, buildAndTakeDown, buildTwoBays, spareFrame, stageBatch, takeDownTwoBays, templateFacts } from './rack-bay.mjs';
 
 test('the template exports its yard in the construction kinds, frames in the stand, each named', () => {
   const dir = mkdtempSync(join(REPO_ROOT, '.local', 'rack-yard-'));
@@ -58,26 +58,11 @@ test('spareFrame keeps fractional metres and refreshes each participant before n
   assert(soulCalls.some((c) => c[1] === 'carry' && c[2] === 'set-down' && c[3] === 'crew-copy'));
 });
 
-// #8978: a crew's step is taken only clear of every other body (#8406), so a beam's carriers must pass the frames'
-// holders with two bodies' room. The holders stand HOLD_OUT beyond the frames' planes; the carriers stand along the
-// beam, `--from` its middle. On the beam's own places (no `--from`, 1.711 m out) or 1.45 m out they walked into a
-// holder and the crew stood until its walk ended `goal-unreachable`.
-const steps = async (play) => {
-  const said = [];
-  const seats = Object.fromEntries(['ada', 'bo', 'cy', 'di', 'ed', 'fy'].map((l) => [l, { cli: async (...words) => {
-    said.push(words);
-    return words[0] === 'carry' && words[1] === 'offer' ? { ok: true, crew: `crew-${said.length}` } : { ok: true };
-  } }]));
-  await play(runner(seats, () => {}, Date.now(), { go: () => '0' }), Object.fromEntries(Object.keys(seats).map((l) => [l, `${l}-body`])));
-  return said;
-};
-const beamGrips = (said, beams) => said.filter((w) => w[0] === 'carry' && w[1] === 'grip' && beams.includes(w[2]));
-
 test("a beam's grips, its crew's stop and a frame's holders are the client's plain commands", async () => {
   // #8997: the client's own defaults build a bay under the keep-clear rule (#8406): `carry grip <beam> front|back`
   // stands a beam's carriers between its end grips, `carry to <crew> <bay> <slot>` stops the crew a body's room off the
   // beam's place, and a grip on a frame still being set in walks on to where it comes to rest. The playtest names none
-  // of these itself: no --from or --out on a beam's grip, no point for the stop before a beam's put, one grip a holder.
+  // of these itself: no --from or --out on a beam's or a holder's grip, no point for the stop before a beam's put, one grip a holder.
   const record = () => { const said = []; return { said, r: { run: async (who, ...w) => { said.push(w); return { ok: true, crew: 'c' }; }, both: async (...steps) => { for (const s of steps) said.push(s.slice(1)); return steps.map(() => ({ ok: true })); } } }; };
   const bodies = Object.fromEntries(['ada', 'bo', 'cy', 'di', 'ed', 'fy'].map((n) => [n, `body-${n}`]));
   const one = record();
@@ -102,6 +87,7 @@ test("a beam's grips, its crew's stop and a frame's holders are the client's pla
   // each pair of holders grips once each time it takes a frame over: in and out of one bay, in and out of two
   const holds = all.filter((w) => w[0] === 'carry' && w[1] === 'grip' && ['left', 'right'].includes(w[3]) && /^f/.test(w[2]));
   assert.equal(holds.length, 2 * (4 + 8));
+  for (const w of holds) assert.deepEqual(w.slice(3), [w[3]], `${w.join(' ')}: left or right and no word more`);
   // each beam is laid back by a set-down where it lay (#8978)
   const laid = (said) => said.filter((w) => w[0] === 'carry' && w[1] === 'set-down').map((w) => said.slice(0, said.indexOf(w)).findLast((v) => v[0] === 'carry' && v[1] === 'to')[3]);
   assert.deepEqual(laid(one.said), ['-3.7,20', '-4,20'], 'each beam comes down where it lay');
