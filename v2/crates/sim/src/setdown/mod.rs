@@ -1614,12 +1614,12 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
     // #9034: in a place on a floor, first the points at the place's own height (its floor's surface under its middle),
     // so a thing does not land on a step's tread beside it; then any.
     let passes: &[bool] = if level { &[true, false] } else { &[false] };
-    for (same, (ring, k, off)) in passes.iter().flat_map(|s| {
-        rings(PITCH, RINGS)
-            .into_iter()
-            .flatten()
-            .map(move |r| (*s, r))
-    }) {
+    // #9062: computed once, its error passed up (never read as `setdown.no-room`).
+    let points = rings(PITCH, RINGS)?;
+    for (same, &(ring, k, off)) in passes
+        .iter()
+        .flat_map(|s| points.iter().map(move |r| (*s, r)))
+    {
         let p = Vec3::new(target.x + off[0], target.y, target.z + off[1]);
         let Some((at, _)) = w.ground.stand(node, into(&fx, p)?) else {
             continue;

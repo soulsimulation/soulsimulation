@@ -41,11 +41,11 @@ const LOW_Y: i64 = 400;
 /// A deck high enough to stand under (#8964), above a body's height, so the open ground beneath it is not cut.
 const LOFT: [i64; 2] = [-16_000, -8_000];
 const LOFT_Y: i64 = 2_400;
-/// Where the bowls lie, mm, one for each put, 0.6 m apart along x.
 /// #9034: two levels of one thing side by side (storey 0 at 0.3 m, west; storey 1 at 0.6 m, east, with steps).
 const SPLIT: [i64; 2] = [16_000, 8_000];
 const SPLIT_LO_Y: i64 = 300;
 const SPLIT_HI_Y: i64 = 600;
+/// Where the bowls lie, mm, one for each put, 0.6 m apart along x.
 const BOWLS: i64 = 14;
 const BOWLS_AT: [i64; 2] = [-4_000, 12_000];
 
