@@ -1783,26 +1783,14 @@ fn nearest_carrier(c: &Case, first: usize) -> i64 {
     near
 }
 
-/// The distance from `o` to the segment `a`–`b` on the plan, µm.
-fn to_segment(o: [i64; 2], a: [i64; 2], b: [i64; 2]) -> i64 {
-    let (d, w) = ([b[0] - a[0], b[1] - a[1]], [o[0] - a[0], o[1] - a[1]]);
-    let dd = (d[0] as f64).powi(2) + (d[1] as f64).powi(2);
-    let t = if dd == 0.0 {
-        0.0
-    } else {
-        ((w[0] as f64 * d[0] as f64 + w[1] as f64 * d[1] as f64) / dd).clamp(0.0, 1.0)
-    };
-    ((w[0] as f64 - t * d[0] as f64).hypot(w[1] as f64 - t * d[1] as f64)) as i64
-}
-
 /// #9011: a body standing still on a crew's goal line. The crew is walked east, across its crate's line, and its back is
 /// held up by a wall (as above): it is told points aside. A body then comes to stand still on the way on from the
-/// first point told to the goal, and the crew is walked again: held up again, it is told no point told before, nor
-/// where it was held, and from each point now told its front's way on to the goal passes clear of the body. The crew is
-/// carried to that point and on: no carrier comes nearer the body than two bodies keep (less the 50 mm a row may lag).
-/// Before #9011 the way on was checked against walls only, and the same points were told again.
+/// first point told to the goal, four fifths of the way along, and the crew is walked again: it is held up again, the
+/// body is not moved, and no carrier comes nearer the body than two bodies keep (less the 50 mm a row may lag). In
+/// this layout the second hold-up finds no point clear (the walk took the crew further into the wall), on main as with
+/// #9011, so which points are told is checked by the unit test (`engine::body_in_the_way`), not here.
 #[test]
-fn a_body_on_the_goal_line_holds_the_crew_up_and_the_points_told_go_round_it_once() {
+fn a_body_on_the_goal_line_after_a_hold_up_is_kept_clear_and_not_moved() {
     let at = p(0, 8 * M);
     let [back, _] = sim::activity::carry::Load::of(&crate_entry())
         .unwrap()
@@ -1824,7 +1812,6 @@ fn a_body_on_the_goal_line_holds_the_crew_up_and_the_points_told_go_round_it_onc
         got.why.contains("souls:crew-held-up"),
         "held up by the wall: {got:?}"
     );
-    let held = c.at(0);
     let first = told_points(&got.why, crew);
     assert!(!first.is_empty(), "points aside: {got:?}");
     // The body stands still on the way on from the first point told to the goal, four fifths of the way along.
@@ -1847,20 +1834,11 @@ fn a_body_on_the_goal_line_holds_the_crew_up_and_the_points_told_go_round_it_onc
         got.why.contains("souls:crew-held-up"),
         "held up again: {got:?}"
     );
-    let again = told_points(&got.why, crew);
-    println!("told first {first:?}, again {again:?}");
-    for p in &again {
-        for q in first.iter().chain([&[held.x, held.z]]) {
-            let d = distance(Vec3::new(p[0], 0, p[1]), Vec3::new(q[0], 0, q[1]));
-            assert!(d >= 500_000, "{p:?} told again, {d} µm from {q:?}: {got:?}");
-        }
-        let d = to_segment([stood.x, stood.z], *p, [goal.x, goal.z]);
-        assert!(
-            d >= 500_000,
-            "from {p:?} the way on passes {d} µm from the body: {got:?}"
-        );
-    }
-    if let Some(to) = again.first() {
+    println!(
+        "told first {first:?}, again {:?}",
+        told_points(&got.why, crew)
+    );
+    if let Some(to) = told_points(&got.why, crew).first() {
         let step = c.aim(0, Vec3::new(to[0], 0, to[1]));
         c.settle();
         println!("to {to:?}: {step:?}");

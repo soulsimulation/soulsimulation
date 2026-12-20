@@ -700,8 +700,9 @@ pub struct Engine {
     held_boxes: BTreeSet<String>,
     /// #8998: the closed container kinds the world's entries state, by plain kind: a body in one is never named.
     closed: BTreeSet<String>,
-    /// #9011: the points aside each held-up crew was told, and where it was held, so none is told again.
-    aside_told: BTreeMap<Id, Vec<[i64; 2]>>,
+    /// #9011: for each held-up crew, where it was held (never told as a point aside) and the points aside it was told
+    /// (not told again while another point is clear).
+    aside_told: BTreeMap<Id, AsideTold>,
     /// #7136: the kinds whose entry states a load, grips or a raise that does not read, each its `entry.unread`.
     unread: BTreeMap<String, Refusal>,
     /// #8935: the kinds [`held_in_hands`] filled, of the engine's rules and of its activities' rules in that order:
@@ -10089,7 +10090,7 @@ impl Engine {
                     [dx, dz],
                     (l, &bodies, &stood),
                     to,
-                    &told,
+                    (&told.0, &told.1),
                 )
             })
             .unwrap_or_default();
@@ -10129,8 +10130,8 @@ impl Engine {
             ));
         }
         for (a, held, aside) in told_now {
-            let t = self.aside_told.entry(a).or_default();
-            t.push(held);
+            let (h, t) = self.aside_told.entry(a).or_default();
+            h.push(held);
             t.extend(aside);
         }
         out
@@ -10458,7 +10459,7 @@ fn blocked_by(
             u,
             (*l, bodies, &[]),
             goal,
-            &[],
+            (&[], &[]),
         ),
     )
 }
@@ -10488,7 +10489,7 @@ fn clear_aside(
     u: [i64; 2],
     (l, bodies, others): (Vec3, &[[i64; 2]], &[[i64; 2]]),
     to: Option<(Ends, bool)>,
-    told: &[[i64; 2]],
+    (held, told): (&[[i64; 2]], &[[i64; 2]]),
 ) -> Vec<[i64; 2]> {
     let unit = |u: [i64; 2]| {
         let n = apart(Vec3::new(u[0], 0, u[1]), Vec3::ZERO).max(1);
@@ -10540,20 +10541,23 @@ fn clear_aside(
         // #9011: and the load's own sweep, and the carriers', clear of every other body.
         (bodies.iter().all(walks)
             && sim::activity::carry::way(fixed, load, from, shifted, but).is_ok()
-            && sweep_clear(from, shifted, others))
+            && sweep_clear(from, shifted, others, load.half_width))
         .then_some(shifted)
     };
-    let aside = |on: bool| {
+    let near = |list: &[[i64; 2]], p: [i64; 2]| {
+        list.iter()
+            .any(|t| apart(Vec3::new(t[0] - p[0], 0, t[1] - p[1]), Vec3::ZERO) < TOLD_AGAIN)
+    };
+    let aside = |on: bool, fresh: bool| {
         let mut out = Vec::new();
         for d in &moves {
             if out.len() >= 2 {
                 break;
             }
-            // #9011: never a point told before for this crew, nor where it was held before (back and forth).
+            // #9011: never where the crew was held before (back and forth), and a point told before only when no
+            // other is clear.
             let point = [l.x + d[0], l.z + d[1]];
-            if told.iter().any(|t| {
-                apart(Vec3::new(t[0] - point[0], 0, t[1] - point[1]), Vec3::ZERO) < TOLD_AGAIN
-            }) {
+            if near(held, point) || (fresh && near(told, point)) {
                 continue;
             }
             let Some(shifted) = step_clear(*d) else {
@@ -10571,14 +10575,17 @@ fn clear_aside(
         }
         out
     };
-    match to {
-        Some(_) => {
-            let on = aside(true);
-            if on.is_empty() { aside(false) } else { on }
-        }
+    // With a goal, points whose way on is clear first (#5571); a point told before only when nothing else is clear.
+    let tries: &[(bool, bool)] = match to {
+        Some(_) => &[(true, true), (true, false), (false, true), (false, false)],
         // As before #5571: a metre or two aside or back.
-        None => aside(false),
-    }
+        None => &[(false, true), (false, false)],
+    };
+    tries
+        .iter()
+        .map(|(on, fresh)| aside(*on, *fresh))
+        .find(|p| !p.is_empty())
+        .unwrap_or_default()
 }
 
 /// Whether led carry `carry`'s load, its carriers at `from`, is carried clear of `fixed` (but `but`) to where they
@@ -10628,24 +10635,48 @@ fn swing_clear(
     // #9011: each piece clear of every other body too (one standing still on the goal line holds it up again).
     (0..n).all(|k| {
         sim::activity::carry::way(fixed, load, at(k), at(k + 1), but).is_ok()
-            && sweep_clear(at(k), at(k + 1), others)
+            && sweep_clear(at(k), at(k + 1), others, load.half_width)
     })
 }
+
+/// #9011: for a held-up crew, where it was held and the points aside it was told (plan µm).
+type AsideTold = (Vec<[i64; 2]>, Vec<[i64; 2]>);
 
 /// #9011: how near a point aside may come to one told before for the same crew, or to where it was held before, and
 /// still be told (µm): the walk's own tolerance at its goal, and slack.
 const TOLD_AGAIN: i64 = 500_000;
 
 /// #9011: whether a crew whose carriers stand at `a` and step to `b` keeps clear of each body standing at `others`:
-/// the load between them sweeps no nearer than a body's radius, and each carrier's own way no nearer than two bodies
-/// keep. One already nearer (a body the crew is pressed against) only holds it when the step brings it nearer still.
-fn sweep_clear(a: Ends, b: Ends, others: &[[i64; 2]]) -> bool {
+/// the line between the carriers sweeps no nearer than a body's radius and the load's half width (`half_width`, µm,
+/// as `carry_room` keeps a body off a load's side), and each carrier's own way no nearer than two bodies keep. One
+/// already nearer (a body the crew is pressed against) only holds it when the step, or its sweep, brings it nearer
+/// still.
+fn sweep_clear(a: Ends, b: Ends, others: &[[i64; 2]], half_width: i64) -> bool {
     let r = sim::ground::HUMAN_RADIUS * 1000;
+    let m = r + half_width;
     let seg = |p: [i64; 2], q: [i64; 2], o: [i64; 2]| quad_distance(&[p, q, q, p], o);
+    // A cheap reject first: a body farther than the margin from everything the step covers is clear of it.
+    let (lo, hi) = [a.0, a.1, b.0, b.1].iter().fold(
+        ([i64::MAX, i64::MAX], [i64::MIN, i64::MIN]),
+        |(lo, hi), p| {
+            (
+                [lo[0].min(p[0]), lo[1].min(p[1])],
+                [hi[0].max(p[0]), hi[1].max(p[1])],
+            )
+        },
+    );
+    let reach = m.max(2 * r);
     others.iter().all(|&o| {
+        if o[0] < lo[0] - reach
+            || o[0] > hi[0] + reach
+            || o[1] < lo[1] - reach
+            || o[1] > hi[1] + reach
+        {
+            return true;
+        }
         let load = quad_distance(&[a.0, a.1, b.1, b.0], o);
         let (was, now) = (seg(a.0, a.1, o), seg(b.0, b.1, o));
-        let load_ok = load >= r || (was < r && now >= was);
+        let load_ok = load >= m || (was < m && now >= was && load >= was);
         let walk_ok = |p: [i64; 2], q: [i64; 2]| {
             let (start, end) = (seg(p, p, o), seg(q, q, o));
             seg(p, q, o) >= 2 * r
@@ -11365,7 +11396,7 @@ mod aside_tests {
             !swing_clear(&fixed, &load, from, goal, true, &[], &[]),
             "the straight way meets the wall"
         );
-        let before = clear_aside(&fixed, (&load, &[]), from, [1, 0], at, None, &[]);
+        let before = clear_aside(&fixed, (&load, &[]), from, [1, 0], at, None, (&[], &[]));
         assert_eq!(
             before.first(),
             Some(&[0, m]),
@@ -11378,7 +11409,7 @@ mod aside_tests {
             [1, 0],
             at,
             Some((goal, true)),
-            &[],
+            (&[], &[]),
         );
         let first = ([0, m], [-span, m]);
         assert!(
@@ -11947,7 +11978,7 @@ mod body_in_the_way {
                 [1, 0],
                 (Vec3::ZERO, &bodies, others),
                 None,
-                &[],
+                (&[], &[]),
             )
         };
         let none = aside(&[]);
@@ -11990,7 +12021,7 @@ mod body_in_the_way {
             ),
             "from a metre north the way on swings back through it"
         );
-        let aside = |others: &[[i64; 2]], told: &[[i64; 2]]| {
+        let aside = |others: &[[i64; 2]], (held, told): (&[[i64; 2]], &[[i64; 2]])| {
             clear_aside(
                 &fixed,
                 (&load, &[]),
@@ -11998,10 +12029,10 @@ mod body_in_the_way {
                 [1, 0],
                 (Vec3::ZERO, &bodies, others),
                 Some((goal, true)),
-                told,
+                (held, told),
             )
         };
-        let all = aside(&[on_line], &[]);
+        let all = aside(&[on_line], (&[], &[]));
         assert!(!all.is_empty(), "points round it");
         for p in &all {
             let shifted = ([p[0], p[1]], [p[0] - span, p[1]]);
@@ -12010,10 +12041,35 @@ mod body_in_the_way {
                 "from {p:?} the way on is clear of the body: {all:?}"
             );
         }
+        let hw = load.half_width;
         // The load's own sweep: a body in its middle, a metre and a half north, takes away the points north.
         let middle = [-span / 2, 1_500_000];
-        assert!(!sweep_clear(from, ([0, 2 * m], [-span, 2 * m]), &[middle]));
-        assert!(sweep_clear(from, ([0, -2 * m], [-span, -2 * m]), &[middle]));
+        assert!(!sweep_clear(
+            from,
+            ([0, 2 * m], [-span, 2 * m]),
+            &[middle],
+            hw
+        ));
+        assert!(sweep_clear(
+            from,
+            ([0, -2 * m], [-span, -2 * m]),
+            &[middle],
+            hw
+        ));
+        // The load's margin is a body's radius and its half width: a body 0.4 m beyond where the line between the
+        // carriers ends up is within it, one 0.5 m beyond is not.
+        assert!(!sweep_clear(
+            from,
+            ([0, m], [-span, m]),
+            &[[-span / 2, 1_400_000]],
+            hw
+        ));
+        assert!(sweep_clear(
+            from,
+            ([0, m], [-span, m]),
+            &[[-span / 2, 1_500_000]],
+            hw
+        ));
         // Through clear_aside, with no goal: a body 0.6 m north of the load's middle, clear of both carriers' ways, is
         // in the load's own sweep north, so no point north is told.
         let swept = clear_aside(
@@ -12023,21 +12079,53 @@ mod body_in_the_way {
             [1, 0],
             (Vec3::ZERO, &bodies, &[[-span / 2, 600_000]]),
             None,
-            &[],
+            (&[], &[]),
         );
         assert!(
             !swept.is_empty() && swept.iter().all(|p| p[1] <= 0),
             "not north through the body under the load: {swept:?}"
         );
-        // Told once: what was told, and where it was held, are not told again.
-        let first = aside(&[], &[]);
+        // Told once while another point is clear: what was told is not told again, and where the crew was held never.
+        let first = aside(&[], (&[], &[]));
         assert!(!first.is_empty(), "points: {first:?}");
-        let again = aside(&[], &[[0, 0], first[0]]);
+        let again = aside(&[], (&[[0, 0]], &[first[0]]));
         assert!(!again.contains(&first[0]), "{first:?} then {again:?}");
         assert!(again.iter().all(|p| p != &[0, 0]));
+        // The same hold-up asked eight times from one spot is never told to set down while a point is clear: once
+        // every clear point has been told, they are told again, but never a spot where the crew was held.
+        let here = |told: &[[i64; 2]], held: &[[i64; 2]]| {
+            clear_aside(
+                &fixed,
+                (&load, &[]),
+                from,
+                [1, 0],
+                (Vec3::ZERO, &bodies, &[]),
+                None,
+                (held, told),
+            )
+        };
+        let held = [[0, 0], [0, m]];
+        let mut told: Vec<[i64; 2]> = Vec::new();
+        for ask in 0..8 {
+            let now = here(&told, &held);
+            assert!(
+                !now.is_empty(),
+                "ask {ask}: told to set down; told before {told:?}"
+            );
+            assert!(
+                !now.contains(&[0, m]),
+                "ask {ask}: a spot where it was held: {now:?}"
+            );
+            told.extend(now);
+        }
         // Pressed against a body: stepping away is clear, stepping into it is not.
         let pressed = [-span, -550_000];
-        assert!(sweep_clear(from, ([0, m], [-span, m]), &[pressed]));
-        assert!(!sweep_clear(from, ([0, -m], [-span, -m]), &[pressed]));
+        assert!(sweep_clear(from, ([0, m], [-span, m]), &[pressed], hw));
+        assert!(!sweep_clear(from, ([0, -m], [-span, -m]), &[pressed], hw));
+        // A body pressed against the board's edge (0.3 m off its line, within the margin): a step whose sweep would
+        // pass through it is refused, though the load ends farther off; a step away is clear.
+        let edge = [-span / 2, 300_000];
+        assert!(!sweep_clear(from, ([0, m], [-span, m]), &[edge], hw));
+        assert!(sweep_clear(from, ([0, -m], [-span, -m]), &[edge], hw));
     }
 }
