@@ -621,6 +621,17 @@ fn i8774_a_thing_somebody_stands_on_is_not_taken_and_the_refusal_names_them() {
     y.walk(&[(2, (5_000, -3_000))], "Soul 3 under the canopy");
     let under = pick_up(&mut y, 1, canopy, "the canopy, Soul 3 under it");
 
+    for (what, got) in [
+        ("a crew's take, Soul 3 on the sheet", &crew_take),
+        ("a pick-up, Soul 3 on the panel", &hand_take),
+        ("a pick-up by Soul 3, on the panel", &own_take),
+        ("a crew's take, Soul 3 beside the sheet", &crew_beside),
+        ("a pick-up, Soul 3 beside the panel", &hand_beside),
+        ("a pick-up, Soul 3 under the canopy", &under),
+    ] {
+        println!("#8774 {what}: {got:?}");
+    }
+    println!("#8774 the sheet stays {sheet_stays}, the panel stays {panel_stays}");
     for (what, got, body, thing) in [
         ("a crew's take", &crew_take, on_sheet, sheet),
         ("a pick-up", &hand_take, on_panel, panel),
