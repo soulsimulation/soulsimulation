@@ -2165,7 +2165,11 @@ fn i8719_a_hiding_soul_hears_its_line_and_the_speaker_is_told_nothing() {
     assert_eq!(told(&got), want, "in a conversation");
     let got = boxes(Vec::new());
     let plain = got[&a][0].1;
-    assert_eq!(told(&got), [(plain, None), (plain, not), (plain, not)], "in none");
+    assert_eq!(
+        told(&got),
+        [(plain, None), (plain, not), (plain, not)],
+        "in none"
+    );
 }
 
 /// #8719 on an activity that is not a conversation: a hall lecture, whose circle is its kind's role links (B10). The
@@ -2576,5 +2580,10 @@ fn i8962_a_named_soul_not_heard_reads_the_same_hidden_far_kept_out_or_absent() {
     };
     // The one in the open is heard by its partner in a conversation, whom it did not name, on every line.
     assert_eq!(told(open), [(Some(1), Some(false)); 3], "{:?}", got[&open]);
-    assert_eq!(told(hider), [(Some(0), Some(false)); 4], "{:?}", got[&hider]);
+    assert_eq!(
+        told(hider),
+        [(Some(0), Some(false)); 4],
+        "{:?}",
+        got[&hider]
+    );
 }
