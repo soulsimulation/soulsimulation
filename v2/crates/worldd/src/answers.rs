@@ -12418,6 +12418,12 @@ pub fn start<S: Storage + 'static>(
                         if let Some(w) = &c.walkers {
                             w.offer_map(&b, c.replica.version(), 0);
                         }
+                        // #9074: a too-narrow answer names the world's own presets (none: a world that wears none)
+                        b.set_presets(c.wear.iter().flat_map(|w| {
+                            w.catalogue
+                                .presets()
+                                .map(|p| (p.name.clone(), p.build.size))
+                        }));
                         c.bodies = Some(b);
                         // The activities the log holds, so their members speak in them and leave them again (E26).
                         if let (Some(e), Some(b)) = (c.engine.as_mut(), c.bodies.as_mut())

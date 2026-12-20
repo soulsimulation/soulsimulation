@@ -99,6 +99,23 @@ impl Client {
 
     /// The next answer on the socket that is not a progress answer: an act's own answer.
     fn answer(&mut self, verb: &str) -> Result<Vec<u64>, String> {
+        self.answer_said(verb).map_err(|(name, _)| name)
+    }
+
+    /// [`Client::act_within`], a refusal with its words (the answer's field 8, empty when it has none).
+    fn act_said(
+        &mut self,
+        verb: &str,
+        target: Option<Id>,
+        parameters: BTreeMap<u64, Value>,
+        within: i64,
+    ) -> Result<Vec<u64>, (String, String)> {
+        self.send(verb, target, parameters, within);
+        self.answer_said(verb)
+    }
+
+    /// [`Client::answer`], a refusal with its words.
+    fn answer_said(&mut self, verb: &str) -> Result<Vec<u64>, (String, String)> {
         // A progress answer (C20, kind 3 with the µs left) comes before the act's own answer: printed, and read past.
         let a = loop {
             let mut len = [0u8; 4];
@@ -125,14 +142,14 @@ impl Client {
                 .collect()),
             (Some(Value::Uint(2)), _, Some(Value::Text(t))) => {
                 // The refusal's words (what blocked it, where), so a failure names itself (#7721).
-                if let Some(Value::Bytes(w)) = a.get(&8) {
-                    println!(
-                        "{verb}: refused {}: {}",
-                        t.as_str(),
-                        String::from_utf8_lossy(w)
-                    );
+                let words = match a.get(&8) {
+                    Some(Value::Bytes(w)) => String::from_utf8_lossy(w).into_owned(),
+                    _ => String::new(),
+                };
+                if !words.is_empty() {
+                    println!("{verb}: refused {}: {words}", t.as_str());
                 }
-                Err(t.as_str().to_owned())
+                Err((t.as_str().to_owned(), words))
             }
             other => panic!("an answer: {other:?}"),
         }
@@ -10404,4 +10421,100 @@ fn i8809_edens_rack_is_found_by_its_plain_name_and_refuses_another_kind() {
         .expect_err("another kind in the bicycle's stand");
     assert_eq!(no.name, "child-not-admitted", "{other_kind}: {}", no.detail);
     assert!(no.detail.contains("eden:bicycle"), "{}", no.detail);
+}
+
+/// #9074: a large Soul outside the vineyard villa (a two-storey cottage) asks to walk to its upper floor. The cottage's
+/// stair is 950 mm wide and a large body needs 1,120 mm with its clearance, so its walk is refused `spot-none-free`,
+/// and the next step names the world's own presets that fit the stair, from its catalogue (`--bodies`): its medium
+/// preset, then its standard one, never its other large one or an earlier revision (`<preset>@<k>`). The Soul follows
+/// that step (`life:wear` of the first name) and asks again: it walks up, and ends on the upper floor.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i9074_a_large_soul_wears_a_named_preset_and_walks_upstairs() {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let lineage = im.nodes["world"].scope();
+    let villa = facts_id(&text, "region-vineyard-villa");
+    let up = im.nodes[&format!("{villa}/floor-1")];
+    let scratch = std::env::temp_dir().join(format!("eden-i9074-b-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let bodies = scratch.join("bodies.json");
+    let preset = |name: &str, hash: &str, size: &str| {
+        format!(
+            r#"{{"preset":"{name}","hash":"{}","size":"{size}","height":1700,"hover":0}}"#,
+            hash.repeat(32)
+        )
+    };
+    let list = [
+        preset("bulky", "77", "large"),
+        preset("wide", "33", "large"),
+        preset("slim", "66", "medium"),
+        preset("plain", "55", "standard"),
+        preset("plain@1", "44", "standard"),
+    ];
+    std::fs::write(
+        &bodies,
+        format!(
+            r#"{{"format":"souls/bodies/1","bodies":[{}]}}"#,
+            list.join(",")
+        ),
+    )
+    .unwrap();
+    let (served, dir, _) = seed_and_serve(
+        &facts,
+        &format!("{root}/content/kinds"),
+        &["--bodies", bodies.to_str().unwrap()],
+        "71.0,-142.0",
+        "i9074",
+        &[],
+    );
+    let mut soul = reconnect(&dir, 1, 0, lineage);
+    soul.0
+        .set_read_timeout(Some(Duration::from_secs(400)))
+        .unwrap();
+    soul.act(JOIN, None, BTreeMap::new())
+        .expect("born outside the villa");
+    let wear = |name: &str| {
+        BTreeMap::from([(
+            1,
+            Value::Map(BTreeMap::from([(
+                worldd::words::WORDS,
+                Value::Bytes(name.as_bytes().to_vec()),
+            )])),
+        )])
+    };
+    soul.act(skills::wear::VERB, None, wear("bulky"))
+        .expect("wears the large preset");
+    let first = soul.act_said("eden:walk", Some(up), BTreeMap::new(), 300_000_000);
+    println!("large, upstairs: {first:?}");
+    let (name, words) = first.expect_err("a large body cannot go up the stair");
+    let worn = soul.act(skills::wear::VERB, None, wear("slim"));
+    println!("wear slim: {worn:?}");
+    let second = soul.act_said("eden:walk", Some(up), BTreeMap::new(), 300_000_000);
+    println!("slim, upstairs: {second:?}");
+    std::thread::sleep(Duration::from_secs(1));
+    let end = end_pose(&dir);
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert_eq!(name, "spot-none-free");
+    for said in [
+        "link-too-narrow",
+        "the flight of stairs is 950 mm wide",
+        "next: no way there fits a large body, so walk somewhere else, or wear a smaller body: wear slim or wear plain",
+    ] {
+        assert!(words.contains(said), "the answer says \"{said}\": {words}");
+    }
+    for never in ["bulky", "wide", "@1", "<preset>"] {
+        assert!(
+            !words.contains(never),
+            "the answer names no {never}: {words}"
+        );
+    }
+    worn.expect("the named step is followed: the medium preset is worn");
+    second.expect("then the walk upstairs is done");
+    let (node, _) = end.expect("the body's end");
+    assert_eq!(node, up, "on the villa's upper floor");
 }

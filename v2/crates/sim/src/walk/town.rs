@@ -5282,11 +5282,12 @@ impl<'a> View<'a> {
     }
 
     /// #8950: the first link on `legs` (a route a body of another class takes) too narrow for this view's class, said
-    /// as a route refused for it says it ([`Map::too_narrow_words`]).
-    pub fn too_narrow_on(&self, legs: &[Leg]) -> Option<String> {
-        legs.iter()
-            .filter_map(|l| l.link)
-            .find_map(|id| self.map.too_narrow_words(id))
+    /// as a route refused for it says it ([`Map::too_narrow_words`]), with its width, µm (#9074: which bodies fit it).
+    pub fn too_narrow_on(&self, legs: &[Leg]) -> Option<(String, i64)> {
+        legs.iter().filter_map(|l| l.link).find_map(|id| {
+            let words = self.map.too_narrow_words(id)?;
+            Some((words, self.map.link_width(id)?))
+        })
     }
 
     /// The legs a form's walk takes from where `body` stands to `goal` (µm, `node`'s frame), across the links on the
