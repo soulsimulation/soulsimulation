@@ -1727,7 +1727,9 @@ fn stance_reaches(feet: Vec3, line: &[Vec3], hands: [Vec3; 2]) -> bool {
 
 /// Turns each body of `turn` that stands to face the middle of `members` (#423): `middle` when the world set it (an
 /// activity with places: the node its members stand on and the point there), else the middle of where its members
-/// are in its own frame: itself, each standing on its floor, and each seated at the thing it sits in (on the level).
+/// are in its own frame: itself, each standing on its floor, and each seated where it sits (on the level: its place as
+/// [`sim::setdown::body_on`] has it, the slot's point from the thing or its entry `points`; #8844, never the thing's
+/// origin; one whose place is not known, a thing on its own course or no point anywhere, is left out).
 /// With two members that middle lies the way the other is, so two face each other. Its facing input, set by a driver
 /// of its legs as a walk's end sets it (`Bodies::turn_to`). A seated body keeps its seat's facing; one with no other
 /// member to face, within [`sim::controller::FACE_NEAR`] of the middle, or whose legs something else drives (a walk,
@@ -1738,6 +1740,7 @@ fn face_middle(
     turn: &[Id],
     members: &[Id],
     middle: Option<(Id, Vec3)>,
+    (points, now): (&sim::setdown::Points, Micros),
 ) {
     for &body in turn {
         let Some(m) = c.body(body).filter(|m| m.pose.frame.slot.is_none()) else {
@@ -1756,7 +1759,13 @@ fn face_middle(
                     .filter_map(|&o| {
                         let b = c.body(o)?;
                         if b.pose.frame.slot.is_some() {
-                            replica::select::origin_in(tree, b.pose.frame.node, frame).ok()
+                            let f = b.pose.frame;
+                            if sim::setdown::carried_away(tree, f, now) {
+                                return None;
+                            }
+                            let at = sim::setdown::body_on(tree, f, b.pose.position, points, now)
+                                .ok()?;
+                            replica::select::point_in(tree, f.node, at, frame).ok()
                         } else {
                             (sim::index::place_of(b).0 == node).then_some(b.pose.position)
                         }
@@ -2076,6 +2085,11 @@ impl Engine {
             held_in_hands(&mut rules.kinds, entries, filled);
         }
         self.entries = Arc::clone(entries);
+        // #8844: a give reaches a taker seated where the entries put it
+        let given = Arc::clone(entries);
+        self.activities.slot_points = Some(Arc::new(move |t: &Tree, thing, slot| {
+            crate::edit_places::point_of(t, &given, thing, slot)
+        }));
         self.held_boxes = crate::assembly::held_box_kinds(entries);
         self.closed = crate::assembly::closed_kinds(entries);
         self.loads = stated.loads;
@@ -2520,16 +2534,17 @@ impl Engine {
     /// Members turn to face their activity's middle (#423, [`sim::activity::Activities::turns`]): two who begin a
     /// conversation (or any activity with no places) face each other, a group faces its middle as it begins and as
     /// another joins it, and a member of one with places left where it stands faces the middle its places are round.
-    fn face_middles(&mut self, tree: &Tree, c: &mut Controller) {
+    fn face_middles(&mut self, tree: &Tree, c: &mut Controller, now: Micros) {
+        let points = |thing, slot| crate::edit_places::point_of(tree, &self.entries, thing, slot);
         for t in self.activities.turns() {
-            face_middle(c, tree, &t.bodies, &t.members, t.middle);
+            face_middle(c, tree, &t.bodies, &t.members, t.middle, (&points, now));
         }
     }
 
     /// The roles' moves of the activities just started, aimed by each member at the other (0.134 T1). A refused one
     /// is left out, and the member plays its role without it.
     fn begin_moves(&mut self, tree: &mut Tree, c: &mut Controller, now: Micros) {
-        self.face_middles(tree, c);
+        self.face_middles(tree, c, now);
         let bodies = self.activities.beginning();
         if bodies.is_empty() {
             return;
@@ -3607,7 +3622,11 @@ impl Engine {
                     // #5612: what a put's step of its own carrier just clear of its part is judged against, read only
                     // when one is tried: how another body is, and the fixed geometry with every part seated on it.
                     let seated = std::cell::OnceCell::new();
+                    let entries = self.entries.clone();
                     let around = crate::assembly::Around {
+                        points: &|t, thing, slot| {
+                            crate::edit_places::point_of(t, &entries, thing, slot)
+                        },
                         level: &|w| level_pass(bodies, town, ground, w),
                         body: &|b| {
                             let lies = bodies.input(b)?.stance == sim::controller::Stance::Lie;
@@ -3863,7 +3882,13 @@ impl Engine {
                                             let seated = std::cell::OnceCell::new();
                                             let loads = &self.loads;
                                             let bodies = &*c;
+                                            let entries = self.entries.clone();
                                             let around = crate::assembly::Around {
+                                                points: &|t, thing, slot| {
+                                                    crate::edit_places::point_of(
+                                                        t, &entries, thing, slot,
+                                                    )
+                                                },
                                                 level: &|w| level_pass(bodies, town, ground, w),
                                                 body: &|b| {
                                                     let lies = bodies.input(b)?.stance
@@ -9556,7 +9581,7 @@ impl Engine {
             self.activities.left_off(a, b);
         }
         // #423: one left where it stands turns to its activity's middle now.
-        self.face_middles(live, c);
+        self.face_middles(live, c, now);
         if taken.placed.is_empty() && taken.off.is_empty() {
             return;
         }

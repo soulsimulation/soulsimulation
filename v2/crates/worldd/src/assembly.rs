@@ -1029,6 +1029,9 @@ pub struct Around<'a> {
     /// crew's ground, through no box at a body's height ([`walk_clear`] of the ground's fixed geometry with every part
     /// seated on it, in whatever holds it).
     pub clear: &'a dyn Fn(&Tree, Vec3, Vec3, i64) -> bool,
+    /// #8844: a slot's point as its thing's entry gives it (`edit_places::point_of`), for a body seated in a place its
+    /// thing lists no point for; [`sim::setdown::body_on`] reads it.
+    pub points: &'a dyn Fn(&Tree, Id, u64) -> Option<sim::setdown::Given>,
 }
 
 /// The radius of `body`'s size class, mm, as the world's controller has its build (#7230): a step is judged by the
@@ -1306,8 +1309,10 @@ struct Other {
 /// body left out for its height could be stepped onto, as a carrier's own height changes along its walk and the crew's
 /// carriers can stand at different ones. A moving one is where its last sample has carried it since. One that lies, or
 /// is in a slot (seated, lying or riding), reaches its whole height and its radius from its node, whichever way it lies
-/// and wherever along it its node is; any other its radius. None when a body cannot be placed or the controller has
-/// none such: no new point is taken then, never a guess.
+/// and wherever along it its node is; any other its radius. A seated one is where [`sim::setdown::body_on`] has it
+/// (#8844: its slot's point from the thing or, where the thing lists none, from its entry). None when a body cannot be
+/// placed (no point for its slot, or a thing it is on away on its own course) or the controller has none such: no new
+/// point is taken then, never a guess.
 fn others(
     tree: &Tree,
     ground: Id,
@@ -1330,6 +1335,23 @@ fn others(
         let place = n.place()?;
         let seated = n.slot().is_some();
         let at = match (seated, n.moved()) {
+            (true, _) => {
+                let thing = n.parent()?;
+                let frame = Frame {
+                    node: thing,
+                    slot: n.slot(),
+                };
+                if sim::setdown::carried_away(tree, frame, now) {
+                    return None;
+                }
+                let points = |t: Id, k: u64| (around.points)(tree, t, k);
+                let local =
+                    sim::setdown::body_on(tree, frame, place.position, &points, now).ok()?;
+                xform_to(tree, tree.handle(thing)?, g)
+                    .ok()?
+                    .point(local)
+                    .ok()?
+            }
             (false, Some(m)) => {
                 // A moving body writes a sample at least every 0.2 s of world time.
                 let since = i128::from((now - m.at).clamp(0, 1_000_000));
@@ -5003,6 +5025,7 @@ mod tests {
                     (b == w.stranger).then_some((false, replica::kinds::sizes::Build::STANDARD))
                 },
                 clear: &|_, _, _, _| true,
+                points: &|_, _, _| None,
             };
             let is_body = |k: &str| replica::world_model::plain(k) == "test:walker";
             let within = |closed: &dyn Fn(&str) -> bool| {
@@ -6471,6 +6494,8 @@ mod tests {
         now: Micros,
         /// Whether its take held the frame straight up where it stood (#6152, [`Taken::held`]).
         straight: bool,
+        /// #8844: the point the holder's entry gives its slot 7, for a holder that lists none ([`Rests::SeatOfNoPoint`]).
+        given: Option<Vec3>,
     }
 
     /// Half the frame's width: where each carrier holds its edge, µm from its middle.
@@ -7033,6 +7058,7 @@ mod tests {
                 rise: [0, 0],
                 now: 3_000,
                 straight,
+                given: None,
             })
         }
 
@@ -7116,6 +7142,11 @@ mod tests {
                             (b == self.stranger).then_some((self.lies, build))
                         },
                         clear: &|_, _, _, _| self.open,
+                        points: &|_, _, slot| {
+                            self.given
+                                .map(|at| sim::setdown::Given { at, stand: at })
+                                .filter(|_| slot == 7)
+                        },
                     },
                 )
                 .map(|(_, walks)| walks)
@@ -7268,16 +7299,19 @@ mod tests {
             level: &|_| true,
             body: &|_| Some((false, large)),
             clear: &|_, _, _, _| true,
+            points: &|_, _, _| None,
         };
         let as_standard = Around {
             level: &|_| true,
             body: &|_| Some((false, standard)),
             clear: &|_, _, _, _| true,
+            points: &|_, _, _| None,
         };
         let unknown = Around {
             level: &|_| true,
             body: &|_| None,
             clear: &|_, _, _, _| true,
+            points: &|_, _, _| None,
         };
         assert_eq!(radius_of(&as_large, body), 500);
         assert_eq!(radius_of(&as_standard, body), sim::ground::HUMAN_RADIUS);
@@ -7860,6 +7894,40 @@ mod tests {
         let put = world(Rests::Slot).put(span, feet);
         put.expect("placed, it is in nobody's way");
         refused_as_before(&mut world(Rests::SeatOfNoPoint), "a body with no place");
+    }
+
+    /// #8844: a body seated in a place its thing lists no point for, whose entry gives one (a stage's, a bench's: the
+    /// places of 85 shipped kinds), is where that point has it: far off it stops nobody (on main it stopped every step
+    /// of every crew on its ground), and near it keeps the room a seated body keeps, a micrometre nearer turned.
+    #[test]
+    fn i8844_a_body_in_a_place_its_entry_gives_counts_there() {
+        let (span, feet, out) = STUCK;
+        let line = [1_000_000, 0];
+        let given = Some(Vec3::new(-300_000, 500_000, 0));
+        let world = |at: Vec3| {
+            let mut w =
+                PutWorld::resting(sim::ground::scene::GROUND, at, line, Rests::SeatOfNoPoint);
+            w.given = given;
+            w
+        };
+        world(Vec3::new(900_000_000, 0, 900_000_000))
+            .put(span, feet)
+            .expect("placed by its entry, it is in nobody's way");
+        let room = 2_310_000;
+        let at = |out: i64| Vec3 {
+            y: 450_000,
+            ..beyond(out, 0)
+        };
+        let mut w = world(at(room));
+        let walks = w.put(span, feet).expect("just clear");
+        assert_eq!(w.ends(feet, &walks), [out, feet[1]], "just clear");
+        let mut near = world(at(room - 1));
+        turned_clear_of(
+            &mut near,
+            at(room - 1),
+            room,
+            "a place whose entry gives its point",
+        );
     }
 
     /// #5612: a moving body counts where its last sample has carried it by the put, not where the sample was: one

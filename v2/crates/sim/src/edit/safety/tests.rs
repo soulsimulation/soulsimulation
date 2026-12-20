@@ -815,6 +815,61 @@ fn a_solid_placed_through_an_occupied_seat_is_refused_in_use() {
     assert_eq!(w.check(creator(), vec![c], &[]).1, vec![]);
 }
 
+/// #8844: a body held in a place its thing lists no point for (a stage's: here slot 2 of a stage turned a quarter, its
+/// place 3 m from its origin) is judged where its seat holds it, not passed over: a crate over it is refused in use (on
+/// main it went through), one over the stage's origin and clear of it is not, and with no seat to say where it is, a
+/// crate near the stage is refused rather than let through.
+#[test]
+fn i8844_a_box_over_a_body_in_a_place_its_thing_lists_no_point_for_is_refused() {
+    let mut w = world();
+    let g = w.ground;
+    let at = Vec3::new(-5 * M, 0, -10 * M);
+    let mut pose = on(g, at, surface(g));
+    pose.orientation = Quat::from_yaw_mdeg(90_000).unwrap();
+    let (stage, c) = w.new_holder(pose);
+    w.setup(vec![c]);
+    // Its place, as its entry gives it and the world's seats hold it: 3 m off the stage's origin, on the open ground.
+    let place = Vec3::new(at.x + 3 * M, 0, at.z);
+    let rise = rise_at(stage, place, g, (1_000, false), Build::STANDARD);
+    let sitter = Who {
+        pose: in_slot(stage, 2),
+        rise: Some(Arc::clone(&rise)),
+        ..standing(1, g, Vec3::ZERO)
+    };
+    let crate_at = |w: &mut W, p: Vec3| {
+        w.new_box(on(g, p, surface(g)), &[solid(0, 0, 300, 300, 1_500)])
+            .1
+    };
+    let c = crate_at(&mut w, place);
+    let (_, v) = w.check(creator(), vec![c], std::slice::from_ref(&sitter));
+    print("a crate over a stage's sitter", &v);
+    assert_eq!(
+        v.iter()
+            .map(|u| (u.name, u.soul, u.thing))
+            .collect::<Vec<_>>(),
+        vec![(IN_USE, sitter.soul, Some((stage, Use::In)))]
+    );
+    // Over the stage's origin, 3 m from her: no business of hers.
+    let c = crate_at(&mut w, at);
+    assert_eq!(
+        w.check(creator(), vec![c], std::slice::from_ref(&sitter)).1,
+        vec![]
+    );
+    // Where she is is not known (no seat holds her): near the stage, refused, never passed over; far off, let through.
+    let unknown = Who {
+        rise: None,
+        ..sitter.clone()
+    };
+    let c = crate_at(&mut w, at);
+    let (_, v) = w.check(creator(), vec![c], std::slice::from_ref(&unknown));
+    assert_eq!(
+        v.iter().map(|u| (u.name, u.thing)).collect::<Vec<_>>(),
+        vec![(IN_USE, Some((stage, Use::In)))]
+    );
+    let c = crate_at(&mut w, Vec3::new(at.x + 25 * M, 0, at.z));
+    assert_eq!(w.check(creator(), vec![c], &[unknown]).1, vec![]);
+}
+
 #[test]
 fn a2_a_body_partway_through_a_doorway_or_on_a_stair_is_refused() {
     let mut w = world();
