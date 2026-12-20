@@ -381,3 +381,201 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
     }
     drop(served);
 }
+
+/// #8910: a crew outside any build sets its load down, and the world stops after the load lands but before its goal
+/// ends (its log cut there). The restarted world reads whether the crew has held anything since its goal was named
+/// from its node (`sim::activity::carry::F_HELD`, `[1]` from its first hold): it has, and nothing is in its slot, so
+/// it set its load down, and its goal ends at the first tick, as it would have. (Before, it was taken as holding its
+/// load still, and the goal stayed for good.) Then a goal named with no load, the crew holding nothing (`F_HELD`
+/// `[]`): an ordinary restart keeps it, as nothing else in the world tells it from a load set down.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crew_restarted_after_setting_its_load_down_ends_its_goal() {
+    let d = scratch("crestore");
+    let (facts, slots) = bay_world(&d);
+    let socket = d.join("s");
+    let (dir, ids, served) = seed_and_serve(&d, &facts, (36, -20), &socket, 2);
+    served.line("listening ", 180);
+    let im = import_eden::load(&facts).unwrap();
+    let (ground, bay, beam) = (
+        im.nodes["ground"],
+        im.nodes["site-bay"],
+        im.nodes["yard-beam-4"],
+    );
+    let lineage = im.nodes["world"].scope();
+    let (url, tokens) = gateway(&socket, &ids).await;
+    let (mut a, mut b) = (
+        Soul::connect(&url, ids[0], lineage, &tokens[0]).await,
+        Soul::connect(&url, ids[1], lineage, &tokens[1]).await,
+    );
+    let l = Load::of(&construction("rack_beam.json")).unwrap();
+    let [back, front] = l.places();
+    let (pf, pb) = (spot(beam_at(), front, true), spot(beam_at(), back, true));
+    a.act("eden:walk", ground, point(pf))
+        .await
+        .expect("Soul 1 walks to the beam's front");
+    b.act("eden:walk", ground, point(pb))
+        .await
+        .expect("Soul 2 walks to the beam's back");
+    let partner = body_of(&dir, b.id);
+    let offered = a
+        .act(
+            "activity:offer",
+            ground,
+            BTreeMap::from([
+                (1, carry_kind(&dir)),
+                (2, Value::Text(Name::new(FRONT).unwrap())),
+                (3, Value::Array(vec![partner.to_value()])),
+            ]),
+        )
+        .await
+        .expect("the crew offered");
+    let crew = carry_made(&dir, &offered);
+    let goal = BTreeMap::from([
+        (1, bay.to_value()),
+        (2, Value::Uint(slots["beam_low_l"])),
+        (3, beam.to_value()),
+    ]);
+    a.act("carry:goal", crew, goal)
+        .await
+        .expect("the crew's goal and load");
+    b.act("activity:accept", crew, BTreeMap::new())
+        .await
+        .expect("Soul 2 accepts");
+    let said = ready_n(&dir, crew, 1, 20).await;
+    assert_eq!(said.len(), 1, "ready of the beam: {said:?}");
+    a.act("part:take", crew, BTreeMap::from([(1, beam.to_value())]))
+        .await
+        .expect("the crew takes the beam");
+    let empty = Some(Value::Array(Vec::new()));
+    let end = Instant::now() + Duration::from_secs(20);
+    while last_set(&dir, crew, F_LOAD) != empty {
+        assert!(Instant::now() < end, "the load field cleared once it holds");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    a.act("carry:set-down", crew, BTreeMap::new())
+        .await
+        .expect("set down");
+    let end = Instant::now() + Duration::from_secs(20);
+    while last_set(&dir, crew, F_GOAL) != empty {
+        assert!(Instant::now() < end, "the goal ends once the beam is down");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let sent = a.sequence;
+    drop((a, b));
+    drop(served);
+
+    // The log cut after the beam's landing, before the goal's end: each record's end, and which records hold each.
+    let path = dir.join("log");
+    let bytes = std::fs::read(&path).unwrap();
+    let r = sim::log::recover(&bytes).unwrap();
+    let (mut at, mut ends) = (r.start, Vec::new());
+    let (mut landed, mut ended) = (None, None);
+    for (i, rec) in r.records.iter().enumerate() {
+        at += sim::log::HEAD_LEN + rec.len();
+        ends.push(at);
+        if sim::recorder::is_input(rec) {
+            continue;
+        }
+        let Ok(p) = Part::read(rec) else { continue };
+        for e in &p.effects {
+            if ended.is_some() {
+                break;
+            }
+            let changes = match &e.body {
+                // A load moves between the ground and a crew's hands by a transfer inside the world.
+                Body::Transfer(TransferRec::Leave { node, .. }) if *node == beam => {
+                    landed = Some(i);
+                    continue;
+                }
+                Body::Changes(cs) => cs,
+                _ => continue,
+            };
+            for c in changes {
+                match &c.change {
+                    Change::Reparent { node, .. } if *node == beam => landed = Some(i),
+                    Change::Set {
+                        node, field, to, ..
+                    } if *node == crew && *field == F_GOAL && Some(to) == empty.as_ref() => {
+                        ended = Some(i)
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let (landed, ended) = (
+        landed.expect("the beam landed"),
+        ended.expect("the goal ended"),
+    );
+    println!("#8910: the beam landed in record {landed}, the goal ended in record {ended}");
+    assert!(
+        landed < ended,
+        "the landing before the goal's end, in its own record"
+    );
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_len(ends[ended - 1] as u64).unwrap();
+    drop(file);
+    // A start reads from its newest checkpoint (`ckpt-<record>`): one past the cut goes with the records it follows.
+    let past: Vec<std::path::PathBuf> = std::fs::read_dir(dir.join("checkpoints"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            name.strip_prefix("ckpt-")
+                .and_then(|n| n.parse::<usize>().ok())
+                .is_some_and(|n| n > ended)
+        })
+        .collect();
+    println!("#8910: checkpoints past the cut: {past:?}");
+    for p in past {
+        std::fs::remove_file(p).unwrap();
+    }
+    assert!(
+        matches!(last_set(&dir, crew, F_GOAL), Some(Value::Array(v)) if v.len() == 2),
+        "the cut log keeps the goal"
+    );
+
+    // The world restarts on that log: the goal ends at once, the beam where it was set down.
+    let socket2 = d.join("s2");
+    let served = super::grips::serve_again(&dir, &socket2);
+    served.line("listening ", 180);
+    let end = Instant::now() + Duration::from_secs(20);
+    while last_set(&dir, crew, F_GOAL) != empty {
+        assert!(
+            Instant::now() < end,
+            "the goal of a crew that set its load down ends after the restart"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // A goal named with no load, the crew holding nothing: it has not held since, so a restart keeps its goal. Nothing
+    // in the world but its node's word tells it from a crew that took its load and set it down.
+    let (url, tokens) = gateway(&socket2, &ids).await;
+    let mut a = Soul::connect(&url, ids[0], lineage, &tokens[0]).await;
+    let _b = Soul::connect(&url, ids[1], lineage, &tokens[1]).await;
+    a.sequence = sent + 10;
+    let bare = BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(slots["beam_low_l"]))]);
+    a.act("carry:goal", crew, bare)
+        .await
+        .expect("a goal naming no load");
+    let named = Some(Value::Array(vec![
+        bay.to_value(),
+        Value::Uint(slots["beam_low_l"]),
+    ]));
+    assert_eq!(last_set(&dir, crew, F_GOAL), named, "the goal named again");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    drop((a, _b));
+    drop(served);
+    let socket3 = d.join("s3");
+    let served = super::grips::serve_again(&dir, &socket3);
+    served.line("listening ", 180);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        last_set(&dir, crew, F_GOAL),
+        named,
+        "a crew that has held nothing since its goal keeps it through a restart"
+    );
+    drop(served);
+}

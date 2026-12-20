@@ -110,6 +110,10 @@ const LACKS: [(Mask, &str); 4] = [
     (SWIM, "link-needs-swim"),
 ];
 
+/// #9074: the next step a too-narrow link's words end with ([`Map::too_narrow_words`]), after "walk somewhere else".
+/// A world that holds a body catalogue says it in its own presets' names, or that none fits (worldd `bodies.rs`).
+pub const WEAR_STEP: &str = ", or wear a smaller body";
+
 /// #9040: whether a route's refusal `e` is a missing way, not a body off its ground or lacking an ability: `no-route`
 /// naming no ability the body lacks (`link-needs-*`, or `door-needs-hands` at a shut door), or the raised top a
 /// `no-route` is said as when the way's end is high over the ground (`crate::walk::town::TOP_TOO_HIGH`: a building's
@@ -2678,13 +2682,13 @@ impl Map {
             crate::links::Kind::Stairs => "flight of stairs".to_owned(),
             k => format!("{k:?}").to_lowercase(),
         };
-        let size = self.size.name();
+        // #9074: short enough that an answer's detail (`replica::intents::DETAIL_MOST`, 240 bytes) holds the next step
+        // whole, with the world's presets named in it (worldd `bodies.rs`): before, the step was the part cut.
         format!(
-            ": the {what}{door} is {} mm wide; a {size} body is {} mm wide, {} mm with its clearance; next: no way \
-             there fits a {size} body, so walk somewhere else, or wear a smaller body: wear \
-             <preset> of a smaller class",
+            ": the {what}{door} is {} mm wide; a {} body needs {} mm with its clearance; next: walk somewhere \
+             else{WEAR_STEP}",
             link.width / 1000,
-            2 * r,
+            self.size.name(),
             2 * (r + MARGIN)
         )
     }
