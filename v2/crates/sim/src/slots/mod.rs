@@ -660,9 +660,20 @@ impl<G: Reach> Reach for Over<'_, G> {
     }
 }
 
-/// How far apart `a` and `b` are across the floor, as a glide between them is timed: the larger of the x and z gaps, µm.
+/// How far apart `a` and `b` are across the floor, as the nearest free place to a body is chosen: the larger of the x
+/// and z gaps, µm.
 fn far_between(a: Vec3, b: Vec3) -> i64 {
     a.minus(b).map_or(i64::MAX, |d| d.x.abs().max(d.z.abs()))
+}
+
+/// How far apart `a` and `b` are across the floor in a straight line, µm, as a glide between them is timed
+/// ([`step_off_time`]): on a diagonal the larger axis gap is as little as 1/√2 of it, and a glide timed by that peaked
+/// at 1.4 times a walk (#9035).
+fn plan_between(a: Vec3, b: Vec3) -> i64 {
+    a.minus(b).map_or(i64::MAX, |d| {
+        let (x, z) = (i128::from(d.x), i128::from(d.z));
+        i64::try_from((x * x + z * z).isqrt()).unwrap_or(i64::MAX)
+    })
 }
 
 /// The stand point of place `k` of seat `at` (#5883): the seat's stand point moved by the place's offset, turned as
@@ -1120,10 +1131,16 @@ pub const STEP_OFF: Micros = 600_000;
 /// boarded from, a punt's and its plank) is stepped off at walking pace, never slid there in [`STEP_OFF`] (4.5 m in 0.6 s
 /// was 7.5 m/s, faster than any gait).
 pub fn step_off_time(len: i64) -> Micros {
+    STEP_OFF.max(walk_glide_time(len))
+}
+
+/// How long an eased glide over `len` µm takes so that at its fastest, 1.5 times its mean, it moves at a walk
+/// ([`crate::gaits::WALK`]): `3 × len ÷ (2 × walk)`.
+fn walk_glide_time(len: i64) -> Micros {
     let speed = crate::gaits::WALK.speed.unsigned_abs().max(1);
     let walked = 3 * u128::from(len.unsigned_abs()) * 1_000_000;
     let walked = walked.div_ceil(2 * u128::from(speed));
-    STEP_OFF.max(Micros::try_from(walked).unwrap_or(Micros::MAX))
+    Micros::try_from(walked).unwrap_or(Micros::MAX)
 }
 
 /// The world's carry of a climb out (E11d) or of its rest after a restart: along a straight line to `to` on `floor` at
@@ -2780,10 +2797,18 @@ impl Slots {
         let rise = Self::raised(c, at, spot, r.body, r.stance);
         // A line of holds is climbed from where the body stands on the place's floor, through each hold, to its place
         // (#7373): the start-up lasts as long as that climb takes.
+        // A sit's glide onto its place across its floor over the start-up ([`Slots::glide_on`]) keeps to a walk at its
+        // fastest as a step off does (#9035): a start-up too short for it waits as long as that glide takes.
+        let across = || {
+            let b = c.body(r.body)?;
+            let d = at.facing.rotate(at.spot(spot)).ok()?;
+            let len = plan_between(b.pose.position, Vec3::new(at.point.x + d.x, 0, at.point.z + d.z));
+            (b.pose.frame.node == at.floor && len >= STEP_OFF_MIN).then(|| walk_glide_time(len))
+        };
         let paced = climb
             .as_ref()
             .map(|(pts, _)| holds::up_time(pts))
-            .or_else(|| rise.map(|(top, y)| climb_glide(top - y)))
+            .or_else(|| rise.map(|(top, y)| climb_glide(top - y)).max(across()))
             .filter(|&least| r.mv.phases.first().is_some_and(|p| p.length < least))
             .map(|least| {
                 let mut mv = r.mv.clone();
@@ -2962,7 +2987,7 @@ impl Slots {
                     crate::controller::Glide {
                         to,
                         from_at: at,
-                        by: at.saturating_add(step_off_time(far_between(to, p))),
+                        by: at.saturating_add(step_off_time(plan_between(to, p))),
                         land: None,
                     },
                 )?;
@@ -4092,7 +4117,7 @@ impl Slots {
             let to = at.spot(left.2);
             let far = c
                 .body(h.body)
-                .map_or(0, |b| far_between(b.pose.position, to));
+                .map_or(0, |b| plan_between(b.pose.position, to));
             let _ = c.glide(
                 h.body,
                 crate::controller::Glide {
