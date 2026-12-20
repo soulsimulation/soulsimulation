@@ -1,6 +1,6 @@
-//! A follow whose leader crossed a link (#7183). A standing `souls:follow` along a trail (`sim::orders`,
-//! `skills::close::Follow`) walks the points its leader stood on by velocity, in close quarters: it never crosses a
-//! link. When the leader stands on another node than its follower (through a doorway, up a stair), the world pauses
+//! A follow whose leader crossed a link (#7183). A standing `souls:follow` along a trail or beside its leader
+//! (`sim::orders`, `skills::close::Follow`; #9121: hand in hand) walks by velocity, in close quarters: it never
+//! crosses a link. When the leader stands on another node than its follower (through a doorway, up a stair), the world pauses
 //! the follow and gives the follower one planned walk to where the leader stands, by the town's route as any walk:
 //! shut doors asked to open under their rules, narrow links taken in turns, other bodies' room, support and
 //! admission all as a walk's. When the walk has brought it onto its leader's node the follow takes up the trail again
@@ -140,12 +140,10 @@ impl Walks {
         let open: Vec<(Id, Id, Id, replica::effects::Actor)> = b
             .orders
             .opened()
+            // A place at an offset is a carry crew's: its way through a door is its carry's, not a walk of its own.
             .filter_map(|o| match o.what {
                 What::Follow {
-                    leader,
-                    beside: None,
-                    at: None,
-                    ..
+                    leader, at: None, ..
                 } if !self.going.contains_key(&o.body) => Some((o.body, leader, o.intent, o.actor)),
                 _ => None,
             })

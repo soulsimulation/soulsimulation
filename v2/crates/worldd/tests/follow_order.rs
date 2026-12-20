@@ -1,6 +1,7 @@
 //! #7183: a Soul's own standing `souls:follow` on another body, on N2's test world with the real town, planner and
 //! controller. The world, not the agent, keeps the follower on its leader: along the leader's trail on one floor, by a
-//! planned walk through a doorway when the leader stands on another, and it stops by name where it cannot go on.
+//! planned walk through a doorway when the leader stands on another (a follower beside its leader too, #9121), and it
+//! stops by name where it cannot go on.
 //!
 //! `cargo test -p worldd --test follow_order -- --nocapture` prints each case's numbers.
 use std::collections::BTreeMap;
@@ -334,6 +335,73 @@ fn a_follower_goes_through_a_doorway_after_its_leader() {
         "near its leader: {} µm",
         apart(l.1, f.1)
     );
+    assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
+}
+
+/// #9121: walking hand in hand through a doorway and back out. The follower keeps a place 0.8 m beside its leader
+/// (`souls:follow` with a place beside). The leader walks from the open ground into the hall, then back out. Each time
+/// the leader stands on the other floor the world walks the follower after it through the doorway, and the follower
+/// takes its place beside it again there: the follow never lets go (main: `souls:follow-lost-place` once the leader is
+/// through the door), the follower ends on the open ground beside its leader, and it is walked, never placed.
+#[test]
+fn a_follower_beside_its_leader_goes_through_a_doorway_and_back_out_with_it() {
+    let (mut b, ground, hall) = world(
+        (false, Vec3::new(2 * M, 0, 36 * M)),
+        (false, Vec3::new(1_200_000, 0, 36 * M)),
+        Size::Standard,
+    );
+    let mut walks = Walks::default();
+    let (mut now, mut next) = (0, 1_000);
+    let beside = BTreeMap::from([(3, Value::Uint(800_000))]);
+    worldd::orders::accept(&mut b, &follow(beside), id(2), id(100), now).unwrap();
+    let (mut pauses, mut step) = (0_u32, 0_i64);
+    for (n, (node, to)) in [
+        (hall, Vec3::new(5 * M, 0, -14 * M)),
+        (ground, Vec3::new(2 * M, 0, 33 * M)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        walk(&mut b, 11 + n as u64, node, to);
+        let (mut was, mut paused) = (at(&b, id(2)), false);
+        let start = now;
+        while now < start + 60_000_000 {
+            tick(&mut b, &mut walks, &mut now, &mut next);
+            assert_eq!(ended(&b), None, "the follow goes on, leg {n}");
+            if b.orders.paused(id(2)) && !paused {
+                pauses += 1;
+            }
+            paused = b.orders.paused(id(2));
+            let f = at(&b, id(2));
+            if f.0 == was.0 {
+                step = step.max(apart(was.1, f.1));
+            }
+            was = f;
+            if b.moving(id(1)).is_none() && f.0 == node && !paused && b.moving(id(2)).is_none() {
+                break;
+            }
+        }
+        for _ in 0..40 {
+            tick(&mut b, &mut walks, &mut now, &mut next);
+        }
+        let (l, f) = (at(&b, id(1)), at(&b, id(2)));
+        println!(
+            "leg {n}: by {} ms the follower is {} mm from its leader, on the leader's floor: {}",
+            now / 1000,
+            apart(l.1, f.1) / 1000,
+            l.0 == f.0
+        );
+        assert_eq!(ended(&b), None, "the follow goes on, leg {n}");
+        assert_eq!(l.0, node);
+        assert_eq!(f.0, node, "the follower is on its leader's floor, leg {n}");
+        assert!(
+            apart(l.1, f.1) <= 1_500_000,
+            "beside its leader, leg {n}: {} µm",
+            apart(l.1, f.1)
+        );
+    }
+    println!("walked through the doorway {pauses} times; at most {} mm a tick", step / 1000);
+    assert_eq!(pauses, 2, "walked after its leader through the doorway, in and out");
     assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
 }
 
