@@ -371,9 +371,9 @@ impl Engine {
         };
         let places = [um(left)?, um(right)?];
         let side = match node.parent().filter(|&p| p != ground) {
-            Some(seat) => {
+            Some(within) => {
                 let x = part_pose(t, part, ground)?;
-                let from = inverse(x, part_pose(t, seat, ground)?.pos)?;
+                let from = inverse(x, part_pose(t, within, ground)?.pos)?;
                 // Level with that origin, the + side, as a client's.
                 match self.loads.for_kind(kind)?.middle.z - from.z {
                     0 => 1,
