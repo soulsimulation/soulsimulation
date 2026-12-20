@@ -28,6 +28,7 @@ use worldd::answers::{self, JOIN};
 
 use crate::body_steps::{in_world, parts};
 use crate::world_child::SpawnWorld;
+use testworld::{BUILDING_WIDTH, STOREY};
 
 /// A place's outline, and the building and storey it is in, as the creator's client writes them.
 const OUTLINE: u64 = 11;
@@ -675,4 +676,61 @@ fn i8964_from_a_deck_the_place_to_stand_on_the_ground_below_is_one_a_walk_reache
     again.expect("put down from the place named");
     assert_eq!(parent, ground, "the bowl is on the open ground");
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// #8898: a set-down `here` in the test world's building, which stands turned 33 degrees: on its upper floor, in the
+/// room under that point, and on the open ground 1.5 m outside its north wall. Each lands where the Soul stands, on the
+/// floor or ground it stands on. On main each was refused `setdown.no-room`: the free-place search read each of the
+/// building's turned walls as the box square to the axes round it, and a long wall turned so covers the rooms
+/// beside it and the ground outside it.
+#[test]
+fn i8898_set_down_here_in_a_turned_building_lands_where_the_soul_stands() {
+    let mut r = Run::open("here-room");
+    let building = r.id("building");
+    // North of the upper corridor, between the stair hall's wall and the 1.5 m wall: a room upstairs; the north room
+    // under it. In the building's own frame, mm.
+    let (x, z) = (500, 3_500);
+    let outside = in_world(
+        &r.im.tree,
+        building,
+        Vec3::new(x * 1_000, 0, (BUILDING_WIDTH / 2 + 1_500) * 1_000),
+    )
+    .expect("the building is placed");
+    let outside = [outside.x / 1_000, 0, outside.z / 1_000];
+    let rows: [(&str, &str, [i64; 3]); 3] = [
+        ("the upper floor", "building/floor-1", [x, STOREY, z]),
+        ("the room under it", "building/floor-0", [x, 0, z]),
+        ("the open ground outside the north wall", "ground", outside),
+    ];
+    let mut wrong = Vec::new();
+    for (k, (what, on, at)) in rows.into_iter().enumerate() {
+        let bowl = r.id(&format!("bowl_{k}"));
+        let node = r.id(on);
+        let (soul, body) = &mut r.souls[0];
+        let body = *body;
+        let thing = Value::Array(vec![Value::Bytes(b"thing".to_vec()), bowl.to_value()]);
+        soul.act(
+            "eden:pick_up",
+            Some(body),
+            BTreeMap::from([(1, Value::Array(vec![thing]))]),
+        )
+        .expect("a bowl in hand");
+        soul.walk(node, at);
+        let stood = placed(&r.dir, body).expect("the body is in the log");
+        let here = BTreeMap::from([(1, Value::Text(Name::new("place:here").unwrap()))]);
+        let said = soul.act("hands:set-down", Some(bowl), here);
+        let (parent, p) = placed(&r.dir, bowl).expect("the bowl is in the log");
+        println!(
+            "#8898 {what}: the Soul on {:?}; {said:?}; the bowl on {parent:?} at {p:?}",
+            stood.0
+        );
+        assert_eq!(stood.0, node, "{what}: the Soul stands on {on}");
+        match said {
+            Ok(_) if parent == node => {}
+            Ok(_) => wrong.push(format!("{what}: on {parent:?}, not {on}")),
+            Err(why) => wrong.push(format!("{what}: {why}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
 }
