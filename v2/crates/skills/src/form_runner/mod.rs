@@ -2451,6 +2451,22 @@ pub fn out_of_arm(thing: Id, reach: &replica::host::HandReach, stand: [i64; 2]) 
     )
 }
 
+/// The words of a refusal `out-of-reach` of a body a moving thing carries (#8915): the measure from its seat, as far
+/// as its Soul may be told it ([`Host::reach_told`]; with none, the thing is not named), and a next step a rider can
+/// take, which is no walk.
+pub fn out_of_ride(thing: Id, told: Option<(i64, i64)>) -> String {
+    let next = "next: wait until it stops where that is within reach, or get off, then ask again";
+    match told {
+        Some((gap, reach)) => format!(
+            "{} mm to {} from the seat of the moving thing the body rides, reach {} mm; {next}",
+            (gap + 999) / 1_000,
+            replica::world_model::show(thing),
+            reach / 1_000,
+        ),
+        None => format!("not within reach of the seat of the moving thing the body rides; {next}"),
+    }
+}
+
 impl Runner {
     /// The deadlines its steps are given.
     pub fn limits(&self) -> &Limits {
@@ -2696,6 +2712,14 @@ impl Runner {
                 {
                     self.planning = false;
                     return self.advance(host);
+                }
+                // #8915: a body a moving thing carries walks nowhere: its legs are the seat's, and only that thing's
+                // own forms take it out. A thing its hand is to reach that is not within reach from the seat ends the
+                // run `out-of-reach`, with a rider's next step, never a walk its seat refuses `resource-held`.
+                if to_hand && self.held == replica::host::Held::Riding {
+                    self.planning = false;
+                    let words = out_of_ride(self.node, host.reach_told(self.node));
+                    return self.end_saying(host, name("out-of-reach"), words);
                 }
                 // The reach the arm allows the walk (#8860): from how far across the floor it gets to the thing's
                 // hold, less what the hold is off the thing's own place, which the walk goes to, and where a walk
