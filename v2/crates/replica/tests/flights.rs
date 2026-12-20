@@ -9,9 +9,7 @@ use replica::encode::{Name, Value, encode};
 use replica::ids::Id;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::tree::{Rules, Tree};
-use replica::world_model::{
-    Audience, End, FIXTURE_KINDS, FIXTURE_SCOPE_SOULS, parse_kinds, show,
-};
+use replica::world_model::{Audience, End, FIXTURE_KINDS, FIXTURE_SCOPE_SOULS, parse_kinds, show};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn ee(n: u64) -> Id {
@@ -316,12 +314,20 @@ fn ids_held_in_flight_are_not_fresh() {
     assert_eq!(refused, Err("id-duplicate"));
     both(&h, &mut t, &mut s, create(n + 1, ee(70))).unwrap();
     both(&h, &mut t, &mut s, back(n + 2, room, away)).unwrap();
-    assert_eq!(s.nodes[&cup].parent, Some(body), "the cup is back, the body's");
+    assert_eq!(
+        s.nodes[&cup].parent,
+        Some(body),
+        "the cup is back, the body's"
+    );
     assert_eq!(s.links.get(&ee(3)).map(|l| l.ends), Some([body, dd(100)]));
     assert_eq!(t.to_state(), s, "the tree's state is the harness's");
     for (id, node) in &s.nodes {
         if let Some(p) = node.parent {
-            assert!(s.nodes.contains_key(&p), "{} hangs under nothing", show(*id));
+            assert!(
+                s.nodes.contains_key(&p),
+                "{} hangs under nothing",
+                show(*id)
+            );
         }
     }
 }
