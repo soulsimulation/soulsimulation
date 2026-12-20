@@ -462,6 +462,31 @@ fn as_a_start_reads(w: &World) {
     assert_eq!(of(w), of(&again), "taken from the same ground");
 }
 
+/// #8852: a card table with a side against a wall 100 or 200 mm thick on the open ground, touching it or 100 or 200 mm
+/// off it. That side's stand point had no clear ground on the table's side of the wall, and was moved to the wall's far
+/// side, where a body stands and the place was offered from. Now that side is not offered and is refused by name; its
+/// three others are. Pulled 1 m off the wall, all four are. Opened again at each step, the world offers the same.
+#[test]
+fn i8852_a_tables_side_against_a_thin_wall_is_not_offered_from_beyond_it() {
+    for thick in [100, 200] {
+        for gap in [0, 100, 200] {
+            let things = [
+                wall("thin", [0, -thick / 2], [4_000, thick / 2]),
+                table([0, 840 + gap], 0),
+            ];
+            let mut w = World::new(&things);
+            let it = w.id("it");
+            let said = format!("a wall {thick} mm thick, the table {gap} mm off it");
+            assert_eq!(w.offered(), [2, 3, 4], "{said}: its side is not offered");
+            refused(&w, 1);
+            as_a_start_reads(&w);
+            assert!(w.put("it", [0, 1_840 + gap]).contains(&it));
+            assert_eq!(w.offered(), [1, 2, 3, 4], "{said}, then 1 m off it");
+            as_a_start_reads(&w);
+        }
+    }
+}
+
 /// A card table pushed against the back of an alcove: its place on the wall's side is not offered, not counted and not
 /// chosen; its three others stay. Out on the open ground it offers all four; pushed back, three again. Opened again at
 /// each step, the world offers the same.

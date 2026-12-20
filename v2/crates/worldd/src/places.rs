@@ -231,7 +231,8 @@ fn creator_slots(
 /// (under a table, inside the thing's own box) to the nearest clear place within a form's reach of it ([`clear_near`]),
 /// one in a doorway's clearance out of it ([`out_of_passage`]). By a doorway, one that finds no such place, or finds it
 /// in a passage or past the doorway from its slot, goes to clear ground round the slot on its own side ([`OwnSide`]);
-/// with none there, it is left as the first two gave it. Whether it moved.
+/// with none there, it is left as the first two gave it. Never to ground from which the step onto the slot crosses
+/// something solid but the thing's own (#8852). Whether it moved.
 pub fn stand_clear(
     view: &sim::walk::town::View<'_>,
     ground: Id,
@@ -267,6 +268,18 @@ pub fn stand_clear(
     } else {
         clear
     };
+    // #8852: never to ground from which the step onto the place crosses something solid but its own thing (a thin
+    // wall the place stands against, its far side within reach): left where it was, where nobody can stand, so the
+    // place is not offered ([`ground_at`]).
+    let slot = Vec3::new(point.x, floor_y, point.z);
+    let clear = clear.filter(|c| {
+        StepBoxes::among(buildings, place).steps_onto(
+            view,
+            replica::kinds::sizes::Size::Standard,
+            Vec3::new(c.x, floor_y, c.z),
+            slot,
+        )
+    });
     let Some(d) = clear.and_then(|c| back.rotate(Vec3::new(c.x - point.x, 0, c.z - point.z)).ok())
     else {
         return false;
@@ -301,12 +314,21 @@ pub fn ground_at(town: &mut Town, place: &PlaceAt) -> Ground {
 /// lookup each. Zero when it could not look.
 pub fn ground_looked(town: &mut Town, place: &PlaceAt) -> (Ground, u32) {
     use sim::controller::Stance;
-    let ends: Vec<Vec3> = (0..place.most())
-        .filter_map(|k| place.walk_end_of(k, Stance::Stand).ok())
+    // Each place's walk end, and where its slot is on the floor at the end's height (#8852).
+    let ends: Vec<(Vec3, Vec3)> = (0..place.most())
+        .filter_map(|k| {
+            let end = place.walk_end_of(k, Stance::Stand).ok()?;
+            let d = place.facing.rotate(place.spot(k)).ok()?;
+            Some((
+                end,
+                Vec3::new(place.point.x + d.x, end.y, place.point.z + d.z),
+            ))
+        })
         .collect();
     if ends.is_empty() || !town.surfaces.contains_key(&place.floor) {
         return (Ground::Unknown, 0);
     }
+    let mut boxes = StepBoxes::new(town, place);
     let mut looks = 0;
     let standard = replica::kinds::sizes::Size::Standard;
     let rest = replica::kinds::sizes::Size::ALL
@@ -318,15 +340,93 @@ pub fn ground_looked(town: &mut Town, place: &PlaceAt) -> (Ground, u32) {
         };
         looks += 1;
         let reach = skills::form_runner::SIT_REACH + size.reach_more_mm() * 1000;
-        let stands = |end: &Vec3| {
-            view.walk_end(place.floor, *end, reach, None, None, None, None)
-                .is_ok()
+        // #8852: and the step from where the walk ends onto the place crosses nothing solid but its own thing, as the
+        // sit's slide is judged ([`step_clear`]): a stand point moved past a thin wall had ground within reach there,
+        // on the wall's far side. A walk carried onto another floor is judged as before.
+        let mut stands = |(end, at): &(Vec3, Vec3)| match view.walk_end(
+            place.floor,
+            *end,
+            reach,
+            None,
+            None,
+            None,
+            None,
+        ) {
+            Ok((floor, from)) => floor != place.floor || boxes.steps_onto(&view, size, from, *at),
+            Err(_) => false,
         };
-        if ends.iter().any(stands) {
+        if ends.iter().any(&mut stands) {
             return (Ground::Found, looks);
         }
     }
     (Ground::Nothing, looks)
+}
+
+/// #8852: the boxes a step onto a place is judged against ([`step_clear`]), in its floor's frame: its thing's own, and
+/// every box standing on its floor (a building's floor with its building, whose walls and partitions stand on it and
+/// share its frame, as [`OwnSide`] reads them). Each is read once, and only when a step is to be judged that the walk
+/// map alone does not clear ([`StepBoxes::steps_onto`]).
+struct StepBoxes {
+    thing: Id,
+    floor: Id,
+    /// The node the floor's boxes stand under, in whose frame they and the floor's points are read.
+    top: Id,
+    own: Option<Vec<Solid>>,
+    near: Option<Vec<Solid>>,
+}
+
+impl StepBoxes {
+    fn new(town: &Town, place: &PlaceAt) -> Self {
+        Self::among(&town.buildings, place)
+    }
+
+    fn among(buildings: &[sim::links::Building], place: &PlaceAt) -> Self {
+        let top = buildings
+            .iter()
+            .find(|b| b.floors.contains_key(&place.floor))
+            .map_or(place.floor, |b| b.thing);
+        StepBoxes {
+            thing: place.thing,
+            floor: place.floor,
+            top,
+            own: None,
+            near: None,
+        }
+    }
+
+    /// Whether a body of `size` standing at `from` (µm, the floor's frame, on its walk map) steps onto `slot` with
+    /// nothing solid between but the place's own thing. Along the step, a point on the walk map for that body, or
+    /// within its radius of the thing's own boxes, has nothing solid there for it: a step all of such points is clear,
+    /// with lookups alone. Only one that leaves the map (a wall, but also water or an edge, which are no solid) reads
+    /// the floor's boxes, and is judged as the sit's slide and a boarding step are ([`board_solids`], [`step_clear`]).
+    fn steps_onto(
+        &mut self,
+        view: &sim::walk::town::View<'_>,
+        size: replica::kinds::sizes::Size,
+        from: Vec3,
+        slot: Vec3,
+    ) -> bool {
+        let tree = view.tree;
+        let (thing, floor, top) = (self.thing, self.floor, self.top);
+        let own = self.own.get_or_insert_with(|| solids_in(tree, thing, top));
+        let grow = size.radius_mm() * 1000;
+        let n = (sim::spots::flat(from, slot) / BOARD_STEP).max(1);
+        let mapped = (0..=n).all(|k| {
+            let p = Vec3::new(
+                from.x + (slot.x - from.x) * k / n,
+                from.y,
+                from.z + (slot.z - from.z) * k / n,
+            );
+            own.iter().any(|s| within_solid(s, p, grow)) || view.on_map(floor, p)
+        });
+        if mapped {
+            return true;
+        }
+        let near = self.near.get_or_insert_with(|| solids_in(tree, top, top));
+        let own = self.own.as_deref().unwrap_or_default();
+        let (own, near) = board_solids((own, near), slot, sim::spots::flat(from, slot));
+        step_clear(from, slot, (&own, &near))
+    }
 }
 
 /// The doorways round a place, and which side of each it is on (#8754): the side of the doorway's middle, along the way
