@@ -5072,9 +5072,10 @@ impl<'a> View<'a> {
     /// clear of passages at the aim or at the point before one at a doorway's mouth ([`View::stand_near_shape`]).
     /// With a walker `from`, failing those, the point itself when the walker stands on that floor and this class's
     /// walk map holds it for the walker (its route search then answers; a point off the map was refused
-    /// `destination-gone`, though it is no place to stand, #8729). With none (any walker): a place at a doorway's mouth ([`crate::spots::within_any`]), else the
-    /// point itself when this class's walk map holds it ([`View::on_map`]), so an `Err` holds for every walker of
-    /// the class, and an `Ok` is not a route (none is searched). `Err`: why there is no end, in a no-way's words.
+    /// `destination-gone`, though it is no place to stand, #8729). With none (any walker): a place at a doorway's
+    /// mouth ([`crate::spots::within_any`]), else the point itself when this class's walk map holds it
+    /// ([`View::on_map`]), so an `Err` holds for every walker of the class, and an `Ok` is not a route (none is
+    /// searched). `Err`: why there is no end, in a no-way's words.
     #[allow(clippy::too_many_arguments)]
     pub fn walk_end(
         &self,
