@@ -40,7 +40,7 @@ use crate::ids::{Hash, Id, Scope, Sha256};
 use crate::pose::{Frame, Owner, Pose, Quat, Support, Vec3};
 use crate::time::{Micros, TimeEffect};
 use crate::world_model::{Audience, DEPTH_LIMIT, End};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -1299,8 +1299,15 @@ impl Tree {
         }
     }
 
+    /// `by_id` holds flying nodes too; a flying link is held by its flight alone, so it is looked for there (#8942): an
+    /// id in flight is not fresh, or its return would overwrite the node or link that took it.
     fn fresh(&self, id: Id) -> R<()> {
-        if self.by_id.contains_key(&id) || self.links.contains_key(&id) {
+        let flying_link = || {
+            self.in_flight
+                .values()
+                .any(|f| f.links.iter().any(|(l, _)| *l == id))
+        };
+        if self.by_id.contains_key(&id) || self.links.contains_key(&id) || flying_link() {
             refuse("id-duplicate", show(id))
         } else {
             Ok(())
@@ -1373,6 +1380,9 @@ impl Tree {
                 own.audience(self.nodes[slot as usize].audience, *node)?;
                 if slot == self.root {
                     return refuse("remove-root", show(*node));
+                }
+                if !self.in_flight.is_empty() {
+                    self.no_flight_from(&self.subtree(slot), None)?;
                 }
                 self.take_out(slot);
             }
@@ -1599,6 +1609,9 @@ impl Tree {
                 // Written by the node the subtree left: its old parent.
                 own.check(f.from)?;
                 let from = self.live(f.from)?;
+                if let TransferRec::Settle { .. } = t {
+                    self.no_flight_from(&f.nodes, Some(id))?;
+                }
                 let f = self
                     .in_flight
                     .remove(&id)
@@ -1774,6 +1787,22 @@ impl Tree {
         self.log(move |t| {
             t.in_flight.remove(&transfer);
         });
+        Ok(())
+    }
+
+    /// #8942: a remove or a settle takes `gone` out of this zone for good, so it is refused (`flight-open`) while one of
+    /// them is the node a flight still open here left (`but` aside): that flight's settle or return is its entry, and
+    /// with its writer gone the flight could never end, nor its root be read back from a checkpoint.
+    fn no_flight_from(&self, gone: &[u32], but: Option<Id>) -> R<()> {
+        let gone: HashSet<u32> = gone.iter().copied().collect();
+        for (id, f) in &self.in_flight {
+            if Some(*id) != but && self.by_id.get(&f.from).is_some_and(|s| gone.contains(s)) {
+                return refuse(
+                    "flight-open",
+                    format!("{} is the old parent of flight {}", show(f.from), show(*id)),
+                );
+            }
+        }
         Ok(())
     }
 
