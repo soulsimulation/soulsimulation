@@ -48,6 +48,16 @@ pub struct Changes {
     gone: Vec<Change>,
     /// Transfers an earlier part began: each one's id, where it came from and where it goes.
     flights: Vec<(Id, Id, Id)>,
+    /// Whether some things are made for one audience, not everyone (#8908): what is public of them, in a flight whose
+    /// root is not, is archived among the opaque nodes and links.
+    private: bool,
+    /// Flights begun whose root is not public and that hold a public node: what the archive keeps as opaque.
+    pub opaque: usize,
+}
+
+/// The audience a private history makes some things for.
+fn private() -> Audience {
+    Audience::Of(Id::new(Scope([0x7b; 16]), 1).expect("an id"))
 }
 
 type Entry = (Id, Body, Option<Event>);
@@ -84,14 +94,26 @@ pub fn soul(n: u64) -> Id {
 
 /// One part's bytes, `entries` in order from `next`, by `actor` at `at`, for everyone.
 pub fn part(header: &Header, next: u64, at: i64, actor: Actor, entries: Vec<Entry>) -> Vec<u8> {
+    let entries = entries.into_iter().map(|e| (e, Audience::Everyone));
+    part_for(header, next, at, actor, entries.collect())
+}
+
+/// One part's bytes, `entries` in order from `next`, by `actor` at `at`, each for its audience.
+pub fn part_for(
+    header: &Header,
+    next: u64,
+    at: i64,
+    actor: Actor,
+    entries: Vec<(Entry, Audience)>,
+) -> Vec<u8> {
     let effects = entries.into_iter().zip(next..);
-    let effects = effects.map(|((node, body, event), sequence)| {
+    let effects = effects.map(|(((node, body, event), audience), sequence)| {
         let envelope = Envelope {
             sequence,
             at,
             cause: Cause::World,
             actor,
-            audience: Audience::Everyone,
+            audience,
             node,
         };
         let e = Effect {
@@ -146,6 +168,41 @@ impl Changes {
             links: Vec::new(),
             gone: Vec::new(),
             flights: Vec::new(),
+            private: false,
+            opaque: 0,
+        }
+    }
+
+    /// The same history, with some things made for one audience.
+    pub fn private(mut self) -> Changes {
+        self.private = true;
+        self
+    }
+
+    /// `node`'s audience in the world as it stands; everyone's for one not in it.
+    fn audience(&self, node: Id) -> Audience {
+        let n = self.tree.handle(node).and_then(|h| self.tree.node(h));
+        n.map_or(Audience::Everyone, |n| n.audience())
+    }
+
+    /// The audience of the entry `node` writes, `body`: what the tree checks it against.
+    fn entry_audience(&self, node: Id, body: &Body) -> Audience {
+        match body {
+            Body::Changes(cs) => match cs.first().map(|c| &c.change) {
+                Some(Change::Create { audience, .. } | Change::Link { audience, .. }) => *audience,
+                Some(Change::Unlink { link }) => {
+                    self.tree.link(*link).map_or(Audience::Everyone, |l| l.3)
+                }
+                Some(Change::Remove { node }) => self.audience(*node),
+                _ => Audience::Everyone,
+            },
+            Body::Transfer(TransferRec::Leave { node, .. }) => self.audience(*node),
+            Body::Transfer(TransferRec::Arrive { transfer, .. }) => self
+                .tree
+                .flight(*transfer)
+                .and_then(|f| f.nodes.get(&f.root).map(|n| n.audience))
+                .unwrap_or(Audience::Everyone),
+            _ => self.audience(node),
         }
     }
 
@@ -176,24 +233,34 @@ impl Changes {
     }
 
     fn create(&mut self, parent: Id) -> (Id, Change) {
+        self.create_for(parent, Audience::Everyone)
+    }
+
+    fn create_for(&mut self, parent: Id, audience: Audience) -> (Id, Change) {
         let (node, n) = (self.id(), self.kinds.len());
         let create = Change::Create {
             node,
             kind: self.kinds[self.ids as usize % n].clone(),
             pose: pose(parent, None),
-            audience: Audience::Everyone,
+            audience,
             fields: BTreeMap::new(),
         };
         (node, create)
     }
 
     fn link(&mut self, ty: &str, ends: [Id; 2], owner: End) -> Change {
+        // A private history's link is its owning node's audience, as the tree asks of the entry that makes it.
+        let audience = if self.private {
+            self.audience(ends[usize::from(owner == End::Second)])
+        } else {
+            Audience::Everyone
+        };
         Change::Link {
             link: self.id(),
             ty: Name::new(ty).expect("a name"),
             ends,
             owner,
-            audience: Audience::Everyone,
+            audience,
         }
     }
 
@@ -217,7 +284,14 @@ impl Changes {
                 n => Actor::Soul(soul(n as u64 % 4)),
             };
             let entries = self.propose();
-            let bytes = part(
+            let entries = entries
+                .into_iter()
+                .map(|e| {
+                    let a = self.entry_audience(e.0, &e.1);
+                    (e, a)
+                })
+                .collect();
+            let bytes = part_for(
                 &self.header,
                 self.tree.next(),
                 self.at + 1_000_000,
@@ -243,12 +317,27 @@ impl Changes {
                 vec![(self.root, changes(vec![create, of]), None)]
             }
             1 | 2 => {
-                let parent = if self.below(3) == 0 {
+                let mut parent = if self.below(3) == 0 {
                     self.node()
                 } else {
                     self.root
                 };
-                let (_, create) = self.create(parent);
+                let audience = if !self.private {
+                    Audience::Everyone
+                } else if self.below(3) == 0 {
+                    private()
+                } else {
+                    // A public thing in a private one, now and then: a flight of the private one holds it.
+                    let hidden: Vec<Id> = (self.things.iter())
+                        .filter(|t| self.audience(**t) != Audience::Everyone)
+                        .copied()
+                        .collect();
+                    if !hidden.is_empty() && self.below(2) == 0 {
+                        parent = self.pick(&hidden);
+                    }
+                    Audience::Everyone
+                };
+                let (_, create) = self.create_for(parent, audience);
                 vec![(parent, changes(vec![create]), None)]
             }
             3 => {
@@ -388,6 +477,14 @@ impl Changes {
                         let root = f.nodes.get(node)?;
                         root.parent
                     });
+                    if let Some(f) = state.in_flight.get(transfer)
+                        && f.nodes
+                            .get(node)
+                            .is_some_and(|n| n.audience != Audience::Everyone)
+                        && f.nodes.values().any(|n| n.audience == Audience::Everyone)
+                    {
+                        self.opaque += 1;
+                    }
                     self.flights
                         .extend(from.map(|from| (*transfer, from, pose.frame.node)));
                 }
@@ -448,6 +545,8 @@ pub fn base(header: &Header, tree: &mut Tree) -> R<Base> {
 pub struct Archived {
     pub sum: String,
     pub rows: BTreeMap<String, usize>,
+    /// Flights begun whose root is not public and that hold a public node.
+    pub opaque: usize,
 }
 
 /// Archives `parts` parts of the history of `seed` from the saved state of `tree`, opened again half-way as a restart
@@ -455,9 +554,31 @@ pub struct Archived {
 pub fn archived(
     seed: u64,
     header: &Header,
+    tree: Tree,
+    kinds: Vec<Name>,
+    parts: u64,
+) -> R<Archived> {
+    archived_with(seed, header, tree, kinds, parts, false)
+}
+
+/// [`archived`] of a history in which some things are made for one audience, not everyone (#8908).
+pub fn archived_private(
+    seed: u64,
+    header: &Header,
+    tree: Tree,
+    kinds: Vec<Name>,
+    parts: u64,
+) -> R<Archived> {
+    archived_with(seed, header, tree, kinds, parts, true)
+}
+
+fn archived_with(
+    seed: u64,
+    header: &Header,
     mut tree: Tree,
     kinds: Vec<Name>,
     parts: u64,
+    private: bool,
 ) -> R<Archived> {
     let base = base(header, &mut tree)?;
     let closed: ClosedKinds = Arc::new(
@@ -468,6 +589,9 @@ pub fn archived(
             .collect(),
     );
     let mut world = Changes::new(seed, header.clone(), tree, kinds);
+    if private {
+        world = world.private();
+    }
     let store = Shared(Arc::new(Memory::default()));
     let none = Redactions::default;
     let open = || {
@@ -505,5 +629,6 @@ pub fn archived(
     Ok(Archived {
         sum: replica::encode::to_hex(&sha256(&all)),
         rows,
+        opaque: world.opaque,
     })
 }
