@@ -490,7 +490,9 @@ fn i8883_each_size_up_and_down_every_eden_cottage_flight() {
             }
             // A size wider than the flight is told so, with both widths.
             if !fits && !matches!(res, Err(e) if e.contains("link-too-narrow")) {
-                wrong.push(format!("{size:?} room={room} {what}: not told it is too narrow"));
+                wrong.push(format!(
+                    "{size:?} room={room} {what}: not told it is too narrow"
+                ));
             }
         }
     }
