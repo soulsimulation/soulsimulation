@@ -1535,10 +1535,10 @@ fn souls_on_a_stage_step_down_after_a_restart() {
 /// #9016: a rise, a board and a leave asked after a restart in the middle of a ride are judged where the clock has the
 /// ride, as a set-down is (#8906). The world is stopped and served again while the cable car runs up to its mountain
 /// station: a Soul on the ground asks to board it and is told its cabins are away; its rider leaves the world, and the
-/// bowl it held is put at the mountain station's stand point on the cable car, where it gets off next. The world is
-/// stopped and served again while the wheel stands with its rider's gondola aloft: the rider asks to rise and is told
-/// it stands aloft, still in its seat. On main each was judged at the start of a tick the restarted world still owed,
-/// where the ride was at its last record: by the valley station and the wheel's platform.
+/// bowl it held stays on its seat in the cable car, as a thing left on the way up does (#8926). The world is stopped
+/// and served again while the wheel stands with its rider's gondola aloft: the rider asks to rise and is told it stands
+/// aloft, still in its seat. Before, each was judged at the start of a tick the restarted world still owed, where the
+/// ride was at its last record: by the valley station (the bowl put down beside it) and the wheel's platform.
 #[test]
 fn i9016_a_rise_a_board_and_a_leave_are_judged_where_the_clock_has_the_ride_after_a_restart() {
     use replica::schedule::F_SEAT_COURSES;
@@ -1658,11 +1658,9 @@ fn i9016_a_rise_a_board_and_a_leave_are_judged_where_the_clock_has_the_ride_afte
         "#9016 cable_car: left at {}, its bowl from {held:?} to {put:?}",
         now()
     );
-    let [x, y, z] = [5_000, 0, -59_500];
-    let want = Vec3::new(x * 1000, y * 1000, z * 1000);
-    if put != Some((cable_car, want)) {
+    if !put.is_some_and(|(on, _)| on == cable_car) {
         faults.push(format!(
-            "cable_car: the bowl at {put:?}, not {want:?} on the cable car (the mountain station)"
+            "cable_car: the bowl at {put:?}, not on its seat in the cable car"
         ));
     }
     assert!(up(now()), "answered while it still ran up");
