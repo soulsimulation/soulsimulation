@@ -2219,6 +2219,7 @@ mod makes {
                 kinds: what.iter().map(|k| self.names[k].clone()).collect(),
                 planned: 0,
                 at: 1_000_000,
+                clock: 1_000_000,
             };
             let bodies = [self.who()];
             let classes = BTreeMap::from([(maker(), size)]);
@@ -2373,9 +2374,21 @@ mod makes {
         fn put_told(
             &mut self,
             word: replica::kinds::place::Word,
+            who: Who,
+            others: &[Who],
+            entries: &Json,
+        ) -> Result<worldd::setdown::Checked, replica::effects::Told> {
+            self.put_timed(word, who, others, entries, [1_000_000; 2])
+        }
+
+        /// [`Here::put_told`], asked at the tick of world time `at`, the clock at `clock` (#8906).
+        fn put_timed(
+            &mut self,
+            word: replica::kinds::place::Word,
             mut who: Who,
             others: &[Who],
             entries: &Json,
+            [at, clock]: [i64; 2],
         ) -> Result<worldd::setdown::Checked, replica::effects::Told> {
             let ask = worldd::setdown::Ask {
                 id: id(99),
@@ -2386,7 +2399,8 @@ mod makes {
                 anchor: Some(id(22)),
                 facing: replica::kinds::place::Facing::AsItWas,
                 planned: 0,
-                at: 1_000_000,
+                at,
+                clock,
             };
             // The world names a body's Soul by the body itself (`worldd::buildsafe`).
             who.soul = maker();
@@ -2531,6 +2545,127 @@ mod makes {
         );
         let r = t.words_only();
         assert_eq!(r.name, "setdown.frame", "{}", r.detail);
+    }
+
+    /// The shipped cable car where the maker stands, its first cabin's run as the world makes it from world time 0, and
+    /// the times of that run (µs): standing at the valley station, under way up, standing at the mountain station, under
+    /// way down, and standing at the valley station again.
+    fn cable_car() -> (Json, BTreeMap<u64, Value>, [i64; 5]) {
+        use sim::courses::rides::seat_runs;
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../content/kinds/rides/cable_car.json"
+        );
+        let car = std::fs::read_to_string(file).unwrap();
+        let entries = parse(&format!(r#"{{ "test:rack": {car} }}"#)).unwrap();
+        // The red cabin, its stand point the valley station's, as the entry has them.
+        let at = Vec3::new(-6_793_000, 450_000, 58_500_000);
+        let place = sim::slots::PlaceAt {
+            thing: id(22),
+            place: replica::moves::Place {
+                slot: 1,
+                height: at.y,
+                stand: [-5_000_000, 59_800_000],
+            },
+            point: at,
+            facing: Quat::IDENTITY,
+            floor: ground(),
+            more: Vec::new(),
+            turns: Vec::new(),
+        };
+        let entry = entries.get("test:rack").unwrap();
+        let one = BTreeMap::from([(1, place)]);
+        // Each station's floor at its own height: the mountain station's is up the mountain.
+        let run = seat_runs(entry, &one, &|p| Some(p), &|_, _| None, 0)
+            .into_iter()
+            .next()
+            .expect("the cabin's run");
+        let table = run.course.load().unwrap();
+        let station = |t: i64| table.stopped(t).unwrap().map(|s| s.station);
+        let first = |from: i64, f: &dyn Fn(i64) -> bool| {
+            (from / 1_000_000..2_000)
+                .map(|s| s * 1_000_000)
+                .find(|t| f(*t))
+                .expect("comes")
+        };
+        let valley = first(0, &|t| station(t) == Some(0));
+        let up = first(valley, &|t| station(t).is_none());
+        let mountain = first(up, &|t| station(t) == Some(1));
+        let down = first(mountain, &|t| station(t).is_none());
+        let back = first(down, &|t| station(t) == Some(0));
+        assert_ne!(table.at(up).unwrap().1, Vec3::ZERO, "under way up");
+        assert_ne!(table.at(down).unwrap().1, Vec3::ZERO, "under way down");
+        let seats = Value::Map(BTreeMap::from([(1, run.course.to_value())]));
+        let fields = BTreeMap::from([(replica::schedule::F_SEAT_COURSES, seats)]);
+        (entries, fields, [valley, up, mountain, down, back])
+    }
+
+    /// #8906: a set-down is judged where the clock has the ride, not at the tick it is taken at. A restarted world runs
+    /// the ticks it owes, each at its own past start: asked at a tick when the cable car stood at its valley station
+    /// with the clock already on its run up, it is refused as under way, naming the mountain station, and the stop
+    /// is a fact too. Asked and clocked at the valley station, it is put down there.
+    #[test]
+    fn i8906_a_set_down_is_judged_where_the_clock_has_the_ride() {
+        let here = replica::kinds::place::Word::Here;
+        let s = spot();
+        let (entries, fields, [valley, up, ..]) = cable_car();
+        let put = |times: [i64; 2]| {
+            let mut h = holding_by(s, fields.clone());
+            let who = h.seated();
+            h.put_timed(here, who, &[], &entries, times)
+        };
+        put([valley, valley])
+            .map_err(|t| t.words_only())
+            .unwrap_or_else(|r| panic!("at the valley station: {}: {}", r.name, r.detail));
+        let t = put([valley, up])
+            .map(|_| ())
+            .expect_err("under way by the clock");
+        let f = t.place.as_ref().expect("the next stop as a fact").stand;
+        assert_eq!(
+            (f.on, f.at[0], f.at[2], f.again, f.carried),
+            (id(22), 5_000_000, -59_500_000, true, true),
+            "the mountain station, on the cable car"
+        );
+        let r = t.words_only();
+        println!(
+            "#8906 asked at the valley, the clock under way: {}",
+            r.detail
+        );
+        assert_eq!(r.name, "setdown.frame", "{}", r.detail);
+        let off = format!("by ({}, {}) mm", s.x / 1000 + 5_000, s.z / 1000 - 59_500);
+        assert!(r.detail.contains(&off), "{}", r.detail);
+    }
+
+    /// #8906: the commit's second look at the reach reads the rider where the clock has it. Asked at a tick when the
+    /// cabin ran down, with the clock already back at the valley station, a set-down is put down at the valley station;
+    /// read at the clock's time the rider is still within reach of it; read at the tick's, as the commit read it before,
+    /// the cabin is under way up the mountain and the set-down is refused (`setdown.frame`).
+    #[test]
+    fn i8906_the_commit_reads_the_rider_where_the_clock_has_it() {
+        let here = replica::kinds::place::Word::Here;
+        let s = spot();
+        let (entries, fields, [.., down, back]) = cable_car();
+        let mut h = holding_by(s, fields);
+        let who = h.seated();
+        let c = h
+            .put_timed(here, who, &[], &entries, [down, back])
+            .map_err(|t| t.words_only())
+            .unwrap_or_else(|r| {
+                panic!(
+                    "at the valley station by the clock: {}: {}",
+                    r.name, r.detail
+                )
+            });
+        let tree = h.copy.tree();
+        worldd::setdown::still_near(tree, &entries, None, &c, back)
+            .map_err(|t| t.words_only())
+            .unwrap_or_else(|r| panic!("still near by the clock: {}: {}", r.name, r.detail));
+        let far = worldd::setdown::still_near(tree, &entries, None, &c, down)
+            .expect_err("at the tick's own time the cabin is up the mountain")
+            .words_only();
+        println!("#8906 the commit read at the tick's time: {}", far.detail);
+        assert_eq!(far.name, "setdown.frame", "{}", far.detail);
+        assert!(far.detail.contains("under way"), "{}", far.detail);
     }
 
     /// #8827: a body held in a place that neither its thing nor the thing's entry gives a point for is kept clear of at
