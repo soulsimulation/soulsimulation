@@ -383,10 +383,11 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
 }
 
 /// #8910: a crew outside any build sets its load down, and the world stops after the load lands but before its goal
-/// ends (its log cut there). Whether the crew has held its load since its goal was named is not kept, so the restarted
-/// world reads it from the world: no load named on the crew, nothing in its slot and none it was opened on means it
-/// took its load and set it down, and its goal ends at the first tick, as it would have. (Before, it was taken as
-/// holding its load still, and the goal stayed for good.)
+/// ends (its log cut there). The restarted world reads whether the crew has held anything since its goal was named
+/// from its node (`sim::activity::carry::F_HELD`, `[1]` from its first hold): it has, and nothing is in its slot, so
+/// it set its load down, and its goal ends at the first tick, as it would have. (Before, it was taken as holding its
+/// load still, and the goal stayed for good.) Then a goal named with no load, the crew holding nothing (`F_HELD`
+/// `[]`): an ordinary restart keeps it, as nothing else in the world tells it from a load set down.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_crew_restarted_after_setting_its_load_down_ends_its_goal() {
     let d = scratch("crestore");

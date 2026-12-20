@@ -2754,6 +2754,30 @@ impl Engine {
     }
 }
 
+/// #7725, #8910: every field an activity's node carries, the node's own, those the runners in `sim` add and the
+/// world's own here ([`F_PARKED_LEAVES`], [`F_MEMBER_ACTIVITY`]), takes its own number: a field on a number its node's
+/// reader takes for another reads as a malformed node, and the activity is lost at a restart.
+#[cfg(test)]
+#[test]
+fn an_activity_nodes_fields_each_take_their_own_number_with_the_worlds_own() {
+    use sim::activity::carry;
+    let mut all: Vec<u64> = replica::activity::NODE_FIELDS.to_vec();
+    all.extend([
+        carry::grips::F_GRIPS,
+        carry::F_GOAL,
+        carry::F_LOAD,
+        carry::F_SET_DOWN,
+        carry::F_HELD,
+        sim::activity::F_MEMBER_SCOPE,
+        sim::activity::F_MEMBER_WAIT,
+        F_PARKED_LEAVES,
+        F_MEMBER_ACTIVITY,
+    ]);
+    let mut seen = std::collections::BTreeSet::new();
+    let twice: Vec<u64> = all.iter().copied().filter(|f| !seen.insert(*f)).collect();
+    assert_eq!(twice, Vec::<u64>::new(), "{all:?}");
+}
+
 #[cfg(test)]
 mod kept_leave_tests {
     use super::*;
