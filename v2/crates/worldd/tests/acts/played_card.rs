@@ -973,6 +973,72 @@ fn i9020_a_queue_heads_entries_name_no_thing_in_a_closed_container() {
     }
 }
 
+/// #9055: an order's own record (`souls:order`: its 3 and its intent, 6, name the thing) names a thing in a closed
+/// container to its own Soul alone. On the sofa's world of #9020, the first queues for the sofa to sit, the second
+/// standing still in its way. Open (the control), the record is for everyone; the sofa a closed locker the first owns,
+/// it is for the queueing body, and the world's log keeps it whole. The world then restarts on its log while the head
+/// waits: the order is handed back from that record, and once the second walks off the head takes the seat, its
+/// order done.
+#[test]
+fn i9055_a_queues_record_is_its_own_bodys_where_its_thing_is_closed_and_a_restart_keeps_it() {
+    for (what, shut, named) in [
+        ("open", Shut::Open, true),
+        ("the sofa a closed locker", Shut::SofaIs(0), false),
+    ] {
+        let mut g = Game::standing(at_the_sofa(), shut);
+        g.all(Vec::new(), 20);
+        let queued = g.queue(0, sofa(), "eden:sit", 120, 200);
+        assert!(
+            queued.iter().all(Result::is_ok),
+            "{what}: the queue: {queued:?}"
+        );
+        let records = g.events("souls:order");
+        assert_eq!(records.len(), 1, "{what}: one record: {records:?}");
+        assert_eq!(
+            records[0].1.get(&3),
+            Some(&sofa().to_value()),
+            "{what}: the world keeps the record whole"
+        );
+        let audience = if named {
+            Audience::Everyone
+        } else {
+            Audience::Of(member(0))
+        };
+        assert_eq!(
+            g.audiences("souls:order"),
+            vec![(member(0), audience)],
+            "{what}: who the record is for"
+        );
+        assert_eq!(g.events("souls:order-waits").len(), 1, "{what}: it waits");
+        g = g.reopen();
+        let off = g.all(
+            vec![(1, "eden:walk", Some(ground()), point(start_of(1)))],
+            400,
+        );
+        assert!(off[0].is_ok(), "{what}: walked off: {off:?}");
+        let took = g.events("souls:order-take");
+        println!("#9055 {what}: took {took:?}");
+        assert_eq!(
+            took.len(),
+            1,
+            "{what}: the head takes the seat once, after the restart"
+        );
+        let ended = g.events("souls:order-ended");
+        assert!(
+            ended
+                .iter()
+                .any(|(_, f, _)| f.get(&2) == Some(&Value::Text(name(sim::orders::DONE)))),
+            "{what}: the head's order is done: {ended:?}"
+        );
+        assert_eq!(
+            g.events("souls:order").len(),
+            1,
+            "{what}: handed back from its record, not written again"
+        );
+        g.world.stop();
+    }
+}
+
 /// `k`'s act `verb` at `table` is refused and moves no card; the words it is refused with.
 fn refused_at(g: &mut Game, k: usize, verb: &str, table: Id) -> String {
     let was = cards(&g.now());
