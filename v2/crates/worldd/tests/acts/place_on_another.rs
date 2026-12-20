@@ -1346,7 +1346,10 @@ fn i8901_a_set_down_onto_a_hidden_thing_is_answered_as_not_there() {
         } else {
             spot(-2_000_000, 2_200_000)
         };
-        let mut more = vec![create(id(150), LOCKER, ground(), at), inside(tray, TRAY, id(150), 1)];
+        let mut more = vec![
+            create(id(150), LOCKER, ground(), at),
+            inside(tray, TRAY, id(150), 1),
+        ];
         if owned {
             more.push((
                 id(150),
@@ -1415,7 +1418,7 @@ fn i8901_a_lift_of_a_hidden_load_is_answered_as_not_there() {
                 ));
             }
         }
-        let made = world_of(ground(), changes);
+        let made = world_of(zone_place(), changes);
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
         cfg.engine = Some((
@@ -1460,13 +1463,14 @@ fn i8901_a_lift_of_a_hidden_load_is_answered_as_not_there() {
 }
 
 /// #8901, the third path: what the first walker is told, and where the tag ends, when it walks (or comes to take) the
-/// second walker's tag from 10 m off, and meanwhile the second walker picks the tag up and puts it on the shelf of
-/// its own closed locker, which the first walker's Soul does not see into. Answer of the first walker's act, its words,
-/// and the tag's parent.
+/// second walker's tag from 10 m off, and meanwhile the second walker picks the tag up and, through a sorting table
+/// beside it, puts it on the shelf of its own closed locker, which the first walker's Soul does not see into. Answer of
+/// the first walker's act, its words, and the tag's parent.
 fn shut_away_mid_walk(verb: &str) -> (Result<(), (String, String)>, Option<Id>) {
-    let (locker, tag) = (id(150), tags()[1]);
+    let (locker, tag, beside) = (id(150), tags()[1], id(170));
     let more = vec![
         create(locker, LOCKER, ground(), spot(2_900_000, 1_400_000)),
+        create(beside, SORTER, ground(), spot(900_000, 1_600_000)),
         (
             locker,
             Change::Link {
@@ -1526,13 +1530,15 @@ fn shut_away_mid_walk(verb: &str) -> (Result<(), (String, String)>, Option<Id>) 
     let took = send(&mut w, 402, w2(), "test:take", tag);
     run_to(&mut w, 450);
     last(&took).expect("the second walker takes its tag");
-    let stowed = send(&mut w, 451, w2(), "test:sort_away", sorter());
+    let stowed = send(&mut w, 451, w2(), "test:sort_away", beside);
     run_to(&mut w, 1_500);
     let put = last(&stowed);
     let got = last(&first);
     let on = parent(&w.now(), tag).0;
     w.run.stop();
-    println!("#8901 {verb} while the tag is shut away: {got:?}; the put {put:?}; the tag on {on:?}");
+    println!(
+        "#8901 {verb} while the tag is shut away: {got:?}; the put {put:?}; the tag on {on:?}"
+    );
     put.expect("put on the locker's shelf");
     (got, on)
 }
