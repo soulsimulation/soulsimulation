@@ -251,8 +251,10 @@ pub fn stand_clear(
     };
     // A stand point in a doorway's clearance is one the spot tables never give a walker (N9): a walk to it ends
     // a ring out, beyond the sit's reach, so it is moved out of the doorway as a blocked one is moved clear.
+    let t0 = std::time::Instant::now();
     let passage = |p: Vec3| sim::walk::town::in_passage(buildings, &[], ground, floor, p);
     let blocked = view.stand_near(floor, stand, 1, None).is_none() || view.sealed(floor, stand);
+    let t1 = std::time::Instant::now();
     let clear = if blocked {
         clear_near(view, floor, stand)
     } else if passage(stand) {
@@ -260,14 +262,26 @@ pub fn stand_clear(
     } else {
         None
     };
+    let t2 = std::time::Instant::now();
+    let first = clear;
     // By a doorway, the point stays on its slot's side of it (#8754).
     let side = OwnSide::new(view, buildings, ground, place, floor_y);
+    let t3 = std::time::Instant::now();
     let lost = |p: Vec3| passage(p) || side.across(p);
+    let mut asked = false;
     let clear = if side.reaches(stand) && clear.map_or_else(|| blocked || lost(stand), lost) {
+        asked = true;
         side.clear(view, stand, &passage).or(clear)
     } else {
         clear
     };
+    let t4 = std::time::Instant::now();
+    if std::env::var_os("READ_AGAIN_TIMES").is_some() {
+        eprintln!(
+            "SC blocked={blocked} ({:?}) first={} ({:?}) ownside doorways={} ({:?}) side.clear asked={asked} got={} ({:?})",
+            t1 - t0, first.is_some(), t2 - t1, side.doorways.len(), t3 - t2, clear.is_some(), t4 - t3
+        );
+    }
     let Some(d) = clear.and_then(|c| back.rotate(Vec3::new(c.x - point.x, 0, c.z - point.z)).ok())
     else {
         return false;
