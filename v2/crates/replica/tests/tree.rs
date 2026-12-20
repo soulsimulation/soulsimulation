@@ -661,6 +661,19 @@ fn leave_of(h: &Header, seq: u64, transfer: Id, node: Id) -> Effect {
     e
 }
 
+/// A leave inside this zone, to stand under `under`. #8955: only such a leave may carry a node an open flight left.
+fn leave_here_of(h: &Header, seq: u64, transfer: Id, node: Id, under: Id) -> Effect {
+    let mut e = effect(seq, node, vec![]);
+    e.body = Body::Transfer(TransferRec::Leave {
+        transfer,
+        node,
+        lineage: h.lineage,
+        zone: h.zone,
+        pose: pose(under, None),
+    });
+    e
+}
+
 fn return_of(seq: u64, writer: Id, transfer: Id) -> Effect {
     let mut e = effect(seq, writer, vec![]);
     e.body = Body::Transfer(TransferRec::Return {
@@ -690,9 +703,15 @@ fn a_return_waits_for_its_old_parent_to_be_back() {
     let (room, body, cup) = (ee(1), ee(2), ee(4));
     let (child, parent, again) = (ee(60), ee(61), ee(62));
     let n = t.to_state().next;
-    // The cup (the child) leaves the body; then the body (its parent) leaves the room.
+    // The cup (the child) leaves the body; then the body (its parent) leaves the room, inside this zone (#8955).
     both(&h, &mut t, &mut s, leave_of(&h, n, child, cup)).unwrap();
-    both(&h, &mut t, &mut s, leave_of(&h, n + 1, parent, body)).unwrap();
+    both(
+        &h,
+        &mut t,
+        &mut s,
+        leave_here_of(&h, n + 1, parent, body, room),
+    )
+    .unwrap();
     // The cup's return before the body's: its writer, the body, is in flight, so it is not here to write it.
     let refused = both(&h, &mut t, &mut s, return_of(n + 2, body, child));
     println!("#8924: the child's return before its parent's: refused as {refused:?}");
@@ -752,7 +771,13 @@ fn a_return_waits_for_its_old_parents_subtree_to_be_back() {
     let (root, room, body, cup) = (ee(0), ee(1), ee(2), ee(4));
     let n = t.to_state().next;
     both(&h, &mut t, &mut s, leave_of(&h, n, ee(60), cup)).unwrap();
-    both(&h, &mut t, &mut s, leave_of(&h, n + 1, ee(61), room)).unwrap();
+    both(
+        &h,
+        &mut t,
+        &mut s,
+        leave_here_of(&h, n + 1, ee(61), room, root),
+    )
+    .unwrap();
     let refused = both(&h, &mut t, &mut s, return_of(n + 2, body, ee(60)));
     println!("#8924: the child's return before its grandparent's: refused as {refused:?}");
     assert_eq!(refused, Err("node-missing"));

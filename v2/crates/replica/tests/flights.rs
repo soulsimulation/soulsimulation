@@ -1,12 +1,14 @@
 //! Subtrees in flight (#8942): nested flights read back from a checkpoint, a flight's old parent stays while the flight
-//! is open, and ids held in flight are not fresh. Each step goes to the tree and the harness alike (`both`).
+//! is open, and ids held in flight are not fresh. #8955: a leave to another zone is refused while its subtree holds an
+//! open flight's old parent, a child's flight waits while its old parent flies, and a checkpoint's flights nest no
+//! deeper than a tree does. Each step goes to the tree and the harness alike (`both`).
 
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, FIXTURE_HEADER, FIXTURES, Header,
     Part, Rest, State, TransferRec, fixture_bytes,
 };
-use replica::encode::{Name, Value, encode};
-use replica::ids::Id;
+use replica::encode::{Name, Value, decode, encode};
+use replica::ids::{Hash, Id, Purpose};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::tree::{Rules, Tree};
 use replica::world_model::{Audience, End, FIXTURE_KINDS, FIXTURE_SCOPE_SOULS, parse_kinds, show};
@@ -116,6 +118,33 @@ fn leave(h: &Header, seq: u64, id: Id, node: Id) -> Effect {
     )
 }
 
+/// A leave inside this zone, to stand under `under` (#8955: the only leave that may carry an open flight's old parent).
+fn leave_here(h: &Header, seq: u64, id: Id, node: Id, under: Id) -> Effect {
+    transfer(
+        seq,
+        node,
+        TransferRec::Leave {
+            transfer: id,
+            node,
+            lineage: h.lineage,
+            zone: h.zone,
+            pose: pose(under),
+        },
+    )
+}
+
+/// The arrive that ends a leave inside this zone: the entry of the node it arrives under, carrying nothing.
+fn arrive(seq: u64, writer: Id, id: Id) -> Effect {
+    transfer(
+        seq,
+        writer,
+        TransferRec::Arrive {
+            transfer: id,
+            carried: vec![],
+        },
+    )
+}
+
 fn back(seq: u64, writer: Id, id: Id) -> Effect {
     transfer(
         seq,
@@ -184,8 +213,8 @@ fn hashes(t: &Tree) -> Vec<String> {
         .collect()
 }
 
-/// #8942 item 1: the cup leaves the body (transfer 60), then the body leaves the room (61), so the child's flight has
-/// the lower id. The checkpoint of that state reads back to the same tree, and the rest of #8924's sequence (the body
+/// #8942 item 1: the cup leaves the body (transfer 60), then the body leaves the room inside this zone (61), so the
+/// child's flight has the lower id. The checkpoint of that state reads back to the same tree, and the rest of #8924's sequence (the body
 /// back, the cup back under it, the body leaving again with the cup, back, removed) runs the same on the tree read
 /// back, the tree that never stopped and the harness.
 #[test]
@@ -195,7 +224,14 @@ fn nested_flights_read_back_from_a_checkpoint_parents_first() {
     let (child, parent, again) = (ee(60), ee(61), ee(62));
     let n = t.to_state().next;
     both(&h, &mut t, &mut s, leave(&h, n, child, cup)).unwrap();
-    both(&h, &mut t, &mut s, leave(&h, n + 1, parent, body)).unwrap();
+    // #8955: the body's leave is inside this zone; to another zone it is refused while the cup's flight is open.
+    both(
+        &h,
+        &mut t,
+        &mut s,
+        leave_here(&h, n + 1, parent, body, room),
+    )
+    .unwrap();
     let mut r = restart(&t).unwrap_or_else(|e| panic!("the checkpoint reads back: {e}"));
     println!(
         "#8942: two nested flights, the child's id lower, read back: {} in flight",
@@ -253,7 +289,13 @@ fn a_flights_old_parent_stays_while_the_flight_is_open() {
     let refused = both(&h, &mut t, &mut s, remove(n + 1, room));
     println!("#8942: its ancestor's remove: {refused:?}");
     assert_eq!(refused, Err("flight-open"));
-    both(&h, &mut t, &mut s, leave(&h, n + 1, parent, body)).unwrap();
+    both(
+        &h,
+        &mut t,
+        &mut s,
+        leave_here(&h, n + 1, parent, body, room),
+    )
+    .unwrap();
     let refused = both(&h, &mut t, &mut s, settle(n + 2, room, parent));
     println!("#8942: the settle of the flight carrying the old parent: {refused:?}");
     assert_eq!(refused, Err("flight-open"));
@@ -331,4 +373,161 @@ fn ids_held_in_flight_are_not_fresh() {
             );
         }
     }
+}
+
+/// #8955 item 1, the issue's sequence: a cup leaves a body for zone C (flight 60, pending), then the body would leave
+/// its room for zone B (flight 61). B could hold the body while only the body can end flight 60, so neither flight
+/// could end. The second leave is refused as `flight-open`, by the tree and the harness alike, and so is the leave of
+/// the room that holds the body. Nothing is stuck: flight 60 ends, then the body leaves and settles, and the room goes.
+#[test]
+fn a_leave_to_another_zone_is_refused_while_its_subtree_holds_an_open_flights_old_parent() {
+    let (h, mut t, mut s) = base();
+    let (room, body, cup) = (ee(1), ee(2), ee(4));
+    let (child, parent) = (ee(60), ee(61));
+    let n = t.to_state().next;
+    both(&h, &mut t, &mut s, leave(&h, n, child, cup)).unwrap();
+    let before = t.to_state();
+    let refused = both(&h, &mut t, &mut s, leave(&h, n + 1, parent, body));
+    println!("#8955: the body's leave to another zone while the cup's flight is open: {refused:?}");
+    assert_eq!(refused, Err("flight-open"));
+    let refused = both(&h, &mut t, &mut s, leave(&h, n + 1, parent, room));
+    println!("#8955: the leave of the room that holds the body: {refused:?}");
+    assert_eq!(refused, Err("flight-open"));
+    assert_eq!(t.to_state(), before, "a refused leave changes nothing");
+    assert_eq!(t.to_state(), s, "the tree's state is the harness's");
+    assert_eq!(s.in_flight.len(), 1, "one flight, never two nested");
+    // A node that holds no flight's old parent leaves for another zone as ever.
+    both(&h, &mut t, &mut s, leave(&h, n + 1, ee(62), ee(6))).unwrap();
+    both(&h, &mut t, &mut s, settle(n + 2, room, ee(62))).unwrap();
+    // The cup's flight can end, here by its settle; then the body's leave is taken and can settle, and the room go.
+    both(&h, &mut t, &mut s, settle(n + 3, body, child)).unwrap();
+    both(&h, &mut t, &mut s, leave(&h, n + 4, parent, body)).unwrap();
+    both(&h, &mut t, &mut s, settle(n + 5, room, parent)).unwrap();
+    both(
+        &h,
+        &mut t,
+        &mut s,
+        effect(n + 6, room, vec![Change::Remove { node: room }]),
+    )
+    .unwrap();
+    assert!(s.in_flight.is_empty(), "every flight ended");
+    assert!(![room, body, cup].iter().any(|x| s.nodes.contains_key(x)));
+    assert_eq!(t.to_state(), s, "the tree's state is the harness's");
+}
+
+/// #8955 item 2: a flight's settle or return is the entry of the node it left. While that node itself flies (inside
+/// this zone) it writes nothing: the child's settle and its return are refused by the tree and the harness under one
+/// name, and change nothing. Once the body has arrived, the cup's flight ends either way.
+#[test]
+fn a_childs_settle_or_return_waits_while_its_old_parent_flies() {
+    for end_by_settle in [true, false] {
+        let (h, mut t, mut s) = base();
+        let (room, body, cup) = (ee(1), ee(2), ee(4));
+        let (child, parent) = (ee(60), ee(61));
+        let n = t.to_state().next;
+        both(&h, &mut t, &mut s, leave(&h, n, child, cup)).unwrap();
+        both(
+            &h,
+            &mut t,
+            &mut s,
+            leave_here(&h, n + 1, parent, body, room),
+        )
+        .unwrap();
+        let before = t.to_state();
+        let refused = both(&h, &mut t, &mut s, settle(n + 2, body, child));
+        println!("#8955: the child's settle while its old parent flies: {refused:?}");
+        assert_eq!(refused, Err("node-missing"));
+        let refused = both(&h, &mut t, &mut s, back(n + 2, body, child));
+        println!("#8955: the child's return while its old parent flies: {refused:?}");
+        assert_eq!(refused, Err("node-missing"));
+        assert_eq!(t.to_state(), before, "a refused entry changes nothing");
+        assert_eq!(t.to_state(), s, "the tree's state is the harness's");
+        both(&h, &mut t, &mut s, arrive(n + 2, room, parent)).unwrap();
+        let end = if end_by_settle {
+            settle(n + 3, body, child)
+        } else {
+            back(n + 3, body, child)
+        };
+        both(&h, &mut t, &mut s, end).unwrap();
+        assert!(s.in_flight.is_empty(), "both flights ended");
+        assert_eq!(s.nodes.contains_key(&cup), !end_by_settle);
+        assert_eq!(s.nodes[&body].parent, Some(room));
+        assert_eq!(t.to_state(), s, "the tree's state is the harness's");
+    }
+}
+
+/// The checkpoint of the base world with `depth` flights nested one in the next, each of one node: the first left the
+/// body, each next one left the root of the one before. Written by hand, as a corrupt checkpoint would be: no tree
+/// nests deeper than 32.
+fn nested(depth: u64) -> Result<Tree, String> {
+    let (h, mut t, mut s) = base();
+    let n = t.to_state().next;
+    both(&h, &mut t, &mut s, leave(&h, n, ee(60), ee(4))).unwrap();
+    let whole = t.seal_whole().unwrap();
+    let mut all = BTreeMap::new();
+    for (hash, b) in &whole.nodes {
+        all.insert(hash.to_bytes(), b.clone());
+    }
+    let mut audiences = Vec::new();
+    for (a, hash, b) in &whole.audiences {
+        if *a != Audience::Everyone {
+            all.insert(hash.to_bytes(), b.clone());
+            audiences.push((*a, hash.to_bytes()));
+            continue;
+        }
+        let Value::Map(mut record) = decode(b).unwrap().value else {
+            panic!("an audience's record is a map")
+        };
+        let Some(Value::Array(flights)) = record.get(&5) else {
+            panic!("its flights")
+        };
+        let Value::Array(first) = &flights[0] else {
+            panic!("[id, flight]")
+        };
+        let flight = first[1].clone();
+        let chain = (0..depth)
+            .map(|k| {
+                let Value::Map(mut f) = flight.clone() else {
+                    panic!("a flight is a map")
+                };
+                let Some(Value::Array(nodes)) = f.get(&5) else {
+                    panic!("its nodes")
+                };
+                let Value::Map(mut node) = nodes[0].clone() else {
+                    panic!("a node is a map")
+                };
+                let from = if k == 0 { ee(2) } else { ee(300 + k - 1) };
+                node.insert(1, ee(300 + k).to_value());
+                node.insert(3, from.to_value());
+                node.insert(9, Value::Array(vec![]));
+                f.insert(1, ee(300 + k).to_value());
+                f.insert(5, Value::Array(vec![Value::Map(node)]));
+                f.insert(6, Value::Array(vec![]));
+                Value::Array(vec![ee(200 + k).to_value(), Value::Map(f)])
+            })
+            .collect();
+        record.insert(5, Value::Array(chain));
+        let bytes = encode(&Value::Map(record)).unwrap();
+        let hash = Hash::of(Purpose::StatePublic, &bytes).to_bytes();
+        all.insert(hash.clone(), bytes);
+        audiences.push((*a, hash));
+    }
+    Tree::unseal(&audiences, &mut |hash| {
+        all.get(hash).cloned().ok_or(replica::effects::Refusal {
+            name: "checkpoint-missing",
+            detail: String::new(),
+        })
+    })
+    .map_err(|r| format!("{}: {}", r.name, r.detail))
+}
+
+/// #8955 item 2: reading flights back places one level of nesting a pass, and no tree nests deeper than 32, so a
+/// checkpoint whose flights nest 33 deep is refused by name instead of read at a cost of flights squared. 32 is read.
+#[test]
+fn a_checkpoint_with_flights_nested_deeper_than_32_is_refused() {
+    let read = nested(32).unwrap_or_else(|e| panic!("32 nested flights read back: {e}"));
+    assert_eq!(read.to_state().in_flight.len(), 32);
+    let refused = nested(33).map(|_| ()).unwrap_err();
+    println!("#8955: 33 nested flights in a checkpoint: {refused}");
+    assert_eq!(refused, "checkpoint-record: flights nested deeper than 32");
 }

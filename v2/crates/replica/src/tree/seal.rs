@@ -59,7 +59,7 @@ use crate::encode::{Name, Value, decode, encode, encoded_len, to_hex};
 use crate::ids::{Hash, Id, Purpose, Scope, Sha256};
 use crate::pose::{Frame, HandOff, Pose};
 use crate::time::TimeEffect;
-use crate::world_model::{Audience, End};
+use crate::world_model::{Audience, DEPTH_LIMIT, End};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -958,12 +958,21 @@ impl Tree {
         // #8942: flights parents first. A flight's root names the node it left, which may itself be in a flight (a cup
         // that left a body, then the body that left its room), so a flight is placed once its old parent is: each
         // pass places, in transfer-id order, every flight whose old parent is here, until all are or a pass places
-        // none, when an old parent is missing.
+        // none, when an old parent is missing. #8955: a pass places one more level of nesting, and a tree nests no
+        // deeper than `DEPTH_LIMIT`, so a checkpoint that needs more passes is refused, not read at flights squared.
         let mut pending = Vec::with_capacity(flights.len());
         for (id, f) in flights {
             pending.push(flight_in(id, f)?);
         }
+        let mut passes = 0;
         while !pending.is_empty() {
+            passes += 1;
+            if passes > DEPTH_LIMIT {
+                return refuse(
+                    "checkpoint-record",
+                    format!("flights nested deeper than {DEPTH_LIMIT}"),
+                );
+            }
             let (ready, wait): (Vec<FlightIn>, Vec<FlightIn>) = pending
                 .into_iter()
                 .partition(|f| t.by_id.contains_key(&f.from));
