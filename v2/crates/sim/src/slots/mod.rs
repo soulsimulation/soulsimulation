@@ -2846,7 +2846,8 @@ impl Slots {
         // A line of holds is climbed from where the body stands on the place's floor, through each hold, to its place
         // (#7373): the start-up lasts as long as that climb takes.
         // A sit's glide onto its place across its floor over the start-up ([`Slots::glide_on`]) keeps to a walk at its
-        // fastest as a step off does (#9035): a start-up too short for it waits as long as that glide takes.
+        // fastest as a step off does (#9035): a start-up too short for it waits as long as that glide takes, in whole
+        // ticks, as a climb's does, so its contact is a tick's.
         let across = || {
             let b = c.body(r.body)?;
             let d = at.facing.rotate(at.spot(spot)).ok()?;
@@ -2854,7 +2855,8 @@ impl Slots {
                 b.pose.position,
                 Vec3::new(at.point.x + d.x, 0, at.point.z + d.z),
             );
-            (b.pose.frame.node == at.floor && len >= STEP_OFF_MIN).then(|| walk_glide_time(len))
+            (b.pose.frame.node == at.floor && len >= STEP_OFF_MIN)
+                .then(|| (walk_glide_time(len).saturating_add(TICK - 1) / TICK).saturating_mul(TICK))
         };
         let paced = climb
             .as_ref()

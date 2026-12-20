@@ -925,8 +925,8 @@ fn i9035_a_move_over_cut_on_a_diagonal_glides_back_timed_by_its_straight_line() 
 
 /// #9035: a sit glides onto its place over its start-up ([`super::Slots::glide_on`]), and a served sit is reached from
 /// the seat's stand point, so that glide is the stand point's 300 mm and the reach beyond it. From 806 mm away the
-/// start-up lasts a walk's time over the glide and 1.5 times it, as a step off does, never the move's 600 ms (2 m/s at
-/// its fastest), and no tick moves the body faster than a walk.
+/// start-up lasts a walk's time over the glide and 1.5 times it, in whole ticks, as a step off does, never the move's
+/// 600 ms (2 m/s at its fastest), and no tick moves the body faster than a walk.
 #[test]
 fn i9035_a_sit_from_beyond_its_stand_point_glides_on_at_a_walk_at_its_fastest() {
     let place = chair();
@@ -937,7 +937,7 @@ fn i9035_a_sit_from_beyond_its_stand_point_glides_on_at_a_walk_at_its_fastest() 
     let from = w.c.body(b).expect("a body").pose.position;
     let n = w.sit(&[0], &mv("souls:sit"))[0].1.clone().expect("sits");
     let len = (i128::from(from.x).pow(2) + i128::from(from.z).pow(2)).isqrt() as i64;
-    let took = super::walk_glide_time(len);
+    let took = (super::walk_glide_time(len) + super::TICK - 1) / super::TICK * super::TICK;
     assert!(
         took > super::STEP_OFF,
         "{len} µm, longer than a step off's least"
