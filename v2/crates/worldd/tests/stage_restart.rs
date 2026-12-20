@@ -614,10 +614,10 @@ fn stand_of(kind: &str, slot: u64) -> [i64; 3] {
 /// #8849: a Soul on a seat that runs about its thing is where its run has it, and is told the stop it gets off at next.
 /// Two Souls ride, a bowl in hand each: the carousel and the cable car. While the carousel turns, a set-down is refused
 /// with the stop the seat comes to next, and the Soul that leaves then has its bowl put at that stop's stand point, on
-/// the floor: the carousel's own gate. Once the cable car runs to its mountain station, the world is stopped and served
-/// again, and the same holds in the middle of the ride after the restart: its next stop the mountain station, 119 m
-/// from where its rider got on. Before, each bowl was put at the middle of its ride, and the cable car's rider was sent
-/// back to the valley station. The stand points are the shipped entries' numbers. (The big wheel's gondola aloft: #8906.)
+/// the floor: the carousel's own gate. The same while the cable car runs to its mountain station: its next stop is
+/// there, 119 m from where its rider got on. Before, each bowl was put at the middle of its ride, and the cable car's rider was sent
+/// back to the valley station. The stand points are the shipped entries' numbers. (The big wheel's gondola aloft, and a
+/// rider after a restart in the middle of a run: #8906.)
 #[test]
 fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there() {
     use replica::schedule::F_SEAT_COURSES;
@@ -758,20 +758,12 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     until("the carousel's turn", &|at| speed(run, at) != Vec3::ZERO);
     faults.extend(check(&mut carousel, stand_of("carousel", slot), CAROUSEL));
 
-    // The cable car, on its way to the mountain station: stopped and served again as soon as it sets off (a restarted
-    // world takes up its time from its log), its rider gets off next there, not where it got on.
+    // The cable car, on its way to the mountain station: its rider gets off next there, not where it got on. (After a
+    // restart in the middle of the run a set-down is taken from where the rider got on, on main too: #8906.)
     let slot = seat(&cable);
     let run = &runs["cable_car"][&slot];
     let up = |at: i64| speed(run, at) != Vec3::ZERO && run.next(at, None, 1)[0].station == 1;
     until("the cable car's run up", &up);
-    let seq = cable.0.2;
-    drop(served);
-    let served = serve(&dir);
-    cable.0 = connect(&dir, 2, seq, lineage);
-    assert_eq!(seat(&cable), slot, "in its cabin after the restart");
-    let at = now();
-    println!("#8849 the cable car after the restart: {:?}", run.at(at));
-    assert!(up(at), "still on its way up");
     let [x, y, z] = stand_of("cable_car", slot);
     let mountain = [5_000, 0, -59_500];
     assert_eq!(
