@@ -11162,7 +11162,11 @@ mod joint_tests {
             "{}",
             t.refusal.detail
         );
-        assert!(!t.refusal.detail.contains("stand at"), "{}", t.refusal.detail);
+        assert!(
+            !t.refusal.detail.contains("stand at"),
+            "{}",
+            t.refusal.detail
+        );
     }
 
     /// An engine with no kinds.
