@@ -4736,3 +4736,260 @@ fn a_thing_selector_with_has_takes_only_things_with_the_field() {
         "{words}"
     );
 }
+
+/// #9048: a ride with one seat that runs, a rider in it and a can in the rider's hand, from the synthetic world: the
+/// seat's run 5 m east and back at 1 m/s, 10 s at each end, laid on the ride as a served world lays it
+/// (`F_SEAT_COURSES`). → the tree, the entries, the rider and the can.
+fn a_rider_holding_a_can() -> (replica::tree::Tree, Json, Id, Id) {
+    a_ride_carrying(0, false)
+}
+
+/// The ride of [`a_rider_holding_a_can`] turned `yaw` mdeg, its run laid along its own x; in its place a rider with a
+/// can in its hand, or (`on_a_box`) a box with a can standing on it (in no slot of the box). → the tree, the entries,
+/// the one in the ride's place and the can.
+fn a_ride_carrying(yaw: i64, on_a_box: bool) -> (replica::tree::Tree, Json, Id, Id) {
+    use replica::effects::{Actor, Body, Cause, ChangeRec, Effect, Envelope, Rest};
+    use replica::encode::{Value, encode};
+    use replica::schedule::course::{Course, Shape, Station};
+    const S: Micros = 1_000_000;
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let mut facts = replica::rules::json::parse(&generated.text).unwrap();
+    let Json::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    let kind = |r: &str, name: &str, n: u64| {
+        replica::rules::json::parse(&format!(
+            r#"{{"ref":"{r}","hash":"{n:064x}","name":"{name}","form":"point","layer":"solid","door":false,"mesh":false,"slots":1}}"#
+        ))
+        .unwrap()
+    };
+    let (x, z) = (5_000, -6_000);
+    for (key, value) in top.iter_mut() {
+        match (key.as_str(), value) {
+            ("kinds", Json::Arr(a)) => {
+                a.push(kind("test-ride@1", "test:ride", 0x9048_0001));
+                a.push(kind("test-rider@1", "test:rider", 0x9048_0002));
+                a.push(kind("test-can@1", "test:can", 0x9048_0003));
+            }
+            ("things", Json::Arr(a)) => {
+                for t in [
+                    format!(
+                        r#"{{"id":"ride","def":"test-ride@1","ref":"test-ride@1","parent":null,"pose":[{x},0,{z},{yaw}],"world":[{x},0,{z},{yaw}],"scale_ppm":1000000,"name":"ride","slots":[{{"n":1,"at":[0,450,0],"yaw":0}}]}}"#
+                    ),
+                    format!(
+                        r#"{{"id":"rider","def":"test-rider@1","ref":"test-rider@1","parent":"ride","slot":{{"n":1}},"pose":[0,0,0,0],"world":[{x},450,{z},0],"scale_ppm":1000000,"name":"rider","slots":[{{"n":0,"at":[300,600,200],"yaw":0}}]}}"#
+                    ),
+                    if on_a_box {
+                        r#"{"id":"can","def":"test-can@1","ref":"test-can@1","parent":"rider","pose":[300,600,200,0],"world":[0,0,0,0],"scale_ppm":1000000,"name":"can"}"#.to_owned()
+                    } else {
+                        format!(
+                            r#"{{"id":"can","def":"test-can@1","ref":"test-can@1","parent":"rider","slot":{{"n":0}},"pose":[300,600,200,0],"world":[{},1050,{},0],"scale_ppm":1000000,"name":"can"}}"#,
+                            x + 300,
+                            z + 200
+                        )
+                    },
+                ] {
+                    a.push(replica::rules::json::parse(&t).unwrap());
+                }
+            }
+            _ => {}
+        }
+    }
+    let imported = import_eden::load(&facts.to_json()).expect("the imported world");
+    let (ride, rider, can) = (
+        imported.nodes["ride"],
+        imported.nodes["rider"],
+        imported.nodes["can"],
+    );
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let mut tree = imported.tree;
+    let course = Course {
+        stations: vec![
+            // the seat's own point in the ride's frame at each end
+            Station {
+                at: Vec3::new(0, 450_000, 0),
+                dwell: 10 * S,
+            },
+            Station {
+                at: Vec3::new(5_000_000, 450_000, 0),
+                dwell: 10 * S,
+            },
+        ],
+        shape: Shape::ThereAndBack,
+        speed: 1_000_000,
+        t0: 0,
+        within: 1_000 * S,
+    };
+    let runs = Value::Map(BTreeMap::from([(1, course.to_value())]));
+    let effect = Effect {
+        envelope: Envelope {
+            sequence: tree.to_state().next,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: replica::world_model::Audience::Everyone,
+            node: ride,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: replica::effects::Change::Set {
+                node: ride,
+                field: replica::schedule::F_SEAT_COURSES,
+                to: runs,
+                by: None,
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(header.hash().to_bytes())),
+        (2, Value::Array(vec![effect.to_value()])),
+    ])))
+    .unwrap();
+    tree.apply(&header, &replica::effects::Part::read(&part).unwrap())
+        .expect("the ride's run laid");
+    let node = |id: Id| tree.node(tree.handle(id).unwrap()).unwrap();
+    let kinds = Json::Obj(vec![(
+        plain(node(ride).kind()).to_owned(),
+        replica::rules::json::parse(r#"{"points":{"by":{"role":"stand","at_mm":[0,0,-800]}},"slots":{"place":{"admits":"body","at_mm":[0,450,0],"stand":"by"}}}"#).unwrap(),
+    )]);
+    assert_eq!(
+        node(rider).parent(),
+        Some(ride),
+        "the rider in the ride's place"
+    );
+    assert_eq!(
+        node(can).parent(),
+        Some(rider),
+        "the can in the rider's hand"
+    );
+    (tree, kinds, rider, can)
+}
+
+/// #9048 review: on a ride turned a quarter round, its run laid along its own x, a can standing on a box in the ride's
+/// place (in no slot of the box) is read ([`Sight::read`]) where the run has it: the step, in the zone's frame, is
+/// turned back through the ride's turn into the box's frame ([`step_in`]), and the box's place carries it out again.
+#[test]
+fn i9048_a_can_on_a_box_on_a_turned_ride_is_read_where_the_run_has_it() {
+    let (tree, kinds, boxed, can) = a_ride_carrying(90_000, true);
+    let still = |id| world_at(&tree, id).unwrap();
+    let toward = BTreeMap::new();
+    let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
+    let near = |a: Vec3, b: Vec3| {
+        (a.x - b.x).abs() <= 10 && (a.y - b.y).abs() <= 10 && (a.z - b.z).abs() <= 10
+    };
+    for now in [0, 20_000_000] {
+        let step = running_step(&tree, &kinds, boxed, now).unwrap();
+        if now > 0 {
+            // A quarter turn puts the ride's own x across the zone's z: 5 m of run, none of it along the zone's x.
+            assert!(
+                step.x.abs() <= 10 && (step.z.abs() - 5_000_000).abs() <= 10,
+                "{step:?}"
+            );
+        }
+        let sight = Sight {
+            bodies: Arc::new(BTreeMap::new()),
+            carrying: Arc::new(BTreeSet::new()),
+            tree: &tree,
+            split: None,
+            builds: Arc::new(BTreeMap::new()),
+            kind: Name::new("souls:body").unwrap(),
+            kinds: &kinds,
+            toward: &toward,
+            asked: RefCell::new(BTreeMap::new()),
+            context: BTreeMap::new(),
+            walks: BTreeMap::new(),
+            approaches: Default::default(),
+            swing_sets: Default::default(),
+            sit_walks: BTreeMap::new(),
+            goals: BTreeSet::new(),
+            walk_moves: BTreeMap::new(),
+            planning: &planning,
+            makes: &makes,
+            near: BTreeMap::new(),
+            marks: BTreeMap::new(),
+            now,
+            map: Arc::new(Versions::default()),
+        };
+        if now == 0 {
+            // At the run's start it is where the tree has it, and the host reads it from there.
+            assert!(sight.read(can).is_none());
+            continue;
+        }
+        let seen = sight.read(can).expect("the can on the box is read");
+        assert_eq!(seen.parent, Some(boxed));
+        let at = carried(&tree, seen.parent, seen.position).unwrap();
+        let want = still(can).plus(step).unwrap();
+        assert!(
+            near(at, want),
+            "the can read at {at:?}, the run has it at {want:?} at {now} µs"
+        );
+        assert!(
+            near(node_where(&tree, &kinds, can, now).unwrap(), want),
+            "node_where at {now} µs"
+        );
+    }
+}
+
+/// #9048: a thing held by a rider is where the rider's seat runs to, plus its own offset from the rider, as the tree has
+/// that offset: [`node_where`], and so [`running_step`] (which the walk's target, the arm check and the hand step read)
+/// and the `here` index ([`Here::of`], built at the same time). At the run's start the seat is at its still point and
+/// so is the can; 20 s in, at the far end of the run, both are 5 m east, and the can is the rider's place plus its offset.
+#[test]
+fn i9048_a_held_things_place_is_its_riders_plus_its_offset() {
+    let (tree, kinds, rider, can) = a_rider_holding_a_can();
+    let still = |id| world_at(&tree, id).unwrap();
+    let offset = still(can).minus(still(rider)).unwrap();
+    assert_ne!(offset, Vec3::ZERO, "the can is off the rider");
+    for (now, east) in [(0, 0), (20_000_000, 5_000_000)] {
+        let rider_at = node_where(&tree, &kinds, rider, now).unwrap();
+        let can_at = node_where(&tree, &kinds, can, now).unwrap();
+        assert_eq!(
+            rider_at,
+            still(rider).plus(Vec3::new(east, 0, 0)).unwrap(),
+            "the rider {east} µm east of its place's still point at {now} µs"
+        );
+        assert_eq!(
+            can_at,
+            rider_at.plus(offset).unwrap(),
+            "the can is the rider's place plus its offset at {now} µs"
+        );
+        assert_eq!(
+            running_step(&tree, &kinds, can, now),
+            running_step(&tree, &kinds, rider, now),
+            "the can moves by its rider's step"
+        );
+        let here = Here::of(&tree, &kinds, now);
+        let h = tree.handle(can).unwrap();
+        assert!(
+            here.near(can_at).any(|(c, p)| *c == h && *p == can_at),
+            "the here index places the can where it is at {now} µs"
+        );
+    }
+}
+
+/// #9046: a thing waits on the place-classes jobs out that judge it, never on later jobs of other things; the
+/// edit checker gone, on none.
+#[test]
+fn a_thing_waits_only_on_the_place_classes_jobs_that_judge_it() {
+    let id = |n| Id::new(replica::ids::Scope([0xab; 16]), n).unwrap();
+    let (a, b, c) = (id(1), id(2), id(3));
+    let mut out = PlacesOut::default();
+    out.sent(&BTreeSet::from([a]));
+    out.sent(&BTreeSet::from([b]));
+    assert!(out.judging(a) && out.judging(b) && !out.judging(c));
+    out.back(false);
+    assert!(!out.judging(a), "its job back while a later one is out");
+    assert!(out.judging(b));
+    out.sent(&BTreeSet::from([c]));
+    out.back(false);
+    assert!(!out.judging(b) && out.judging(c));
+    out.back(false);
+    out.back(false);
+    assert!(!out.judging(c), "an answer with none out changes nothing");
+    out.sent(&BTreeSet::from([a, b]));
+    out.back(true);
+    assert!(!out.judging(a) && !out.judging(b), "the checker gone");
+}

@@ -2473,6 +2473,23 @@ fn streamed_whole(state: &Value, enc: &[Vec<u8>], plan: Option<&Plan>) -> R<Vec<
     Ok(h.finish().to_vec())
 }
 
+// Legacy validated projections may retain unsorted array rows. Binary-search plans require
+// sorted live/opaque ids; the whole path preserves acceptance and canonicalizes changed rows. The projection reader and
+// the public player (#9027) both play a state out of order whole.
+fn rows_in_id_order(state: &Value) -> R<bool> {
+    for key in [2, 8] {
+        let mut previous = None;
+        for row in arr(field(map(state)?, key)?)? {
+            let id = read_id(&arr(row)?[0])?;
+            if previous.is_some_and(|p| p >= id) {
+                return Ok(false);
+            }
+            previous = Some(id);
+        }
+    }
+    Ok(true)
+}
+
 /// Read-only history observation state. It uses the stream reader's validated plans and row
 /// encodings, without inventing a stream part or relaxing the genuine history cursor checks.
 /// The current SHA-256 format still hashes every cached byte; unsupported deltas use whole validation.
@@ -2492,28 +2509,13 @@ impl<'a> ProjectionReader<'a> {
         Ok(Self {
             header,
             digest: digest(&state)?,
-            ordered: Self::ordered(&state)?,
+            ordered: rows_in_id_order(&state)?,
             state,
             enc: None,
             frames: std::cell::RefCell::new(None),
             fast_rows: 0,
             whole_rows: 0,
         })
-    }
-    // Legacy validated projections may retain unsorted array rows. Binary-search plans require
-    // sorted live/opaque ids; the whole path preserves acceptance and canonicalizes changed rows.
-    fn ordered(state: &Value) -> R<bool> {
-        for key in [2, 8] {
-            let mut previous = None;
-            for row in arr(field(map(state)?, key)?)? {
-                let id = read_id(&arr(row)?[0])?;
-                if previous.is_some_and(|p| p >= id) {
-                    return Ok(false);
-                }
-                previous = Some(id);
-            }
-        }
-        Ok(true)
     }
     pub fn state(&self) -> &Value {
         &self.state
@@ -2582,7 +2584,7 @@ impl<'a> ProjectionReader<'a> {
             if actual != after {
                 return bad("history observation result digest");
             }
-            self.ordered = Self::ordered(&next)?;
+            self.ordered = rows_in_id_order(&next)?;
             self.state = next;
             self.digest = actual;
             self.enc = None;
@@ -2678,6 +2680,10 @@ pub struct PublicPlayer {
     record: u64,
     /// `digest` is the newest part's claim, not yet worked out from `state` (parts played deferred, #3822).
     unverified: bool,
+    /// Whether the state's node and opaque rows are in id order, as an in-place plan's binary search needs (#9027): a
+    /// state out of order (a baseline no writer makes, but one [`validate`] takes) is played whole, as the projection
+    /// reader plays it, never updated in place.
+    ordered: bool,
 }
 impl PublicPlayer {
     pub fn start(header: &[u8], baseline: &[u8]) -> R<Self> {
@@ -2698,6 +2704,7 @@ impl PublicPlayer {
             .into_keys()
             .map(|i| (i, version))
             .collect();
+        let ordered = rows_in_id_order(&state)?;
         Ok(Self {
             header,
             baseline: sha256(baseline).to_vec(),
@@ -2713,6 +2720,7 @@ impl PublicPlayer {
             events: Vec::new(),
             record: uint(field(&m, 4)?)?,
             unverified: false,
+            ordered,
         })
     }
     pub fn state(&self) -> &Value {
@@ -2801,16 +2809,21 @@ impl PublicPlayer {
         }
         // A row the in-place checks refuse is left to the whole cut, which decides (#3697: a producer then leaves out
         // what it cannot place).
-        if !matches!(
-            in_place(&self.header, &self.state, &delta, &self.frames),
-            Ok(Some(_))
-        ) {
+        if !self.ordered
+            || !matches!(
+                in_place(&self.header, &self.state, &delta, &self.frames),
+                Ok(Some(_))
+            )
+        {
             return Ok(None);
         }
         Ok(Some(Value::Map(delta)))
     }
     /// The digest of the state `delta` (from [`PublicPlayer::row_delta`]) would make, the state left as it is.
     pub fn digest_with(&mut self, delta: &Value) -> R<Vec<u8>> {
+        if !self.ordered {
+            return bad("not an in-place delta");
+        }
         let Some(plan) = in_place(&self.header, &self.state, map(delta)?, &self.frames)? else {
             return bad("not an in-place delta");
         };
@@ -2924,7 +2937,11 @@ impl PublicPlayer {
         // In place (#3799, #4192): a delta of the version and rows of live nodes, links and timers, no node coming or
         // going and no flight changing, is checked row by row (a moved node with the frames under it), and its rows
         // are swapped into the state, swapped back on any refusal.
-        let plan = in_place(&self.header, &self.state, map(field(&c, 5)?)?, &self.frames)?;
+        // Only on a state in id order (#9027): its rows are found by a binary search.
+        let plan = match self.ordered {
+            true => in_place(&self.header, &self.state, map(field(&c, 5)?)?, &self.frames)?,
+            false => None,
+        };
         let whole = match &plan {
             Some(_) => None,
             None => Some(self.whole_next(&c)?),
@@ -2955,6 +2972,7 @@ impl PublicPlayer {
             (Ok((digest, changes, part, version)), whole) => {
                 match (whole, &plan) {
                     (Some(w), _) => {
+                        self.ordered = rows_in_id_order(&w)?;
                         self.state = w;
                         self.enc = None;
                         self.incident.replace(None);
@@ -4085,6 +4103,17 @@ mod deferred_effect_tests {
         moving: u64,
         count: u64,
     ) -> (Header, Vec<u8>, Vec<Vec<u8>>) {
+        fixture_edited(format, bodies, moving, count, &|_| {})
+    }
+    // The same stream from a baseline whose state `edit` changed (#9027: its rows out of id order), its first part's
+    // prior digest that state's.
+    fn fixture_edited(
+        format: u64,
+        bodies: u64,
+        moving: u64,
+        count: u64,
+        edit: &dyn Fn(&mut Value),
+    ) -> (Header, Vec<u8>, Vec<Vec<u8>>) {
         let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
         let mut state = State::start(header.zone, header.kinds[0].clone());
         let creates = (1..=bodies)
@@ -4104,10 +4133,14 @@ mod deferred_effect_tests {
         state.apply(&header, &initial).unwrap();
         let mut base = read_map(&baseline(&header, &state, state.next).unwrap(), "base").unwrap();
         base.insert(1, Value::Uint(format));
+        edit(base.get_mut(&3).unwrap());
         let base = encoded(&Value::Map(base)).unwrap();
         let mut parts = Vec::new();
         for step in 1..=count {
-            let before = project(&header, &state).unwrap();
+            let mut before = project(&header, &state).unwrap();
+            if step == 1 {
+                edit(&mut before);
+            }
             let start = state.next;
             let at = step as i64 * 500_000;
             let effects = (1..=moving)
@@ -4174,6 +4207,61 @@ mod deferred_effect_tests {
             parts.push(encoded(&Value::Map(wire)).unwrap());
         }
         (header, base, parts)
+    }
+
+    /// #9027: a baseline whose node rows are out of id order, which no writer makes but `validate` takes, is played
+    /// whole, as the projection reader plays it, never updated in place by a binary search over rows out of order: its
+    /// parts play to the same state and digest as from the same rows in order, and once a part played whole has put
+    /// the rows back in id order, the next one plays in place. The last two rows are swapped, so the search still
+    /// finds each moving body's row and an in-place plan is made, which the digest then refuses (#8967).
+    #[test]
+    fn i9027_a_baseline_out_of_id_order_is_played_whole_then_in_place() {
+        let swapped = |v: &mut Value| {
+            let Value::Map(m) = v else { panic!("a state") };
+            let Some(Value::Array(rows)) = m.get_mut(&2) else {
+                panic!("node rows")
+            };
+            let n = rows.len();
+            rows.swap(n - 2, n - 1);
+        };
+        let (header, base, parts) = fixture(5, 3, 3);
+        let (_, out_of_order, unordered_parts) = fixture_edited(FORMAT, 5, 3, 3, &swapped);
+        let mut ordered = PublicPlayer::start(header.stored(), &base).unwrap();
+        let mut player = PublicPlayer::start(header.stored(), &out_of_order).unwrap();
+        assert!(!player.ordered && ordered.ordered);
+        assert_ne!(
+            player.digest(),
+            ordered.digest(),
+            "rows out of order: a digest of their own"
+        );
+        let mut next = PublicPlayer::start(header.stored(), &base).unwrap();
+        next.play(&parts[0]).unwrap();
+        let moved = arr(field(map(next.state()).unwrap(), 2).unwrap())
+            .unwrap()
+            .iter()
+            .find(|r| read_id(&arr(r).unwrap()[0]).unwrap() == id(1))
+            .unwrap()
+            .clone();
+        let delta = Value::Map(BTreeMap::from([
+            (1, Value::Uint(next.version())),
+            (2, Value::Array(vec![moved])),
+        ]));
+        assert!(
+            ordered.digest_with(&delta).is_ok(),
+            "in order, a moved row plays in place"
+        );
+        assert_eq!(
+            player.digest_with(&delta).unwrap_err().detail,
+            "not an in-place delta"
+        );
+        for (i, (a, b)) in parts.iter().zip(&unordered_parts).enumerate() {
+            ordered.play(a).unwrap();
+            player.play(b).unwrap_or_else(|e| panic!("part {i}: {e:?}"));
+            assert!(player.ordered, "part {i}: back in id order");
+            assert_eq!(player.state(), ordered.state(), "part {i}");
+            assert_eq!(player.digest(), ordered.digest(), "part {i}");
+            assert_eq!(player.samples(), ordered.samples(), "part {i}");
+        }
     }
 
     #[test]

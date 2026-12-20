@@ -89,12 +89,14 @@ pub const NO_WAY: &str = "souls:no-way";
 pub const DONE: &str = "souls:done";
 /// An input an order produced: `{1: intent, 2: velocity [x, y, z] µm/s}` or `{1: intent, 3: stance}`.
 pub const INPUT: &str = "souls:order-input";
-/// The act a queue's head took: `{1: intent, 2: slot's thing, 3: act}`.
+/// The act a queue's head took: `{1: intent, 2: slot's thing, 3: act}`; 2 only where [`Where::thing_named`] (#9020).
 pub const TAKE: &str = "souls:order-take";
 /// A queue's head on the stand point of its freed slot whose sit would be refused for its way (P4e R1: a body still
 /// in it, `place-way-taken`, or crossing it, `place-way-crossing`): it waits at the head of its line and is offered the
-/// slot again each tick, once the way is clear. `{1: intent, 2: slot's thing, 3: the refusal's name, 4: its words}`,
-/// written when the reason changes: the order's last reason, for its Soul's agent to read why it waits.
+/// slot again each tick, once the way is clear. `{1: intent, 2: slot's thing, 3: the refusal's name (`souls:` before
+/// it, as `souls:place-way-taken`: a world takes text only as a namespaced name), 4: its words}`,
+/// written when the reason changes: the order's last reason, for its Soul's agent to read why it waits. Where the thing
+/// may not be named ([`Where::thing_named`], #9020), 2 is left out and the words begin with who is in the way.
 pub const WAITS: &str = "souls:order-waits";
 /// A body standing still in the way of a queue's head is told so (#8853): the stalled walk's event, written where
 /// [`WAITS`] is.
@@ -193,6 +195,11 @@ pub trait Where: Ground {
     /// default the thing, and no place.
     fn way_named(&self, _c: &Controller, _body: Id, _thing: Id) -> (bool, Option<(Id, Vec3)>) {
         (true, None)
+    }
+    /// Whether a queue's own public entries may name the thing its line is for (#9020): [`WAITS`]' field 2 and its
+    /// words (field 4), and [`TAKE`]'s field 2, by the rule [`Where::way_named`] names its thing by. By default yes.
+    fn thing_named(&self, _thing: Id) -> bool {
+        true
     }
 }
 
@@ -1002,6 +1009,9 @@ impl Orders {
             }
             // A head whose sit would be refused for its way waits at the head of its line, legs still held, and is
             // offered the slot again the next tick (P4e R1, main 29 Nov): never dropped by a refused take.
+            // #9020: the entries below are public and logged, so a thing that is a closed container or in one is named
+            // in none of them, by the rule the make-way names it by (field 4 there, [`Where::way_named`]).
+            let shown = w.thing_named(slot);
             if let Some(r) = w.way(c, head, slot) {
                 let order = order.clone();
                 let again = self
@@ -1009,17 +1019,31 @@ impl Orders {
                     .get(&head)
                     .is_some_and(|o| o.waits.as_ref() == Some(&r));
                 if !again {
-                    self.write(
-                        &order,
-                        now,
-                        WAITS,
-                        vec![
-                            (1, order.intent.to_value()),
-                            (2, slot.to_value()),
-                            (3, Value::Text(named(r.name))),
-                            (4, Value::Bytes(r.detail.as_bytes().to_vec())),
-                        ],
-                    );
+                    // The words begin with the thing (`<thing>: <who> stands in the way; ...`): left off when it is not
+                    // named. Words that name it elsewhere are said without it.
+                    let thing = show(slot);
+                    let words = match r.detail.strip_prefix(&format!("{thing}: ")) {
+                        _ if shown => r.detail.as_str(),
+                        Some(rest) => rest,
+                        None if r.detail.contains(&thing) => {
+                            "its way is not clear; it waits at the head of its line until it is"
+                        }
+                        None => r.detail.as_str(),
+                    };
+                    let mut fields = vec![(1, order.intent.to_value())];
+                    if shown {
+                        fields.push((2, slot.to_value()));
+                    }
+                    // A world takes text only as a namespaced name (`text-not-a-name`): the refusal's own name under
+                    // `souls:`, as an order's end names its reason ([`restart::ended`]). Bare, the world refused the
+                    // whole batch, this wait and the make-way written with it.
+                    let reason = match r.name.contains(':') {
+                        true => r.name.to_owned(),
+                        false => format!("souls:{}", r.name),
+                    };
+                    fields.push((3, Value::Text(named(&reason))));
+                    fields.push((4, Value::Bytes(words.as_bytes().to_vec())));
+                    self.write(&order, now, WAITS, fields);
                     // #8853: a body standing still in the head's way is told so, by the event a stalled walk and a
                     // waiting sit tell one by, on the one who waits: 1 the head, 2 its order, 3 the still body, 4 the
                     // thing, 5 until (its order's expiry: the head waits at most that long), 6 the place its line
@@ -1056,16 +1080,12 @@ impl Orders {
                 continue;
             }
             let (order, act) = (order.clone(), act.clone());
-            self.write(
-                &order,
-                now,
-                TAKE,
-                vec![
-                    (1, order.intent.to_value()),
-                    (2, slot.to_value()),
-                    (3, Value::Text(act.clone())),
-                ],
-            );
+            let mut fields = vec![(1, order.intent.to_value())];
+            if shown {
+                fields.push((2, slot.to_value()));
+            }
+            fields.push((3, Value::Text(act.clone())));
+            self.write(&order, now, TAKE, fields);
             if let Some(l) = self.lines.get_mut(&slot) {
                 l.free = false;
             }

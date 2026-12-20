@@ -656,6 +656,7 @@ fn tree_rules() -> TreeRules {
         souls: (1..=MOST_SOULS).map(soul).collect(),
         audiences: BTreeMap::new(),
         plain: Default::default(),
+        lends: Default::default(),
     }
 }
 

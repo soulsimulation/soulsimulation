@@ -453,6 +453,56 @@ impl Game {
         out
     }
 
+    /// #9020: player `k` queues for `thing` to `act` (a standing order, `souls:queue`), arriving at the next tick and
+    /// ending `secs` s of world time after it, the world then run `ticks` on: its answers. Its expiry is in world time
+    /// (a lockstep world's starts at 0, 50 ms a tick): [`Game::all`]'s, 60 s past the machine's clock, is further off
+    /// than an order may run (`order-expiry-too-long`).
+    pub(super) fn queue(
+        &mut self,
+        k: usize,
+        thing: Id,
+        act: &str,
+        secs: i64,
+        ticks: i64,
+    ) -> Vec<Result<Vec<u64>, String>> {
+        self.seq[k] += 1;
+        let i = Intent {
+            actor: Actor::Soul(member(k)),
+            verb: name("souls:queue"),
+            target: Some(Target::Node(thing)),
+            parameters: BTreeMap::from([(1, Value::Text(name(act)))]),
+            sequence: self.seq[k],
+            basis: Version {
+                lineage: LINEAGE,
+                zone: Id::new(LINEAGE, 0).unwrap(),
+                epoch: 1,
+                sequence: 0,
+            }
+            .to_value(),
+            expiry: (self.t + 1) * 50_000 + secs * 1_000_000,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.world
+            .events
+            .send(answers::Event::ArrivalAt {
+                tick: self.t + 1,
+                bytes: encode(&i.to_value()).unwrap(),
+                reply: tx,
+            })
+            .unwrap();
+        self.t += ticks;
+        let _ = ran(&self.world, self.t);
+        rx.try_iter()
+            .filter(|f| answers::progress_of(f).is_none())
+            .map(|f| answer_in(&f).1)
+            .collect()
+    }
+
     /// `first` arriving at the next tick and `then` `gap` ticks after it, the world then run `ticks` on: each one's
     /// final answer, with who it answers, in the order they were answered.
     pub(super) fn one_then(
