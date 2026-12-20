@@ -959,7 +959,14 @@ fn i9020_a_queue_heads_entries_name_no_thing_in_a_closed_container() {
             "{what}: the take's 2: {:?}",
             took[0].1
         );
-        assert!(seated(&g.now(), member(0)), "{what}: the head is seated");
+        let r = g.now();
+        let t = r.tree();
+        let on = t
+            .handle(member(0))
+            .and_then(|h| t.node(h))
+            .expect("the head")
+            .parent();
+        assert_eq!(on, Some(sofa()), "{what}: the head sits on the sofa");
         g.world.stop();
     }
 }
