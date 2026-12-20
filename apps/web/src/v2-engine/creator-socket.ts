@@ -29,8 +29,9 @@ export type Op =
   | { op: 'move'; node: string; at: Spot; rot?: Turn; slot?: number | null }
   | { op: 'remove'; node: string };
 /** What an edit asks: a batch of sets (weather and a lightning strike; an id or [] for where new Souls arrive, #5006), a build batch, or an undo or a redo of the newest edit (G4).
- *  `kept` asks and changes nothing: the edits the world keeps for undo, the newest (0) or those before that `first` (#8862). */
-export type Asked = { undo: 'undo' | 'redo' } | { kept: number } | { sets: { node: string; field: number; value: string | number | number[] | IdValue | [] | Map<number, Uint8Array> }[] } | { ops: Op[] };
+ *  `kept` asks and changes nothing: the edits the world keeps for undo, the newest (null) or those before that `first` (#8862;
+ *  a `first` may be 0, so 0 never means the newest: #8936). */
+export type Asked = { undo: 'undo' | 'redo' } | { kept: number | null } | { sets: { node: string; field: number; value: string | number | number[] | IdValue | [] | Map<number, Uint8Array> }[] } | { ops: Op[] };
 /** An answer, as the panel reads it: a receipt lists the log entries that carried the edit out, and maps a place's batch name
  *  to its new id (`<scope hex>.<counter>`). */
 export type Frame =
@@ -50,14 +51,15 @@ const PROTOCOL = 2;
 const EXPIRY = 9223372036854775807n;
 /** G4's undo parameter (`replica::edit::wire`): `{5: 1}` undoes the newest edit, `{5: 2}` redoes. */
 const UNDO = 5;
-/** #8862: `{8: first}` asks for the kept edits; a world before it refuses the bytes unread, under no sequence. */
+/** #8862: `{8: []}` asks for the newest kept edits, `{8: [first]}` for those before that edit (#8936); a world before it
+ *  refuses the bytes unread, under no sequence. */
 const KEPT = 8, UNREAD = 'intent.edit-not-a-batch';
 /** The most pages of kept edits one read of the list asks for (64 each). */
 const KEPT_PAGES = 16;
 /** How long one question for the kept edits waits: the list and an undo's note go on without the answer. */
 const TOLD_WITHIN_MS = 3_000;
 /** One page of the kept edits, or null: a world that does not tell them, or none told in time. */
-async function keptPage(s: CreatorSession, before: number): Promise<Extract<Frame, { t: 'kept' }> | null> {
+async function keptPage(s: CreatorSession, before: number | null): Promise<Extract<Frame, { t: 'kept' }> | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((ok) => { timer = setTimeout(() => ok(null), TOLD_WITHIN_MS); });
   const a = await Promise.race([s.edit({ kept: before }).catch(() => null), late]).finally(() => clearTimeout(timer));
@@ -106,7 +108,7 @@ export function opValue(o: Op): Map<number, unknown> {
 export function intentOf(creator: IdValue, sequence: number, basis: Version, asked: Asked): Map<number, unknown> {
   const params = 'undo' in asked
     ? new Map<number, unknown>([[UNDO, asked.undo === 'undo' ? 1 : 2]])
-    : 'kept' in asked ? new Map<number, unknown>([[KEPT, asked.kept]])
+    : 'kept' in asked ? new Map<number, unknown>([[KEPT, asked.kept === null ? [] : [asked.kept]]])
     : 'ops' in asked ? new Map<number, unknown>([[1, asked.ops.map(opValue)]])
     : new Map<number, unknown>([[1, asked.sets.map((s) => new Map<number, unknown>([[1, 3], [2, idOf(s.node)], [3, s.field], [4, s.value]]))]]);
   return new Map<number, unknown>([[1, new Map<number, unknown>([[1, 2], [2, creator]])], [2, VERB], [4, params], [5, sequence], [6, basis], [7, EXPIRY]]);
@@ -410,7 +412,7 @@ export class V2Creator {
   async undo(which: 'undo' | 'redo'): Promise<string> {
     const s = await this.open(), f = await s.edit({ undo: which }), done = which === 'undo' ? 'Undid the newest edit.' : 'Redid the newest undone edit.';
     if (f.t !== 'receipt') throw new Error(f.t === 'refused' ? refusalText(f.reason) : 'The world did not answer.');
-    const a = f.entries.length ? await keptPage(s, 0) : null, e = a ? turnedBy(a.edits, which, f.entries) : null;
+    const a = f.entries.length ? await keptPage(s, null) : null, e = a ? turnedBy(a.edits, which, f.entries) : null;
     return e ? turnedNote(e, which, buildNodes()) : done;
   }
 
@@ -418,7 +420,7 @@ export class V2Creator {
    *  from a world that does not tell them. Read from the world's memory on this socket: nothing public, nothing kept. */
   async kept(from: number): Promise<KeptEdit[] | null> {
     const s = await this.open(), out: KeptEdit[] = [];
-    for (let page = 0, before = 0; page < KEPT_PAGES; page++) {
+    for (let page = 0, before: number | null = null; page < KEPT_PAGES; page++) {
       const a = await keptPage(s, before);
       if (!a) { if (page) break; return null; }
       out.push(...a.edits);

@@ -1312,7 +1312,7 @@ fn an_edit_that_changed_nothing_is_told_paged_past_and_trimmed() {
             assert!(c.part.effects.is_empty(), "nothing is written");
         }
     }
-    let (all, older) = w.history.told(0, 64);
+    let (all, older) = w.history.told(None, 64);
     assert_eq!(older, 0);
     let Actor::Creator(me) = w.creator() else {
         panic!("a creator")
@@ -1337,19 +1337,19 @@ fn an_edit_that_changed_nothing_is_told_paged_past_and_trimmed() {
         "each is told by a `first` of its own"
     );
     // A page of one at a time reaches the oldest, and never comes back.
-    let (mut before, mut seen) = (0, Vec::new());
+    let (mut before, mut seen) = (None, Vec::new());
     for _ in 0..all.len() + 2 {
         let (page, _) = w.history.told(before, 1);
         let Some(e) = page.first() else { break };
         assert!(seen.len() < all.len(), "the pages end");
         seen.push(e.clone());
-        before = e.first;
+        before = Some(e.first);
     }
     assert_eq!(seen, all, "each once, the oldest last");
     // Undone and redone, it is told with its own `first`, when it turned and by whom.
     let first = all[0].first;
     w.undo(&mut ok()).expect("undone");
-    let (now, _) = w.history.told(0, 1);
+    let (now, _) = w.history.told(None, 1);
     assert_eq!((now[0].first, now[0].state), (first, State::Undone));
     assert_eq!((now[0].turned, now[0].turned_by), (Some(w.at), Some(me)));
     w.redo().expect("redone");
@@ -1374,7 +1374,7 @@ fn an_edit_that_changed_nothing_is_told_paged_past_and_trimmed() {
         assert!(w.edit(rows, None).part.effects.is_empty());
     }
     assert!(w.history.kept() <= kept + 1_000);
-    let (told, older) = w.history.told(0, usize::MAX);
+    let (told, older) = w.history.told(None, usize::MAX);
     assert!(
         told.len() < 200 && older == 0,
         "the limit trims edits of nothing: {} kept",
@@ -1436,7 +1436,7 @@ fn the_kept_edits_say_what_they_did_where_and_what_an_undo_took_back() {
         closed,
     };
 
-    let (told, older) = w.history.told(0, 64);
+    let (told, older) = w.history.told(None, 64);
     assert_eq!((told.len(), older), (3, 0));
     let placed = thing(Did::Placed, new, "souls:key", &in_crate, true);
     assert_eq!(told[0].things, std::slice::from_ref(&placed));
@@ -1453,7 +1453,7 @@ fn the_kept_edits_say_what_they_did_where_and_what_an_undo_took_back() {
 
     // An undo and its redo are the same edit, told as it was made, with when it turned.
     let undo = w.undo(&mut ok()).expect("undone");
-    let (now, _) = w.history.told(0, 64);
+    let (now, _) = w.history.told(None, 64);
     assert_eq!((now.len(), now[0].state), (3, State::Undone));
     assert_eq!(
         now[0].things,
@@ -1467,26 +1467,26 @@ fn the_kept_edits_say_what_they_did_where_and_what_an_undo_took_back() {
     assert_eq!(now[0].at, told[0].at);
     assert_eq!(now[1], told[1], "the next an undo takes back");
     w.redo().expect("redone");
-    let (now, _) = w.history.told(0, 64);
+    let (now, _) = w.history.told(None, 64);
     assert_eq!(
         (now[0].state, &now[0].things),
         (State::Redone, &vec![placed])
     );
 
     // Page by page, and nothing once it is no longer kept.
-    let (page, older) = w.history.told(0, 2);
+    let (page, older) = w.history.told(None, 2);
     assert_eq!((page.len(), older), (2, 1));
-    let (rest, older) = w.history.told(page[1].first, 2);
+    let (rest, older) = w.history.told(Some(page[1].first), 2);
     assert_eq!((rest, older), (vec![told[2].clone()], 0));
-    assert_eq!(w.history.told(999_999, 2), (Vec::new(), 0));
-    assert_eq!(History::default().told(0, 64), (Vec::new(), 0));
+    assert_eq!(w.history.told(Some(999_999), 2), (Vec::new(), 0));
+    assert_eq!(History::default().told(None, 64), (Vec::new(), 0));
 
     // A thing that goes together with the closed container it is in is still told as in one, and who did it is named.
     let gone = |id| Op::Remove {
         node: Ref::Node(id),
     };
     edit(&mut w, vec![gone(new), gone(cr)]);
-    let (told, _) = w.history.told(0, 1);
+    let (told, _) = w.history.told(None, 1);
     let removed = thing(Did::Removed, new, "souls:key", &in_crate, true);
     assert_eq!(told[0].things[0], removed);
     let its_crate = &told[0].things[1];
@@ -1496,7 +1496,7 @@ fn the_kept_edits_say_what_they_did_where_and_what_an_undo_took_back() {
     };
     assert_eq!((told[0].by, told[0].turned_by), (Some(me), None));
     w.undo(&mut ok()).expect("undone");
-    assert_eq!(w.history.told(0, 1).0[0].turned_by, Some(me));
+    assert_eq!(w.history.told(None, 1).0[0].turned_by, Some(me));
 }
 
 #[test]
@@ -1512,7 +1512,31 @@ fn an_edit_of_many_things_is_told_with_the_first_of_them_and_a_count() {
         })
         .collect();
     w.edit(ops, None);
-    let (told, _) = w.history.told(0, 1);
+    let (told, _) = w.history.told(None, 1);
     assert_eq!(told[0].things.len(), THINGS_MOST);
     assert_eq!(told[0].more, many - THINGS_MOST as u64);
+}
+
+/// #8936: the edit of the world's very first effect is told with `first` 0. A reader that pages back by `first` alone
+/// reaches it, then asks for those before it and is told none: never the newest page again.
+#[test]
+fn the_edit_of_the_first_effect_is_paged_back_to_and_past() {
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, _, c) = w.furnish(None);
+    assert_eq!(first(&c.part), 0, "the world's first effect");
+    w.set(cr, 2, None);
+    w.set(cr, 3, None);
+    let (all, _) = w.history.told(None, 64);
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[2].first, 0, "the oldest is told with first 0");
+    // Page by page, by `first` alone (the count of older ones not read): each once, then nothing.
+    let (mut before, mut seen) = (None, Vec::new());
+    for _ in 0..all.len() + 2 {
+        let (page, _) = w.history.told(before, 1);
+        let Some(e) = page.first() else { break };
+        seen.push(e.clone());
+        before = Some(e.first);
+    }
+    assert_eq!(seen, all, "each once, the oldest last, and none again");
+    assert_eq!(w.history.told(Some(0), 64), (Vec::new(), 0));
 }

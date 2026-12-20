@@ -962,15 +962,15 @@ pub fn wire_edit_asked(
     edit_intent(id, true, sequence, basis, &asked, claim.as_ref(), false)
 }
 
-/// #8862: the creator's question for the edits the world still keeps for undo: the newest with `before` 0, else those
-/// before the edit of that `first`. A library without this function cannot ask it.
+/// #8862: the creator's question for the edits the world still keeps for undo: the newest with no `before`, else those
+/// before the edit of that `first` (which may be 0: #8936). A library without this function cannot ask it.
 #[wasm_bindgen(js_name = wireEditsKept)]
 pub fn wire_edits_kept(
     scope: &[u8],
     counter: u64,
     sequence: u64,
     basis: &[u8],
-    before: u64,
+    before: Option<u64>,
 ) -> Result<Vec<u8>, JsError> {
     let scope = Scope(
         scope
