@@ -2762,9 +2762,14 @@ impl Engine {
             }
             // #5373: a goal kept on its crew's node is watched again; a load riding to it is set down at the first
             // tick, which ends the goal.
+            // #8910: whether the crew has held its load since is read from the world, as it is not kept: a crew's load
+            // is named on its node, or is the part it was opened on, until it first holds. A crew with a goal, nothing
+            // in its slot, no load named and none it was opened on took its load and set it down: its goal ends at
+            // the first tick, as it would have.
             if goal_of(live, a).is_some() {
                 let riding = self.riding.iter().any(|(r, _)| *r == a);
-                self.goals.insert(a, riding);
+                let set_down = named_load(live, a).is_none() && self.opened_on(live, a).is_none();
+                self.goals.insert(a, riding || set_down);
             }
             // #5665: a load the world set down, said on its crew's node, is watched again.
             if set_down_of(live, a).is_some() {

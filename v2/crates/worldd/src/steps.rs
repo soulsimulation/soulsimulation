@@ -377,27 +377,6 @@ impl Engine {
             if child.is_some_and(|a| self.working(c, a, now)) {
                 continue;
             }
-            // #8717 part 1b: whether a crew has held its load since its goal was named is kept in memory
-            // ([`Engine::goals_over`]), and a restart between the load's landing and the goal's end loses it: the
-            // goal would stay for good, with nothing for the crew to take. The world still shows it. A crew with a
-            // goal that holds nothing, has nothing in its slot and no load named for it is one that took its load
-            // and set it down, as a load's name is only taken off its crew once the crew holds. Its goal ends as it
-            // would have, and the build goes on from what the world holds.
-            if let Some(a) = child
-                && self.goals.get(&a) == Some(&false)
-                && !self.carries.contains_key(&a)
-                && !self.raising.contains_key(&a)
-                && !self.kept.contains_key(&a)
-                && named_load(&tree, a).is_none()
-                && crate::assembly::in_slot(&tree, a, sim::activity::carry::SLOT).is_none()
-            {
-                eprintln!(
-                    "worldd: member.goal-over-found: {} set its load down; its goal ends",
-                    show(a)
-                );
-                self.goals.insert(a, true);
-                continue;
-            }
             // #8717 part 1b: a passed-over place is tried again when its thing is moved or a member has joined.
             if let Some(asm) = self.asm.as_mut() {
                 let joins = members.iter().map(|m| m.intent).collect();
