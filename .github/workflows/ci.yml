@@ -540,10 +540,12 @@ jobs:
           if [ "$SAVES" = true ]; then rm -rf v2/target/debug/incremental; df -h /; fi
           target=$(du -sm v2/target 2>/dev/null | cut -f1); free=$(df -m --output=avail / | tail -1)
           echo "v2/target: ${target:-0} MB; free: $free MB"
-          # The save below writes its zstd archive to this disk before uploading it (the last saved one, of a debug
-          # target, was a third of its size): leave it half the target and 2 GB besides.
-          if [ "$free" -gt $(( ${target:-0} / 2 + 2048 )) ]; then echo "room=true" >> "$GITHUB_OUTPUT"
-          else echo "::warning::too little disk to save the cargo cache ($free MB free, v2/target $target MB)"; fi
+          # The save below writes its zstd archive to this disk before uploading it (on 20 Dec a 9.8 GB archive
+          # unpacked to a 46 GB target): leave it a quarter of the target and 2 GB besides.
+          if [ "$SAVES" = true ]; then
+            if [ "$free" -gt $(( ${target:-0} / 4 + 2048 )) ]; then echo "room=true" >> "$GITHUB_OUTPUT"
+            else echo "::warning::too little disk to save the cargo cache ($free MB free, v2/target $target MB)"; fi
+          fi
       # Saved from main only, as the pnpm and media caches are: one entry is about 10 GB, the repository's whole cache
       # budget, so an entry saved from a pull request (readable only by that pull request) evicts main's.
       - name: Save cargo cache
