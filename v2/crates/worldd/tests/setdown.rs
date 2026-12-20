@@ -2490,8 +2490,13 @@ mod makes {
             let got = put(*t).map(|_| ());
             // #8833: where the rider gets off next, a fact beside the words: the wheel and the stand point in the
             // wheel's own axes, to ask again from.
-            let fact = got.as_ref().err().and_then(|t| t.place.as_ref().map(|p| p.stand));
-            let got = got.map_err(|t| t.words_only()).map_err(|r| (r.name, r.detail));
+            let fact = got
+                .as_ref()
+                .err()
+                .and_then(|t| t.place.as_ref().map(|p| p.stand));
+            let got = got
+                .map_err(|t| t.words_only())
+                .map_err(|r| (r.name, r.detail));
             println!("#8827 stop {i}, {up} mm up: {got:?}; #8833 {fact:?}");
             match got {
                 Ok(()) => assert!(gets_off.contains(&i), "stop {i}, {up} mm up"),
@@ -2516,7 +2521,10 @@ mod makes {
         let t = put(turning).map(|_| ()).expect_err("it turns");
         // #8833: under way too, the fact is the same place on the wheel.
         let f = t.place.as_ref().expect("a place as a fact").stand;
-        assert_eq!((f.on, f.at[0], f.at[2], f.again), (id(22), -2_000_000, 2_400_000, true));
+        assert_eq!(
+            (f.on, f.at[0], f.at[2], f.again),
+            (id(22), -2_000_000, 2_400_000, true)
+        );
         let r = t.words_only();
         assert_eq!(r.name, "setdown.frame", "{}", r.detail);
     }
