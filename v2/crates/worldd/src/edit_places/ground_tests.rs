@@ -929,8 +929,15 @@ fn a_thing_read_again_every_tick_does_not_hold_the_front() {
     for (t, s) in &open {
         w.slots.set_ground(*t, *s, false);
     }
-    let wrong = |w: &World| open.iter().filter(|(t, s)| w.slots.no_ground(*t, *s)).count();
-    // All of them due behind the bench.
+    let wrong = |w: &World| {
+        open.iter()
+            .filter(|(t, s)| w.slots.no_ground(*t, *s))
+            .count()
+    };
+    // The bench due first, by a cut beside it; all of them behind it.
+    w.install("crate", [0, 1_650]);
+    w.judge_tick(&BTreeSet::new(), false, 0);
+    assert!(!w.due.is_empty());
     for (t, _) in &open {
         let keys: Vec<u64> = w.slots.places_of(*t).map(|p| p.place.slot).collect();
         for s in keys {
@@ -940,7 +947,7 @@ fn a_thing_read_again_every_tick_does_not_hold_the_front() {
     let mut ticks = 0;
     while wrong(&w) > 0 {
         assert!(ticks < 80, "{} still wrong after {ticks} ticks", wrong(&w));
-        let z = if ticks % 2 == 0 { 1_650 } else { 1_700 };
+        let z = if ticks % 2 == 0 { 1_700 } else { 1_650 };
         w.install("crate", [0, z]);
         w.judge_tick(&BTreeSet::new(), false, 4);
         ticks += 1;

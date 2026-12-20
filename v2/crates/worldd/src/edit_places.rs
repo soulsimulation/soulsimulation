@@ -495,7 +495,8 @@ pub fn judge_ground(
             && !boards(tree, entries, thing, None)
         {
             let all: Vec<u64> = slots.places_of(thing).map(|p| p.place.slot).collect();
-            let cost = READ_AGAIN_LOOKS.saturating_add(u32::try_from(all.len()).unwrap_or(u32::MAX));
+            let places = u32::try_from(all.len()).unwrap_or(u32::MAX);
+            let cost = READ_AGAIN_LOOKS.saturating_add(places);
             // What the tick cannot pay for begins the next one, unless it is the tick's first.
             if before > 0 && before.saturating_add(cost) > due.looks {
                 let why = Due {
