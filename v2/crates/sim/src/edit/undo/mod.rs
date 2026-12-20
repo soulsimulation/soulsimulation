@@ -712,10 +712,13 @@ pub struct History {
     undone: Vec<Batch>,
     kept: usize,
     limit: usize,
-    /// The `first` the next edit that writes nothing is told by (#8380): counted down from the top, so it is never an
-    /// effect's sequence nor another kept edit's.
+    /// The `first` the next edit that writes nothing is told by (#8380): counted down from 2^53 - 1, the largest whole
+    /// number a JavaScript reader holds exactly, so it is never an effect's sequence nor another kept edit's.
     nothing: u64,
 }
+
+/// The first `first` an edit that wrote nothing is told by (#8380): 2^53 - 1, exact in a JavaScript number.
+pub const NOTHING_TOP: u64 = (1 << 53) - 1;
 
 impl Default for History {
     fn default() -> History {
@@ -731,7 +734,7 @@ impl History {
             undone: Vec::new(),
             kept: 0,
             limit,
-            nothing: u64::MAX,
+            nothing: NOTHING_TOP,
         }
     }
 

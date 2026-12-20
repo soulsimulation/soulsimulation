@@ -1322,6 +1322,11 @@ fn an_edit_that_changed_nothing_is_told_paged_past_and_trimmed() {
         "when and by whom"
     );
     assert!(all.iter().all(|e| e.first != 0 && e.by == Some(me)));
+    // #8380: a page reads `first` as a JavaScript number, exact only up to 2^53 - 1.
+    assert!(
+        all.iter().all(|e| e.first <= super::NOTHING_TOP),
+        "every told first is exact in JavaScript"
+    );
     let firsts: BTreeSet<u64> = all.iter().map(|e| e.first).collect();
     assert_eq!(
         firsts.len(),
