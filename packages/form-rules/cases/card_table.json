@@ -381,7 +381,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 4, "detail": {"field": "cards", "found": 3, "wanted": {"at_least": 5}}, "fix": {"form": "give_back"}, "read": [["t1/link/1", 1], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/field/28", 3]], "says": "pack_short"}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 4, "detail": {"field": "cards", "found": 3, "wanted": {"at_least": 5}}, "fix": null, "read": [["t1/link/1", 1], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/field/28", 3]], "says": "pack_short"}
     },
     {
       "name": "deal_a_pile_the_pack_has_no_room_for",

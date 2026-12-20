@@ -1762,6 +1762,25 @@ impl<'a> Rules<'a> {
         let asked = has(forms, &current);
         let role = asked.and_then(who_link);
         let keeps_role = role.is_none() || asked.is_some_and(|f| !loses_role(f, role));
+        // #8934: a form that needs held a kind this act needs held by nobody is no fix to one who holds none: to start
+        // it the actor would hold the kind, and this act would be refused for that (a card table's give_back, to one
+        // who holds no table hand). To one who holds it (this act refused `holding_kind`), it is.
+        let plain = |k: &str| k.split('@').next().unwrap_or(k).to_owned();
+        let hand_kinds = |f: Option<&Value>, key: &str| -> Vec<String> {
+            f.and_then(|f| f.get("needs"))
+                .and_then(Value::arr)
+                .unwrap_or(&[])
+                .iter()
+                .filter(|m| m.get("need").and_then(Value::str) == Some("hand"))
+                .filter_map(|m| m.get(key).and_then(Value::str).map(plain))
+                .collect()
+        };
+        let held_by_none = hand_kinds(asked, "holds_none");
+        let barred = |f: &Value| {
+            hand_kinds(Some(f), "holds")
+                .iter()
+                .any(|k| held_by_none.contains(k))
+        };
         let mut first = Value::Null;
         let mut instead = Value::Null;
         for name in sorted(forms) {
@@ -1769,6 +1788,7 @@ impl<'a> Rules<'a> {
             if name == current
                 || f.get("starts").and_then(Value::str) != Some("act")
                 || !self.fix_ready(entry, f)
+                || (barred(f) && !self.hands_ready(f))
                 || !f
                     .get("effects")
                     .and_then(Value::arr)

@@ -561,12 +561,18 @@ export function decide(input: Input): Verdict {
   // form that undoes another need of this act comes after every other fix, or is none (`standing`). A form that needs no argument
   // (one the world does not choose by a `select`) comes first, then name order; a fix that needs arguments names them in
   // `takes` (#5980: switch_off, not show, which needs words).
+  // #8934: a form that needs held a kind this act needs held by nobody is no fix to one who holds none: to start it the
+  // actor would hold the kind, and this act would be refused for that (a card table's give_back, to one who holds no
+  // table hand). To one who holds it (this act refused `holding_kind`), it is.
+  const plainKind = (k: unknown) => (typeof k === 'string' ? k.split('@')[0] : null);
+  const heldByNone = (form?.needs ?? []).filter((m) => m.need === 'hand' && typeof m.holds_none === 'string').map((m) => plainKind(m.holds_none));
+  const holdsBarred = (f: Form): boolean => (f.needs ?? []).some((m) => m.need === 'hand' && typeof m.holds === 'string' && heldByNone.includes(plainKind(m.holds)));
   const formFix = (meets: (e: Effect, f: Form, k: number) => boolean, anyone = false): Fix | null => {
     let first: Fix | null = null;
     let instead: Fix | null = null;
     for (const name of sorted(entry.forms)) {
       const f = entry.forms![name];
-      if (name === act.form || f.starts !== 'act' || !fixReady(f) || !(f.effects ?? []).some((e, k) => meets(e, f, k))) continue;
+      if (name === act.form || f.starts !== 'act' || !fixReady(f) || (holdsBarred(f) && !handsReady(f)) || !(f.effects ?? []).some((e, k) => meets(e, f, k))) continue;
       if ((losesRole(f) && !losesRole(form)) || takesFromOthers(f)) continue;
       const stands = standing(f, anyone);
       if (stands === 'never') continue;
