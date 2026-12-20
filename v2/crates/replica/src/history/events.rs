@@ -275,8 +275,9 @@ impl<'a> Places<'a> {
                 let was = self.at(*node);
                 self.flights.insert(*transfer, (*node, was));
                 // Out of this zone, where nothing here says who may know of it: judged where it was. So is a leave
-                // to itself or to a node under it, which older logs may hold (now refused, #8977) and which never
-                // lands: it stays with the parent it had, so no walk up from it comes back to it.
+                // to itself or to a node under it, which the tree refuses (`tree-cycle`, #8977) and only test
+                // histories ever wrote: it stays with the parent it had. Kept only as a defence, so that no walk up
+                // from a node comes back to it; a log that holds one is refused when replayed through the tree.
                 if let Some(was) = was
                     && self.at(pose.frame.node).is_some()
                     && !self.within(pose.frame.node, *node)

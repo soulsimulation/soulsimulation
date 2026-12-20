@@ -611,8 +611,9 @@ fn a_checkpoint_whose_flights_old_parents_are_broken_is_refused() {
 
 /// #8977: a leave inside this zone to the leaving node itself, or to a node under it, would fly with where it goes: its
 /// arrive could never land (#8907). The tree and the harness both refuse it as `tree-cycle`, and nothing changes. The
-/// same node leaves for a node outside its subtree as ever. An older log may still hold such a leave; the history's
-/// walk records it as a move to the parent the node had (`history::events`).
+/// same node leaves for a node outside its subtree as ever. Only test histories ever wrote such a leave, and a log
+/// that holds one is refused at it when replayed through the tree; the history's walk keeps its guard only as a
+/// defence (`history::events`).
 #[test]
 fn a_leave_to_itself_or_under_itself_is_refused() {
     let (h, mut t, mut s) = base();
