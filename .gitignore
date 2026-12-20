@@ -83,8 +83,8 @@ deploy.env
 !/apps/web/src/media/gallery-loop.mp4
 !/tools/playtest/review/fixtures/runs/**/*.png
 
-# --- local scratch: servers, runs, logs, test output
-/.local/
+# --- local scratch: servers, runs, logs, test output (at every level: a build run from a subfolder stays out)
+.local/
 /.lane/
 /.e2e/
 /BUILD
