@@ -11610,6 +11610,7 @@ mod joint_tests {
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
             plain: Default::default(),
+            lends: Default::default(),
         };
         let everyone = replica::world_model::Audience::Everyone;
         let mut carry = Carry::new(id(), id(), id(), everyone, header, rules);
@@ -11643,6 +11644,7 @@ mod joint_tests {
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
             plain: Default::default(),
+            lends: Default::default(),
         };
         let everyone = replica::world_model::Audience::Everyone;
         let carry = Carry::new(id(), id(), id(), everyone, header, rules);
@@ -11781,6 +11783,7 @@ mod joint_tests {
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
             plain: Default::default(),
+            lends: Default::default(),
         };
         Engine::new(
             Header::read(&fixture).unwrap(),
@@ -11972,6 +11975,7 @@ mod body_in_the_way {
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
             plain: Default::default(),
+            lends: Default::default(),
         };
         let e = Engine::new(
             Header::read(&fixture).unwrap(),
