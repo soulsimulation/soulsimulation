@@ -104,6 +104,8 @@ const EMPTY: [u8; 32] = [
 ];
 /// What the digest's bytes begin with: its name and format.
 const DIGEST_NAME: &[u8] = b"souls/public-digest/3";
+/// What the hash of a keyed field whose rows are out of id order begins with ([`digest`], #8967).
+const UNORDERED_NAME: &[u8] = b"souls/public-digest/3/unordered";
 
 /// The bucket of a keyed row, by its id: FNV-1a over the scope's 16 bytes and the counter's 8 (big-endian), its two
 /// halves folded together to one byte. Ids made one after another fall in different buckets.
@@ -123,6 +125,11 @@ pub fn bucket(id: Id) -> usize {
 /// them (id order); a field's hash is the SHA-256 of its 256 bucket hashes in bucket order; the digest is the SHA-256
 /// of [`DIGEST_NAME`], field 1's encoding, field 7's, then the six field hashes. A producer that keeps its rows ([`Projection`]) hashes again only the buckets an effect changed; a reader
 /// works it out from the whole state, as before. A projection without exactly the public fields has none.
+///
+/// Buckets bind the order of rows within a bucket only (#8967). A keyed field whose rows are not in strictly increasing
+/// id order, which no producer makes, is hashed instead as the SHA-256 of [`UNORDERED_NAME`] then its rows' encodings
+/// in the order the field lists them: its digest is never the one of the same rows in id order, and each order has its
+/// own, as with the whole-projection digest.
 pub fn digest(v: &Value) -> R<Vec<u8>> {
     let m = map(v)?;
     if m.len() != 8 || m.keys().any(|k| ![1, 2, 3, 4, 6, 7, 8, 9].contains(k)) {
@@ -172,41 +179,78 @@ fn digest_top(next: &[u8], time: &[u8], hashes: impl Iterator<Item = [u8; 32]>) 
 }
 
 /// The buckets of a projection's keyed fields, each taking its rows' encodings in order: how a whole state's
-/// [`digest`] is worked out.
-struct Buckets(Vec<Option<Sha256>>, Vec<u8>);
+/// [`digest`] is worked out. A field whose rows are out of id order has its hash in order instead (#8967).
+struct Buckets {
+    buckets: Vec<Option<Sha256>>,
+    buf: Vec<u8>,
+    /// Each field's last id taken one row at a time ([`Buckets::row`]).
+    last: [Option<Id>; KEYED.len()],
+    /// The hash of each field out of id order ([`UNORDERED_NAME`]).
+    unordered: [Option<[u8; 32]>; KEYED.len()],
+}
 impl Buckets {
     fn new() -> Buckets {
-        Buckets(
-            (0..KEYED.len() * BUCKETS).map(|_| None).collect(),
-            Vec::new(),
-        )
+        Buckets {
+            buckets: (0..KEYED.len() * BUCKETS).map(|_| None).collect(),
+            buf: Vec::new(),
+            last: [None; KEYED.len()],
+            unordered: [None; KEYED.len()],
+        }
     }
-    /// The row of id `id` encoded as `b`, in the keyed field at `slot` of [`KEYED`].
-    fn row(&mut self, slot: usize, id: Id, b: &[u8]) {
-        self.0[slot * BUCKETS + bucket(id)]
+    /// The row of id `id` encoded as `b`, in the keyed field at `slot` of [`KEYED`]: refused unless its id is past the
+    /// field's last (#8967), one comparison a row. Rows given one at a time come from a state in id order.
+    fn row(&mut self, slot: usize, id: Id, b: &[u8]) -> R<()> {
+        if self.last[slot].replace(id).is_some_and(|last| last >= id) {
+            return bad("keyed rows out of id order");
+        }
+        self.buckets[slot * BUCKETS + bucket(id)]
             .get_or_insert_with(Sha256::new)
             .update(b);
+        Ok(())
     }
-    /// Each row of the keyed field `v`, at `slot`.
+    /// Each row of the keyed field `v`, at `slot`: into its bucket, or, the rows out of id order (one comparison a
+    /// row), all into the field's hash in order (#8967).
     fn rows(&mut self, slot: usize, v: &Value) -> R<()> {
-        let mut buf = std::mem::take(&mut self.1);
-        for row in arr(v)? {
+        let rows = arr(v)?;
+        let mut previous = None;
+        let mut ordered = true;
+        for row in rows {
             let (id, _) = id_value(row)?;
+            ordered &= previous.is_none_or(|p| p < id);
+            previous = Some(id);
+        }
+        let mut whole = (!ordered).then(|| {
+            let mut h = Sha256::new();
+            h.update(UNORDERED_NAME);
+            h
+        });
+        let mut buf = std::mem::take(&mut self.buf);
+        for row in rows {
             buf.clear();
             // Two containers down, as a row stands in the projection.
             crate::encode::encode_into(&mut buf, row, 2).map_err(|e| Refusal {
                 name: "encoding",
                 detail: e.to_string(),
             })?;
-            self.row(slot, id, &buf);
+            match &mut whole {
+                Some(h) => h.update(&buf),
+                None => self.row(slot, id_value(row)?.0, &buf)?,
+            }
         }
-        self.1 = buf;
+        self.buf = buf;
+        self.unordered[slot] = whole.map(Sha256::finish);
         Ok(())
     }
     fn finish(self, next: &[u8], time: &[u8]) -> Vec<u8> {
-        let mut buckets = self.0.into_iter().map(|h| h.map_or(EMPTY, Sha256::finish));
+        let mut buckets = self
+            .buckets
+            .into_iter()
+            .map(|h| h.map_or(EMPTY, Sha256::finish));
         let fields: Vec<[u8; 32]> = (0..KEYED.len())
-            .map(|_| field_hash(buckets.by_ref().take(BUCKETS)))
+            .map(|slot| {
+                let ordered = field_hash(buckets.by_ref().take(BUCKETS));
+                self.unordered[slot].unwrap_or(ordered)
+            })
             .collect();
         digest_top(next, time, fields.into_iter())
     }
@@ -2326,6 +2370,8 @@ fn streamed_bucketed(state: &Value, enc: &[Vec<u8>], plan: Option<&Plan>) -> R<V
     for (slot, k) in KEYED.iter().enumerate() {
         let v = field(m, *k)?;
         match (*k, plan) {
+            // Rows out of id order, as they stand (#8967): a plan is made only for a state in id order.
+            (2, None) if !in_id_order(arr(v)?) => b.rows(slot, v)?,
             (2, _) => {
                 let rows = arr(v)?;
                 if rows.len() != enc.len() {
@@ -2341,18 +2387,18 @@ fn streamed_bucketed(state: &Value, enc: &[Vec<u8>], plan: Option<&Plan>) -> R<V
                 let mut made = added.iter().peekable();
                 for (i, e) in enc.iter().enumerate() {
                     while let Some((_, row)) = made.next_if(|(at, _)| *at == i) {
-                        b.row(slot, id_value(row)?.0, &encoded(row)?);
+                        b.row(slot, id_value(row)?.0, &encoded(row)?)?;
                     }
                     if gone.contains(&i) {
                         continue;
                     }
                     match over.get(&i) {
-                        Some(row) => b.row(slot, id_value(row)?.0, &encoded(row)?),
-                        None => b.row(slot, id_value(&rows[i])?.0, e),
+                        Some(row) => b.row(slot, id_value(row)?.0, &encoded(row)?)?,
+                        None => b.row(slot, id_value(&rows[i])?.0, e)?,
                     }
                 }
                 for (_, row) in made {
-                    b.row(slot, id_value(row)?.0, &encoded(row)?);
+                    b.row(slot, id_value(row)?.0, &encoded(row)?)?;
                 }
             }
             (
@@ -5618,6 +5664,62 @@ mod bucketed_digest_tests {
         };
         f(rows);
         Value::Map(m)
+    }
+
+    /// #8967: a projection whose keyed rows are out of id order never has the digest of the same rows in id order,
+    /// whether the two rows swapped lie in different buckets (which the buckets alone did not tell apart) or in one,
+    /// or an id is there twice; each order has its own digest, and the whole and the streamed digest agree.
+    #[test]
+    fn rows_out_of_id_order_never_have_the_ordered_digest() {
+        let v = small();
+        let streamed = |w: &Value| {
+            let enc: Vec<Vec<u8>> = arr(field(map(w).unwrap(), 2).unwrap())
+                .unwrap()
+                .iter()
+                .map(|r| encoded(r).unwrap())
+                .collect();
+            streamed_digest(w, &enc, None).unwrap()
+        };
+        let d = digest(&v).unwrap();
+        assert_eq!(streamed(&v), d, "in id order: the same digest");
+        let mut seen = BTreeSet::from([d]);
+        for k in KEYED {
+            let ids: Vec<Id> = arr(field(map(&v).unwrap(), k).unwrap())
+                .unwrap()
+                .iter()
+                .map(|r| id_value(r).unwrap().0)
+                .collect();
+            let apart = (1..ids.len())
+                .find(|j| bucket(ids[0]) != bucket(ids[*j]))
+                .expect("two rows in different buckets");
+            let together = (1..ids.len()).find(|j| bucket(ids[0]) == bucket(ids[*j]));
+            let mut cases = vec![(
+                with(&v, k, |rows| rows.swap(0, apart)),
+                "two rows in different buckets swapped",
+            )];
+            if let Some(j) = together {
+                cases.push((
+                    with(&v, k, |rows| rows.swap(0, j)),
+                    "two rows in one bucket swapped",
+                ));
+            }
+            cases.push((
+                with(&v, k, |rows| rows.swap(apart, apart + 1)),
+                "two neighbours swapped",
+            ));
+            cases.push((
+                with(&v, k, |rows| {
+                    let first = rows[0].clone();
+                    rows.insert(1, first);
+                }),
+                "an id twice",
+            ));
+            for (w, what) in cases {
+                let got = digest(&w).unwrap();
+                assert_eq!(streamed(&w), got, "field {k}, {what}: whole and streamed");
+                assert!(seen.insert(got), "field {k}, {what}: a digest of its own");
+            }
+        }
     }
 
     /// The same world gives the same digest; a changed row, a row more or less, a row's id, field 1 or field 7

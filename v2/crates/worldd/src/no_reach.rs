@@ -85,7 +85,12 @@ impl NoReach {
         while let Some(h) = next.pop() {
             next.extend(tree.children(h).unwrap_or(&[]).iter().copied());
             let Some(n) = tree.node(h) else { continue };
-            if n.fields().contains_key(&replica::schedule::F_COURSE) {
+            // On a course that reads (one ended, #8926, is a thing standing where it was put).
+            let course = n.fields().get(&replica::schedule::F_COURSE);
+            if course
+                .and_then(replica::schedule::course::Course::read)
+                .is_some()
+            {
                 continue;
             }
             let name = import_eden::entry_name(n.kind().as_str(), n.fields());
