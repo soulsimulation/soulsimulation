@@ -877,7 +877,7 @@ fn i8853_a_bare_sit_behind_a_still_body_waits_and_is_done_once_it_walks_off() {
 /// #9020: a queue's own entries are public and logged, so they name a thing that is a closed container, or in one, no
 /// more than its head's make-way does (#8941, #8995). On the sofa's world, the first queues for the sofa to sit, the
 /// second standing still in its way: the head waits (`souls:order-waits`) and the one in its way is told
-/// (`souls:make-way`); then the second walks off and the head takes the seat (`souls:order-take`). Open (the control),
+/// (`souls:make-way`); then the second walks off and the head takes the seat (`souls:order-take`, its order done). Open (the control),
 /// each names the sofa: the wait's field 2 and its words, the make-way's 4, the take's 2. The sofa a closed locker the
 /// one who queues owns: none of them does, no make-way carries the place, and the wait's words still say who stands in
 /// the way.
@@ -959,14 +959,14 @@ fn i9020_a_queue_heads_entries_name_no_thing_in_a_closed_container() {
             "{what}: the take's 2: {:?}",
             took[0].1
         );
-        let r = g.now();
-        let t = r.tree();
-        let on = t
-            .handle(member(0))
-            .and_then(|h| t.node(h))
-            .expect("the head")
-            .parent();
-        assert_eq!(on, Some(sofa()), "{what}: the head sits on the sofa");
+        // The take ends the head's order, done.
+        let ended = g.events("souls:order-ended");
+        assert!(
+            ended
+                .iter()
+                .any(|(_, f, _)| f.get(&2) == Some(&Value::Text(name(sim::orders::DONE)))),
+            "{what}: the head's order is done: {ended:?}"
+        );
         g.world.stop();
     }
 }
