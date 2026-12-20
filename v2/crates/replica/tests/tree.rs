@@ -714,14 +714,22 @@ fn a_return_waits_for_its_old_parent_to_be_back() {
     assert!(s.in_flight.is_empty());
     for (id, node) in &s.nodes {
         if let Some(p) = node.parent {
-            assert!(s.nodes.contains_key(&p), "{} hangs under a node not here", show(*id));
+            assert!(
+                s.nodes.contains_key(&p),
+                "{} hangs under a node not here",
+                show(*id)
+            );
         }
     }
     assert_eq!(t.to_state(), s, "the tree's state is the harness's");
     // Later a leave of the body takes the cup with it, and its return brings both back.
     both(&h, &mut t, &mut s, leave_of(&h, n + 4, again, body)).unwrap();
     assert_eq!(
-        s.in_flight[&again].nodes.keys().copied().collect::<BTreeSet<_>>(),
+        s.in_flight[&again]
+            .nodes
+            .keys()
+            .copied()
+            .collect::<BTreeSet<_>>(),
         BTreeSet::from([body, cup]),
         "the body's leave carries the cup"
     );
@@ -753,6 +761,9 @@ fn a_return_waits_for_its_old_parents_subtree_to_be_back() {
     assert_eq!(s.nodes[&room].parent, Some(root));
     let remove = effect(n + 4, room, vec![Change::Remove { node: room }]);
     both(&h, &mut t, &mut s, remove).unwrap();
-    assert!(!s.nodes.contains_key(&cup), "the room's remove takes the returned cup");
+    assert!(
+        !s.nodes.contains_key(&cup),
+        "the room's remove takes the returned cup"
+    );
     assert_eq!(t.to_state(), s, "the tree's state is the harness's");
 }
