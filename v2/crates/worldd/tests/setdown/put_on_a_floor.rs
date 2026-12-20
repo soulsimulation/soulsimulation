@@ -728,11 +728,11 @@ fn i8992_from_a_deck_a_place_deep_under_it_is_reached_by_getting_down_first() {
         (ground, true),
         "on the open ground, to ask again"
     );
-    // Past the loft's edge: the loft is 6 m by 8 m round its middle.
+    // At or past the loft's edge (the loft is 6 m by 8 m round its middle): not under it, where the walk stays on it.
     let [x, _, z] = s.at.map(|n| n / 1000);
     assert!(
-        (x - LOFT[0]).abs() > 3_000 || (z - LOFT[1]).abs() > 4_000,
-        "past the loft's edge: ({x}, {z}) mm"
+        (x - LOFT[0]).abs() >= 3_000 || (z - LOFT[1]).abs() >= 4_000,
+        "at or past the loft's edge: ({x}, {z}) mm"
     );
     let (on, at) = walk_to(soul, s);
     println!("#8992 got down: on {on:?} at {at:?}");
