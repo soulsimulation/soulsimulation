@@ -61,3 +61,31 @@ test("#8883: upstairs in Eden's storeyed cottages no piece of furniture stands i
   assert.ok(houses >= 36 && pieces >= 200, `${houses} storeyed cottages, ${pieces} pieces upstairs`);
   assert.deepEqual(found, []);
 });
+
+// #8950: no wardrobe upstairs stands in front of a window. A window's floor is its width along the wall and 0.5 m from
+// the wall's middle into the room; a wardrobe standing on any of it hides part of the window. Before, 16 did, in 15
+// storeyed cottages: each is moved to the blank wall of its room nearest it where it fits clear of the windows, the doors,
+// the stairs and the room's other pieces.
+test("#8950: upstairs in Eden's storeyed cottages no wardrobe stands in front of a window", () => {
+  const ops = places(JSON.parse(readFileSync(TEMPLATE, 'utf8')));
+  const found: string[] = [];
+  let wardrobes = 0;
+  for (const h of ops) {
+    if (!h.def?.startsWith('core/cottage@') || ((h.params as { floors?: number } | undefined)?.floors ?? 1) < 2) continue;
+    const b = buildingPhysics(h.params as never, def(h.def)!.make!.args as never);
+    for (const room of b.rooms!.filter((r) => r.floor >= 1)) {
+      const windows = b.openings!.filter((o) => o.kind === 'window' && o.level === room.floor);
+      for (const f of ops) {
+        if (f.in?.parent !== h.name || f.in.slot !== room.id || !f.def?.startsWith('core/wardrobe@')) continue;
+        wardrobes++;
+        const box = def(f.def)!.size!.box, p = f.p ?? [0, 0, 0];
+        const poly = corners([room.origin[0] + p[0], room.origin[1] + p[2]], box[0] / 2, box[2] / 2, f.r ?? 0);
+        for (const o of windows) {
+          if (depth(poly, corners(o.at as V, o.width / 2, 0.5, o.yaw)) > 0) found.push(`${h.name} ${room.id}: ${f.name} before ${o.id}`);
+        }
+      }
+    }
+  }
+  assert.ok(wardrobes >= 50, `${wardrobes} wardrobes upstairs`);
+  assert.deepEqual(found, []);
+});

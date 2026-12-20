@@ -1156,3 +1156,60 @@ fn a_burst_of_places_asked_for_is_judged_a_share_a_tick_and_the_rest_told_to_ask
     assert_eq!(w.offered(), [0_u64; 0], "the bench still shut in");
     as_a_start_reads(&w);
 }
+
+/// #9046: places asked for every tick never hold the queue still. A bench shut in by a crate; the crate is taken away,
+/// so the bench is due at the front of the queue to have its places read again whole (8 lookups and one for each of its
+/// two places). Every tick four tables out in the open are asked for (their 16 places, 16 lookups: all the tick's), as
+/// edits tick after tick ask: before, the read again was put back for the next tick each time (16 spent and 10 more
+/// past the tick's 16), and with the tick's lookups all spent the queue was not turned at all; the bench waited for
+/// good. Now the queue's first place of the tick is judged whatever was asked before it: the bench is read again in
+/// the first tick, its places judged at the front of the next, and offered from where a start reads it.
+#[test]
+fn places_asked_for_every_tick_do_not_hold_a_read_again_at_the_front() {
+    let mut things = alcove(900);
+    things.push(bench([0, 450], 0));
+    things.push(wall("crate", [0, 1_700], [800, 900]));
+    for i in 0..20_i64 {
+        let name: &'static str = Box::leak(format!("b{i:02}").into_boxed_str());
+        things.push(table_named(name, [-14_000 + i * 1_400, -12_000], 0));
+    }
+    let mut w = World::new(&things);
+    let it = w.id("it");
+    assert_eq!(w.offered(), [0_u64; 0], "shut in");
+    let tables: BTreeSet<Id> = ["b00", "b01", "b02", "b03"].map(|t| w.id(t)).into();
+    let none = BTreeSet::new();
+    w.install("crate", [0, 9_000]);
+    let mut ticks = 0;
+    loop {
+        // The four tables moved again: their places due, and asked for.
+        for t in &tables {
+            let keys: Vec<u64> = w.slots.places_of(*t).map(|p| p.place.slot).collect();
+            for s in keys {
+                w.due.add((*t, s), false, false);
+            }
+        }
+        w.asked = tables.clone();
+        w.judge_tick(&none, false, GROUND_LOOKS);
+        w.asked.clear();
+        ticks += 1;
+        println!(
+            "#9046: tick {ticks}: {} lookups; the bench waits: {}",
+            w.due.spent(),
+            w.due.waits(it)
+        );
+        if !w.due.waits(it) {
+            break;
+        }
+        assert!(
+            ticks < 5,
+            "the bench is judged though tables are asked for every tick"
+        );
+    }
+    assert_eq!(
+        ticks, 2,
+        "read again in the first tick, its places judged in the next"
+    );
+    assert_eq!(w.offered(), [1, 2], "offered, as a start reads it");
+    w.judge(&none, false);
+    as_a_start_reads(&w);
+}

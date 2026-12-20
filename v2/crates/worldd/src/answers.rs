@@ -5180,10 +5180,13 @@ impl Clock {
             return;
         };
         let now: Vec<sim::slots::PlaceAt> = b.slots.every_place().cloned().collect();
+        // #9046: until it is back, the acts do not refuse a thing of `touched` on its listing.
+        let sent = touched.clone();
         if q.send(CheckJob::PlaceClasses(Box::new((now, touched))))
             .is_ok()
         {
             self.edit_job_out();
+            self.forms.places_sent(&sent);
         }
     }
 
@@ -6461,7 +6464,9 @@ impl Clock {
         let mut leaving = Vec::new();
         if let Some(body) = self.life.as_ref().and_then(|l| l.life.body_of(soul)) {
             node = body;
-            held = self.held(body, now);
+            // #9016: what it holds is put where its ride has it by the clock, not at a tick the world owes.
+            let clock = self.opened(now);
+            held = self.held(body, clock);
             // A form's run on the body is left first, while the body is still the controller's.
             self.forms
                 .leave(self.replica.tree(), self.bodies.as_mut(), body, None, now);
@@ -10113,6 +10118,12 @@ impl Clock {
         if let Some(due) = self.late_at.remove(&n) {
             self.newest_due = Some(due);
         }
+        // #9016: where a moving seat or thing stands, for a rise, a board or a leave, is judged by the clock, not at
+        // this tick's start when the world runs behind it (`Slots::judged`); read past it, it is this tick's `Late`.
+        if let Some(b) = self.bodies.as_mut() {
+            b.slots.set_clock(self.newest_due);
+            let _ = b.slots.counted_late();
+        }
         // A restart finishes prior acceptance, never replays its action or infers physical success (#5911).
         // This follows checkpoint capture and precedes arrivals; replies use the normal tick sync.
         for context in std::mem::take(&mut self.interrupted_setdowns) {
@@ -10356,6 +10367,15 @@ impl Clock {
         // #8305: a wait the engine counted from past this tick's start read the clock as an act's open time does
         // (`opened`): the same `Late` input, once a tick, in a live run and its replay alike.
         if let Some(due) = self.engine.as_mut().and_then(|e| e.counted_late.take())
+            && !self.late_said
+        {
+            self.late_said = true;
+            self.inputs.push(Input::Late {
+                due: u64::try_from(due).unwrap_or(0),
+            });
+        }
+        // #9016: and so did a judgement of where a moving seat or thing stands (`Slots::judged`).
+        if let Some(due) = self.bodies.as_mut().and_then(|b| b.slots.counted_late())
             && !self.late_said
         {
             self.late_said = true;
@@ -12530,6 +12550,7 @@ pub fn start<S: Storage + 'static>(
                         if !changed.is_empty() {
                             c.forms.places_again(c.replica.tree(), &changed);
                         }
+                        c.forms.places_back(false);
                     }
                     // The edit checker's thread ended: what it had is never coming back, so lockstep waits no longer.
                     Event::EditsGone => {
@@ -12543,6 +12564,7 @@ pub fn start<S: Storage + 'static>(
                         );
                         c.outstanding = c.outstanding.saturating_sub(c.edits_out);
                         c.edits_out = 0;
+                        c.forms.places_back(true);
                     }
                     Event::PlaceClassesFailed(why) => {
                         c.faults += 1;
