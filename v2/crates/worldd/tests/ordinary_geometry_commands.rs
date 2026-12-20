@@ -29,7 +29,7 @@ use worldd::engine::{Act, Engine, Verb};
 
 const ENTRY: &str = include_str!("../../../../content/kinds/construction/rack_upright.json");
 const BEAM: &str = include_str!("../../../../content/kinds/construction/rack_beam.json");
-// #9006 added each a `crew` section, beside the meaning (in no pin); their traces below are unchanged.
+// #9006 added each a `crew` section, beside the meaning (in no pin).
 const BEAM_SHA: &str = "6ad4bca38a90bd8aac3801280d165656513f467e0785094bd316810efe9ef5c2";
 const ENTRY_SHA: &str = "c0a0874fb29034128b956a7cc90fdee328c9a57f0340d52ddcec7f575584a930";
 // Pinned on main with the entries as they are (#7126). Main 30a18b27 recorded these traces with the 29 Nov entries
@@ -48,7 +48,8 @@ const ENTRY_SHA: &str = "c0a0874fb29034128b956a7cc90fdee328c9a57f0340d52ddcec7f5
 // 960a2957 (timber_bent), dabe0885 (take/put).
 // #5583 adds the web to each recorded pair of posts and changes the two entry digests.
 // The two lift traces grow by 96 bytes each, the take/put by 24. All other bytes match.
-const MAIN_TRACE_SHA: &str = "bc9c7ea8f9a8506f4f41b3aa0ec7b90fefdee1d8f5924a40da53b4db4fe6a1fd";
+// #9006: only the upright's entry hash at the trace's head moves (its 32 bytes from byte 4; main's bc9c7ea8).
+const MAIN_TRACE_SHA: &str = "4bf16b0a69c199baa04105ee1e9618e16ff285dc137674b81781fb3935b7e059";
 
 struct Entry {
     label: &'static str,
