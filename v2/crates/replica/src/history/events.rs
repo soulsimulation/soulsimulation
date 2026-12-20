@@ -204,6 +204,9 @@ impl Unseen {
                     .iter()
                     .enumerate()
                     .filter(|(i, _)| {
+                        // Each look, and the event's list of changes searched for it.
+                        #[cfg(test)]
+                        LOOKS.with(|l| l.set(l.get() + 1 + ev.changes.len() as u64));
                         !matches!(e.body, Body::Changes(_)) || ev.changes.contains(&(*i as u64))
                     })
                     .filter_map(|(_, n)| *n);
@@ -214,6 +217,12 @@ impl Unseen {
         };
         Unseen(effects.iter().map(kept).collect())
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// #8870: how many places [`Unseen::of`] has looked up and touched nodes it has looked at: the work a part costs.
+    static LOOKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether an event is not told: the node it is `at` is withheld, or it names nodes and each of them is.
@@ -258,6 +267,8 @@ impl<'a> Places<'a> {
     }
 
     fn at(&self, node: Id) -> Option<Place> {
+        #[cfg(test)]
+        LOOKS.with(|l| l.set(l.get() + 1));
         let before = || self.before.nodes.get(&node).map(|n| self.place(n));
         self.moved.get(&node).copied().or_else(before)
     }
@@ -1071,5 +1082,58 @@ mod tests {
         let answer = kept(vec![leave(&h, id(51), sofa, crate_)], before);
         println!("#8907: a leave into a crate: {answer:?}");
         assert_eq!(answer, Some(vec![BTreeSet::from([sofa])]), "into a crate");
+    }
+
+    /// #8870 (3): what [`Unseen::of`] does for a part grows with the part, not with its square: 20,000 things made
+    /// in a chest in one entry, with one event a thing or one event for all, cost at most 4.5 times what 5,000 do (4
+    /// is linear). Counted in places looked up and touched nodes looked at, not timed. On main the event a thing cost
+    /// about 16 times as much, as each event looked at every thing the entry touched.
+    #[test]
+    fn a_part_costs_what_it_holds_not_its_square() {
+        let (h, mut before, _, _) = world();
+        let crate_ = id(3);
+        let mut made = entry(
+            h.zone,
+            Body::Changes(vec![create(&h, crate_, "souls:crate", h.zone)]),
+        );
+        made.envelope.sequence = before.next;
+        before.apply_entry(&h, &made).unwrap();
+        let closed = BTreeSet::from(["souls:crate".to_owned()]);
+        let made = Name::new("souls:made").unwrap();
+        let event = |changes: Vec<u64>| Event {
+            name: made.clone(),
+            fields: BTreeMap::new(),
+            changes,
+            rest: Rest::new(),
+        };
+        let cost = |n: u64, one_for_all: bool| {
+            let things: Vec<ChangeRec> = (0..n)
+                .map(|i| create(&h, id(100 + i), "souls:key", crate_))
+                .collect();
+            let mut e = entry(crate_, Body::Changes(things));
+            e.events = Some(if one_for_all {
+                vec![event((0..n).collect())]
+            } else {
+                (0..n).map(|i| event(vec![i])).collect()
+            });
+            LOOKS.with(|l| l.set(0));
+            let unseen = Unseen::of(&[e], &before, &closed);
+            assert_eq!(
+                unseen.0[0].nodes.len() as u64,
+                n,
+                "each thing in the chest is kept"
+            );
+            LOOKS.with(|l| l.get())
+        };
+        for one_for_all in [false, true] {
+            let (small, large) = (cost(5_000, one_for_all), cost(20_000, one_for_all));
+            println!(
+                "#8870: one event for all {one_for_all}: 5,000 things {small}, 20,000 {large}"
+            );
+            assert!(
+                large * 2 <= small * 9,
+                "one event for all {one_for_all}: 5,000 things {small}, 20,000 {large}"
+            );
+        }
     }
 }
