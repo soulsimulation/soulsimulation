@@ -1005,6 +1005,25 @@ pub struct Stated {
     unread: BTreeMap<String, Refusal>,
 }
 
+/// #8867: each kind of `kinds` that says no hands takes the hands its entry's `motion` says, by full name or plain.
+/// A kind a world imported carries no section 18 in its line, so a two-handed thing counted as one in the hands
+/// it filled while the form's needs, which read the entry, counted two.
+fn held_in_hands(kinds: &mut BTreeMap<String, replica::world_model::Kind>, entries: &Json) {
+    for (name, kind) in kinds.iter_mut().filter(|(_, k)| k.hands.is_none()) {
+        let how = entries
+            .get(name)
+            .or_else(|| entries.get(plain(name)))
+            .and_then(|e| e.get("motion"))
+            .and_then(|m| m.get("how"))
+            .and_then(Json::str);
+        kind.hands = match how {
+            Some("one_hand") => Some(1),
+            Some("two_hands") => Some(2),
+            _ => None,
+        };
+    }
+}
+
 trait ByRevision<T> {
     fn for_kind(&self, full: &str) -> Option<&T>;
 }
@@ -1972,6 +1991,9 @@ impl Engine {
     }
 
     fn update_loads(&mut self, entries: &Arc<Json>, stated: Stated) {
+        for rules in [&mut self.rules, &mut self.activities.rules] {
+            held_in_hands(&mut rules.kinds, entries);
+        }
         self.entries = Arc::clone(entries);
         self.held_boxes = crate::assembly::held_box_kinds(entries);
         self.loads = stated.loads;
@@ -9813,6 +9835,18 @@ impl Engine {
     /// The entries written since the last call, in order, to be numbered and applied.
     pub fn out(&mut self) -> Vec<Effect> {
         std::mem::take(&mut self.out)
+    }
+
+    /// The gives in what [`Engine::out`] gave are written, all but those refused ([`Engine::give_unwritten`]) (#8867).
+    pub fn gives_written(&mut self) {
+        self.activities.gives_written();
+    }
+
+    /// The give accepted by `intent` was refused where it is written (#8867): its offer stands as it was.
+    pub fn give_unwritten(&mut self, intent: Id) {
+        if let Err(r) = self.activities.give_unwritten(&mut self.due, intent) {
+            eprintln!("worldd: a refused give's offer was not kept: {r}");
+        }
     }
 
     /// The start's bay waits (#5374), and those after a creator's edit (E209), each to be written in a part of its

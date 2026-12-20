@@ -349,3 +349,38 @@ fn a_seated_taker_within_reach_takes_it() {
     assert_eq!(r.name, "give.too-far");
     assert!(r.detail.contains("is not on the floor"), "{}", r.detail);
 }
+
+/// #8867: a give accepted and then refused where it is written (nothing of it written) keeps its offer as it was: the
+/// book stays in the giver's hand and the offer is accepted again. Once the give is written the offer is over.
+#[test]
+fn i8867_a_give_refused_where_it_is_written_keeps_its_offer() {
+    let mut w = world(2, 45);
+    let book = w.hold(0, 0);
+    let offer = w.give(0, 1, book, 1_000).expect("offered");
+    let before = w.tree.frozen();
+    let ask = w.ask(1, 2_000);
+    let body = w.bodies[1];
+    let accepted = w.acts.accept(
+        &mut w.tree,
+        &mut w.mint,
+        &mut w.c,
+        &mut w.due,
+        ask,
+        body,
+        offer,
+    );
+    assert_eq!(accepted.expect("accepted"), offer);
+    // Refused where it is written: the tree as it was, and the offer put back.
+    w.tree = before;
+    w.acts.next = w.tree.to_state().next;
+    w.acts
+        .give_unwritten(&mut w.due, ask.intent)
+        .expect("the offer kept");
+    assert_eq!(w.held_by(book).0, Some(w.bodies[0]), "still the giver's");
+    assert_eq!(w.take(1, offer, 3_000).expect("accepted again"), offer);
+    assert_eq!(w.held_by(book).0, Some(w.bodies[1]), "in the taker's hand");
+    // Written, the offer is over: no second accept.
+    w.acts.gives_written();
+    let again = w.take(1, offer, 4_000).expect_err("over");
+    println!("#8867 an accept after the give was written: {again:?}");
+}
