@@ -9395,7 +9395,18 @@ mod header_tests {
             not_one.is_empty(),
             "borrowed entries not held by one loaded kind: {not_one:?}"
         );
-        assert_eq!(shared_line("loaded kinds", &built.rules), None);
+        // A plain name two loaded kinds share (on Mars today, `eden:window`) finds nothing a thing borrows: said at
+        // start, and no borrowed entry may be one of them.
+        println!("{:?}", shared_line("loaded kinds", &built.rules));
+        let shared = built.rules.shared();
+        let borrowed_shared: Vec<&String> = borrowed
+            .keys()
+            .filter(|n| shared.contains(&plain(n)))
+            .collect();
+        assert!(
+            borrowed_shared.is_empty(),
+            "borrowed entries whose plain name two loaded kinds share: {borrowed_shared:?}"
+        );
     }
 
     /// The refusal's name, if any, of a world holding a root of kind `root`, a thing of kind `parent` under it, and a
