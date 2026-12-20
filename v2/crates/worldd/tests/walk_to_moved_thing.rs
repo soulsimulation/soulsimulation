@@ -1061,13 +1061,18 @@ fn say(c: &mut Client, words: &str) {
 fn copy_of(seen: &Heard, words: &str, whose: &str) -> replica::speech::Heard {
     let end = std::time::Instant::now() + Duration::from_secs(60);
     loop {
-        let found = seen.lock().unwrap().iter().find(|h| {
-            h.words
-                .as_deref()
-                .is_some_and(|w| String::from_utf8_lossy(w) == words)
-        });
+        let found = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|h| {
+                h.words
+                    .as_deref()
+                    .is_some_and(|w| String::from_utf8_lossy(w) == words)
+            })
+            .cloned();
         if let Some(h) = found {
-            return h.clone();
+            return h;
         }
         assert!(std::time::Instant::now() < end, "{whose} is sent {words:?}");
         std::thread::sleep(Duration::from_millis(50));
