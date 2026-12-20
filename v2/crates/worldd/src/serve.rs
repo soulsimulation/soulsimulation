@@ -9052,6 +9052,157 @@ mod header_tests {
         assert_eq!(copy[&theirs], copy[&ours], "the copy knows the world's pin");
     }
 
+    /// #9029: a world resumed after the definition of an entry its things borrow changed (a tray's, borrowed by a
+    /// shelf of no places of its own). [`adopt`] serves the world's pin with this build's definition and keeps this
+    /// build's pin, so the rules a commit is judged by hold the tray under two pins, equal. A tag made into the shelf's
+    /// borrowed tags' place commits, as the write takes it; before, the commit found two kinds for the borrowed name,
+    /// none borrowed, and refused it `child-not-admitted`. The cups' place still refuses the tag (the control).
+    #[test]
+    fn i9029_a_resumed_worlds_changed_entry_keeps_the_places_a_thing_borrows_at_the_commit() {
+        use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Envelope, Part, Rest};
+        use replica::pose::{Pose, Quat, Support};
+        let facts = testworld::generate(1, 0).expect("test world").text;
+        let front = r#""points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
+            "geometry": { "bounds_mm": [1000, 900, 400] }"#;
+        let entry = |kind: &str, rest: &str| {
+            (
+                kind.to_owned(),
+                json::parse(&format!(
+                    r#"{{ "format": "souls-entry/1", "kind": "{kind}", "owner": "thing", {front}{rest} }}"#
+                ))
+                .expect("an entry"),
+            )
+        };
+        let entries = [
+            entry(
+                "trial:tray",
+                r#", "slots": {
+                "cups": { "admits": "thing", "kinds": ["trial:cup"], "most": 1, "at_mm": [300, 800, 0],
+                  "stand": "front" },
+                "tags": { "admits": "thing", "kinds": ["trial:tag"], "most": 1, "at_mm": [-300, 800, 0],
+                  "stand": "front" } }"#,
+            ),
+            entry("trial:shelf", ""),
+            entry("trial:tag", ""),
+        ];
+        let mut b = build(&facts, &entries).expect("builds");
+        let pinned = |b: &Built, p: &str| {
+            b.header
+                .kinds
+                .iter()
+                .map(|k| k.as_str().to_owned())
+                .find(|k| plain(k) == p)
+                .unwrap_or_else(|| panic!("{p} pinned"))
+        };
+        let (ours, shelf, tag) = (
+            pinned(&b, "trial:tray"),
+            pinned(&b, "trial:shelf"),
+            pinned(&b, "trial:tag"),
+        );
+        let slot_of = |taken: &str| {
+            *b.rules.kinds[&ours]
+                .slots
+                .iter()
+                .find(|(_, l)| l.contains(taken))
+                .unwrap_or_else(|| panic!("a place for {taken}"))
+                .0
+        };
+        let (cups, tags) = (slot_of("trial:cup"), slot_of("trial:tag"));
+        // The world was seeded when the tray's entry read otherwise: its header pins the tray at another revision.
+        let theirs = pin("trial:tray", 9);
+        let world = kinds_of(&b.header, |k| {
+            for n in k.iter_mut().filter(|n| **n == ours) {
+                *n = theirs.clone();
+            }
+        });
+        adopt(&mut b, world.clone(), &owners_of(&[(&theirs, "thing")]));
+        assert_eq!(
+            b.rules.kinds[&theirs], b.rules.kinds[&ours],
+            "the tray's two pins, one definition"
+        );
+        let ground = b
+            .rules
+            .kinds
+            .iter()
+            .find(|(k, r)| {
+                r.owner == "place"
+                    && r.children.contains("thing")
+                    && world.kinds.iter().any(|w| w.as_str() == k.as_str())
+            })
+            .map(|(k, _)| k.clone())
+            .expect("a ground that takes things");
+        let root = world.zone;
+        let id = |n: u64| Id::new(Scope([0x6c; 16]), n).unwrap();
+        let pose = |node: Id, slot: Option<u64>| Pose {
+            frame: Frame { node, slot },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: if slot.is_some() {
+                Support::Slot
+            } else {
+                Support::None
+            },
+        };
+        let create = |node: Id, kind: &str, at: Pose, fields: BTreeMap<u64, Value>| Change::Create {
+            node,
+            kind: Name::new(kind).unwrap(),
+            pose: at,
+            audience: Audience::Everyone,
+            fields,
+        };
+        let commit = |tree: &mut replica::tree::Tree, changes: Vec<Change>| {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: root,
+                },
+                body: Body::Changes(
+                    changes
+                        .into_iter()
+                        .map(|change| ChangeRec {
+                            change,
+                            rest: Rest::new(),
+                        })
+                        .collect(),
+                ),
+                events: None,
+                rest: Rest::new(),
+            };
+            let part = Part::read(
+                &encode(&Value::Map(
+                    [
+                        (1, Value::Bytes(world.hash().to_bytes())),
+                        (2, Value::Array(vec![effect.to_value()])),
+                    ]
+                    .into(),
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+            tree.commit(&world, &part, &b.rules)
+        };
+        let mut tree = replica::tree::Tree::start(root, Name::new(&ground).unwrap());
+        // The shelf borrows the tray's entry by its plain name (field 27), as an imported map row does.
+        let borrows = BTreeMap::from([(27, Value::Text(Name::new("trial:tray").unwrap()))]);
+        commit(&mut tree, vec![create(id(1), &shelf, pose(root, None), borrows)])
+            .expect("the shelf");
+        assert_eq!(
+            commit(&mut tree, vec![create(id(2), &tag, pose(id(1), Some(tags)), BTreeMap::new())]),
+            Ok(()),
+            "a tag into the shelf's borrowed tags' place"
+        );
+        let refused = commit(
+            &mut tree,
+            vec![create(id(3), &tag, pose(id(1), Some(cups)), BTreeMap::new())],
+        )
+        .expect_err("the cups' place");
+        assert_eq!(refused.name, "child-not-admitted", "{refused:?}");
+    }
+
     #[test]
     fn a_changed_activity_is_made_and_offered_by_the_worlds_pin() {
         let mut b = built();
