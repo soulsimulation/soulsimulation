@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 
 /// The deck beam's crew, as its entry publishes it (#9006, its `crew` section).
 static DECK_BEAM_CREW: std::sync::LazyLock<replica::kinds::crew::Crew> =
-    std::sync::LazyLock::new(|| crew_of("construction/deck_beam.json"));
+    std::sync::LazyLock::new(|| entry_crew("construction/deck_beam.json"));
 /// From a beam's middle to each of its two carriers along it, mm (E209, as `BEAM_END`), its entry's `crew.carry_mm`:
 /// inside its end grips, so at the mouth they stand inside the frames' planes, clear of a frame's holders.
 static BEAM_END: std::sync::LazyLock<i64> = std::sync::LazyLock::new(|| {

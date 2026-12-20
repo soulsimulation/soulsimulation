@@ -11412,7 +11412,7 @@ struct Site<'a> {
 const FRAME_FROM: i64 = 980_000;
 /// What the repository's entry at `content/kinds/<path>` says of its crew (#9006, its `crew` section): where these
 /// tests stand a crew is where the world publishes that its crews stand, so a Soul's client reads the same places.
-fn crew_of(path: &str) -> replica::kinds::crew::Crew {
+fn entry_crew(path: &str) -> replica::kinds::crew::Crew {
     let text = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../content/kinds")
@@ -11425,7 +11425,7 @@ fn crew_of(path: &str) -> replica::kinds::crew::Crew {
 }
 /// The rack beam's crew, as its entry publishes it.
 static BEAM_CREW: std::sync::LazyLock<replica::kinds::crew::Crew> =
-    std::sync::LazyLock::new(|| crew_of("construction/rack_beam.json"));
+    std::sync::LazyLock::new(|| entry_crew("construction/rack_beam.json"));
 /// From a beam's middle to each of its end carriers along it, µm (E209), its entry's `crew.carry_mm`: inside its end
 /// grips, so that at a bay's mouth they stand inside the frames' planes, clear of a frame's holders 0.35 m beyond its
 /// ends in its plane (`grips::stance`; the world keeps bodies about 0.66 m apart). A carry keeps its carriers' places
