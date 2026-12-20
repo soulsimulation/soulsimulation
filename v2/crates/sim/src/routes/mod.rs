@@ -2636,6 +2636,20 @@ impl Map {
         }
     }
 
+    /// #8950: the words a refused route says of link `id` (`link <id>: link-too-narrow: ...`, with both widths and the
+    /// next step) when it is too narrow for this map's class, as [`blocked_by`] judges it; none for any other link.
+    pub fn too_narrow_words(&self, id: Id) -> Option<String> {
+        let l = self.links.iter().position(|k| k.id == id && !k.gone)?;
+        let link = &self.links[l];
+        (link.kind != Kind::Ladder && too_narrow(link.width, self.size.radius_mm())).then(|| {
+            format!(
+                "link {}: link-too-narrow{}",
+                show(id),
+                self.widths(l as u32, "link-too-narrow")
+            )
+        })
+    }
+
     /// For a link too narrow for this map's class: its door, if one stands in it, and both widths.
     fn widths(&self, l: u32, why: &str) -> String {
         let link = &self.links[l as usize];

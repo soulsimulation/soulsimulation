@@ -2597,20 +2597,33 @@ impl Bodies {
                 let (t, point) = *self.walked_to.get(&id)?;
                 let to = self.goal(world, body, t, point).ok()?;
                 let from = self.pose(body)?;
-                let view = self.town.view_for(body).ok()?;
-                // #8950: a way there too narrow for this body (a cottage's stair for a large one) is said as the route
-                // refuses it: the link, both widths and a next step. One route search, on this refused walk only.
-                let narrow = self.runner.controller.body(body).and_then(|b| {
-                    view.plan(b, to.node, to.point())
-                        .err()
-                        .filter(|r| r.name == "no-route" && r.detail.contains("link-too-narrow"))
-                });
-                if let Some(r) = narrow {
+                // #8950: a body of a larger class with no way there that a standard body has (a cottage's stair, for a
+                // large one) is told the first link on the standard body's way too narrow for it, as a route refused
+                // for it says it: the link, both widths and a next step. At most two route searches, on this refused
+                // walk only.
+                if let Some(b) = self.runner.controller.body(body).cloned()
+                    && self.town.size_of(body) > Size::Standard
+                    && self
+                        .town
+                        .view_for(body)
+                        .is_ok_and(|v| v.plan(&b, to.node, to.point()).is_err())
+                    && let Some(legs) = self
+                        .town
+                        .view_for_size(Size::Standard)
+                        .ok()
+                        .and_then(|v| v.plan(&b, to.node, to.point()).ok())
+                    && let Some(words) = self
+                        .town
+                        .view_for(body)
+                        .ok()
+                        .and_then(|v| v.too_narrow_on(&legs))
+                {
                     return Some(Refusal {
                         name: "spot-none-free",
-                        detail: format!("it cannot be reached by this body: {}", r.detail),
+                        detail: format!("it cannot be reached by this body: {words}"),
                     });
                 }
+                let view = self.town.view_for(body).ok()?;
                 (
                     "spot-none-free",
                     view.why_none_free(from, (to.node, to.point())),

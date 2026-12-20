@@ -4549,14 +4549,12 @@ pub const TOP_TOO_HIGH: &str = "walk.top-too-high";
 /// counted per world in its health (`sunk`), never repaired by moving the body.
 pub const BODY_SUNK: &str = "walk.body-sunk";
 
-/// A route refused `no-route` to spot `to` (on the map `map` of the open ground `open`), unless for a link too narrow
-/// for the body, is refused [`TOP_TOO_HIGH`] instead when `to` lies on a floor no link leads onto from anywhere else
-/// whose top there is more than two steps ([`crate::ground::STEP`]) above the open ground under it: a stair, a ramp or
-/// a ladder reaches such a top, never a step up (N3 gives a tread only up to two steps).
+/// A route refused `no-route` to spot `to` (on the map `map` of the open ground `open`) is refused
+/// [`TOP_TOO_HIGH`] instead when `to` lies on a floor no link leads onto from anywhere else whose top there is more
+/// than two steps ([`crate::ground::STEP`]) above the open ground under it: a stair, a ramp or a ladder reaches such a
+/// top, never a step up (N3 gives a tread only up to two steps).
 fn too_high(map: &Map, tree: &Tree, open: Id, to: Spot, e: Refusal) -> Refusal {
-    // #8950: a route refused for a link too narrow for this body (a cottage's flight for a large one) is a stair that
-    // does lead there: said as it is, never as "no stair leads onto it" (this size's map keeps no end of that flight).
-    if e.name != "no-route" || e.detail.contains("link-too-narrow") {
+    if e.name != "no-route" {
         return e;
     }
     let node = map.patch_of(to.piece).node;
@@ -5262,6 +5260,14 @@ impl<'a> View<'a> {
     /// The legs a form's walk takes from where `body` stands to `goal` (µm, `node`'s frame), across the links on the
     /// way (C17, #3453): [`Town::plan`]'s route, the ground it crosses not recorded (a form's walk is not planned again
     /// by the ladder).
+    /// #8950: the first link on `legs` (a route a body of another class takes) too narrow for this view's class, said
+    /// as a route refused for it says it ([`Map::too_narrow_words`]).
+    pub fn too_narrow_on(&self, legs: &[Leg]) -> Option<String> {
+        legs.iter()
+            .filter_map(|l| l.link)
+            .find_map(|id| self.map.too_narrow_words(id))
+    }
+
     pub fn plan(&self, body: &Body, node: Id, goal: Vec3) -> Result<Vec<Leg>, Refusal> {
         if node == self.ground
             && node_of(body) == node
