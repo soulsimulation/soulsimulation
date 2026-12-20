@@ -108,7 +108,7 @@ use replica::time::Micros;
 use replica::tree::{Handle, Tree};
 use replica::world_model::{Audience, plain};
 
-use crate::ground::scene::{FLOOR, GROUND, Scene, Terrain, Xz, carried, xform_to};
+use crate::ground::scene::{FLOOR, GROUND, Scene, Terrain, Xform, Xz, carried, xform_to};
 use crate::ground::{BODY_HIGH, BODY_LOW};
 use crate::slots::hands::{Entry, Log};
 
@@ -2527,6 +2527,47 @@ pub struct Staged {
 /// who stops (or whose connection is gone) while the other walks on.
 pub const STRETCH: i64 = 1_000_000;
 
+/// #8784: where crew `activity`'s node is, when that is not `floor`, the floor its carriers work on: the node it is in
+/// (the open ground that holds `floor`) and the move from `floor`'s frame to that node's. None when the node is on
+/// `floor` itself, or when `floor` is not inside the node it is in.
+pub fn node_frame(tree: &Tree, activity: Id, floor: Id) -> Option<(Id, Xform)> {
+    let parent = tree.node(tree.handle(activity)?)?.parent()?;
+    if parent == floor {
+        return None;
+    }
+    let x = xform_to(tree, tree.handle(floor)?, tree.handle(parent)?).ok()?;
+    Some((parent, x))
+}
+
+/// `pose`, said in a floor's frame, in the frame of `node` that holds it, `x` the move between (#8784).
+pub fn onto(x: &Xform, node: Id, pose: Pose) -> R<Pose> {
+    let frame = Frame { node, slot: None };
+    Ok(Pose {
+        frame,
+        position: x
+            .point(pose.position)
+            .map_err(|e| Refusal { name: "carry-pose", detail: e })?,
+        orientation: x.rot.then(pose.orientation).map_err(pose_refusal)?,
+        support: match pose.support {
+            Support::Surface { height, .. } => Support::Surface {
+                surface: node,
+                height,
+            },
+            s => s,
+        },
+    })
+}
+
+/// The point `p`, said in the frame of the node `x` moves a floor into, in that floor's frame (#8784).
+pub fn back_onto(x: &Xform, p: Vec3, q: Quat) -> R<(Vec3, Quat)> {
+    let inv = inverse(x.rot)?;
+    let d = p.minus(x.pos).map_err(pose_refusal)?;
+    Ok((
+        inv.rotate(d).map_err(pose_refusal)?,
+        inv.then(q).map_err(pose_refusal)?,
+    ))
+}
+
 fn sample(node: Id, at: Micros, frame: Id, position: Vec3, orientation: Quat) -> Change {
     Change::Motion(HandOff {
         node,
@@ -2897,7 +2938,23 @@ impl Carry {
         Ok(done)
     }
 
-    fn write(&mut self, tree: &mut Tree, at: Micros, entries: Vec<Entry>) -> R<()> {
+    fn write(&mut self, tree: &mut Tree, at: Micros, mut entries: Vec<Entry>) -> R<()> {
+        // #8784: the carry works in its carriers' floor's frame; its node's own samples go in the frame its node is in.
+        if let Some((parent, x)) = node_frame(tree, self.activity, self.ground) {
+            for (_, _, body) in &mut entries {
+                let EffectBody::Changes(cs) = body else {
+                    continue;
+                };
+                for c in cs {
+                    if let Change::Motion(h) = &mut c.change
+                        && h.node == self.activity
+                        && h.pose.frame.node == self.ground
+                    {
+                        h.pose = onto(&x, parent, h.pose)?;
+                    }
+                }
+            }
+        }
         self.log.next = tree.next();
         self.log.write(tree, at, entries)
     }

@@ -601,6 +601,29 @@ impl sim::controller::Joint for CarryJoint<'_> {
             carry.hold_lift(at);
             return false;
         }
+        // #8784: a crew carries on the floor it stands on. A member's step onto another node (a doorway, a stair's top
+        // step) is not taken: the whole crew stands, nothing set down, and its leader's walk is stopped and told why
+        // ([`Engine::held_up`]).
+        let crew_now: Vec<Id> = e
+            .activities
+            .members(key)
+            .unwrap_or_default()
+            .iter()
+            .map(|m| m.body)
+            .collect();
+        for b in crew_now {
+            if let Some([was, next]) = path(b) {
+                let (from, to) = (
+                    sim::index::place_of(&was).0,
+                    sim::index::place_of(&next).0,
+                );
+                if from != to {
+                    e.crossing.insert(key, (b, from, to));
+                    carry.hold_lift(at);
+                    return false;
+                }
+            }
+        }
         let stands = |b: Id| path(b).and_then(|[_, m]| feet(&m));
         // A carrier or a side with no body, or carriers drifted apart: the engine's tick this same tick breaks the
         // carry off by its own rules (`souls:partner-left`, `souls:carriers-apart`), its load set down from its last
@@ -814,6 +837,9 @@ pub struct Engine {
     /// The carries whose crews a tick of the controller held where they stood, and why (#6300, [`CarryJoint`]): from
     /// the bodies' step to the engine's tick that stops each by that name.
     joint_held: BTreeMap<Id, Held>,
+    /// #8784: the crews a tick of the controller held because a member's step would take it onto another node than the
+    /// one it stood on (a doorway, a stair's top step): the member, the node it stands on and the one it would step onto.
+    crossing: BTreeMap<Id, (Id, Id, Id)>,
     /// The carries a tick of the controller asked about since the bodies' step began (#6300): each has stepped with
     /// its crew, been held, or is broken off by the engine's tick; none is checked again after its bodies moved.
     joint_asked: BTreeSet<Id>,
@@ -1305,6 +1331,35 @@ impl Feet {
                 .collect(),
         )
     }
+}
+
+/// #8784: where an activity of `kind` named at `place` is made. Activities live on the open ground (and on their own
+/// thing, B10), never on a floor: one named at a floor that does not take it is made under the nearest node holding that
+/// floor that does, the open ground, as if it had been named. Any other place as named.
+fn on_floor_ground(tree: &Tree, rules: &Rules, kind: &Name, place: Id) -> Id {
+    let takes = |n: &replica::tree::NodeRef<'_>| {
+        rules
+            .kinds
+            .get(n.kind().as_str())
+            .is_some_and(|k| k.children.contains(plain(kind.as_str())))
+    };
+    let Some(n) = tree.handle(place).and_then(|h| tree.node(h)) else {
+        return place;
+    };
+    if plain(n.kind().as_str()) != sim::ground::scene::FLOOR || takes(&n) {
+        return place;
+    }
+    let mut at = n.parent();
+    while let Some(p) = at {
+        let Some(up) = tree.handle(p).and_then(|h| tree.node(h)) else {
+            break;
+        };
+        if takes(&up) {
+            return p;
+        }
+        at = up.parent();
+    }
+    place
 }
 
 /// Where a body with pose `pose` stands at world time `now` (0.135 E21, [`sim::reach::body_now`]): a seated, lying or
@@ -1994,6 +2049,19 @@ fn stands(c: &Controller, body: Id) -> R<(Id, Vec3)> {
 }
 
 impl Engine {
+    /// #8784: the one node every member of `activity` with a body stands on, its feet's frame; None when they stand on
+    /// several, or none has a body.
+    fn members_floor(&self, c: &Controller, activity: Id) -> Option<Id> {
+        let mut on = self
+            .activities
+            .members(activity)?
+            .iter()
+            .filter_map(|m| c.body(m.body))
+            .map(|b| b.pose.frame.node);
+        let first = on.next()?;
+        on.all(|n| n == first).then_some(first)
+    }
+
     /// The move target of a member still taking its place, if another body.
     pub(crate) fn place_partner(&self, activity: Id, body: Id) -> Option<Id> {
         self.activities.place_partner(activity, body, &self.library)
@@ -2376,6 +2444,7 @@ impl Engine {
             waiting_said: BTreeMap::new(),
             kept: BTreeMap::new(),
             joint_held: BTreeMap::new(),
+            crossing: BTreeMap::new(),
             joint_asked: BTreeSet::new(),
             passes: BTreeMap::new(),
             rerun: Vec::new(),
@@ -2952,13 +3021,8 @@ impl Engine {
         match a.verb {
             Verb::Propose => {
                 let kind = param_kind(&a.params, 1, "propose-needs-a-kind")?;
-                e.propose(
-                    &mut tree,
-                    &mut self.mint,
-                    ask,
-                    &kind,
-                    target("propose-needs-a-place")?,
-                )?;
+                let place = on_floor_ground(&tree, &self.rules, &kind, target("propose-needs-a-place")?);
+                e.propose(&mut tree, &mut self.mint, ask, &kind, place)?;
             }
             Verb::Offer => {
                 let kind = param_kind(&a.params, 1, "offer-needs-a-kind")?;
@@ -2967,7 +3031,7 @@ impl Engine {
                     Some(Value::Array(v)) => v.iter().filter_map(|x| read_id(x).ok()).collect(),
                     _ => BTreeSet::new(),
                 };
-                let place = target("offer-needs-a-place")?;
+                let place = on_floor_ground(&tree, &self.rules, &kind, target("offer-needs-a-place")?);
                 // An activity its entry plays through forms on its own thing (a harvest's picks) is offered at a thing
                 // of that kind: on the open ground no member would hold its role's link there, and every form refused.
                 if let Some(at) = at_its_thing(&self.entries, &kind)
@@ -5073,6 +5137,7 @@ impl Engine {
             step.check_ground(versions);
         }
         self.joint_held.clear();
+        self.crossing.clear();
         self.joint_asked.clear();
         if !self.carries.is_empty() || !self.stance_face.is_empty() {
             self.read_fixed(live, versions);
@@ -5269,6 +5334,16 @@ impl Engine {
             let Some((ground, audience, here)) = found else {
                 continue;
             };
+            // #8784: a crew whose members all stand on one floor in the node's ground works on that floor: its load is
+            // set down there, from where the node is, said in that floor's frame.
+            let (ground, here) = self
+                .members_floor(c, activity)
+                .and_then(|f| {
+                    let (_, x) = sim::activity::carry::node_frame(tr, activity, f)?;
+                    let at = sim::activity::carry::back_onto(&x, here.0, here.1).ok()?;
+                    Some((f, at))
+                })
+                .unwrap_or((ground, here));
             let carry = Carry::new(
                 activity,
                 load,
@@ -10070,6 +10145,27 @@ impl Engine {
                 continue;
             };
             let walking = moving(led.front) == Some(led.walk);
+            // #8784: held where a member would step onto another floor: its walk stops, told why.
+            if let Some(&(who, from, to)) = self.crossing.get(a) {
+                if walking {
+                    out.push((
+                        *a,
+                        led.walk,
+                        format!(
+                            "{} would step from {} onto {}: a crew carries its load on the floor it stands on, and is \
+                             not walked through a doorway or up a stair; still held; next: carry set-down {} here, or \
+                             carry to {} a point on {}",
+                            show(who),
+                            show(from),
+                            show(to),
+                            show(*a),
+                            show(*a),
+                            show(from)
+                        ),
+                    ));
+                }
+                continue;
+            }
             // #5571: a carrier about to walk into a seated part stops the walk (and the crew's orders, a turn finishing
             // after it included) before it does.
             let into = self.walking_into_seated(c, *a, led, carry, walking);
