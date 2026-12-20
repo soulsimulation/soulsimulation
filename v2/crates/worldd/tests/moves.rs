@@ -2775,7 +2775,8 @@ fn sit_at_the_first_tick(make: fn() -> Result<Bodies, replica::effects::Refusal>
 
 /// #8933, the stale yes: at a start every place is offered until its turn to be judged comes. A chair where nobody can
 /// stand, its turn some ticks in, is asked for at the first tick. Its place is judged then, before the sit reads it:
-/// the sit is refused `place-no-ground` at once. Before, the sit was accepted on the old answer.
+/// the sit is refused `place-no-ground` at once. Before, the old answer let it through to its start, which refused it
+/// `place-no-stand-point`.
 #[test]
 fn i8933_a_seat_nobody_can_stand_at_is_refused_at_a_start_before_its_turn_comes() {
     fn make() -> Result<Bodies, replica::effects::Refusal> {
@@ -2800,7 +2801,7 @@ fn i8933_a_seat_nobody_can_stand_at_is_refused_at_a_start_before_its_turn_comes(
 /// #8933, the stale no: a chair somebody can stand at waits its turn with an answer that says nobody can (as one whose
 /// ground was freed while it waits: here the old answer is set by hand, the judging of freed ground is
 /// `edit_places::ground_tests`'s). Asked for at the first tick, its place is judged then: the sit is accepted and done.
-/// Before, it was refused `place-no-ground`, told to move the thing away from a wall that is not there.
+/// Before, it was refused on the old answer (`place-taken`, the name a plain sit then gave a place with no ground).
 #[test]
 fn i8933_a_seat_whose_old_answer_says_no_ground_is_sat_on_before_its_turn_comes() {
     fn make() -> Result<Bodies, replica::effects::Refusal> {
