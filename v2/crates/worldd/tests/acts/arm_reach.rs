@@ -775,7 +775,7 @@ fn told_from_the_ride(words: &str, mm: std::ops::RangeInclusive<i64>) {
 }
 
 /// #8917: a Soul seated in the lift's cabin, carried to its far stop (there from 12 s to 20 s), asks `verb` of
-/// `target`: the answer and its words, what holds the can after, and what the Soul is in.
+/// `target`: the answer and its words, what holds the target after, and what the Soul is in.
 fn asked_at_the_far_stop(
     made: impl Fn() -> Replica,
     verb: &str,
