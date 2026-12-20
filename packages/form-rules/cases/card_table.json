@@ -384,6 +384,43 @@
       "expect": {"verdict": "no", "reason": "field_differs", "need": 4, "detail": {"field": "cards", "found": 3, "wanted": {"at_least": 5}}, "fix": null, "read": [["t1/link/1", 1], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/field/28", 3]], "says": "pack_short"}
     },
     {
+      "name": "sit_in_with_three_cards_in_the_pack_and_a_hand_lying_loose_names_give_back",
+      "act": {"this": "t1", "form": "sit_in", "args": {"seat": "south"}},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {"loose": ["t1", "b1", "h9"]},
+          "h9": {"kind": "eden:table_hand", "fields": {"cards": 2}},
+          "t1": {"kind": "eden:card_table", "links": {"player": ["b2"]}, "slots": {"north": ["b2"]}, "fields": {"cards": 3}},
+          "b1": {"hands": {"left": null, "right": null}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "b3": {"hands": {"left": null, "right": null}, "links": {"soul": ["s3"]}},
+          "b4": {"hands": {"left": null, "right": null}, "links": {"soul": ["s4"]}},
+          "b5": {"hands": {"left": null, "right": null}, "links": {"soul": ["s5"]}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 4, "detail": {"field": "cards", "found": 3, "wanted": {"at_least": 5}}, "fix": {"form": "give_back"}, "read": [["t1/link/1", 1], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/field/28", 3]], "says": "pack_short"}
+    },
+    {
+      "name": "sit_in_with_three_cards_in_the_pack_and_no_hand_lying_loose_names_none",
+      "act": {"this": "t1", "form": "sit_in", "args": {"seat": "south"}},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {"loose": ["t1", "b1"]},
+          "t1": {"kind": "eden:card_table", "links": {"player": ["b2"]}, "slots": {"north": ["b2"]}, "fields": {"cards": 3}},
+          "b1": {"hands": {"left": null, "right": null}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "b3": {"hands": {"left": null, "right": null}, "links": {"soul": ["s3"]}},
+          "b4": {"hands": {"left": null, "right": null}, "links": {"soul": ["s4"]}},
+          "b5": {"hands": {"left": null, "right": null}, "links": {"soul": ["s5"]}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 4, "detail": {"field": "cards", "found": 3, "wanted": {"at_least": 5}}, "fix": null, "read": [["t1/link/1", 1], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/field/28", 3]], "says": "pack_short"}
+    },
+    {
       "name": "deal_a_pile_the_pack_has_no_room_for",
       "act": {"this": "t1", "form": "deal"},
       "state": {
