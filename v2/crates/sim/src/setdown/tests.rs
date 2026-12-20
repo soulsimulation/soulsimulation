@@ -1267,10 +1267,6 @@ fn i8990_who_rides_is_what_a_rise_from_the_seat_waits_for() {
     slots.leavable(boat, 5 * S).expect("at its stop");
 }
 
-/// #8849: a seat that runs about its thing, as a world writes its run (`replica::schedule::F_SEAT_COURSES`): across and
-/// back between two stations 20 m apart at 1 m/s, standing 10 s at each (a cable car's), and round a ring of three, one
-/// station 3 m up (a big wheel's top). The thing stands 10 m east and 20 m south of the open ground's origin, turned a
-/// quarter round. The places are worked out by hand: a quarter turn takes the thing's (x, y, z) to (z, y, -x).
 /// #8926: what rides on a seat with nobody holding it is found again from the tree (after a restart): a thing in a ride
 /// on one of its seats' runs, or on a run of the same stops laid again from another time; not one whose course ended
 /// (put down), nor one on a run that is none of that ride's. And whoever asks first reads it: a leave in the first tick
@@ -1383,6 +1379,10 @@ fn i8926_what_rides_on_a_seat_is_found_again_from_the_tree_whoever_asks_first() 
     );
 }
 
+/// #8849: a seat that runs about its thing, as a world writes its run (`replica::schedule::F_SEAT_COURSES`): across and
+/// back between two stations 20 m apart at 1 m/s, standing 10 s at each (a cable car's), and round a ring of three, one
+/// station 3 m up (a big wheel's top). The thing stands 10 m east and 20 m south of the open ground's origin, turned a
+/// quarter round. The places are worked out by hand: a quarter turn takes the thing's (x, y, z) to (z, y, -x).
 #[test]
 fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_next_stop() {
     use replica::schedule::F_SEAT_COURSES;

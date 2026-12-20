@@ -916,9 +916,8 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
 
 /// #8926: two things left on one seat are put down apart. A Soul rides the carousel with a bowl in each hand and
 /// leaves as it turns: both bowls ride on, and once the seat stands at its gate both are put down beside the gate's
-/// stand point, each where the ordinary set-down's choice finds room with the other already there. Before, every put of
-/// one pass was chosen from the same unchanged world and written together at the end, so both were put on the one
-/// spot.
+/// stand point, their footprints (their nodes' own boxes) clear of each other. Before, every put of one pass was chosen
+/// from the same unchanged world and written together at the end, so both were put on the one spot.
 #[test]
 fn i8926_two_things_left_on_one_seat_are_put_down_apart() {
     use replica::schedule::F_SEAT_COURSES;
@@ -1002,14 +1001,30 @@ fn i8926_two_things_left_on_one_seat_are_put_down_apart() {
     });
     let [a, b] = bowls.map(|b| last_put(&dir, b).expect("put down"));
     println!("#8926 two bowls put down at {a:?} and {b:?}");
-    let (dx, dz) = ((a.1.x - b.1.x) / 1000, (a.1.z - b.1.z) / 1000);
-    let apart = ((dx * dx + dz * dz) as f64).sqrt() as i64;
+    // Each bowl's footprint as the set-down reads it: its node's own boxes (field 12), across x and across z, µm.
+    let across = |bowl: Id| {
+        let boxes = match last_set(&dir, bowl, replica::kinds::solid::F_SOLIDS) {
+            Some(v) => BTreeMap::from([(replica::kinds::solid::F_SOLIDS, v)]),
+            None => BTreeMap::new(),
+        };
+        let rings =
+            replica::kinds::solid::now(&boxes, Vec3::ZERO, Quat::IDENTITY).expect("its boxes");
+        let span = |k: usize| {
+            let v = rings.iter().flat_map(|r| r.ring.iter().map(move |p| p[k]));
+            v.clone().max().unwrap_or(0) - v.min().unwrap_or(0)
+        };
+        [span(0), span(1)]
+    };
+    let [wa, wb] = bowls.map(across);
+    let (dx, dz) = ((a.1.x - b.1.x).abs(), (a.1.z - b.1.z).abs());
+    println!("#8926 apart by ({dx}, {dz}) µm; the bowls' footprints {wa:?} and {wb:?} µm across");
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
     assert_eq!(a.0, b.0, "on one floor");
+    assert!(wa[0] > 0 && wa[1] > 0, "a bowl has a footprint: {wa:?}");
     assert!(
-        apart >= 100,
-        "the two bowls {apart} mm apart, one on the other"
+        dx >= (wa[0] + wb[0]) / 2 || dz >= (wa[1] + wb[1]) / 2,
+        "the two bowls' footprints meet: ({dx}, {dz}) µm apart, {wa:?} and {wb:?} across"
     );
 }
 
