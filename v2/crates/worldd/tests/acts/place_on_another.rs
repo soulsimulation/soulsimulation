@@ -2015,7 +2015,7 @@ fn i8920_a_join_a_start_and_an_accept_of_a_hidden_activity_are_answered_as_not_t
     );
 }
 
-/// #8920 A: a set-down next to a tray out of the hand's reach, and the tray shut away in a closed locker by the locker's owner at the
+/// #8920 A: a set-down next to a tray 8 m off, and the tray shut away in a closed locker by the locker's owner at the
 /// same tick, before the set-down's check comes back. Whatever the check answered (here that the place is out of
 /// reach, with how far it is), the hiding rule is asked at the commit of what the words named at the intake: the
 /// set-down ends as a thing not in the world and the tag stays in the hand. On main a refused check was answered as
@@ -2026,8 +2026,8 @@ fn i8920_a_refused_set_down_by_a_thing_shut_away_says_nothing_of_it() {
     let down = |owned: bool| {
         let mut more = vec![
             create(locker, LOCKER, ground(), spot(-2_000_000, 2_200_000)),
-            // 1.7 m from the second walker, who shuts it away, and 2.7 m from the first, whose hand reaches 1.5 m.
-            create(tray, TRAY, ground(), spot(2_600_000, 2_200_000)),
+            // 8 m from the first walker; the second walks up to it first, to shut it away from within its reach.
+            create(tray, TRAY, ground(), spot(0, -6_000_000)),
         ];
         let owners = if owned { vec![w2(), w1()] } else { vec![w2()] };
         for (who, link) in owners.into_iter().zip([id(151), id(152)]) {
@@ -2043,15 +2043,18 @@ fn i8920_a_refused_set_down_by_a_thing_shut_away_says_nothing_of_it() {
             ));
         }
         let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
-        w.one(1, 200, w1(), "test:take", tag, none())
+        let by_the_tray = point(spot(900_000, -4_800_000));
+        w.one_at((1, 600), w2(), "test:walk", Some(ground()), by_the_tray)
+            .expect("the second walker walks up to the tray");
+        w.one(601, 800, w1(), "test:take", tag, none())
             .expect("taken in the hand");
         let on = BTreeMap::from([
             (1, Value::Text(Name::new("place:next_to").unwrap())),
             (2, tray.to_value()),
         ]);
         let got = w.acts(
-            201,
-            800,
+            801,
+            1_400,
             &[
                 (w1(), "hands:set-down", tag, on),
                 (w2(), "test:shut_away", tray, none()),
@@ -2076,6 +2079,8 @@ fn i8920_a_refused_set_down_by_a_thing_shut_away_says_nothing_of_it() {
 /// #8920 C: a set-down next to a tray that is taken out of the world (not shut away) after the set-down was taken and
 /// before it commits ends `thing-missing`, in the very words a tray shut away in a closed locker gets
 /// ([`i8921_a_set_down_by_a_thing_shut_away_before_its_commit_ends_as_not_there`]): gone and hidden are told alike.
+/// On main its check, made on a copy without the tray, was answered as it stood (`node-missing`, the id alone), so the
+/// answer's name told a removed anchor from a hidden one.
 #[test]
 fn i8920_a_set_down_by_a_thing_removed_before_its_commit_ends_as_a_hidden_one_does() {
     let (tray, tag) = (id(160), tags()[0]);
@@ -2124,7 +2129,8 @@ fn lift_with_the_load_shut_away_at(
     bool,
 ) {
     let locker = id(150);
-    let third = Vec3::new(at2().x, 0, at2().z - 2_500_000);
+    // 1.8 m south of the plank's middle: within the reach its shutting away is judged by, clear of its carriers.
+    let third = Vec3::new(at2().x + 1_350_000, 0, at2().z - 1_800_000);
     let mut changes = built();
     changes.extend([
         create(w3(), WALKER, ground(), third),
