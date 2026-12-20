@@ -1533,7 +1533,7 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
     let mut taken = Vec::new();
     let mut replacing = Vec::new();
     let mut added = String::new();
-    for pin in missing {
+    for pin in &missing {
         let Some((line, kind)) = kept.get(pin.as_str()) else {
             continue;
         };
@@ -1545,17 +1545,28 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
                     && !header.kinds.iter().any(|h| h.as_str() == k.as_str())
             })
             .collect();
-        if let [ours] = ours.as_slice()
+        // Paired only one to one and owned alike: a header that misses two revisions of one name (Eden pins two of
+        // `eden:hall`) never has both read as this build's one, nor a kept kind of one owner as a kind of another.
+        let alone = missing
+            .iter()
+            .filter(|m| plain(m.as_str()) == plain(pin.as_str()))
+            .count()
+            == 1;
+        if alone
+            && let [ours] = ours.as_slice()
             && let Some(now) = built.rules.kinds.get(ours.as_str()).cloned()
+            && now.owner == kind.owner
         {
             built.rules.kinds.insert(pin.as_str().to_owned(), now);
             added.push_str(&format!(
                 "{KEPT_LINE}{line}\n# souls-kind-taken {} {ours}\n",
                 pin.as_str()
             ));
-            taken.push(pin.clone());
+            taken.push((*pin).clone());
             continue;
         }
+        // Not paired: the kept reading, served in place of this build's lines of the name. A `# souls-boot-body` line
+        // may then still name this build's ground revision, whose line is left out here.
         let mut kind = kind.clone();
         for (made, (_, read)) in today
             .iter()
@@ -1569,8 +1580,8 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
         built.rules.kinds.insert(pin.as_str().to_owned(), kind);
         added.push_str(line);
         added.push('\n');
-        replacing.push(pin.clone());
-        taken.push(pin.clone());
+        replacing.push((*pin).clone());
+        taken.push((*pin).clone());
     }
     let replaced = |l: &str| {
         parse_kinds(l)
@@ -9621,6 +9632,81 @@ mod header_tests {
             "trial:tag",
             "trial:jar",
         );
+    }
+
+    /// #9078: a kept pin is read as this build's revision only one to one and owned alike. A kept tray owned as a place
+    /// (this build's is a thing), and a header that pins two kept revisions of the tray, each keep their kept readings:
+    /// their lines served as kind lines, none taken as this build's revision.
+    #[test]
+    fn i9078_a_kept_pin_is_read_as_this_builds_only_one_to_one_and_owned_alike() {
+        let facts = testworld::generate(1, 0).expect("test world").text;
+        let tray = json::parse(
+            r#"{ "format": "souls-entry/1", "kind": "trial:tray", "owner": "thing",
+            "points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
+            "geometry": { "bounds_mm": [1000, 900, 400] },
+            "slots": { "tags": { "admits": "thing", "kinds": ["trial:tray"], "most": 1, "at_mm": [0, 800, 0],
+              "stand": "front" } } }"#,
+        )
+        .expect("an entry");
+        let fresh = || build(&facts, &[("trial:tray".to_owned(), tray.clone())]).expect("builds");
+        let b = fresh();
+        let ours = b
+            .header
+            .kinds
+            .iter()
+            .map(|k| k.as_str().to_owned())
+            .find(|k| plain(k) == "trial:tray")
+            .expect("the tray pinned");
+        let line = b
+            .kinds_text
+            .lines()
+            .find(|l| {
+                parse_kinds(l)
+                    .ok()
+                    .and_then(|k| k.into_keys().next())
+                    .is_some_and(|n| n == ours)
+            })
+            .expect("the tray's line")
+            .to_owned();
+        let pin = |l: &str| parse_kinds(l).unwrap().into_keys().next().unwrap();
+        let changed = |from: &str, to: &str| {
+            let l = line.replacen(from, to, 1);
+            assert_ne!(l, line, "{from} is in the tray's line: {line}");
+            l
+        };
+        let place = changed("2: \"thing\"", "2: \"place\"");
+        let (a, z) = (
+            changed("[\"trial:tray\"]", "[\"trial:a\"]"),
+            changed("[\"trial:tray\"]", "[\"trial:z\"]"),
+        );
+        for (case, kept) in [
+            ("owned otherwise", vec![place]),
+            ("two kept revisions", vec![a, z]),
+        ] {
+            let pins: Vec<String> = kept.iter().map(|l| pin(l)).collect();
+            assert!(pins.iter().all(|p| *p != ours), "{case}: other revisions");
+            let world = kinds_of(&b.header, |k| {
+                k.retain(|n| *n != ours);
+                k.extend(pins.iter().cloned());
+            });
+            let mut b = fresh();
+            let text: String = kept.iter().map(|l| format!("{l}\n")).collect();
+            let taken = kept_revisions(&text, &world, &mut b);
+            assert_eq!(taken.len(), kept.len(), "{case}: every kept pin taken");
+            for (l, p) in kept.iter().zip(&pins) {
+                assert_eq!(
+                    b.rules.kinds[p],
+                    parse_kinds(l).unwrap()[p],
+                    "{case}: {p} keeps its kept reading"
+                );
+                assert!(b.kinds_text.lines().any(|t| t == l), "{case}: its line is a kind line");
+            }
+            assert!(
+                !b.kinds_text.lines().any(|t| t.starts_with("# souls-kind-taken ")
+                    || t.starts_with(KEPT_LINE)),
+                "{case}: none is taken as this build's revision"
+            );
+        }
     }
 
     /// #9078 on a real assembly that is no rack: the repository's shade site (`content/kinds/carpentry`), whose bent's
