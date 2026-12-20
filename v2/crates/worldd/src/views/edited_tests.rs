@@ -285,23 +285,53 @@ fn a_private_thing_and_one_in_a_closed_container_are_neither_named_nor_counted()
         w.notices(near).is_empty(),
         "nothing told: neither is named, neither is counted"
     );
-    // The same edit with one open thing besides: told, the hidden ones not counted.
-    w.edit(
-        intent(3),
-        vec![
+    // Eighteen open things beside five private ones and five put in the chest, in one edit: sixteen named, and the
+    // count is of the open ones alone (R96: field 7 never counts a hidden thing).
+    let open: Vec<Id> = (0..18).map(|i| id(200 + i)).collect();
+    let mut groups: Vec<(Audience, Vec<Change>)> = (0..5)
+        .map(|i| {
             (
                 Audience::Of(private),
-                vec![create(id(33), "n8824:note", 2 * M, Audience::Of(private))],
-            ),
-            (
-                Audience::Everyone,
-                vec![create(id(34), "n8824:light", 2 * M, Audience::Everyone)],
-            ),
-        ],
-    );
+                vec![create(
+                    id(300 + i),
+                    "n8824:note",
+                    2 * M,
+                    Audience::Of(private),
+                )],
+            )
+        })
+        .collect();
+    groups.push((
+        Audience::Everyone,
+        (0..5)
+            .map(|i| Change::Create {
+                node: id(400 + i),
+                kind: pinned("n8824:coin"),
+                pose: on(chest, 0),
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            })
+            .collect(),
+    ));
+    groups.push((
+        Audience::Everyone,
+        open.iter()
+            .map(|t| create(*t, "n8824:light", 2 * M, Audience::Everyone))
+            .collect(),
+    ));
+    w.edit(intent(3), groups);
     let n = w.notices(near);
-    assert_eq!((n.len(), ids(&n[0], 5)), (1, vec![id(34)]));
-    assert!(!n[0].contains_key(&7), "no count of hidden things");
+    assert_eq!(n.len(), 1);
+    assert_eq!(
+        ids(&n[0], 5),
+        open[..NAMED_MOST].to_vec(),
+        "only open things named"
+    );
+    assert_eq!(
+        n[0][&7],
+        Value::Uint(2),
+        "the two open ones past sixteen, no hidden one"
+    );
 }
 
 #[test]
@@ -380,4 +410,133 @@ fn a_souls_own_act_tells_nothing_and_a_replay_tells_the_same() {
     let a = run();
     assert_eq!(a.len(), 2, "the place and the removal, not the Soul's move");
     assert_eq!(a, run(), "the same bytes on a replay");
+}
+
+#[test]
+fn a_public_thing_in_a_private_room_is_not_told_nor_is_the_room_near() {
+    let mut w = World::new(Hub::new());
+    let near = w.body(id(10), 0);
+    // A private room 5 m off, as the world holds it (its audience is another's).
+    let room = id(50);
+    let e = w.effect(
+        Actor::World,
+        Cause::World,
+        Audience::Of(id(77)),
+        vec![create(room, "n8824:room", 5 * M, Audience::Of(id(77)))],
+    );
+    w.tick(vec![e]);
+    // A public light placed in it, moved in it and removed: written by the room (a place) and by the light itself.
+    let light = Change::Create {
+        node: id(51),
+        kind: pinned("n8824:light"),
+        pose: on(room, M),
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    w.edit(intent(1), vec![(Audience::Everyone, vec![light])]);
+    let mv = Change::Reparent {
+        node: id(51),
+        from: Frame {
+            node: room,
+            slot: None,
+        },
+        pose: on(room, 2 * M),
+    };
+    w.edit(intent(2), vec![(Audience::Everyone, vec![mv])]);
+    w.edit(
+        intent(3),
+        vec![(Audience::Everyone, vec![Change::Remove { node: id(51) }])],
+    );
+    assert!(
+        w.notices(near).is_empty(),
+        "no notice tells of the private room"
+    );
+}
+
+#[test]
+fn a_thing_changed_twice_in_one_edit_is_named_and_counted_once() {
+    let mut w = World::new(Hub::new());
+    let near = w.body(id(10), 0);
+    let (a, b) = (id(20), id(21));
+    w.edit(
+        intent(1),
+        vec![(
+            Audience::Everyone,
+            vec![create(b, "n8824:chair", 3 * M, Audience::Everyone)],
+        )],
+    );
+    w.notices(near);
+    // One edit: a placed and then moved, b moved twice.
+    w.edit(
+        intent(2),
+        vec![
+            (
+                Audience::Everyone,
+                vec![create(a, "n8824:table", 3 * M, Audience::Everyone)],
+            ),
+            (Audience::Everyone, vec![moved(a, 4 * M)]),
+            (Audience::Everyone, vec![moved(b, 5 * M)]),
+            (Audience::Everyone, vec![moved(b, 6 * M)]),
+        ],
+    );
+    let n = w.notices(near);
+    assert_eq!(n.len(), 1);
+    assert_eq!((ids(&n[0], 5), ids(&n[0], 4)), (vec![a], vec![b]));
+    assert!(!n[0].contains_key(&7));
+    // Placed and removed in one edit: nothing to tell.
+    w.edit(
+        intent(3),
+        vec![
+            (
+                Audience::Everyone,
+                vec![create(id(22), "n8824:stone", 3 * M, Audience::Everyone)],
+            ),
+            (Audience::Everyone, vec![Change::Remove { node: id(22) }]),
+        ],
+    );
+    assert!(w.notices(near).is_empty());
+}
+
+#[test]
+fn a_body_on_another_floor_within_reach_is_not_told() {
+    let mut w = World::new(Hub::new());
+    // Body 11 stands on another surface (an upper floor) right above the change.
+    let near = w.body(id(10), 0);
+    let e = w.effect(
+        Actor::World,
+        Cause::World,
+        Audience::Everyone,
+        vec![Change::Create {
+            node: id(11),
+            kind: pinned("souls:body"),
+            pose: Pose {
+                support: Support::Surface {
+                    surface: id(2),
+                    height: 0,
+                },
+                ..on(id(2), 3 * M)
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }],
+    );
+    w.tick(vec![e]);
+    let upstairs = w
+        .hub
+        .subscribe(Request {
+            scopes: vec![Scope::Follow(id(11))],
+            level: Level::Full,
+            budget: 1_000_000,
+        })
+        .unwrap();
+    w.hub.drain(upstairs);
+    w.edit(
+        intent(1),
+        vec![(
+            Audience::Everyone,
+            vec![create(id(20), "n8824:table", 3 * M, Audience::Everyone)],
+        )],
+    );
+    assert_eq!(w.notices(near).len(), 1);
+    assert!(w.notices(upstairs).is_empty(), "another floor: not told");
 }

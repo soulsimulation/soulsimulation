@@ -78,7 +78,7 @@ use replica::views::{Grant, Level, ORDER, SAMPLE_US, Scope as ViewScope, Subscri
 use replica::world_model::{Audience, End};
 use sim::text::Store;
 
-use super::edited::{self, Edits};
+use super::edited::{self, Edits, Private};
 use super::interest::{Interest, Places, Table};
 use crate::words::{CIRCLE_REACH_MM, SAY_REACH_MM};
 
@@ -595,6 +595,8 @@ pub struct Hub {
     /// Authoritative C3 links, indexed both ways; multiple owners fail closed.
     owner_links: BTreeMap<Id, (Id, Id)>,
     body_owners: BTreeMap<Id, BTreeMap<Id, Id>>,
+    /// The private nodes and every node's parent (#8824): a creator's change under a private node is no one's news.
+    private: Private,
 }
 
 impl Hub {
@@ -652,6 +654,7 @@ impl Hub {
     pub fn seed(&mut self, tree: &Tree) {
         self.inside.seed(tree);
         self.places.seed(tree);
+        self.private.seed(tree);
         let mut todo = vec![tree.root()];
         while let Some(h) = todo.pop() {
             todo.extend(tree.children(h).unwrap_or_default());
@@ -1006,10 +1009,11 @@ impl Hub {
         for (index, e) in (0u32..).zip(&part.effects) {
             // Where what a creator's entry moves or removes was, read before it applies.
             let creator = match e.envelope.actor {
-                Actor::Creator(c) => Some((c, edited::before(&self.places, e))),
+                Actor::Creator(c) => Some((c, edited::before(&self.places, &self.private, e))),
                 _ => None,
             };
             self.places.apply(e);
+            self.private.apply(e);
             // 0.135: an activity's join, start, leave, end and carry set-down go to its members wherever they stand:
             // those it held as the entry was written (one who leaves hears its own leave) and those the entry joins.
             let told = self.told_activity(e);
@@ -1081,7 +1085,7 @@ impl Hub {
             if let Some((c, was)) = &creator {
                 // A private thing's entry, or one kept to its actor in a closed container, names nothing (#8824).
                 let shown = e.envelope.audience == Audience::Everyone && kept_inside.is_none();
-                edits.note(*c, e, was, shown, &self.places);
+                edits.note(*c, e, was, shown, &self.places, &self.private);
             }
             // An entry is each body's it changes (#7239): one that stops several walkers reaches a Soul near any of
             // them, not only one near the first. Encoded once; `serve` sends it once to a set that holds two, in log order.
@@ -1263,7 +1267,7 @@ impl Hub {
         // A creator's edits near each subscriber's followed bodies (#8824): urgent, like an addressed event.
         if !edits.is_empty() {
             // Encoded once for every subscriber told the same things.
-            let mut encoded: BTreeMap<(usize, Vec<usize>), Arc<[u8]>> = BTreeMap::new();
+            let mut encoded: BTreeMap<edited::Told, Arc<[u8]>> = BTreeMap::new();
             for s in self.subs.iter_mut().flatten() {
                 let at: Vec<_> = s
                     .scopes
@@ -1277,7 +1281,7 @@ impl Hub {
                     let bytes = match encoded.get(&key) {
                         Some(b) => b.clone(),
                         None => {
-                            let b = bytes_of(edits.notice(key.0, &key.1))?;
+                            let b = bytes_of(edits.notice(&key))?;
                             encoded.insert(key, b.clone());
                             b
                         }
