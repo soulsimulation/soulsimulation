@@ -1350,10 +1350,10 @@ fn intent_ticks(log: &[u8]) -> std::collections::BTreeSet<u64> {
 /// at a tick that starts while the cabin still stands at the chair's stop, and no intent is taken at that tick: the
 /// seat is judged where the clock has the cabin (`Slots::judged`), away, and the sit is refused. The slots' reading of
 /// the clock is that tick's `Late` input, and the only one. Replayed in lockstep with it, the replay gives the same
-/// answer, state and effects; without it the seat is judged at the tick's start, the Soul sits, and the replay ends
-/// in another state with other effects.
+/// answer, state and effects; without it the seat is judged at the tick's start, the sit's own run starts, and the
+/// replay ends in another state with other effects.
 #[test]
-fn i9041_a_late_only_the_slots_read_replays_in_lockstep_and_without_it_the_sit_lands() {
+fn i9041_a_late_only_the_slots_read_replays_in_lockstep_and_without_it_the_seat_is_taken() {
     const OPEN: i64 = 300_000;
     const TAKEN: i64 = 20;
     const JUMP: i64 = 30;
@@ -1410,10 +1410,13 @@ fn i9041_a_late_only_the_slots_read_replays_in_lockstep_and_without_it_the_sit_l
     );
     let without = replay_late_past(&log, cabin_config(OPEN, planned(&log), BTreeMap::new()), 0);
     println!("#9041 replayed without it: {without:?}");
-    assert!(
-        without.answers[0].is_ok(),
-        "judged at the tick's start, the cabin at the chair's stop: the Soul sits: {:?}",
-        without.answers
+    // Judged at the tick's start, the cabin at the chair's stop: the seat is taken and the sit's own run starts after
+    // its walk (a progress answer for each run), not refused. It is still open at the log's last tick, which the live
+    // run reached with the sit long refused.
+    assert_eq!(
+        without.answers,
+        [Err("open, 2 progress answers".to_owned())],
+        "judged at the tick's start: the sit's run starts"
     );
     assert!(without.late.is_empty(), "and records no Late input");
     assert_ne!(without.state, recorded.state, "it ends in another state");
