@@ -2237,7 +2237,8 @@ impl Geometry for Sight<'_> {
     }
 
     /// A form's reach ([`within_reach`]) from where the controller has the body now, carried into the zone's frame,
-    /// to the node as the tree places it, measured by the node's own entry (#4086).
+    /// to the node where it is now ([`node_where`]: as the tree places it, one in a seat that runs where its run has
+    /// it, #8990), measured by the node's own entry (#4086).
     fn reach_gap(&self, body: Id, node: Id) -> Option<(i64, i64)> {
         let seen = self.read(body)?;
         let b = carried(self.tree, seen.parent, seen.position)?;
@@ -2246,7 +2247,8 @@ impl Geometry for Sight<'_> {
         let entry = entry.as_deref().unwrap_or(&Json::Null);
         // Counted from the body's edge (#6521): a larger body reaches further by its class.
         let more = Geometry::reach_more(self, body);
-        let (gap, reach) = reach_measured(entry, b, world_at(self.tree, node)?, more);
+        let at = node_where(self.tree, self.kinds, node, self.now)?;
+        let (gap, reach) = reach_measured(entry, b, at, more);
         Some((i64::try_from(gap).ok()?, i64::try_from(reach).ok()?))
     }
 
