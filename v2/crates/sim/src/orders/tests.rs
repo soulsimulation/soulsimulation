@@ -1142,3 +1142,152 @@ fn b7c_same_point_on_another_floor_takes_nothing() {
     assert!(w.c.claims(body).unwrap().running().is_empty());
     assert!(w.orders.log.iter().all(|e| event(e).name.as_str() != TAKE));
 }
+
+/// The ordinary fixture, with `thing` a closed container or in one: the world's hiding rule says it may not be named
+/// ([`Where::thing_named`]).
+struct Shut<'a>(W<'a>, Id);
+
+impl Ground for Shut<'_> {
+    fn stand(&self, n: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        self.0.stand(n, p)
+    }
+    fn passage(&self, n: Id, p: Vec3) -> bool {
+        self.0.passage(n, p)
+    }
+    fn walk(&mut self, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64> {
+        self.0.walk(an, a, bn, b)
+    }
+}
+
+impl Where for Shut<'_> {
+    fn toward(&self, body: Id, to: Vec3) -> Option<Vec3> {
+        self.0.toward(body, to)
+    }
+    fn slot(&self, thing: Id) -> Option<SlotAt> {
+        self.0.slot(thing)
+    }
+    fn thing_named(&self, thing: Id) -> bool {
+        thing != self.1
+    }
+}
+
+/// #9055: an order's own record ([`ORDER`]: its 3 and its intent, 6, name the target) is written for the ordering
+/// body alone where its target may not be named, and for everyone where it may: a queue for a chair that is shut, and
+/// beside it a follow of a body that is not and a hold. The world's log keeps the record whole, so a restart hands the
+/// queue back from it, at its spot.
+#[test]
+fn i9055_an_orders_record_is_its_own_bodys_where_its_target_may_not_be_named() {
+    use replica::world_model::Audience;
+    let mut w = world();
+    let chair = w.chair;
+    let (h, f, q, leader) = (
+        w.body(-3_000, -3_000),
+        w.body(3_000, -3_000),
+        w.body(0, 6_000),
+        w.body(3_000, -6_000),
+    );
+    let accept = |w: &mut World, i: &Intent| {
+        let id = w.mint.mint().expect("id");
+        let shut = Shut(
+            W {
+                floor: w.floor,
+                slots: &w.slots,
+                gone: false,
+            },
+            chair,
+        );
+        w.orders.accept(&mut w.c, &shut, i, id, w.now).map(|()| id)
+    };
+    let i = w.intent(h, "souls:hold", None, vec![(1, Value::Uint(3))], 600_000_000);
+    accept(&mut w, &i).expect("a hold");
+    let i = w.intent(f, "souls:follow", Some(leader), Vec::new(), 600_000_000);
+    accept(&mut w, &i).expect("a follow");
+    let i = w.intent(q, "souls:queue", Some(chair), Vec::new(), 600_000_000);
+    let queued = accept(&mut w, &i).expect("a queue");
+    let records: BTreeMap<Id, Audience> = w
+        .orders
+        .log
+        .iter()
+        .filter(|e| event(e).name.as_str() == ORDER)
+        .map(|e| (e.envelope.node, e.envelope.audience))
+        .collect();
+    assert_eq!(
+        records,
+        BTreeMap::from([
+            (h, Audience::Everyone),
+            (f, Audience::Everyone),
+            (q, Audience::Of(q)),
+        ]),
+        "each order's record and who it is for"
+    );
+    let record = w
+        .orders
+        .log
+        .iter()
+        .find(|e| e.envelope.node == q && event(e).name.as_str() == ORDER)
+        .expect("the queue's record");
+    assert_eq!(
+        event(record).fields.get(&3),
+        Some(&chair.to_value()),
+        "kept whole"
+    );
+    // Every other entry of the orders is for everyone, as before.
+    assert!(
+        w.orders
+            .log
+            .iter()
+            .filter(|e| event(e).name.as_str() != ORDER)
+            .all(|e| e.envelope.audience == Audience::Everyone)
+    );
+    for _ in 0..10 {
+        w.tick();
+    }
+    let before = w.orders.spot(q);
+    assert!(before.is_some(), "the queue has its spot");
+    // The restart: the log as parts, the orders and their claims gone.
+    let hd = header(w.floor);
+    let parts: Vec<Part> = w
+        .orders
+        .log
+        .iter()
+        .map(|e| {
+            let v = Value::Map(
+                [
+                    (1, Value::Bytes(hd.hash().to_bytes())),
+                    (2, Value::Array(vec![e.to_value()])),
+                ]
+                .into(),
+            );
+            Part::read(&encode(&v).expect("bytes")).expect("a part")
+        })
+        .collect();
+    w.orders = Orders::new();
+    for b in [h, f, q] {
+        let held: Vec<u64> =
+            w.c.claims(b)
+                .expect("a body")
+                .running()
+                .keys()
+                .copied()
+                .collect();
+        for d in held {
+            w.c.release(b, d).expect("released");
+        }
+    }
+    let back = {
+        let shut = Shut(
+            W {
+                floor: w.floor,
+                slots: &w.slots,
+                gone: false,
+            },
+            chair,
+        );
+        w.orders
+            .resume(&mut w.c, &shut, &parts, w.now)
+            .expect("resumes")
+    };
+    assert!(back.contains(&queued), "the queue is handed back: {back:?}");
+    assert_eq!(w.orders.line(chair), vec![q]);
+    assert_eq!(w.orders.spot(q), before, "at its spot");
+}
