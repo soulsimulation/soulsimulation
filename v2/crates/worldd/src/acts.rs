@@ -739,15 +739,20 @@ fn named_refused(
     ))
 }
 
-/// Where a left-out slot argument's places are ranked from, in the zone's frame: the act's node (`anchor` `this`),
-/// else the body, at `body_at`.
-fn slot_anchor(tree: &Tree, take: &Json, node: Id, body_at: Option<Vec3>) -> Option<Vec3> {
+/// Where a left-out slot argument's places are ranked from, in the zone's frame: the act's node (`anchor` `this`), at
+/// `node_at` when given ([`node_where`], #8990), else the body, at `body_at`.
+fn slot_anchor(
+    tree: &Tree,
+    take: &Json,
+    node: Id,
+    (body_at, node_at): (Option<Vec3>, Option<Vec3>),
+) -> Option<Vec3> {
     match take
         .get("select")
         .and_then(|s| s.get("anchor"))
         .and_then(Json::str)
     {
-        Some("this") => world_at(tree, node),
+        Some("this") => node_at.or_else(|| world_at(tree, node)),
         _ => body_at,
     }
 }
@@ -2232,7 +2237,8 @@ impl Geometry for Sight<'_> {
     }
 
     /// A form's reach ([`within_reach`]) from where the controller has the body now, carried into the zone's frame,
-    /// to the node as the tree places it, measured by the node's own entry (#4086).
+    /// to the node where it is now ([`node_where`]: as the tree places it, one in a seat that runs where its run has
+    /// it, #8990), measured by the node's own entry (#4086).
     fn reach_gap(&self, body: Id, node: Id) -> Option<(i64, i64)> {
         let seen = self.read(body)?;
         let b = carried(self.tree, seen.parent, seen.position)?;
@@ -2241,7 +2247,8 @@ impl Geometry for Sight<'_> {
         let entry = entry.as_deref().unwrap_or(&Json::Null);
         // Counted from the body's edge (#6521): a larger body reaches further by its class.
         let more = Geometry::reach_more(self, body);
-        let (gap, reach) = reach_measured(entry, b, world_at(self.tree, node)?, more);
+        let at = node_where(self.tree, self.kinds, node, self.now)?;
+        let (gap, reach) = reach_measured(entry, b, at, more);
         Some((i64::try_from(gap).ok()?, i64::try_from(reach).ok()?))
     }
 
@@ -4175,6 +4182,29 @@ pub(crate) fn body_where(
         .or_else(|| world_at(tree, body))
 }
 
+/// Where node `node`, an act's target, is in the zone's frame at world time `now` (#8990): one in a seat that runs about
+/// its thing (another rider, a thing in a cabin's slot) where its run has it, read as [`body_where`] reads a body in a
+/// slot ([`sim::reach::body_now`]), not at its slot's still point; any other where the tree has it ([`world_at`]).
+/// What intake measures a target from: its reach ([`within_reach`]) and a selector's `this` anchor.
+pub(crate) fn node_where(tree: &Tree, kinds: &Json, node: Id, now: Micros) -> Option<Vec3> {
+    let n = tree.node(tree.handle(node)?)?;
+    let frame = replica::pose::Frame {
+        node: n.parent()?,
+        slot: n.slot(),
+    };
+    if frame.slot.is_none() || sim::setdown::slot_course(tree, frame).is_none() {
+        return world_at(tree, node);
+    }
+    let place = n.place()?;
+    let pose = replica::pose::Pose {
+        frame,
+        position: place.position,
+        orientation: place.orientation,
+        support: replica::pose::Support::Slot,
+    };
+    body_where(tree, kinds, node, Some(&pose), now)
+}
+
 /// Where intake measures body `body` from, in the zone's frame: one the tree holds in a slot at `body_at` ([`body_where`],
 /// where its slot is now: a rider where its seat's run has it, #8971), not the tree's still point of its slot; any
 /// other where the tree has it, else at `body_at` (a body that is no node of the tree).
@@ -4234,16 +4264,18 @@ fn up_one(tree: &Tree, n: &replica::tree::NodeRef<'_>, p: Vec3) -> Option<(Id, V
 
 /// Whether `body` stands within a form's reach of `node`: within its half size (its entry's bounds), [`NEAR_MM`] and
 /// `more` (µm, how much further than a standard body it reaches, #6521), across x and z, in the zone's frame
-/// (the body where [`body_measured`] has it).
+/// (the body where [`body_measured`] has it, the node at `node_at` when given, [`node_where`], else where the tree has
+/// it).
 pub(crate) fn within_reach(
     tree: &Tree,
     entry: &Json,
     body: Id,
-    body_at: Option<Vec3>,
+    (body_at, node_at): (Option<Vec3>, Option<Vec3>),
     node: Id,
     more: i64,
 ) -> bool {
-    let (Some(b), Some(n)) = (body_measured(tree, body, body_at), world_at(tree, node)) else {
+    let n = node_at.or_else(|| world_at(tree, node));
+    let (Some(b), Some(n)) = (body_measured(tree, body, body_at), n) else {
         return false;
     };
     reach_between(entry, b, n, more)
@@ -4254,11 +4286,12 @@ pub(crate) fn reach_gap_of(
     tree: &Tree,
     entry: &Json,
     body: Id,
-    body_at: Option<Vec3>,
+    (body_at, node_at): (Option<Vec3>, Option<Vec3>),
     node: Id,
     more: i64,
 ) -> Option<(i64, i64)> {
-    let (b, n) = (body_measured(tree, body, body_at)?, world_at(tree, node)?);
+    let n = node_at.or_else(|| world_at(tree, node))?;
+    let b = body_measured(tree, body, body_at)?;
     let (gap, reach) = reach_measured(entry, b, n, more);
     Some((i64::try_from(gap).ok()?, i64::try_from(reach).ok()?))
 }
@@ -4385,6 +4418,7 @@ fn held_too_far_to_put(key: &str, thing: Id) -> String {
 ///   the act's node), `nearest` first or `furthest` first, ties by id; a thing with no place goes after every placed
 ///   one, by id.
 /// - **The rank**: 1, 2, ... or `last`. Too few is nothing.
+#[cfg(test)]
 pub(crate) fn select_thing(
     tree: &Tree,
     kinds: &Json,
@@ -4394,10 +4428,24 @@ pub(crate) fn select_thing(
     body: Id,
     body_at: Option<Vec3>,
 ) -> Result<Option<Id>, ()> {
+    select_thing_at(tree, kinds, near, select, node, body, (body_at, None))
+}
+
+/// [`select_thing`] with the act's node at `node_at` when given ([`node_where`], #8990): a `this` anchor in a seat that
+/// runs is where its run has it.
+pub(crate) fn select_thing_at(
+    tree: &Tree,
+    kinds: &Json,
+    near: &OnceLock<Here>,
+    select: &Json,
+    node: Id,
+    body: Id,
+    at: (Option<Vec3>, Option<Vec3>),
+) -> Result<Option<Id>, ()> {
     if select.get("of").and_then(Json::str) != Some("things") {
         return Err(());
     }
-    let (ranked, rank) = ranked_things(tree, kinds, near, select, node, body, body_at)?;
+    let (ranked, rank) = ranked_things_at(tree, kinds, near, select, node, body, at)?;
     Ok(match rank {
         Some(r) => ranked.get(r - 1).map(|(_, id)| *id),
         None => ranked.last().map(|(_, id)| *id),
@@ -4411,6 +4459,7 @@ type Ranked = Vec<(Option<i128>, Id)>;
 /// place), and the selector's rank (`None` for `last`). Reads `in`, `anchor`, `order`, `rank`, `kind` and `has`, whatever
 /// `of` says: a seat of another thing (E14b) is chosen from the same set in the same order. A `here` set is read from
 /// `near` ([`Here`]), built from `tree` at its first use.
+#[cfg(test)]
 fn ranked_things(
     tree: &Tree,
     kinds: &Json,
@@ -4419,6 +4468,19 @@ fn ranked_things(
     node: Id,
     body: Id,
     body_at: Option<Vec3>,
+) -> Result<(Ranked, Option<usize>), ()> {
+    ranked_things_at(tree, kinds, near, select, node, body, (body_at, None))
+}
+
+/// [`ranked_things`] with the act's node at `node_at` when given ([`node_where`], #8990), else where the tree has it.
+fn ranked_things_at(
+    tree: &Tree,
+    kinds: &Json,
+    near: &OnceLock<Here>,
+    select: &Json,
+    node: Id,
+    body: Id,
+    (body_at, node_at): (Option<Vec3>, Option<Vec3>),
 ) -> Result<(Ranked, Option<usize>), ()> {
     let parent = |id: Id| tree.node(tree.handle(id)?)?.parent();
     let here = select.get("in").and_then(Json::str) == Some("here");
@@ -4433,7 +4495,7 @@ fn ranked_things(
     };
     let anchor = match select.get("anchor").and_then(Json::str) {
         Some("me") => body_measured(tree, body, body_at),
-        Some("this") => world_at(tree, node),
+        Some("this") => node_at.or_else(|| world_at(tree, node)),
         _ => return Err(()),
     };
     let furthest = match select.get("order").and_then(Json::str) {
@@ -4736,7 +4798,8 @@ fn other_seat(
     let c = &b.runner.controller;
     let me = c.body(body).map(|m| m.pose.position);
     let body_at = body_where(tree, kinds, body, c.body(body).map(|m| &m.pose), now);
-    let Ok((ranked, rank)) = ranked_things(tree, kinds, near, select, node, body, body_at) else {
+    let at = (body_at, node_where(tree, kinds, node, now));
+    let Ok((ranked, rank)) = ranked_things_at(tree, kinds, near, select, node, body, at) else {
         return Some(Err(refusal("arg-malformed", key)));
     };
     let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
@@ -4802,17 +4865,18 @@ fn other_place(
     take: &Json,
     node: Id,
     body: Id,
-    body_at: Option<Vec3>,
+    (body_at, node_at): (Option<Vec3>, Option<Vec3>),
     is_body: &dyn Fn(Id) -> bool,
     refuses: &dyn Fn(Id, u64) -> bool,
     key: &str,
 ) -> R<Result<(Id, u64), NoPlace>> {
     let malformed = || refusal("arg-malformed", key);
     let select = take.get("select").ok_or_else(malformed)?;
+    let at = (body_at, node_at);
     let (ranked, _) =
-        ranked_things(tree, kinds, near, select, node, body, body_at).map_err(|()| malformed())?;
+        ranked_things_at(tree, kinds, near, select, node, body, at).map_err(|()| malformed())?;
     let soul = soul_of(tree, body);
-    let anchor = slot_anchor(tree, take, node, body_at);
+    let anchor = slot_anchor(tree, take, node, at);
     let closed = crate::closed::Closed::of(kinds.obj().unwrap_or(&[]));
     // A carried thing offers no place until it is set down, as for a seat (#8726).
     let carried_by_a_body = |t: Id| {
@@ -6235,6 +6299,8 @@ impl Acts {
                 .and_then(|b| b.runner.controller.body(body))
                 .map(|b| b.pose);
             let body_at = body_where(tree, &self.kinds, body, pose.as_ref(), now);
+            // The act's node where it is now ([`node_where`]): a target in a seat that runs where its run has it (#8990).
+            let node_at = node_where(tree, &self.kinds, *node, now);
             // Where it stands now, when it is in no slot: one in a slot rises first (#8799).
             let here = body_at.filter(|_| {
                 bodies
@@ -6261,7 +6327,8 @@ impl Acts {
                     let Some(select) = take.get("select") else {
                         continue;
                     };
-                    match select_thing(tree, &self.kinds, &near, select, *node, body, body_at) {
+                    let at = (body_at, node_at);
+                    match select_thing_at(tree, &self.kinds, &near, select, *node, body, at) {
                         Ok(Some(t)) => {
                             all.insert(key.clone(), skills::form_runner::Arg::Node(t));
                             selected.push((key.clone(), t));
@@ -6311,7 +6378,7 @@ impl Acts {
                             take,
                             *node,
                             body,
-                            body_at,
+                            (body_at, node_at),
                             &is_body,
                             refuses,
                             key,
@@ -6424,7 +6491,9 @@ impl Acts {
                 let named: Result<(), Refusal> =
                     sim::forms::may(tree, &none, &|_| None, body, *node, entry, form).and_then(
                         |()| {
-                            if own || within_reach(tree, entry, body, body_at, *node, more) {
+                            if own
+                                || within_reach(tree, entry, body, (body_at, node_at), *node, more)
+                            {
                                 Err(refusal(
                                     NONE_SELECTED,
                                     sought(&key, select, &self.kinds, false, unfit),
@@ -6470,7 +6539,7 @@ impl Acts {
                     {
                         continue;
                     }
-                    let anchor = slot_anchor(tree, take, *node, body_at);
+                    let anchor = slot_anchor(tree, take, *node, (body_at, node_at));
                     let thing = put_there(f, key, *node, &all);
                     let refuses = |s: u64| refused_there(tree, self.forms.rules(), thing, *node, s);
                     // The first place the put is sure from (#8799); with none, the first there is: told below.
@@ -6724,7 +6793,14 @@ impl Acts {
                     )
                     .and_then(|()| {
                         crate::needs::hand_reach(
-                            tree, &entry, form, &all, body, body_at, *node, more,
+                            tree,
+                            &entry,
+                            form,
+                            &all,
+                            body,
+                            (body_at, node_at),
+                            *node,
+                            more,
                         )
                     })
                     .and_then(|()| {
@@ -7333,7 +7409,13 @@ impl Acts {
             let hidden =
                 self.hides_from(tree, w.by, w.waiter) || self.hides_from(tree, w.waiter, w.by);
             if w.tell && !hidden {
-                self.forms.out.push(crate::unstick::in_way(&w));
+                // #8941: the place's point, field 6, is public and logged ([`crate::unstick::place_shown`]).
+                let closed = crate::closed::Closed::of(self.kinds.obj().unwrap_or(&[]));
+                let thing = crate::unstick::thing_shown(&closed, tree, &w);
+                let shown = crate::unstick::place_shown(&closed, tree, &w);
+                self.forms
+                    .out
+                    .push(crate::unstick::in_way(&w, thing, shown));
             }
             let by = (!hidden).then_some(w.by);
             words.insert(w.intent, crate::unstick::way_waits(w.thing, by));
@@ -7353,14 +7435,27 @@ impl Acts {
 
     /// Runs that ended since the last call: each one's intent, its ending's name and, for [`BLOCKED`], what blocked
     /// its walk, or for a step the world refused, the refusal's words (a move out of reach: how far, what reach).
-    pub fn ended(&mut self) -> Vec<(Id, String, Option<String>)> {
+    ///
+    /// #8941: a sit refused at its wait's bound (`place-way-taken`) names the body then in its way; with either kept
+    /// from the other by the one hiding rule (`tree`'s), its words say "somebody", as the wait's own words do.
+    pub fn ended(&mut self, tree: &Tree) -> Vec<(Id, String, Option<String>)> {
         self.short.clear();
+        let named = std::mem::take(&mut self.forms.way_named);
         std::mem::take(&mut self.forms.ended)
             .into_iter()
             .filter_map(|e| {
                 let why = self.blocked.remove(&e.body);
                 let approach = self.approached.remove(&e.body);
                 let why = why.filter(|_| e.how.as_str() == BLOCKED).or(e.why);
+                let why = match named.get(&e.run) {
+                    Some(&by)
+                        if self.hides_from(tree, by, e.body)
+                            || self.hides_from(tree, e.body, by) =>
+                    {
+                        why.map(|w| crate::unstick::unnamed(&w, by))
+                    }
+                    _ => why,
+                };
                 let id = self.runs.remove(&e.run)?;
                 self.timer_runs.remove(&id);
                 // Known still: an effect of it is in the log.

@@ -551,8 +551,20 @@ fn asked(
     tick: i64,
     to: i64,
 ) -> Option<(Result<Vec<u64>, String>, String)> {
+    asked_by(run, (w1(), sequence), verb, target, tick, to)
+}
+
+/// [`asked`], of Soul `soul`'s body.
+fn asked_by(
+    run: &Run,
+    (soul, sequence): (Id, u64),
+    verb: &str,
+    target: Id,
+    tick: i64,
+    to: i64,
+) -> Option<(Result<Vec<u64>, String>, String)> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let bytes = intent_bytes(w1(), sequence, verb, Some(target), BTreeMap::new());
+    let bytes = intent_bytes(soul, sequence, verb, Some(target), BTreeMap::new());
     run.world
         .events
         .send(answers::Event::ArrivalAt {
@@ -1042,4 +1054,91 @@ fn i8971_a_rider_is_told_no_distance_to_a_thing_kept_in_a_closed_locker() {
     );
     assert_eq!(held, Some(locker()), "still in the locker");
     assert_eq!(seat, (Some(lift()), Some(1)), "still in its seat");
+}
+
+/// #8990: where the second walker stands, 1.2 m east of the lift's cabin seat at its far stop.
+fn by_the_far_stop_on_foot() -> Vec3 {
+    Vec3::new(lift_at().x + 1_200_000, 0, lift_at().z + 4_000_000)
+}
+
+/// #8990: the test world with the second walker standing by the far stop.
+fn second_by_the_far_stop() -> Replica {
+    let all: Vec<_> = built()
+        .into_iter()
+        .map(|(parent, c)| match c {
+            Change::Create { node, .. } if node == w2() => {
+                create(w2(), WALKER, ground(), by_the_far_stop_on_foot())
+            }
+            c => (parent, c),
+        })
+        .collect();
+    world_of(zone_place(), all)
+}
+
+/// #8990: the walkers' bodies, the second standing by the far stop.
+fn second_walker_by_the_far_stop() -> Result<Bodies, replica::effects::Refusal> {
+    let (town, ground) = town();
+    bodies_on(
+        town,
+        ground,
+        [(ground, at1()), (ground, by_the_far_stop_on_foot())],
+    )
+}
+
+/// #8990: the entries with a walker's `pick_up`: a take of the body made from where the one taking stands (`"from":
+/// "here"`: no walk first), so intake asks its reach before the act starts.
+fn with_a_pick_up() -> Json {
+    let Json::Obj(mut all) = entries() else {
+        unreachable!("the entries")
+    };
+    let pick_up = replica::rules::json::parse(
+        r#"{ "who": "anyone", "starts": "act", "steps": [{ "step": "take", "from": "here" }], "effects": [] }"#,
+    )
+    .unwrap();
+    for (kind, entry) in &mut all {
+        if kind.as_str() == WALKER
+            && let Json::Obj(fields) = entry
+            && let Some((_, Json::Obj(forms))) = fields.iter_mut().find(|(k, _)| k == "forms")
+        {
+            forms.push(("pick_up".into(), pick_up.clone()));
+        }
+    }
+    Json::Obj(all)
+}
+
+/// #8990: a target that is itself in a seat that runs is measured where its run has it, as the one asking is (#8971),
+/// at intake and at the run's hand step. The first walker rides the lift's cabin to its far stop; the second, standing
+/// 1.2 m from it there, picks it up. The take is done: the rider is in the second walker's hand. On main the rider was
+/// measured at its slot's still point, at the low stop 4 m off, and the take was refused `out-of-reach`.
+#[test]
+fn i8990_a_target_riding_a_seat_that_runs_is_measured_where_its_seat_is_now() {
+    let run = lockstep_kinds(
+        second_by_the_far_stop(),
+        second_walker_by_the_far_stop,
+        Mem::with(Vec::new()),
+        with_a_pick_up(),
+    );
+    let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
+    assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 255, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let before = parent(&run.replay_on(second_by_the_far_stop()), w1());
+    assert_eq!(before, (Some(lift()), Some(1)), "the rider is in the cabin");
+    let got = asked_by(&run, (w2(), 1), "test:pick_up", w1(), 260, 340);
+    let after = parent(&run.replay_on(second_by_the_far_stop()), w1());
+    run.stop();
+    println!(
+        "#8990 the second walker picks up the rider at the far stop: {got:?}; the rider then in {after:?}"
+    );
+    let (answer, words) = got.expect("the take ended within 4 s");
+    assert_eq!(answer.map(|_| ()), Ok(()), "{words}");
+    assert_eq!(
+        after,
+        (Some(w2()), Some(1)),
+        "the rider is in the second walker's hand"
+    );
 }

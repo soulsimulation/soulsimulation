@@ -676,3 +676,79 @@ fn i8964_from_a_deck_the_place_to_stand_on_the_ground_below_is_one_a_walk_reache
     assert_eq!(parent, ground, "the bowl is on the open ground");
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
+
+/// #8992: a put in a place on the open ground deep under a deck 2.4 m up (its middle, 3 m in from the deck's nearest
+/// edge), asked from the deck. Every point within reach of the place is under the deck, where a walk from the deck
+/// stays on the deck, so none is one to stand at. The refusal's next step is to get down first, at a point a walk from
+/// the deck does end on (field 9, on the open ground, past the deck's edge). Walked to as it stands, the body is on the
+/// open ground; asked again from there, the put names a point within reach, and from that point it is done. On main
+/// the first refusal named no point ("walk nearer to that place"), and no field 9.
+#[test]
+fn i8992_from_a_deck_a_place_deep_under_it_is_reached_by_getting_down_first() {
+    let mut r = Run::open("loft-under");
+    let under = r.place(LOFT, None);
+    let (ground, loft, bowl) = (r.id("ground"), r.id("loft/floor-0"), r.id("bowl_0"));
+    let dir = r.dir.clone();
+    let (soul, body) = &mut r.souls[0];
+    let body = *body;
+    let thing = Value::Array(vec![Value::Bytes(b"thing".to_vec()), bowl.to_value()]);
+    soul.act(
+        "eden:pick_up",
+        Some(body),
+        BTreeMap::from([(1, Value::Array(vec![thing]))]),
+    )
+    .expect("a bowl in hand");
+    // On the loft, over the place's middle.
+    soul.walk(loft, [0, LOFT_Y, 0]);
+    assert_eq!(
+        placed(&dir, body).map(|p| p.0),
+        Some(loft),
+        "it stands on the loft"
+    );
+    let place = Value::Text(Name::new("place:in").unwrap());
+    let words = BTreeMap::from([(1, place), (2, under.to_value())]);
+    let put = |soul: &mut Client| soul.act("hands:set-down", Some(bowl), words.clone());
+    let stand = || STAND.with(std::cell::Cell::get);
+    let walk_to = |soul: &mut Client, s: replica::intents::Stand| {
+        let to = Value::Array(s.at.iter().map(|n| int(*n)).collect());
+        soul.act("eden:walk", Some(s.on), BTreeMap::from([(1, to)]))
+            .expect("walks to the place the fact names");
+        placed(&dir, body).expect("the body is in the log")
+    };
+    let why = put(soul).expect_err("out of reach from the loft");
+    let s = stand().unwrap_or_else(|| panic!("a place to get down at as a fact: {why}"));
+    println!("#8992 on the loft: {why}; field 9 {s:?}");
+    assert!(why.starts_with("out-of-reach"), "{why}");
+    assert!(
+        why.contains("; next: get down first: stand at ("),
+        "get down first, at the point: {why}"
+    );
+    assert_eq!(
+        (s.on, s.again),
+        (ground, true),
+        "on the open ground, to ask again"
+    );
+    // At or past the loft's edge (the loft is 6 m by 8 m round its middle): not under it, where the walk stays on it.
+    let [x, _, z] = s.at.map(|n| n / 1000);
+    assert!(
+        (x - LOFT[0]).abs() >= 3_000 || (z - LOFT[1]).abs() >= 4_000,
+        "at or past the loft's edge: ({x}, {z}) mm"
+    );
+    let (on, at) = walk_to(soul, s);
+    println!("#8992 got down: on {on:?} at {at:?}");
+    assert_eq!(on, ground, "the walk ends on the open ground");
+    let why = put(soul).expect_err("still out of reach from the loft's edge");
+    let s = stand().unwrap_or_else(|| panic!("a place to stand as a fact: {why}"));
+    println!("#8992 from the ground: {why}; field 9 {s:?}");
+    assert!(!why.contains("get down"), "{why}");
+    assert_eq!((s.on, s.again), (ground, true), "on the open ground");
+    let (on, at) = walk_to(soul, s);
+    println!("#8992 walked under the loft: on {on:?} at {at:?}");
+    assert_eq!(on, ground, "under the loft, on the open ground");
+    let done = put(soul);
+    let (parent, p) = placed(&dir, bowl).expect("the bowl is in the log");
+    println!("#8992 put: {done:?}; the bowl on {parent:?} at {p:?}");
+    done.expect("put down from the place named");
+    assert_eq!(parent, ground, "the bowl is on the open ground");
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
