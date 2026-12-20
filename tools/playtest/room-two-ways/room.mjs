@@ -230,7 +230,7 @@ async function carry() {
   // the creator changes nothing here: its `describe` is the world's own answer to where a thing is, beside the picture
   const [god, a, b] = await both(pairCreator({ world, worldDir: world.dir, dir }), ...['ada', 'bo'].map((l) => pairSeat({ world, dir: join(dir, 'seats'), label: l, owner: `p-${l}`, name: l[0].toUpperCase() + l.slice(1) })), page ? null : registerCreator(world));
   await meet([a, b]);
-  const ada = hand(a, 'ada'), bo = hand(b, 'bo'), short = [], late = [], told = {};
+  const ada = hand(a, 'ada'), bo = hand(b, 'bo'), short = [], late = [], placed = {};
   for (const { is, at } of CARRIED) {
     part = `the ${is}`;
     const from = (await stand('before'))[is].at, refused = () => rows.filter((r) => r.part === part && r.outcome.startsWith('refused') && !r.followed);
@@ -252,7 +252,7 @@ async function carry() {
       const a = await ada(`carry lift @crew @${is} --wait`), why = a.detail ?? a.receipt?.answers?.at(-1)?.detail ?? '';
       const to = (a.reason ?? a.code ?? a.receipt?.answers?.at(-1)?.reason) === 'carry-grip-out-of-reach' && /^the (front|back) stands .*next: stand at \((-?\d+), (-?\d+)\) mm/.exec(why);
       if (!to || n === 2) break;
-      rows.at(-1).followed = true; told[is] = (told[is] ?? 0) + 1;
+      rows.at(-1).followed = true; placed[is] = (placed[is] ?? 0) + 1;
       await (to[1] === 'front' ? ada : bo)(`act walk:${to[2] / 1000},${to[3] / 1000} --wait`);
     }
     await stand('lifted');
@@ -270,11 +270,11 @@ async function carry() {
     const shown = ms !== null ? `in the picture ${ms} ms after the set-down's answer` : moved <= 1 ? 'it never left its place' : `the picture is late by ${(waited / 1000).toFixed(1)} s or more`;
     if (ms === null && moved > 1) late.push(is);
     rows.push({ part, who: 'world', command: 'where it is now', outcome: JSON.stringify(to) }, { part, who: 'page', command: 'the set-down', outcome: shown });
-    console.error(`${is}: ${moved.toFixed(2)} m, ${refused().length} refused, ${told[is] ?? 0} told where to stand, at rest ${to[1]} m up${STANDING.includes(is) ? `, ${tilted ? 'NOT upright' : 'upright held and set down'}` : ''}; ${shown}`);
+    console.error(`${is}: ${moved.toFixed(2)} m, ${refused().length} refused, ${placed[is] ?? 0} told where to stand, at rest ${to[1]} m up${STANDING.includes(is) ? `, ${tilted ? 'NOT upright' : 'upright held and set down'}` : ''}; ${shown}`);
     if (take) console.error(JSON.stringify(await take.stop()));
     if (refused().length || moved < 5 || to[1] !== from[1] || tilted) short.push(`${is}: ${moved.toFixed(2)} m, ${refused().map((r) => r.outcome).join(', ') || 'no refusal'}${tilted ? ', not upright' : ''}`);
   }
-  console.error(`${CARRIED.length - short.length} of ${CARRIED.length} carried; late pictures: ${late.length}${late.length ? ` (${late.join(', ')})` : ''}; told where to stand before the lift: ${Object.keys(told).join(', ') || 'none'}`);
+  console.error(`${CARRIED.length - short.length} of ${CARRIED.length} carried; late pictures: ${late.length}${late.length ? ` (${late.join(', ')})` : ''}; told where to stand before the lift: ${Object.keys(placed).join(', ') || 'none'}`);
   if (short.length) throw new Error(`not carried 5 m and set down: ${short.join('; ')}`);
 }
 
