@@ -563,3 +563,125 @@ async fn standing_a_carrier_who_leaves_and_a_restart_each_leave_it_standing_wher
         drop(served);
     }
 }
+
+/// A doorway standing on open ground 5 m ahead: two posts 1.2 m apart and a lintel from 1.9 m up. A fridge, 0.693 m
+/// across and 1.835 m to its top as carried, is lifted with its way named through it, walked through and set down
+/// beyond it, never broken off. A wardrobe, 2.037 m to its top as carried, with the same way named, is refused before
+/// anybody lifts, with both heights, and nothing is written. On main neither is a load.
+#[tokio::test(flavor = "multi_thread")]
+async fn standing_through_a_doorway_that_takes_it_and_refused_at_one_that_does_not() {
+    let doorway = || {
+        [
+            Over {
+                off: [5_000, -700],
+                half: [100, 100],
+                heights: [0, 2100],
+            },
+            Over {
+                off: [5_000, 700],
+                half: [100, 100],
+                heights: [0, 2100],
+            },
+            Over {
+                off: [5_000, 0],
+                half: [100, 800],
+                heights: [1900, 2100],
+            },
+        ]
+    };
+    // The fridge goes through.
+    let mut y = stood_by("st-door", "kitchen/fridge.json", &doorway()).await;
+    let carry = crew_at(
+        &mut y.souls,
+        &y.dir,
+        y.ground,
+        &y.bodies,
+        &[0, 1],
+        &y.places,
+    )
+    .await;
+    still(&y.dir, &y.bodies).await;
+    let beyond = Vec3::new(y.places[0].x + 8 * M, 0, y.places[0].z);
+    let named = |thing: Id| {
+        BTreeMap::from([
+            (1, thing.to_value()),
+            (2, Value::Array(vec![int(beyond.x), int(0), int(beyond.z)])),
+        ])
+    };
+    let got = y.souls[0]
+        .act_told("carry:lift", carry, named(y.thing))
+        .await;
+    got.expect("its way through the doorway is clear, foot to top");
+    lift_over(&y.dir, carry).await;
+    let walked = y.souls[0]
+        .act_told("eden:walk", y.ground, point(beyond))
+        .await;
+    println!(
+        "through the doorway: the walk answered {walked:?}; broke off {:?}",
+        broke(&y.dir)
+    );
+    walked.expect("the front walks it through");
+    still(&y.dir, &y.bodies).await;
+    y.souls[1]
+        .act("carry:set-down", carry, BTreeMap::new())
+        .await
+        .expect("set down");
+    for s in y.souls.iter_mut() {
+        s.act("activity:leave", carry, BTreeMap::new())
+            .await
+            .expect("a leave is always accepted");
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(broke(&y.dir), Vec::<String>::new(), "never broken off");
+    let moves = moves_of(&y.dir, y.thing);
+    let [_, down] = moves.as_slice() else {
+        panic!("lifted once and set down once: {moves:?}")
+    };
+    println!("through the doorway: set down at {:?}", down.position);
+    assert_eq!(down.frame.node, y.ground);
+    assert_eq!(down.position.y, 0);
+    assert!(
+        upright(down.orientation),
+        "standing: {:?}",
+        down.orientation
+    );
+    assert!(
+        down.position.x > AT[0] + 6 * M,
+        "beyond the doorway, 5 m from where it stood: {:?}",
+        down.position
+    );
+    drop(y.served);
+
+    // The wardrobe does not.
+    let mut y = stood_by("st-door-no", "storage/wardrobe.json", &doorway()).await;
+    let carry = crew_at(
+        &mut y.souls,
+        &y.dir,
+        y.ground,
+        &y.bodies,
+        &[0, 1],
+        &y.places,
+    )
+    .await;
+    still(&y.dir, &y.bodies).await;
+    let (name, why) = y.souls[0]
+        .act_told("carry:lift", carry, named(y.thing))
+        .await
+        .expect_err("a lintel lower than its top as carried");
+    println!("a doorway too low: {name}: {why}");
+    assert!(
+        name == "carry-load-blocked" || name == "carry-unproven",
+        "{name}"
+    );
+    assert!(
+        why.contains("from 62 to 2037 mm above the floor")
+            && why.contains("from 1900 to 2100 mm above the floor"),
+        "both heights: {why}"
+    );
+    assert!(
+        moves_of(&y.dir, y.thing).is_empty(),
+        "nothing changed hands"
+    );
+    assert!(node_poses(&y.dir, carry).is_empty(), "nothing moved");
+    drop(y.served);
+}
