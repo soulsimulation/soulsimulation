@@ -25,7 +25,7 @@ use replica::rules::json::Value;
 use replica::select::{Resolved, Spot};
 use replica::world_model::show;
 use sim::commit::{Checked, Checks, Verdict, off_clock};
-use sim::frozen::Publisher;
+use sim::frozen::{Frozen, Publisher};
 use skills::form_runner;
 use std::cell::RefCell;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -36,7 +36,7 @@ use std::time::Duration;
 pub mod budget;
 pub mod places;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub mod toggles;
 
 /// The rules' data: the kinds by plain name (`souls-entry/1` entries), the world's one parsed library, pinned by
@@ -64,8 +64,21 @@ pub struct Act {
     pub candidates: Vec<Candidate>,
     /// Set for the one re-check: the version the copy must stand at, or later.
     pub recheck: Option<u64>,
+    /// #8822: in lockstep, the copy the clock held as it sent the act, read in place of the newest: which copy a check
+    /// reads follows from the tick it was taken at alone, never from how far the clock got before a thread took it.
+    pub pinned: Option<Pinned>,
     /// A move aimed at a described spot (selector 2, E2 #2709), resolved by the checker that takes the act.
     pub spot: Option<Box<SpotAct>>,
+}
+
+/// #8822: the frozen copy an act is checked on in lockstep ([`Act::pinned`]).
+#[derive(Clone)]
+pub struct Pinned(pub Frozen);
+
+impl std::fmt::Debug for Pinned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Pinned(version {})", self.0.version())
+    }
 }
 
 /// A walk or a sit aimed at a described spot, and the checker's answer on its copy once resolved.
@@ -351,7 +364,7 @@ pub fn check(copy: &impl Read, rules: &Rules, act: &Act) -> Checks {
 const RECHECK_WAIT: Duration = Duration::from_millis(200);
 
 /// Checker threads: acts in, `(act, checks)` out, each checked on the newest frozen copy (for a re-check, one at the
-/// version it names or later). The threads end when the sender is dropped.
+/// version it names or later; in lockstep, the copy pinned to it, #8822). The threads end when the sender is dropped.
 pub fn start(
     threads: usize,
     publisher: Arc<Publisher>,
@@ -373,9 +386,14 @@ pub fn start(
                 loop {
                     let next = rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
                     let Ok(mut act) = next else { break };
-                    let copy = match act.recheck {
-                        Some(v) => publisher.wait_for(v, RECHECK_WAIT),
-                        None => publisher.latest(),
+                    #[cfg(test)]
+                    tests::paused(act.body);
+                    // #8822: in lockstep the copy is the one the clock pinned: the copy out as a first check was sent,
+                    // or the one a re-check's tick published (`answers`); on the live clock the newest there is.
+                    let copy = match (act.pinned.take(), act.recheck) {
+                        (Some(Pinned(copy)), _) => copy,
+                        (None, Some(v)) => publisher.wait_for(v, RECHECK_WAIT),
+                        (None, None) => publisher.latest(),
                     };
                     // A panic in one act's check refuses that act (no candidate stands); the thread goes on, and the
                     // clock, which in lockstep waits for it, is answered (#8788).

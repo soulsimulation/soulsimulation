@@ -8,6 +8,7 @@ use replica::ids::Id;
 use replica::read::Read;
 use sim::commit::{Outcome, commit, mark_clock_thread};
 use sim::frozen::Publisher;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 fn lit(w: &World, toggle: Id) -> u64 {
@@ -37,6 +38,7 @@ fn switch_on(id: u64, body: Id, toggles: &[Id]) -> Act {
             })
             .collect(),
         recheck: None,
+        pinned: None,
         spot: None,
     }
 }
@@ -218,4 +220,20 @@ fn an_act_whose_check_panics_is_answered_and_the_checker_goes_on() {
     let (broken, good) = (next(), next());
     assert_eq!((broken.act, broken.candidates.len()), (PANICS, 0));
     assert_eq!((good.act, good.candidates.len()), (1, 2));
+}
+
+/// #8822: a test's planted pause, by the body an act is checked for: a checker thread that takes such an act sleeps
+/// this long before it takes a copy, as a thread held back by a busy machine would.
+pub(crate) static PAUSES: std::sync::Mutex<BTreeMap<Id, std::time::Duration>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+pub(super) fn paused(body: Id) {
+    let pause = PAUSES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&body)
+        .copied();
+    if let Some(d) = pause {
+        std::thread::sleep(d);
+    }
 }
