@@ -993,8 +993,11 @@ fn a_place_at_day_30_has_its_kinds_timed_fields_set_at_the_commit() {
             &timed,
         )
         .expect("committed");
-        let me = w.creator();
-        w.history.record(&before, &w.live, &c.part, None, day30, me);
+        let when = When {
+            at: day30,
+            actor: w.creator(),
+        };
+        w.history.record(&before, &w.live, &c.part, None, when);
         w.append(&c.part);
         c
     };
@@ -1399,9 +1402,12 @@ fn the_kept_edits_say_what_they_did_where_and_what_an_undo_took_back() {
         let reads = planned.checked.reads.iter().map(|(_, id)| *id);
         let before = Before::of(w.live.tree(), reads).closing(w.live.tree(), &closes);
         let c = commit(&mut w.live, &mut w.minter, &planned, &[], w.at).expect("committed");
-        let (at, me) = (w.at, w.creator());
+        let when = When {
+            at: w.at,
+            actor: w.creator(),
+        };
         w.history
-            .record_told(&before, &w.live, &c.part, None, at, me, &closes);
+            .record_told(&before, &w.live, &c.part, None, when, &closes);
         c
     };
     edit(

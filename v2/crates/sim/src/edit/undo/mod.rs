@@ -122,6 +122,13 @@ struct Told {
     size: usize,
 }
 
+/// When a batch was committed and by whom: an edit that wrote nothing has no effect to say it (#8380).
+#[derive(Clone, Copy, Debug)]
+pub struct When {
+    pub at: Micros,
+    pub actor: Actor,
+}
+
 /// Whether what is in a node of a tree is in a closed container: the world's own rule, which this crate does not hold.
 pub type Closes<'a> = &'a dyn Fn(&Tree, Id) -> bool;
 
@@ -753,12 +760,16 @@ impl History {
         let checked = &planned.checked;
         let before = Before::of(live.tree(), checked.reads.iter().map(|(_, id)| *id));
         let c = commit(live, minter, planned, bodies, at)?;
-        self.record(&before, live, &c.part, step, at, checked.edit.actor);
+        let when = When {
+            at,
+            actor: checked.edit.actor,
+        };
+        self.record(&before, live, &c.part, step, when);
         Ok(c)
     }
 
     /// Keeps a batch committed elsewhere (the world's own commit path) as [`History::edit`] keeps its own: `before`
-    /// read just before `part` was written on `live`, `step` its build step's name if any, made at `at` by `actor`.
+    /// read just before `part` was written on `live`, `step` its build step's name if any, `when` its commit.
     /// A new edit clears redo.
     pub fn record(
         &mut self,
@@ -766,10 +777,9 @@ impl History {
         live: &Replica,
         part: &Part,
         step: Option<Step>,
-        at: Micros,
-        actor: Actor,
+        when: When,
     ) {
-        self.record_told(before, live, part, step, at, actor, &|_, _| false);
+        self.record_told(before, live, part, step, when, &|_, _| false);
     }
 
     /// [`History::record`], with `closes` saying what is in a closed container, for what the creator is told of it.
@@ -779,16 +789,15 @@ impl History {
         live: &Replica,
         part: &Part,
         step: Option<Step>,
-        at: Micros,
-        actor: Actor,
+        when: When,
         closes: Closes<'_>,
     ) {
         self.undone.clear();
         let mut told = Told::of(before, live.tree(), part, closes);
         // #8380: an edit that wrote nothing has no effect to say when it was made and by whom: its commit says.
         if part.effects.is_empty() {
-            told.at = at;
-            told.by = by(actor);
+            told.at = when.at;
+            told.by = by(when.actor);
         }
         // With no effect to name it, it is named by a number of its own, so the pages of `told` step past it.
         let nothing = self.nothing;

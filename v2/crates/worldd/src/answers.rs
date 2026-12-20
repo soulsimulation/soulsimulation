@@ -5367,8 +5367,7 @@ impl Clock {
                         &self.replica,
                         &part,
                         step,
-                        now,
-                        actor,
+                        sim::edit::undo::When { at: now, actor },
                         &closes,
                     );
                     self.end(id, |k| Answer::Receipt {
