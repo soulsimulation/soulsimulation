@@ -6654,7 +6654,6 @@ impl Clock {
         }
         let riding = self.aboard.clone().unwrap_or_default();
         let mut done = Vec::new();
-        let mut effects = Vec::new();
         let mut waits = Vec::new();
         for (thing, (ride, slot, wait)) in riding {
             if now < wait {
@@ -6687,12 +6686,14 @@ impl Clock {
                 events: None,
                 rest: Rest::new(),
             };
-            // Taken off the ride since (picked up, moved by a creator): only its course ends.
+            // Taken off the ride since (picked up, moved by a creator): only its course ends, in a part of its own.
             if n.parent() != Some(ride) || n.slot().is_some() {
-                if on_course {
-                    effects.push(ended(n.audience()));
-                }
-                done.push(thing);
+                let mine = if on_course {
+                    vec![ended(n.audience())]
+                } else {
+                    Vec::new()
+                };
+                self.left_write(thing, mine, true, (&mut done, &mut waits));
                 continue;
             }
             let frame = Frame {
@@ -6716,7 +6717,7 @@ impl Clock {
                     },
                     rest: Rest::new(),
                 }]);
-                effects.push(e);
+                self.left_write(thing, vec![e], false, (&mut done, &mut waits));
                 continue;
             }
             // Where its riders get off here, as the places have the stop (the stand point a rider is stood at, moved
@@ -6798,6 +6799,7 @@ impl Clock {
             let Ok(p) = planned else { continue };
             let audience = n.audience();
             let course = n.fields().contains_key(&F_COURSE);
+            let mut effects: Vec<Effect> = Vec::new();
             effects.extend(p.entries.into_iter().map(|(node, audience, body)| Effect {
                 envelope: Envelope {
                     sequence: 0,
@@ -6814,12 +6816,8 @@ impl Clock {
             if course {
                 effects.push(ended(audience));
             }
-            done.push(thing);
             // Written at once, so the next thing's place is chosen clear of this one (two left on one seat).
-            self.write_own(
-                std::mem::take(&mut effects),
-                "a thing left on a ride put down",
-            );
+            self.left_write(thing, effects, true, (&mut done, &mut waits));
         }
         if let Some(a) = self.aboard.as_mut() {
             for t in waits {
@@ -6833,8 +6831,33 @@ impl Clock {
                 a.remove(&t);
             }
         }
-        if !effects.is_empty() {
-            self.write_own(effects, "a thing left on a ride put down");
+    }
+
+    /// #8926: writes `effects` for `thing`, left on a ride, as a part of their own. Once they are written, a `finished`
+    /// thing is no longer aboard (put down, or taken off the ride). A part the world refuses leaves it aboard, tried again
+    /// half a minute on.
+    fn left_write(
+        &mut self,
+        thing: Id,
+        effects: Vec<Effect>,
+        finished: bool,
+        (done, waits): (&mut Vec<Id>, &mut Vec<Id>),
+    ) {
+        let written = if effects.is_empty() {
+            Ok(())
+        } else {
+            self.try_own(effects)
+        };
+        match written {
+            Ok(()) if finished => done.push(thing),
+            Ok(()) => {}
+            Err(r) => {
+                eprintln!(
+                    "worldd: what {} left on a ride needs was not written: {r}",
+                    replica::world_model::show(thing)
+                );
+                waits.push(thing);
+            }
         }
     }
 
