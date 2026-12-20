@@ -97,6 +97,11 @@ test("a beam's carriers stand inside the frames' planes, two bodies' room from t
     return [to[3], at(b, said[put].at(-1))];
   });
   for (const [to, want] of [...putFrom(one, ['b1', 'b2'], (_, slot) => beamMouth(AT.bay, slot)), ...putFrom(six, ids.bays.flatMap((b) => b.beams), (b, slot) => beamMouth(AT6.bays[Number(b[1]) - 1], slot))]) assert.equal(to, want, "a beam's last carry before its put ends at its own bay's mouth");
+  // Each beam is laid back by a set-down where it lay: its carriers stand along it, where a put to the ground has no room.
+  const laid = (said) => said.filter((w) => w[0] === 'carry' && w[1] === 'set-down').map((w) => said.slice(0, said.indexOf(w)).findLast((v) => v[0] === 'carry' && v[1] === 'to')[3]);
+  assert.deepEqual(laid(one), ['-3.7,20', '-4,20'], 'each beam comes down where it lay');
+  assert.equal(laid(six).filter((to) => to === '0,0').length, 8, "each of the six's beams comes down at its home");
+  assert.ok(![...one, ...six].some((w) => w[0] === 'part' && w[1] === 'put' && w.length === 4 && /^-?[\d.]+,-?[\d.]+$/.test(w[3])), 'no beam is put to a point on the ground');
   for (const w of grips) {
     const from = w.indexOf('--from');
     assert.ok(from > 0, `${w.join(' ')}: names no --from, so the carrier stands at the beam's own place, beyond its end`);

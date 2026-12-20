@@ -321,7 +321,9 @@ export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, 
   const built = Date.now();
 
   // Take-down. Two hold each frame again; Ada and Bo lift the beams out and lay each where it lay, the east one round
-  // the bay's south end.
+  // the bay's south end. A beam is set down there (`carry set-down`, as a `carry to`'s own next says): its carriers
+  // stand along it inside its ends, and a `part put` to the ground is refused `part.way-blocked` while a carrier
+  // stands where the beam comes down.
   const downA = await hold(fa, 'ed', 'fy');
   const downB = await hold(fb, 'cy', 'di');
   const crewD = await crew('ada', 'bo');
@@ -330,7 +332,7 @@ export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, 
     await run('ada', 'part', 'unseat', crewD, beam);
     for (const p of [...legs(slot)].reverse()) await carryTo(crewD, ['ada', 'bo'], p);
     await carryTo(crewD, ['ada', 'bo'], homes[k]);
-    await run('ada', 'part', 'put', crewD, homes[k]);
+    await run('ada', 'carry', 'set-down', crewD);
   }
   await both(['ada', 'carry', 'leave', crewD], ['bo', 'carry', 'leave', crewD]);
   // Each frame out by Ada and Bo, its holders letting go once they have it, back into its slot on the stand.
@@ -514,7 +516,7 @@ export async function takeDownTwoBays({ run, both }, bodies, { bays }, homes, st
       await all(...grips);
       await take(front, 'unseat', c, beam, grips);
       await carryTo(c, [back, front], home);
-      await run(front, 'part', 'put', c, home);
+      await run(front, 'carry', 'set-down', c);
     }
     await all([front, 'carry', 'leave', c], [back, 'carry', 'leave', c]);
     // each frame out by the beam carriers, its two holders letting go once they have it
