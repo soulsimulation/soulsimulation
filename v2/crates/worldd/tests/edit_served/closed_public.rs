@@ -1,6 +1,7 @@
-//! #8861, served: what the public is told of the things in a closed container. A stump that closes holds a mug its
-//! creator put in it; a Soul takes a second mug from the ground, hides it in the stump, finds it again and sets it down.
-//! The creator also links the stump to the first mug. Read back are the saved public bundles, the public stream and what
+//! #8861, served: what the public is told of the things in a closed container. A stump that closes, seen into by its
+//! keeper alone, holds a mug its creator put in it; the creator makes a Soul its keeper, and that Soul takes a second mug
+//! from the ground, hides it in the stump, finds it again and sets it down. The creator also links the stump to the
+//! first mug. Read back are the saved public bundles, the public stream and what
 //! the view tier sends a second Soul who stands by: none names the first mug at all, nor the second while it is in the
 //! stump. The view tier sends a Soul the entries about the bodies near it (`views::interest`), never a thing's own: its
 //! half here shows only that no such entry names a mug. Both Souls' views are told on past the find.
@@ -15,10 +16,17 @@ fn entries(d: &Path) -> PathBuf {
     let out = d.join("entries");
     std::fs::create_dir_all(&out).unwrap();
     let stump = std::fs::read_to_string(root.join("containers/hollow_stump.json")).unwrap();
-    let two = stump.replace(
-        "\"most\": 1,",
-        "\"most\": 2, \"places_mm\": [[-60, 930, 40], [60, 930, 40]],",
-    );
+    // Seen into by the Souls its keeper links name (the hider here), so that the hider may find what it hid.
+    let two = stump
+        .replace(
+            "\"most\": 1,",
+            "\"most\": 2, \"places_mm\": [[-60, 930, 40], [60, 930, 40]],",
+        )
+        .replace(
+            "\"rule\": \"creator\"",
+            "\"rule\": \"linked\", \"link\": \"keeper\"",
+        );
+    assert_eq!(two.matches("keeper").count(), 1, "the stump is kept by a link");
     assert_ne!(two, stump, "the stump's one place is made two");
     std::fs::write(out.join("hollow_stump.json"), two).unwrap();
     for (folder, file) in [("food", "coffee_mug.json"), ("body", "humanoid.json")] {
@@ -326,18 +334,23 @@ async fn i8861_what_is_in_a_closed_container_is_told_to_nobody_who_could_not_see
     }
     let its = watch(&socket, w.souls[0], body_of(&w, w.souls[0]));
     let anothers = watch(&socket, w.souls[1], body_of(&w, w.souls[1]));
-    // The creator links the stump to the first mug in it: an entry at the stump that names only the mug inside.
-    let link = Op::Link {
-        name: 1,
-        ty: Name::new("eden:tag").unwrap(),
-        ends: [Ref::Node(stump), Ref::Node(first)],
+    // The creator makes the hider the stump's keeper, who sees into it and the one standing by does not, and links the
+    // stump to the first mug in it: an entry at the stump that names only the mug inside.
+    let link = |name, ty: &str, to: Id| Op::Link {
+        name,
+        ty: Name::new(ty).unwrap(),
+        ends: [Ref::Node(stump), Ref::Node(to)],
         owner: replica::world_model::End::First,
         field: 0,
         row: Vec::new(),
         door: None,
         bare: true,
     };
-    let (got, _) = send(&mut ws, edit_intent(&w, god, 4, version, link)).await;
+    let keeper = link(1, "eden:keeper", body_of(&w, w.souls[0]));
+    let (got, _) = send(&mut ws, edit_intent(&w, god, 4, version, keeper)).await;
+    assert_eq!(got.kind, 1, "the keeper is linked: {got:?}");
+    let tag = link(2, "eden:tag", first);
+    let (got, _) = send(&mut ws, edit_intent(&w, god, 5, got.version, tag)).await;
     assert_eq!(got.kind, 1, "the link is made: {got:?}");
     let thing = |t: Id| {
         BTreeMap::from([(
