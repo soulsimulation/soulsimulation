@@ -1594,7 +1594,9 @@ fn by_hand_here(steps: &[Step]) -> bool {
 /// Whether `body` may do form `form` of `entry` on `node` (with the act's complete arguments `args`) from where it
 /// stands (see the module doc, #4086): `Ok` for a form that walks or moves before its hand step, or has none, and for
 /// a thing within the body's reach (`more`, µm, how much further than a standard body it reaches, #6521); else `out_of_reach`, with the walk to the thing that would work. A body or a thing
-/// whose place the world cannot read is not refused here (unknown is not no).
+/// whose place the world cannot read is not refused here (unknown is not no). The body is measured at `body_at` and
+/// the thing at `node_at` when given (a rider and a target in a seat that runs, where their seats are now, #8971,
+/// #8990), else where the tree has them.
 #[allow(clippy::too_many_arguments)]
 pub fn hand_reach(
     tree: &Tree,
@@ -1602,17 +1604,20 @@ pub fn hand_reach(
     form: &str,
     args: &Args,
     body: Id,
-    body_at: Option<Vec3>,
+    (body_at, node_at): (Option<Vec3>, Option<Vec3>),
     node: Id,
     more: i64,
 ) -> Result<(), Refusal> {
     let Ok(steps) = skills::form_runner::bind_with(entry, form, args) else {
         return Ok(());
     };
+    let at = (body_at, node_at);
     if !by_hand_here(&steps)
         || crate::acts::body_measured(tree, body, body_at).is_none()
-        || crate::acts::world_at(tree, node).is_none()
-        || crate::acts::within_reach(tree, entry, body, body_at, node, more)
+        || node_at
+            .or_else(|| crate::acts::world_at(tree, node))
+            .is_none()
+        || crate::acts::within_reach(tree, entry, body, at, node, more)
     {
         return Ok(());
     }
@@ -1624,7 +1629,7 @@ pub fn hand_reach(
         })
     });
     if frame.is_some_and(|f| sim::reach::rides(tree, f)) {
-        let gap = crate::acts::reach_gap_of(tree, entry, body, body_at, node, more);
+        let gap = crate::acts::reach_gap_of(tree, entry, body, at, node, more);
         return Err(Refusal {
             name: "out_of_reach",
             detail: skills::form_runner::out_of_ride(node, gap),
