@@ -1679,6 +1679,28 @@ fn test_step() -> Micros {
 /// turns, and its place from the front (`Keeps::place`).
 type CarryFollow = (Id, engine::Led, bool, [i64; 2]);
 
+/// #8776: whether the place `k`'s carrier keeps from its front, as it stands now, is free: no body but the crew's
+/// (`crew`) stands on the front's floor nearer it than a follower may come to a body not in its activity (the town's
+/// follow room, two bodies' room and the slack). A carrier whose place was taken stands until it is.
+fn place_free(b: &Bodies, crew: &BTreeSet<Id>, k: &engine::Keeps) -> bool {
+    let Some((on, here)) = b.pose(k.front) else {
+        return false;
+    };
+    let at = engine::on_plan(k.place, k.heading);
+    let (x, z) = (here.x.saturating_add(at[0]), here.z.saturating_add(at[1]));
+    let room = i128::from(2 * skills::route::ROOM + skills::route::SLACK);
+    b.runner
+        .controller
+        .ids()
+        .filter(|o| !crew.contains(o))
+        .all(|o| {
+            b.pose(o).is_none_or(|(node, p)| {
+                let (dx, dz) = (i128::from(p.x - x), i128::from(p.z - z));
+                node != on || dx * dx + dz * dz >= room * room
+            })
+        })
+}
+
 /// One join can lead several walks. Reuse its Follow only on the same leg.
 /// A turn finishes where the leader actually stopped, even short of the goal.
 fn keep_leg(prior: engine::Led, next: engine::Led, turned: bool, going: bool) -> bool {
@@ -1974,6 +1996,10 @@ struct Clock {
     /// `souls:follow` order kept for it, by intent, the front's walk it was made for, whether it turns, and the place
     /// from the front it keeps (`Keeps::place`).
     carry_follows: BTreeMap<(Id, Id), CarryFollow>,
+    /// #8776: each carrier, by (carry, carrier), whose follow ended `souls:no-way` (its place could not be reached with
+    /// its crew's front standing): it stands and holds. Whether another body has stood on its place since: once one has
+    /// and none does, it is given its place again. The front's next walk gives it its place as any carrier's.
+    carry_waits: BTreeMap<(Id, Id), bool>,
     /// Each follower the world walks after a leader on another node (#7183).
     follow_walks: crate::follow_walks::Walks,
     /// Each walk taken since the last tick that names a carry's heading at its goal (its parameter 3, moving-group
@@ -9564,9 +9590,16 @@ impl Clock {
             }
         }
         // An order ended by itself (the carrier's own act took its legs, or it could not keep its place) is forgotten;
-        // its carrier is still in the carry.
-        self.carry_follows
-            .retain(|(_, f), (order, ..)| b.orders.open(*f).is_some_and(|o| o.intent == *order));
+        // its carrier is still in the carry. #8776: one that ended because its place could not be reached is waited on.
+        let waits = &mut self.carry_waits;
+        self.carry_follows.retain(|&(a, f), (order, ..)| {
+            let open = b.orders.open(f).is_some_and(|o| o.intent == *order);
+            if !open && b.orders.ended(f) == Some((*order, skills::close::NO_WAY)) {
+                waits.insert((a, f), false);
+            }
+            open
+        });
+        self.carry_waits.retain(|k, _| keep.contains(k));
         let basis = Version {
             lineage: self.lineage,
             zone: self.zone,
@@ -9578,6 +9611,14 @@ impl Clock {
             Ok(u) => Value::Uint(u),
             Err(_) => Value::Nint(n.unsigned_abs() - 1),
         };
+        // Each carry's members as the follows have them: its front and each carrier keeping a place.
+        let mut crews: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
+        for k in &running {
+            crews
+                .entry(k.activity)
+                .or_default()
+                .extend([k.front, k.walker]);
+        }
         for k in running {
             let (a, walker, walk) = (k.activity, k.walker, k.led.walk);
             let going = b.moving(k.front) == Some(walk);
@@ -9614,6 +9655,20 @@ impl Clock {
                         continue;
                     }
                     (true, false)
+                }
+                // #8776: its place could not be reached. With the front standing, it stands where it stopped, holding
+                // its end, until a body that stood on its place has gone; then it is given its place again. (A place it
+                // could not reach with nothing on it is not asked again until the front walks: no order every 3 s.)
+                None if !going && self.carry_waits.contains_key(&(a, walker)) => {
+                    let free = place_free(b, &crews[&a], &k);
+                    let taken = self.carry_waits.entry((a, walker)).or_default();
+                    if !free {
+                        *taken = true;
+                    }
+                    if !(free && *taken) {
+                        continue;
+                    }
+                    (false, true)
                 }
                 None => (false, exact),
             };
@@ -9679,6 +9734,7 @@ impl Clock {
             };
             match crate::orders::accept_in(b, self.replica.tree(), &order, walker, id, now, exact) {
                 Ok(()) => {
+                    self.carry_waits.remove(&(a, walker));
                     self.carry_follows.insert(
                         (a, walker),
                         (
@@ -12248,6 +12304,7 @@ pub fn start<S: Storage + 'static>(
         walks: BTreeMap::new(),
         follows: BTreeMap::new(),
         carry_follows: BTreeMap::new(),
+        carry_waits: BTreeMap::new(),
         follow_walks: crate::follow_walks::Walks::default(),
         headings: BTreeMap::new(),
         besides_checked: false,
