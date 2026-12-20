@@ -1,11 +1,12 @@
 //! #9009: a place asked for is answered on its true ground right after the ground by it changed, in a served world,
 //! while it still waits its turn to be judged (#8933's rule, there checked at the judging level only).
 //!
-//! A chair (the seat world's fixture chair, with the library's entries) stands in a narrow alcove a creator builds round
-//! it, open to the front only. A Soul asks to sit on it by name:
-//! - **The stale yes:** the creator moves a crate into the alcove's opening, in one batch with 24 moves of other chairs
-//!   out on the square, whose places are due before the alcove chair's (16 lookups a tick). The sit is refused
-//!   `place-no-ground`, not let through on the chair's old answer.
+//! A chair (the seat world's fixture chair, with the library's entries) and a narrow alcove a creator builds, open to
+//! the front only. A Soul asks to sit on the chair by name:
+//! - **The stale yes:** the creator moves the chair into an alcove with a crate in its opening, in one batch with 24
+//!   moves of other chairs out on the square, whose places are due before the alcove chair's (16 lookups a tick). The
+//!   sit is refused `place-no-ground`, not let through on the chair's old answer. (A creator's edit may not put a crate
+//!   over a free place's stand point: `edit.free-place-blocked`.)
 //! - **The stale no:** the creator removes the crate, with the same 24 moves before it. The sit is accepted and done,
 //!   not refused on the old answer.
 use super::*;
@@ -79,13 +80,15 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_while_it
     let mut creator = sign_in(&url, &tokens[0]).await;
     let mut soul = sign_in(&url, &tokens[1]).await;
 
-    // The alcove, 800 mm wide inside (the chair 440 mm), open to +z, and the crate out on the square; then 24 chairs in
-    // two rows behind it, 8 a batch (an intent's frame holds 4 KiB).
+    // An alcove 8 m from the chair, 800 mm wide inside (the chair 440 mm), open to +z, with a crate in its opening: a
+    // creator's edit may not cover a free place's stand point, so the chair is moved in, not the crate. Then 24 chairs
+    // in two rows behind them, 8 a batch (an intent's frame holds 4 KiB).
+    let (ax, az) = (cx - 8_000, cz);
     let ops = vec![
-        block(&w, 1, (cx, cz - 1_850), (2_000, 1_500)),
-        block(&w, 2, (cx - 1_400, cz + 1_660), (1_000, 2_000)),
-        block(&w, 3, (cx + 1_400, cz + 1_660), (1_000, 2_000)),
-        block(&w, 4, (cx, cz + 7_000), (380, 900)),
+        block(&w, 1, (ax, az - 1_850), (2_000, 1_500)),
+        block(&w, 2, (ax - 1_400, az + 1_660), (1_000, 2_000)),
+        block(&w, 3, (ax + 1_400, az + 1_660), (1_000, 2_000)),
+        block(&w, 4, (ax, az + 1_250), (380, 900)),
     ];
     let (built, _) = send(&mut creator, edit_batch_intent(&w, actor, 1, 0, ops)).await;
     println!("#9009: the alcove and the crate: {built:?}");
@@ -116,8 +119,8 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_while_it
         others.extend((1..=8).map(|n| placed.names[&n]));
         version = placed.version;
     }
-    // The chairs out on the square moved 100 mm, so their places are due again before the alcove chair's, and the crate.
-    let moved = |dx: i64, crate_at: Option<(i64, i64)>| {
+    // The chairs out on the square moved 100 mm, so their places are due again before the alcove chair's; then `last`.
+    let moved = |dx: i64, last: Op| {
         let mut ops: Vec<Op> = others
             .iter()
             .enumerate()
@@ -129,25 +132,21 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_while_it
                 }
             })
             .collect();
-        ops.push(match crate_at {
-            Some((x, z)) => Op::Move {
-                node: Ref::Node(crate_),
-                at: on_ground(&w, x, z),
-            },
-            None => Op::Remove {
-                node: Ref::Node(crate_),
-            },
-        });
+        ops.push(last);
         ops
     };
 
-    // The stale yes: the crate moved into the alcove's opening, 178 mm before the chair's front legs.
+    // The stale yes: the chair moved into the alcove, the crate 178 mm before its front legs.
+    let into = Op::Move {
+        node: Ref::Node(chair),
+        at: on_ground(&w, ax, az),
+    };
     let (shut, _) = send(
         &mut creator,
-        edit_batch_intent(&w, actor, 5, version, moved(100, Some((cx, cz + 1_250)))),
+        edit_batch_intent(&w, actor, 5, version, moved(100, into)),
     )
     .await;
-    println!("#9009: the crate into the opening: {shut:?}");
+    println!("#9009: the chair into the alcove: {shut:?}");
     assert_eq!(shut.kind, 1, "{shut:?}");
     let refused = send_ended(&mut soul, sit(&w, chair, 1, shut.version)).await;
     println!("#9009: a sit on the shut-in chair: {refused:?}");
@@ -155,9 +154,12 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_while_it
     assert_eq!(refused.reason, sim::slots::PLACE_NO_GROUND, "{refused:?}");
 
     // The stale no: the crate removed.
+    let out = Op::Remove {
+        node: Ref::Node(crate_),
+    };
     let (freed, _) = send(
         &mut creator,
-        edit_batch_intent(&w, actor, 6, shut.version, moved(0, None)),
+        edit_batch_intent(&w, actor, 6, shut.version, moved(0, out)),
     )
     .await;
     println!("#9009: the crate removed: {freed:?}");
