@@ -65,11 +65,30 @@ impl Shown {
         };
         leave_out(&mut public, &inside);
         {
-            // A flight into a closed place, or out of one (its thing was inside: #8981), is not the public's.
+            // A flight into a closed place, or out of one (its thing was inside: #8981), is not the public's; nor one
+            // out of a closed container that is itself in flight now, or out of a place in one (`Places` reads only
+            // what is not in flight).
             let places = Places::new(&world, &closed);
             let root = public.root;
+            let flying_shut = |from: Id| {
+                let mut seen = BTreeSet::new();
+                let mut at = Some(from);
+                while let Some(id) = at.filter(|id| seen.insert(*id)) {
+                    let Some(n) = world.in_flight.values().find_map(|f| f.nodes.get(&id)) else {
+                        return false;
+                    };
+                    if closed.contains(plain(n.kind.as_str())) {
+                        return true;
+                    }
+                    at = n.parent;
+                }
+                false
+            };
             let flights = &mut public.in_flight;
-            flights.retain(|_, f| !places.holds(f.pose.frame.node) && !places.holds(left(f, root)));
+            flights.retain(|_, f| {
+                let from = left(f, root);
+                !places.holds(f.pose.frame.node) && !places.holds(from) && !flying_shut(from)
+            });
         }
         for f in public.in_flight.values_mut() {
             strip(f, &closed);
@@ -983,6 +1002,25 @@ mod tests {
         (w.shown, w.public) = Shown::new(w.shown.world().clone(), closed);
         assert!(w.public.in_flight.is_empty(), "{:?}", w.public.in_flight);
         w.back(t, chest).expect("comes back");
+        w.check();
+        assert!(!w.public.nodes.contains_key(&ring), "not in the copy");
+    }
+
+    /// #8981: and a copy begun after the container itself has left its place, the thing still in flight out of it,
+    /// has neither flight's thing in the container: the container lands, the thing comes back to it, and the copy is the
+    /// world less what is inside.
+    #[test]
+    fn a_copy_begun_while_the_closed_container_a_thing_left_is_in_flight_too_has_no_such_flight() {
+        let mut w = Fed::new();
+        let ground = w.ground;
+        let chest = w.make("souls:crate", ground);
+        let ring = w.make("souls:key", chest);
+        let out = w.leave(ring, ground);
+        let moved = w.leave(chest, ground);
+        let closed = Arc::new(BTreeSet::from(["souls:crate".to_owned()]));
+        (w.shown, w.public) = Shown::new(w.shown.world().clone(), closed);
+        w.arrive(moved, ground).expect("the crate lands");
+        w.back(out, chest).expect("comes back");
         w.check();
         assert!(!w.public.nodes.contains_key(&ring), "not in the copy");
     }
