@@ -1574,7 +1574,7 @@ fn the_walks_level_rule_is_asked_through_a_size_class() {
         fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
             Some(flat(a, b))
         }
-        fn walk_ends_on(&self, _: (Id, Vec3), node: Id, _: Vec3) -> bool {
+        fn walk_ends_on(&self, _: Id, _: (Id, Vec3), node: Id, _: Vec3) -> bool {
             node != self.0
         }
     }
@@ -1588,8 +1588,8 @@ fn the_walks_level_rule_is_asked_through_a_size_class() {
         fn walk(&mut self, _: Size, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64> {
             Ground::walk(self, an, a, bn, b)
         }
-        fn walk_ends_on(&self, _: Size, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
-            Ground::walk_ends_on(self, from, node, p)
+        fn walk_ends_on(&self, _: Size, body: Id, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
+            Ground::walk_ends_on(self, body, from, node, p)
         }
     }
     let mut own = Levels(under);
@@ -1604,9 +1604,12 @@ fn the_walks_level_rule_is_asked_through_a_size_class() {
             size: Size::Standard,
         };
         assert!(
-            !g.walk_ends_on(from, under, Vec3::ZERO),
+            !g.walk_ends_on(id(4), from, under, Vec3::ZERO),
             "{what}: sent elsewhere"
         );
-        assert!(g.walk_ends_on(from, open, Vec3::ZERO), "{what}: ends there");
+        assert!(
+            g.walk_ends_on(id(4), from, open, Vec3::ZERO),
+            "{what}: ends there"
+        );
     }
 }
