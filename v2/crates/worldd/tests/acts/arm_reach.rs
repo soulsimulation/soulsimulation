@@ -1181,7 +1181,10 @@ fn i9005_a_thing_in_a_riders_hand_is_measured_where_its_seat_is_now() {
         Mem::with(Vec::new()),
         entries(),
     );
-    let held = parent(&run.replay_on(second_by_the_far_stop_a_can_in_hand()), can_in_hand());
+    let held = parent(
+        &run.replay_on(second_by_the_far_stop_a_can_in_hand()),
+        can_in_hand(),
+    );
     assert_eq!(held, (Some(w1()), Some(1)), "the can in the rider's hand");
     let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
     assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
@@ -1194,10 +1197,19 @@ fn i9005_a_thing_in_a_riders_hand_is_measured_where_its_seat_is_now() {
     let rider = parent(&run.replay_on(second_by_the_far_stop_a_can_in_hand()), w1());
     assert_eq!(rider, (Some(lift()), Some(1)), "the rider is in the cabin");
     let got = asked_by(&run, (w2(), 1), "test:take_here", can_in_hand(), 260, 340);
-    let after = parent(&run.replay_on(second_by_the_far_stop_a_can_in_hand()), can_in_hand());
+    let after = parent(
+        &run.replay_on(second_by_the_far_stop_a_can_in_hand()),
+        can_in_hand(),
+    );
     run.stop();
-    println!("#9005 the second walker asks for the can in the rider's hand at the far stop: {got:?}; the can then in {after:?}");
+    println!(
+        "#9005 the second walker asks for the can in the rider's hand at the far stop: {got:?}; the can then in {after:?}"
+    );
     let (answer, words) = got.expect("the take ended within 4 s");
-    assert_eq!(answer.map(|_| ()), Err("held-by-another".to_owned()), "{words}");
+    assert_eq!(
+        answer.map(|_| ()),
+        Err("held-by-another".to_owned()),
+        "{words}"
+    );
     assert_eq!(after, (Some(w1()), Some(1)), "still in the rider's hand");
 }

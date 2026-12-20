@@ -4213,7 +4213,11 @@ pub(crate) fn node_where(tree: &Tree, kinds: &Json, node: Id, now: Micros) -> Op
                 support: replica::pose::Support::Slot,
             };
             let moving = body_where(tree, kinds, up, Some(&pose), now)?;
-            let seated = if up == node { still } else { world_at(tree, up)? };
+            let seated = if up == node {
+                still
+            } else {
+                world_at(tree, up)?
+            };
             return still.plus(moving.minus(seated).ok()?).ok();
         }
         up = parent;
