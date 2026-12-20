@@ -2609,6 +2609,35 @@ enum Private {
     Hidden(Id),
 }
 
+/// What an act prepared while the world changed under it says when nothing more is known (#8744): why, and its next step.
+const STALE: &str =
+    "the world changed where the act was checked while it was prepared; next: ask again";
+/// The next step of an act refused as prepared on a world that has moved on (#8744).
+const ASK_AGAIN: &str = "; next: ask again";
+
+/// The words refusal `name` is answered with, from `detail` ([`replica::intents::answer_detail`]): one refused because
+/// the world changed while it was prepared (`edit.stale`, `edit.body-stale`) always ends with its next step, within the
+/// answer's [`replica::intents::DETAIL_MOST`] bytes, its why cut short to fit and the step kept (#8744). With no words of
+/// its own it says [`STALE`].
+fn said(name: &str, detail: &str) -> Option<String> {
+    let words = replica::intents::answer_detail(detail);
+    if !matches!(name, "edit.stale" | "edit.body-stale") {
+        return words;
+    }
+    let Some(why) = words else {
+        return Some(STALE.to_owned());
+    };
+    if why.contains("next: ") {
+        return Some(why);
+    }
+    let room = replica::intents::DETAIL_MOST - ASK_AGAIN.len();
+    let mut cut = why.len().min(room);
+    while !why.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    Some(format!("{}{ASK_AGAIN}", why[..cut].trim_end()))
+}
+
 /// Whether a crew's part refused `name` at its commit is prepared again from the world as it is then (`Engine::retry`),
 /// not refused for it: its walkers' maps went stale, or (#7584) a body took a class its guards were not made for, so
 /// the checker makes them again with the classes as they are. Past its retries it is refused by that name.
@@ -3219,7 +3248,7 @@ impl Clock {
             now: self.version(),
             changed: Vec::new(),
             op: None,
-            detail: None,
+            detail: said(reason, ""),
             stand: None,
         }
     }
@@ -3233,7 +3262,7 @@ impl Clock {
             now: self.version(),
             changed: Vec::new(),
             op: None,
-            detail: replica::intents::answer_detail(&r.detail),
+            detail: said(r.name, &r.detail),
             stand: None,
         }
     }
@@ -3256,7 +3285,7 @@ impl Clock {
             now: self.version(),
             changed: Vec::new(),
             op: None,
-            detail: replica::intents::answer_detail(words),
+            detail: said(t.refusal.name, words),
             stand: tell.then_some(p.stand),
         }
     }
@@ -3270,7 +3299,7 @@ impl Clock {
             now: self.version(),
             changed: Vec::new(),
             op: r.op.map(|o| o as u64),
-            detail: replica::intents::answer_detail(&r.detail),
+            detail: said(r.name, &r.detail),
             stand: None,
         }
     }
@@ -4447,8 +4476,8 @@ impl Clock {
                 && let Err(r) = b.check_map(maps)
             {
                 keep(&mut checked);
-                let name = r.name;
-                self.end(id, |c| c.refusal(actor, sequence, name));
+                // #8744: with its words, which say why and the next step
+                self.end(id, |c| c.edit_refusal(actor, sequence, &r));
                 continue;
             }
             // #8921: the hiding rule asked again at the commit, of what its words named: a thing shut away since its
@@ -5380,7 +5409,7 @@ impl Clock {
                         _ => Err(Refused {
                             op: None,
                             name: "edit.body-stale",
-                            detail: "prepared triangle differs".into(),
+                            detail: sim::controller::BODY_MOVED.into(),
                         }),
                     }
                 }
@@ -8976,7 +9005,7 @@ impl Clock {
                         (Some(p), None) => Some(p.bare.as_str()),
                         _ => why.as_deref(),
                     };
-                    *detail = words.and_then(replica::intents::answer_detail);
+                    *detail = said(&how, words.unwrap_or_default());
                     *stand = tell.map(|p| p.stand);
                 }
                 a
@@ -13032,7 +13061,7 @@ fn edit_checker(
                             None => Err(Refused {
                                 op: None,
                                 name: "edit.body-stale",
-                                detail: "prepared triangle differs".into(),
+                                detail: sim::controller::BODY_MOVED.into(),
                             }),
                         };
                         let result = placed.map(|()| checked);
@@ -18615,6 +18644,29 @@ mod commit_verdict_tests {
     /// #7584: a landing whose retries have run out (`Engine::retry` false, so its refusal stands) is set down on the
     /// clock unjudged only for a reason no body check would change; still stale or of an unchecked class, or with bodies
     /// in its way, its carriers keep holding.
+    /// #8744: a refusal for a world that changed while the act was prepared always says its next step, last, within
+    /// the answer's bytes: with no words of its own, with old words that named none, and with words too long to fit.
+    /// Words that already say a next step, and any other refusal's, are as they were.
+    #[test]
+    fn i8744_a_stale_refusal_always_ends_with_its_next_step() {
+        assert_eq!(said("edit.body-stale", "").as_deref(), Some(STALE));
+        assert_eq!(
+            said("edit.stale", "the prepared map changed").as_deref(),
+            Some("the prepared map changed; next: ask again")
+        );
+        let long = "x".repeat(400);
+        let cut = said("edit.stale", &long).unwrap();
+        assert!(
+            cut.ends_with(ASK_AGAIN) && cut.len() <= replica::intents::DETAIL_MOST,
+            "{cut}"
+        );
+        let moved = sim::controller::BODY_MOVED;
+        assert_eq!(said("edit.body-stale", moved).as_deref(), Some(moved));
+        assert!(moved.len() <= replica::intents::DETAIL_MOST && moved.ends_with("next: ask again"));
+        assert_eq!(said("edit.would-bury", "").as_deref(), None);
+        assert_eq!(said("out-of-reach", "far").as_deref(), Some("far"));
+    }
+
     #[test]
     fn a_landing_past_its_retries_is_never_set_down_unjudged_for_a_stale_map_or_an_unchecked_class()
     {
