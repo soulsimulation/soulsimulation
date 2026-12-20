@@ -513,7 +513,7 @@ pub struct Stand {
 }
 
 impl Stand {
-    pub fn to_value(&self) -> Value {
+    pub fn to_value(self) -> Value {
         let mut m = vec![
             (1, self.on.to_value()),
             (2, Value::Array(self.at.iter().map(|n| int(*n)).collect())),
