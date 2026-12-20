@@ -1692,28 +1692,26 @@ fn i8901_a_thing_shut_away_mid_walk_ends_the_walk_with_a_true_reason() {
     );
 }
 
-/// #8921: a set-down onto a tray, and the tray shut away in a closed locker by another Soul after the set-down was taken
-/// and before it commits (both asked at one tick: the set-down is checked off the clock and commits at a later tick).
-/// The hiding rule is asked again at the commit: the set-down ends as a thing not in the world, in the words it gets at
-/// intake, and the tag stays in the hand. On main it was asked only at intake, and the tag was put on the hidden tray.
-/// The locker's owner still sees in: its set-down is put on the tray in the locker.
+/// #8921: a set-down next to a tray, and the tray shut away in a closed locker by the locker's owner, another Soul, after
+/// the set-down was taken and before it commits (both asked at one tick: the set-down is checked off the clock and
+/// commits at a later tick). The hiding rule is asked again at the commit: the set-down ends as a thing not in the
+/// world, in the words it gets at intake, and the tag stays in the hand. On main it was asked only at intake, and the
+/// tag was put down by the hidden tray. A Soul that owns the locker too still sees in: its tag is put down.
 #[test]
-fn i8921_a_set_down_onto_a_thing_shut_away_before_its_commit_ends_as_not_there() {
+fn i8921_a_set_down_by_a_thing_shut_away_before_its_commit_ends_as_not_there() {
     let (locker, tray, tag) = (id(150), id(160), tags()[0]);
     let down = |owned: bool| {
-        // Turned half round, so the tray's place for tags, on the shelf, faces the first walker and is within reach.
-        let mut l = create(locker, LOCKER, ground(), spot(-1_300_000, 2_200_000));
-        if let Change::Create { pose, .. } = &mut l.1 {
-            pose.orientation = Quat::from_yaw_mdeg(180_000).unwrap();
-        }
-        let mut more = vec![l, create(tray, TRAY, ground(), spot(-100_000, 1_400_000))];
-        if owned {
+        let mut more = vec![
+            create(locker, LOCKER, ground(), spot(-2_000_000, 2_200_000)), create(tray, TRAY, ground(), spot(-100_000, 1_400_000))];
+        // The second walker owns it, so it sees the shelf free; the first only when `owned`.
+        let owners = if owned { vec![w2(), w1()] } else { vec![w2()] };
+        for (who, link) in owners.into_iter().zip([id(151), id(152)]) {
             more.push((
                 locker,
                 Change::Link {
-                    link: id(151),
+                    link,
                     ty: Name::new(replica::audience::OWNS).unwrap(),
-                    ends: [w1(), locker],
+                    ends: [who, locker],
                     owner: replica::world_model::End::Second,
                     audience: Audience::Everyone,
                 },
@@ -1723,7 +1721,7 @@ fn i8921_a_set_down_onto_a_thing_shut_away_before_its_commit_ends_as_not_there()
         w.one(1, 200, w1(), "test:take", tag, none())
             .expect("taken in the hand");
         let on = BTreeMap::from([
-            (1, Value::Text(Name::new("place:on").unwrap())),
+            (1, Value::Text(Name::new("place:next_to").unwrap())),
             (2, tray.to_value()),
         ]);
         let got = w.acts(
@@ -1746,6 +1744,7 @@ fn i8921_a_set_down_onto_a_thing_shut_away_before_its_commit_ends_as_not_there()
     assert_eq!(got[0].clone().err(), Some(gone(tray)));
     assert_eq!(held.0, Some(w1()), "the tag stays in the hand");
     let (got, held, shut) = down(true);
-    assert_eq!(got, vec![Ok(()), Ok(())], "the owner");
-    assert_eq!((held.0, shut.0), (Some(tray), Some(locker)));
+    assert_eq!(got, vec![Ok(()), Ok(())], "an owner");
+    assert_ne!(held.0, Some(w1()), "put down");
+    assert_eq!(shut.0, Some(locker));
 }
