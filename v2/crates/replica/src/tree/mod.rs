@@ -1521,9 +1521,25 @@ impl Tree {
                 // #8955: no nested flight to another zone. The old parent of an open flight stays in this zone: a
                 // leave to another zone that would carry it is refused, or that zone could hold it while its child's
                 // flight, which only it can end, stays open, and neither flight could ever end.
-                if (*lineage, *zone) != (header.lineage, header.zone) && !self.in_flight.is_empty()
+                if (*lineage, *zone) != (header.lineage, header.zone) {
+                    if !self.in_flight.is_empty() {
+                        self.no_flight_from(&nodes, None)?;
+                    }
+                } else if self
+                    .by_id
+                    .get(&pose.frame.node)
+                    .is_some_and(|to| nodes.contains(to))
                 {
-                    self.no_flight_from(&nodes, None)?;
+                    // #8977: a leave inside this zone to the leaving node or to a node under it would fly with where
+                    // it goes, and its arrive could never land.
+                    return refuse(
+                        "tree-cycle",
+                        format!(
+                            "{} leaves for {}, which leaves with it",
+                            show(*node),
+                            show(pose.frame.node)
+                        ),
+                    );
                 }
                 let mut carried = Vec::new();
                 for s in &nodes {
