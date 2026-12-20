@@ -5,7 +5,7 @@ use replica::pose::Quat;
 
 /// `carry-load-blocked`, naming the first body on `ground` (or any other the crew's frame reaches) that the material
 /// of `load` would meet as its carry's node goes from `from` to `to` (on `ground`, µm), each body where it stands
-/// now: the same sweep a carry's every step is judged by ([`carry_room::Sweep`]). A body in a place is where `seats`
+/// now: the same sweep a carry's every step is judged by ([`carry_room::Sweep`]). A body in a place is where `places_at`
 /// has it (#9097); one whose place is not known (its thing away on its own course, a place nothing gives a point for)
 /// is left out, as a step leaves it out. Any other whose place cannot be read in the crew's frame is taken to be in
 /// the way, as a step takes it.
@@ -15,7 +15,7 @@ pub(super) fn bodies_clear(
     ground: Id,
     load: &Load,
     [from, to]: [(Vec3, Quat); 2],
-    seats: &carry_room::Seats,
+    places_at: &carry_room::PlacesAt,
 ) -> R<()> {
     let blocked = |who: Id| {
         refusal(
@@ -33,7 +33,7 @@ pub(super) fn bodies_clear(
     for id in c.ids() {
         let unknown = c.body(id).and_then(|b| {
             Some(
-                seats
+                places_at
                     .get(&(b.pose.frame.node, b.pose.frame.slot?))?
                     .is_none(),
             )
@@ -41,7 +41,7 @@ pub(super) fn bodies_clear(
         if unknown == Some(true) {
             continue;
         }
-        let clear = carry_room::body_path(tree, ground, c, &still, id, Some(seats))
+        let clear = carry_room::body_path(tree, ground, c, &still, id, Some(places_at))
             .is_some_and(|path| sweep.clear(path));
         if !clear {
             return Err(blocked(id));

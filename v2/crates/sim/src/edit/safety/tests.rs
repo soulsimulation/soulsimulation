@@ -915,7 +915,7 @@ fn i9097_a_body_held_by_no_seat_is_judged_where_its_place_puts_it() {
     };
     let c = crate_at(&mut w, place);
     let (_, v) = w.check(creator(), vec![c], std::slice::from_ref(&sitter));
-    print("a crate over a sitter no seat holds", &v);
+    print("a crate over a sitter held in no known place", &v);
     assert_eq!(
         v.iter()
             .map(|u| (

@@ -24,17 +24,17 @@ pub(super) struct Path {
 /// frame now, as [`sim::setdown::body_on`] reads it: the point its thing lists, else its entry's (`points`); for a seat
 /// that runs round its thing, where its run has it. None when that is not known (nothing gives it, or its thing is away
 /// on its own course). Read once per tick, not once per body per crew.
-pub(super) type Seats = std::collections::BTreeMap<(Id, u64), Option<Vec3>>;
+pub(super) type PlacesAt = std::collections::BTreeMap<(Id, u64), Option<Vec3>>;
 
-/// [`Seats`] for the bodies `c` holds, at world time `now`.
-pub(super) fn seats(
+/// [`PlacesAt`] for the bodies `c` holds, at world time `now`.
+pub(super) fn places_at(
     tree: &Tree,
     c: &Controller,
     points: Option<&sim::setdown::SlotPoints>,
     now: i64,
-) -> Seats {
+) -> PlacesAt {
     let given = |thing: Id, slot: u64| points.and_then(|f| f(tree, thing, slot));
-    let mut out = Seats::new();
+    let mut out = PlacesAt::new();
     for id in c.ids() {
         let Some(frame) = c.body(id).map(|b| b.pose.frame) else {
             continue;
@@ -52,12 +52,12 @@ pub(super) fn seats(
 
 /// A body's root already includes its support offset. Use the actual slot and frame, including
 /// for a seated worker or one on an adjoining floor whose local coordinates are unrelated. A body in a place is where
-/// `seats` has that place (#9097), else at the point its thing lists.
-fn point(tree: &Tree, ground: Id, m: Body, seats: Option<&Seats>) -> Option<Vec3> {
+/// `places_at` has that place (#9097), else at the point its thing lists.
+fn point(tree: &Tree, ground: Id, m: Body, places_at: Option<&PlacesAt>) -> Option<Vec3> {
     let frame = m.pose.frame;
     let mut p = m.pose.position;
     if let Some(slot) = frame.slot {
-        let at = match seats.and_then(|s| s.get(&(frame.node, slot))) {
+        let at = match places_at.and_then(|s| s.get(&(frame.node, slot))) {
             Some(known) => (*known)?,
             None => sim::ground::scene::slot_point(tree, tree.handle(frame.node)?, slot)?,
         };
@@ -322,7 +322,7 @@ pub(super) fn body_path(
     controller: &Controller,
     path: &dyn Fn(Id) -> Option<[Body; 2]>,
     id: Id,
-    seats: Option<&Seats>,
+    places_at: Option<&PlacesAt>,
 ) -> Option<Path> {
     let [from, to] = path(id)?;
     let build = controller.build(id)?;
@@ -332,8 +332,8 @@ pub(super) fn body_path(
         || controller.input(id)?.stance == sim::controller::Stance::Lie;
     Some(Path {
         feet: [
-            point(tree, ground, from, seats)?,
-            point(tree, ground, to, seats)?,
+            point(tree, ground, from, places_at)?,
+            point(tree, ground, to, places_at)?,
         ],
         size: build.size,
         height,
@@ -487,6 +487,7 @@ fn side_contacts(
     Some(true)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn clear(
     tree: &Tree,
     controller: &Controller,
@@ -495,9 +496,9 @@ pub(super) fn clear(
     ends: [Id; 2],
     sample: Option<&[Sample; 2]>,
     entries: Entries<'_>,
-    seats: &Seats,
+    places_at: &PlacesAt,
 ) -> bool {
-    let body = |id| body_path(tree, carry.ground, controller, path, id, Some(seats));
+    let body = |id| body_path(tree, carry.ground, controller, path, id, Some(places_at));
     let mut crew = Vec::new();
     for id in ends.into_iter().chain(carry.sides.iter().map(|s| s.0)) {
         let Some(p) = body(id) else { return false };
@@ -513,7 +514,7 @@ pub(super) fn clear(
             let stance = |id| {
                 let at = |mut m: Body| {
                     m.pose.position = super::feet(&m)?;
-                    point(tree, carry.ground, m, Some(seats))
+                    point(tree, carry.ground, m, Some(places_at))
                 };
                 let [a, b] = path(id)?;
                 Some((
@@ -537,7 +538,7 @@ pub(super) fn clear(
         let Some(other) = body(id) else {
             let unknown = controller.body(id).and_then(|b| {
                 Some(
-                    seats
+                    places_at
                         .get(&(b.pose.frame.node, b.pose.frame.slot?))?
                         .is_none(),
                 )

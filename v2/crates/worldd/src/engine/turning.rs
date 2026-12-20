@@ -513,7 +513,7 @@ impl Engine {
             .map(|(_, p, q)| (*p, *q))
             .ok_or_else(|| refusal("carry-not-lifted", show(activity)))?;
         // #9097: where each place a body is held in is, read once for the whole turn.
-        let seats = super::carry_room::seats(tree, c, Some(&*self.slot_points()), now);
+        let places_at = super::carry_room::places_at(tree, c, Some(&*self.slot_points()), now);
         for i in 1..previews.values().map(Vec::len).max().unwrap_or(0) {
             let path = |id| {
                 if let Some(trace) = previews.get(&id) {
@@ -537,7 +537,7 @@ impl Engine {
                 [*first, *second],
                 Some(&[from, to]),
                 (&self.loads, &self.grips),
-                &seats,
+                &places_at,
             ) {
                 return Err(refusal(
                     "carry-turn-way-occupied",
