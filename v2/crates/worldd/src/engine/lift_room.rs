@@ -5,14 +5,17 @@ use replica::pose::Quat;
 
 /// `carry-load-blocked`, naming the first body on `ground` (or any other the crew's frame reaches) that the material
 /// of `load` would meet as its carry's node goes from `from` to `to` (on `ground`, µm), each body where it stands
-/// now: the same sweep a carry's every step is judged by ([`carry_room::Sweep`]). A body whose place cannot be read
-/// in the crew's frame is taken to be in the way, as a step takes it.
+/// now: the same sweep a carry's every step is judged by ([`carry_room::Sweep`]). A body in a place is where `seats`
+/// has it (#9097); one whose place is not known (its thing away on its own course, a place nothing gives a point for)
+/// is left out, as a step leaves it out. Any other whose place cannot be read in the crew's frame is taken to be in
+/// the way, as a step takes it.
 pub(super) fn bodies_clear(
     tree: &Tree,
     c: &Controller,
     ground: Id,
     load: &Load,
     [from, to]: [(Vec3, Quat); 2],
+    seats: &carry_room::Seats,
 ) -> R<()> {
     let blocked = |who: Id| {
         refusal(
@@ -28,7 +31,17 @@ pub(super) fn bodies_clear(
         .ok_or_else(|| refusal("carry-pose", "the load's rise cannot be read"))?;
     let still = |b: Id| Some([*c.body(b)?; 2]);
     for id in c.ids() {
-        let clear = carry_room::body_path(tree, ground, c, &still, id, None)
+        let unknown = c.body(id).and_then(|b| {
+            Some(
+                seats
+                    .get(&(b.pose.frame.node, b.pose.frame.slot?))?
+                    .is_none(),
+            )
+        });
+        if unknown == Some(true) {
+            continue;
+        }
+        let clear = carry_room::body_path(tree, ground, c, &still, id, Some(seats))
             .is_some_and(|path| sweep.clear(path));
         if !clear {
             return Err(blocked(id));
@@ -127,7 +140,8 @@ mod tests {
             let from = load.lying((Vec3::ZERO, Quat::IDENTITY)).unwrap();
             let hands = Carry::pose_at(feet[0], feet[1], load.carried).unwrap();
             let up = Carry::straight_up(from, hands);
-            bodies_clear(tree, &c, ground, &load, [from, up]).map_err(|r| (r.name, r.detail))
+            bodies_clear(tree, &c, ground, &load, [from, up], &Default::default())
+                .map_err(|r| (r.name, r.detail))
         };
         let (front, back) = (
             Vec3::new(700_000, 0, 900_000),

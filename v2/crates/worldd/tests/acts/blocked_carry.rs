@@ -32,6 +32,25 @@ fn fixture(blocked: bool) -> Replica {
     built(blocked, true)
 }
 
+/// #9097: the Soul seated on the sofa 5 m west of the load, in its first seat: a place the sofa's node lists no point
+/// for, which only its entry gives.
+fn sitter() -> Id {
+    id(96)
+}
+
+/// The world, with the sofa and the Soul by it when `seated`.
+fn fixture_with(blocked: bool, seated: bool) -> Replica {
+    if !seated {
+        return fixture(blocked);
+    }
+    built_with(blocked, true, Some((sitter(), sitter_from())))
+}
+
+/// Where the Soul stands before it sits: in front of the sofa's first seat.
+fn sitter_from() -> Vec3 {
+    Vec3::new(sofa_at().x - 500_000, 0, sofa_at().z + 900_000)
+}
+
 /// The fixed geometry the load is swept against: the fixture without the load itself.
 fn fixed(blocked: bool) -> carry::Fixed {
     carry::Fixed::of(built(blocked, false).tree(), ground()).unwrap()
@@ -65,7 +84,18 @@ fn built_with(blocked: bool, load: bool, stranger: Option<(Id, Vec3)>) -> Replic
         changes.push(create(body, WALKER, g, p));
     }
     if let Some((body, at)) = stranger {
-        changes.push(create(body, WALKER, g, at));
+        if body == sitter() {
+            // #9097: the Soul seated in the sofa's first seat, as the log last had it.
+            changes.push(create(sofa(), SOFA, g, sofa_at()));
+            let (_, mut seated) = create(body, WALKER, sofa(), Vec3::ZERO);
+            if let Change::Create { pose, .. } = &mut seated {
+                pose.frame.slot = Some(1);
+                pose.support = Support::Slot;
+            }
+            changes.push((sofa(), seated));
+        } else {
+            changes.push(create(body, WALKER, g, at));
+        }
     }
     // A created load carries its canonical resting solids, as a creator's edit records them. Left unrecorded, the
     // world writes them at startup before its first tick, and a lockstep clock waits for that unpublished part.
@@ -102,7 +132,12 @@ fn built_with(blocked: bool, load: bool, stranger: Option<(Id, Vec3)>) -> Replic
 }
 
 fn native_bodies(blocked: bool) -> Result<Bodies, replica::effects::Refusal> {
-    let r = fixture(blocked);
+    native_bodies_with(blocked, false)
+}
+
+/// The bodies; with `seated`, the Soul in the sofa's first seat too, seated there as a restart seats one.
+fn native_bodies_with(blocked: bool, seated: bool) -> Result<Bodies, replica::effects::Refusal> {
+    let r = fixture_with(blocked, seated);
     let g = ground();
     let town = Town::new(
         r.tree().frozen(),
@@ -129,9 +164,39 @@ fn native_bodies(blocked: bool) -> Result<Bodies, replica::effects::Refusal> {
             "the actual carrier controller path is clear"
         );
     }
+    let sits = seated.then(|| {
+        town.surfaces[&g]
+            .place(sitter(), frame, sitter_from(), Quat::IDENTITY)
+            .unwrap()
+    });
     let mut b = Bodies::new(town, 50_000)?;
     for body in placed {
         b.add_body(humanoid(), body)?;
+    }
+    let held = worldd::bodies::Placed::from([(
+        sitter(),
+        (
+            Pose {
+                frame: Frame {
+                    node: sofa(),
+                    slot: Some(1),
+                },
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Slot,
+            },
+            Some(sim::controller::Stance::Sit),
+        ),
+    )]);
+    for body in sits {
+        b.add_body_at(humanoid(), body, &held)?;
+    }
+    if seated {
+        for p in sofa_places(g) {
+            b.add_place(p)?;
+        }
+        let refused = b.seat_placed(&held, &Default::default(), 0);
+        assert!(refused.is_empty(), "seated: {refused:?}");
     }
     Ok(b)
 }
@@ -139,16 +204,21 @@ fn native_bodies(blocked: bool) -> Result<Bodies, replica::effects::Refusal> {
 struct Clock {
     run: Run,
     sequences: BTreeMap<Id, u64>,
+    seated: bool,
 }
 
 impl Clock {
     fn new(blocked: bool, tick_us: u64) -> Self {
+        Self::with(blocked, tick_us, false)
+    }
+
+    fn with(blocked: bool, tick_us: u64, seated: bool) -> Self {
         let store = Mem::default();
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.lockstep = true;
         cfg.measures = false;
         cfg.tick = Duration::from_micros(tick_us);
-        cfg.bodies = Some(Box::new(move |_| native_bodies(blocked)));
+        cfg.bodies = Some(Box::new(move |_| native_bodies_with(blocked, seated)));
         cfg.engine = Some((
             tree_rules(),
             vec![activity(CARRY, ["test:front", "test:back"])],
@@ -157,11 +227,13 @@ impl Clock {
             unreachable!()
         };
         kinds.iter_mut().find(|(k, _)| k == PLANK).unwrap().1 = panel();
+        assert!(kinds.iter().any(|(k, _)| k == SOFA), "the sofa's entry");
         let rules = Rules {
             kinds: Json::Obj(kinds).into(),
             moves: Json::Obj(Vec::new()),
         };
-        let world = answers::start(fixture(blocked), rules, store.clone(), cfg).unwrap();
+        let world =
+            answers::start(fixture_with(blocked, seated), rules, store.clone(), cfg).unwrap();
         Self {
             run: Run {
                 world,
@@ -169,6 +241,7 @@ impl Clock {
                 path: std::path::PathBuf::new(),
             },
             sequences: BTreeMap::new(),
+            seated,
         }
     }
 
@@ -275,7 +348,7 @@ struct Audit {
 }
 
 fn audit(clock: &Clock, blocked: bool, activity: Id) -> Audit {
-    let mut r = fixture(blocked);
+    let mut r = fixture_with(blocked, clock.seated);
     let mut feet: BTreeMap<Id, Pose> = positions()
         .into_iter()
         .map(|(body, p)| {
@@ -331,6 +404,14 @@ fn audit(clock: &Clock, blocked: bool, activity: Id) -> Audit {
         }
         r.apply(&part).expect("each native Part replays");
         let tree = r.tree();
+        if clock.seated {
+            let n = tree.handle(sitter()).and_then(|h| tree.node(h));
+            assert_eq!(
+                n.map(|n| (n.parent(), n.slot())),
+                Some((Some(sofa()), Some(1))),
+                "part {index}: she stays seated in the sofa's first seat"
+            );
+        }
         let Some(holds) = worldd::engine::holds_on(tree, activity) else {
             assert!(
                 original_holds.is_none() || out.released,
@@ -453,6 +534,10 @@ fn audit(clock: &Clock, blocked: bool, activity: Id) -> Audit {
 }
 
 fn run_case(blocked: bool, tick_us: u64) -> Audit {
+    run_case_with(blocked, tick_us, false)
+}
+
+fn run_case_with(blocked: bool, tick_us: u64, seated: bool) -> Audit {
     let fixed = fixed(blocked);
     let load = Load::of(&panel()).unwrap();
     assert_eq!(load.places(), [-1_050_000, 1_050_000]);
@@ -466,7 +551,7 @@ fn run_case(blocked: bool, tick_us: u64) -> Audit {
     } else {
         checked.expect("same carry step is clear without the post");
     }
-    let mut clock = Clock::new(blocked, tick_us);
+    let mut clock = Clock::with(blocked, tick_us, seated);
     let entries = clock.act(
         1,
         front,
@@ -563,6 +648,21 @@ fn i6300_unobstructed_ordinary_leader_and_activity_follower_advance() {
         assert!(
             out.end[&body].z < start.z - 1_000_000,
             "both real controllers advance normally"
+        );
+    }
+}
+
+/// #9097: a Soul seated in a place its thing lists no point for (the sofa's first seat, which only its entry gives),
+/// 5 m from a crew, holds no step of the crew: the crew carries its load 2 m and sets it down, as with nobody seated.
+/// On main the carry room could not place her, so it held every crew's step until the carry was blocked.
+#[test]
+fn i9097_a_soul_seated_by_its_entry_holds_no_crew() {
+    let out = run_case_with(false, 50_000, true);
+    assert!(!out.blocked, "never blocked");
+    for (body, start) in positions() {
+        assert!(
+            out.end[&body].z < start.z - 1_000_000,
+            "the crew advances past where it would have been held"
         );
     }
 }

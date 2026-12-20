@@ -4178,6 +4178,7 @@ impl Engine {
                         crew,
                         board,
                         asker,
+                        now,
                     );
                     let (load, lay, facing) = match checked {
                         Ok(v) => v,
@@ -7111,6 +7112,7 @@ impl Engine {
         crew: usize,
         board: Id,
         asker: Option<(Id, Id)>,
+        now: Micros,
     ) -> Result<
         (
             Load,
@@ -7237,7 +7239,8 @@ impl Engine {
                             })));
                         }
                     }
-                    lift_room::bodies_clear(tree, c, ground, &load, [from, up])?;
+                    let seats = carry_room::seats(tree, c, Some(&*self.slot_points()), now);
+                    lift_room::bodies_clear(tree, c, ground, &load, [from, up], &seats)?;
                     up
                 }
                 None => {
@@ -7325,6 +7328,7 @@ impl Engine {
         c: &Controller,
         slots: &Slots,
         activity: Id,
+        now: Micros,
     ) -> R<(Id, &'static str)> {
         let holds = crate::assembly::in_slot(tree, activity, sim::activity::carry::SLOT);
         if holds.is_some()
@@ -7378,6 +7382,7 @@ impl Engine {
                 members.len(),
                 load,
                 None,
+                now,
             )
             .map_err(Told::words_only)?;
             return Ok((load, "carry:lift"));
@@ -7456,7 +7461,7 @@ impl Engine {
             .collect();
         self.ready.retain(|a| crews.contains(a));
         for a in crews {
-            let Ok((load, step)) = self.ready_check(live, c, slots, a) else {
+            let Ok((load, step)) = self.ready_check(live, c, slots, a, now) else {
                 self.ready.remove(&a);
                 continue;
             };
@@ -11804,7 +11809,7 @@ mod joint_tests {
         let mut e = engine();
         let lift = |e: &Engine, c: &Controller, slots: &Slots, front: Id| {
             let ends = ((front, at(-37_000_000)), (back, at(-35_000_000)));
-            e.lift_check(c, &town.tree, slots, ground, ends, &[], 2, thing, None)
+            e.lift_check(c, &town.tree, slots, ground, ends, &[], 2, thing, None, 0)
                 .map_or_else(Told::words_only, |_| refusal("lifted", String::new()))
         };
         let why = lift(&e, &c, &slots, front);
@@ -11832,7 +11837,7 @@ mod joint_tests {
         let ends = ((front, at(-37_000_000)), (back, at(-35_000_000)));
         let asker = Some((front, ground));
         let t = e
-            .lift_check(&c, &town.tree, &slots, back, ends, &[], 2, thing, asker)
+            .lift_check(&c, &town.tree, &slots, back, ends, &[], 2, thing, asker, 0)
             .map(|_| ())
             .expect_err("not on that floor");
         assert_eq!(t.place, None);
