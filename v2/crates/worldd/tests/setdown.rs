@@ -2564,10 +2564,7 @@ mod makes {
         c.open = false;
         let t = worldd::setdown::near(tree, &c, off).expect_err("it walked away");
         let stand = t.place.as_ref().expect("the place it stood").stand;
-        assert_eq!(
-            (stand.on, stand.at),
-            (id(22), [1_250_000, 400_000, -3_000])
-        );
+        assert_eq!((stand.on, stand.at), (id(22), [1_250_000, 400_000, -3_000]));
         let on = format!(
             "; next: stand at (1250, 400, -3) mm on {}, then ask again",
             replica::world_model::show(id(22))
