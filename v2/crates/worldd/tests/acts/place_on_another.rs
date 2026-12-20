@@ -1515,7 +1515,7 @@ fn shut_away_mid_walk(verb: &str) -> (Result<(), (String, String)>, Option<Id>) 
             .unwrap();
         ran.recv().unwrap();
     };
-    let last = |rx: &std::sync::mpsc::Receiver<Vec<u8>>| {
+    let last = |rx: &std::sync::mpsc::Receiver<Vec<u8>>| -> Result<(), (String, String)> {
         let ends: Vec<_> = rx
             .try_iter()
             .filter(|f| answers::progress_of(f).is_none())
@@ -1531,15 +1531,29 @@ fn shut_away_mid_walk(verb: &str) -> (Result<(), (String, String)>, Option<Id>) 
     run_to(&mut w, 450);
     last(&took).expect("the second walker takes its tag");
     let stowed = send(&mut w, 451, w2(), "test:sort_away", beside);
-    run_to(&mut w, 1_500);
-    let put = last(&stowed);
-    let got = last(&first);
+    // Run on ten ticks at a time, noting the tick by which each act has its final answer.
+    let (mut put, mut got) = (None, None);
+    let mut tick = 451;
+    while tick < 2_000 && (put.is_none() || got.is_none()) {
+        tick += 10;
+        run_to(&mut w, tick);
+        for (rx, at) in [(&stowed, &mut put), (&first, &mut got)] {
+            if at.is_none()
+                && let Some(f) = rx.try_iter().find(|f| answers::progress_of(f).is_none())
+            {
+                let a = answer_in(&f).1.map(|_| ()).map_err(|e| (e, detail_in(&f)));
+                *at = Some((tick, a));
+            }
+        }
+    }
     let on = parent(&w.now(), tag).0;
     w.run.stop();
     println!(
         "#8901 {verb} while the tag is shut away: {got:?}; the put {put:?}; the tag on {on:?}"
     );
+    let ((put_by, put), (got_by, got)) = (put.expect("the put ends"), got.expect("the act ends"));
     put.expect("put on the locker's shelf");
+    assert!(put_by < got_by, "{verb}: shut away by tick {put_by}, before the act ended at {got_by}");
     (got, on)
 }
 
@@ -1548,8 +1562,8 @@ fn shut_away_mid_walk(verb: &str) -> (Result<(), (String, String)>, Option<Id>) 
 /// locker: never taken out of a container the Soul does not see into.
 #[test]
 fn i8901_a_thing_shut_away_mid_walk_ends_the_walk_with_a_true_reason() {
-    for verb in ["test:walk", "test:take"] {
-        let (got, on) = shut_away_mid_walk(verb);
+    let all = ["test:walk", "test:take"].map(|verb| (verb, shut_away_mid_walk(verb)));
+    for (verb, (got, on)) in all {
         let (name, words) = got.expect_err("the thing is out of its sight");
         assert!(
             ["thing-missing", "node-missing"].contains(&name.as_str()),
