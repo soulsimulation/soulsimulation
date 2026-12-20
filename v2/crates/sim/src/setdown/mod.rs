@@ -1138,6 +1138,25 @@ pub fn way_off(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> Option
     slot_now(tree, frame, points, at)?.way_off
 }
 
+/// Where a thing left on `frame`'s seat, one that runs about its thing, is at world time `at`, in the thing's axes, and
+/// whether it rides on with the seat (#8926): what a rider leaves there stays on the seat, where the seat's run has it,
+/// while the run comes to a stop riders get off at ([`way_off`]), there to be put down. A seat with no way off (no stop
+/// in reach, a run that cannot be read, a point nothing gives) carries it nowhere it could be put down: it is left at
+/// the seat's own stand point, as [`under_way`] names it, and only where the entry gives none at the thing's own
+/// origin. None for any slot that does not run.
+pub fn left_on(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> Option<(Vec3, bool)> {
+    slot_course(tree, frame)?;
+    let slot = frame.slot?;
+    let now = slot_now(tree, frame, points, at);
+    Some(match now {
+        Some(s) if s.way_off.is_some() => (s.point, true),
+        _ => (
+            points(frame.node, slot).map_or(Vec3::ZERO, |g| g.stand),
+            false,
+        ),
+    })
+}
+
 /// Where a body at `position` of frame `frame` is at world time `at` in the axes of the frame's own thing: [`body_on`],
 /// refused too while the body may not act from there ([`rests`]): what it rides is under way.
 pub fn in_thing(tree: &Tree, frame: Frame, position: Vec3, points: &Points, at: Micros) -> R<Vec3> {

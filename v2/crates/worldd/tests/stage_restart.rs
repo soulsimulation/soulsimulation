@@ -50,7 +50,9 @@ const WHEEL: [i64; 2] = [8_000, -16_000];
 const CABLE: [i64; 2] = [-22_000, -44_000];
 /// The things of this world: each one's name, its kind, where it stands, mm, and its turn, mdeg. Two bowls mark a spot
 /// each, the one where the piste's place is and the one at the piste's own origin, for a Soul north of it.
-const THINGS: [(&str, &str, [i64; 2], i64); 12] = [
+/// A last bowl lies south of the cable car's mountain station, so the open ground reaches the station (the ground is
+/// cut over the box of what stands on it).
+const THINGS: [(&str, &str, [i64; 2], i64); 13] = [
     ("stage", "stage", AT, 0),
     ("stage_turned", "stage", TURNED, 90_000),
     ("bowl", "bowl", [-2_500, 13_000], 0),
@@ -68,6 +70,7 @@ const THINGS: [(&str, &str, [i64; 2], i64); 12] = [
     ("carousel", "carousel", CAROUSEL, 0),
     ("big_wheel", "big_wheel", WHEEL, 0),
     ("cable_car", "cable_car", CABLE, 0),
+    ("bowl_far", "bowl", [CABLE[0] + 5_000, CABLE[1] - 59_500 - 6_000], 0),
 ];
 /// How many Souls step up.
 const UP: u64 = 3;

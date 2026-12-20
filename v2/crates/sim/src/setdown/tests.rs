@@ -1234,6 +1234,15 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
             at(0, 3_500_000, 6_000_000),
         ],
     );
+    // #8926: across and back by three stops 20 m apart, the last on ground 5 m higher (a mountain's).
+    let three = run(
+        Shape::ThereAndBack,
+        vec![
+            at(3_000_000, 500_000, 0),
+            at(3_000_000, 500_000, 20_000_000),
+            at(3_000_000, 5_500_000, 40_000_000),
+        ],
+    );
     // A run that cannot be read.
     let unread = Value::Uint(7);
     let fields = BTreeMap::from([(
@@ -1243,6 +1252,7 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
             (2, ring),
             (3, high),
             (4, unread),
+            (6, three),
         ])),
     )]);
     let (ground, holder) = (e.ground, e.holder.clone());
@@ -1263,6 +1273,10 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
         3 | 4 => Some(super::Given {
             at: Vec3::new(0, 3_500_000, 0),
             stand: Vec3::new(-1_000_000, 0, 0),
+        }),
+        6 => Some(super::Given {
+            at: Vec3::new(3_000_000, 500_000, 0),
+            stand: Vec3::new(4_000_000, 0, 0),
         }),
         _ => None,
     };
@@ -1338,6 +1352,53 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
     assert!(near(p, free(0, 3_500_000, 0)), "{p:?}");
     assert!(!super::rests(t, in_slot(4), &points, now));
     assert!(super::way_off(t, in_slot(4), &points, now).is_none());
+    // #8926: what a rider leaves on a seat. Under way to a stop riders get off at, it stays on the seat, where the
+    // run has it (the thing's own axes); standing at such a stop too, until the world puts it down there.
+    for (when, z) in [(20, 10_000_000), (35, 20_000_000), (50, 10_000_000)] {
+        let left = super::left_on(t, in_slot(1), &points, when * S).expect("a seat that runs");
+        println!("#8926 across at {when} s: left {left:?}");
+        assert_eq!(
+            left,
+            (Vec3::new(1_000_000, 500_000, z), true),
+            "at {when} s"
+        );
+    }
+    let (p, rides) = super::left_on(t, in_slot(2), &points, 20 * S).expect("a seat that runs");
+    assert!(
+        rides && near(p, Vec3::new(-4_000_000, 3_500_000, 3_000_000)),
+        "{p:?}"
+    );
+    // A seat with no way off (no stop in reach; a run that cannot be read) carries it nowhere: it is left at the
+    // seat's own stand point, never at the thing's origin (main: `Vec3::ZERO`, the thing's middle).
+    for slot in [3, 4] {
+        let left = super::left_on(t, in_slot(slot), &points, 20 * S).expect("a seat with a run");
+        println!("#8926 seat {slot}, no way off: left {left:?}");
+        assert_eq!(left, (Vec3::new(-1_000_000, 0, 0), false), "seat {slot}");
+    }
+    // #8926, pinned (right on main too): three stops across and back. Under way, a rider gets off next at the stop
+    // ahead, on the way out and on the way back down alike; the stop on the rise is at the rise's height, and the last
+    // way down ends at its own stop. (20 s to each next stop at 1 m/s, but 20.6 s up and down the rise; 10 s at each.)
+    for (when, y, z) in [
+        (20, 0, 20_000_000),
+        (50, 5_000_000, 40_000_000),
+        (65, 5_000_000, 40_000_000),
+        (80, 0, 20_000_000),
+        (97, 0, 20_000_000),
+        (115, 0, 0),
+    ] {
+        let off = super::way_off(t, in_slot(6), &points, when * S).expect("a way off");
+        println!("#8926 three stops at {when} s: off at {off:?}");
+        assert_eq!(off, Vec3::new(4_000_000, y, z), "at {when} s");
+        let left = super::left_on(t, in_slot(6), &points, when * S).expect("a seat that runs");
+        assert!(left.1, "at {when} s it rides on: {left:?}");
+    }
+    let r = super::in_thing(t, in_slot(6), Vec3::ZERO, &points, 80 * S).expect_err("under way");
+    let by = free(4_000_000, 0, 20_000_000);
+    let words = format!("by ({}, {}) mm", by.x / 1000, by.z / 1000);
+    println!("#8926 three stops, the way down: {}", r.detail);
+    assert!(r.detail.contains(&words), "{}: {words}", r.detail);
+    // A slot that does not run: nothing of this.
+    assert!(super::left_on(t, in_slot(5), &points, 20 * S).is_none());
     // A body in no slot of the same thing is where it is, run or no run.
     let me = super::body_in_root(
         t,

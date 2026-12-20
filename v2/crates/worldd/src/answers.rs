@@ -6532,8 +6532,9 @@ impl Clock {
     /// #8926: what a rider leaves from a seat that runs about its thing stays on the seat: put in the thing at the
     /// point the seat's run has it at now, with the seat's slot and the seat's own course to ride on by (the third of
     /// each: [`Clock::left_put`] puts it down where the seat's riders get off). Never at once at a stop the seat has
-    /// not come to. A seat whose place nothing gives (an unreadable run, no points from its entry) leaves it at the
-    /// seat's own stand point, and only with none at the thing's middle; the world then puts it down from there.
+    /// not come to. A seat with no way off (no stop in reach, an unreadable run, no points from its entry) leaves it at
+    /// the seat's own stand point ([`sim::setdown::left_on`]), and only with none at the thing's middle; the world then
+    /// puts it down from there, by the same check.
     #[allow(clippy::type_complexity)]
     fn held(&self, body: Id, now: Micros) -> Vec<(Id, Pose, Option<(u64, Option<Value>)>)> {
         let tree = self.replica.tree();
@@ -6560,19 +6561,12 @@ impl Clock {
             .into_iter()
             .chain([(last, birth.position, birth.support)])
             .find_map(|(frame, p, support)| {
-                if let (Some(course), Some(slot)) =
-                    (sim::setdown::slot_course(tree, frame), frame.slot)
-                {
-                    return Some(
-                        match sim::setdown::body_on(tree, frame, Vec3::ZERO, &points, now) {
-                            Ok(at) => (frame.node, at, Some((slot, Some(course)))),
-                            Err(_) => {
-                                let stand =
-                                    points(frame.node, slot).map_or(Vec3::ZERO, |g| g.stand);
-                                (frame.node, stand, Some((slot, None)))
-                            }
-                        },
-                    );
+                if let (Some((at, rides)), Some(slot)) = (
+                    sim::setdown::left_on(tree, frame, &points, now),
+                    frame.slot,
+                ) {
+                    let course = sim::setdown::slot_course(tree, frame).filter(|_| rides);
+                    return Some((frame.node, at, Some((slot, course))));
                 }
                 let mut at = sim::setdown::body_on(tree, frame, p, &points, now).ok()?;
                 // On the surface below a body above it (a jump), not in the air.
