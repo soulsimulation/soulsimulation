@@ -2670,6 +2670,8 @@ impl Engine {
         let kinds = self.kinds.clone();
         self.activities =
             Activities::restore(self.header.clone(), self.rules.clone(), kinds, live, c)?;
+        // #8935: the activities' rules are now a copy of the engine's, with the hands `held_in_hands` filled there.
+        self.held_filled[1] = self.held_filled[0].clone();
         // #6370: an activity that could not take its claims again ends alone at the first tick; a node that did not
         // read is left in the tree, its linked members let go from the first tick as from a withdrawn kind's (#7728,
         // [`Engine::withdraw_members`]). Each is named here.
