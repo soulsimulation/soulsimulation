@@ -15,6 +15,9 @@
 //!   lands in a closed container. Only this process's run is known: after a restart the hider sees it again once it
 //!   takes it out, and until then it is withheld from the hider too (closed, never open, on a doubt).
 //! - **The rule never reads a kind's words or a clock,** only the entries' `closed` sections, the tree and the log.
+//! - **What is said inside** (#8937): a line a hidden body says reaches, of those who would hear it, the Souls every
+//!   closed container above it shows its contents to by its rule, and nobody else. The view tier holds no tree, so it
+//!   asks the same rule ([`keeps_from`]) of the links its log reader has followed ([`Inside::shows_to`]).
 //!
 //! The public stream on disk (V1, #3948) asks as nobody: what is in a closed container is out of its state
 //! ([`Closed::hidden`], [`Closed::hides`]) and its entries ([`Inside`]) until it is taken out (`view_out`).
@@ -42,6 +45,70 @@ enum Rule {
     Owner,
     /// The Souls at the far end of this link type at the container.
     Linked(String),
+}
+
+/// What the audience rule reads of a world: the tree itself ([`Seen`]), or the same facts as a log's reader has
+/// followed them ([`Inside`]). One rule ([`keeps_from`], [`hides_from`]) asks both, so the view tier, which holds no
+/// tree, keeps a line said inside a closed container to exactly those the sync copy shows the speaker to (#8937).
+trait Facts {
+    /// The node `id` is in.
+    fn above(&self, id: Id) -> Option<Id>;
+    /// The audience rule of `id` when it is a closed container.
+    fn rule(&self, id: Id) -> Option<&Rule>;
+    /// Whether a link of plain type `ty` at `container` has `soul` at its far end, a body there counted as its Soul.
+    fn linked(&self, container: Id, ty: &str, soul: Id) -> bool;
+    /// A body's Soul by its `souls:body-of` link; any other id (a Soul, which is no node) is its own.
+    fn soul_of(&self, id: Id) -> Id;
+}
+
+/// Whether `soul` is in the container's rule's audience now.
+fn in_audience(f: &impl Facts, container: Id, rule: &Rule, soul: Id) -> bool {
+    let ty = match rule {
+        Rule::Creator => return false,
+        Rule::Owner => OWNS,
+        Rule::Linked(l) => l.as_str(),
+    };
+    f.linked(container, ty, soul)
+}
+
+/// Whether `thing` is a closed container, or in one at any depth, whose rule's audience leaves out `soul`: every
+/// closed container on the way up counts.
+fn keeps_from(f: &impl Facts, thing: Id, soul: Id) -> bool {
+    // A parent chain is the tree's, so it ends; the bound only guards against a log that loops.
+    std::iter::successors(Some(thing), |id| f.above(*id))
+        .take(4096)
+        .any(|id| f.rule(id).is_some_and(|r| !in_audience(f, id, r, soul)))
+}
+
+/// Whether `id` is in a closed container that keeps it from the Soul of body `body` ([`Closed::hides_from`]).
+fn hides_from(f: &impl Facts, id: Id, body: Id) -> bool {
+    f.above(id)
+        .is_some_and(|up| keeps_from(f, up, f.soul_of(body)))
+}
+
+/// The rule's facts read from the tree.
+struct Seen<'a>(&'a Closed, &'a Tree);
+
+impl Facts for Seen<'_> {
+    fn above(&self, id: Id) -> Option<Id> {
+        self.1.node(self.1.handle(id)?)?.parent()
+    }
+
+    fn rule(&self, id: Id) -> Option<&Rule> {
+        self.0.rule(self.1, id)
+    }
+
+    fn linked(&self, container: Id, ty: &str, soul: Id) -> bool {
+        let tree = self.1;
+        tree.links_at(container)
+            .iter()
+            .filter(|e| plain(tree.ty(e).as_str()) == ty)
+            .any(|e| soul_of(tree, e.other) == soul)
+    }
+
+    fn soul_of(&self, id: Id) -> Id {
+        soul_of(self.1, id)
+    }
 }
 
 /// The closed kinds of a world's entries, by plain kind (`namespace:name`).
@@ -124,25 +191,14 @@ impl Closed {
     /// audience leaves out `soul` (#8745). The hider and the world's creator, whom only the sync thread knows
     /// ([`Withhold`]), are left out too: closed, never open, on a doubt.
     pub(crate) fn keeps_places_from(&self, tree: &Tree, thing: Id, soul: Id) -> bool {
-        if self.kinds.is_empty() {
-            return false;
-        }
-        let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
-        std::iter::successors(Some(thing), up).any(|id| {
-            self.rule(tree, id)
-                .is_some_and(|r| !Closed::in_audience(tree, id, r, soul))
-        })
+        !self.kinds.is_empty() && keeps_from(&Seen(self, tree), thing, soul)
     }
 
     /// Whether `id` is in a closed container whose rule's audience leaves out the Soul of body `body` (#8812): for that
     /// body, a thing that is not there. Every closed container above it counts, whichever it is directly in; the one who
     /// put it there is left out as in [`Closed::keeps_places_from`].
     pub(crate) fn hides_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
-        self.hides(tree, id)
-            && tree
-                .handle(id)
-                .and_then(|h| tree.node(h)?.parent())
-                .is_none_or(|up| self.keeps_places_from(tree, up, soul_of(tree, body)))
+        !self.kinds.is_empty() && hides_from(&Seen(self, tree), id, body)
     }
 
     /// Every node of `tree` in a closed container, at any depth: those [`Closed::hides`].
@@ -163,19 +219,6 @@ impl Closed {
             }
         }
         out
-    }
-
-    /// Whether `soul` is in the container's rule's audience now.
-    fn in_audience(tree: &Tree, container: Id, rule: &Rule, soul: Id) -> bool {
-        let ty = match rule {
-            Rule::Creator => return false,
-            Rule::Owner => OWNS,
-            Rule::Linked(l) => l.as_str(),
-        };
-        tree.links_at(container)
-            .iter()
-            .filter(|e| plain(tree.ty(e).as_str()) == ty)
-            .any(|e| soul_of(tree, e.other) == soul)
     }
 }
 
@@ -281,7 +324,7 @@ impl Withhold {
         let Some(rule) = self.closed.rule(tree, container) else {
             return true;
         };
-        !Closed::in_audience(tree, container, rule, soul)
+        !in_audience(&Seen(&self.closed, tree), container, rule, soul)
     }
 
     /// Whether the record's node (its field 1) is withheld from `asker`: closed, never open, on a doubt, so a record
@@ -585,8 +628,9 @@ pub(crate) fn actor_of_key(key: &Value) -> Option<Actor> {
 /// public state's ([`Closed::hidden`]).
 #[derive(Default)]
 pub struct Inside {
-    kinds: BTreeSet<String>,
-    containers: BTreeSet<Id>,
+    /// The closed kinds, and the closed containers there are, each with its audience rule.
+    kinds: BTreeMap<String, Rule>,
+    containers: BTreeMap<Id, Rule>,
     /// Each node's parent, and each parent's children (for a removal's subtree), as the log has them: the frame of a
     /// create's pose, and of a transfer's leave (a reparent keeps its parent).
     parent: BTreeMap<Id, Id>,
@@ -599,14 +643,101 @@ pub struct Inside {
     /// its ends are in the open the public's state has it, and its ending is told as any link's.
     /// One goes from here with a removed end. One whose end settles in another zone stays until it is ended, if ever.
     unseen: BTreeMap<Id, [Id; 2]>,
+    /// The links a container's audience is read from (#8937), as the tree holds them: each link with an end at a
+    /// closed container, and each `souls:body-of` link, with its plain type and its ends; and the same by end. One
+    /// ends with its `Unlink`, or with either end removed or settled in another zone.
+    links: BTreeMap<Id, (String, [Id; 2])>,
+    links_at: BTreeMap<Id, BTreeSet<Id>>,
+}
+
+/// The rule's facts as the log's reader has followed them. A body with two Souls by its links is nobody's: closed,
+/// never open, on a doubt.
+impl Facts for Inside {
+    fn above(&self, id: Id) -> Option<Id> {
+        self.parent.get(&id).copied()
+    }
+
+    fn rule(&self, id: Id) -> Option<&Rule> {
+        self.containers.get(&id)
+    }
+
+    fn linked(&self, container: Id, ty: &str, soul: Id) -> bool {
+        self.far_ends(container, ty)
+            .any(|other| self.soul_of(other) == soul)
+    }
+
+    fn soul_of(&self, id: Id) -> Id {
+        if !self.parent.contains_key(&id) {
+            return id;
+        }
+        let mut souls = self.far_ends(id, BODY_OF);
+        match (souls.next(), souls.next()) {
+            (Some(soul), None) => soul,
+            _ => id,
+        }
+    }
 }
 
 impl Inside {
     pub fn new(closed: &Closed) -> Inside {
         Inside {
-            kinds: closed.kinds.keys().cloned().collect(),
+            kinds: closed.kinds.clone(),
             ..Inside::default()
         }
+    }
+
+    /// The far ends of the links of plain type `ty` kept at `end`, each link's once.
+    fn far_ends<'a>(&'a self, end: Id, ty: &'a str) -> impl Iterator<Item = Id> + 'a {
+        let links = self.links_at.get(&end).into_iter().flatten();
+        links
+            .filter_map(|l| self.links.get(l))
+            .filter(move |(t, _)| t == ty)
+            .map(move |(_, ends)| ends[usize::from(ends[0] == end)])
+    }
+
+    /// Keeps a link the audience rule may read: one at a closed container, or one that names a body's Soul.
+    fn link(&mut self, link: Id, ty: &str, ends: [Id; 2]) {
+        let ty = plain(ty);
+        if ty != BODY_OF && !ends.iter().any(|n| self.containers.contains_key(n)) {
+            return;
+        }
+        self.unlink(link);
+        self.links.insert(link, (ty.to_owned(), ends));
+        for end in ends {
+            self.links_at.entry(end).or_default().insert(link);
+        }
+    }
+
+    fn unlink(&mut self, link: Id) {
+        let Some((_, ends)) = self.links.remove(&link) else {
+            return;
+        };
+        for end in ends {
+            if let Some(at) = self.links_at.get_mut(&end) {
+                at.remove(&link);
+                if at.is_empty() {
+                    self.links_at.remove(&end);
+                }
+            }
+        }
+    }
+
+    /// Whether `node` is in a closed container that keeps it from the Soul of body `body`: [`Closed::hides_from`]'s
+    /// rule, asked of the log as followed so far (#8937). A node in the open is hidden from nobody.
+    #[cfg(test)]
+    fn hides_from(&self, node: Id, body: Id) -> bool {
+        hides_from(self, node, body)
+    }
+
+    /// Whether `node` is in a closed container, and every closed container above it shows what it holds to `soul`: who
+    /// besides its speaker is sent a line said from inside (#8937). The rule's audience alone, as
+    /// [`Closed::hides_from`] has it: the one who put a thing in and the world's creator are the sync thread's to
+    /// know, and are not counted here.
+    pub fn shows_to(&self, node: Id, soul: Id) -> bool {
+        self.hides(node)
+            && self
+                .above(node)
+                .is_some_and(|up| !keeps_from(self, up, soul))
     }
 
     /// How many nodes are between `node` (counted) and the closed container above it; `None` when none is.
@@ -615,7 +746,7 @@ impl Inside {
         // A parent chain is the tree's, so it ends; the bound only guards against a log that loops.
         for n in 1..=4096 {
             let p = *self.parent.get(&at)?;
-            if self.containers.contains(&p) {
+            if self.containers.contains_key(&p) {
                 return Some(n);
             }
             at = p;
@@ -674,6 +805,10 @@ impl Inside {
                 }
             }
             self.containers.remove(&n);
+            // Its links go with it, as the tree ends a removed node's; a body settled elsewhere is no Soul's here.
+            for l in self.links_at.get(&n).cloned().into_iter().flatten() {
+                self.unlink(l);
+            }
         }
         gone
     }
@@ -686,14 +821,21 @@ impl Inside {
         let mut todo = vec![tree.root()];
         while let Some(h) = todo.pop() {
             let Some(n) = tree.node(h) else { continue };
-            if self.kinds.contains(plain(n.kind().as_str())) {
-                self.containers.insert(n.id());
+            if let Some(rule) = self.kinds.get(plain(n.kind().as_str())) {
+                self.containers.insert(n.id(), rule.clone());
             }
             for &c in tree.children(h).unwrap_or_default() {
                 if let Some(child) = tree.node(c) {
                     self.set_parent(child.id(), Some(n.id()));
                 }
                 todo.push(c);
+            }
+        }
+        // The links the audience rule reads, as the world was built: every node's are offered, and `link` keeps those
+        // at a closed container and those that name a body's Soul.
+        for node in self.parent.keys().copied().collect::<Vec<Id>>() {
+            for e in tree.links_at(node) {
+                self.link(e.link, tree.ty(e).as_str(), [node, e.other]);
             }
         }
         // The links at what is inside as the world was built: the public's copy began without them.
@@ -779,8 +921,8 @@ impl Inside {
             Change::Create {
                 node, kind, pose, ..
             } => {
-                if self.kinds.contains(plain(kind.as_str())) {
-                    self.containers.insert(*node);
+                if let Some(rule) = self.kinds.get(plain(kind.as_str())) {
+                    self.containers.insert(*node, rule.clone());
                 }
                 self.set_parent(*node, Some(pose.frame.node));
                 self.under(*node, about)
@@ -799,7 +941,8 @@ impl Inside {
             | Change::Rows { node, .. } => self.under(*node, about),
             Change::Motion(m) => self.under(m.node, about),
             // A link with an end inside names that end (#8861).
-            Change::Link { link, ends, .. } => {
+            Change::Link { link, ty, ends, .. } => {
+                self.link(*link, ty.as_str(), *ends);
                 let hit = ends
                     .iter()
                     .fold(false, |hit, n| self.under(*n, about) | hit);
@@ -811,6 +954,7 @@ impl Inside {
             // The end of a link nobody was told of names the link, which is all it says: kept as its making was, and
             // about whichever of its ends is still inside (#8938).
             Change::Unlink { link } => {
+                self.unlink(*link);
                 let ends = self.unseen.remove(link);
                 let ends = ends.iter().flatten();
                 ends.fold(false, |hit, n| self.under(*n, about) | hit)
@@ -828,7 +972,7 @@ mod tests {
     use replica::encode::Name;
     use replica::ids::Scope;
     use replica::pose::{Frame, HandOff, Owner, Pose, Quat, Support, Vec3};
-    use replica::world_model::{Audience, End};
+    use replica::world_model::{Audience, End, show};
 
     /// The fixture's generic container, made closed here: any enclosed place a body may stand in (a wardrobe, a tent).
     const BOX: &str =
@@ -1211,5 +1355,257 @@ mod tests {
         assert!(inside.apply(&changes(key, vec![Change::Remove { node: key }])));
         assert!(inside.unseen.is_empty());
         assert_eq!(inside.apply_about(&unlink(room)), None);
+    }
+
+    /// A tree and the log's reader fed the same parts, for the one audience rule asked of each (#8937).
+    struct Both {
+        h: Header,
+        tree: Tree,
+        closed: Closed,
+        inside: Inside,
+    }
+
+    impl Both {
+        /// A world whose crates show their contents to their `souls:opener` links and whose keys, closed too, to
+        /// their owners.
+        fn new() -> Both {
+            let h = header();
+            let root = h
+                .kinds
+                .iter()
+                .find(|k| k.as_str().starts_with("souls:place@"));
+            let mut tree = Tree::start(h.zone, root.unwrap().clone());
+            let base = FIXTURES.iter().find(|(n, _)| *n == "0-base").unwrap().1;
+            tree.apply(&h, &Part::read(&fixture_bytes(base).unwrap()).unwrap())
+                .unwrap();
+            let rule = |r: &str| {
+                let json = format!(r#"{{"closed": {{"audience": {r}, "fields": []}}}}"#);
+                replica::rules::json::parse(&json).unwrap()
+            };
+            let closed = Closed::of(&[
+                (
+                    "souls:crate".to_owned(),
+                    rule(r#"{"rule": "linked", "link": "opener"}"#),
+                ),
+                ("souls:key".to_owned(), rule(r#"{"rule": "owner"}"#)),
+            ]);
+            let mut inside = Inside::new(&closed);
+            inside.seed(&tree);
+            Both {
+                h,
+                tree,
+                closed,
+                inside,
+            }
+        }
+
+        /// One part of `effects`, to the tree and, entry by entry, to the log's reader.
+        fn apply(&mut self, effects: Vec<Effect>) {
+            let p = part(&self.h, self.tree.next(), effects);
+            for e in &p.effects {
+                self.inside.apply(e);
+            }
+            self.tree.apply(&self.h, &p).unwrap();
+        }
+
+        /// The tree's answer and the log reader's to [`Closed::hides_from`] are the same for every pair of `ids`, and
+        /// so is the answer of a reader begun from the tree as it stands (a world resumed).
+        fn agree(&self, ids: &[Id], when: &str) {
+            let mut seeded = Inside::new(&self.closed);
+            seeded.seed(&self.tree);
+            for &node in ids {
+                for &body in ids {
+                    let want = self.closed.hides_from(&self.tree, node, body);
+                    let pair = format!("{when}: {} from {}", show(node), show(body));
+                    assert_eq!(self.inside.hides_from(node, body), want, "{pair}");
+                    assert_eq!(seeded.hides_from(node, body), want, "{pair}, seeded");
+                    let soul = soul_of(&self.tree, body);
+                    let shown = self.closed.hides(&self.tree, node) && !want;
+                    assert_eq!(self.inside.shows_to(node, soul), shown, "{pair}, shown");
+                }
+            }
+        }
+    }
+
+    fn make(node: Id, kind: &str, pose: Pose) -> Change {
+        Change::Create {
+            node,
+            kind: Name::new(kind).unwrap(),
+            pose,
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }
+    }
+
+    fn link(link: Id, ty: &str, ends: [Id; 2]) -> Change {
+        Change::Link {
+            link,
+            ty: Name::new(ty).unwrap(),
+            ends,
+            owner: End::First,
+            audience: Audience::Everyone,
+        }
+    }
+
+    /// The world's hand-off of `node` to `to`: its leave and its arrive.
+    fn hand(h: &Header, transfer: Id, node: Id, to: Pose) -> Vec<Effect> {
+        let leave = TransferRec::Leave {
+            transfer,
+            node,
+            lineage: h.lineage,
+            zone: h.zone,
+            pose: to,
+        };
+        let arrive = TransferRec::Arrive {
+            transfer,
+            carried: Vec::new(),
+        };
+        vec![
+            entry(node, Body::Transfer(leave)),
+            entry(to.frame.node, Body::Transfer(arrive)),
+        ]
+    }
+
+    #[test]
+    /// #8937: who a closed container shows a hidden body to follows its links as the log makes and ends them, and the
+    /// log's reader answers as the tree does at every step. One looks in by its body, a second by its Soul; the first
+    /// stops; the first looks again and its body is removed; the hider steps out and hides again.
+    fn the_logs_reader_answers_who_sees_inside_as_the_tree_does_while_the_audience_changes() {
+        let mut b = Both::new();
+        let zone = b.h.zone;
+        let id = |n: u64| Id::new(zone.scope(), 8_937_000 + n).unwrap();
+        let soul = |n: u64| Id::new(Scope([9; 16]), n).unwrap();
+        let (crate_, hider, first, second) = (id(1), id(2), id(3), id(4));
+        let all = [
+            crate_,
+            hider,
+            first,
+            second,
+            soul(1),
+            soul(2),
+            soul(3),
+            zone,
+        ];
+        b.apply(vec![changes(
+            zone,
+            vec![
+                make(crate_, BOX, pose(zone, None)),
+                make(hider, BODY, pose(zone, None)),
+                make(first, BODY, pose(zone, None)),
+                make(second, BODY, pose(zone, None)),
+                link(id(11), BODY_OF, [hider, soul(1)]),
+                link(id(12), BODY_OF, [first, soul(2)]),
+                link(id(13), BODY_OF, [second, soul(3)]),
+            ],
+        )]);
+        b.agree(&all, "in the open");
+        assert!(!b.inside.shows_to(hider, soul(2)), "nothing is inside");
+        b.apply(hand(&b.h, id(20), hider, pose(crate_, Some(2))));
+        b.agree(&all, "hidden");
+        assert!(b.inside.hides_from(hider, first) && b.inside.hides_from(hider, second));
+        b.apply(vec![changes(
+            crate_,
+            vec![link(id(30), "souls:opener", [crate_, first])],
+        )]);
+        b.agree(&all, "the first looks in");
+        assert!(b.inside.shows_to(hider, soul(2)) && !b.inside.shows_to(hider, soul(3)));
+        b.apply(vec![changes(
+            crate_,
+            vec![link(id(31), "souls:opener", [crate_, soul(3)])],
+        )]);
+        b.agree(&all, "the second looks in");
+        assert!(b.inside.shows_to(hider, soul(2)) && b.inside.shows_to(hider, soul(3)));
+        b.apply(vec![changes(crate_, vec![Change::Unlink { link: id(30) }])]);
+        b.agree(&all, "the first stops");
+        assert!(!b.inside.shows_to(hider, soul(2)) && b.inside.shows_to(hider, soul(3)));
+        // A link of another type at the container shows nobody anything.
+        b.apply(vec![changes(
+            crate_,
+            vec![link(id(32), OWNS, [crate_, first])],
+        )]);
+        b.agree(&all, "the first owns it");
+        assert!(!b.inside.shows_to(hider, soul(2)));
+        // The first looks again, and its body is removed: its link went with it.
+        b.apply(vec![changes(
+            crate_,
+            vec![link(id(33), "souls:opener", [crate_, first])],
+        )]);
+        b.agree(&all, "the first looks again");
+        assert!(b.inside.shows_to(hider, soul(2)));
+        b.apply(vec![changes(first, vec![Change::Remove { node: first }])]);
+        b.agree(&all, "the first is gone");
+        assert!(!b.inside.shows_to(hider, soul(2)) && !b.inside.links_at.contains_key(&first));
+        // Out and in again: in the open nobody is asked, and the second still looks in after.
+        b.apply(hand(&b.h, id(21), hider, pose(zone, None)));
+        b.agree(&all, "stepped out");
+        assert!(
+            !b.inside.shows_to(hider, soul(3)),
+            "in the open, not inside"
+        );
+        b.apply(hand(&b.h, id(22), hider, pose(crate_, Some(2))));
+        b.apply(vec![changes(crate_, vec![Change::Unlink { link: id(31) }])]);
+        b.agree(&all, "hidden again, shut");
+        assert!(!b.inside.shows_to(hider, soul(3)));
+    }
+
+    #[test]
+    /// #8937: every closed container above a thing counts. A body in a closed key in a crate is shown only to a Soul
+    /// both show their contents to; the log's reader answers as the tree does.
+    fn the_logs_reader_asks_every_closed_container_above() {
+        let mut b = Both::new();
+        let zone = b.h.zone;
+        let id = |n: u64| Id::new(zone.scope(), 8_937_100 + n).unwrap();
+        let soul = |n: u64| Id::new(Scope([9; 16]), n).unwrap();
+        let (crate_, key, hider, looker) = (id(1), id(2), id(3), id(4));
+        let all = [crate_, key, hider, looker, soul(1), soul(2), zone];
+        b.apply(vec![changes(
+            zone,
+            vec![
+                make(crate_, BOX, pose(zone, None)),
+                make(key, THING, pose(crate_, Some(1))),
+                make(hider, BODY, pose(key, Some(1))),
+                make(looker, BODY, pose(zone, None)),
+                link(id(11), BODY_OF, [hider, soul(1)]),
+                link(id(12), BODY_OF, [looker, soul(2)]),
+                link(id(30), "souls:opener", [crate_, looker]),
+            ],
+        )]);
+        b.agree(&all, "the outer shows");
+        assert!(b.inside.shows_to(key, soul(2)), "the key itself is shown");
+        assert!(
+            !b.inside.shows_to(hider, soul(2)),
+            "what the key holds is not"
+        );
+        b.apply(vec![changes(key, vec![link(id(31), OWNS, [key, looker])])]);
+        b.agree(&all, "both show");
+        assert!(b.inside.shows_to(hider, soul(2)));
+        b.apply(vec![changes(crate_, vec![Change::Unlink { link: id(30) }])]);
+        b.agree(&all, "the inner alone shows");
+        assert!(!b.inside.shows_to(hider, soul(2)));
+    }
+
+    #[test]
+    /// #8937: on a doubt, closed. A body two Souls are linked to as theirs is nobody's to the log's reader, so a link
+    /// to it shows nobody the contents.
+    fn a_body_of_two_souls_sees_into_nothing() {
+        let id = |n| Id::new(Scope([0x89; 16]), n).unwrap();
+        let (room, crate_, key, body, one, two) = (id(1), id(2), id(3), id(4), id(5), id(6));
+        let rule =
+            r#"{"closed": {"audience": {"rule": "linked", "link": "opener"}, "fields": []}}"#;
+        let rule = replica::rules::json::parse(rule).unwrap();
+        let mut inside = Inside::new(&Closed::of(&[("souls:crate".to_owned(), rule)]));
+        let made = vec![
+            make(crate_, BOX, pose(room, None)),
+            make(key, THING, pose(crate_, Some(1))),
+            make(body, BODY, pose(room, None)),
+            link(id(11), BODY_OF, [body, one]),
+            link(id(20), "souls:opener", [crate_, body]),
+        ];
+        inside.apply(&changes(room, made));
+        assert!(inside.shows_to(key, one));
+        inside.apply(&changes(room, vec![link(id(12), BODY_OF, [body, two])]));
+        assert!(!inside.shows_to(key, one) && !inside.shows_to(key, two));
+        inside.apply(&changes(room, vec![Change::Unlink { link: id(11) }]));
+        assert!(inside.shows_to(key, two) && !inside.shows_to(key, one));
     }
 }

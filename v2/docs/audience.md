@@ -68,6 +68,11 @@ removal end to end (W7) and who may act (F6) are not here.
    reach, 12 m. The speaker's own copy says whether that Soul heard: the line reached it, in reach; not that its agent
    has read it. Of a Soul hidden in a closed container, which still hears, that copy says nothing. A line said to what is
    no body there is refused `say.to-not-a-body`, whatever it is.
+   A line said from inside a closed container (a Soul hiding in a wardrobe) is heard, of those who would hear it,
+   only by the Souls that every closed container above the speaker shows its contents to, by the container's own
+   `closed` audience rule as the log stands at that line: one who opened it hears, until it is shut or the speaker
+   steps out, and nobody else does, however near (#8937). The speaker's own copy counts those who heard. The public
+   stream and the saved bundles never carry such a line (rule 3).
 5. **Account ids stay out of the log.** An actor is a Soul, a creator's principal id or the world (T6 rule 6).
    Re-checking links at a node when its audience changes (T2 rule 11) is the commit's (K3); it never rewrites a
    record.
