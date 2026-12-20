@@ -130,6 +130,33 @@ fn i9074_a_class_that_fits_the_door_but_not_the_stair_is_not_named() {
         }
     }
     let said = said.expect("an answer within 60 s");
+    let cb = bodies.runner.controller.body(id(1)).cloned().unwrap();
+    for size in [Size::Giant, Size::Large, Size::Medium, Size::Standard] {
+        let r = bodies
+            .town
+            .view_for_size(size)
+            .map(|v| v.plan(&cb, up, top).map(|legs| legs.len()));
+        println!(
+            "diag {}: {:?}",
+            size.name(),
+            r.map(|r| r.map_err(|e| format!("{}: {}", e.name, e.detail)))
+        );
+    }
+    let legs = bodies
+        .town
+        .view_for_size(Size::Standard)
+        .unwrap()
+        .plan(&cb, up, top)
+        .unwrap();
+    println!(
+        "diag narrow for giant: {:?}; links {:?}",
+        bodies
+            .town
+            .view_for_size(Size::Giant)
+            .unwrap()
+            .too_narrow_on(&legs),
+        legs.iter().filter_map(|l| l.link).collect::<Vec<_>>()
+    );
     println!("giant, to the stair's top: {said:?}");
     let e = said.expect_err("a giant cannot go in");
     for words in [
