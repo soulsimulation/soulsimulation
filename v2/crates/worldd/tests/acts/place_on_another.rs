@@ -1462,11 +1462,48 @@ fn i8901_a_lift_of_a_hidden_load_is_answered_as_not_there() {
     assert_ne!(got, Err("thing-missing".to_owned()), "the owners' crew");
 }
 
-/// #8901, the third path: what the first walker is told, and where the tag ends, when it walks (or comes to take) the
-/// second walker's tag from 10 m off, and meanwhile the second walker picks the tag up and, through a sorting table
-/// beside it, puts it on the shelf of its own closed locker, which the first walker's Soul does not see into. Answer of
-/// the first walker's act, its words, and the tag's parent.
-fn shut_away_mid_walk(verb: &str) -> (Result<(), (String, String)>, Option<Id>) {
+impl Laid {
+    /// [`Laid::from`] with the closed containers known to the walks too, as `worldd serve` gives them (#8513): a walk
+    /// never goes to, measures to or turns to a thing in one its Soul does not see into.
+    fn closed_walks(made: Replica) -> Laid {
+        let closed = || {
+            let Json::Obj(all) = with_these() else {
+                unreachable!("the entries")
+            };
+            worldd::closed::Closed::of(&all)
+        };
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.lockstep = true;
+        cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+            walkers(town()).map(|mut b| {
+                b.closed = std::sync::Arc::new(closed());
+                b
+            })
+        }));
+        cfg.engine = Some((tree_rules(), Vec::new()));
+        cfg.closed = closed();
+        let rules = Rules {
+            kinds: with_these().into(),
+            moves: Json::Obj(Vec::new()),
+        };
+        let store = Mem::with(Vec::new());
+        let world =
+            answers::start(made.frozen(), rules, store.clone(), cfg).expect("the world starts");
+        let run = Run {
+            world,
+            store,
+            path: std::path::PathBuf::new(),
+        };
+        Laid { run, made, sent: 0 }
+    }
+}
+
+/// #8901, the third path: what the first walker is told, and where the tag ends, when it walks to the second walker's
+/// tag from 10 m off, and meanwhile the second walker picks the tag up and, through a sorting table beside it, puts it
+/// on the shelf of its own closed locker, which the first walker's Soul does not see into. The answer of the walk, and
+/// the tag's parent.
+fn shut_away_mid_walk() -> (Result<(), (String, String)>, Option<Id>) {
+    let verb = "test:walk";
     let (locker, tag, beside) = (id(150), tags()[1], id(170));
     let more = vec![
         create(locker, LOCKER, ground(), spot(2_900_000, 1_400_000)),
@@ -1482,7 +1519,7 @@ fn shut_away_mid_walk(verb: &str) -> (Result<(), (String, String)>, Option<Id>) 
             },
         ),
     ];
-    let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
+    let mut w = Laid::closed_walks(laid_out(false, &[], more));
     w.one_at(
         (1, 400),
         w1(),
@@ -1557,19 +1594,15 @@ fn shut_away_mid_walk(verb: &str) -> (Result<(), (String, String)>, Option<Id>) 
     (got, on)
 }
 
-/// #8901, the third path: a container shut on a thing while a Soul walks to it. The walk, or the take whose walk it is,
-/// ends refused with the name of a thing not in its world, saying nothing of where it is, and the tag stays in the
-/// locker: never taken out of a container the Soul does not see into.
+/// #8901, the third path: a container shut on a thing while a Soul walks to it (the second walker puts it in its own
+/// closed locker). The walk ends refused by the name a walk to a node out of the Soul's copy gets (#8812), saying
+/// nothing of where the thing is. A take cannot be overtaken so: its thing is kept for it while it walks
+/// (`thing-reserved` to the second walker).
 #[test]
 fn i8901_a_thing_shut_away_mid_walk_ends_the_walk_with_a_true_reason() {
-    let all = ["test:walk", "test:take"].map(|verb| (verb, shut_away_mid_walk(verb)));
-    for (verb, (got, on)) in all {
-        let (name, words) = got.expect_err("the thing is out of its sight");
-        assert!(
-            ["thing-missing", "node-missing"].contains(&name.as_str()),
-            "{verb}: {name}: {words}"
-        );
-        assert!(!words.contains(" mm"), "{verb}: no distance: {words}");
-        assert_eq!(on, Some(id(150)), "{verb}: the tag stays in the locker");
-    }
+    let (got, on) = shut_away_mid_walk();
+    assert_eq!(on, Some(id(150)), "the tag is in the locker");
+    let (name, words) = got.expect_err("the thing is out of its sight");
+    assert_eq!(name, "node-missing", "{words}");
+    assert_eq!(words, replica::world_model::show(tags()[1]), "no distance, no place");
 }
