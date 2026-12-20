@@ -262,23 +262,37 @@ fn read_where_they_rest(
         let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
             continue;
         };
+        let t0 = std::time::Instant::now();
         let (kind, fields) = (n.kind().as_str(), n.fields());
         let Some(entry) = entry_of(tree, entries, kind, fields) else {
             continue;
         };
+        let t1 = std::time::Instant::now();
         let (mut places, own, holds) = declared(tree, ground, thing, kind, fields, entry.as_ref());
         if places.is_empty() {
             continue;
         }
+        let t2 = std::time::Instant::now();
         let buildings = buildings.get_or_insert_with(|| town.buildings.clone());
+        let t3 = std::time::Instant::now();
         let on = town.ground;
         let view = town.view();
+        let t4 = std::time::Instant::now();
         for p in &mut places {
             let floor_y = p.point.y - p.place.height;
             crate::places::stand_clear(&view, buildings, on, p, floor_y);
         }
+        let t5 = std::time::Instant::now();
+        let n_places = places.len();
         if !slots.follow(thing, places) {
             continue;
+        }
+        let t6 = std::time::Instant::now();
+        if std::env::var_os("READ_AGAIN_TIMES").is_some() {
+            eprintln!(
+                "TIMES entry {:?} declared {:?} clone {:?} view {:?} stand_clear {:?} ({n_places} places) follow {:?}",
+                t1 - t0, t2 - t1, t3 - t2, t4 - t3, t5 - t4, t6 - t5
+            );
         }
         slots.footprint(thing, own);
         for (slot, line, grips) in holds {
