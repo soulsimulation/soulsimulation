@@ -446,8 +446,19 @@ enum Want {
 #[test]
 fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
     let mut r = Run::open("own");
-    // A building's floors (the upper floor and the room under it) are #8898's: in this world no set-down fits at a
-    // point inside the building on main either, `here` included, so those rows are left out until it is found.
+    // #8898: a place on the test world's building's upper floor (storey 1), north of its corridor; in the building's
+    // own frame, mm, as `i8898_set_down_here_in_a_turned_building_lands_where_the_soul_stands` stands.
+    let in_building = |p: [i64; 3]| {
+        let w = in_world(
+            &r.im.tree,
+            r.id("building"),
+            Vec3::new(p[0] * 1_000, p[1] * 1_000, p[2] * 1_000),
+        )
+        .expect("the building is placed");
+        [w.x / 1_000, w.z / 1_000]
+    };
+    let upstairs = in_building([500, STOREY, 3_500]);
+    let upper = r.place(upstairs, Some(("building", Some(1))));
     let high = r.place([HIGH[0] + 2_300, HIGH[1]], Some(("high", Some(0))));
     // On the high deck 0.7 m in from its stepped edge, the steps 0.5 m off: the Soul on the ground beside the steps.
     let by_steps = r.place([HIGH[0] + 1_000, HIGH[1] + 3_300], Some(("high", Some(0))));
@@ -457,7 +468,7 @@ fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
     let part = r.place([800, 8_000], Some(("bowl_13", None)));
     let off = |m: [i64; 2]| [m[0] + 3_500, 0, m[1]];
     use Want::{On, Refused};
-    let rows: [Row; 7] = [
+    let rows: [Row; 9] = [
         (
             "a deck 1.6 m up, storey 0; the Soul on it",
             high,
@@ -507,6 +518,20 @@ fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
             ("ground", [0, 0, 9_000]),
             On("ground", 0),
         ),
+        (
+            "a building's upper floor, storey 1; the Soul on it",
+            upper,
+            0,
+            ("building/floor-1", [-900, STOREY, 3_500]),
+            On("building/floor-1", STOREY),
+        ),
+        (
+            "the same; the Soul in the room under it",
+            upper,
+            1,
+            ("building/floor-0", [500, 0, 3_500]),
+            Refused("out-of-reach"),
+        ),
     ];
     let mut wrong = Vec::new();
     for (what, place, who, from, want) in rows {
@@ -528,6 +553,15 @@ fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
         if !right {
             wrong.push(format!("{what}: {said}"));
         }
+    }
+    // #8898: from the room under it, the place to stand for the upper floor's place is on that floor (the storey), as a
+    // fact and in the words.
+    let s = STAND.with(std::cell::Cell::get);
+    println!("#8886 | the upper floor from the room under it: field 9 {s:?} |");
+    if s.map(|s| s.on) != Some(r.id("building/floor-1")) {
+        wrong.push(format!(
+            "from the room under the upper floor: field 9 {s:?}"
+        ));
     }
     // Two crates put in one place on the deck: the first stands at the place's middle and cuts the deck there, and the
     // second still goes onto the deck, beside it, not refused for want of a floor.
