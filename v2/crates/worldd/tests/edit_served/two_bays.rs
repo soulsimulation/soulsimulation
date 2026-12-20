@@ -1693,9 +1693,9 @@ fn i9084_a_helper_with_full_hands_holds_nothing_and_the_last_holder_holds_on() {
     );
     // R92: the member with no hands on the frame is named, with its next step.
     assert!(
-        words
-            .iter()
-            .any(|w| w.contains(&show(helper)) && w.contains("frees its hands and takes hold")),
+        words.iter().any(|w| w.contains(&show(helper))
+            && w.contains("frees its hands (hands:set-down) and asks part:unseat with this crew")
+            && w.len() <= 240),
         "names the helper: {words:?}"
     );
     let held = r.holds(crew).expect("the crew's holds");
@@ -1725,4 +1725,18 @@ fn i9084_a_helper_with_full_hands_holds_nothing_and_the_last_holder_holds_on() {
         Some(body_of(&r.w, r.w.souls[2])),
         "the joist still in Soul 3's hands"
     );
+    // R101: the step the words give. Soul 3 puts the joist down and asks part:unseat with the crew: Souls 2 and 3 take
+    // frame 1 out of its slot together, and Soul 2's kept leave then goes through, the frame set down.
+    let got = r.hands[2].act("hands:set-down", joist, BTreeMap::new());
+    r.ok(&got, "Soul 3 puts the joist down");
+    let got = r.hands[2].act("part:unseat", crew, BTreeMap::from([(1, frame.to_value())]));
+    println!("#9084 Soul 3 asks part:unseat with the crew: {got:?}");
+    r.ok(&got, "Souls 2 and 3 take frame 1 out together");
+    pass(&r.w, Duration::from_secs(15));
+    let gone = socket_end(&mut r.hands[1].s);
+    let laid = where_is(&r.w, frame);
+    println!("#9084 then Soul 2's leave: {gone:?}; frame 1 in {laid:?}");
+    assert_ne!(laid.0, seated.0, "frame 1 out of its slot");
+    assert_eq!(gone.kind, 1, "Soul 2's kept leave goes through: {gone:?}");
+    assert_eq!(laid.0, Some(r.w.ground), "frame 1 set down on the ground");
 }

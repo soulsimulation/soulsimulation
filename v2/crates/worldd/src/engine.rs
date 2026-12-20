@@ -3467,26 +3467,28 @@ impl Engine {
                 // joined with its hands full is no holder, so the last holder lays the part down alone.
                 let kept_step = self.leave_waits.contains_key(&a.id);
                 // Where no member's hands are on it (a hold whose holds name nobody), every member present counts.
-                let alone = |activity: Id, members: &[replica::activity::Member], part: Id| {
-                    let here: Vec<Id> = members
-                        .iter()
-                        .map(|m| m.body)
-                        .filter(|b| c.body(*b).is_some())
-                        .collect();
-                    match holders_on(&tree, activity, part) {
-                        Some(on) if kept_step && here.iter().any(|b| on.contains(b)) => {
-                            here.into_iter().filter(|b| on.contains(b)).collect()
+                let alone =
+                    |activity: Id, members: &[replica::activity::Member], part: Option<Id>| {
+                        let here: Vec<Id> = members
+                            .iter()
+                            .map(|m| m.body)
+                            .filter(|b| c.body(*b).is_some())
+                            .collect();
+                        match part.and_then(|p| holders_on(&tree, activity, p)) {
+                            Some(on) if kept_step && here.iter().any(|b| on.contains(b)) => {
+                                here.into_iter().filter(|b| on.contains(b)).collect()
+                            }
+                            _ => here,
                         }
-                        _ => here,
-                    }
-                };
+                    };
                 if a.verb == Verb::Unseat
                     && let Some(activity) = a.target
                     && let Some(members) = self.activities.members(activity)
-                    && let Ok(part) = param_id(&a.params, 1, "take-needs-a-part")
-                    && let [m] = alone(activity, members, part).as_slice()
+                    && let [m] =
+                        alone(activity, members, param_id(&a.params, 1, "").ok()).as_slice()
                     && *m == a.body
                 {
+                    let part = param_id(&a.params, 1, "take-needs-a-part")?;
                     return self.lay_down(
                         &mut tree,
                         c,
@@ -7875,15 +7877,21 @@ impl Engine {
                         })
                     })
                     .unwrap_or_default();
+                // R101: one body named, one that everyone may see, else "someone"; its next step an act that works.
+                let seen = |b: &Id| {
+                    tree.handle(*b)
+                        .and_then(|h| tree.node(h))
+                        .is_some_and(|n| n.audience() == replica::world_model::Audience::Everyone)
+                };
+                let who = idle
+                    .iter()
+                    .find(|b| seen(b))
+                    .map_or("someone".to_owned(), |b| show(*b));
                 match idle.first() {
-                    Some(first) => format!(
-                        "{}: no side clear of walls and parts; {} in this crew {} no hands on it; next: {} frees its \
-                         hands and takes hold, then the crew takes it down together (part:unseat), or {} cancels its \
-                         leave and holds on",
+                    Some(_) => format!(
+                        "{}: no side clear of walls and parts; {who} in this crew has no hands on it; next: {who} \
+                         frees its hands (hands:set-down) and asks part:unseat with this crew, or {} cancels its leave",
                         show(part),
-                        named(tree, &idle),
-                        if idle.len() == 1 { "has" } else { "have" },
-                        show(*first),
                         show(holder)
                     ),
                     None => format!(
