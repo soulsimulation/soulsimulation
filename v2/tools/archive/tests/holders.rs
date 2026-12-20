@@ -5,7 +5,8 @@ use archive::{changes, script};
 
 /// The whole store of random histories, live, over a restart and made again: the sums are of the build that searched
 /// every link for each change (main at f504917afa). History 5 is left out: from main's engine
-/// it did not finish in four minutes (see #8851).
+/// it did not finish in four minutes (see #8851). #8942: histories 2 and 4 each propose once the remove of a node a
+/// flight still open had left; it is now refused (`flight-open`) and another part taken, so their sums moved.
 #[test]
 fn random_histories_are_archived_as_when_every_link_was_searched() {
     let (mut sums, mut rows) = (Vec::new(), Vec::new());
@@ -27,15 +28,16 @@ fn random_histories_are_archived_as_when_every_link_was_searched() {
 
 const SUMS: [&str; 4] = [
     "5dbf282103f66c10e1132178b58e8525427adc289582ff45f2417ffbc493e335",
-    "2500546adc87f2dfbe072b5c669c9e16cfb9b1f9d98f76db66e49b8d7f31caf6",
+    "89495358496b46b7eb82dc23a9fc3dfca0659ce1882d268b7d5b0d565aaa9794",
     "3d77b67d32f1d1b624102fd59e35e470d79347aa97c1394f223b7bdecfee28ea",
-    "9d1aed216ea543fc4550ac73e00c2804d263172278c33ed7fcdeee966a34324d",
+    "d198b3109726f7c16692fd73e4e50ab5d2e34aaca4659a75ebd32849da3ec282",
 ];
 
 /// #8908: histories in which some things are made for one audience, so that flights whose root is not public carry
 /// public nodes and links (the projection's opaque fields), archive as main did before transfers and removes were told
 /// row by row. The sums are of main at cb58678d74. Seeds 2 and 6 are left out: they did not finish in 40 s on main's
-/// engine either (as history 5 above, see #8907).
+/// engine either (as history 5 above, see #8907). #8942: history 8 proposes once the remove of a node a flight still
+/// open had left; it is now refused (`flight-open`) and another part taken, so its sum moved.
 #[test]
 fn private_histories_are_archived_as_when_transfers_were_projected_whole() {
     let (mut sums, mut opaque) = (Vec::new(), 0);
@@ -58,5 +60,5 @@ const PRIVATE_SUMS: [&str; 4] = [
     "5c2c1654e3270b765201e2106448c5922ad1283809cd33337ae38ac860516c43",
     "49d4550f6a48ceff66956f7b73f0e24b2ddfb93ff3824bd2bcb551520c0dde1b",
     "577c3de598270ed632fe3c935dd989e32fbd065ad39436b322f49d4c74ebf6f7",
-    "4b28856161d64bc2c0ea153f0cbdba57b4194ead65e7b3f18637673dea19d7d7",
+    "24c1cc6182f56d0abd9241fcba85165ac65e0c902d6cef4d03d9e1ebe76f8ac2",
 ];
