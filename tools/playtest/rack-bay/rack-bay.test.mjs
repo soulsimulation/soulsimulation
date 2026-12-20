@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { exportFacts } from '../arena/new-engine/world.mjs';
-import { AT, STEP_IN, TEMPLATE, SPARE, buildAndTakeDown, buildTwoBays, insideOf, spareFrame, stageBatch, takeDownTwoBays, templateFacts } from './rack-bay.mjs';
+import { AT, HOLD_OUT_M, STEP_IN, TEMPLATE, SPARE, buildAndTakeDown, buildTwoBays, insideOf, spareFrame, stageBatch, takeDownTwoBays, templateFacts } from './rack-bay.mjs';
 
 test('the template exports its yard in the construction kinds, frames in the stand, each named', () => {
   const dir = mkdtempSync(join(REPO_ROOT, '.local', 'rack-yard-'));
@@ -93,33 +93,37 @@ test("a beam's grips, its crew's stop and a frame's holders are the client's pla
   assert.deepEqual(laid(one.said), ['-3.7,20', '-4,20'], 'each beam comes down where it lay');
 });
 
-test('a holder who lets go of a frame in the take-down steps inside its bay, out of the frame\'s way (#9022)', async () => {
-  // Left where it held (1.6 m along the frame, 0.5 m outside its bay: the stand's side for the bay's south frame), the
-  // west holder stood 0.58 m from the frame's back carrier on its way to the stand, and the crew's walk ended
-  // `goal-unreachable`. Each steps across the frame's line to STEP_IN inside, where its grip said it stood.
-  assert.equal(insideOf([4.4, 24.052], [5.041, 24.552], [6.96, 24.552]), '4.4,25.552', 'the south frame\'s west holder: 1 m north of its line');
-  assert.equal(insideOf([7.6, 27.948], [6.96, 27.448], [5.041, 27.448]), '7.6,26.448', 'the north frame\'s east holder: 1 m south of its line');
+test('a holder who lets go of a frame steps inside its bay, out of the way of the next frame carriers (#9022)', async () => {
+  // Left where it held (1.6 m along the frame, 0.5 m outside its bay), a holder stood 0.58 m from a frame's back carrier
+  // on its way to the stand in the take-down, and 0.6 m from where the next bay's frame carriers stand in the build;
+  // each walk ended `goal-unreachable`. Each steps square across its frame's line, HOLD_OUT_M back to it and STEP_IN beyond.
+  assert.equal(insideOf([4.4, 24.052], [7.6, 24.052], [6, 27.948]), '4.4,25.552', 'the south frame\'s west holder: 1 m north of its line');
+  assert.equal(insideOf([7.6, 27.948], [4.4, 27.948], [6, 24.052]), '7.6,26.448', 'the north frame\'s east holder: 1 m south of its line');
   assert.equal(insideOf(undefined, [0, 0], [1, 0]), null, 'no place known: no step');
-  // where it steps is clear of the carriers' line by two bodies' room and a walk's 0.3 m end tolerance
-  const [x, z] = insideOf([4.4, 24.052], [5.041, 24.552], [6.96, 24.552]).split(',').map(Number);
-  assert.ok(Math.abs(z - 24.552) >= 0.56 + 0.3 && Math.abs(z - 24.552) === STEP_IN && x === 4.4);
-  // The steps: each holder lets go, then walks there, before the frame is unseated; one walk each, by its own command.
+  const [x, z] = insideOf([4.4, 24.052], [7.6, 24.052], [6, 27.948]).split(',').map(Number);
+  assert.ok(z - (24.052 + HOLD_OUT_M) === STEP_IN && STEP_IN >= 0.56 + 0.3 && x === 4.4, 'two bodies\' room and a walk\'s 0.3 m from the frame\'s line');
   // a bay at 6,20: its frames' lines 1.448 m either side, each holder 0.5 m outside
   const where = { cy: [7.6, 21.948], di: [4.4, 21.948], ed: [4.4, 18.052], fy: [7.6, 18.052] };
-  const ends = { f2: [[5.041, 21.448], [6.96, 21.448]], f1: [[5.041, 18.552], [6.96, 18.552]] };
-  const said = [];
-  const answer = (who, w) => (w[0] === 'carry' && w[1] === 'grip' && ['left', 'right'].includes(w[3]) ? { ok: true, to: where[who] }
-    : w[0] === 'carry' && w[1] === 'grip' && /^f\d$/.test(w[2]) ? { ok: true, to: ends[w[2]][w[3] === 'back' ? 0 : 1] } : { ok: true, crew: 'c' });
-  const r = { run: async (who, ...w) => { said.push([who, ...w]); return answer(who, w); }, both: async (...steps) => steps.map(([who, ...w]) => { said.push([who, ...w]); return answer(who, w); }) };
-  await buildAndTakeDown(r, Object.fromEntries(['ada', 'bo', 'cy', 'di', 'ed', 'fy'].map((n) => [n, `body-${n}`])), { bay: 'bay', stand: 'stand', fa: 'f1', fb: 'f2', beams: ['b1', 'b2'] });
-  const walks = said.filter((w) => w[1] === 'act');
+  const answer = (who, w) => (w[0] === 'carry' && w[1] === 'grip' && ['left', 'right'].includes(w[3]) ? { ok: true, to: where[who] } : { ok: true, crew: 'c' });
+  const record = () => { const said = []; return { said, r: { run: async (who, ...w) => { said.push([who, ...w]); return answer(who, w); }, both: async (...steps) => steps.map(([who, ...w]) => { said.push([who, ...w]); return answer(who, w); }) } }; };
+  const bodies = Object.fromEntries(['ada', 'bo', 'cy', 'di', 'ed', 'fy'].map((n) => [n, `body-${n}`]));
+  const one = record();
+  await buildAndTakeDown(one.r, bodies, { bay: 'bay', stand: 'stand', fa: 'f1', fb: 'f2', beams: ['b1', 'b2'] });
+  const walks = one.said.filter((w) => w[1] === 'act');
   assert.deepEqual(walks, [['cy', 'act', 'walk:7.6,20.448', '--wait'], ['di', 'act', 'walk:4.4,20.448', '--wait'], ['ed', 'act', 'walk:4.4,19.552', '--wait'], ['fy', 'act', 'walk:7.6,19.552', '--wait']]);
-  // the first frame's holders, still in the bay as the second's step in, are two bodies' room and 0.3 m from them
   const pt = (who) => walks.find((w) => w[0] === who)[2].slice(5).split(',').map(Number);
   for (const [a, b] of [['cy', 'fy'], ['di', 'ed']]) assert.ok(Math.hypot(pt(a)[0] - pt(b)[0], pt(a)[1] - pt(b)[1]) >= 0.56 + 0.3, `${a} and ${b}`);
+  // in the take-down: each lets go, steps in, then the frame comes out
   for (const [who, f] of [['cy', 'f2'], ['ed', 'f1']]) {
-    const k = said.findIndex((w) => w[0] === who && w[1] === 'act'), leave = said.findLastIndex((w, j) => j < k && w[0] === who && w[2] === 'leave');
-    const unseat = said.findIndex((w) => w[1] === 'part' && w[2] === 'unseat' && w[4] === f);
+    const k = one.said.findIndex((w) => w[0] === who && w[1] === 'act'), leave = one.said.findLastIndex((w, j) => j < k && w[0] === who && w[2] === 'leave');
+    const unseat = one.said.findIndex((w) => w[1] === 'part' && w[2] === 'unseat' && w[4] === f);
     assert.ok(leave >= 0 && leave < k && k < unseat, `${who}: lets go, steps in, then the frame comes out`);
   }
+  // two bays: all four step in once a bay stands, before the next bay's first frame is gripped; and in each take-down
+  const six = record();
+  const ids = { bays: [1, 2].map((k) => ({ bay: `bay${k}`, fa: `f${k}a`, fb: `f${k}b`, beams: [1, 2, 3, 4].map((j) => `b${k}${j}`) })), tall: 'tall', stands: ['s1', 's2'] };
+  await buildTwoBays(six.r, bodies, ids);
+  const first = six.said.findIndex((w) => w[2] === 'grip' && w[3] === 'f2a'), stepped = six.said.slice(0, first).filter((w) => w[1] === 'act');
+  assert.deepEqual(stepped.map((w) => w[0]).sort(), ['cy', 'di', 'ed', 'fy'], 'bay 1\'s four holders step in before bay 2\'s first frame');
+  assert.equal(six.said.filter((w) => w[1] === 'act').length, 8, 'and bay 2\'s once it stands');
 });

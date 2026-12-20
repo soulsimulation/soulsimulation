@@ -322,10 +322,10 @@ export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, 
   await both(['ada', 'carry', 'leave', crewD], ['bo', 'carry', 'leave', crewD]);
   // Each frame out by Ada and Bo, its holders letting go once they have it, back into its slot on the stand.
   for (const [f, h, holders, slot] of [[fb, downB, ['cy', 'di'], 'frame_2'], [fa, downA, ['ed', 'fy'], 'frame_1']]) {
-    const ends = await both(['ada', 'carry', 'grip', f, 'back'], ['bo', 'carry', 'grip', f, 'front']);
+    await both(['ada', 'carry', 'grip', f, 'back'], ['bo', 'carry', 'grip', f, 'front']);
     const out = await crew('ada', 'bo', f);
     for (const holder of holders) await run(holder, 'carry', 'leave', h);
-    await stepIn(both, holders, held, ends);
+    await stepIn(both, held, [holders], [f === fb ? ['ed', 'fy'] : ['cy', 'di']]);
     await run('ada', 'part', 'unseat', out, f);
     await carryTo(out, ['ada', 'bo'], stand, slot);
     await run('ada', 'part', 'put', out, stand, slot);
@@ -344,27 +344,30 @@ export function roundTheBay([x, z]) {
 /** How far inside a frame's line a holder who let go of it steps, m (#9022): two bodies' room (0.56 m) and a walk's
  *  0.3 m end tolerance, plus a margin, from the frame's carriers on its line. */
 export const STEP_IN = 1;
+/** How far outside its bay a frame's holder stands, m: the client's HOLD_OUT (`carry grip <frame> left|right`). */
+export const HOLD_OUT_M = 0.5;
 /**
- * Where a holder who let go of a frame steps to, as `x,z` (m): from where it held (`at`: beside the frame and off its
- * line, outside its bay), across the line its two carriers stand on (`a`, `b`, where their grips stood them) to STEP_IN
- * on the other side, inside the bay the frame leaves (#9022). Left where it held, it stood in the frame's way to its
- * stand: a carrier held up 0.5 m off its place, 0.58 m from it, and the way round ended `goal-unreachable`. Null when a
- * place is not known.
+ * Where a holder who let go of a frame steps to, as `x,z` (m) (#9022): from where it held (`at`), square to the line it
+ * and the frame's other holder (`mate`) stood on, toward the bay's other frame (`toward`: any point on its side, its
+ * holders' middle), HOLD_OUT_M back to the frame's line and STEP_IN beyond it, inside the bay. Left where it held (beside
+ * the frame, outside its bay), it stood in the way: of the frame's carriers taking it to its stand in a take-down (one
+ * held up 0.5 m off its place, 0.58 m from it, and the way round ended `goal-unreachable`), and of the next bay's frame
+ * carriers in a build (0.6 m from where they stand). Null when a place is not known.
  */
-export function insideOf(at, a, b, by = STEP_IN) {
-  if (![at, a, b].every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))) return null;
-  const d = [b[0] - a[0], b[1] - a[1]], l = Math.hypot(...d);
+export function insideOf(at, mate, toward, by = HOLD_OUT_M + STEP_IN) {
+  if (![at, mate, toward].every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))) return null;
+  const d = [mate[0] - at[0], mate[1] - at[1]], l = Math.hypot(...d);
   if (!l) return null;
-  const u = [d[0] / l, d[1] / l], t = (at[0] - a[0]) * u[0] + (at[1] - a[1]) * u[1];
-  const foot = [a[0] + u[0] * t, a[1] + u[1] * t], n = [at[0] - foot[0], at[1] - foot[1]], off = Math.hypot(...n);
-  if (!off) return null;
-  const p = [foot[0] - (n[0] / off) * by, foot[1] - (n[1] / off) * by];
-  return p.map((v) => +v.toFixed(3)).join(',');
+  let n = [-d[1] / l, d[0] / l];
+  if ((toward[0] - at[0]) * n[0] + (toward[1] - at[1]) * n[1] < 0) n = n.map((v) => -v);
+  return [at[0] + n[0] * by, at[1] + n[1] * by].map((v) => +v.toFixed(3)).join(',');
 }
-/** The holders who let go of a frame step inside its bay, out of its way (`insideOf`), each by its own walk. `held`:
- *  where each held (its grip's answer, `to`); `ends`: the frame carriers' grip answers. */
-async function stepIn(both, holders, held, ends) {
-  const steps = holders.map((s) => [s, insideOf(held.get(s), ends[0]?.to, ends[1]?.to)]).filter(([, p]) => p);
+/** Each pair of holders who let go of a frame (`pairs`: [left, right]) steps inside its bay (`insideOf`), each by its
+ *  own walk, all at once. `held`: where each held (its grip's answer, `to`); `others`: the bay's other frame's holders,
+ *  one pair for each. */
+async function stepIn(both, held, pairs, others) {
+  const mid = ([a, b]) => { const p = held.get(a), q = held.get(b); return p && q ? [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2] : null; };
+  const steps = pairs.flatMap(([a, b], k) => [[a, b], [b, a]].map(([s, m]) => [s, insideOf(held.get(s), held.get(m), mid(others[k]))])).filter(([, p]) => p);
   if (steps.length) await both(...steps.map(([s, p]) => [s, 'act', `walk:${p}`, '--wait']));
 }
 
@@ -467,12 +470,13 @@ export async function buildTwoBays({ run, both }, bodies, { bays, tall }, to = A
     await carryTo(c, [back, front], bay, slot);
     await run(front, 'part', 'put', c, bay, slot);
     // two take it over where it stands, wide of the beam carriers, and the carriers let go
-    await both([left, 'carry', 'grip', f, 'left'], [right, 'carry', 'grip', f, 'right']);
+    const at = await both([left, 'carry', 'grip', f, 'left'], [right, 'carry', 'grip', f, 'right']);
+    held.set(left, at[0]?.to).set(right, at[1]?.to);
     const h = await crew(left, [right], f);
     await both([back, 'carry', 'leave', c], [front, 'carry', 'leave', c]);
     return h;
   };
-  const built = [];
+  const built = [], held = new Map();
   for (const [k, { bay, fa, fb, beams }] of bays.entries()) {
     const t = TEAMS[k];
     const holdA = await frame(fa, t.beams, bay, 'upright_a', t.a);
@@ -489,6 +493,8 @@ export async function buildTwoBays({ run, both }, bodies, { bays, tall }, to = A
     }
     await all([front, 'carry', 'leave', c], [back, 'carry', 'leave', c]);
     await all(...t.a.map((s) => [s, 'carry', 'leave', holdA]), ...t.b.map((s) => [s, 'carry', 'leave', holdB]));
+    // out of the next bay's way: its first frame's carriers stand where this bay's holders stood (#9022)
+    await stepIn(both, held, [t.a, t.b], [t.b, t.a]);
     built.push(Date.now());
   }
   // The 6.1 m frame by all six, one at each grip: Ada in front, Bo at the back, the others beside its grips between.
@@ -536,10 +542,10 @@ export async function takeDownTwoBays({ run, both }, bodies, { bays }, homes, st
     // each frame out by the beam carriers, its two holders letting go once they have it
     for (const [f, h, holders] of [[fb, holdB, t.b], [fa, holdA, t.a]]) {
       const [stand, slot] = stands[f], [back2, front2] = [back, front];
-      const ends = await both([back2, 'carry', 'grip', f, 'back'], [front2, 'carry', 'grip', f, 'front']);
+      await both([back2, 'carry', 'grip', f, 'back'], [front2, 'carry', 'grip', f, 'front']);
       const out = await crew(front2, [back2], f);
       for (const holder of holders) await run(holder, 'carry', 'leave', h);
-      await stepIn(both, holders, held, ends);
+      await stepIn(both, held, [holders], [holders === t.b ? t.a : t.b]);
       await take(front2, 'unseat', out, f, [[back2, 'carry', 'grip', f, 'back'], [front2, 'carry', 'grip', f, 'front']]);
       await carryTo(out, [back2, front2], stand, slot);
       await run(front2, 'part', 'put', out, stand, slot);
