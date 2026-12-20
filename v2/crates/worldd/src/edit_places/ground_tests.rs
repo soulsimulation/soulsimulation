@@ -1162,7 +1162,8 @@ fn a_burst_of_places_asked_for_is_judged_a_share_a_tick_and_the_rest_told_to_ask
 /// two places). Every tick two tables out in the open are asked for (their 8 places, 8 lookups), as edits tick after
 /// tick ask: before, the read again was put back for the next tick each time (8 spent and 10 more past the tick's 16),
 /// and the bench waited for good. Now the queue's first place of the tick is judged whatever was asked before it: the
-/// bench is read again in the first tick and offered from where a start reads it.
+/// bench is read again in the first tick, its places judged at the front of the next, and offered from where a start
+/// reads it.
 #[test]
 fn places_asked_for_every_tick_do_not_hold_a_read_again_at_the_front() {
     let mut things = alcove(900);
@@ -1201,7 +1202,7 @@ fn places_asked_for_every_tick_do_not_hold_a_read_again_at_the_front() {
         }
         assert!(ticks < 5, "the bench is judged though tables are asked for every tick");
     }
-    assert_eq!(ticks, 1, "read again in the first tick");
+    assert_eq!(ticks, 2, "read again in the first tick, its places judged in the next");
     assert_eq!(w.offered(), [1, 2], "offered, as a start reads it");
     w.judge(&none, false);
     as_a_start_reads(&w);
