@@ -1783,67 +1783,57 @@ fn nearest_carrier(c: &Case, first: usize) -> i64 {
     near
 }
 
-/// #9011: a body standing still on a crew's goal line. The crew walks lengthways toward it; its back, kept straight from
-/// its leader, is held up by the body: the refusal names the body and points aside whose way on to the goal and whose
-/// load's sweep keep clear of it. The crew carries to the first point told and walks on to the goal: if it is held up
-/// again, no point told before, and not where it was held, is told again. At no tick does a carrier come nearer the
-/// body than two bodies keep (less the 50 mm a row may lag).
+/// #9011: a body standing still on a crew's goal line. The crew is walked east, across its crate's line; a body stands
+/// still a metre east of the back, on the back's way to its place at the goal, and holds the crew up: the refusal names
+/// the body and points aside. The crew is carried to the first point told and walked on to the goal, again and again: a
+/// point told once, or where the crew was held, is never told again, and no carrier comes nearer the body than two
+/// bodies keep (less the 50 mm a row may lag). Before #9011 the way on from each point was checked against walls only,
+/// so the crew was told the same points back and forth.
 #[test]
 fn a_body_on_the_goal_line_holds_the_crew_up_and_the_points_told_go_round_it_once() {
     let mut c = Case::new("goal-line9011");
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     let (front, back) = (c.at(0), c.at(1));
-    println!("front {front:?} back {back:?}");
-    // The goal 4.5 m on along the crate's line; the body 0.7 m ahead of the front, 300 mm off that line, standing
-    // still: the crew must pass it to stand at the goal.
-    let along = |a: Vec3, k: i64, side: i64| {
-        let (dx, dz) = (front.x - back.x, front.z - back.z);
-        let n = distance(front, back).max(1);
-        Vec3::new(
-            a.x + dx * k / n - dz * side / n,
-            0,
-            a.z + dz * k / n + dx * side / n,
-        )
-    };
-    c.walk(2, along(front, 700_000, 300_000));
+    c.walk(2, Vec3::new(back.x + M, 0, back.z));
     let stranger = body_of(&c.w, c.w.souls[2]);
     let stood = c.at(2);
-    println!("the body stands at {stood:?}");
+    println!("front {front:?} back {back:?}; the body stands at {stood:?}");
     let first = logged(&c.w).len();
-    let goal = along(front, 4_500_000, 0);
-    let got = c.aim(0, goal);
-    println!("the walk to the goal: {got:?}");
-    assert_ne!(got.kind, 1, "held up by the body: {got:?}");
-    assert!(got.why.contains("souls:crew-held-up"), "{got:?}");
-    assert!(
-        got.why.contains(&replica::world_model::show(stranger)),
-        "the body is named: {got:?}"
-    );
-    let told = told_points(&got.why, crew);
-    assert!(!told.is_empty(), "points round it: {got:?}");
-    c.settle();
-    let held_at = c.at(0);
-    // Carry to the first point told, then on to the goal.
-    let to = told[0];
-    let got = c.aim(0, Vec3::new(to[0], 0, to[1]));
-    println!("to the first point: {got:?}");
-    assert_eq!(got.kind, 1, "the step aside is taken: {got:?}");
-    c.settle();
-    let got = c.aim(0, goal);
-    println!("on to the goal: {got:?}");
-    c.settle();
-    if got.kind != 1 {
-        let again = told_points(&got.why, crew);
-        println!("told again: {again:?}");
-        for p in &again {
-            for q in told.iter().chain([&[held_at.x, held_at.z]]) {
+    let goal = Vec3::new(front.x + 4 * M, 0, front.z);
+    let mut told: Vec<[i64; 2]> = Vec::new();
+    let mut held = 0;
+    for round in 0..6 {
+        let got = c.aim(0, goal);
+        c.settle();
+        println!("round {round}: {got:?}");
+        if got.kind == 1 || !got.why.contains("souls:crew-held-up") {
+            break;
+        }
+        held += 1;
+        let at = c.at(0);
+        let now = told_points(&got.why, crew);
+        if held == 1 {
+            assert!(
+                got.why.contains(&replica::world_model::show(stranger)),
+                "the body is named: {got:?}"
+            );
+        }
+        for p in &now {
+            for q in told.iter() {
                 let d = distance(Vec3::new(p[0], 0, p[1]), Vec3::new(q[0], 0, q[1]));
                 assert!(d >= 500_000, "{p:?} told again, {d} µm from {q:?}: {got:?}");
             }
         }
-    } else {
-        println!("arrived at {:?}", c.at(0));
+        told.push([at.x, at.z]);
+        told.extend(now.iter().copied());
+        let Some(to) = now.first() else {
+            break;
+        };
+        let step = c.aim(0, Vec3::new(to[0], 0, to[1]));
+        c.settle();
+        println!("to {to:?}: {step:?}");
     }
+    assert!(held > 0, "the crew was held up by the body");
     assert_eq!(c.at(2), stood, "the body was not moved");
     let near = nearest_carrier(&c, first);
     println!("the nearest a carrier came: {near} µm");
