@@ -135,7 +135,8 @@ pub(super) struct Offers {
     pub(super) why: BTreeMap<Id, Refusal>,
     /// #7343: the offers that ended because their kind was withdrawn ([`Activities::end_withdrawn_offers`]): an
     /// answer to one is refused `kind-withdrawn`. With the bodies it asked (#8969): to anyone else it is an offer that
-    /// is not there, as one that never was.
+    /// is not there, as one that never was. Each is kept until the offer's lapse time and dropped then (#8991): its
+    /// lapse timer is kept for that, so the memory never outgrows the offers still within their time.
     pub(super) withdrawn: BTreeMap<Id, BTreeSet<Id>>,
     /// #8867: each give accepted and not yet written, by the accept's intent: its offer as it was, and its node's
     /// activity, put back if the give is refused where it is written ([`Activities::give_unwritten`]).
@@ -988,8 +989,9 @@ impl Activities {
     /// #7343: each open offer of a withdrawn kind ends now, not at its lapse: no answer to it is taken again (refused
     /// `kind-withdrawn`), so neither a give nor a later accept's new pair is made of a kind the world no longer knows.
     /// One with its own node still live is told by that node's end ([`Activities::end_withdrawn`]); any other is told
-    /// here, at its place, by the world: `souls:activity-ended` why [`super::KIND_WITHDRAWN`].
-    pub fn end_withdrawn_offers(&mut self, tree: &mut Tree, due: &mut DueList, at: Micros) {
+    /// here, at its place, by the world: `souls:activity-ended` why [`super::KIND_WITHDRAWN`]. Its lapse timer is
+    /// kept: at the offer's lapse time it drops the offer from the withdrawn ones ([`Activities::lapse`], #8991).
+    pub fn end_withdrawn_offers(&mut self, tree: &mut Tree, at: Micros) {
         let ended: Vec<Id> = self
             .offers
             .open
@@ -1001,8 +1003,6 @@ impl Activities {
             let Some(o) = self.offers.open.remove(&offer) else {
                 continue;
             };
-            self.offers.timers.remove(&o.timer);
-            due.cancel((o.expires, o.timer));
             self.offers.withdrawn.insert(offer, o.asked.clone());
             if self.live.contains_key(&offer) {
                 continue;
@@ -1028,6 +1028,8 @@ impl Activities {
 
     fn lapse_offer(&mut self, tree: &mut Tree, offer: Id, now: Micros) -> R<()> {
         let Some(o) = self.offers.open.remove(&offer) else {
+            // #8991: one ended with its withdrawn kind is forgotten at its lapse time, as one that never was.
+            self.offers.withdrawn.remove(&offer);
             return Ok(());
         };
         let unanswered: Vec<&Id> = o.asked.difference(&o.answered).collect();

@@ -2661,8 +2661,7 @@ impl Engine {
         let first = self.out.len();
         let mut tree = live.frozen();
         self.activities.next = tree.next();
-        self.activities
-            .end_withdrawn_offers(&mut tree, &mut self.due, now);
+        self.activities.end_withdrawn_offers(&mut tree, now);
         for (activity, members) in self.activities.withdrawing() {
             // #7728: a load found riding it at the restart is set down at this tick's step first (0.135 C3); its
             // members are let go at the next.

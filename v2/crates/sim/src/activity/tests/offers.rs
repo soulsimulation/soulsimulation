@@ -856,3 +856,37 @@ fn an_offer_in_a_later_role_is_filled_by_the_accepts() {
         .collect();
     assert_eq!(roles, ["test:side", "test:first", "test:second"]);
 }
+
+/// #8991: an offer ended with its withdrawn kind is remembered, with the bodies it asked, only until its lapse time.
+/// Before then the body it asked is told `kind-withdrawn`; at its lapse time the memory is dropped, and the offer is
+/// one the world does not know (`offer-missing`), as any lapsed offer is. Before, it was kept for good.
+#[test]
+fn i8991_a_withdrawn_offer_is_forgotten_at_its_lapse_time() {
+    let mut w = world(3, 0xe9);
+    let b1 = w.bodies[1];
+    let offer = w.offer(0, BTreeSet::from([b1]), 1_000);
+    w.acts.withdraw_kind(&n(PAIR));
+    w.acts.end_withdrawn_offers(&mut w.tree, 2_000);
+    let early = w
+        .accept(1, offer, 3_000)
+        .expect_err("its kind was withdrawn");
+    assert_eq!(early.name, "kind-withdrawn", "{}", early.detail);
+    w.lapse_until(1_000 + LASTS);
+    assert!(
+        w.acts.offers.withdrawn.contains_key(&offer),
+        "kept until its lapse time"
+    );
+    w.lapse_until(1_000 + LASTS + 1);
+    assert!(
+        w.acts.offers.withdrawn.is_empty(),
+        "dropped at its lapse time"
+    );
+    let late = w.accept(1, offer, 1_000 + LASTS + 2).expect_err("lapsed");
+    assert_eq!(late.name, "offer-missing", "{}", late.detail);
+    println!(
+        "#8991 withdrawn offer {}: {} at 3 ms, {} after its lapse",
+        show(offer),
+        early.name,
+        late.name
+    );
+}
