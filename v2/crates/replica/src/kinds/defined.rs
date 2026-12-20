@@ -76,9 +76,9 @@ pub const BOARD_MOST_MM: i64 = 4_000;
 /// The sections of a record: those the kind loader numbers, those the form runner reads (`forms`,
 /// `roles`), those beside its meaning, and `from`, the short file a record is written from (#6478): the same
 /// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
-const SECTIONS: [&str; 19] = [
+const SECTIONS: [&str; 20] = [
     "from", "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
-    "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground",
+    "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground", "crew",
 ];
 /// Namespaces never a creator's.
 const RESERVED: [&str; 2] = ["souls", "eden"];
@@ -596,6 +596,8 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     {
         return invalid(format!("a creator's kind has no {key} section"));
     }
+    // #9006: where its crew stands, as a boot kind's entry says it.
+    super::crew::Crew::read(&entry).or_else(invalid)?;
     let name = entry.get("kind").and_then(Json::str).unwrap_or("");
     let Some((ns, _)) = name.split_once(':') else {
         return invalid("kind is namespace:name");
@@ -1674,6 +1676,26 @@ mod tests {
                 "geometry": {{"bounds_mm": [1219, 2438, 76], "solids_mm": {solids_mm}}}}}"#
         );
         read(text.as_bytes(), &|_| false)
+    }
+
+    /// #9006: a creator's kind may say where its crew stands, as a boot kind's entry does; a malformed one is refused
+    /// naming its path.
+    #[test]
+    fn i9006_a_creators_kind_says_where_its_crew_stands() {
+        let beam = |crew: &str| {
+            read(
+                format!(
+                    r#"{{"format": "souls-entry/1", "kind": "yard:beam", "owner": "thing",
+                        "geometry": {{"bounds_mm": [51, 102, 2743]}}, "crew": {crew}}}"#
+                )
+                .as_bytes(),
+                &|_| false,
+            )
+        };
+        assert!(beam(r#"{"carry_mm": [[0, 0, -760], [0, 0, 760]], "put_off_mm": 450}"#).is_ok());
+        let (name, why) = beam(r#"{"put_off_mm": -1}"#).err().expect("refused");
+        assert_eq!(name, "kind.invalid");
+        assert!(why.starts_with("crew.put_off_mm:"), "{why}");
     }
 
     #[test]
