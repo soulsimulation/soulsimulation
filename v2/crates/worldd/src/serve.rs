@@ -762,16 +762,13 @@ fn courses_cached(
 }
 
 /// #8928, #8951: the line a world prints once at start for `rules` (`which`: the entries' kinds its writes are asked
-/// by, or the loaded kinds its commits are checked by): each plain name two or more of them hold, which nothing finds
-/// a kind by. None when every plain name has one kind.
+/// by, or the loaded kinds its commits are checked by): each plain name two or more of them hold. In the entries'
+/// kinds no plain-name lookup finds a kind by such a name (the index leaves it out); in the loaded kinds, the pins a
+/// resumed world or a fork keeps, the entry a thing borrows by it is still found, as the rules were built
+/// ([`replica::tree::Rules::lends`], #9029, #9050). None when every plain name has one kind.
 fn shared_line(which: &str, rules: &replica::tree::Rules) -> Option<String> {
     let shared = rules.shared();
-    (!shared.is_empty()).then(|| {
-        format!(
-            "{which} sharing a plain name, found by full name alone: [{}]",
-            shared.join(", ")
-        )
-    })
+    (!shared.is_empty()).then(|| format!("{which} sharing a plain name: [{}]", shared.join(", ")))
 }
 
 fn build(facts: &str, entries: &[(String, Json)]) -> R<Built> {
@@ -936,7 +933,10 @@ fn build_from(
         false => Vec::new(),
     };
     let carried = im.tree.carried_kinds().clone();
-    let rules = im.rules;
+    let mut rules = im.rules;
+    // #9050: the entry a thing borrows is the one these kinds, read from the entries as the world's writes read them,
+    // hold by its plain name, whatever pins `adopt` or a fork's kept revisions add to them later.
+    rules.lend_as_built();
     Ok(Built {
         header,
         part,
@@ -4780,7 +4780,8 @@ fn serve(args: &[String]) -> R<()> {
     }
     built.activities.extend(made);
     // #8951: the same of the kinds the world loaded, which its commits are checked by: they hold a kind under each
-    // pin the world keeps, so a plain name two pins share finds no entry a thing borrows there.
+    // pin the world keeps. The entry a thing borrows by a name two pins share is the one the rules lent as they were
+    // built, before those pins were added (#9050), so the commit lends its places as the write does.
     if let Some(line) = shared_line("loaded kinds", &built.rules) {
         println!("{line}");
     }
@@ -9209,6 +9210,43 @@ mod header_tests {
             vec![create(id(1), &shelf, pose(root, None), borrows)],
         )
         .expect("the shelf");
+        // #9050: God Mode's check (`edit::check`, by the world's loaded kinds, as `serve` gives them) takes a tag into
+        // the shelf's borrowed tags' place as the commit does, and refuses one into its jars' place.
+        let god_mode = |tree: &replica::tree::Tree, slot: u64| {
+            let creator = Id::new(Scope([0xc0; 16]), 1).unwrap();
+            let copy = replica::apply::Replica::restored(world.clone(), tree.frozen(), 1);
+            let edit = replica::edit::Edit {
+                intent: Id::new(Scope([0x11; 16]), 1).unwrap(),
+                actor: Actor::Creator(creator),
+                planned: copy.version(),
+                ops: vec![replica::edit::Op::Place {
+                    name: 1,
+                    kind: Name::new(&tag).unwrap(),
+                    parent: replica::edit::Ref::Node(id(1)),
+                    at: replica::edit::Spot {
+                        slot: Some(slot),
+                        position: Vec3::ZERO,
+                        orientation: Quat::IDENTITY,
+                        support: Support::Slot,
+                    },
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                }],
+                claim: None,
+            };
+            let world = replica::edit::World {
+                creator,
+                kinds: b.rules.kinds.clone(),
+            };
+            replica::edit::check(edit, &copy, &world).map(|_| ())
+        };
+        assert_eq!(
+            god_mode(&tree, tags),
+            Ok(()),
+            "God Mode puts a tag into the borrowed tags' place"
+        );
+        let refused = god_mode(&tree, jars).expect_err("the jars' place");
+        assert_eq!(refused.name, "edit.child-not-admitted", "{refused:?}");
         assert_eq!(
             commit(
                 &mut tree,
@@ -9234,6 +9272,229 @@ mod header_tests {
             )],
         )
         .expect_err("the jars' place");
+        assert_eq!(refused.name, "child-not-admitted", "{refused:?}");
+    }
+
+    /// #9050: a fork whose borrowed entry (a tray's, borrowed by a shelf of no places of its own) this build reads
+    /// otherwise. [`kept_revisions`] serves the fork's pin from its kept kinds text, the old reading (its tags' place
+    /// takes jars), beside this build's pin, this build's reading: two definitions of one plain name. The world's
+    /// writes judge the shelf's borrowed places by this build's reading (the entries), so its commit does too
+    /// ([`replica::tree::Rules::lends`], fixed as the rules are built): a tag made into the borrowed tags' place
+    /// commits, where before the commit found two definitions, none borrowed, and refused it `child-not-admitted`. The
+    /// jars' place still refuses the tag (the control).
+    #[test]
+    fn i9050_a_forks_kept_reading_of_a_borrowed_entry_lends_its_places_as_the_write_reads_them() {
+        use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Envelope, Part, Rest};
+        use replica::pose::{Pose, Quat, Support};
+        let facts = testworld::generate(1, 0).expect("test world").text;
+        let front = r#""points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
+            "geometry": { "bounds_mm": [1000, 900, 400] }"#;
+        let entry = |kind: &str, rest: &str| {
+            (
+                kind.to_owned(),
+                json::parse(&format!(
+                    r#"{{ "format": "souls-entry/1", "kind": "{kind}", "owner": "thing", {front}{rest} }}"#
+                ))
+                .expect("an entry"),
+            )
+        };
+        let entries = [
+            entry(
+                "trial:tray",
+                r#", "slots": {
+                "jars": { "admits": "thing", "kinds": ["trial:jar"], "most": 1, "at_mm": [300, 800, 0],
+                  "stand": "front" },
+                "tags": { "admits": "thing", "kinds": ["trial:tag"], "most": 1, "at_mm": [-300, 800, 0],
+                  "stand": "front" } }"#,
+            ),
+            entry("trial:shelf", ""),
+            entry("trial:tag", ""),
+            entry("trial:jar", ""),
+        ];
+        let mut b = build(&facts, &entries).expect("builds");
+        let pinned = |b: &Built, p: &str| {
+            b.header
+                .kinds
+                .iter()
+                .map(|k| k.as_str().to_owned())
+                .find(|k| plain(k) == p)
+                .unwrap_or_else(|| panic!("{p} pinned"))
+        };
+        let (ours, shelf, tag, jar) = (
+            pinned(&b, "trial:tray"),
+            pinned(&b, "trial:shelf"),
+            pinned(&b, "trial:tag"),
+            pinned(&b, "trial:jar"),
+        );
+        // The write's rules: the world's entries, read as this build reads them (`build_stocked`'s `joined`).
+        let write = sim::structure::Structure::from_entries(&json::Value::Obj(entries.to_vec()));
+        let slot_of = |taken: &str| {
+            *b.rules.kinds[&ours]
+                .slots
+                .iter()
+                .find(|(_, l)| l.contains(taken))
+                .unwrap_or_else(|| panic!("a place for {taken}"))
+                .0
+        };
+        let (jars, tags) = (slot_of("trial:jar"), slot_of("trial:tag"));
+        // The fork was made when this build's code read the tray's unchanged entry otherwise: its kinds text keeps that
+        // reading, whose tags' place takes jars, not tags, and its header pins the tray by that reading's revision.
+        let line = b
+            .kinds_text
+            .lines()
+            .find(|l| {
+                parse_kinds(l)
+                    .ok()
+                    .and_then(|k| k.into_keys().next())
+                    .is_some_and(|n| n == ours)
+            })
+            .expect("the tray's line")
+            .replace(&tag, "trial:jar")
+            .replace("\"trial:tag\"", "\"trial:jar\"");
+        let theirs = parse_kinds(&line)
+            .expect("the kept line reads")
+            .into_keys()
+            .next()
+            .expect("its kind");
+        assert_ne!(theirs, ours, "another revision");
+        let world = kinds_of(&b.header, |k| {
+            for n in k.iter_mut().filter(|n| **n == ours) {
+                *n = theirs.clone();
+            }
+        });
+        let taken = kept_revisions(&format!("{line}\n"), &world, &mut b);
+        assert_eq!(taken.len(), 1, "the fork's tray is kept: {line}");
+        assert_ne!(
+            b.rules.kinds[&theirs], b.rules.kinds[&ours],
+            "the tray's two pins, two definitions"
+        );
+        assert!(
+            !b.rules.kinds[&theirs].slots[&tags]
+                .iter()
+                .any(|k| plain(k) == "trial:tag"),
+            "the kept reading's tags' place takes no tag: {line}"
+        );
+        let ground = b
+            .rules
+            .kinds
+            .iter()
+            .find(|(k, r)| {
+                r.owner == "place"
+                    && r.children.contains("thing")
+                    && world.kinds.iter().any(|w| w.as_str() == k.as_str())
+            })
+            .map(|(k, _)| k.clone())
+            .expect("a ground that takes things");
+        let root = world.zone;
+        let id = |n: u64| Id::new(Scope([0x6c; 16]), n).unwrap();
+        let pose = |node: Id, slot: Option<u64>| Pose {
+            frame: Frame { node, slot },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: if slot.is_some() {
+                Support::Slot
+            } else {
+                Support::None
+            },
+        };
+        let create =
+            |node: Id, kind: &str, at: Pose, fields: BTreeMap<u64, Value>| Change::Create {
+                node,
+                kind: Name::new(kind).unwrap(),
+                pose: at,
+                audience: Audience::Everyone,
+                fields,
+            };
+        let commit = |tree: &mut replica::tree::Tree, on: Id, changes: Vec<Change>| {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: on,
+                },
+                body: Body::Changes(
+                    changes
+                        .into_iter()
+                        .map(|change| ChangeRec {
+                            change,
+                            rest: Rest::new(),
+                        })
+                        .collect(),
+                ),
+                events: None,
+                rest: Rest::new(),
+            };
+            let part = Part::read(
+                &encode(&Value::Map(
+                    [
+                        (1, Value::Bytes(world.hash().to_bytes())),
+                        (2, Value::Array(vec![effect.to_value()])),
+                    ]
+                    .into(),
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+            // The write's own last check on the same part, then the commit's.
+            let written = write.admits(tree, &part.effects);
+            let committed = tree.commit(&world, &part, &b.rules);
+            assert_eq!(
+                written.as_ref().map_err(|e| e.name),
+                committed.as_ref().map_err(|e| e.name),
+                "the write and the commit agree"
+            );
+            committed
+        };
+        let mut tree = replica::tree::Tree::start(root, Name::new(&ground).unwrap());
+        // The shelf borrows the tray's entry by its plain name (field 27), as an imported map row does.
+        let borrows = BTreeMap::from([(27, Value::Text(Name::new("trial:tray").unwrap()))]);
+        commit(
+            &mut tree,
+            root,
+            vec![create(id(1), &shelf, pose(root, None), borrows)],
+        )
+        .expect("the shelf");
+        assert_eq!(
+            commit(
+                &mut tree,
+                id(1),
+                vec![create(
+                    id(2),
+                    &tag,
+                    pose(id(1), Some(tags)),
+                    BTreeMap::new()
+                )]
+            ),
+            Ok(()),
+            "a tag into the shelf's borrowed tags' place, as the write takes it"
+        );
+        let refused = commit(
+            &mut tree,
+            id(1),
+            vec![create(
+                id(3),
+                &tag,
+                pose(id(1), Some(jars)),
+                BTreeMap::new(),
+            )],
+        )
+        .expect_err("the jars' place");
+        assert_eq!(refused.name, "child-not-admitted", "{refused:?}");
+        // A jar into the tags' place tells the two readings apart: the kept one takes it, the write's does not.
+        let refused = commit(
+            &mut tree,
+            id(1),
+            vec![create(
+                id(4),
+                &jar,
+                pose(id(1), Some(tags)),
+                BTreeMap::new(),
+            )],
+        )
+        .expect_err("a jar into the tags' place, as the write reads it");
         assert_eq!(refused.name, "child-not-admitted", "{refused:?}");
     }
 
@@ -9502,11 +9763,11 @@ mod header_tests {
         loaded.kinds.insert("t:tray@other".to_owned(), tray);
         assert_eq!(
             shared_line("loaded kinds", &loaded).as_deref(),
-            Some("loaded kinds sharing a plain name, found by full name alone: [t:tray]")
+            Some("loaded kinds sharing a plain name: [t:tray]")
         );
         assert_eq!(
             shared_line("kinds", &replica::tree::Rules::of_kinds(loaded.kinds)).as_deref(),
-            Some("kinds sharing a plain name, found by full name alone: [t:tray]")
+            Some("kinds sharing a plain name: [t:tray]")
         );
     }
 

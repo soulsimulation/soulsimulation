@@ -95,7 +95,7 @@ function Checking({ late = false }: { late?: boolean }) {
   </section>;
 }
 
-const STATE_WORD = { 'not-paired': 'Not paired', connecting: 'Connecting', 'not-connected': 'Not connected', 'no-answer': 'Not known' } as const;
+const STATE_WORD = { 'not-paired': 'Not paired', connecting: 'Connecting', 'not-connected': 'Not connected', 'no-answer': 'Not known', 'world-unavailable': 'World unavailable' } as const;
 /** Until the agent is connected: its state, the one line to give it, and the steps after it. With `grant` (a world the
  *  new engine runs, #5006) the line names the creator grant the agent pairs with, and the request it makes comes up on
  *  this page as an approval card (V2PairDialog.tsx); the state is only whether the agent is connected now. */
@@ -108,6 +108,7 @@ export function Connect({ url, grant = null, state }: { url: string; grant?: str
     <h3 id="gm-connect-h"><i className="gm-connect-dot" aria-hidden="true" />Connect your agent to God mode
       <span className={'gm-state ' + state} data-gateway-state={state} role="status">{STATE_WORD[state]}</span></h3>
     {state === 'no-answer' && <p className="gm-checking">This world has not said yet whether your agent is connected. If it is not, go on here.</p>}
+    {state === 'world-unavailable' && <p className="gm-checking" data-world-unavailable="1">This page cannot reach the world right now, so it cannot tell whether your agent is connected. It keeps trying.</p>}
     <ol className="gm-steps">
       <li className={state === 'connecting' ? 'done' : 'now'}>Give your agent this line:</li>
     </ol>

@@ -205,12 +205,29 @@ fn a_player_plays_every_part_and_holds_the_same_state() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// The child of the kill test: writes big parts until it is killed. Does nothing unless `V1_KILL_DIR` is set.
+/// The kill test's child, ended (killed and reaped) when dropped (#8902): on every way out of a round, a failed
+/// assertion's unwinding included, so that no child is left writing parts.
+struct Ended(std::process::Child);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The child of the kill test: writes big parts until it is killed, or until its parent, the test that named itself in
+/// `V1_KILL_PARENT`, is gone (#8902: a parent killed outright, as a cancelled run is, drops no [`Ended`]; named, not
+/// read at the child's start, since a parent may be gone before then). Does nothing unless `V1_KILL_DIR` is set.
 #[test]
 fn kill_child() {
     let Ok(root) = std::env::var("V1_KILL_DIR") else {
         return;
     };
+    let parent: u32 = std::env::var("V1_KILL_PARENT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .expect("the parent's id");
     let h = header();
     let mut w = Writer::create(Path::new(&root), &h, &key(&h), (0, 0)).expect("a writer");
     let n = ids();
@@ -239,6 +256,9 @@ fn kill_child() {
     // a write (packing a part in a debug build takes far longer than writing it).
     let last = fs::read(w.dir().join("3")).expect("part 3");
     for i in 4u64.. {
+        if std::os::unix::process::parent_id() != parent {
+            return;
+        }
         write_whole(&w.dir().join(i.to_string()), &last).expect("written");
     }
 }
@@ -252,19 +272,22 @@ fn a_writer_killed_mid_write_leaves_no_broken_part() {
     let (mut parts, mut temps) = (0, 0);
     for round in 0..20u64 {
         let root = base.join(round.to_string());
-        let mut child = Command::new(&exe)
-            .args(["view_out::tests::kill_child", "--exact", "--test-threads=1"])
-            .env("V1_KILL_DIR", &root)
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .expect("the child");
+        let mut child = Ended(
+            Command::new(&exe)
+                .args(["view_out::tests::kill_child", "--exact", "--test-threads=1"])
+                .env("V1_KILL_DIR", &root)
+                .env("V1_KILL_PARENT", std::process::id().to_string())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .expect("the child"),
+        );
         // On the child, not the wall clock (on a loaded machine a debug child takes longer than a fixed sleep to pack its
         // parts): killed once it is rewriting the last part (its part 4 is there), at a moment that varies by round.
         let dir = root.join(stream::dir(&h, &key(&h)));
         let until = std::time::Instant::now() + Duration::from_secs(60);
         while !dir.join("4").exists() {
             assert!(
-                child.try_wait().expect("the child's state").is_none(),
+                child.0.try_wait().expect("the child's state").is_none(),
                 "the child ended before its rewrites"
             );
             assert!(
@@ -274,8 +297,8 @@ fn a_writer_killed_mid_write_leaves_no_broken_part() {
             std::thread::sleep(Duration::from_millis(5));
         }
         std::thread::sleep(Duration::from_millis((round * 37) % 50));
-        child.kill().expect("killed");
-        let _ = child.wait();
+        child.0.kill().expect("killed");
+        let _ = child.0.wait();
         let hb = fs::read(root.join(stream::header_path(&h))).expect("the header");
         Header::read(&hb).expect("the header is whole");
         for (name, bytes) in files(&dir) {
