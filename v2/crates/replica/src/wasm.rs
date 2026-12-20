@@ -190,6 +190,32 @@ pub fn wire_frame(frame: &[u8]) -> Result<String, JsError> {
     ))
 }
 
+/// A refusal's place to stand (#8833, the answer's field 9, [`crate::intents::Stand`]) in an answer frame, as a line:
+/// `<node id> <x> <y> <z> <1 or 0> <1 or 0>`, the point in the node's own frame, µm, 1 when the refused act is to be
+/// asked again from there, and 1 when it is no walk target (the asker's seat carries it there). Empty for a frame that has none: any other answer, and every refusal of a world older than the
+/// field. Read beside [`wire_frame`], whose line is the same with the field and without it.
+#[wasm_bindgen(js_name = wireStand)]
+pub fn wire_stand(frame: &[u8]) -> Result<String, JsError> {
+    let Value::Map(m) = decode(frame).map_err(js)?.value else {
+        return Err(JsError::new("frame-not-a-record"));
+    };
+    let stand = match m.get(&2) {
+        Some(Value::Map(a)) if a.get(&3) == Some(&Value::Uint(2)) => {
+            a.get(&9).and_then(crate::intents::Stand::from_value)
+        }
+        _ => None,
+    };
+    Ok(stand.map_or_else(String::new, |s| {
+        let [x, y, z] = s.at;
+        format!(
+            "{} {x} {y} {z} {} {}",
+            id_text(s.on),
+            u8::from(s.again),
+            u8::from(s.carried)
+        )
+    }))
+}
+
 /// The gateway's view frames (`gatewayd::views`, #3292): a subscribe in, an item or a refusal out.
 const VIEW_SUBSCRIBE: u64 = 30;
 const VIEW_ITEM: u64 = 31;
@@ -962,15 +988,15 @@ pub fn wire_edit_asked(
     edit_intent(id, true, sequence, basis, &asked, claim.as_ref(), false)
 }
 
-/// #8862: the creator's question for the edits the world still keeps for undo: the newest with `before` 0, else those
-/// before the edit of that `first`. A library without this function cannot ask it.
+/// #8862: the creator's question for the edits the world still keeps for undo: the newest with no `before`, else those
+/// before the edit of that `first` (which may be 0: #8936). A library without this function cannot ask it.
 #[wasm_bindgen(js_name = wireEditsKept)]
 pub fn wire_edits_kept(
     scope: &[u8],
     counter: u64,
     sequence: u64,
     basis: &[u8],
-    before: u64,
+    before: Option<u64>,
 ) -> Result<Vec<u8>, JsError> {
     let scope = Scope(
         scope

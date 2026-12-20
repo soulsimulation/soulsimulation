@@ -1048,3 +1048,76 @@ fn i8867_a_hand_on_a_load_is_not_free() {
         assert_eq!(found, free, "up {up}, {phase}, {grip:?}");
     }
 }
+
+/// #8935: a thing that borrows another kind's entry (field 27) is held by that entry's hands: a box of a kind that
+/// says nothing of hands, borrowing the two-handed crate's, leaves the walker no hand free, as its record reads it. The
+/// control: the box borrowing nothing fills one hand.
+#[test]
+fn i8935_a_borrowed_two_handed_entry_fills_both_hands() {
+    let walker = id(2);
+    let kinds = format!("{KINDS}{{1: \"test:box\", 2: \"thing\"}}\n");
+    let kinds = parse_kinds(&kinds).expect("the kinds");
+    for (what, fields, free) in [
+        (
+            "borrowing the crate's entry",
+            r#", 6: {27: "test:crate"}"#,
+            0,
+        ),
+        ("borrowing nothing", "", 1),
+    ] {
+        let text = WORLD.replace(
+            r#"{1: 10, 2: "test:hound", 3: 9, 4: 1}"#,
+            &format!(
+                r#"{{1: 10, 2: "test:hound", 3: 9, 4: 1}}, {{1: 11, 2: "test:box", 3: 2, 4: 1{fields}}}"#
+            ),
+        );
+        let (tree, rules) =
+            Tree::load(&parse_world(&kinds, &text).expect("the world")).expect("loads");
+        let all = hands(&families().0);
+        assert_eq!(
+            in_slot(&tree, walker, all[0].slot),
+            Some(id(11)),
+            "{what}: in hand"
+        );
+        let left = super::free_hands(&tree, &rules, walker, &all);
+        println!("#8935 a box {what}: {} hand(s) free", left.len());
+        assert_eq!(left.len(), free, "a box {what}");
+    }
+}
+
+/// #8935: the rules a form asks of a hand ([`crate::forms::Forms::rules`]) are built from the world's entries. A world
+/// that imported a kind wrote its line without the entry's section 18, so the entry's kind goes by another hash
+/// (`<kind>@<hash>`) than the world's thing: a two-handed joist held still leaves no hand free by the form's rules.
+/// Before, they found no kind of the thing's name and counted one hand.
+#[test]
+fn i8935_a_forms_rules_carry_the_hands_of_a_world_thing() {
+    let walker = id(2);
+    let kinds = format!("{KINDS}{{1: \"test:joist\", 2: \"thing\"}}\n");
+    let kinds = parse_kinds(&kinds).expect("the kinds");
+    let text = WORLD.replace(
+        r#"{1: 10, 2: "test:hound", 3: 9, 4: 1}"#,
+        r#"{1: 10, 2: "test:hound", 3: 9, 4: 1}, {1: 11, 2: "test:joist", 3: 2, 4: 1}"#,
+    );
+    let (tree, _) = Tree::load(&parse_world(&kinds, &text).expect("the world")).expect("loads");
+    let mut entries = replica::kinds::Kinds::default();
+    let names = entries.load(&[(
+        "joist",
+        r#"{1: "test:joist", 2: "thing", 18: {1: "two_hands"}}"#,
+    )]);
+    assert!(entries.refused().is_empty(), "{:?}", entries.refused());
+    let held = tree.node(tree.handle(id(11)).expect("held")).expect("held");
+    assert_ne!(
+        names[0].as_str(),
+        held.kind().as_str(),
+        "the entry's kind goes by another hash than the world's"
+    );
+    let mut forms = crate::forms::Forms::new();
+    forms.kinds(&entries);
+    let all = hands(&families().0);
+    let left = super::free_hands(&tree, forms.rules(), walker, &all);
+    println!(
+        "#8935 a form's rules: {} hand(s) free with the joist held",
+        left.len()
+    );
+    assert!(left.is_empty(), "{left:?}");
+}

@@ -35,6 +35,75 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
+/// A refusal that may carry the place to stand that is its next step (#8833): what the few places that find such a
+/// place return in place of a bare [`Refusal`]. A plain refusal becomes one by `?`, with no place. There is no way
+/// back by `?`: who answers must take the place out, or say that it drops it, so none is lost by accident.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Told {
+    /// The refusal, its words naming the place when there is one.
+    pub refusal: Refusal,
+    /// Boxed, so a refusal with no place stays as small as it was.
+    pub place: Option<Box<Place>>,
+}
+
+/// The place to stand a [`Told`] refusal names, before it is judged for its asker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub stand: crate::intents::Stand,
+    /// What the refused act is about (where a thing would be put, the load to hold): a place by a thing its asker
+    /// does not see is not told.
+    pub about: Option<Id>,
+    /// The refusal's words with no place in them, for an asker it is kept from.
+    pub bare: String,
+}
+
+impl Told {
+    /// The refusal `name` whose words are `before`, then the place's own clause ([`crate::intents::Stand::clause`],
+    /// `open` when it is on the open ground), then `after`; `bare` is what follows `before` for an asker the place
+    /// is kept from. Words and fact are made here, from the one value.
+    pub fn at(
+        name: &'static str,
+        before: &str,
+        (stand, open): (crate::intents::Stand, bool),
+        after: &str,
+        bare: &str,
+        about: Option<Id>,
+    ) -> Told {
+        Told {
+            refusal: Refusal {
+                name,
+                detail: format!("{before}{}{after}", stand.clause(open)),
+            },
+            place: Some(Box::new(Place {
+                stand,
+                about,
+                bare: format!("{before}{bare}"),
+            })),
+        }
+    }
+
+    /// The refusal in its words alone, as they are, for one that answers nobody a fact (a check that only judges, a
+    /// step the world takes itself, a test): the place is dropped, in so many words.
+    pub fn words_only(self) -> Refusal {
+        self.refusal
+    }
+}
+
+impl From<Refusal> for Told {
+    fn from(refusal: Refusal) -> Told {
+        Told {
+            refusal,
+            place: None,
+        }
+    }
+}
+
+impl fmt::Display for Told {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.refusal.fmt(f)
+    }
+}
+
 type R<T> = Result<T, Refusal>;
 
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {

@@ -43,6 +43,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 # tools/assets pull keeps its content-addressed download cache in its default ~/.cache/sim-assets: on a self-hosted
 # runner that persists on the host's disk across jobs; on a GitHub-hosted one, the media cache steps below carry it.
+# #8947: every cargo build here (the v2 legs, decoder, ops-tools, smoke, group-check) keeps line numbers only, not full
+# debug info: a panic's backtrace still names each file and line, and v2/target (46 GB on 20 Dec) and the cargo cache
+# made from it (8.3 GB, near the repository's 10 GB) shrink. The cache key's `lt` names that setting: a change to it is a
+# new key and one cold build, never a restored target built another way.
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
   # scope, repo and ci-ok (and the required security, fragment and merge_group proof jobs) run on
   # CI_LIGHT_RUNNER when set (a label, or a JSON label list), else GitHub-hosted. Unset it to go back to hosted runners.
@@ -282,8 +288,9 @@ jobs:
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --no-self-update
           cargo --version
-      # Every v2 leg restores the one cache (about 7.6 GB of the repo's 10 GB, so no cache per leg); only the rust leg,
-      # which builds most of the workspace's dependencies, saves it, on a miss, after its checks (below). Not the worldd
+      # Every v2 leg restores the one cache (8.3 GB of the repo's 10 GB on 20 Dec, before line tables only, so no cache
+      # per leg); only the rust leg, which builds most of the workspace's dependencies, saves it, on main and on a miss,
+      # after its checks (below). Not the worldd
       # and tools facts legs: they build only in release, which the cache (debug builds) holds none of, and its 9 GB took
       # them 3 to 7 minutes to restore for nothing (#7648).
       - name: Restore cargo cache
@@ -296,8 +303,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             v2/target
-          key: v2-cargo-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
-          restore-keys: v2-cargo-${{ runner.os }}-
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
       # GitHub-hosted only (a self-hosted runner keeps ~/.cache/sim-assets on disk). The path must have no `.` or `..`
       # segment, or actions/cache refuses to save it. Saved below, right after a pull on main, whatever the tests do; a
       # PR or merge-queue ref restores main's cache (its own entries would be scoped to that ref and only evict main's).
@@ -534,7 +541,9 @@ jobs:
           SAVES: ${{ matrix.kind == 'v2' && matrix.leg == 'rust' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
         run: |
           df -h /
-          du -sh v2/target/* v2/target/debug/* 2>/dev/null || true
+          # Two calls: in one, GNU du counts v2/target/debug in its first argument and then skips every path under it.
+          du -sh v2/target/* 2>/dev/null || true
+          du -sh v2/target/debug/* 2>/dev/null || true
           # A leg that saves drops cargo's incremental state first: a fresh checkout rebuilds the workspace's own
           # crates whatever it says, and the next restore would carry it on into every leg.
           if [ "$SAVES" = true ]; then rm -rf v2/target/debug/incremental; df -h /; fi
@@ -557,7 +566,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             v2/target
-          key: v2-cargo-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
       - name: Retain synthetic join failure diagnostics
         if: failure() && matrix.kind == 'v2'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -653,8 +662,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             v2/target
-          key: v2-cargo-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
-          restore-keys: v2-cargo-${{ runner.os }}-
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
       - name: Build the engine's programs
         timeout-minutes: 30
         working-directory: v2

@@ -292,17 +292,7 @@ impl State<'_> {
             .map(|h| sim::slots::hands::in_slot(self.tree, self.body, h.slot))
             .collect();
         let things: Vec<Id> = held.iter().flatten().copied().collect();
-        let two = |s: &Self, t: Id| {
-            let kind = s.tree.handle(t).and_then(|h| s.tree.node(h));
-            kind.and_then(|n| s.entry(n.kind().as_str()).cloned())
-                .and_then(|e| {
-                    e.get("motion")
-                        .and_then(|m| m.get("how"))
-                        .and_then(Value::str)
-                        .map(|h| h == "two_hands")
-                })
-                .unwrap_or(false)
-        };
+        let two = |s: &Self, t: Id| two_handed(s.tree, s.kinds, t);
         let on = sim::slots::hands::on_load(self.tree, self.body);
         let free = sim::slots::hands::free_of(
             &all,
@@ -346,6 +336,22 @@ impl State<'_> {
 /// actor's.
 fn load_in_hand() -> Value {
     Value::Bool(true)
+}
+
+/// Whether thing `t` of `tree` is held in two hands, by the `motion` of the entry (of `kinds`, by plain name) it goes by,
+/// as its record is read (#8935): the one it borrows (field 27), else its own kind's.
+fn two_handed(tree: &Tree, kinds: &Value, t: Id) -> bool {
+    let Some(n) = tree.handle(t).and_then(|h| tree.node(h)) else {
+        return false;
+    };
+    let own = n.kind().as_str();
+    let entry = |kind: &str| kinds.get(plain(kind));
+    entry(import_eden::entry_name(own, n.fields()))
+        .or_else(|| entry(own))
+        .and_then(|e| e.get("motion"))
+        .and_then(|m| m.get("how"))
+        .and_then(Value::str)
+        == Some("two_hands")
 }
 
 /// The actor's hands as R2 reads them (#8867), each by its slot: what the hand's slot holds (`held`), else, for a hand
@@ -687,14 +693,25 @@ pub fn check(
             ),
         });
     }
-    // #8867: a hand on a crew's load, or on a part held up, is freed by leaving the crew, never by a put.
-    if name == "no_free_hand"
-        && let Some(on) = sim::slots::hands::on_load(tree, body)
-    {
-        let detail = sim::slots::hands::hands_on_load(body, on).detail;
-        return Err(Refusal { name, detail });
+    if let Some(r) = left_by_the_crew(name, body, sim::slots::hands::on_load(tree, body)) {
+        return Err(r);
     }
     Err(Refusal { name, detail })
+}
+
+/// #8867: a hand on a crew's load, or on a part held up (`on`), is freed by leaving the crew, never by a put: a need of
+/// a free hand, or of every hand empty (#8935), refused while it is so is said with the crew's way out
+/// ([`sim::slots::hands::hands_on_load`]) in place of R2's `put`. Any other refusal, or a body on no load: `None`.
+fn left_by_the_crew(
+    name: &'static str,
+    body: Id,
+    on: Option<sim::slots::hands::OnLoad>,
+) -> Option<Refusal> {
+    if !matches!(name, "no_free_hand" | "hand_not_empty") {
+        return None;
+    }
+    let detail = sim::slots::hands::hands_on_load(body, on?).detail;
+    Some(Refusal { name, detail })
 }
 
 /// An id as R2's input keys it (`key`: its whole scope, then its counter) in its short form, `aa:3`, as every other
@@ -1693,6 +1710,72 @@ mod tests {
                 "a hand on the load is not its holder's: {read:?}"
             );
         }
+    }
+
+    /// #8935: a thing that borrows a two-handed entry (field 27) is two-handed in the actor's hands, as its record
+    /// reads it, though its own kind's entry says nothing; one of its own two-handed kind is too, and one that borrows
+    /// a one-handed entry is not, whatever its own kind's entry says.
+    #[test]
+    fn i8935_a_borrowed_entry_says_the_hands() {
+        let kinds = replica::world_model::parse_kinds(
+            r#"
+{1: "test:ground", 2: "place", 11: ["thing"]}
+{1: "test:crate", 2: "thing"}
+{1: "test:box", 2: "thing"}
+{1: "test:mug", 2: "thing"}
+"#,
+        )
+        .expect("the kinds");
+        let world = r#"{1: [], 2: {}, 3: [
+            {1: 1, 2: "test:ground"},
+            {1: 2, 2: "test:box", 3: 1, 6: {27: "test:crate"}},
+            {1: 3, 2: "test:crate", 3: 1},
+            {1: 4, 2: "test:crate", 3: 1, 6: {27: "test:mug"}},
+            {1: 5, 2: "test:box", 3: 1}
+        ], 4: []}"#;
+        let draft = replica::world_model::parse_world(&kinds, world).expect("the world");
+        let (tree, _) = Tree::load(&draft).expect("loads");
+        let entries = replica::rules::json::parse(
+            r#"{"test:crate": {"kind": "test:crate", "motion": {"how": "two_hands"}},
+                "test:box": {"kind": "test:box"},
+                "test:mug": {"kind": "test:mug", "motion": {"how": "one_hand"}}}"#,
+        )
+        .expect("the entries");
+        let id = |n| Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap();
+        for (n, what, want) in [
+            (2, "a box borrowing the crate's entry", true),
+            (3, "a crate", true),
+            (4, "a crate borrowing the mug's entry", false),
+            (5, "a box", false),
+        ] {
+            assert_eq!(two_handed(&tree, &entries, id(n)), want, "{what}");
+        }
+    }
+
+    /// #8935: a need of every hand empty refused while a hand is on a crew's load names the way out, leaving the
+    /// crew, as a need of a free hand does (#8867), never a put; a body on no load, or another refusal, keeps R2's.
+    #[test]
+    fn i8935_hands_on_a_load_are_freed_by_leaving_the_crew() {
+        let id = |n| Id::new(replica::ids::Scope([0x89; 16]), n).unwrap();
+        let on = sim::slots::hands::OnLoad {
+            activity: id(1),
+            load: id(2),
+            hands: 1,
+        };
+        for name in ["no_free_hand", "hand_not_empty"] {
+            let said = left_by_the_crew(name, id(3), Some(on)).map(|r| r.detail);
+            println!("#8935 {name}: {said:?}");
+            let said = said.unwrap_or_else(|| panic!("{name}: the crew's way out"));
+            assert!(
+                said.contains("activity:leave") && !said.contains("put"),
+                "{name}: {said}"
+            );
+            assert!(
+                left_by_the_crew(name, id(3), None).is_none(),
+                "{name}, no load"
+            );
+        }
+        assert!(left_by_the_crew("not_held", id(3), Some(on)).is_none());
     }
 
     /// #7616: a state need read through a link names the link by the entry's kind, so a thing of another namespace

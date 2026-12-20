@@ -219,13 +219,33 @@ async fn e202_two_take_a_lying_frame_and_a_lying_12_ft_frame_from_off_their_ends
         let carry = if what == "the 12 ft frame" {
             let far = [at(front + M), at(back - M)];
             let carry = crew_at(&mut souls, &dir, ground, &bodies, &[0, 1], &far).await;
-            let got = souls[0]
-                .act_why("part:take", carry, BTreeMap::from([(1, frame.to_value())]))
-                .await;
+            let take = BTreeMap::from([(1, frame.to_value())]);
+            let got = souls[0].act_told_at("part:take", carry, take.clone()).await;
             said(&served);
             println!("{what}, taken from 1 m beyond its places: {got:?}");
-            let (name, detail) = got.expect_err("out of reach");
+            let (name, detail, stand) = got.expect_err("out of reach");
             assert_eq!(name, "part.grip-out-of-reach");
+            // #8833: the carrier the refusal names is told its place as a fact when it asks, on a part of an
+            // assembly as on any load: the ground it stands on, the words' own point, to ask again. The other
+            // carrier's answer has the same words and no fact.
+            let stand = if detail.starts_with("the front ") {
+                stand
+            } else {
+                assert_eq!(stand, None, "the front asked, the back is named: {detail}");
+                let (_, again, stand) = souls[1]
+                    .act_told_at("part:take", carry, take)
+                    .await
+                    .expect_err("out of reach, asked by the back");
+                assert_eq!(again, detail, "one refusal, whoever asks");
+                stand
+            };
+            let s = stand.unwrap_or_else(|| panic!("a place to stand as a fact: {detail}"));
+            println!("#8833 {what}: field 9 {s:?}");
+            assert_eq!((s.on, s.again), (ground, true));
+            assert!(
+                detail.ends_with(&format!("; next: {}", s.clause(true))),
+                "the words say the fact's own point: {detail}"
+            );
             assert!(
                 detail.contains("grip_high") || detail.contains("grip_low"),
                 "names its grip: {detail}"

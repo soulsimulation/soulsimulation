@@ -1,5 +1,5 @@
 // #8862: the creator's own edits the world still keeps for undo, asked of the world on the creator's signed-in socket
-// (`souls:edit` with `{8: first}`, v2/docs/intents.md rule 15) and answered to that socket alone. The public event index
+// (`souls:edit` with `{8: [first]}`, v2/docs/intents.md rule 15) and answered to that socket alone. The public event index
 // keeps silent on what is in a closed container, so God Mode's list, read from it (edit-log.ts), would have a gap: these
 // fill it, in order with the rest, and say what an undo took back and a redo brought back. Nothing here is public.
 import type { Edit } from './edit-log.ts';

@@ -319,7 +319,7 @@ fn a_lift_into_a_box_over_the_load_is_refused_with_both_heights() {
     assert_eq!(
         why.detail,
         "lifted, it reaches from 150 to 1835 mm above the floor; the box at (9000, 19000) mm is from 1700 to 1900 mm \
-         above the floor"
+         above the floor; next: clear what is in its way"
     );
     // One above its top as carried, the floor under it, and a box beside it stop nothing.
     assert_eq!(
@@ -347,6 +347,195 @@ fn a_lift_into_a_box_over_the_load_is_refused_with_both_heights() {
     assert_eq!(
         lift_way(&over(1_700_000, 1_900_000), &low, from, to, 0),
         Ok(())
+    );
+}
+
+/// A load lying at `lay` with its carriers 0.45 m off its line, on its left, as they would lift it, and a seated
+/// part from `near` to 1 m beyond that off its side there (µm from the load's own side), of `heights`, with `more`
+/// boxes (each a quad, 3 m high): the lying node, the node as those carriers would lift it, and the boxes.
+fn beside(
+    load: &Load,
+    lay: (Vec3, Quat),
+    near: i64,
+    heights: [i64; 2],
+    more: Vec<Quad>,
+) -> ((Vec3, Quat), (Vec3, Quat), Fixed) {
+    let from = load.lying(lay).expect("it lies");
+    let x = from.1.rotate(Vec3::new(M, 0, 0)).unwrap();
+    let (a, middle) = ([x.x, x.z], [from.0.x, from.0.z]);
+    let [b, f] = load.places();
+    let off = |along: i64| {
+        let p = Load::stand_at(middle, a, [along, 450_000]);
+        Vec3::new(p[0], lay.0.y, p[1])
+    };
+    let to = Carry::pose_at(off(f), off(b), load.carried).unwrap();
+    // The load's own side, as it lies: the farthest of its outline's corners off its line, on that side.
+    let (q, _) = super::outline_at(load, from, 0).unwrap();
+    let n = [-a[1], a[0]];
+    let w = q
+        .iter()
+        .map(|c| {
+            let d = [c[0] - middle[0], c[1] - middle[1]];
+            (i128::from(d[0]) * i128::from(n[0]) + i128::from(d[1]) * i128::from(n[1])) as i64 / M
+        })
+        .max()
+        .unwrap();
+    let l = load.half_length;
+    let part = [
+        [-l, w + near],
+        [l, w + near],
+        [l, w + near + M],
+        [-l, w + near + M],
+    ]
+    .map(|p| Load::stand_at(middle, a, p));
+    let mut quads = vec![part];
+    let mut spans = vec![heights];
+    for q in more {
+        quads.push(q);
+        spans.push([0, 3 * M]);
+    }
+    (from, to, Fixed::with_heights(quads, spans))
+}
+
+/// The two places a refusal's next names, front then back (µm), or None.
+fn named_places(detail: &str) -> Option<[i64; 4]> {
+    let next = detail
+        .split("; next: lift it where it lies, front at ")
+        .nth(1)?;
+    let n: Vec<i64> = next
+        .split(|c: char| !(c.is_ascii_digit() || c == '-'))
+        .filter(|t| !t.is_empty())
+        .map(|t| t.parse::<i64>().unwrap() * 1000)
+        .collect();
+    n[..].try_into().ok()
+}
+
+/// #8961: carriers who stand off a lying load's line bring it between them as they lift it, onto what stands beside
+/// it: refused, and the next names where its front and back stand to lift it where it lies, from which the same lift
+/// is admitted. A rack's beam and a load that is no rack's. Fails on main, whose refusal named no next.
+#[test]
+fn a_lift_onto_what_is_beside_it_names_where_to_lift_it_from() {
+    let generic = Load::of(&held_at_its_sides([2400, 80, 60], 40)).expect("a load");
+    for load in [stated()["mars:rack_beam"], generic] {
+        let lay = (Vec3::new(10 * M, 0, 20 * M), Quat::IDENTITY);
+        let (from, to, fixed) = beside(&load, lay, 200_000, [0, 3 * M], Vec::new());
+        let why = lift_way(&fixed, &load, from, to, 0).expect_err("refused");
+        assert_eq!(why.name, "carry-load-blocked");
+        let [fx, fz, bx, bz] = named_places(&why.detail)
+            .unwrap_or_else(|| panic!("a place to lift it from: {}", why.detail));
+        let there =
+            Carry::pose_at(Vec3::new(fx, 0, fz), Vec3::new(bx, 0, bz), load.carried).unwrap();
+        assert_eq!(
+            lift_way(&fixed, &load, from, there, 0),
+            Ok(()),
+            "{}",
+            why.detail
+        );
+        assert!(why.detail.len() <= super::LIFT_WORDS_MOST, "{}", why.detail);
+    }
+}
+
+/// #8961 (review): a place where a body cannot stand (a post there, or a box off an axis nearer than the 0.34 m a
+/// standing body keeps) is never named; the next is to clear the way. Fails on fe4e77f294, which named the place the
+/// post stands on, and on 76e0c646c2, which named the place the box is beside.
+#[test]
+fn a_lift_advises_no_place_a_body_cannot_stand_on() {
+    let generic = Load::of(&held_at_its_sides([2400, 80, 60], 40)).expect("a load");
+    for load in [stated()["mars:rack_beam"], generic] {
+        let lay = (Vec3::new(10 * M, 0, 20 * M), Quat::IDENTITY);
+        let (from, _, _) = beside(&load, lay, 200_000, [0, 3 * M], Vec::new());
+        let [_, front] = super::lift_stations(&load, from).unwrap().unwrap();
+        let post = rect(
+            front[0] - 100_000,
+            front[1] - 100_000,
+            front[0] + 100_000,
+            front[1] + 100_000,
+        );
+        let (from, to, fixed) = beside(&load, lay, 200_000, [0, 3 * M], vec![post]);
+        let why = lift_way(&fixed, &load, from, to, 0).expect_err("refused");
+        assert!(
+            why.detail.ends_with("; next: clear what is in its way"),
+            "{}",
+            why.detail
+        );
+        // A box whose corner is 250 mm from the place at 22.5° off an axis: within the ground a standing body keeps
+        // (0.34 m), where two squares, one turned an eighth, leave a notch (they reach 0.765 of their radius there).
+        let k = [250_000 * 924 / 1000, 250_000 * 383 / 1000];
+        let c = [front[0] + k[0], front[1] + k[1]];
+        let notch = rect(c[0], c[1], c[0] + 200_000, c[1] + 200_000);
+        let (from, to, fixed) = beside(&load, lay, 200_000, [0, 3 * M], vec![notch]);
+        let why = lift_way(&fixed, &load, from, to, 0).expect_err("refused");
+        assert!(
+            why.detail.ends_with("; next: clear what is in its way"),
+            "a box in a notch: {}",
+            why.detail
+        );
+    }
+}
+
+/// #8961 (review): a lift from the places that would be clear by less than a carrier's arrival tolerance
+/// ([`super::LIFT_ADVICE_MARGIN`], 100 mm) is not advised: carriers that far off would be refused again in the same
+/// words. One clear by more is. Fails on fe4e77f294, which advised the lift clear by 20 mm.
+#[test]
+fn a_lift_clear_by_a_hair_is_not_advised() {
+    let generic = Load::of(&held_at_its_sides([2400, 80, 60], 40)).expect("a load");
+    for load in [stated()["mars:rack_beam"], generic] {
+        let lay = (Vec3::new(10 * M, 0, 20 * M), Quat::IDENTITY);
+        let (from, to, fixed) = beside(&load, lay, 20_000, [0, 3 * M], Vec::new());
+        let why = lift_way(&fixed, &load, from, to, 0).expect_err("refused");
+        assert!(
+            why.detail.ends_with("; next: clear what is in its way"),
+            "{}",
+            why.detail
+        );
+        let (from, to, fixed) = beside(&load, lay, 150_000, [0, 3 * M], Vec::new());
+        let why = lift_way(&fixed, &load, from, to, 0).expect_err("refused");
+        assert!(named_places(&why.detail).is_some(), "{}", why.detail);
+    }
+}
+
+/// #8961 (review): far from the origin (about 1 km either way) and with every height negative (the carriers' floor 5 m
+/// above where it lies), the words still fit an answer with the thing's short id before them: the box's clause goes
+/// first and the next stays whole. Fails on fe4e77f294, whose words ran past that.
+#[test]
+fn a_lift_refusal_far_out_with_negative_heights_fits_an_answer() {
+    let load = stated()["mars:rack_beam"];
+    let lay = (
+        Vec3::new(-1_000 * M - 123_456, 0, -1_000 * M - 654_321),
+        Quat::IDENTITY,
+    );
+    let (from, to, fixed) = beside(&load, lay, 200_000, [-6 * M, -3 * M], Vec::new());
+    let why = lift_way(&fixed, &load, from, to, 5 * M).expect_err("refused");
+    let sent = format!("ff:18446744073709551615: {}", why.detail);
+    assert!(
+        sent.len() <= replica::intents::DETAIL_MOST,
+        "{} bytes: {sent}",
+        sent.len()
+    );
+    assert!(
+        why.detail.starts_with("lifted, it reaches from -4"),
+        "{}",
+        why.detail
+    );
+    assert!(!why.detail.contains("the box at"), "{}", why.detail);
+    let [fx, fz, bx, bz] = named_places(&why.detail).unwrap_or_else(|| panic!("{}", why.detail));
+    assert!(
+        fx < -M * 1000 / 2 && fz < -M * 1000 / 2 && bx < 0 && bz < 0,
+        "{}",
+        why.detail
+    );
+}
+
+/// #8961 (review): advice that cannot be worked out never replaces the refusal: its words keep the plain next.
+#[test]
+fn a_lift_whose_advice_fails_keeps_its_refusal() {
+    let fixed = Fixed::with_heights(vec![rect(0, 0, M, M)], vec![[0, 3 * M]]);
+    let failed = super::refuse("part-pose", "no outline");
+    let words = super::lift_words(&fixed, 0, [100_000, 1_100_000], failed);
+    assert_eq!(
+        words,
+        "lifted, it reaches from 100 to 1100 mm above the floor; the box at (0, 0) mm is from 0 to 3000 mm above the \
+         floor; next: clear what is in its way"
     );
 }
 

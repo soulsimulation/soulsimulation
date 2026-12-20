@@ -46,8 +46,12 @@ const SUMS: [&str; 5] = [
 /// row by row. The sums are of main at cb58678d74, moved by #8861 and #8938 alone as those above. #8942: history 8
 /// proposes once the remove of a node a flight still open had left; it is now refused (`flight-open`) and another part
 /// taken, so its sum moved. #8907: seeds 2 and 6 are back; from main's engine they never finished, as history 5 above.
-/// Their sums are the fixed engine's; the four others did not move with the fix. #8977: seeds 2 and 6 moved again,
-/// as history 5 above: the lone leave to the leaving node or under it that each proposed is now refused.
+/// Their sums are the fixed engine's; the four others did not move with the fix. #8954: history 8 has one leave
+/// (entry 253) aimed at a thing in flight out of the closed kind, which the public's copy lacks; the bundles no longer
+/// tell that leave with the thing's id, so its sum moved. No other new rule of #8954 is met in these histories.
+/// #8977: seeds 2 and 6 moved again, as history 5 above: the lone leave to the leaving node or under it that each
+/// proposed is now refused. The history seed 2 now takes meets #8954's public copy, as its old one did not: with
+/// `shown.rs` as before #8954 its sum is 78691ae0…, with it the one pinned.
 #[test]
 fn private_histories_are_archived_as_when_transfers_were_projected_whole() {
     let (mut sums, mut opaque) = (Vec::new(), 0);
@@ -68,11 +72,11 @@ fn private_histories_are_archived_as_when_transfers_were_projected_whole() {
 
 const PRIVATE_SUMS: [&str; 6] = [
     "c0dc0ac6325dbf1691e66f622003c54f9ad8a051886a5909d40f689b1fcd341d",
-    "78691ae04bd6cff3b4836b03452153b41859a8fb83de88b0d7170ac7ca86de92",
+    "184df5879aade26c5b334d67b8571392259e8a4415ae2938c323dc48ae44b3ed",
     "76c68591caaf11ad825944b94b2c67972a47ae2166d3962be1b393930625f43d",
     "4d406569ac6d294cc83909c17eeaa8a208f8472d312cd682d5983f98e1fcc5e1",
     "1997ea2321a291540af8d5ed674d90ee9c5db782392d803374d9b1c1388b47b3",
-    "4e6f469b174ff431f24ee5feef3d78c1a7dcdf48b090a1944cfe7572c11e6eec",
+    "92ca93bac9cac23638588ae4a8cf6d197d75b21c4a53815c842d5d1c32ba76ac",
 ];
 
 /// The control for the sums above (#8907): the same stores without their bundles, so that a change to the bundler

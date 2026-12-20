@@ -1449,7 +1449,7 @@ async fn r17_an_edit_while_the_creator_waits_for_the_store_is_refused_then_accep
     println!("R17: the creator's edit while its record waits: {got:?}");
     assert_eq!((got.kind, got.reason.as_str()), (2, "edit.not-the-creator"));
     // #8862: the question which edits are kept is refused as one to ask again, not as another's.
-    let ask = |sequence| asked_intent(&w, creator, sequence, got.version, &Asked::Kept(0));
+    let ask = |sequence| asked_intent(&w, creator, sequence, got.version, &Asked::Kept(None));
     let (early, _) = send(&mut ws, ask(2)).await;
     let reason = (early.kind, early.reason.as_str());
     assert_eq!(reason, (2, "edit.creator-not-read-yet"));
@@ -1503,7 +1503,7 @@ async fn a_question_of_the_kept_edits_never_waits_for_the_store() {
     let (url, tokens) = gateway(&socket, &[creator, soul]).await;
     let mut ws = sign_in(&url, &tokens[0]).await;
     let mut theirs = sign_in(&url, &tokens[1]).await;
-    let ask = |actor, sequence| asked_intent(&w, actor, sequence, 0, &Asked::Kept(0));
+    let ask = |actor, sequence| asked_intent(&w, actor, sequence, 0, &Asked::Kept(None));
     let mut took = Vec::new();
     for sequence in [1, 2] {
         if sequence == 2 {
@@ -1894,7 +1894,7 @@ async fn a_hidden_edit_is_told_to_its_creator_alone() {
     let hidden = got.names[&1];
 
     let ask = |actor: Actor, sequence: u64| {
-        asked_intent(&w, actor, sequence, got.version, &Asked::Kept(0))
+        asked_intent(&w, actor, sequence, got.version, &Asked::Kept(None))
     };
     let told = |v: &Value| -> (Vec<Edit>, Got) {
         let Value::Map(f) = v else { panic!("a frame") };

@@ -247,8 +247,8 @@ async fn an_agents_question_for_the_kept_edits_is_told_to_the_owner_as_a_questio
         sequence: 1,
     };
     for (sequence, asked, told) in [
-        (1, Asked::Kept(0), mailbox::ASKS_KEPT),
-        (2, Asked::Kept(41), mailbox::ASKS_KEPT),
+        (1, Asked::Kept(None), mailbox::ASKS_KEPT),
+        (2, Asked::Kept(Some(41)), mailbox::ASKS_KEPT),
         (3, Asked::Undo, VERB),
     ] {
         let intent = Intent {
