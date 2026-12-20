@@ -129,13 +129,8 @@ fn opened(initial: &Replica, store: &Mem, starts: [Vec3; 3], locker: bool) -> an
             slot: None,
         };
         let mut placed = Vec::new();
-        for k in 0..3 {
-            placed.push(town.surfaces[&ground].place(
-                member(k),
-                frame,
-                starts[k],
-                Quat::IDENTITY,
-            )?);
+        for (k, at) in starts.into_iter().enumerate() {
+            placed.push(town.surfaces[&ground].place(member(k), frame, at, Quat::IDENTITY)?);
         }
         let mut b = Bodies::new(town, 50_000)?;
         for p in placed {
@@ -242,8 +237,8 @@ impl Game {
         if let Some((_, Change::Create { fields: f, .. })) = built.last_mut() {
             *f = fields;
         }
-        for k in 0..3 {
-            built.push(create(member(k), WALKER, g, starts[k]));
+        for (k, at) in starts.into_iter().enumerate() {
+            built.push(create(member(k), WALKER, g, at));
         }
         if let Some(k) = owner {
             built.push((
