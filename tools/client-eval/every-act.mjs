@@ -653,7 +653,7 @@ if (isMain(import.meta.url)) {
     const setup = opt('add') ? (await import('./library-growth/addition.mjs')).adding(resolve(opt('add'))) : null;
     if (opt('requests')) {
       const { requesting, startsOf } = await import('./library-growth/requests.mjs'), asked = JSON.parse(readFileSync(opt('requests'), 'utf8'));
-      const r = await run({ dir, template: opt('template') ?? TEMPLATE, seats: startsOf(asked).length, setup, instead: requesting(asked, { added: !!opt('add'), sweep: { finish, judge, heldIds, catalog } }) });
+      const r = await run({ dir, template: opt('template') ?? TEMPLATE, seats: startsOf(asked).length, setup, instead: requesting(asked, { added: !!opt('add'), sweep: { finish, judge, heldIds, catalog, tryOf } }) });
       writeFileSync(opt('out') ?? join(dir, 'requests.json'), JSON.stringify({ schema: 'souls-library-requests/1', added: !!opt('add'), ran_s: Math.round(r.ms / 1000), catalog: r.catalog, rows: r.rows }, null, 1) + '\n');
       process.exit(0);
     }

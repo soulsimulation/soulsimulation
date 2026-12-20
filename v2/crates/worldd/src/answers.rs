@@ -3913,7 +3913,15 @@ impl Clock {
                         name: TEXT_NOT_A_NAME,
                         detail: String::new(),
                     }),
-                    Some(b) => crate::orders::accept_asked(b, &intent, body, id, now, hidden),
+                    Some(b) => crate::orders::accept_asked(
+                        b,
+                        self.replica.tree(),
+                        &intent,
+                        body,
+                        id,
+                        now,
+                        hidden,
+                    ),
                     None => Err(Refusal {
                         name: "orders-off",
                         detail: String::new(),
@@ -6456,7 +6464,9 @@ impl Clock {
         let mut leaving = Vec::new();
         if let Some(body) = self.life.as_ref().and_then(|l| l.life.body_of(soul)) {
             node = body;
-            held = self.held(body, now);
+            // #9016: what it holds is put where its ride has it by the clock, not at a tick the world owes.
+            let clock = self.opened(now);
+            held = self.held(body, clock);
             // A form's run on the body is left first, while the body is still the controller's.
             self.forms
                 .leave(self.replica.tree(), self.bodies.as_mut(), body, None, now);
@@ -9441,7 +9451,15 @@ impl Clock {
                         body: None,
                         reflex: false,
                     };
-                    match crate::orders::accept(b, &order, follower, id, now) {
+                    match crate::orders::accept_in(
+                        b,
+                        self.replica.tree(),
+                        &order,
+                        follower,
+                        id,
+                        now,
+                        false,
+                    ) {
                         Ok(()) => {
                             self.follows.insert(a, (follower, id));
                         }
@@ -9659,7 +9677,7 @@ impl Clock {
                 body: None,
                 reflex: false,
             };
-            match crate::orders::accept_with_arrival(b, &order, walker, id, now, exact) {
+            match crate::orders::accept_in(b, self.replica.tree(), &order, walker, id, now, exact) {
                 Ok(()) => {
                     self.carry_follows.insert(
                         (a, walker),
@@ -10100,6 +10118,12 @@ impl Clock {
         if let Some(due) = self.late_at.remove(&n) {
             self.newest_due = Some(due);
         }
+        // #9016: where a moving seat or thing stands, for a rise, a board or a leave, is judged by the clock, not at
+        // this tick's start when the world runs behind it (`Slots::judged`); read past it, it is this tick's `Late`.
+        if let Some(b) = self.bodies.as_mut() {
+            b.slots.set_clock(self.newest_due);
+            let _ = b.slots.counted_late();
+        }
         // A restart finishes prior acceptance, never replays its action or infers physical success (#5911).
         // This follows checkpoint capture and precedes arrivals; replies use the normal tick sync.
         for context in std::mem::take(&mut self.interrupted_setdowns) {
@@ -10343,6 +10367,15 @@ impl Clock {
         // #8305: a wait the engine counted from past this tick's start read the clock as an act's open time does
         // (`opened`): the same `Late` input, once a tick, in a live run and its replay alike.
         if let Some(due) = self.engine.as_mut().and_then(|e| e.counted_late.take())
+            && !self.late_said
+        {
+            self.late_said = true;
+            self.inputs.push(Input::Late {
+                due: u64::try_from(due).unwrap_or(0),
+            });
+        }
+        // #9016: and so did a judgement of where a moving seat or thing stands (`Slots::judged`).
+        if let Some(due) = self.bodies.as_mut().and_then(|b| b.slots.counted_late())
             && !self.late_said
         {
             self.late_said = true;
@@ -12424,6 +12457,16 @@ pub fn start<S: Storage + 'static>(
                         if let Some(w) = &c.walkers {
                             w.offer_map(&b, c.replica.version(), 0);
                         }
+                        // #9074: a too-narrow answer names the world's own presets, each in the class `wear <name>`
+                        // gives (the catalogue may hold a name twice; `find` is what a wear by name finds). An empty
+                        // list says no body fits.
+                        b.set_presets(c.wear.iter().flat_map(|w| {
+                            w.catalogue.presets().filter_map(|p| {
+                                w.catalogue
+                                    .find(&p.name)
+                                    .map(|q| (p.name.clone(), q.build.size))
+                            })
+                        }));
                         c.bodies = Some(b);
                         // The activities the log holds, so their members speak in them and leave them again (E26).
                         if let (Some(e), Some(b)) = (c.engine.as_mut(), c.bodies.as_mut())
