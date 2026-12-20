@@ -1307,8 +1307,14 @@ fn i8926_what_rides_on_a_seat_is_found_again_from_the_tree_whoever_asks_first() 
         Value::Map(BTreeMap::from([(1, run(1_000_000, 0)), (2, run(-1_000_000, 0))])),
     )]);
     let (ground, holder) = (e.ground, e.holder.clone());
+    // A ride of a kind that holds things on it (not in its places): what is left on a seat is its child, as a leave
+    // writes it.
+    let rides = e.town.doors.rules.kinds.iter().find(|(_, k)| {
+        k.owner == "thing" && k.children.contains("thing") && k.slots.is_empty()
+    });
+    let rides = Name::new(rides.expect("a kind that holds things").0).unwrap();
     let place = Vec3::new(10_000_000, 0, 20_000_000);
-    let ride = e.create_with(holder.clone(), ground, place, ground, seats);
+    let ride = e.create_with(rides, ground, place, ground, seats);
     let on = |course| BTreeMap::from([(F_COURSE, course)]);
     let first = e.create_with(holder.clone(), ride, Vec3::ZERO, ride, on(run(1_000_000, 0)));
     // Seat 2's run laid again from another time: the same stops.
