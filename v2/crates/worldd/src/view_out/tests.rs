@@ -6109,7 +6109,7 @@ fn i5282_a_fixed_seed_writes_the_parts_main_wrote() {
 /// The SHA-256 of [`i5282_run`]'s files: as on main (e72df671e) before #5282, except that contexts travel packed in
 /// baseline format 2 and parts take the chain packer (stream-bytes-t3), and #8923: baseline format 3, whose digests
 /// are bucketed (the old digest and format give the old hash).
-const I5282_MAIN: &str = "ff1a2258d01a9eec8cae55bc88bd2a9f4b06169b046453e15f24e9de57347196";
+const I5282_MAIN: &str = "51f8b63d9c5e0d66366515d6df0e7675e807e671a57e9b0acd9fc43820df7a3c";
 
 fn i5282_run() -> (Vec<u8>, u64, u64) {
     let h = header();

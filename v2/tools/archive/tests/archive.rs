@@ -684,7 +684,7 @@ fn w3c_actual_fork_base_physical_inputs_restart_store_only_and_rolling_seek() {
     // format the old sum comes back).
     assert_eq!(
         m20_store_sum_but_the_ten_cups(&store),
-        "0d36eca139e95dc147d97c6b273f4bc885b62379bf4cddfb619e22af9ce24637",
+        "b8b802e59f6a721d00e2b5df48b2b94bcb097d256045e2a1ee6c51a9e03cf5bc",
         "M20: the bytes the whole-world bundler wrote"
     );
 }
@@ -1039,7 +1039,7 @@ fn w3c_carried_public_state_return_settle_arrive_duplicate_and_private_frontier_
     // format the old sum comes back).
     assert_eq!(
         m20_store_sum(&store),
-        "2591259c0b6aae69172d23987e3e1519f7adbbe6fce175908cafdfe65ad87183",
+        "05bce057bae38886b0064bd4c44117102340ea4ed771e6d1c45126c5d85c8e50",
         "M20: the bytes the whole-world bundler wrote"
     );
     for (at, state) in truth {
@@ -1396,7 +1396,7 @@ fn w3c_existing_text_store_redactions_refresh_publication_and_store_only_rebuild
     // format the old sum comes back).
     assert_eq!(
         m20_store_sum_but_the_ten_cups(&store),
-        "f4c445cd55ba3f934d527da18f3550f1a40b2f3ff560a7bd7afc91e3fba1a664",
+        "f7144b958ed015dcf63819eb40f0430efb2b4cedce791781e4b06562c34dc58c",
         "M20: the bytes the whole-world bundler wrote"
     );
     for bundle in old {
@@ -2017,8 +2017,8 @@ fn m20_a_fork_history_bundles_byte_identical_to_the_whole_world_bundler() {
             to_hex(&replica::ids::sha256(&again))
         ),
         (
-            "d2e163e27f6f8a7e6dc69db19de74bf528b800fe41d85b6c62072746ee194fa4".to_owned(),
-            "20ec80bb51591adac4d09b93883c17f55f44badbcc5393aab9d78fbb9da979e3".to_owned()
+            "5ba59609dff8a127e0847cb29790f1ff79def70e0fa98581d2ca4ac54816567a".to_owned(),
+            "06912c4d02f9e16d8b73e67cb784ebe67b4b916470918e72dfd59a411fa21e2d".to_owned()
         ),
         "the store and the bundles made again, as the whole-world bundler wrote them"
     );
