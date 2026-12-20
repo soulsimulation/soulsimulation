@@ -394,8 +394,9 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   back from, names its thing in field 3 and in its intent (field 6). Where the thing is such a container, or is in one, the record is
   for the queueing body alone, as an act's words are, and the world's log keeps it whole (#9055). A thing carried into
   such a container while a queue for it is open, where the container's audience leaves out the queueing Soul, is gone
-  for that Soul: its queue ends `souls:order-target-gone`, as for a thing taken away, so no later entry of the order
-  ties the thing to the container (#9076).
+  for that Soul: its queue ends `souls:order-target-gone`, as for a thing taken away. A queue whose Soul sees in goes
+  on. Either way, every entry an order writes once its target may not be named (its waits, make-ways, take and end)
+  is for its body alone, as the record is, so no public entry ties the thing to the container (#9076).
 - **A seat above standing reach is refused** `place-out-of-reach`. Its height alone is compared with the body's
   standing reach: 2.06 m for the standard 1.75 m body, scaled by the admitted build's height, unscaled for a hovering
   body (`sim::slots::standing_reach`, today's SEATDEF). The move's own reach is horizontal, to the seat's stand point.

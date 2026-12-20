@@ -2961,11 +2961,48 @@ fn events_of(e: &Effect) -> Vec<&str> {
         .collect()
 }
 
+/// The sequence of the entry by which the tray leaves the ground for the locker.
+fn shut_at(effects: &[Effect]) -> u64 {
+    let tray = id(160);
+    effects
+        .iter()
+        .filter(|e| match &e.body {
+            Body::Changes(cs) => cs
+                .iter()
+                .any(|c| matches!(c.change, Change::Reparent { node, .. } if node == tray)),
+            Body::Transfer(replica::effects::TransferRec::Leave { node, .. }) => *node == tray,
+            _ => false,
+        })
+        .map(|e| e.envelope.sequence)
+        .min()
+        .expect("the shut-away's entry: the tray leaves the ground")
+}
+
+/// Every entry `order` caused after sequence `from` is the queueing body's own (#9076): the public stream, which holds
+/// everyone's entries alone, has none of them. Their count.
+fn none_public_after(effects: &[Effect], order: Id, from: u64) -> usize {
+    let after: Vec<&Effect> = effects
+        .iter()
+        .filter(|e| e.envelope.cause == Cause::Intent(order) && e.envelope.sequence > from)
+        .collect();
+    for e in &after {
+        assert_eq!(
+            e.envelope.audience,
+            Audience::Of(w1()),
+            "{} {:?}: the queueing body's own",
+            e.envelope.sequence,
+            events_of(e)
+        );
+    }
+    after.len()
+}
+
 /// #9076: a queue for a thing in the open, its record for everyone and naming it, and the thing then shut away in a
-/// closed container the queueing Soul does not see into. The queue ends `souls:order-target-gone` at once, as for a
-/// thing taken away, and its order writes nothing after: no take, so no public entry ties the thing to the container.
-/// On main it ran on, the head walking to the hidden tray's place and its take written under the public record. A Soul
-/// that owns the locker too sees in: its queue is not ended so.
+/// closed container. Where the queueing Soul does not see into it, the queue ends `souls:order-target-gone` at once,
+/// as for a thing taken away, with no take; on main it ran on, the head walking to the hidden tray's place and its take
+/// written under the public record. Where it does (it owns the locker too), the queue goes on and takes the place.
+/// Either way every entry the order writes after the shut is the queueing body's own: none is in the public stream to
+/// tie the tray to the container.
 #[test]
 fn i9076_a_queued_thing_shut_away_ends_the_queue_and_nothing_public_ties_it_after() {
     let (effects, order) = queued_then_shut_away(false);
@@ -2999,19 +3036,7 @@ fn i9076_a_queued_thing_shut_away_ends_the_queue_and_nothing_public_ties_it_afte
         Some(sim::orders::TARGET_GONE),
         "as for a thing taken away"
     );
-    let tray = id(160);
-    let shut = effects
-        .iter()
-        .filter(|e| match &e.body {
-            Body::Changes(cs) => cs
-                .iter()
-                .any(|c| matches!(c.change, Change::Reparent { node, .. } if node == tray)),
-            Body::Transfer(replica::effects::TransferRec::Leave { node, .. }) => *node == tray,
-            _ => false,
-        })
-        .map(|e| e.envelope.sequence)
-        .min()
-        .expect("the shut-away's entry: the tray leaves the ground");
+    let shut = shut_at(&effects);
     let end = ended[0].envelope.sequence;
     assert!(shut < end, "ended after the tray was shut away");
     assert!(
@@ -3037,17 +3062,25 @@ fn i9076_a_queued_thing_shut_away_ends_the_queue_and_nothing_public_ties_it_afte
         between.iter().flatten().all(|n| *n == sim::orders::INPUT),
         "between the shut and the end, its walk's inputs alone: {between:?}"
     );
-    // The control: an owner of the locker sees the tray in it, and its queue is not ended as gone.
+    none_public_after(&effects, order, shut);
+    // An owner of the locker sees the tray in it: its queue goes on, takes the place and is done, and nothing it writes
+    // after the shut is public.
     let (effects, order) = queued_then_shut_away(true);
-    let gone = effects
+    let shut = shut_at(&effects);
+    let ends: Vec<&str> = effects
         .iter()
         .filter(|e| e.envelope.cause == Cause::Intent(order))
         .flat_map(|e| e.events.iter().flatten())
         .filter_map(sim::orders::end_reason)
-        .collect::<Vec<_>>();
-    println!("#9076 an owner's queue ends {gone:?}");
+        .collect();
+    println!("#9076 an owner's queue ends {ends:?}");
+    assert_eq!(ends, vec![sim::orders::DONE], "an owner's queue is done");
     assert!(
-        !gone.contains(&sim::orders::TARGET_GONE),
-        "an owner's queue goes on: {gone:?}"
+        effects.iter().any(|e| e.envelope.cause == Cause::Intent(order)
+            && e.envelope.sequence > shut
+            && events_of(e).contains(&sim::orders::TAKE)),
+        "it took the place after the shut"
     );
+    let n = none_public_after(&effects, order, shut);
+    println!("#9076 an owner's {n} entries after the shut, each its own");
 }

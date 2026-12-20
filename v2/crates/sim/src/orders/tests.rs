@@ -1175,6 +1175,10 @@ impl Where for Shut<'_> {
     fn thing_named(&self, thing: Id) -> bool {
         thing != self.1
     }
+    fn kept_from(&self, _: Id, _: Id) -> bool {
+        // The ordering bodies' Souls see in (its owners): their orders go on.
+        false
+    }
 }
 
 /// #9055: an order's own record ([`ORDER`]: its 3 and its intent, 6, name the target) is written for the ordering
@@ -1243,16 +1247,17 @@ fn i9055_an_orders_record_is_its_own_bodys_where_its_target_may_not_be_named() {
         Some(&chair.to_value()),
         "kept whole"
     );
-    // Every other entry of the orders is for everyone, as before.
-    assert!(
-        w.orders
-            .log
-            .iter()
-            .filter(|e| event(e).name.as_str() != ORDER)
-            .all(|e| e.envelope.audience == Audience::Everyone)
-    );
     for _ in 0..10 {
         w.tick();
+    }
+    // Every other entry of the hold and the follow is for everyone, as before; the queue's are its body's own (#9076).
+    for e in &w.orders.log {
+        let want = if e.envelope.node == q {
+            Audience::Of(q)
+        } else {
+            Audience::Everyone
+        };
+        assert_eq!(e.envelope.audience, want, "{}", excerpt(e));
     }
     let before = w.orders.spot(q);
     assert!(before.is_some(), "the queue has its spot");
@@ -1339,9 +1344,11 @@ impl Where for Kept<'_> {
 /// #9076: a queue accepted for a chair in the open, its record for everyone, and the chair then carried into a closed
 /// container while the queue waits. The one whose Soul is kept from it ends `TARGET_GONE` at the next tick, as for a
 /// chair taken away, and nothing its order writes after that end; the one whose Soul sees into it (an owner) stays in
-/// line, at its head. Before the chair is shut neither ends.
+/// line, at its head, and takes the chair once it is freed. Before the chair is shut neither ends, and every entry is
+/// for everyone; from then on each is its body's own.
 #[test]
 fn i9076_a_queued_thing_carried_into_a_closed_container_is_gone_for_a_soul_kept_from_it() {
+    use replica::world_model::Audience;
     let mut w = world();
     let chair = w.chair;
     let sitter = w.body(0, 300);
@@ -1390,6 +1397,56 @@ fn i9076_a_queued_thing_carried_into_a_closed_container_is_gone_for_a_soul_kept_
         .map(excerpt)
         .collect();
     assert_eq!(after.len(), 1, "its end alone: {after:?}");
+    // The chair freed, the one that sees in takes it and is done.
+    w.rise(sitter);
+    while w.slots.holder(chair).is_some() {
+        assert!(w.tick().is_empty(), "nothing taken while held");
+    }
+    w.script(sitter, Vec3::new(2_000_000, 0, 0), 20);
+    w.orders.freed(
+        &W {
+            floor: w.floor,
+            slots: &w.slots,
+            gone: false,
+        },
+        chair,
+    );
+    let mut took = Vec::new();
+    for _ in 0..400 {
+        took = w.tick();
+        if !took.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(took.len(), 1, "one take");
+    assert_eq!(took[0].body, sees);
+    w.sit(sees).expect("sits");
+    for _ in 0..60 {
+        w.tick();
+    }
+    assert_eq!(
+        w.ends().get(&ids[&sees]).map(String::as_str),
+        Some(DONE),
+        "taken"
+    );
+    // Before the shut every entry was for everyone; from it on, each is its body's own, its take and its end among
+    // them: nothing public ties the chair to the container.
+    let (before, after) = w.orders.log.split_at(at);
+    assert!(
+        before
+            .iter()
+            .all(|e| e.envelope.audience == Audience::Everyone)
+    );
+    let mine = |e: &Effect| e.envelope.node == kept || e.envelope.node == sees;
+    assert!(after.iter().any(|e| event(e).name.as_str() == TAKE));
+    for e in after.iter().filter(|e| mine(e)) {
+        assert_eq!(
+            e.envelope.audience,
+            Audience::Of(e.envelope.node),
+            "{}",
+            excerpt(e)
+        );
+    }
 }
 
 /// #9055, a follow: its record names its leader (3, and the intent, 6), so where the leader may not be named (in a
