@@ -64,9 +64,14 @@ test('the take-down takes the cloth off first and holds the bents while the rail
   assert.ok(unseat('cloth') < Math.min(unseat('r1'), unseat('r2')), 'the cloth off before either rail');
   assert.ok(said.indexOf(holds[1]) < Math.min(unseat('r1'), unseat('r2')), 'both bents held before the rails come out');
   assert.ok(Math.max(unseat('r1'), unseat('r2')) < Math.min(unseat('b1'), unseat('b2')), 'the bents last');
+  // a rail is carried from between its end grips (the client's plain grip, #8997): each is laid by `carry set-down`, never
+  // a put to the ground under its carriers; the bents still go back by a put
+  const laid = said.filter((w) => w[1] === 'carry' && w[2] === 'set-down'), grounded = said.filter((w) => w[1] === 'part' && w[2] === 'put' && w.length === 5);
+  assert.equal(laid.length, 2, 'both rails laid by a set-down');
+  assert.equal(grounded.length, 2, 'the two bents put back by a put to the ground');
 });
 
-test('the rails\' and the cloth\'s carriers stand at their own places, the ones the world publishes: no distance of the driver\'s own (#7181)', async () => {
+test('the rails\' and the cloth\'s carriers stand where the client\'s plain grip stands them: no distance of the driver\'s own (#7181, #8997)', async () => {
   for (const [build, n] of [[buildFour, 4], [buildSix, 6], [takeDown, 4]]) {
     const said = await lines(build, n);
     const rails = said.filter((w) => w[1] === 'carry' && w[2] === 'grip' && /^r[12]$/.test(w[3]));
