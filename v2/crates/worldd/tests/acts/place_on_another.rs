@@ -1534,42 +1534,6 @@ fn i8901_a_hidden_thing_and_one_that_never_was_are_answered_alike() {
     }
 }
 
-impl Laid {
-    /// [`Laid::from`] with the closed containers known to the walks too, as `worldd serve` gives them (#8513): a walk
-    /// never goes to, measures to or turns to a thing in one its Soul does not see into.
-    fn closed_walks(made: Replica) -> Laid {
-        let closed = || {
-            let Json::Obj(all) = with_these() else {
-                unreachable!("the entries")
-            };
-            worldd::closed::Closed::of(&all)
-        };
-        let mut cfg = Config::new(LINEAGE, 1);
-        cfg.lockstep = true;
-        cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
-            walkers(town()).map(|mut b| {
-                b.closed = std::sync::Arc::new(closed());
-                b
-            })
-        }));
-        cfg.engine = Some((tree_rules(), Vec::new()));
-        cfg.closed = closed();
-        let rules = Rules {
-            kinds: with_these().into(),
-            moves: Json::Obj(Vec::new()),
-        };
-        let store = Mem::with(Vec::new());
-        let world =
-            answers::start(made.frozen(), rules, store.clone(), cfg).expect("the world starts");
-        let run = Run {
-            world,
-            store,
-            path: std::path::PathBuf::new(),
-        };
-        Laid { run, made, sent: 0 }
-    }
-}
-
 /// #8901, the third path: what the first walker is told, and where the tag ends, when it walks to the second walker's
 /// tag from 10 m off, and meanwhile the second walker picks the tag up and, through a sorting table beside it, puts it
 /// on the shelf of its own closed locker, which the first walker's Soul does not see into. The answer of the walk, and
@@ -1591,7 +1555,7 @@ fn shut_away_mid_walk() -> (Result<(), (String, String)>, Option<Id>) {
             },
         ),
     ];
-    let mut w = Laid::closed_walks(laid_out(false, &[], more));
+    let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
     w.one_at(
         (1, 400),
         w1(),
