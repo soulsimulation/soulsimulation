@@ -13,7 +13,8 @@
 //! - from a standing place: the body is measured as standing there, so it steps out for a thing on the floor and
 //!   stays for a hold overhead;
 //! - seated on a thing that moves, which only that thing's forms take it out of: taken as before (the arm is not
-//!   measured, so no walk is asked of legs the seat holds);
+//!   measured, so no walk is asked of legs the seat holds); out of reach of the seat, refused `out-of-reach` with a
+//!   rider's next step (get off), never a walk (#8915);
 //! - kept off the place that reaches by a ring of bodies, inside the old 1.5 m: refused `out-of-reach`, with that
 //!   place as the next step, and nothing taken.
 //!
@@ -519,6 +520,28 @@ fn can_by_the_stop() -> Id {
     id(8862)
 }
 
+/// The test world with the can 1.2 m east of the lift's cabin seat at its low stop.
+fn by_the_low_stop() -> Replica {
+    by_the_lift(0)
+}
+
+/// The test world with the can 1.2 m east of the lift's cabin seat at its far stop, 4 m north of the low one.
+fn by_the_far_stop() -> Replica {
+    by_the_lift(4_000_000)
+}
+
+/// The test world with the can 1.2 m east of the lift's cabin seat and `north` µm north of its low stop.
+fn by_the_lift(north: i64) -> Replica {
+    let mut all = built();
+    all.push(create(
+        can_by_the_stop(),
+        CAN,
+        ground(),
+        Vec3::new(lift_at().x + 1_200_000, 0, lift_at().z + north),
+    ));
+    world_of(zone_place(), all)
+}
+
 /// One intent sent at `tick` and the world run to `to`: its answer and its words, if it ended by then.
 fn asked(
     run: &Run,
@@ -555,16 +578,7 @@ fn asked(
 /// measured there: the can is taken as before, the Soul still in its seat.
 #[test]
 fn i8860_a_soul_seated_on_a_thing_that_moves_takes_as_before() {
-    let made = || {
-        let mut all = built();
-        all.push(create(
-            can_by_the_stop(),
-            CAN,
-            ground(),
-            Vec3::new(lift_at().x + 1_200_000, 0, lift_at().z),
-        ));
-        world_of(zone_place(), all)
-    };
+    let made = by_the_low_stop;
     let run = lockstep_on(made(), bodies);
     // Boarded by 7 s; the cabin leaves 8 s in, stands at its far stop from 12 s to 20 s, and is back at its low
     // stop from 24 s to 32 s, the Soul still in its seat.
@@ -699,5 +713,48 @@ fn i8860_a_soul_kept_short_of_the_place_that_reaches_is_refused_with_that_place(
     assert!(
         reach <= arm(Build::STANDARD),
         "the place named reaches it: {reach} µm from the shoulder there"
+    );
+}
+
+/// #8915: a Soul seated in the lift's cabin, at its low stop after a lap, asks for a can by the far stop, 4.2 m off:
+/// out of reach of its seat. Before, the walk to it was asked of legs the seat holds, and the take ended
+/// `resource-held` with no next step. Now it ends `out-of-reach`, naming the can, with a next step a rider can take
+/// (get off; no walk), and nothing moves: the can stays on the ground, the Soul in its seat.
+#[test]
+fn i8915_a_rider_asking_for_a_thing_out_of_reach_is_told_so_with_a_rider_s_next_step() {
+    let made = by_the_far_stop;
+    let run = lockstep_on(made(), bodies);
+    let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
+    assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
+    // Back at its low stop from 24 s to 32 s, as in the take above.
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 495, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let took = asked(&run, 2, "test:take", can_by_the_stop(), 500, 580);
+    let r = run.replay_on(made());
+    println!(
+        "#8915 rider asks for the can by the far stop: {took:?}; the can's parent {:?}, the rider's {:?}",
+        parent(&r, can_by_the_stop()),
+        parent(&r, w1())
+    );
+    run.stop();
+    let (answer, words) = took.expect("the take ended within 4 s");
+    assert_eq!(answer, Err("out-of-reach".to_owned()), "{words}");
+    assert_eq!(
+        words,
+        format!(
+            "{} is not within reach of the place the body rides in; next: get off, then ask again",
+            replica::world_model::show(can_by_the_stop())
+        ),
+        "the can named, and a rider's next step"
+    );
+    assert_eq!(parent(&r, can_by_the_stop()).0, Some(ground()), "not taken");
+    assert_eq!(
+        parent(&r, w1()),
+        (Some(lift()), Some(1)),
+        "still in its seat"
     );
 }

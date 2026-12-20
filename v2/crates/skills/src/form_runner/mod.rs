@@ -2451,6 +2451,18 @@ pub fn out_of_arm(thing: Id, reach: &replica::host::HandReach, stand: [i64; 2]) 
     )
 }
 
+/// The words of a refusal `out-of-reach` of a body a moving thing carries (#8915), and a next step a rider can take,
+/// which is no walk. No distance and no stop: the world measures a rider from its place's own point on the thing,
+/// wherever the thing has carried it. The thing is named only where its Soul may be told where it is (`told`,
+/// [`Host::reach_told`]), never a thing kept from it in a closed container.
+pub fn out_of_ride(thing: Id, told: bool) -> String {
+    let words = "not within reach of the place the body rides in; next: get off, then ask again";
+    match told {
+        true => format!("{} is {words}", replica::world_model::show(thing)),
+        false => words.to_owned(),
+    }
+}
+
 impl Runner {
     /// The deadlines its steps are given.
     pub fn limits(&self) -> &Limits {
@@ -2696,6 +2708,20 @@ impl Runner {
                 {
                     self.planning = false;
                     return self.advance(host);
+                }
+                // #8915: a body a moving thing carries walks nowhere: its legs are its place's, and only that thing's
+                // own forms take it out. A thing its hand is to reach that the world does not say is within reach
+                // (out of it, or not measured) ends the run `out-of-reach`, with a rider's next step, never a walk its
+                // place refuses `resource-held`. Only while it still rides: not after a rise or a sit of this stage.
+                if to_hand
+                    && self.held == replica::host::Held::Riding
+                    && !self.steps[..self.at]
+                        .iter()
+                        .any(|s| matches!(s, Step::Rise | Step::Sit { .. }))
+                {
+                    self.planning = false;
+                    let words = out_of_ride(self.node, host.reach_told(self.node).is_some());
+                    return self.end_saying(host, name("out-of-reach"), words);
                 }
                 // The reach the arm allows the walk (#8860): from how far across the floor it gets to the thing's
                 // hold, less what the hold is off the thing's own place, which the walk goes to, and where a walk
