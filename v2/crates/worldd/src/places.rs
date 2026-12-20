@@ -375,7 +375,8 @@ impl Doorway<'_> {
 
     /// Its building's fixed boxes that stand between a step and a body's height above ground at height `y` and reach
     /// within `far` of the doorway's middle, grown by half a body: the only ones [`OwnSide::across`] can find a point
-    /// within `far` of that middle in (#8943: it asked every box of the building at every point it tried).
+    /// within `far` of that middle in (#8943: it asked every box of the building at every point it tried). Picked at
+    /// the first call and kept: its one caller asks with the same `y` and `far` for a doorway each time.
     fn walls(&self, tree: &replica::tree::Tree, y: i64, far: i64) -> &[Solid] {
         self.walls.get_or_init(|| {
             let of = self.solids(tree).iter();

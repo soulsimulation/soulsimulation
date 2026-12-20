@@ -296,7 +296,7 @@ fn read_where_they_rest(
 pub const GROUND_LOOKS: u32 = 16;
 
 /// #8871: what reading a thing's places again whole costs against [`GROUND_LOOKS`], beside one lookup for each of its
-/// places: the thing's entry and the town's buildings are read again, and each stand point stepped clear. Sized from the
+/// places: the thing's entry is read again, and each stand point stepped clear. Sized from the
 /// Eden 2026 measure (`ground_tests::eden_judging_cost_a_tick`). A read again that the tick cannot pay for waits at the
 /// front for the next tick, which begins with it.
 pub const READ_AGAIN_LOOKS: u32 = 8;

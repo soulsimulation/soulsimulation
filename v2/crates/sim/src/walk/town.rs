@@ -4893,11 +4893,17 @@ impl<'a> View<'a> {
         self.buildings
     }
 
-    /// Whether `p` (µm, `node`'s frame) lies in a doorway's clearance or on a stair ([`in_passage`]), through the
-    /// town's index of them ([`in_passage_indexed`]): only the links with an end on `node` are tested, the same answer
-    /// as testing every link of every building (#8943).
+    /// Whether `p` (µm, `node`'s frame) lies in a doorway's clearance or on a stair ([`in_passage`] with no boxes):
+    /// only the links with an end on `node` are tested, through the town's index of them ([`Passages`]), the same
+    /// answer as testing every link of every building, as a link with no end on `node` is in no passage there (#8943).
+    /// No building is skipped by its box on the open ground, as [`in_passage`] with no boxes skips none.
     pub fn in_passage(&self, node: Id, p: Vec3) -> bool {
-        in_passage_indexed(self.buildings, self.passages, self.ground, node, p, None)
+        let links = self.passages.on.get(&node).map_or(&[][..], |v| &v[..]);
+        links.iter().any(|&(bi, li)| {
+            let b = &self.buildings[bi as usize];
+            let l = &b.links[li as usize];
+            link_passage(b, l, self.ground, node, p, None, false, CLEARS) != Lies::Clear
+        })
     }
 
     /// Whether this view's body size has dry ground at `at` (µm, `node`'s frame) on its walk map: the spot a walk's
