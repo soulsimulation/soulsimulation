@@ -786,6 +786,16 @@ type AtFarStop = (
 /// #8917: a Soul seated in the lift's cabin, carried to its far stop (there from 12 s to 20 s), asks `verb` of
 /// `target`: the answer and its words, what holds the target after, and what the Soul is in.
 fn asked_at_the_far_stop(made: impl Fn() -> Replica, verb: &str, target: Id) -> AtFarStop {
+    watched_at_the_far_stop(made, verb, target, target)
+}
+
+/// [`asked_at_the_far_stop`], reading what holds `watch` after (#8971: a thing a selector picks, not the act's own).
+fn watched_at_the_far_stop(
+    made: impl Fn() -> Replica,
+    verb: &str,
+    target: Id,
+    watch: Id,
+) -> AtFarStop {
     let run = lockstep_on(made(), bodies);
     let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
     assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
@@ -798,7 +808,7 @@ fn asked_at_the_far_stop(made: impl Fn() -> Replica, verb: &str, target: Id) -> 
     let got = asked(&run, 2, verb, target, 260, 340);
     let r = run.replay_on(made());
     let tree = r.tree();
-    let held = tree.handle(target).and_then(|h| tree.node(h)?.parent());
+    let held = tree.handle(watch).and_then(|h| tree.node(h)?.parent());
     let seat = parent(&r, w1());
     println!(
         "#8917 rider at the far stop, {verb}: {got:?}; the target's parent {held:?}, the rider's {seat:?}"
@@ -910,28 +920,41 @@ fn i8971_a_rider_at_the_far_stop_is_refused_by_hand_a_can_by_the_low_stop_with_r
     assert_eq!(seat, (Some(lift()), Some(1)), "still in its seat");
 }
 
-/// #8971: the test world with one can 1.2 m east of the cabin seat at the far stop ([`can_by_the_stop`]) and another
-/// 1.2 m east of it at the low stop.
+/// #8971: the test world with one can 1.2 m east of the cabin seat at the far stop ([`can_by_the_stop`]), another
+/// 1.2 m east of it at the low stop, and a third, the act's own ([`the_act_s_can`]), 1.6 m east of it at the far stop.
 fn cans_by_both_stops() -> Replica {
     let mut all = built();
-    for (can, north) in [(can_by_the_stop(), 4_000_000), (id(8971), 0)] {
+    for (can, east, north) in [
+        (can_by_the_stop(), 1_200_000, 4_000_000),
+        (id(8971), 1_200_000, 0),
+        (the_act_s_can(), 1_600_000, 4_000_000),
+    ] {
         all.push(create(
             can,
             CAN,
             ground(),
-            Vec3::new(lift_at().x + 1_200_000, 0, lift_at().z + north),
+            Vec3::new(lift_at().x + east, 0, lift_at().z + north),
         ));
     }
     world_of(zone_place(), all)
 }
 
-/// #8971: a selector anchored on the rider (`take_nearest`: the nearest can here) is measured from where its seat is
-/// now: at the far stop it picks the can beside the far stop, and the one by the low stop stays on the ground. On
-/// main the rider was at the low stop for the selector and for intake's reach.
+/// #8971: the can a `take_nearest` is asked of: a selector never picks the act's own thing.
+fn the_act_s_can() -> Id {
+    id(8972)
+}
+
+/// #8971: a selector anchored on the rider (`take_nearest`, asked of a third can: the nearest other can here) is
+/// measured from where its seat is now: at the far stop it picks the can beside the far stop, and the one by the low
+/// stop stays on the ground. On main the rider was at the low stop for the selector.
 #[test]
 fn i8971_a_rider_s_nearest_is_by_where_its_seat_is_now() {
-    let (answer, words, held, seat) =
-        asked_at_the_far_stop(cans_by_both_stops, "test:take_nearest", can_by_the_stop());
+    let (answer, words, held, seat) = watched_at_the_far_stop(
+        cans_by_both_stops,
+        "test:take_nearest",
+        the_act_s_can(),
+        can_by_the_stop(),
+    );
     assert_eq!(answer, Ok(()), "{words}");
     // The can beside the far stop is in the hand; had the selector picked the one by the low stop, this one would
     // still be on the ground.
