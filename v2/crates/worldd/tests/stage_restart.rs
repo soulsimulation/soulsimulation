@@ -792,7 +792,9 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
                 break (put, now());
             }
             if answers::now() - from > 150 * S {
-                return vec![format!("{name}: the bowl left on its seat was never put down")];
+                return vec![format!(
+                    "{name}: the bowl left on its seat was never put down"
+                )];
             }
             std::thread::sleep(Duration::from_millis(20));
         };

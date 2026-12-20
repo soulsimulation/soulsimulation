@@ -6567,7 +6567,8 @@ impl Clock {
                         match sim::setdown::body_on(tree, frame, Vec3::ZERO, &points, now) {
                             Ok(at) => (frame.node, at, Some((slot, Some(course)))),
                             Err(_) => {
-                                let stand = points(frame.node, slot).map_or(Vec3::ZERO, |g| g.stand);
+                                let stand =
+                                    points(frame.node, slot).map_or(Vec3::ZERO, |g| g.stand);
                                 (frame.node, stand, Some((slot, None)))
                             }
                         },
@@ -6642,7 +6643,9 @@ impl Clock {
             }
             self.aboard = Some(found);
         }
-        if self.aboard.as_ref().is_none_or(BTreeMap::is_empty) || now.rem_euclid(1_000_000) >= self.tick_us {
+        if self.aboard.as_ref().is_none_or(BTreeMap::is_empty)
+            || now.rem_euclid(1_000_000) >= self.tick_us
+        {
             return;
         }
         let riding = self.aboard.clone().unwrap_or_default();
@@ -6712,11 +6715,18 @@ impl Clock {
             else {
                 continue;
             };
+            // On the floor under it: the stand point's height is its entry's, and the ground there may be higher or
+            // lower (a station up a mountain, a ride on a slope).
+            let span = [local.x - 1, local.z - 1, local.x + 1, local.z + 1];
+            let local = sim::ground::scene::Terrain::within(tree, floor, span)
+                .ok()
+                .flatten()
+                .and_then(|t| t.height_at(local.x, local.z))
+                .map_or(local, |y| Vec3::new(local.x, y, local.z));
             let planned = match (self.engine.as_mut(), self.bodies.as_mut()) {
                 (Some(e), Some(b)) => {
                     let who = buildsafe::moving(b);
-                    let mut keep =
-                        crate::setdown::stood(tree, &self.boot, &who, &b.classes(), now);
+                    let mut keep = crate::setdown::stood(tree, &self.boot, &who, &b.classes(), now);
                     // The stand point itself, kept free for the riders who are stood there.
                     if let Ok(x) = sim::ground::scene::xform_to(
                         tree,
@@ -6752,11 +6762,14 @@ impl Clock {
                     done.push(thing);
                 }
                 Ok(_) => {}
-                Err(r) => eprintln!(
-                    "worldd: {} left on {} is not put down yet: {r}",
+                // Said once a minute while it waits.
+                Err(r) if now.rem_euclid(60_000_000) < 1_000_000 => eprintln!(
+                    "worldd: {} left on {} is not put down yet, by {local:?} of {}: {r}",
                     replica::world_model::show(thing),
-                    replica::world_model::show(ride)
+                    replica::world_model::show(ride),
+                    replica::world_model::show(floor)
                 ),
+                Err(_) => {}
             }
         }
         if let Some(a) = self.aboard.as_mut() {
