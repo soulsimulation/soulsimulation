@@ -491,7 +491,10 @@ fn k18c_a1_a2_restart_from_the_newest_checkpoint_seated_stays_seated() {
     // past the start was on the disk at the stop. The world runs on a tick at a time until one past its start is.
     let mut t = end.tick;
     while newest_checkpoint(&dir) == 0 {
-        assert!(t < end.tick + 60_000, "a checkpoint past the start is written");
+        assert!(
+            t < end.tick + 60_000,
+            "a checkpoint past the start is written"
+        );
         t += 1;
         run_to(&w, t);
         std::thread::sleep(Duration::from_millis(1));
