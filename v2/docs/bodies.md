@@ -621,8 +621,9 @@ Eden's 900 mm doors and up its stairs (its cottages' from `core/cottage@5`, #888
 lines left room for a standard body only; a large body, 1,120 mm with its clearance, is told a 950 mm flight is too
 narrow. Its walk upstairs is answered `spot-none-free` with the route's words, #8950: "it cannot be reached by this
 body: link <id>: link-too-narrow: the flight of stairs is 950 mm wide; a large body is 1000 mm wide, 1120 mm with its
-clearance; next: no way there fits a large body, so walk somewhere else, or wear a smaller body"): the twelve Little
-Martians up to 381 mm, Pip (384) and the ghost (315) each
+clearance; next: no way there fits a large body, so walk somewhere else, or wear a smaller body: wear <preset> of a
+smaller class"; #9040: only when its own route's refusal is a missing way, not a body off its ground or one
+lacking an ability): the twelve Little Martians up to 381 mm, Pip (384) and the ghost (315) each
 became a medium revision (`pip@2`, `ghost@1` and `<martian>@1` stay large). A kind made before Medium lists the four
 older classes in its `size` enum and keeps those bytes; a body whose class Medium does not change keeps its kind.
 

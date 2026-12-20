@@ -2600,13 +2600,14 @@ impl Bodies {
                 // #8950: a body of a larger class with no way there that a standard body has (a cottage's stair, for a
                 // large one) is told the first link on the standard body's way too narrow for it, as a route refused
                 // for it says it: the link, both widths and a next step. At most two route searches, on this refused
-                // walk only.
+                // walk only. #9040: only when its own refusal is a missing way (not off its ground, nor a lack of an
+                // ability, where a smaller body is the wrong advice).
                 if let Some(b) = self.runner.controller.body(body).cloned()
                     && self.town.size_of(body) > Size::Standard
-                    && self
-                        .town
-                        .view_for(body)
-                        .is_ok_and(|v| v.plan(&b, to.node, to.point()).is_err())
+                    && self.town.view_for(body).is_ok_and(|v| {
+                        v.plan(&b, to.node, to.point())
+                            .is_err_and(|e| sim::routes::no_way(&e))
+                    })
                     && let Some(legs) = self
                         .town
                         .view_for_size(Size::Standard)

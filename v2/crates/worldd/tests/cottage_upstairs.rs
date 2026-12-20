@@ -213,7 +213,7 @@ fn i8950_a_large_soul_asking_to_go_upstairs_in_a_cottage_is_told_why_and_what_ne
         "link-too-narrow",
         "the flight of stairs is 950 mm wide",
         "a large body is 1000 mm wide, 1120 mm with its clearance",
-        "next: no way there fits a large body, so walk somewhere else, or wear a smaller body",
+        "next: no way there fits a large body, so walk somewhere else, or wear a smaller body: wear <preset> of a smaller class",
     ] {
         assert!(e.contains(words), "the answer says \"{words}\": {e}");
     }
