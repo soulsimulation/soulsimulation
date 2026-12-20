@@ -117,7 +117,11 @@ a store path inside a value is a byte string, since text in v2 is always a name.
 6. **A bundle is one minute of world time** (windows on minute boundaries; five until V4, which shortened them so a
    seek fetches at most a minute of view, rule 13), with the public snapshot at its
    start: `{1: [[id, node], ...], 2: [[id, link], ...]}` in T6's state layout, nodes and links whose audience is
-   everyone, every reference passed through the redaction list. A window with no public record writes no bundle, so
+   everyone, every reference passed through the redaction list. What is in a closed container is in neither, by the
+   rule of the event index (rule 9, #8861, `replica::history::shown`): a thing put inside is removed where it lands,
+   by the world and with no event; one taken out is made where it lands; an entry at a thing inside, or a link to one,
+   is not told. With a closed kind the bundler keeps the whole world beside the public's copy, to know what comes out.
+   A window with no public record writes no bundle, so
    **a still world writes nothing.** A bundle is a view: its format may change, and bundles are made again from the
    archive (`rebuild_bundles`); the archive's format is the one kept. **A bundle is stored deflated** (#3284,
    `bundle_stored`): its snapshot repeats in every bundle and is most of a quiet minute's bytes, and deflates to about

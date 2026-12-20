@@ -122,6 +122,13 @@ struct Told {
     size: usize,
 }
 
+/// When a batch was committed and by whom: an edit that wrote nothing has no effect to say it (#8380).
+#[derive(Clone, Copy, Debug)]
+pub struct When {
+    pub at: Micros,
+    pub actor: Actor,
+}
+
 /// Whether what is in a node of a tree is in a closed container: the world's own rule, which this crate does not hold.
 pub type Closes<'a> = &'a dyn Fn(&Tree, Id) -> bool;
 
@@ -705,7 +712,13 @@ pub struct History {
     undone: Vec<Batch>,
     kept: usize,
     limit: usize,
+    /// The `first` the next edit that writes nothing is told by (#8380): counted down from 2^53 - 1, the largest whole
+    /// number a JavaScript reader holds exactly, so it is never an effect's sequence nor another kept edit's.
+    nothing: u64,
 }
+
+/// The first `first` an edit that wrote nothing is told by (#8380): 2^53 - 1, exact in a JavaScript number.
+pub const NOTHING_TOP: u64 = (1 << 53) - 1;
 
 impl Default for History {
     fn default() -> History {
@@ -721,6 +734,7 @@ impl History {
             undone: Vec::new(),
             kept: 0,
             limit,
+            nothing: NOTHING_TOP,
         }
     }
 
@@ -749,14 +763,26 @@ impl History {
         let checked = &planned.checked;
         let before = Before::of(live.tree(), checked.reads.iter().map(|(_, id)| *id));
         let c = commit(live, minter, planned, bodies, at)?;
-        self.record(&before, live, &c.part, step);
+        let when = When {
+            at,
+            actor: checked.edit.actor,
+        };
+        self.record(&before, live, &c.part, step, when);
         Ok(c)
     }
 
     /// Keeps a batch committed elsewhere (the world's own commit path) as [`History::edit`] keeps its own: `before`
-    /// read just before `part` was written on `live`, `step` its build step's name if any. A new edit clears redo.
-    pub fn record(&mut self, before: &Before, live: &Replica, part: &Part, step: Option<Step>) {
-        self.record_told(before, live, part, step, &|_, _| false);
+    /// read just before `part` was written on `live`, `step` its build step's name if any, `when` its commit.
+    /// A new edit clears redo.
+    pub fn record(
+        &mut self,
+        before: &Before,
+        live: &Replica,
+        part: &Part,
+        step: Option<Step>,
+        when: When,
+    ) {
+        self.record_told(before, live, part, step, when, &|_, _| false);
     }
 
     /// [`History::record`], with `closes` saying what is in a closed container, for what the creator is told of it.
@@ -766,11 +792,22 @@ impl History {
         live: &Replica,
         part: &Part,
         step: Option<Step>,
+        when: When,
         closes: Closes<'_>,
     ) {
         self.undone.clear();
-        let told = Told::of(before, live.tree(), part, closes);
-        let batch = self.batch(before, live, part, step, told);
+        let mut told = Told::of(before, live.tree(), part, closes);
+        // #8380: an edit that wrote nothing has no effect to say when it was made and by whom: its commit says.
+        if part.effects.is_empty() {
+            told.at = when.at;
+            told.by = by(when.actor);
+        }
+        // With no effect to name it, it is named by a number of its own, so the pages of `told` step past it.
+        let nothing = self.nothing;
+        if part.effects.is_empty() {
+            self.nothing -= 1;
+        }
+        let batch = self.batch(before, live, part, step, told, nothing);
         self.done.push_back(batch);
         self.trim();
     }
@@ -947,7 +984,7 @@ impl History {
             detail: format!("{}: {}", r.name, r.detail),
         })?;
         let told = b.told.turned(event == EV_REDONE, at, actor);
-        let next = self.batch(&before, live, &part, b.step.clone(), told);
+        let next = self.batch(&before, live, &part, b.step.clone(), told, b.first);
         Ok((
             Reversed {
                 part,
@@ -1016,10 +1053,17 @@ impl History {
         part: &Part,
         step: Option<Step>,
         told: Told,
+        nothing: u64,
     ) -> Batch {
         let tree = live.tree();
         let inverse = inverse(before, tree, part);
-        let mut touched: BTreeSet<Id> = before.nodes.keys().copied().collect();
+        // #8380: a batch that wrote nothing has nothing to take back, so a later change of a node it only read is no
+        // conflict: its undo is done, and the batches before it can be undone after it.
+        let mut touched: BTreeSet<Id> = if part.effects.is_empty() {
+            BTreeSet::new()
+        } else {
+            before.nodes.keys().copied().collect()
+        };
         for e in &part.effects {
             if let Body::Changes(cs) = &e.body {
                 for c in cs {
@@ -1045,14 +1089,26 @@ impl History {
                 .map(|e| encode(&e.to_value()).map_or(0, |b| b.len()))
                 .sum()
         });
-        Batch {
-            first: part.effects.first().map_or(0, |e| e.envelope.sequence),
+        let mut b = Batch {
+            // `nothing` when it wrote nothing: its own number, or that of the batch it undoes or redoes.
+            first: part
+                .effects
+                .first()
+                .map_or(nothing, |e| e.envelope.sequence),
             after,
             inverse,
             step,
             kept: kept + told.size,
             told,
+        };
+        // #8380: one that wrote nothing keeps no inverse and no thing, yet is told: it costs what telling it costs, so
+        // the limit trims it as it trims every other.
+        if part.effects.is_empty() {
+            b.kept = b
+                .kept
+                .max(encode(&b.tell().to_value()).map_or(1, |v| v.len()));
         }
+        b
     }
 
     /// Drops the oldest batches while more than the limit is kept.

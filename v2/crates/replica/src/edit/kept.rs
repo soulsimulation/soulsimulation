@@ -10,6 +10,8 @@
 //!   [`THINGS_MOST`] things and how many `more` there were (left out when none), and its build's name and step's as
 //!   bytes when it was a build's step. 9 is the creator who made it and 10 the one who last undid or redid it (a world
 //!   handed over keeps the edits of the creator before); left out when no creator did.
+//!   An edit that wrote nothing has no entry: its `first` is a number of its own, counted down from 2^53 - 1 (exact in a JavaScript number), never an
+//!   entry's sequence (#8380).
 //! - **A thing** is `{1: did, 2: node, 3: kind, 4: parent, 5: parent's kind, 6: 1}`: `did` 1 placed, 2 moved,
 //!   3 changed, 4 removed; its plain kind, so it has a name when it is gone; what it is in (or was in, when removed),
 //!   left out for the world itself; and 6 only when that is, or is in, a closed container.

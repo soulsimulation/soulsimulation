@@ -4,7 +4,8 @@
 use archive::{changes, script};
 
 /// The whole store of random histories, live, over a restart and made again: the sums are of the build that searched
-/// every link for each change (main at f504917afa). History 5 is left out: from main's engine
+/// every link for each change (main at f504917afa), moved by #8861 alone: its bundles leave out what is in the closed
+/// kind, and with the bundler not keeping them the old sums came back. History 5 is left out: from main's engine
 /// it did not finish in four minutes (see #8851).
 #[test]
 fn random_histories_are_archived_as_when_every_link_was_searched() {
@@ -26,8 +27,37 @@ fn random_histories_are_archived_as_when_every_link_was_searched() {
 }
 
 const SUMS: [&str; 4] = [
-    "5dbf282103f66c10e1132178b58e8525427adc289582ff45f2417ffbc493e335",
-    "2500546adc87f2dfbe072b5c669c9e16cfb9b1f9d98f76db66e49b8d7f31caf6",
-    "3d77b67d32f1d1b624102fd59e35e470d79347aa97c1394f223b7bdecfee28ea",
-    "9d1aed216ea543fc4550ac73e00c2804d263172278c33ed7fcdeee966a34324d",
+    "a3059eee1c9966572910cdf6aee946f7962e79f14b69500bb28a2dfd9d1f919a",
+    "acb019f3f4d3535bf95bbb74244e399598a48d6d60216382e2dab6f67ad0376e",
+    "ad03e5facf84f00e663fa7506361b2a522bc95b43952c74d10602333281445fb",
+    "2471c99f851988234e3a39361298641fc659a4e4b227b32093db2718fc154f31",
+];
+
+/// #8908: histories in which some things are made for one audience, so that flights whose root is not public carry
+/// public nodes and links (the projection's opaque fields), archive as main did before transfers and removes were told
+/// row by row. The sums are of main at cb58678d74, moved by #8861 alone as those above. Seeds 2 and 6 are left out:
+/// they did not finish in 40 s on main's engine either (as history 5 above, see #8907).
+#[test]
+fn private_histories_are_archived_as_when_transfers_were_projected_whole() {
+    let (mut sums, mut opaque) = (Vec::new(), 0);
+    for seed in [1, 4, 5, 8] {
+        let w = script::world(2, 5, None);
+        let kinds = ["souls:body", "souls:cup", "souls:room"].map(|k| w.kinds[k].clone());
+        let made = changes::archived_private(seed, &w.header, w.tree, kinds.to_vec(), 300).unwrap();
+        println!("private seed {seed}: {} opaque {}", made.sum, made.opaque);
+        opaque += made.opaque;
+        sums.push(made.sum);
+    }
+    assert!(
+        opaque > 0,
+        "a flight whose root is not public holds a public node"
+    );
+    assert_eq!(sums, PRIVATE_SUMS);
+}
+
+const PRIVATE_SUMS: [&str; 4] = [
+    "c0dc0ac6325dbf1691e66f622003c54f9ad8a051886a5909d40f689b1fcd341d",
+    "b9c4664d6b38d6d135d0791044b36c8335df6f5790e07f17db3f3ce40c7b674c",
+    "4d406569ac6d294cc83909c17eeaa8a208f8472d312cd682d5983f98e1fcc5e1",
+    "0bf06d3b28b5078ba3ea60b06da64e81fa64654ef42890101d7ee386c966bb66",
 ];

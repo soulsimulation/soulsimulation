@@ -47,6 +47,7 @@ use crate::walk::World;
 use crate::walk::town::{Rebuilt, Town};
 use replica::effects::{Part, Refusal};
 use replica::ids::Id;
+use replica::kinds::sizes::Size;
 use replica::pose::{Support, Vec3};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -460,7 +461,17 @@ impl Planner {
                 let (floor, to) = match view.walk_end(node, at, reach, ring, door, aim, Some(&body))
                 {
                     Ok(end) => end,
-                    Err(why) => return FormResult::Walk(Err(no_way(why))),
+                    Err(why) => {
+                        let end = Wanted {
+                            node,
+                            at,
+                            reach,
+                            ring,
+                            door,
+                            aim,
+                        };
+                        return FormResult::Walk(Err(self.no_stand(&body, why, end)));
+                    }
                 };
                 let on = replica::world_model::show(floor);
                 match view.plan(&body, floor, to) {
@@ -479,6 +490,54 @@ impl Planner {
             FormQuery::Line { to } => FormResult::Line(self.town.line(&body, to)),
         }
     }
+
+    /// A form's walk with no end for `body` (`why`, [`View::walk_end`]'s words), refused with a next step that works
+    /// (#8729): where the default body's class has a place to stand there and this body's larger class has none for
+    /// any walker (the published place classes' own rule), the reason is the body's size, and it is said so, with
+    /// another place (the place classes name each place a class cannot take) or a smaller body as the next step.
+    /// Never a missing route. Otherwise the no-way's own words. It names nothing the walk's end did not name already.
+    ///
+    /// [`View::walk_end`]: crate::walk::town::View::walk_end
+    fn no_stand(&mut self, body: &crate::mover::Body, why: String, end: Wanted<'_>) -> Refusal {
+        let size = self.town.size_of(body.id);
+        if size.radius_mm() <= Size::Standard.radius_mm() {
+            return no_way(why);
+        }
+        // Any walker's end, as the published place classes judge it (`worldd::place_classes`): none for this class
+        // (not only none this walker reaches), and one for the default body's.
+        let mut ends = |size: Size| {
+            self.town.view_for_size(size).is_ok_and(|v| {
+                v.walk_end(
+                    end.node, end.at, end.reach, end.ring, end.door, end.aim, None,
+                )
+                .is_ok()
+            })
+        };
+        if ends(size) || !ends(Size::Standard) {
+            return no_way(why);
+        }
+        let class = size.name();
+        Refusal {
+            name: NO_WAY,
+            // A refusal's words are cut at `replica::intents::DETAIL_MOST`: the reason and the next step stay short.
+            detail: format!(
+                "{why}: room for a {} body, not a {class} one; next: another place a {class} body can use (see \
+                 place classes), or a smaller body",
+                Size::Standard.name()
+            ),
+        }
+    }
+}
+
+/// Where a form's walk was asked to end: [`FormQuery::Walk`]'s point, reach, footprint, door and aim.
+#[derive(Clone, Copy)]
+struct Wanted<'a> {
+    node: Id,
+    at: Vec3,
+    reach: i64,
+    ring: Option<(&'a [Vec3], bool)>,
+    door: Option<Id>,
+    aim: Option<Vec3>,
 }
 
 fn refusal(name: &'static str) -> Refusal {

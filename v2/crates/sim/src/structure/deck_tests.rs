@@ -169,7 +169,7 @@ fn deck_builds_sheet_on_joists_on_rails_and_nothing_leaves_from_under_what_rests
         "14. the sheet on both joists",
     );
     accepted(
-        w.put(mat, "mars:test_mat", "sheet", &[sheet]),
+        w.rest(mat, "mars:test_mat", &[sheet]),
         "15. a mat on the sheet, a fifth tier",
     );
     // Nothing leaves from under what rests on it, however deep.

@@ -1277,11 +1277,13 @@ function form(f, path, ctx, err) {
       if (!MOVED_BY.includes(n.by)) err(`${p}.by`, `how the form moves it, one of ${MOVED_BY.join(', ')}`);
     }
     else if (n.need === 'hand') {
-      only(n, ['need', 'free', 'empty', 'holds'], p, err);
-      const which = ['free', 'empty', 'holds'].filter(k => k in n);
-      if (which.length !== 1) err(p, 'exactly one of free (one hand free), empty (every hand empty), holds');
+      only(n, ['need', 'free', 'empty', 'holds', 'holds_none'], p, err);
+      const which = ['free', 'empty', 'holds', 'holds_none'].filter(k => k in n);
+      if (which.length !== 1) err(p, 'exactly one of free (one hand free), empty (every hand empty), holds, holds_none (no hand holds that kind)');
       else if ('free' in n) { if (n.free !== true) err(`${p}.free`, 'true (a hand that must hold something is "holds")'); }
       else if ('empty' in n) { if (n.empty !== true) err(`${p}.empty`, 'true: every hand holds nothing'); }
+      // #8880: no hand holds a thing of that kind, whatever its revision
+      else if ('holds_none' in n) { if (!(typeof n.holds_none === 'string' && KIND.test(n.holds_none))) err(`${p}.holds_none`, 'a kind, "namespace:name": no hand may hold one'); }
       else if (!(typeof n.holds === 'string' && KIND.test(n.holds))) err(`${p}.holds`, 'a kind, "namespace:name"');
     } else if (n.need === 'sum') {
       // The sum of int fields of this kind, one unit, `at_least` and/or `at_most` a whole number; with `after_moves`,
@@ -1421,7 +1423,8 @@ function form(f, path, ctx, err) {
         const leaves = f.effects.filter(x => isObj(x) && x.change === 'unlink' && x.from === 'actor' && x.link in ctx.roles).length === 1;
         const needs = Array.isArray(f.needs) ? f.needs : [];
         if (!leaves && !needs.some(n => isObj(n) && n.need === 'hand' && n.holds === e.from.held)) err(`${p}.from`, `a form that is no leave needs {"need": "hand", "holds": "${e.from.held}"}, so that holding none is refused with a reason`);
-        if (needs.some(n => isObj(n) && (n.need === 'room' || n.need === 'enough' || n.after_moves === true))) err(`${p}.from`, 'room, enough and after_moves do not count what the actor holds of a kind: take the thing as an argument ("in": "held") to need them');
+        // #8880: room and enough count what the actor holds of the kind as the transfer moves it; after_moves does not
+        if (needs.some(n => isObj(n) && n.after_moves === true)) err(`${p}.from`, 'after_moves does not count what the actor holds of a kind: take the thing as an argument ("in": "held") to need it');
       }
       for (const k of held ? ['into'] : ['from', 'into']) { if (isArg(e[k])) arg(e[k], `${p}.${k}`, ['thing']); else if (e[k] !== 'this') err(`${p}.${k}`, '"this", or a thing argument'); }
       // `into_field`: between two fields of this one thing (a portion moved from a stock into a well), one unit.

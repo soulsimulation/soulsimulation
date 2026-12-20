@@ -295,13 +295,20 @@ pub enum Ground {
 /// there is a way to it is the walk's to answer. Map lookups only, no route search; the first that can ends it, the
 /// standard body first. The one rule for every place of every thing, at a start, after a move and after an edit.
 pub fn ground_at(town: &mut Town, place: &PlaceAt) -> Ground {
+    ground_looked(town, place).0
+}
+
+/// [`ground_at`], with the number of body sizes it looked for ground for (#8871): what the look cost, one walk map
+/// lookup each. Zero when it could not look.
+pub fn ground_looked(town: &mut Town, place: &PlaceAt) -> (Ground, u32) {
     use sim::controller::Stance;
     let ends: Vec<Vec3> = (0..place.most())
         .filter_map(|k| place.walk_end_of(k, Stance::Stand).ok())
         .collect();
     if ends.is_empty() || !town.surfaces.contains_key(&place.floor) {
-        return Ground::Unknown;
+        return (Ground::Unknown, 0);
     }
+    let mut looks = 0;
     let standard = replica::kinds::sizes::Size::Standard;
     let rest = replica::kinds::sizes::Size::ALL
         .into_iter()
@@ -310,16 +317,17 @@ pub fn ground_at(town: &mut Town, place: &PlaceAt) -> Ground {
         let Ok(view) = town.view_for_size(size) else {
             continue;
         };
+        looks += 1;
         let reach = skills::form_runner::SIT_REACH + size.reach_more_mm() * 1000;
         let stands = |end: &Vec3| {
             view.walk_end(place.floor, *end, reach, None, None, None, None)
                 .is_ok()
         };
         if ends.iter().any(stands) {
-            return Ground::Found;
+            return (Ground::Found, looks);
         }
     }
-    Ground::Nothing
+    (Ground::Nothing, looks)
 }
 
 /// The doorways round a place, and which side of each it is on (#8754): the side of the doorway's middle, along the way
