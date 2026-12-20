@@ -110,6 +110,12 @@ const LACKS: [(Mask, &str); 4] = [
     (SWIM, "link-needs-swim"),
 ];
 
+/// #9040: whether a route's refusal `e` is a missing way, not a body's lack: `no-route`, naming no ability the body
+/// lacks (`link-needs-*`). Only such a refusal is answered with a narrower link on another class's way.
+pub fn no_way(e: &Refusal) -> bool {
+    e.name == "no-route" && !LACKS.iter().any(|(_, why)| e.detail.contains(why))
+}
+
 /// What a link's move needs of a body (a shut door needs hands besides).
 pub fn needs(kind: Kind) -> Mask {
     match kind {
@@ -2668,7 +2674,8 @@ impl Map {
         let size = self.size.name();
         format!(
             ": the {what}{door} is {} mm wide; a {size} body is {} mm wide, {} mm with its clearance; next: no way \
-             there fits a {size} body, so walk somewhere else, or wear a smaller body",
+             there fits a {size} body, so walk somewhere else, or wear a smaller body: act life:wear \
+             <preset>, a smaller one",
             link.width / 1000,
             2 * r,
             2 * (r + MARGIN)
