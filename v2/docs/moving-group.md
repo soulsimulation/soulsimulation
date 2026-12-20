@@ -161,7 +161,10 @@ what is in its straight way, and the next step. What is in its way is a thing, e
 named as the hiding rule allows: a body in a closed container is told as the outermost closed container it is in; with
 neither it says `nothing in its way`. The next step is a point a metre or two square to the load either side of the
 leader, or back, or one to three metres short of the walk's goal, whose way keeps the load clear of every box and each
-carrier clear of every other body, then on. Where the ground's geometry is not read the same search runs with no boxes,
+carrier clear of every other body, then on. The load's own sweep and, toward a named goal, the whole way on from the
+point keep clear of other bodies too: the load a body's radius off, each carrier two (#9011, `engine::sweep_clear`). The
+bodies are those the leader's Soul may see: one in a closed container that keeps it from that Soul is left out, as a
+stand is. A point told once for a crew, or where it was held, is never told again (within 0.5 m) while the carry lasts. Where the ground's geometry is not read the same search runs with no boxes,
 and the words say so (`(clear of bodies; walls here not read)`). When no point is clear, none is told and the next step
 is to set the load down (`no point to carry it to is clear; next: carry set-down <crew>`). Past 1 m the carry still breaks off `souls:carriers-apart` as above, with the same
 facts in its refusal, where the load was set down and `next: part take <crew> <part>`; its `souls:carry-set-down` adds
