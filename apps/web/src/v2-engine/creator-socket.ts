@@ -465,7 +465,7 @@ export class V2Creator {
    *  connected always, so the panel never showed the line to give the agent); listening then, away otherwise. #7517:
    *  `unknown` until the gateway has said either (its first word comes as the box's socket starts watching), so a page
    *  just loaded says it is checking, never that a connected agent is not connected. */
-  async inbox(text?: string): Promise<{ v2: true; connected: boolean; unknown?: true; early?: number; presence: 'listening' | 'away'; lastSeenAt: null; latest: NonNullable<ReturnType<typeof ticketOf>> | null; log: NonNullable<ReturnType<typeof ticketOf>>[]; queued: number }> {
+  async inbox(text?: string): Promise<{ v2: true; connected: boolean; unknown?: true; unavailable?: true; early?: number; presence: 'listening' | 'away'; lastSeenAt: null; latest: NonNullable<ReturnType<typeof ticketOf>> | null; log: NonNullable<ReturnType<typeof ticketOf>>[]; queued: number }> {
     const box = this.mailbox();
     // #8060: before the box is attached (it waits for the view token), the exchange has said whether the agent is
     // connected: the panel is told that, with the time it stands until (`early`), and reads the box once it speaks
@@ -481,7 +481,8 @@ export class V2Creator {
     }
     const a = text === undefined ? await box.read() : await box.send(text), t = ticketOf(a), untold = a.link === undefined && !a.unavailable, now = untold ? this.saidNow() : null;
     if (now) return { ...early(now), latest: t, log: t ? [t] : [], queued: a.queued ?? 0 };
-    return { v2: true, connected: a.connected, ...(untold ? { unknown: true as const } : {}), presence: a.connected ? 'listening' : 'away', lastSeenAt: null, latest: t, log: t ? [t] : [], queued: a.queued ?? 0 };
+    // #9073: while the box's socket is down the world is unavailable, as the Soul card says; nothing of the agent
+    return { v2: true, connected: a.connected, ...(untold ? { unknown: true as const } : {}), ...(a.unavailable ? { unavailable: true as const } : {}), presence: a.connected ? 'listening' : 'away', lastSeenAt: null, latest: t, log: t ? [t] : [], queued: a.queued ?? 0 };
   }
 
   /** The creator's mailbox: the command box's words to the creator's agent (its `listen` prints them). */

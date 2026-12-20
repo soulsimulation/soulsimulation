@@ -300,7 +300,7 @@ fn obstructed_queue(heads: usize) {
                 v.name.as_str() == sim::orders::WAITS
                     && v.fields.get(&3)
                         == Some(&replica::encode::Value::Text(
-                            replica::encode::Name::new("place-way-taken").unwrap(),
+                            replica::encode::Name::new("souls:place-way-taken").unwrap(),
                         ))
             })
         })

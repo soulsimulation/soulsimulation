@@ -1364,9 +1364,10 @@ const SPARE: i64 = skills::route::AT_GOAL;
 /// stands would end on another level is skipped ([`Ground::walk_ends_on`], #8964: from a deck, the ground under it).
 /// [`Sent::Nowhere`] when none of them does. When every point near enough was skipped so (the place lies deep under
 /// the deck the body stands on), the next step is to get down first ([`Sent::Down`], #8992), with the nearest point
-/// to the place that a walk from where the body stands does end on, when there is one ([`get_down`]). A body of another
-/// size is sent to a point on its own class's ground ([`World::sized`], #8843), where it can stand; with no such ground
-/// at hand it is named none.
+/// to the place that a walk from where the body stands does end on, when there is one ([`get_down`]). When every point
+/// near enough was skipped because no walk from where the body stands reaches it at all, from another level than the
+/// place's, there is no way down ([`Sent::NoWayDown`], #9014). A body of another size is sent to a point on its own
+/// class's ground ([`World::sized`], #8843), where it can stand; with no such ground at hand it is named none.
 fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Sent {
     walk_to_or_down(w, a, r, c, held).unwrap_or(Sent::Nowhere)
 }
@@ -1381,6 +1382,9 @@ enum Sent {
     /// The place is on a level a walk from where the body stands does not end on (the ground under the deck it is
     /// on): it gets down first, at the point given when one is found.
     Down(Option<(Id, Vec3, Vec3)>),
+    /// The place is on another level than the one the body stands on, and no walk from where it stands reaches any
+    /// point near it (#9014: a deck with no way down).
+    NoWayDown,
     /// None found.
     Nowhere,
 }
@@ -1415,6 +1419,8 @@ fn walk_to_or_down(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -
     let mut tried = 0;
     // Points skipped only because a walk there from where the body stands ends on another level (#8992).
     let mut elsewhere = 0;
+    // Points skipped only because no walk from where the body stands reaches them at all (#9014).
+    let mut cut = 0;
     let here = |b: &Vec3| crate::reach::flat([b.x, b.z], [r.from.x, r.from.z]) < 1_000;
     let crowded = |root: Vec3| {
         a.bodies.iter().any(|(b, size)| {
@@ -1446,11 +1452,11 @@ fn walk_to_or_down(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -
                 continue;
             };
             let Ok(root) = fx.point(local) else { continue };
-            if crowded(root)
-                || c.gap(w.tree, node, root).ok()? > most
-                || g.passage(node, local)
-                || from.is_some_and(|(n, p)| !g.may_reach(n, p, node, local))
-            {
+            if crowded(root) || c.gap(w.tree, node, root).ok()? > most || g.passage(node, local) {
+                continue;
+            }
+            if from.is_some_and(|(n, p)| !g.may_reach(n, p, node, local)) {
+                cut += 1;
                 continue;
             }
             // #8964: a point a walk from where the body stands would take to another level (the ground under the
@@ -1501,7 +1507,14 @@ fn walk_to_or_down(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -
     }
     // #8992: every point near enough is walked to on the level the body stands on, none on the place's own: it gets
     // down first, at the nearest point to the place that a walk from where it stands does end on, if one is near.
-    if elsewhere == 0 || tried > 0 {
+    // #9014: only from another level than the place's own (a deck over it). A body on the place's own ground whose walk
+    // would end on a deck (sloping ground well above the ground under it) is told to walk nearer, as before #8992.
+    // From another level where no walk reaches any point near enough at all, there is no way down.
+    let other = from.is_some_and(|(n, _)| n != node);
+    if other && tried == 0 && elsewhere == 0 && cut > 0 {
+        return Some(Sent::NoWayDown);
+    }
+    if elsewhere == 0 || tried > 0 || !other {
         return None;
     }
     let near = get_down(at, side, |p| {
@@ -1635,12 +1648,12 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
     // #9034: in a place on a floor, first the points at the place's own height (its floor's surface under its middle),
     // so a thing does not land on a step's tread beside it; then any.
     let passes: &[bool] = if level { &[true, false] } else { &[false] };
-    for (same, (ring, k, off)) in passes.iter().flat_map(|s| {
-        rings(PITCH, RINGS)
-            .into_iter()
-            .flatten()
-            .map(move |r| (*s, r))
-    }) {
+    // #9062: computed once, its error passed up (never read as `setdown.no-room`).
+    let points = rings(PITCH, RINGS)?;
+    for (same, &(ring, k, off)) in passes
+        .iter()
+        .flat_map(|s| points.iter().map(move |r| (*s, r)))
+    {
         let p = Vec3::new(target.x + off[0], target.y, target.z + off[1]);
         let Some((at, _)) = w.ground.stand(node, into(&fx, p)?) else {
             continue;
@@ -2006,16 +2019,32 @@ pub struct Far {
     pub words: String,
     pub stand: Option<(Id, Vec3, Vec3)>,
     pub about: Id,
-    /// The place is on a level a walk from where the body stands does not end on (the ground under the deck it is
-    /// on, #8992): the next step is to get down first, at `stand` when one was found.
-    pub down: bool,
+    /// The next step it says (#8992, #9014).
+    pub next: Next,
+}
+
+/// The next step a place out of reach says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// Walk to `stand`, or nearer when none was found.
+    Walk,
+    /// The place is on a level a walk from where the body stands does not end on (the ground under the deck it is on,
+    /// #8992): get down first, at `stand` when one was found, else off the level it stands on.
+    GetDown,
+    /// No walk from where the body stands reaches any point near the place (#9014): none, said plainly.
+    NoWayDown,
 }
 
 /// What a place out of reach says before its next step when the body gets down first (#8992).
 pub const GET_DOWN: &str = "get down first: ";
 
-/// What it says for a body to get down first when no point to stand at is named.
+/// What it says for a body to get down first when a point to get down at was found but is not named to it.
 pub const WALK_OFF: &str = "walk off the level you stand on, then ask again";
+
+/// What it says when no walk from where the body stands reaches any point near the place, from another level (#9014: a
+/// deck with no way down, or ground near the place walled off, said plainly, not as a step it cannot take).
+pub const NO_WAY_DOWN: &str =
+    "there is no way down from here: no walk from where you stand reaches it";
 
 /// What a place out of reach says when no point to stand at is named.
 pub const WALK_NEARER: &str = "walk nearer to that place, then ask again";
@@ -2032,17 +2061,22 @@ impl NoPlan {
         match self {
             NoPlan::Refused(r) => r,
             NoPlan::Far(f) => {
-                let down = if f.down { GET_DOWN } else { "" };
+                let down = if f.next == Next::GetDown {
+                    GET_DOWN
+                } else {
+                    ""
+                };
                 Refusal {
                     name: "out-of-reach",
-                    detail: match (f.stand, f.down) {
+                    detail: match (f.stand, f.next) {
+                        (_, Next::NoWayDown) => format!("{}; {NO_WAY_DOWN}", f.words),
                         (Some((_, _, p)), _) => format!(
                             "{}; next: {down}{}, then ask again",
                             f.words,
                             replica::intents::stand_words([p.x, 0, p.z], None)
                         ),
-                        (None, true) => format!("{}; next: {down}{WALK_OFF}", f.words),
-                        (None, false) => format!("{}; next: {WALK_NEARER}", f.words),
+                        (None, Next::GetDown) => format!("{}; next: {GET_DOWN}{WALK_OFF}", f.words),
+                        (None, Next::Walk) => format!("{}; next: {WALK_NEARER}", f.words),
                     },
                 }
             }
@@ -2104,18 +2138,20 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
     if let Some(r) = &a.reach {
         let far = choice.gap(tree, a.body, r.from)?;
         if far > r.um {
-            let (stand, down, then) = match walk_to(w, a, r, &choice, &what) {
-                Sent::To(s, spot) => (Some(s), false, Some(spot)),
-                Sent::Down(s) => (s, true, None),
-                Sent::Nowhere => (None, false, None),
+            let (stand, next, then) = match walk_to(w, a, r, &choice, &what) {
+                Sent::To(s, spot) => (Some(s), Next::Walk, Some(spot)),
+                Sent::Down(s) => (s, Next::GetDown, None),
+                Sent::NoWayDown => (None, Next::NoWayDown, None),
+                Sent::Nowhere => (None, Next::Walk, None),
             };
             // #9095: words placed by where the asker is put it a little along a long thing from where it is sent: the
-            // answer says where, as the plan has it.
+            // answer says where, naming its frame. That is the root's, not the open ground's plan the point to stand at
+            // is given on: a stand point on a floor is in that floor's frame.
             let along = then
                 .filter(|_| matches!(a.word, Word::NextTo | Word::Against))
                 .map(|p| {
                     format!(
-                        "; from the point to stand at, it is put down at ({}, {}) mm",
+                        "; from the point to stand at, it is put down at ({}, {}) mm in the world's frame",
                         p.x / 1000,
                         p.z / 1000
                     )
@@ -2129,7 +2165,7 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
                 ),
                 stand,
                 about: choice.chosen.parent,
-                down,
+                next,
             })));
         }
     }

@@ -721,10 +721,11 @@ fn i8843_a_small_soul_out_of_reach_is_told_where_to_stand() {
 }
 
 /// #9095: a Soul of each class out of reach of a set-down `next_to` a long thing (the bench, 1.5 m long) is told a
-/// point to stand at, walks there, and the put is done from there. It holds the kettle and asks from about 11 m off at
-/// an angle. Seen from each nearer point the spot beside the bench slides along it, so the stand-point search's 50 mm
-/// match rejected every one: the answer named no point ("walk nearer to that place"), for any body size. Here another
-/// Soul stands in front of the bench, so no point straight out from the spot is free and points round it are tried.
+/// point to stand at, walks there, and the put is done from there. It holds the kettle and asks from about 10.4 m off at
+/// an angle. The bug shows only when the points straight out from the spot are blocked (here another Soul stands in
+/// front of the bench) and points round the side are tried: from each of those, the spot beside the bench slides about
+/// 200 mm along it, so the stand-point search's 50 mm match rejected every one and the answer named no point ("walk
+/// nearer to that place"), for any body size. From a point straight out the spot does not move, and main finds it.
 #[test]
 fn i9095_a_set_down_next_to_a_long_thing_out_of_reach_names_where_to_stand() {
     // About 11 m north of the bench, a little east of its middle; the other Soul 0.9 m out from its long side.

@@ -134,7 +134,7 @@ fn a2_a_body_wider_than_the_only_door_is_refused_naming_it_and_both_widths() {
                 assert_eq!(
                     no.detail,
                     format!(
-                        "link {}: link-too-narrow: the doorway (door {}) is 900 mm wide; a large body is 1000 mm wide, 1120 mm with its clearance; next: no way there fits a large body, so walk somewhere else, or wear a smaller body",
+                        "link {}: link-too-narrow: the doorway (door {}) is 900 mm wide; a large body needs 1120 mm with its clearance; next: walk somewhere else, or wear a smaller body",
                         show(narrow.id),
                         show(narrow.door.unwrap())
                     )
@@ -425,7 +425,7 @@ fn live_town_queries_use_the_actual_class_on_narrow_and_wide_routes() {
                 assert_eq!(
                     r.detail,
                     format!(
-                        "link {}: link-too-narrow: the doorway (door {}) is 900 mm wide; a large body is 1000 mm wide, 1120 mm with its clearance; next: no way there fits a large body, so walk somewhere else, or wear a smaller body",
+                        "link {}: link-too-narrow: the doorway (door {}) is 900 mm wide; a large body needs 1120 mm with its clearance; next: walk somewhere else, or wear a smaller body",
                         show(narrow_id),
                         show(narrow_door)
                     )
@@ -454,4 +454,30 @@ fn live_town_queries_use_the_actual_class_on_narrow_and_wide_routes() {
         town.view_for_size(Size::Giant).err().unwrap().name,
         "body-class-unprepared"
     );
+}
+
+/// #9040: only a missing way is answered with a narrower link on another class's way; a body off its ground, or one
+/// lacking an ability on the way, is not told to wear a smaller body.
+#[test]
+fn i9040_only_a_missing_way_is_answered_with_a_narrower_link() {
+    use replica::effects::Refusal;
+    use sim::routes::no_way;
+    let r = |name: &'static str, detail: &str| Refusal {
+        name,
+        detail: detail.to_owned(),
+    };
+    assert!(no_way(&r("no-route", "no link leads on from here")));
+    assert!(no_way(&r(
+        "no-route",
+        "link 7: link-too-narrow: the flight of stairs is 950 mm wide"
+    )));
+    assert!(no_way(&r(
+        sim::walk::town::TOP_TOO_HIGH,
+        "the top of 8 is 2900 mm over the ground there"
+    )));
+    assert!(!no_way(&r("no-route", "link 7: link-needs-climb")));
+    assert!(!no_way(&r("no-route", "link 7: link-needs-swim")));
+    assert!(!no_way(&r("no-route", "link 7: door-needs-hands")));
+    assert!(!no_way(&r("off-ground", "8")));
+    assert!(!no_way(&r("destination-gone", "8")));
 }
