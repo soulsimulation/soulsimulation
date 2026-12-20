@@ -1959,7 +1959,7 @@ pub enum Next {
     /// The place is on a level a walk from where the body stands does not end on (the ground under the deck it is on,
     /// #8992): get down first, at `stand` when one was found, else off the level it stands on.
     GetDown,
-    /// No walk from where the body stands reaches the place's level (#9014): none, said plainly.
+    /// No walk from where the body stands reaches any point near the place (#9014): none, said plainly.
     NoWayDown,
 }
 
@@ -1969,10 +1969,10 @@ pub const GET_DOWN: &str = "get down first: ";
 /// What it says for a body to get down first when a point to get down at was found but is not named to it.
 pub const WALK_OFF: &str = "walk off the level you stand on, then ask again";
 
-/// What it says when no walk from where the body stands reaches the level the place is on (#9014: a deck with no way
-/// down, said plainly, not as a step it cannot take).
+/// What it says when no walk from where the body stands reaches any point near the place, from another level (#9014: a
+/// deck with no way down, or ground near the place walled off, said plainly, not as a step it cannot take).
 pub const NO_WAY_DOWN: &str =
-    "there is no way down from here: no walk from where you stand reaches the level it is on";
+    "there is no way down from here: no walk from where you stand reaches it";
 
 /// What a place out of reach says when no point to stand at is named.
 pub const WALK_NEARER: &str = "walk nearer to that place, then ask again";
