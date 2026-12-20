@@ -1054,11 +1054,15 @@ impl Bodies {
         self.file_seats(tree, things.iter().copied());
     }
 
-    /// Whether `room` holds a seat of `kind` (taken or free; [`Bodies::seat_by_kind`]).
-    pub fn has_kind(&self, room: Id, kind: &str) -> bool {
+    /// Whether `room` holds a seat of `kind` (taken or free; [`Bodies::seat_by_kind`]) on a thing the asker `sees`
+    /// (#8920: one kept from it in a closed container is not there for it).
+    pub fn has_kind(&self, room: Id, kind: &str, sees: &dyn Fn(Id) -> bool) -> bool {
         self.rooms
             .get(&(room, kind.to_owned()))
-            .is_some_and(|t| t.iter().any(|t| self.slots.place(*t).is_some()))
+            .is_some_and(|t| {
+                t.iter()
+                    .any(|t| self.slots.place(*t).is_some() && sees(*t))
+            })
     }
 
     /// The thing a sit by kind takes in `room` (#3178; I5's selector, any free slot of a kind in a node, nearest the

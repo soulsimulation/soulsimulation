@@ -1996,6 +1996,9 @@ struct Clock {
     editing: bool,
     /// Set-downs checked since the last tick, committed (or refused) at the next (#3604).
     set_down: Vec<(Id, R<SetDownChecked>)>,
+    /// #8920: each set-down out at the checker, by intent: its body and the things its words named at the intake
+    /// ([`crate::setdown::Ask::named`]), for the hiding rule asked at its commit whatever the checker answers.
+    set_down_named: BTreeMap<Id, (Id, [Option<Id>; 2])>,
     /// Forms' things made where the body stands, placed since the last tick, handed to the forms at the next (#6520).
     made: Vec<(acts::MakeKey, R<crate::setdown::CheckedMakes>)>,
     /// #7820: form runs' entries that move a thing walkers go round, by intent, held until the walkers' maps are
@@ -2589,6 +2592,13 @@ impl PartMaps {
             .into()),
         }
     }
+}
+
+/// What [`Clock::private_to`] found (#8920): a thing private to another that the asker sees, or only such things
+/// kept from the asker in a closed container (the first of them), which are answered as things not in the world.
+enum Private {
+    Seen,
+    Hidden(Id),
 }
 
 /// Whether a crew's part refused `name` at its commit is prepared again from the world as it is then (`Engine::retry`),
@@ -3838,6 +3848,13 @@ impl Clock {
         }
         // Standing orders are accepted once and recorded now; their later inputs and named ends are logged.
         if matches!(intent.kind(), Ok(Kind::Order)) || intent.verb.as_str() == "souls:cancel" {
+            // #8920: the hiding rule at an order's intake. A cancel is never asked: a Soul may always let go.
+            let hidden = match (&intent.target, self.body_of(&intent), intent.actor) {
+                (Some(Target::Node(t)), Ok(body), Actor::Soul(_)) => {
+                    self.forms.hides_from(self.replica.tree(), *t, body)
+                }
+                _ => false,
+            };
             let result = self
                 .body_of(&intent)
                 .map_err(|name| Refusal {
@@ -3849,7 +3866,7 @@ impl Clock {
                         name: TEXT_NOT_A_NAME,
                         detail: String::new(),
                     }),
-                    Some(b) => crate::orders::accept(b, &intent, body, id, now),
+                    Some(b) => crate::orders::accept_asked(b, &intent, body, id, now, hidden),
                     None => Err(Refusal {
                         name: "orders-off",
                         detail: String::new(),
@@ -4114,9 +4131,48 @@ impl Clock {
             let a = self.refused(actor, sequence, &r);
             return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
         }
-        if uses && self.private_to(&intent, actor, body) {
-            let a = self.refusal(actor, sequence, "object.private");
-            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+        // #8920: hiding before privacy on every path. A private thing that is also kept from the Soul in a closed
+        // container is never answered `object.private`, which would say it is there and somebody's. A form the runner
+        // starts, a move and an engine act go on to their own hiding rule (the runner's and the walk's answer for a
+        // thing not in the world; an engine act that reaches here lets go, which is never refused); any other path
+        // answers here as for a thing not in the world.
+        match self.private_to(&intent, actor, body).filter(|_| uses) {
+            None => {}
+            Some(Private::Hidden(gone)) => {
+                let own_rule = match &taken {
+                    Taken::Form(a) => self.bodies.is_some() && a.spot.is_none(),
+                    Taken::Move(_) | Taken::Engine(_) => true,
+                    _ => false,
+                };
+                if !own_rule {
+                    let r = Refusal {
+                        name: "thing-missing",
+                        detail: acts::gone_words(gone),
+                    };
+                    let a = self.refused(actor, sequence, &r);
+                    return self.answered_as(
+                        check,
+                        key,
+                        sequence,
+                        None,
+                        None,
+                        &a,
+                        (vec![reply], stamps),
+                    );
+                }
+            }
+            Some(Private::Seen) => {
+                let a = self.refusal(actor, sequence, "object.private");
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    None,
+                    None,
+                    &a,
+                    (vec![reply], stamps),
+                );
+            }
         }
         if reopened.is_none() {
             self.next_intent += 1;
@@ -4281,9 +4337,11 @@ impl Clock {
                 }
             }
             Taken::SetDown(a) => {
+                let named = (a.body, a.named());
                 if let Some(tx) = &self.edits
                     && tx.send(CheckJob::SetDown(a)).is_ok()
                 {
+                    self.set_down_named.insert(id, named);
                     self.edit_job_out();
                 } else {
                     self.end(id, |c| c.refusal(actor, sequence, EDIT_NO_CHECKER));
@@ -4302,6 +4360,7 @@ impl Clock {
         let mut kept = Vec::new();
         for (id, checked) in std::mem::take(&mut self.set_down) {
             let mut checked = checked;
+            let asked = self.set_down_named.remove(&id);
             let mut keep = |c: &mut R<SetDownChecked>| {
                 if let Ok((_, Some(maps))) = c {
                     kept.push(std::mem::take(&mut maps.surfaces));
@@ -4331,17 +4390,22 @@ impl Clock {
             }
             // #8921: the hiding rule asked again at the commit, of what its words named: a thing shut away since its
             // intake is answered as not there, as at intake, and the thing stays in the hand.
-            let hidden = checked
-                .as_ref()
-                .ok()
-                .and_then(|(c, _)| self.first_hidden(c.body, c.named, None));
+            // #8920: whatever its check answered. The checker plans on a copy that may be newer than the intake, so
+            // its refusal (out of reach, no room, an overlap) can be about a thing shut away since: the body and the
+            // things named are those kept at the intake, and a refusal's words about a hidden thing are never sent.
+            let hidden = asked
+                .or_else(|| checked.as_ref().ok().map(|(c, _)| (c.body, c.named)))
+                .and_then(|(body, named)| self.first_hidden(body, named.into_iter().flatten(), None));
+            if let Some(gone) = hidden {
+                keep(&mut checked);
+                let r = Refusal {
+                    name: "thing-missing",
+                    detail: acts::gone_words(gone),
+                };
+                self.end(id, |c| c.refused(actor, sequence, &r));
+                continue;
+            }
             let done = checked.and_then(|(c, maps)| {
-                if let Some(gone) = hidden {
-                    return Err(Refusal {
-                        name: "thing-missing",
-                        detail: acts::gone_words(gone),
-                    });
-                }
                 crate::setdown::still_held(self.replica.tree(), &c)?;
                 crate::setdown::still_near(
                     self.replica.tree(),
@@ -4719,6 +4783,19 @@ impl Clock {
                     kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
                 }
                 checked = Err(reason.into());
+            }
+            // #8920: the hiding rule asked again of a prepared lift's or take's load: shut away in a closed container
+            // while the walkers' maps were prepared, it is not lifted. It ends as a thing not in the world, in the
+            // intake's words, and the prepared carry is cancelled as for any refusal here.
+            if let Some(gone) = members.iter().find_map(|m| self.hidden_prepared(m)) {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                }
+                checked = Err(Refusal {
+                    name: "thing-missing",
+                    detail: acts::gone_words(gone),
+                }
+                .into());
             }
             // #8800: a carrier may have taken something up since the lift's check.
             if let (Some(engine), Some(b)) = (&self.engine, &self.bodies)
@@ -5669,7 +5746,10 @@ impl Clock {
         }
     }
 
-    fn private_to(&self, intent: &Intent, actor: Actor, body: Id) -> bool {
+    /// Whether a thing `intent` uses (its target, a lift's thing) is private to someone other than its Soul (#3700),
+    /// and (#8920) whether the Soul sees it: [`Private::Hidden`] when every such thing is kept from a Soul's body in a
+    /// closed container, by the one rule every act asks ([`acts::Acts::hides_from`]).
+    fn private_to(&self, intent: &Intent, actor: Actor, body: Id) -> Option<Private> {
         let tree = self.replica.tree();
         let soul = self.soul_of(actor, body);
         let target = match &intent.target {
@@ -5684,10 +5764,18 @@ impl Clock {
                     .and_then(|v| replica::effects::read_id(v).ok())
             })
             .flatten();
-        [target, thing]
-            .into_iter()
-            .flatten()
-            .any(|n| replica::who_may::private_to(tree, n, soul).is_some())
+        let by_soul = matches!(actor, Actor::Soul(_));
+        let mut hidden = None;
+        for n in [target, thing].into_iter().flatten() {
+            if replica::who_may::private_to(tree, n, soul).is_none() {
+                continue;
+            }
+            if !(by_soul && self.forms.hides_from(tree, n, body)) {
+                return Some(Private::Seen);
+            }
+            hidden.get_or_insert(n);
+        }
+        hidden.map(Private::Hidden)
     }
 
     /// #8901: the first thing `taken` names that is not in the world its body's Soul sees: one a closed container
@@ -5696,47 +5784,48 @@ impl Clock {
     /// puts is in its own hand, never hidden from it), and an engine act's ([`Clock::hidden_acted`]).
     fn hidden_named(&self, taken: &Taken) -> Option<Id> {
         match taken {
-            Taken::SetDown(a) => self.first_hidden(a.body, a.named(), None),
+            Taken::SetDown(a) => self.first_hidden(a.body, a.named().into_iter().flatten(), None),
             Taken::Engine(a) => self.hidden_acted(a),
             _ => None,
         }
     }
 
-    /// The first thing engine act `a` names that is not in the world its body's Soul sees ([`Clock::hidden_named`]):
-    /// a lift's, a take's or a goal's crew and load, and a goal's bay; the place an activity is proposed or offered at.
-    /// Leaving, declining and a crew's set-down are never asked: a Soul may always let go. A put, an unseat, a raise, a
-    /// lower, a join, an accept and a start are not asked here yet. Asked at intake and again each time the act runs
-    /// (#8921): a held act run again, a lift whose way came back.
+    /// The first thing engine act `a` names that is not in the world its body's Soul sees ([`Clock::hidden_named`]),
+    /// of those [`engine::Act::named`] lists: a lift's, a take's or a goal's crew and load, and a goal's bay; the place
+    /// an activity is proposed or offered at; and (#8920) the activity joined or started, the offer accepted, where a
+    /// part is put and what it joins, the part raised, and a part lowered or unseated that its crew does not hold yet.
+    /// Leaving, declining, a crew's set-down, and a holder's lower or unseat of the part its crew holds are never
+    /// asked: a Soul may always let go. Asked at intake and again each time the act runs (#8921): a held act run
+    /// again, a lift whose way came back.
     fn hidden_acted(&self, a: &engine::Act) -> Option<Id> {
-        let (given, aimed) = match a.verb {
-            engine::Verb::Lift | engine::Verb::Take | engine::Verb::Goal => (
-                [
-                    a.params
-                        .get(&1)
-                        .and_then(|v| replica::effects::read_id(v).ok()),
-                    // A goal's load (3), whose kind its slot is judged by.
-                    a.params
-                        .get(&3)
-                        .filter(|_| a.verb == engine::Verb::Goal)
-                        .and_then(|v| replica::effects::read_id(v).ok()),
-                ],
-                a.target,
-            ),
-            engine::Verb::Propose | engine::Verb::Offer => ([None, None], a.target),
-            _ => return None,
-        };
+        let tree = self.replica.tree();
+        let held = a.target.and_then(|crew| {
+            self.engine
+                .as_ref()
+                .and_then(|e| e.held_by_crew_of(tree, crew, a.body))
+        });
+        let (given, aimed) = a.named(held.as_deref());
         self.first_hidden(a.body, given, aimed)
     }
 
+    /// #8920: the load of prepared lift or take `m` when it is not in the world its asker's Soul sees: shut away in a
+    /// closed container, or gone, while the walkers' maps were prepared. Asked just before its commit.
+    fn hidden_prepared(&self, m: &crate::assembly::Ready) -> Option<Id> {
+        let load = self.engine.as_ref()?.prepared_load(m)?;
+        let body = self.open.get(&m.answer_intent()?)?.body;
+        self.first_hidden(body, [load], None)
+    }
+
     /// The first of `given`, then `aimed`, not in the tree or kept from the Soul of `body` in a closed container.
-    fn first_hidden(&self, body: Id, given: [Option<Id>; 2], aimed: Option<Id>) -> Option<Id> {
+    fn first_hidden(
+        &self,
+        body: Id,
+        given: impl IntoIterator<Item = Id>,
+        aimed: Option<Id>,
+    ) -> Option<Id> {
         let tree = self.replica.tree();
         let gone = |t: &Id| tree.handle(*t).is_none() || self.forms.hides_from(tree, *t, body);
-        given
-            .into_iter()
-            .flatten()
-            .find(gone)
-            .or(aimed.filter(gone))
+        given.into_iter().find(gone).or(aimed.filter(gone))
     }
 
     fn body_of(&self, intent: &Intent) -> Result<Id, &'static str> {
@@ -7474,7 +7563,10 @@ impl Clock {
             parameters: BTreeMap::new(),
             ..asked.clone()
         });
-        let mine = |t: Id| replica::who_may::private_to(tree, t, soul).is_none();
+        // #8920: hiding before privacy. A seat kept from the Soul in a closed container is not there for it: never
+        // bound, named as the nearest, counted as a seat of the kind there, or told how far it is.
+        let seen = |t: Id| !self.forms.hides_from(tree, t, body);
+        let mine = |t: Id| seen(t) && replica::who_may::private_to(tree, t, soul).is_none();
         let fits = |t: Id| {
             probe.borrow_mut().target = Some(Target::Node(t));
             mine(t) && self.forms.fixture_sit(tree, &probe.borrow())
@@ -7510,7 +7602,7 @@ impl Clock {
                     replica::world_model::show(t)
                 )
             });
-        if !b.has_kind(*node, kind) {
+        if !b.has_kind(*node, kind, &seen) {
             return refused(
                 "place.none-of-kind",
                 format!(
@@ -11709,6 +11801,7 @@ pub fn start<S: Storage + 'static>(
         edits,
         editing,
         set_down: Vec::new(),
+        set_down_named: BTreeMap::new(),
         made: Vec::new(),
         held: BTreeMap::new(),
         held_back: Vec::new(),
