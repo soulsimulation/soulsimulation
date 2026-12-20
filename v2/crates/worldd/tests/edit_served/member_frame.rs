@@ -275,7 +275,9 @@ fn member_frame() {
 /// stance walked its holders back to `stance_for`'s place, HOLD_STAND beyond the edge, on the plane.
 fn held_where_said(tag: &str, shade: bool, half_width: i64, [along, out]: [i64; 2]) {
     let hold = [[-along, 0, out], [along, 0, out]];
-    let b = setup_hold(tag, shade, false, 1, (64, -31), false, Some(hold));
+    // The shade's bents alone, with no rail or cloth near to come in: a holder makes room for an incoming carrier
+    // (`holding_stance`'s inset) before it holds where it is told.
+    let b = setup_hold(tag, shade, false, 1, (64, -31), shade, Some(hold));
     let (b, child) = reach(b, half_width, Some(hold));
     let w = &b.w;
     let (_, holders) = grips_said(w, child, |p, h| {
@@ -327,7 +329,7 @@ fn i9091_a_frame_is_held_seated_where_its_entry_says() {
     held_where_said("ms-hold", false, 609_500, [1_200, 300]);
 }
 
-/// #9091 on an assembly that is not a rack: the shade's timber bent, under the same rule.
+/// #9091 on an assembly that is not a rack: the shade's timber bent, under the same rule, with nothing coming in.
 #[test]
 fn i9091_a_bent_is_held_seated_where_its_entry_says() {
     held_where_said("ms-bhold", true, 900_000, [1_300, 400]);
