@@ -275,8 +275,8 @@ impl<'a> Places<'a> {
                 let was = self.at(*node);
                 self.flights.insert(*transfer, (*node, was));
                 // Out of this zone, where nothing here says who may know of it: judged where it was. So is a leave
-                // to itself or to a node under it, which older logs may hold (now refused, #8977) and which never lands: it stays
-                // with the parent it had, so no walk up from it comes back to it.
+                // to itself or to a node under it, which older logs may hold (now refused, #8977) and which never
+                // lands: it stays with the parent it had, so no walk up from it comes back to it.
                 if let Some(was) = was
                     && self.at(pose.frame.node).is_some()
                     && !self.within(pose.frame.node, *node)
