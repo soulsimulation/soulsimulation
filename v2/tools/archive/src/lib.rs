@@ -1999,7 +1999,9 @@ impl<S: Store> Archiver<S> {
         }
         self.blank_unwritten()?;
         self.shelf.flush()?;
-        self.shelf.drop_stale(self.reached)
+        // The window open until now is closed and written: a stale one there is stale too.
+        self.shelf
+            .drop_stale(self.reached.map(|r| r.saturating_add(WINDOW)))
     }
 
     pub fn writes(&self) -> Writes {
