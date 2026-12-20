@@ -379,6 +379,8 @@ fn i8941_a_waiting_whole_thing_form_holds_its_thing_and_another_is_told_who_and_
     );
     // 2 s and 15 s into that wait, another asks for a place at the same table.
     let early = g.all_said(vec![(2, "test:sit_in", Some(wheel()), BTreeMap::new())], 20);
+    let idle = g.each_at(Vec::new(), 240);
+    assert!(idle.is_empty());
     let later = g.all_said(
         vec![(2, "test:sit_in", Some(wheel()), BTreeMap::new())],
         260,
@@ -581,6 +583,12 @@ fn i8941_two_still_bodies_in_a_form_sits_way_are_each_told_once_by_one_clock() {
             point(Vec3::new(t.x + 760_000, 0, t.z + 200_000)),
         )],
         400,
+    );
+    let r = g.now();
+    println!(
+        "#8941 c: the other walked in {into:?}, at {:?}; told {:?}",
+        at(&r, member(2)),
+        told_to_move(&g)
     );
     assert!(into[0].is_ok(), "{into:?}");
     let (one, two) = (1, 2);
