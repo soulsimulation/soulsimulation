@@ -576,7 +576,12 @@ fn entries() -> Json {
         "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] },
         "take_here": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }],
         "steps": [{ "step": "take", "from": "here" }],
-        "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } },
+        "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] },
+        "take_nearest": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }],
+        "takes": { "item": { "type": "thing", "select": { "of": "things", "kind": "test:can", "in": "here",
+          "anchor": "me", "order": "nearest", "rank": 1 } } },
+        "steps": [], "effects": [{ "change": "reparent", "what": { "arg": "item" }, "into": "actor_hand",
+          "event": "taken" }] } },
       "motion": { "how": "one_hand" }, "loose": { "ever": true } }"#,
     )
     .unwrap();

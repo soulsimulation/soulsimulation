@@ -548,3 +548,22 @@ fn i8917_a_rider_told_how_far_may_wait_for_a_stop() {
         "not within reach of the place the body rides in; next: get off, then ask again"
     );
 }
+
+/// #8971: a rider's hand step (no walk before it) that the world says is out of reach ends `out-of-reach` with a
+/// rider's words, never a standing body's ("from where the body stands") or none.
+#[test]
+fn i8971_a_rider_s_hand_step_out_of_reach_gets_rider_words() {
+    use replica::host::Held;
+    let mut h = World {
+        reach: Some(false),
+        no_way: false,
+        next: 0,
+    };
+    let mut r = Runner::new(vec![Step::Hand], fixture(2), Limits::default());
+    r.held(Held::Riding);
+    assert!(ended(&r.wake(&mut h, Woke::Start), "out-of-reach"));
+    assert_eq!(
+        r.words(&Name::new("out-of-reach").expect("a name")),
+        Some("not within reach of the place the body rides in; next: get off, then ask again")
+    );
+}
