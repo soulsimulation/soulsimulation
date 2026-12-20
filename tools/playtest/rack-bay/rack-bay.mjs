@@ -235,7 +235,7 @@ export async function spareFrame(god, { run, both }, seats, bodies, at = AT, log
   await run('ada', 'part', 'take', crew, SPARE);
   const to = `${x + 1.5},${z}`;
   await both(['ada', 'carry', 'to', crew, to], ['bo', 'carry', 'to', crew, to]);
-  await run('ada', 'part', 'put', crew, to);
+  await run('ada', 'carry', 'set-down', crew);   // as the beams are laid back (#8978): a put to the ground there is refused
   await both(['ada', 'carry', 'leave', crew], ['bo', 'carry', 'leave', crew]);
   return { placed, seen };
 }

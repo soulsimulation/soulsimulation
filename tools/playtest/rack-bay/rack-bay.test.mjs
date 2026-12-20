@@ -54,7 +54,8 @@ test('spareFrame keeps fractional metres and refreshes each participant before n
   const result = await spareFrame(god, { run, both: async (...calls) => Promise.all(calls.map((c) => run(...c))) }, seats, { bo: 'bo-body-copy' }, at);
   assert.equal(creatorCalls.length, 2);
   assert.equal(result.seen[0].id, 'spare-copy');
-  assert(soulCalls.some((c) => c[1] === 'part' && c[2] === 'put' && c[4] === '-1.775,17.625'));
+  assert(soulCalls.some((c) => c[1] === 'carry' && c[2] === 'to' && c[4] === '-1.775,17.625'));
+  assert(soulCalls.some((c) => c[1] === 'carry' && c[2] === 'set-down' && c[3] === 'crew-copy'));
 });
 
 // #8978: a crew's step is taken only clear of every other body (#8406), so a beam's carriers must pass the frames'
