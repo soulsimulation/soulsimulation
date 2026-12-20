@@ -364,7 +364,9 @@ fn hands_read(
             let v = match t {
                 Some(t) => Value::Str(key(*t)),
                 None if free.iter().any(|f| f.slot == h.slot) => Value::Null,
-                None => second.next().map_or_else(load_in_hand, |t| Value::Str(key(*t))),
+                None => second
+                    .next()
+                    .map_or_else(load_in_hand, |t| Value::Str(key(*t))),
             };
             (h.slot.to_string(), v)
         })
@@ -1632,7 +1634,12 @@ mod tests {
         // Both hands on the load; one on the load and one free; a two-handed thing held, no load.
         let rows: [(&[Option<Id>], &[sim::slots::hands::Hand], &[Id], [Value; 2]); 3] = [
             (&[None, None], &[], &[], [load_in_hand(), load_in_hand()]),
-            (&[None, None], &[hand(1)], &[], [Value::Null, load_in_hand()]),
+            (
+                &[None, None],
+                &[hand(1)],
+                &[],
+                [Value::Null, load_in_hand()],
+            ),
             (
                 &[Some(crate_), None],
                 &[],
@@ -1660,10 +1667,7 @@ mod tests {
                                 ("hands", Value::Obj(hands)),
                             ]),
                         ),
-                        (
-                            key(load),
-                            Value::object([("kind", Value::s("test:plank"))]),
-                        ),
+                        (key(load), Value::object([("kind", Value::s("test:plank"))])),
                     ]),
                 ),
             ]);
@@ -1674,7 +1678,10 @@ mod tests {
                 Some(&state),
                 Some(&Value::s("world")),
             );
-            println!("#8867 {read:?}: who may spin the load: {:?}", may.get("verdict"));
+            println!(
+                "#8867 {read:?}: who may spin the load: {:?}",
+                may.get("verdict")
+            );
             assert_eq!(
                 may.get("verdict").and_then(Value::str),
                 Some("no"),
