@@ -336,6 +336,16 @@ impl Activities {
         Ok(id)
     }
 
+    /// Whether `id` is an activity or an offer these rules know, with a node in the world or without: a live activity,
+    /// an open offer (one has no node of its own until a pair is made of it), or an offer that ended because its kind
+    /// was withdrawn (#7343). What is asked of one has an answer of its own here (`kind-withdrawn`, `offer-expired`),
+    /// which a Soul needs; an id none of these know is one that never was.
+    pub fn knows(&self, id: Id) -> bool {
+        self.live.contains_key(&id)
+            || self.offers.open.contains_key(&id)
+            || self.offers.withdrawn.contains(&id)
+    }
+
     /// The kind and the asking body of `offer` while it is open (0.134 T1: the engine checks a touch's reach before
     /// an accept starts it).
     pub fn offered(&self, offer: Id) -> Option<(&ActivityKind, Id)> {

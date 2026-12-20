@@ -66,6 +66,7 @@ mod carry_room;
 mod fit_room;
 mod holding_stance;
 mod lift_room;
+mod named;
 mod raise;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
 #[path = "steps.rs"]
@@ -8327,6 +8328,60 @@ impl Engine {
     /// Nothing is written into a hand that a crew's load has (#8800, [`sim::slots::hands::still_off_load`]).
     pub fn still_off_load(&self, c: &Controller, tree: &Tree, effects: &[Effect]) -> R<()> {
         sim::slots::hands::still_off_load(c, tree, &self.rules, effects)
+    }
+
+    /// #8920: what crew `activity` holds, for its member `body`: the load in its slot, the load its holds are on, and
+    /// the node it is under (a part it holds where it stands). `None` when `body` is no member of it. A member is
+    /// never asked the hiding rule about these ([`Act::named`]): laying down what it holds stays free.
+    pub fn held_by_crew_of(&self, tree: &Tree, activity: Id, body: Id) -> Option<Vec<Id>> {
+        let members = self.activities.members(activity)?;
+        if !members.iter().any(|m| m.body == body) {
+            return None;
+        }
+        let under = tree
+            .handle(activity)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.parent());
+        Some(
+            crate::assembly::in_slot(tree, activity, sim::activity::carry::SLOT)
+                .into_iter()
+                .chain(holds_on(tree, activity).map(|h| h.load))
+                .chain(under)
+                .collect(),
+        )
+    }
+
+    /// #8920: whether `id` is an activity or an offer the engine knows though it has no node in the world: an open
+    /// offer without a node of its own, or one ended with its withdrawn kind. A join, a start or an accept of one is
+    /// answered by the engine's own rules (`kind-withdrawn`), never as a thing that is not there.
+    pub fn knows_activity(&self, id: Id) -> bool {
+        self.activities.knows(id)
+    }
+
+    /// #8920: the load a prepared lift or take moves into its crew's slot, for the hiding rule asked again just before
+    /// its commit. `None` for every other step: a landing, a seating, a part laid down, and a raise's or a lowering's
+    /// own commits let go of a load or keep holding it.
+    pub fn prepared_load(&self, ready: &crate::assembly::Ready) -> Option<Id> {
+        use replica::effects::{Body, TransferRec};
+        let prepared = match ready.step {
+            crate::assembly::Step::GenericLift => true,
+            crate::assembly::Step::Taken => !self.raising.contains_key(&ready.activity),
+            _ => false,
+        };
+        let into = replica::pose::Frame {
+            node: ready.activity,
+            slot: Some(sim::activity::carry::SLOT),
+        };
+        ready
+            .effects
+            .iter()
+            .filter(|_| prepared)
+            .find_map(|e| match &e.body {
+                Body::Transfer(TransferRec::Leave { node, pose, .. }) if pose.frame == into => {
+                    Some(*node)
+                }
+                _ => None,
+            })
     }
 
     /// A prepared lift is still the crew's own just before its commit (#7128): a member may have left, cancelling

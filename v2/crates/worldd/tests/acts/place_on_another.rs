@@ -68,6 +68,9 @@ fn made_up() -> [(&'static str, Json); 6] {
           "anchor": "me", "order": "nearest", "rank": 1 } } },
       "needs": [], "steps": [],
       "effects": [{ "change": "reparent", "what": "this", "into": { "arg": "into" }, "event": "shut" }] }"#;
+    // #8920: the tray out of the world, at once.
+    let discard = r#"{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
+      "effects": [{ "change": "remove", "what": "this", "event": "discarded" }] }"#;
     let front = r#""points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
       "geometry": { "bounds_mm": [1000, 900, 400] }"#;
     let rail = format!(
@@ -80,7 +83,7 @@ fn made_up() -> [(&'static str, Json); 6] {
       "slots": {{ "cups": {{ "admits": "thing", "kinds": ["test:cup"], "most": 1, "at_mm": [300, 800, 0],
           "stand": "front" }},
         "tags": {{ "admits": "thing", "kinds": ["test:tag"], "most": 1, "at_mm": [-300, 800, 0],
-          "stand": "front" }} }}, "forms": {{ "stow": {stow}, "tuck": {tuck}, "shut_away": {shut_away} }} }}"#
+          "stand": "front" }} }}, "forms": {{ "stow": {stow}, "tuck": {tuck}, "shut_away": {shut_away}, "discard": {discard} }} }}"#
     );
     [
         (
@@ -1819,4 +1822,509 @@ fn i8921_a_set_down_by_a_thing_shut_away_before_its_commit_ends_as_not_there() {
     assert_eq!(got, vec![Ok(()), Ok(())], "an owner");
     assert_ne!(held.0, Some(w1()), "put down");
     assert_eq!(shut.0, Some(locker));
+}
+
+/// #8920, path 1: a form's act on a thing that is private to another Soul and kept from the asker in a closed locker is
+/// answered as a thing not in the world, in the words an id that never was gets, never `object.private`, which says it
+/// is there and somebody's. On main the intake asked whose it is first. A private thing the Soul sees (in the open, or
+/// in a locker it owns) is still answered `object.private`.
+#[test]
+fn i8920_a_private_thing_in_a_closed_container_is_answered_as_not_there() {
+    let (locker, tag) = (id(150), id(153));
+    let take = |shut: bool, owned: bool, on: Id| {
+        let mut theirs = if shut {
+            inside(tag, TAG, locker, 1)
+        } else {
+            create(tag, TAG, ground(), spot(-600_000, 2_200_000))
+        };
+        if let Change::Create { fields, .. } = &mut theirs.1 {
+            fields.insert(replica::who_may::F_OWNER, w2().to_value());
+            fields.insert(replica::who_may::F_ACCESS, Value::Uint(2));
+        }
+        let mut more = vec![
+            create(locker, LOCKER, ground(), spot(-2_000_000, 2_200_000)),
+            theirs,
+        ];
+        if owned {
+            more.push((
+                locker,
+                Change::Link {
+                    link: id(151),
+                    ty: Name::new(replica::audience::OWNS).unwrap(),
+                    ends: [w1(), locker],
+                    owner: replica::world_model::End::Second,
+                    audience: Audience::Everyone,
+                },
+            ));
+        }
+        let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
+        let got = w.one(1, 600, w1(), "test:take", on, none());
+        let on_now = parent(&w.now(), tag).0;
+        w.run.stop();
+        println!("#8920 take, shut {shut}, owned {owned}: {got:?}; the tag on {on_now:?}");
+        (got.err(), on_now)
+    };
+    let (got, on) = take(true, false, tag);
+    assert_eq!(got, Some(gone(tag)), "hidden and private");
+    assert_eq!(on, Some(locker), "it stays in the locker");
+    let never = id(999);
+    assert_eq!(take(true, false, never).0, Some(gone(never)), "never was");
+    for (shut, owned) in [(false, false), (true, true)] {
+        let (got, _) = take(shut, owned, tag);
+        let (name, _) = got.expect("another's thing");
+        assert_eq!(name, "object.private", "shut {shut}, owned {owned}: seen");
+    }
+}
+
+/// #8920, path 2, a crew's part verbs: what a raise, a lower, an unseat and a put name (the part, or where it goes) is
+/// asked the hiding rule, and a thing kept from the Soul in a closed locker is answered exactly as an id that never
+/// was, a thing not in the world. On main the part was looked up and judged, so a hidden part and one that never was
+/// were told apart by the answer's name wherever the act reads the part before it refuses.
+#[test]
+fn i8920_a_crews_part_verbs_answer_a_hidden_thing_as_one_that_never_was() {
+    let (run, mut a, _b, carry, made) = crew_by_a_locker(false, false);
+    let (hidden, never) = (plank(), id(999));
+    let part = |t: Id| p(&[(1, t.to_value())]);
+    let place = |t: Id| p(&[(1, t.to_value()), (2, Value::Uint(1))]);
+    let joins = |t: Id| {
+        p(&[
+            (1, ground().to_value()),
+            (2, Value::Uint(1)),
+            (4, Value::Array(vec![t.to_value()])),
+        ])
+    };
+    type Args<'a> = &'a dyn Fn(Id) -> BTreeMap<u64, Value>;
+    let asks: [(&str, Args); 5] = [
+        ("part:raise", &part),
+        ("part:lower", &part),
+        ("part:unseat", &part),
+        ("part:put", &place),
+        ("part:put", &joins),
+    ];
+    let mut all = Vec::new();
+    for (verb, args) in asks {
+        for t in [hidden, never] {
+            all.push((verb, t, asked(&mut a, verb, carry, args(t))));
+        }
+    }
+    let on = parent(&run.replay_on(made), plank()).0;
+    // Letting go is never refused for it: the member leaves its crew.
+    let left = asked(&mut a, "activity:leave", carry, BTreeMap::new());
+    run.stop();
+    for (verb, t, got) in all {
+        assert_eq!(
+            got.err(),
+            Some(gone(t)),
+            "{verb} {}",
+            replica::world_model::show(t)
+        );
+    }
+    assert_eq!(on, Some(id(150)), "the plank stays in the locker");
+    assert_eq!(left, Ok(()), "a leave is always taken");
+}
+
+/// #8920, path 2, joining: an activity and an offer whose node is in a closed locker (proposed there by the locker's
+/// owner) are kept from a Soul that does not see in. Its join, its start and its accept are answered as for an id that
+/// never was, a thing not in the world; on main the join was judged (taken, or refused with how far its opener
+/// stands). A decline is never refused for it, and the owner joins as before.
+#[test]
+fn i8920_a_join_a_start_and_an_accept_of_a_hidden_activity_are_answered_as_not_there() {
+    let locker = id(150);
+    let mut changes = built();
+    changes.push(create(
+        locker,
+        LOCKER,
+        ground(),
+        Vec3::new(at2().x, 0, at2().z + 1_500_000),
+    ));
+    changes.push((
+        locker,
+        Change::Link {
+            link: id(151),
+            ty: Name::new(replica::audience::OWNS).unwrap(),
+            ends: [w2(), locker],
+            owner: replica::world_model::End::Second,
+            audience: Audience::Everyone,
+        },
+    ));
+    let made = world_of(zone_place(), changes);
+    // The locker takes an activity's node, as a place does.
+    let mut rules = tree_rules();
+    let kind = rules.kinds.get_mut(&fullname(LOCKER)).expect("the locker");
+    kind.children.extend([PAIR.to_owned(), CARRY.to_owned()]);
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
+    cfg.engine = Some((
+        rules,
+        vec![
+            activity(PAIR, ["test:first", "test:second"]),
+            activity(CARRY, ["test:front", "test:back"]),
+        ],
+    ));
+    let (run, mut a, mut b) = serve_world(
+        "i8920-hidden-activity",
+        made.frozen(),
+        with_these(),
+        cfg,
+        Mem::with(Vec::new()),
+    );
+    let of = |k: &str| (1, Value::Text(name(&fullname(k))));
+    let role = |r: &str| p(&[(1, Value::Text(name(r)))]);
+    let proposed = b
+        .act("activity:propose", Some(locker), p(&[of(CARRY)]))
+        .expect("the owner proposes at its locker");
+    let carry = run.created(&proposed, CARRY);
+    assert_eq!(parent(&run.replay_on(made.frozen()), carry).0, Some(locker));
+    let never = id(999);
+    let mut got = Vec::new();
+    for t in [carry, never] {
+        got.push((t, asked(&mut a, "activity:join", t, role("test:front"))));
+        got.push((t, asked(&mut a, "activity:start", t, BTreeMap::new())));
+    }
+    let offered = b
+        .act(
+            "activity:offer",
+            Some(locker),
+            p(&[
+                of(PAIR),
+                (2, Value::Text(name("test:first"))),
+                (3, Value::Array(vec![w1().to_value()])),
+            ]),
+        )
+        .expect("the owner offers at its locker");
+    let offer = run.created(&offered, PAIR);
+    for t in [offer, never] {
+        got.push((t, asked(&mut a, "activity:accept", t, BTreeMap::new())));
+    }
+    let declined = asked(&mut a, "activity:decline", offer, BTreeMap::new());
+    let own = asked(&mut b, "activity:join", carry, role("test:back"));
+    run.stop();
+    for (t, answer) in got {
+        assert_eq!(
+            answer.err(),
+            Some(gone(t)),
+            "{}",
+            replica::world_model::show(t)
+        );
+    }
+    assert_eq!(own, Ok(()), "the owner joins its own");
+    assert_ne!(
+        declined.err(),
+        Some(gone(offer)),
+        "a decline is never asked"
+    );
+}
+
+/// #8920 A: a set-down next to a tray 8 m off, and the tray shut away in a closed locker by the locker's owner at the
+/// same tick, before the set-down's check is made. Whatever the check answered (here that the place is out of reach,
+/// with how far it is, measured on a copy of the world in which the tray is already in the locker), the hiding rule is
+/// asked at the commit of what the words named at the intake: the set-down ends as a thing not in the world and the
+/// tag stays in the hand. On main a refused check was answered as it stood, with the distance to a thing out of
+/// sight. A Soul that owns the locker too is told as before.
+#[test]
+fn i8920_a_refused_set_down_by_a_thing_shut_away_says_nothing_of_it() {
+    let (locker, tray, tag) = (id(150), id(160), tags()[0]);
+    let down = |owned: bool| {
+        let mut more = vec![
+            // Both 8 m from the first walker, so the tray is out of its hand's reach before and after it is shut away;
+            // the second walks up to them first, to shut it away from within its own reach.
+            create(locker, LOCKER, ground(), spot(2_500_000, -5_500_000)),
+            create(tray, TRAY, ground(), spot(0, -6_000_000)),
+        ];
+        let owners = if owned { vec![w2(), w1()] } else { vec![w2()] };
+        for (who, link) in owners.into_iter().zip([id(151), id(152)]) {
+            more.push((
+                locker,
+                Change::Link {
+                    link,
+                    ty: Name::new(replica::audience::OWNS).unwrap(),
+                    ends: [who, locker],
+                    owner: replica::world_model::End::Second,
+                    audience: Audience::Everyone,
+                },
+            ));
+        }
+        let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
+        let by_the_tray = point(spot(900_000, -4_800_000));
+        w.one_at((1, 600), w2(), "test:walk", Some(ground()), by_the_tray)
+            .expect("the second walker walks up to the tray");
+        w.one(601, 800, w1(), "test:take", tag, none())
+            .expect("taken in the hand");
+        let on = BTreeMap::from([
+            (1, Value::Text(Name::new("place:next_to").unwrap())),
+            (2, tray.to_value()),
+        ]);
+        let got = w.acts(
+            801,
+            1_400,
+            &[
+                (w1(), "hands:set-down", tag, on),
+                (w2(), "test:shut_away", tray, none()),
+            ],
+        );
+        let now = w.now();
+        let (held, shut) = (parent(&now, tag), parent(&now, tray));
+        w.run.stop();
+        println!("#8920 A owned {owned}: {got:?}; the tag on {held:?}, the tray on {shut:?}");
+        (got, held, shut)
+    };
+    let (got, held, shut) = down(false);
+    assert_eq!(got[1], Ok(()), "the tray is shut away");
+    assert_eq!(shut.0, Some(locker));
+    assert_eq!(got[0].clone().err(), Some(gone(tray)));
+    assert_eq!(held.0, Some(w1()), "the tag stays in the hand");
+    let (got, _, shut) = down(true);
+    assert_eq!(shut.0, Some(locker));
+    assert_ne!(got[0].clone().err(), Some(gone(tray)), "an owner sees in");
+}
+
+/// #8920 C: a set-down next to a tray that is taken out of the world (not shut away) after the set-down was taken and
+/// before it commits ends `thing-missing`, in the very words a tray shut away in a closed locker gets
+/// ([`i8921_a_set_down_by_a_thing_shut_away_before_its_commit_ends_as_not_there`]): gone and hidden are told alike.
+/// On main its check, made on a copy without the tray, was answered as it stood (`node-missing`, the id alone), so the
+/// answer's name told a removed anchor from a hidden one.
+#[test]
+fn i8920_a_set_down_by_a_thing_removed_before_its_commit_ends_as_a_hidden_one_does() {
+    let (tray, tag) = (id(160), tags()[0]);
+    let more = vec![create(tray, TRAY, ground(), spot(-100_000, 1_400_000))];
+    let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
+    w.one(1, 200, w1(), "test:take", tag, none())
+        .expect("taken in the hand");
+    let on = BTreeMap::from([
+        (1, Value::Text(Name::new("place:next_to").unwrap())),
+        (2, tray.to_value()),
+    ]);
+    let got = w.acts(
+        201,
+        800,
+        &[
+            (w1(), "hands:set-down", tag, on),
+            (w2(), "test:discard", tray, none()),
+        ],
+    );
+    let now = w.now();
+    let (held, there) = (parent(&now, tag), now.tree().handle(tray).is_some());
+    w.run.stop();
+    println!("#8920 C: {got:?}; the tag on {held:?}, the tray there {there}");
+    assert_eq!(got[1], Ok(()), "the tray is removed");
+    assert!(!there);
+    assert_eq!(got[0].clone().err(), Some(gone(tray)));
+    assert_eq!(held.0, Some(w1()), "the tag stays in the hand");
+}
+
+/// The third walker of [`lift_with_the_load_shut_away_at`], who owns the locker.
+fn w3() -> Id {
+    id(180)
+}
+
+/// #8920 B: a crew of two asks to lift its plank at tick 21, and a third Soul, who alone owns a closed locker, shuts
+/// the plank away in it `after` ticks later. The world runs a tick at a time. Gives the tick and answer of the lift, of
+/// the shutting away, what the plank is on at the end, and whether both carriers then left their crew.
+#[allow(clippy::type_complexity)]
+fn lift_with_the_load_shut_away_at(
+    after: i64,
+) -> (
+    Option<(i64, Result<(), (String, String)>)>,
+    Option<(i64, Result<(), (String, String)>)>,
+    Option<Id>,
+    Id,
+    bool,
+) {
+    let locker = id(150);
+    // 1.8 m south of the plank's middle: within the reach its shutting away is judged by, clear of its carriers.
+    let third = Vec3::new(at2().x + 1_350_000, 0, at2().z - 1_800_000);
+    let mut changes = built();
+    changes.extend([
+        create(w3(), WALKER, ground(), third),
+        create(
+            locker,
+            LOCKER,
+            ground(),
+            Vec3::new(at2().x - 1_300_000, 0, at2().z - 3_000_000),
+        ),
+        (
+            locker,
+            Change::Link {
+                link: id(151),
+                ty: Name::new(replica::audience::OWNS).unwrap(),
+                ends: [w3(), locker],
+                owner: replica::world_model::End::Second,
+                audience: Audience::Everyone,
+            },
+        ),
+    ]);
+    let made = world_of(zone_place(), changes);
+    // The plank with the tray's own `shut_away`: into the nearest free shelf of a locker, at once.
+    let Json::Obj(mut kinds) = with_these() else {
+        unreachable!("the entries")
+    };
+    let shut_away = made_up()
+        .into_iter()
+        .find(|(k, _)| *k == TRAY)
+        .and_then(|(_, e)| e.get("forms").and_then(|f| f.get("shut_away")).cloned())
+        .expect("the tray's shut_away");
+    for (kind, entry) in &mut kinds {
+        if kind.as_str() == PLANK
+            && let Json::Obj(fields) = entry
+        {
+            fields.push((
+                "forms".into(),
+                Json::Obj(vec![("shut_away".into(), shut_away.clone())]),
+            ));
+        }
+    }
+    let mut rules = tree_rules();
+    rules.souls.insert(w3());
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let (town, ground) = town();
+        let on = |who: Id, p: Vec3| {
+            let frame = Frame {
+                node: ground,
+                slot: None,
+            };
+            town.surfaces[&ground].place(who, frame, p, Quat::IDENTITY)
+        };
+        let placed = [on(w1(), at1())?, on(w2(), at2())?, on(w3(), third)?];
+        let mut b = Bodies::new(town, 50_000)?;
+        for p in placed {
+            b.add_body(humanoid(), p)?;
+        }
+        Ok(b)
+    }));
+    cfg.engine = Some((rules, vec![activity(CARRY, ["test:front", "test:back"])]));
+    let store = Mem::with(Vec::new());
+    let world = answers::start(
+        made.frozen(),
+        Rules {
+            kinds: Json::Obj(kinds).into(),
+            moves: Json::Obj(Vec::new()),
+        },
+        store.clone(),
+        cfg,
+    )
+    .expect("the world starts");
+    let run = Run {
+        world,
+        store,
+        path: std::path::PathBuf::new(),
+    };
+    let mut w = Laid { run, made, sent: 0 };
+    let send =
+        |w: &mut Laid, tick: i64, soul: Id, verb: &str, on: Id, args: BTreeMap<u64, Value>| {
+            w.sent += 1;
+            let (tx, rx) = std::sync::mpsc::channel();
+            let bytes = intent_bytes(soul, w.sent, verb, Some(on), args);
+            w.run
+                .world
+                .events
+                .send(answers::Event::ArrivalAt {
+                    tick,
+                    bytes,
+                    reply: tx,
+                })
+                .unwrap();
+            rx
+        };
+    let run_to = |w: &mut Laid, tick: i64| {
+        let (done, ran) = std::sync::mpsc::channel();
+        w.run
+            .world
+            .events
+            .send(answers::Event::RunTo { tick, done })
+            .unwrap();
+        ran.recv().unwrap();
+    };
+    let ended = |rx: &std::sync::mpsc::Receiver<Vec<u8>>| {
+        rx.try_iter()
+            .find(|f| answers::progress_of(f).is_none())
+            .map(|f| (answer_in(&f).1, detail_in(&f)))
+    };
+    let kind = p(&[(1, Value::Text(name(&fullname(CARRY))))]);
+    let role = |r: &str| p(&[(1, Value::Text(name(r)))]);
+    let proposed = send(&mut w, 1, w1(), "activity:propose", ground(), kind);
+    run_to(&mut w, 5);
+    let entries = ended(&proposed).expect("answered").0.expect("proposed");
+    let carry = w.run.created(&entries, CARRY);
+    let joins = [
+        send(&mut w, 6, w1(), "activity:join", carry, role("test:front")),
+        send(&mut w, 6, w2(), "activity:join", carry, role("test:back")),
+    ];
+    run_to(&mut w, 12);
+    for j in &joins {
+        ended(j).expect("answered").0.expect("joined");
+    }
+    let started = send(&mut w, 13, w1(), "activity:start", carry, BTreeMap::new());
+    run_to(&mut w, 20);
+    ended(&started).expect("answered").0.expect("started");
+    let load = p(&[(1, plank().to_value())]);
+    let lift = send(&mut w, 21, w1(), "carry:lift", carry, load);
+    let shut = send(&mut w, 21 + after, w3(), "test:shut_away", plank(), none());
+    let (mut lifted, mut shut_at) = (None, None);
+    for tick in 21..=140 {
+        run_to(&mut w, tick);
+        for (rx, at) in [(&lift, &mut lifted), (&shut, &mut shut_at)] {
+            if at.is_none()
+                && let Some((a, words)) = ended(rx)
+            {
+                *at = Some((tick, a.map(|_| ()).map_err(|e| (e, words))));
+            }
+        }
+    }
+    let on = parent(&w.now(), plank()).0;
+    let leaves = [
+        send(&mut w, 141, w1(), "activity:leave", carry, BTreeMap::new()),
+        send(&mut w, 141, w2(), "activity:leave", carry, BTreeMap::new()),
+    ];
+    run_to(&mut w, 400);
+    let left: Vec<_> = leaves.iter().map(ended).collect();
+    println!(
+        "#8920 B shut away {after} ticks after the lift was asked: lift {lifted:?}; shut {shut_at:?}; the plank on \
+         {on:?}; leaves {left:?}"
+    );
+    let free = left.iter().all(|l| matches!(l, Some((Ok(_), _))));
+    w.run.stop();
+    (lifted, shut_at, on, carry, free)
+}
+
+/// #8920 B: a load shut away in a closed container after its crew's lift was taken and before it is written is never
+/// lifted, at whichever tick of that window it happens: while the lift waits for its way (the act is run again, #8921)
+/// and while its part waits for the walkers' maps (the prepared lift, asked here just before its commit). The lift
+/// ends as a thing not in the world, in the intake's words; the plank stays in the locker; the prepared carry is
+/// cancelled, so both carriers leave their crew at once. On main a plank shut away while the lift's part was prepared
+/// was still lifted, out of the locker. Shut away only after the lift was written, the lift stands.
+#[test]
+fn i8920_a_load_shut_away_before_its_prepared_lift_is_written_is_not_lifted() {
+    let locker = id(150);
+    // With no one shutting it away in time (300 ticks later), the lift is written: how many ticks that takes.
+    let (lifted, _, _, _, _) = lift_with_the_load_shut_away_at(300);
+    let (written, answer) = lifted.expect("the lift is answered");
+    answer.expect("lifted");
+    println!("#8920 B the lift alone is written at tick {written}");
+    assert!(written > 21, "written a tick or more after it was asked");
+    let mut in_window = 0;
+    for after in 0..=(written - 21) {
+        let (lifted, shut, on, carry, free) = lift_with_the_load_shut_away_at(after);
+        let (lift_at, lift) = lifted.expect("the lift is answered");
+        let (shut_at, shut) = shut.expect("the shutting away is answered");
+        if shut.is_ok() && shut_at <= lift_at {
+            in_window += 1;
+            assert_eq!(
+                lift.err(),
+                Some(gone(plank())),
+                "shut away at tick {shut_at}, the lift answered at {lift_at}"
+            );
+            assert_eq!(on, Some(locker), "after {after}: the plank stays shut away");
+            assert!(free, "after {after}: the crew holds nothing and leaves");
+        } else {
+            // The lift was written first: it stands.
+            assert_eq!(lift, Ok(()), "after {after}: shut {shut:?} at {shut_at}");
+            let _ = carry;
+        }
+    }
+    assert!(
+        in_window >= 1,
+        "the plank was shut away between the lift's intake and its commit in {in_window} runs"
+    );
 }
