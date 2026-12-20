@@ -906,18 +906,22 @@ fn slot_now(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> Option<Sl
         });
     };
     let given = points(frame.node, slot);
+    // A run it cannot read, or read at `at`: where the thing places the seat, and nobody gets off there.
+    let placed = || {
+        Some(SlotNow {
+            point: listed.or(given.map(|g| g.at))?,
+            off: false,
+            way_off: None,
+        })
+    };
     let course = Course::read(&c);
     let table = course.as_ref().and_then(|c| c.load().ok());
     let (Some(course), Some(table)) = (course, table) else {
-        // A course it cannot read: where the thing places the seat, and nobody gets off.
-        let point = listed.or(given.map(|g| g.at))?;
-        return Some(SlotNow {
-            point,
-            off: false,
-            way_off: None,
-        });
+        return placed();
     };
-    let (point, _) = table.at(at).ok()?;
+    let Ok((point, _)) = table.at(at) else {
+        return placed();
+    };
     // The stand point where riders get off at station `s`, if they do there.
     let stand = |s: usize| -> Option<Vec3> {
         let g = given?;
@@ -967,7 +971,8 @@ pub fn rests(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> bool {
 
 /// Where a rider in `frame`'s seat, one that runs about its thing, gets off next at world time `at`, in the thing's
 /// axes: the stand point of the stop its seat stands at, if riders get off there, else of the next it comes to
-/// (`courses::rides`: a rider is carried on to the next such stop). None for any other slot, or a run with no such stop.
+/// (`courses::rides`: a rider is carried on to the next such stop). None for any other slot, a run with no such stop,
+/// or one that cannot be read.
 pub fn way_off(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> Option<Vec3> {
     slot_now(tree, frame, points, at)?.way_off
 }

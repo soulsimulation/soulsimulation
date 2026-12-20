@@ -6340,9 +6340,10 @@ impl Clock {
     /// controller's, read by the one function that knows it, so one in a slot is at the slot's point and one on a rise
     /// at the rise's height (#8813); the tree's only when the controller has none in a frame the tree has. A slot
     /// its thing lists no point for is at its entry's (#8827); in one whose point is not known, the body counts as at
-    /// the thing's middle. Never refused. A seat that runs about its thing carries what is left on it on to where its
-    /// riders get off next, and it is put at that stand point, on the floor (#8849): never in the air where the seat
-    /// was, high over the ground or anywhere its seat will leave it hanging.
+    /// the thing's middle. Never refused. What a rider leaves from a seat that runs about its thing is put at once at
+    /// the stand point of the stop where that seat's riders get off next, on its floor (#8849); with no such stop, at
+    /// the thing's middle on its floor. Never in the air where the seat is, high over the ground or anywhere its seat
+    /// will leave it hanging.
     fn held(&self, body: Id, now: Micros) -> Vec<(Id, Pose)> {
         let tree = self.replica.tree();
         let Some(h) = tree.handle(body) else {
@@ -6368,8 +6369,9 @@ impl Clock {
             .into_iter()
             .chain([(last, birth.position, birth.support)])
             .find_map(|(frame, p, support)| {
-                if let Some(off) = sim::setdown::way_off(tree, frame, &points, now) {
-                    return Some((frame.node, off));
+                if sim::setdown::slot_course(tree, frame).is_some() {
+                    let off = sim::setdown::way_off(tree, frame, &points, now);
+                    return Some((frame.node, off.unwrap_or(Vec3::ZERO)));
                 }
                 let mut at = sim::setdown::body_on(tree, frame, p, &points, now).ok()?;
                 // On the surface below a body above it (a jump), not in the air.

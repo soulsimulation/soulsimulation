@@ -1225,9 +1225,25 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
             at(-4_000_000, 500_000, 6_000_000),
         ],
     );
+    // A ring all aloft: no stop where a rider gets off.
+    let high = run(
+        Shape::Loop,
+        vec![
+            at(0, 3_500_000, 0),
+            at(0, 3_500_000, 3_000_000),
+            at(0, 3_500_000, 6_000_000),
+        ],
+    );
+    // A run that cannot be read.
+    let unread = Value::Text(replica::encode::Name::new("x").unwrap());
     let fields = BTreeMap::from([(
         F_SEAT_COURSES,
-        Value::Map(BTreeMap::from([(1, across), (2, ring)])),
+        Value::Map(BTreeMap::from([
+            (1, across),
+            (2, ring),
+            (3, high),
+            (4, unread),
+        ])),
     )]);
     let (ground, holder) = (e.ground, e.holder.clone());
     let turn = Quat::from_yaw_mdeg(90_000).unwrap();
@@ -1243,6 +1259,10 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
         2 => Some(super::Given {
             at: Vec3::new(-4_000_000, 500_000, 0),
             stand: Vec3::new(-5_000_000, 0, 0),
+        }),
+        3 | 4 => Some(super::Given {
+            at: Vec3::new(0, 3_500_000, 0),
+            stand: Vec3::new(-1_000_000, 0, 0),
         }),
         _ => None,
     };
@@ -1307,6 +1327,17 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
     assert_eq!(off, Vec3::new(-5_000_000, 0, 0));
     // At its first stop it rests where a rider gets off.
     assert!(super::rests(t, in_slot(2), &points, 5 * S));
+    // A ring with no stop in reach: its rider is where its run has it, may not act, and has no way off to be told.
+    assert!(super::way_off(t, in_slot(3), &points, now).is_none());
+    assert!(!super::rests(t, in_slot(3), &points, now));
+    let p = super::body_in_root(t, in_slot(3), Vec3::ZERO, &points, now).expect("where it is");
+    assert!(near(p, free(0, 3_500_000, 3_000_000)), "{p:?}");
+    // A run that cannot be read: the seat where the thing places it, where nobody gets off (as before #8849).
+    let p =
+        super::body_in_root(t, in_slot(4), Vec3::ZERO, &points, now).expect("where it is placed");
+    assert!(near(p, free(0, 3_500_000, 0)), "{p:?}");
+    assert!(!super::rests(t, in_slot(4), &points, now));
+    assert!(super::way_off(t, in_slot(4), &points, now).is_none());
     // A body in no slot of the same thing is where it is, run or no run.
     let me = super::body_in_root(
         t,
