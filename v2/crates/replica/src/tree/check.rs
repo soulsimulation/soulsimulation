@@ -261,7 +261,13 @@ impl Rules {
             return k.hands;
         }
         let n = tree.node(tree.handle(node)?)?;
-        self.kinds.get(self.named(n.kind().as_str()))?.hands
+        self.hands_of_kind(n.kind().as_str())
+    }
+
+    /// The hands a thing of kind `kind` takes when held (section 18), by full name or, where these rules index plain
+    /// names, the one kind of its plain name (#8899): a kind an entry makes may carry another pin than these rules'.
+    pub fn hands_of_kind(&self, kind: &str) -> Option<u8> {
+        self.kinds.get(self.named(kind))?.hands
     }
 
     /// #8809: [`Rules::takes_in`] asked of a part before it is written, on `tree` as it stands, as the write's last

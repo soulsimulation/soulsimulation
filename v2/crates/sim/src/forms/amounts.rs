@@ -475,7 +475,8 @@ pub(crate) struct Cx<'a> {
     pub body: Id,
     /// The actor's Soul (the body, when the actor is not a Soul): a link `from: soul` ends at it (F15).
     pub soul: Id,
-    pub hands: &'a [u64],
+    /// The body's hands, its family's ([`crate::slots::hands::hands`]).
+    pub hands: &'a [crate::slots::hands::Hand],
     /// The bodies and their families: a thing in another body's hand is not taken (#5275).
     pub controller: &'a crate::controller::Controller,
     pub node: Id,
@@ -835,28 +836,26 @@ impl Cx<'_> {
     /// ([`crate::slots::hands::free_hands`], #8899): a two-handed thing held takes the other hand too, and a crew's load
     /// or a part held up the hands its grip takes; what a hand holds is read with this tick's entries.
     fn free_hand(&self, need: u8) -> R<Frame> {
-        use crate::slots::hands::{Hand, free_of, hands_on_load, on_load};
+        use crate::slots::hands::{free_of, hands_on_load, on_load};
         if self.hands.is_empty() {
             return refuse(
                 "take-needs-hands",
                 format!("{} has no hands", show(self.body)),
             );
         }
-        // Only the slots are asked of each hand here.
-        let any = Name::new("souls:hand").expect("a fixed name");
-        let all: Vec<Hand> = self
-            .hands
-            .iter()
-            .map(|&slot| Hand {
-                resource: any.clone(),
-                slot,
-            })
-            .collect();
         let tree = self.view.tree;
-        let fills = |t: Id| usize::from(self.rules.hands_of(tree, t).unwrap_or(1).max(1));
+        // A thing made earlier in this run is not in the tick's tree: its kind is read from the entries written since.
+        let fills = |t: Id| {
+            let n = self.rules.hands_of(tree, t).or_else(|| {
+                self.view
+                    .kind(t)
+                    .and_then(|k| crate::slots::hands::occupies(self.rules, k.as_str()))
+            });
+            usize::from(n.unwrap_or(1).max(1))
+        };
         let load = on_load(tree, self.body);
         let free = free_of(
-            &all,
+            self.hands,
             |slot| self.view.occupant(self.body, slot),
             fills,
             load.map_or(0, |on| on.hands),

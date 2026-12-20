@@ -145,6 +145,13 @@ fn id(n: u64) -> Id {
     Id::new(FIXTURE_SCOPE_A, n).expect("an id")
 }
 
+/// The first hand of [`family`] (slot 1).
+fn first_hand() -> crate::slots::hands::Hand {
+    let h = crate::slots::hands::hands(&family()).remove(0);
+    assert_eq!(h.slot, 1, "the family's first hand");
+    h
+}
+
 /// The fixtures' two-handed family.
 fn family() -> Family {
     let v = decode(&fixture_bytes(FAMILIES).expect("bytes"))
@@ -2079,7 +2086,7 @@ fn a_make_at_a_stocked_container_carries_the_top_row_of_its_pile() {
             header: None,
             body: id(2),
             soul: id(2),
-            hands: &[1],
+            hands: &[first_hand()],
             controller: &crate::controller::Controller::new(),
             node,
             reserved: &reserved,
@@ -2188,7 +2195,7 @@ fn a_made_thing_has_its_kinds_timed_fields_set_at_the_make() {
             header: None,
             body: id(2),
             soul: id(2),
-            hands: &[1],
+            hands: &[first_hand()],
             controller: &crate::controller::Controller::new(),
             node,
             reserved: &reserved,
@@ -2322,7 +2329,7 @@ fn a_transfer_lands_in_a_timed_field_in_a_finer_unit() {
             header: None,
             body: id(2),
             soul: id(2),
-            hands: &[1],
+            hands: &[first_hand()],
             controller: &crate::controller::Controller::new(),
             node: id(from),
             reserved: &reserved,
@@ -3227,4 +3234,45 @@ fn i8899_a_two_handed_thing_made_into_the_hand_fills_both() {
     let (how, made) = run(&mut b);
     println!("#8899 another, its hands full: {how}, {made:?}");
     assert_eq!((how.as_str(), made.len()), ("hands-full", 0));
+}
+
+/// #8899 (R86): a form that makes two things of a two-handed kind into the hand: the first fills both hands, so the
+/// second finds none, though it is asked in the same run, its first not yet in the tick's tree. The form is refused
+/// `hands-full` and nothing of it is made. Before, the kind's pin differed from the forms' rules', the make asked one
+/// hand, and the first made counted one: both were made, one in each hand.
+#[test]
+fn i8899_two_two_handed_things_made_into_the_hand_in_one_form_are_refused() {
+    let mut b = Bench::new(1, 1, &[0]);
+    let (kinds, _) = kind_held_in(Some("two_hands"));
+    b.kinds = kinds;
+    b.restart(Forms::new());
+    let two = r#""make_two": { "who": "anyone", "steps": [{ "step": "wait", "us": 50000 }],
+      "effects": [{ "change": "create", "kind": "KIND", "into": "actor_hand", "event": "made" },
+                  { "change": "create", "kind": "KIND", "into": "actor_hand", "event": "made" }] },
+    "make_set":"#;
+    let text = ENTRY.replace("\"make_set\":", two);
+    assert_ne!(text, ENTRY, "the form added");
+    let entry = parse(&text.replace("KIND", &b.full)).expect("JSON");
+    let (body, thing) = (id(2), id(100));
+    assert!(matches!(
+        b.ask(&entry, body, thing, "make_two", None, intent(body, 1)),
+        Ok(Asked::Started(_))
+    ));
+    let mut made = 0;
+    while !b.p.forms.is_empty() {
+        b.tick();
+        made += b
+            .flush()
+            .0
+            .iter()
+            .flat_map(Effect::changes)
+            .filter(|c| matches!(c.change, Change::Create { .. }))
+            .count();
+    }
+    let how = b.p.forms.ended.pop().expect("ended").how;
+    println!(
+        "#8899 two two-handed things made into the hand in one form: {}, {made} made",
+        how.as_str()
+    );
+    assert_eq!((how.as_str(), made), ("hands-full", 0));
 }
