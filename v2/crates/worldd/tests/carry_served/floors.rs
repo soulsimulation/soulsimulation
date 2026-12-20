@@ -156,8 +156,12 @@ fn made_under(dir: &Path, node: Id) -> Id {
     })
 }
 
-/// Lift `beam`, walk the front (at `front`) `east` µm east on `on` (the back follows), set it down and leave: where it
-/// rests.
+/// `p` moved `by` µm east.
+fn east(p: Vec3, by: i64) -> Vec3 {
+    Vec3::new(p.x + by, p.y, p.z)
+}
+
+/// Lift `beam`, walk the front to `to` on `on` (the back follows), set it down and leave: where it rests.
 async fn carry_on(
     a: &mut Soul,
     b: &mut Soul,
@@ -165,19 +169,14 @@ async fn carry_on(
     on: Id,
     carry: Id,
     beam: Id,
-    front: Vec3,
-    east: i64,
+    to: Vec3,
 ) -> Pose {
     a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
         .await
         .expect("lifted by carriers standing on the floor");
-    a.act(
-        "eden:walk",
-        on,
-        point(Vec3::new(front.x + east, 0, front.z)),
-    )
-    .await
-    .expect("the crew walks on its floor");
+    a.act("eden:walk", on, point(to))
+        .await
+        .expect("the crew walks on its floor");
     b.act("carry:set-down", carry, BTreeMap::new())
         .await
         .expect("set down on the floor");
@@ -232,8 +231,7 @@ async fn i8784_a_crew_offered_on_the_hall_floor_lifts_walks_and_sets_down_there(
         floor,
         carry,
         beam,
-        ends("rack_beam.json", at)[1],
-        3 * M,
+        east(ends("rack_beam.json", at)[1], 3 * M),
     )
     .await;
     drop(served);
@@ -357,8 +355,7 @@ async fn i8784_a_crew_upstairs_carries_and_sets_down_and_a_restart_sets_it_down_
         floor,
         carry,
         beam,
-        ends("rack_beam.json", at)[1],
-        2 * M,
+        east(ends("rack_beam.json", at)[1], 2 * M),
     )
     .await;
     println!("rests: {rest:?}");
@@ -530,7 +527,16 @@ async fn i8784_a_long_table_is_carried_on_the_hall_floor_as_a_beam_is() {
         ground,
         "the crew's node is on the open ground"
     );
-    let rest = carry_on(&mut a, &mut b, &dir, floor, carry, table, at_ends[1], 3 * M).await;
+    let rest = carry_on(
+        &mut a,
+        &mut b,
+        &dir,
+        floor,
+        carry,
+        table,
+        east(at_ends[1], 3 * M),
+    )
+    .await;
     drop(served);
     println!("rests: {rest:?}");
     assert_eq!(rest.frame.node, floor, "set down on the hall's floor");
