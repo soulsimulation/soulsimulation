@@ -920,34 +920,35 @@ fn i8906_a_rider_is_where_its_ride_has_it_after_a_restart_mid_ride() {
     // A set-down after a restart, as #8849's check has it with none: refused with the stop the rider gets off at next
     // (`stand`, mm in the axes of its ride, which stands at `at`), told as a fact too (#8833), the bowl still in the
     // hand.
-    let check = |soul: &mut Client, name: &str, ride: Id, bowl: Id, stand: [i64; 3], at: [i64; 2]| {
-        let by = [at[0] + stand[0], at[1] + stand[2]];
-        let mut faults = Vec::new();
-        let held = last_put(&dir, bowl);
-        let down = soul.act_said("hands:set-down", Some(bowl), here());
-        println!("#8906 {name} after the restart, at {}: {down:?}", now());
-        let words = format!("get off at its next stop, by ({}, {}) mm", by[0], by[1]);
-        match down {
-            Err((refusal, said)) if refusal == "setdown.frame" && said.contains(&words) => {}
-            other => faults.push(format!(
-                "{name}: set down {other:?}, not refused with {words}"
-            )),
-        }
-        let fact = STAND.with(std::cell::Cell::get);
-        println!("#8906 {name}: field 9 {fact:?}");
-        let there = [stand[0] * 1000, stand[1] * 1000, stand[2] * 1000];
-        match fact {
-            Some(s) if s.on == ride && s.at == there && s.again && s.carried => {}
-            other => faults.push(format!(
-                "{name}: field 9 {other:?}, not {there:?} on its ride, carried there"
-            )),
-        }
-        let put = last_put(&dir, bowl);
-        if put != held {
-            faults.push(format!("{name}: the bowl left the hand, to {put:?}"));
-        }
-        faults
-    };
+    let check =
+        |soul: &mut Client, name: &str, ride: Id, bowl: Id, stand: [i64; 3], at: [i64; 2]| {
+            let by = [at[0] + stand[0], at[1] + stand[2]];
+            let mut faults = Vec::new();
+            let held = last_put(&dir, bowl);
+            let down = soul.act_said("hands:set-down", Some(bowl), here());
+            println!("#8906 {name} after the restart, at {}: {down:?}", now());
+            let words = format!("get off at its next stop, by ({}, {}) mm", by[0], by[1]);
+            match down {
+                Err((refusal, said)) if refusal == "setdown.frame" && said.contains(&words) => {}
+                other => faults.push(format!(
+                    "{name}: set down {other:?}, not refused with {words}"
+                )),
+            }
+            let fact = STAND.with(std::cell::Cell::get);
+            println!("#8906 {name}: field 9 {fact:?}");
+            let there = [stand[0] * 1000, stand[1] * 1000, stand[2] * 1000];
+            match fact {
+                Some(s) if s.on == ride && s.at == there && s.again && s.carried => {}
+                other => faults.push(format!(
+                    "{name}: field 9 {other:?}, not {there:?} on its ride, carried there"
+                )),
+            }
+            let put = last_put(&dir, bowl);
+            if put != held {
+                faults.push(format!("{name}: the bowl left the hand, to {put:?}"));
+            }
+            faults
+        };
     let mut faults = Vec::new();
 
     // The cable car, on its way up: stopped and served again, its rider gets off next at the mountain station.
