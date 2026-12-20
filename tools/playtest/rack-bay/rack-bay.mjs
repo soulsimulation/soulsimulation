@@ -85,25 +85,10 @@ const BEAM_SLOTS = ['beam_low_l', 'beam_high_l', 'beam_low_r', 'beam_high_r'];
  *  told by eye, with the stands, both rows of beams and the 6.1 m frame's carry in view. */
 export const CAMERA6 = { position: [9, 5.5, 39.5], target: [4, 0.8, 28.5], fov: 50 };
 const SIX = ['ada', 'bo', 'cy', 'di', 'ed', 'fy'];
-/** Where a beam's carriers stand from its middle (m): 0.34 m inside its end grips, within `part take`'s 0.7 m of
- * their holds (#5067; 1.8 m and 2.2 m were 0.7 m and 1.1 m off and are refused `part.grip-out-of-reach`). Inside the
- * frames' planes (1.448 m from the bay's middle), so a beam's carriers pass between the frames' holders, who stand
- * beyond them, with a body's room to each (#8978: a crew's step is taken only clear of every other body, #8406; beyond
- * the beam's ends, at its own places or 1.45 m out, a carrier walked into a holder and the crew stood until its walk
- * ended `goal-unreachable`). The engine's own rows stand their beam crews here (`two_bays.rs`, `BEAM_END`). */
-export const BEAM_FROM = '0.76';
-/** How far off a beam's line in the bay its carriers stand to put it in or take it out (m): at the bay's mouth, clear
- * of the frames' columns, which stand on that line, and of the beam's own place (a carrier standing where the beam goes
- * is refused `site.occupied`), each within a hand's 0.7 m of its end grip. */
-export const BEAM_OUT = '0.45';
-/** A beam slot's line from the bay's middle, across its beams (m): the bay's entry (`rack_bay.json`, its beam slots). */
-export const BEAM_LINE = 0.572;
-/** Where a crew's middle stops to put a beam in `slot` of the bay at `[x, z]` (m), as `carry to` takes a point: on the
- *  slot's own side of the bay (`_l` west, `_r` east), BEAM_OUT outside the slot's line, level with the bay's middle. */
-export function beamMouth([x, z], slot) {
-  const side = /_l$/.test(slot) ? -1 : 1;
-  return `${+(x + side * (BEAM_LINE + Number(BEAM_OUT))).toFixed(3)},${z}`;
-}
+/* A beam's carriers and its crew's stop are the client's own (#8997): `carry grip <beam> front|back` stands them between
+ * its end grips, inside the frames' planes and clear of the frames' holders; `carry to <crew> <bay> <slot>` stops the
+ * crew a body's room off the beam's place, where its put sets it in; seated, the same grip stands them off its line,
+ * outside the bay. The steps below name no `--from`, no `--out` and no point for any of these. */
 /** How far off a frame's line its holders stand in the take-down (m), clear of the beam carriers (souls#6998). */
 export const HOLD_OUT = '0.5';
 /** How far from a frame's middle its holders stand while the beams go in (m): 0.4 m past its side grips, clear of the
@@ -266,24 +251,6 @@ export function runner(seats, log = console.log, t0 = Date.now(), { go = () => S
   return { run, both, lines };
 }
 
-/** How many more times a frame's holders name their places before the run gives up on them standing still. */
-const HOLD_TRIES = 4;
-/** Two walk to a frame's sides to hold it (`grips`, their two `carry grip` commands) and name their places again until
- *  the places stop moving. A holder's place is worked out from its own copy of the frame, and a grip sent as the frame
- *  is set in can name a place up to a metre off, where the frame was on its way: a holder left there stands in the way
- *  of the beams' carriers, whose steps are held clear of every body (#8978). */
-export async function holdStill(both, grips) {
-  const places = (answers) => answers.map((a) => a?.to ?? null);
-  const same = (a, b) => a.every((p, k) => (!p && !b[k]) || (p && b[k] && Math.hypot(p[0] - b[k][0], p[1] - b[k][1]) < 0.05));
-  let was = places(await both(...grips));
-  for (let k = 0; k < HOLD_TRIES; k++) {
-    const now = places(await both(...grips));
-    if (same(was, now)) return;
-    was = now;
-  }
-  throw new Error(`${grips[0].slice(1).join(' ')}: its holders' places kept moving over ${HOLD_TRIES + 1} grips`);
-}
-
 /** The ids as Ada's own copy names them (`query find`). */
 export async function findIds(seat) {
   const a = await seat.cli('query', JSON.stringify([{ find: 'rack', limit: FIND_MOST }, { find: 'stand', limit: FIND_MOST }]));
@@ -297,13 +264,13 @@ export async function findIds(seat) {
 
 /** Build the bay from the stand's frames and two loose beams, and take it down to where each part was. An unbraced
  *  frame stands only while two hold it: each frame's carriers stay on it until both low beams brace it. */
-export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, fb, beams }, homes = AT.beams.map((b) => b.join(',')), round = roundTheBay(AT.bay), mouth = (slot) => beamMouth(AT.bay, slot)) {
+export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, fb, beams }, homes = AT.beams.map((b) => b.join(',')), round = roundTheBay(AT.bay)) {
   const crew = async (a, b, on = null) => { const { crew: c } = await run(a, 'carry', 'offer', bodies[b], ...(on ? ['--on', on] : [])); await run(b, 'carry', 'accept', c); return c; };
   const carryTo = carryAround({ run, both });
   // Two hold each frame standing, either side of it and off its line (`--out`), clear of the beam carriers. While the
   // beams go in they also stand wider (`--from`), since a beam's carriers stand just past its ends, by the frames.
   const hold = async (f, left, right, wide = []) => {
-    await holdStill(both, [[left, 'carry', 'grip', f, 'left', ...wide, '--out', HOLD_OUT], [right, 'carry', 'grip', f, 'right', ...wide, '--out', HOLD_OUT]]);
+    await both([left, 'carry', 'grip', f, 'left', ...wide, '--out', HOLD_OUT], [right, 'carry', 'grip', f, 'right', ...wide, '--out', HOLD_OUT]);
     return crew(left, right, f);
   };
   // Each frame by Ada and Bo from the stand into its upright; two take it over where it stands and they let go.
@@ -321,15 +288,15 @@ export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, 
   const holdB = await frameIn(fb, 'upright_b', ['cy', 'di']);
   // The two low beams by Ada and Bo, each joined to both frames. Both lie west of the bay; a beam is longer than the
   // gap between the frames' posts, so the east one is carried round the bay's south end to its east side first. Its
-  // carriers stand along it inside the frames' planes (BEAM_FROM) and stop at the bay's mouth (`mouth`), beside the
-  // beam's place, where its put sets it in.
+  // carriers stand along it inside the frames' planes and its crew stops at the bay's mouth, beside the beam's place,
+  // where its put sets it in: both by the client's own `carry grip` and `carry to <bay> <slot>` (#8997).
   const legs = (slot) => (slot === 'beam_low_r' ? round.east : []);
   const crewC = await crew('ada', 'bo');
   for (const [beam, slot] of [[beams[0], 'beam_low_l'], [beams[1], 'beam_low_r']]) {
-    await both(['ada', 'carry', 'grip', beam, 'back', '--from', BEAM_FROM], ['bo', 'carry', 'grip', beam, 'front', '--from', BEAM_FROM]);
+    await both(['ada', 'carry', 'grip', beam, 'back'], ['bo', 'carry', 'grip', beam, 'front']);
     await run('ada', 'part', 'take', crewC, beam);
     for (const p of legs(slot)) await carryTo(crewC, ['ada', 'bo'], p);
-    await carryTo(crewC, ['ada', 'bo'], mouth(slot));
+    await carryTo(crewC, ['ada', 'bo'], bay, slot);
     await run('ada', 'part', 'put', crewC, bay, slot);
   }
   // Everyone lets go: the beams brace both frames and the bay stands unheld.
@@ -346,7 +313,7 @@ export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, 
   const downB = await hold(fb, 'cy', 'di');
   const crewD = await crew('ada', 'bo');
   for (const [k, beam, slot] of [[1, beams[1], 'beam_low_r'], [0, beams[0], 'beam_low_l']]) {
-    await both(['ada', 'carry', 'grip', beam, 'back', '--from', BEAM_FROM, '--out', BEAM_OUT], ['bo', 'carry', 'grip', beam, 'front', '--from', BEAM_FROM, '--out', BEAM_OUT]);
+    await both(['ada', 'carry', 'grip', beam, 'back'], ['bo', 'carry', 'grip', beam, 'front']);
     await run('ada', 'part', 'unseat', crewD, beam);
     for (const p of [...legs(slot)].reverse()) await carryTo(crewD, ['ada', 'bo'], p);
     await carryTo(crewD, ['ada', 'bo'], homes[k]);
@@ -458,10 +425,10 @@ const TEAMS = [
  * bay: its first frame by Ada and Bo into upright_a, where two take it over (`carry grip <frame> left|right --from
  * --out`, wide of the beam carriers) and they let go; its second the same; its four beams by Ada and Bo, low before
  * high on each side, each from its own side of the bay: the crew stops at the bay's mouth, beside the beam's place
- * (`beamMouth`), and its put sets it in, so no beam is carried between the frames' posts; then the holders let go and the bay stands. The 6.1 m frame: its front,
+ (`carry to <bay> <slot>`), and its put sets it in, so no beam is carried between the frames' posts; then the holders let go and the bay stands. The 6.1 m frame: its front,
  * its back and four sides each at a grip, offered by the front to the other five, lifted, carried `to` and set down.
  */
-export async function buildTwoBays({ run, both }, bodies, { bays, tall }, to = AT6.tall.to, at = AT6.bays) {
+export async function buildTwoBays({ run, both }, bodies, { bays, tall }, to = AT6.tall.to) {
   const all = both;
   const crew = crewOf({ run }, bodies);
   const take = takeAfter({ run, both }), carryTo = carryAround({ run, both });
@@ -472,7 +439,7 @@ export async function buildTwoBays({ run, both }, bodies, { bays, tall }, to = A
     await carryTo(c, [back, front], bay, slot);
     await run(front, 'part', 'put', c, bay, slot);
     // two take it over where it stands, wide of the beam carriers, and the carriers let go
-    await holdStill(both, [[left, 'carry', 'grip', f, 'left', '--from', HOLD_WIDE, '--out', HOLD_OUT], [right, 'carry', 'grip', f, 'right', '--from', HOLD_WIDE, '--out', HOLD_OUT]]);
+    await both([left, 'carry', 'grip', f, 'left', '--from', HOLD_WIDE, '--out', HOLD_OUT], [right, 'carry', 'grip', f, 'right', '--from', HOLD_WIDE, '--out', HOLD_OUT]);
     const h = await crew(left, [right], f);
     await both([back, 'carry', 'leave', c], [front, 'carry', 'leave', c]);
     return h;
@@ -482,14 +449,14 @@ export async function buildTwoBays({ run, both }, bodies, { bays, tall }, to = A
     const t = TEAMS[k];
     const holdA = await frame(fa, t.beams, bay, 'upright_a', t.a);
     const holdB = await frame(fb, t.beams, bay, 'upright_b', t.b);
-    const [back, front] = t.beams, here = at[k];
+    const [back, front] = t.beams;
     const c = await crew(front, [back]);
     for (const k of [0, 2, 1, 3]) {   // low left, low right, high left, high right
       const [beam, slot] = [beams[k], BEAM_SLOTS[k]];
-      const grips = [[back, 'carry', 'grip', beam, 'back', '--from', BEAM_FROM], [front, 'carry', 'grip', beam, 'front', '--from', BEAM_FROM]];
+      const grips = [[back, 'carry', 'grip', beam, 'back'], [front, 'carry', 'grip', beam, 'front']];
       await all(...grips);
       await take(front, 'take', c, beam, grips);
-      await carryTo(c, [back, front], beamMouth(here, slot));
+      await carryTo(c, [back, front], bay, slot);
       await run(front, 'part', 'put', c, bay, slot);
     }
     await all([front, 'carry', 'leave', c], [back, 'carry', 'leave', c]);
@@ -522,7 +489,7 @@ export async function takeDownTwoBays({ run, both }, bodies, { bays }, homes, st
     const { bay, fa, fb, beams } = bays[k], t = TEAMS[k];
     // two hold each frame, either side of it and off its line, clear of the beam carriers
     const hold = async (f, [left, right]) => {
-      await holdStill(both, [[left, 'carry', 'grip', f, 'left', '--out', HOLD_OUT], [right, 'carry', 'grip', f, 'right', '--out', HOLD_OUT]]);
+      await both([left, 'carry', 'grip', f, 'left', '--out', HOLD_OUT], [right, 'carry', 'grip', f, 'right', '--out', HOLD_OUT]);
       return crew(left, [right], f);
     };
     const holdA = await hold(fa, t.a), holdB = await hold(fb, t.b);
@@ -530,7 +497,7 @@ export async function takeDownTwoBays({ run, both }, bodies, { bays }, homes, st
     for (const j of [1, 3, 0, 2]) {   // high left, high right, low left, low right
       const beam = beams[j], home = homes[beam];
       // at the bay's mouth, off the beam's line (as the one-bay take-down): the frames' holders stand at its ends
-      const grips = [[back, 'carry', 'grip', beam, 'back', '--from', BEAM_FROM, '--out', BEAM_OUT], [front, 'carry', 'grip', beam, 'front', '--from', BEAM_FROM, '--out', BEAM_OUT]];
+      const grips = [[back, 'carry', 'grip', beam, 'back'], [front, 'carry', 'grip', beam, 'front']];
       await all(...grips);
       await take(front, 'unseat', c, beam, grips);
       await carryTo(c, [back, front], home);
@@ -634,7 +601,7 @@ async function main() {
       out.ms = Date.now() - t0; save();
     } : async () => {
       const t0 = Date.now(), r = runner(seats, log, t0); out.steps = r.lines;
-      try { const v = await buildAndTakeDown(r, bodies, out.ids, at.beams.map((b) => b.join(',')), roundTheBay(at.bay), (slot) => beamMouth(at.bay, slot)); out.builtAtS = (v.built - t0) / 1000; out.ok = true; } catch (e) { out.ok = false; out.failed = e.message; }
+      try { const v = await buildAndTakeDown(r, bodies, out.ids, at.beams.map((b) => b.join(',')), roundTheBay(at.bay)); out.builtAtS = (v.built - t0) / 1000; out.ok = true; } catch (e) { out.ok = false; out.failed = e.message; }
       out.ms = Date.now() - t0; save();
       // a frame the creator places live, titled, which Ada and Bo name only by its title
       const n = r.lines.length;

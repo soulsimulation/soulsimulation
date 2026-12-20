@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { exportFacts } from '../arena/new-engine/world.mjs';
-import { AT, AT6, BEAM_FROM, BEAM_LINE, BEAM_OUT, HOLD_OUT, beamMouth, holdStill, TEMPLATE, SPARE, buildAndTakeDown, buildTwoBays, runner, spareFrame, stageBatch, takeDownTwoBays, templateFacts } from './rack-bay.mjs';
+import { AT, TEMPLATE, SPARE, buildAndTakeDown, buildTwoBays, runner, spareFrame, stageBatch, takeDownTwoBays, templateFacts } from './rack-bay.mjs';
 
 test('the template exports its yard in the construction kinds, frames in the stand, each named', () => {
   const dir = mkdtempSync(join(REPO_ROOT, '.local', 'rack-yard-'));
@@ -73,55 +73,36 @@ const steps = async (play) => {
 };
 const beamGrips = (said, beams) => said.filter((w) => w[0] === 'carry' && w[1] === 'grip' && beams.includes(w[2]));
 
-test("a beam's carriers stand inside the frames' planes, two bodies' room from the frames' holders, in every beam grip", async () => {
-  const bay = JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/construction/rack_bay.json'), 'utf8'));
-  const plane = bay.slots.upright_b.at_mm[2] / 1000;        // a frame's plane from the bay's middle, along its beams (m)
-  const APART = 0.56;                                       // two standard bodies' centres at least (sizes.rs, `apart_mm`)
-  const most = plane + Number(HOLD_OUT) - APART;            // the furthest along the beam a carrier passes a holder clear
-  assert.ok(Number(BEAM_FROM) <= most, `${BEAM_FROM} m from the beam's middle is within ${APART} m of a frame's holder (at most ${most.toFixed(3)})`);
-  const one = await steps((r, bodies) => buildAndTakeDown(r, bodies, { bay: 'bay', stand: 'stand', fa: 'f1', fb: 'f2', beams: ['b1', 'b2'] }));
-  const ids = { bays: [1, 2].map((k) => ({ bay: `bay${k}`, fa: `f${k}a`, fb: `f${k}b`, beams: [1, 2, 3, 4].map((b) => `b${k}${b}`) })), tall: 'tall', stands: ['s1', 's2'] };
+test("a beam's grips, its crew's stop and a frame's holders are the client's plain commands", async () => {
+  // #8997: the client's own defaults build a bay under the keep-clear rule (#8406): `carry grip <beam> front|back`
+  // stands a beam's carriers between its end grips, `carry to <crew> <bay> <slot>` stops the crew a body's room off the
+  // beam's place, and a grip on a frame still being set in walks on to where it comes to rest. The playtest names none
+  // of these itself: no --from or --out on a beam's grip, no point for the stop before a beam's put, one grip a holder.
+  const record = () => { const said = []; return { said, r: { run: async (who, ...w) => { said.push(w); return { ok: true, crew: 'c' }; }, both: async (...steps) => { for (const s of steps) said.push(s.slice(1)); return steps.map(() => ({ ok: true })); } } }; };
+  const bodies = Object.fromEntries(['ada', 'bo', 'cy', 'di', 'ed', 'fy'].map((n) => [n, `body-${n}`]));
+  const one = record();
+  await buildAndTakeDown(one.r, bodies, { bay: 'bay', stand: 'stand', fa: 'f1', fb: 'f2', beams: ['b1', 'b2'] });
+  const six = record();
+  const ids = { bays: [1, 2].map((k) => ({ bay: `bay${k}`, fa: `f${k}a`, fb: `f${k}b`, beams: [1, 2, 3, 4].map((j) => `b${k}${j}`) })), tall: 'tall', stands: ['s1', 's2'] };
   const homes = Object.fromEntries(ids.bays.flatMap((b) => b.beams.map((x) => [x, '0,0']))), stands = Object.fromEntries(ids.bays.flatMap((b) => [[b.fa, ['s1', 'frame_1']], [b.fb, ['s1', 'frame_2']]]));
-  const six = await steps(async (r, bodies) => { await buildTwoBays(r, bodies, ids); await takeDownTwoBays(r, bodies, ids, homes, stands); });
-  const grips = [...beamGrips(one, ['b1', 'b2']), ...beamGrips(six, ids.bays.flatMap((b) => b.beams))];
-  assert.equal(grips.length, 2 * 2 * 2 + 2 * 8 * 2, 'each beam is gripped by two, to go in and to come out');
-  // Each beam is put in from the bay's mouth: its crew's middle beside the slot's line, a body's radius and the beam's
-  // half width clear of where the beam goes (a carrier standing there is refused `site.occupied`).
-  const beam = JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/construction/rack_beam.json'), 'utf8'));
-  assert.equal(BEAM_LINE * 1000, bay.slots.beam_low_r.at_mm[0]);
-  assert.ok(Number(BEAM_OUT) * 1000 > 280 + beam.geometry.bounds_mm[0] / 2, `${BEAM_OUT} m off the beam's line leaves a standard body (280 mm) on its place`);
-  assert.equal(beamMouth([6, 20], 'beam_low_l'), '4.978,20');
-  assert.equal(beamMouth([6, 20], 'beam_high_r'), '7.022,20');
-  const putFrom = (said, beams, at) => beams.map((b) => {
-    const put = said.findIndex((w, k) => w[0] === 'part' && w[1] === 'put' && /^beam_/.test(w.at(-1)) && said.slice(0, k).findLast((v) => v[0] === 'part' && v[1] === 'take')?.[3] === b);
-    const to = said.slice(0, put).findLast((w) => w[0] === 'carry' && w[1] === 'to');
-    return [to[3], at(b, said[put].at(-1))];
-  });
-  for (const [to, want] of [...putFrom(one, ['b1', 'b2'], (_, slot) => beamMouth(AT.bay, slot)), ...putFrom(six, ids.bays.flatMap((b) => b.beams), (b, slot) => beamMouth(AT6.bays[Number(b[1]) - 1], slot))]) assert.equal(to, want, "a beam's last carry before its put ends at its own bay's mouth");
-  // Each beam is laid back by a set-down where it lay: its carriers stand along it, where a put to the ground has no room.
-  const laid = (said) => said.filter((w) => w[0] === 'carry' && w[1] === 'set-down').map((w) => said.slice(0, said.indexOf(w)).findLast((v) => v[0] === 'carry' && v[1] === 'to')[3]);
-  assert.deepEqual(laid(one), ['-3.7,20', '-4,20'], 'each beam comes down where it lay');
-  assert.equal(laid(six).filter((to) => to === '0,0').length, 8, "each of the six's beams comes down at its home");
-  assert.ok(![...one, ...six].some((w) => w[0] === 'part' && w[1] === 'put' && w.length === 4 && /^-?[\d.]+,-?[\d.]+$/.test(w[3])), 'no beam is put to a point on the ground');
-  for (const w of grips) {
-    const from = w.indexOf('--from');
-    assert.ok(from > 0, `${w.join(' ')}: names no --from, so the carrier stands at the beam's own place, beyond its end`);
-    assert.ok(Number(w[from + 1]) <= most, `${w.join(' ')}: within ${APART} m of a frame's holder`);
+  await buildTwoBays(six.r, bodies, ids);
+  await takeDownTwoBays(six.r, bodies, ids, homes, stands);
+  const all = [...one.said, ...six.said];
+  const beamGrips = all.filter((w) => w[0] === 'carry' && w[1] === 'grip' && /^b\d+$/.test(w[2]));
+  assert.equal(beamGrips.length, 8 + 32, 'two carriers a beam, in and out: 2 beams in one bay, 8 in two');
+  for (const w of beamGrips) assert.deepEqual(w.slice(3), [w[3]], `${w.join(' ')}: front or back and no word more`);
+  for (const said of [one.said, six.said]) {
+    const puts = said.map((w, k) => [w, k]).filter(([w]) => w[0] === 'part' && w[1] === 'put' && /^beam_/.test(w.at(-1)));
+    for (const [put, k] of puts) {
+      const to = said.slice(0, k).findLast((w) => w[0] === 'carry' && w[1] === 'to');
+      assert.deepEqual(to.slice(3), put.slice(3), `the stop before ${put.join(' ')} is carry to its bay and slot`);
+    }
+    assert.ok(puts.length >= 2);
   }
-});
-
-test("a frame's holders grip again until their places stop moving", async () => {
-  // A grip sent while the frame is set in names a place where the frame was on its way (#8978: 0.8 m off, in the way
-  // of the beams' carriers); the next names the frame's own, and one more shows it has stopped moving.
-  const grips = [['ed', 'carry', 'grip', 'f1', 'left', '--out', HOLD_OUT], ['fy', 'carry', 'grip', 'f1', 'right', '--out', HOLD_OUT]];
-  const told = (places) => { const said = []; return { said, both: async (...steps) => { said.push(steps); const p = places[Math.min(said.length, places.length) - 1]; return p.map((to) => ({ ok: true, to })); } }; };
-  const late = told([[[4.407, 18.856], [7.603, 18.954]], [[4.4, 18.052], [7.6, 18.052]]]);
-  await holdStill(late.both, grips);
-  assert.equal(late.said.length, 3, 'a place that moved is named once more');
-  assert.deepEqual(late.said[2], grips);
-  const still = told([[[4.4, 18.052], [7.6, 18.052]]]);
-  await holdStill(still.both, grips);
-  assert.equal(still.said.length, 2);
-  let k = 0;
-  await assert.rejects(holdStill(async () => [{ ok: true, to: [k++, 0] }, { ok: true, to: [0, 0] }], grips), /kept moving/);
+  // each pair of holders grips once each time it takes a frame over: in and out of one bay, in and out of two
+  const holds = all.filter((w) => w[0] === 'carry' && w[1] === 'grip' && ['left', 'right'].includes(w[3]) && /^f/.test(w[2]));
+  assert.equal(holds.length, 2 * (4 + 8));
+  // each beam is laid back by a set-down where it lay (#8978)
+  const laid = (said) => said.filter((w) => w[0] === 'carry' && w[1] === 'set-down').map((w) => said.slice(0, said.indexOf(w)).findLast((v) => v[0] === 'carry' && v[1] === 'to')[3]);
+  assert.deepEqual(laid(one.said), ['-3.7,20', '-4,20'], 'each beam comes down where it lay');
 });
