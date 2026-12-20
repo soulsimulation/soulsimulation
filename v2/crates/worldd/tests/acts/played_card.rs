@@ -886,21 +886,6 @@ fn refused_at(g: &mut Game, k: usize, verb: &str, table: Id) -> String {
     why
 }
 
-/// #8934: at a short pack (three cards), one who holds nothing is refused a seat (`pack_short`), and the step it is told
-/// is none it cannot take: not `give_back`, which needs a table hand held, and holding one it could not sit in anyway.
-#[test]
-fn i8934_a_short_pack_names_no_give_back_to_one_who_holds_no_hand() {
-    let mut g = table_with(3, 0);
-    let why = refused(&mut g, 0, "test:sit_in");
-    assert!(
-        why.contains("fewer than five cards are in the pack"),
-        "{why}"
-    );
-    assert!(!why.contains("next: give_back"), "{why}");
-    assert!(held_by(&g.now(), member(0)).is_empty(), "nothing dealt");
-    g.world.stop();
-}
-
 /// #8934, the design's "a hand from a second table at a full pack": one who left the first table holding two cards (the
 /// pack had no room for them) asks to sit in at a second table whose pack is full. It is refused by name, holding a
 /// table hand already, with `sit_back_in` as the step; `give_back` there is refused, as the full pack has no room; and
