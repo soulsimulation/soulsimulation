@@ -320,6 +320,18 @@ impl Eden {
         surface: Id,
         fields: BTreeMap<u64, Value>,
     ) -> Id {
+        self.create_turned(kind, parent, (position, Quat::IDENTITY), surface, fields)
+    }
+
+    /// A new thing as [`Eden::create_with`] makes it, at `position` turned by `orientation`.
+    fn create_turned(
+        &mut self,
+        kind: Name,
+        parent: Id,
+        (position, orientation): (Vec3, Quat),
+        surface: Id,
+        fields: BTreeMap<u64, Value>,
+    ) -> Id {
         let body = self.mint.mint().unwrap();
         let e = (
             parent,
@@ -334,7 +346,7 @@ impl Eden {
                             slot: None,
                         },
                         position,
-                        orientation: Quat::IDENTITY,
+                        orientation,
                         support: Support::Surface { surface, height: 0 },
                     },
                     audience: Audience::Everyone,
@@ -1170,6 +1182,174 @@ fn i8827_a_body_in_a_slot_with_no_point_is_placed_by_the_entry_or_refused_in_wor
         "{}",
         r.detail
     );
+}
+
+/// #8849: a seat that runs about its thing, as a world writes its run (`replica::schedule::F_SEAT_COURSES`): across and
+/// back between two stations 20 m apart at 1 m/s, standing 10 s at each (a cable car's), and round a ring of three, one
+/// station 3 m up (a big wheel's top). The thing stands 10 m east and 20 m south of the open ground's origin, turned a
+/// quarter round. The places are worked out by hand: a quarter turn takes the thing's (x, y, z) to (z, y, -x).
+#[test]
+fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_next_stop() {
+    use replica::schedule::F_SEAT_COURSES;
+    use replica::schedule::course::{Course, Shape, Station};
+    const S: Micros = 1_000_000;
+    let mut e = built();
+    let at = |x, y, z| Station {
+        at: Vec3::new(x, y, z),
+        dwell: 10 * S,
+    };
+    let run = |shape, stations| {
+        let c = Course {
+            stations,
+            shape,
+            speed: 1_000_000,
+            t0: 0,
+            within: 1_000 * S,
+        };
+        c.load().expect("it loads");
+        c.to_value()
+    };
+    let across = run(
+        Shape::ThereAndBack,
+        vec![
+            at(1_000_000, 500_000, 0),
+            at(1_000_000, 500_000, 20_000_000),
+        ],
+    );
+    // Its second station is 3 m up: round a ring a rider gets off where the seat is in reach of its stand point.
+    let ring = run(
+        Shape::Loop,
+        vec![
+            at(-4_000_000, 500_000, 0),
+            at(-4_000_000, 3_500_000, 3_000_000),
+            at(-4_000_000, 500_000, 6_000_000),
+        ],
+    );
+    // A ring all aloft: no stop where a rider gets off.
+    let high = run(
+        Shape::Loop,
+        vec![
+            at(0, 3_500_000, 0),
+            at(0, 3_500_000, 3_000_000),
+            at(0, 3_500_000, 6_000_000),
+        ],
+    );
+    // A run that cannot be read.
+    let unread = Value::Uint(7);
+    let fields = BTreeMap::from([(
+        F_SEAT_COURSES,
+        Value::Map(BTreeMap::from([
+            (1, across),
+            (2, ring),
+            (3, high),
+            (4, unread),
+        ])),
+    )]);
+    let (ground, holder) = (e.ground, e.holder.clone());
+    let turn = Quat::from_yaw_mdeg(90_000).unwrap();
+    let place = Vec3::new(10_000_000, 0, 20_000_000);
+    let ride = e.create_turned(holder, ground, (place, turn), ground, fields);
+    let t = &e.town.tree;
+    // The entry's points: each seat's declared point (its first station's) and its own stand point beside it.
+    let points = |_, slot| match slot {
+        1 => Some(super::Given {
+            at: Vec3::new(1_000_000, 500_000, 0),
+            stand: Vec3::new(2_000_000, 0, 0),
+        }),
+        2 => Some(super::Given {
+            at: Vec3::new(-4_000_000, 500_000, 0),
+            stand: Vec3::new(-5_000_000, 0, 0),
+        }),
+        3 | 4 => Some(super::Given {
+            at: Vec3::new(0, 3_500_000, 0),
+            stand: Vec3::new(-1_000_000, 0, 0),
+        }),
+        _ => None,
+    };
+    let in_slot = |slot| Frame {
+        node: ride,
+        slot: Some(slot),
+    };
+    // On the open ground, as a free body there is: `place` and the turned point (z, y, -x).
+    let free = |x: i64, y: i64, z: i64| {
+        let p = Vec3::new(place.x + z, y, place.z - x);
+        super::body_in_root(
+            t,
+            Frame {
+                node: ground,
+                slot: None,
+            },
+            p,
+            &|_, _| None,
+            0,
+        )
+        .expect("on the ground")
+    };
+    let near = |a: Vec3, b: Vec3| {
+        (a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 1 && (a.z - b.z).abs() <= 1
+    };
+    // Across: at 20 s halfway to the far station; at 35 s standing there; at 50 s halfway back.
+    for (when, z, way_z, moving) in [
+        (20, 10_000_000, 20_000_000, true),
+        (35, 20_000_000, 20_000_000, false),
+        (50, 10_000_000, 0, true),
+    ] {
+        let now = when * S;
+        let p = super::body_in_root(t, in_slot(1), Vec3::ZERO, &points, now).expect("where it is");
+        let want = free(1_000_000, 500_000, z);
+        println!("#8849 across at {when} s: {p:?}, by hand {want:?}");
+        assert!(near(p, want), "at {when} s: {p:?}, not {want:?}");
+        // It gets off next by the far stop's stand point, then by its own.
+        let off = super::way_off(t, in_slot(1), &points, now).expect("a way off");
+        assert_eq!(off, Vec3::new(2_000_000, 0, way_z), "at {when} s");
+        let r = super::in_thing(t, in_slot(1), Vec3::ZERO, &points, now);
+        assert_eq!(r.is_err(), moving, "at {when} s: {r:?}");
+        if let Err(r) = r {
+            let by = free(2_000_000, 0, way_z);
+            let words = format!(
+                "get off at its next stop, by ({}, {}) mm",
+                by.x / 1000,
+                by.z / 1000
+            );
+            println!("#8849 across at {when} s: {}", r.detail);
+            assert!(r.detail.contains(&words), "{}: {words}", r.detail);
+        }
+    }
+    // Round the ring: at 20 s it stands at its top (reached in 4.24 s from its first stop, left 10 s later), where
+    // nobody gets off; a rider gets off next at its third stop, in reach, by the seat's own stand point.
+    let now = 20 * S;
+    let p = super::body_in_root(t, in_slot(2), Vec3::ZERO, &points, now).expect("where it is");
+    let want = free(-4_000_000, 3_500_000, 3_000_000);
+    println!("#8849 ring at its top: {p:?}, by hand {want:?}");
+    assert!(near(p, want), "{p:?}, not {want:?}");
+    assert!(!super::rests(t, in_slot(2), &points, now), "aloft");
+    let off = super::way_off(t, in_slot(2), &points, now).expect("a way off");
+    assert_eq!(off, Vec3::new(-5_000_000, 0, 0));
+    // At its first stop it rests where a rider gets off.
+    assert!(super::rests(t, in_slot(2), &points, 5 * S));
+    // A ring with no stop in reach: its rider is where its run has it, may not act, and has no way off to be told.
+    assert!(super::way_off(t, in_slot(3), &points, now).is_none());
+    assert!(!super::rests(t, in_slot(3), &points, now));
+    let p = super::body_in_root(t, in_slot(3), Vec3::ZERO, &points, now).expect("where it is");
+    assert!(near(p, free(0, 3_500_000, 3_000_000)), "{p:?}");
+    // A run that cannot be read: the seat where the thing places it, where nobody gets off (as before #8849).
+    let p =
+        super::body_in_root(t, in_slot(4), Vec3::ZERO, &points, now).expect("where it is placed");
+    assert!(near(p, free(0, 3_500_000, 0)), "{p:?}");
+    assert!(!super::rests(t, in_slot(4), &points, now));
+    assert!(super::way_off(t, in_slot(4), &points, now).is_none());
+    // A body in no slot of the same thing is where it is, run or no run.
+    let me = super::body_in_root(
+        t,
+        Frame {
+            node: ride,
+            slot: None,
+        },
+        Vec3::new(1, 2, 3),
+        &points,
+        20 * S,
+    );
+    assert!(near(me.expect("where it is"), free(1, 2, 3)));
 }
 
 /// #6493: one turned thing anywhere in the world whose boxes cannot be read (a field-12 row of three numbers) never

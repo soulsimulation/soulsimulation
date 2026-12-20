@@ -123,7 +123,9 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    everyone, every reference passed through the redaction list. What is in a closed container is in neither, by the
    rule of the event index (rule 9, #8861, `replica::history::shown`): a thing put inside is removed where it lands,
    by the world and with no event; one taken out is made where it lands; an entry at a thing inside, or a link to one,
-   is not told. With a closed kind the bundler keeps the whole world beside the public's copy, to know what comes out.
+   is not told. A link a node in the open owns to a thing goes with it and is made again, by the world, where the thing
+   comes out; a thing in flight whose old place or destination goes inside is first put back where it was (#8938).
+   With a closed kind the bundler keeps the whole world beside the public's copy, to know what comes out.
    A window with no public record writes no bundle, so
    **a still world writes nothing.** A bundle is a view: its format may change, and bundles are made again from the
    archive (`rebuild_bundles`); the archive's format is the one kept. **A bundle is stored deflated** (#3284,
