@@ -9400,15 +9400,6 @@ mod header_tests {
         });
         let taken = kept_revisions(&format!("{line}\n"), &world, &mut b);
         assert_eq!(taken.len(), 1, "the fork's {holder} is kept: {line}");
-        // The served text keeps the kept line for the next start, never as a kind line, and reads the pin as this
-        // build's revision.
-        assert!(b.kinds_text.lines().any(|l| l == format!("{KEPT_LINE}{line}")));
-        assert!(!b.kinds_text.lines().any(|l| l == line));
-        assert!(
-            b.kinds_text
-                .lines()
-                .any(|l| l == format!("# souls-kind-taken {theirs} {ours}"))
-        );
         let ground = b
             .rules
             .kinds
@@ -9547,32 +9538,39 @@ mod header_tests {
                         "the write's last check",
                         write.admits(&tree, &into.effects).err().map(|r| r.name),
                     ),
-                    (
-                        "the commit",
-                        tree.clone()
-                            .commit(&world, &into, &b.rules)
-                            .err()
-                            .map(|r| r.name),
-                    ),
                     ("the world's edit check", edit(&b.rules.kinds)),
                     ("a creator's copy", edit(&client)),
+                    // Last: a put it takes is in the tree after it.
+                    (
+                        "the commit",
+                        tree.commit(&world, &into, &b.rules).err().map(|r| r.name),
+                    ),
                 ];
                 for (judge, got) in judged {
                     answers.push(format!(
-                        "{holder} {whose} place {slot}, {}: {judge} {}",
+                        "{holder} {whose} place {slot}, {}: {judge} {}{}",
                         plain(put),
-                        got.unwrap_or("ok")
+                        got.unwrap_or("ok"),
+                        if got == wanted { "" } else { " WRONG" }
                     ));
-                    assert_eq!(
-                        got,
-                        wanted,
-                        "{judge}: {} into {holder}'s {whose} place {slot}, as this build reads the entry",
-                        plain(put)
-                    );
                 }
             }
         }
         println!("{}", answers.join("\n"));
+        let wrong: Vec<&String> = answers.iter().filter(|a| a.ends_with(" WRONG")).collect();
+        assert!(
+            wrong.is_empty(),
+            "every judge reads the entry as this build does (a fit taken, the other refused): {wrong:#?}"
+        );
+        // The served text keeps the kept line for the next start, never as a kind line, and reads the pin as this
+        // build's revision.
+        assert!(b.kinds_text.lines().any(|l| l == format!("{KEPT_LINE}{line}")));
+        assert!(!b.kinds_text.lines().any(|l| l == line));
+        assert!(
+            b.kinds_text
+                .lines()
+                .any(|l| l == format!("# souls-kind-taken {theirs} {ours}"))
+        );
     }
 
     /// #9078: the judges of what a place admits in a fork that keeps an old reading of a tray's entry
