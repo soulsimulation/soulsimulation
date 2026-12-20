@@ -2455,15 +2455,15 @@ pub fn out_of_arm(thing: Id, reach: &replica::host::HandReach, stand: [i64; 2]) 
 /// as its Soul may be told it ([`Host::reach_told`]; with none, the thing is not named), and a next step a rider can
 /// take, which is no walk.
 pub fn out_of_ride(thing: Id, told: Option<(i64, i64)>) -> String {
-    let next = "next: wait until it stops where that is within reach, or get off, then ask again";
+    let next = "next: wait for a stop where that is within reach, or get off, then ask again";
     match told {
         Some((gap, reach)) => format!(
-            "{} mm to {} from the seat of the moving thing the body rides, reach {} mm; {next}",
+            "{} mm to {} from the place the body rides in, reach {} mm; {next}",
             (gap + 999) / 1_000,
             replica::world_model::show(thing),
             reach / 1_000,
         ),
-        None => format!("not within reach of the seat of the moving thing the body rides; {next}"),
+        None => format!("not within reach of the place the body rides in; {next}"),
     }
 }
 

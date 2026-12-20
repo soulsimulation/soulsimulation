@@ -749,7 +749,7 @@ fn i8915_a_rider_asking_for_a_thing_out_of_reach_is_told_so_with_a_rider_s_next_
     );
     assert!(
         words.ends_with(
-            "; next: wait until it stops where that is within reach, or get off, then ask again"
+            "; next: wait for a stop where that is within reach, or get off, then ask again"
         ),
         "a rider's next step: {words}"
     );
