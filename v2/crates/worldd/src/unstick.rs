@@ -212,6 +212,18 @@ pub fn in_way(w: &sim::forms::InWay) -> Effect {
     e
 }
 
+/// #8853: what the one who waits is told in its receipt: the thing, who stands in its way (`None`: one it may not
+/// see, or who may not see it, so "somebody", no id), and the bound.
+pub fn way_waits(thing: Id, by: Option<Id>) -> String {
+    format!(
+        "{}: {} stands in the way{}; your sit waits, at most {} s, and starts by itself once the way is clear",
+        replica::world_model::show(thing),
+        by.map_or_else(|| "somebody".to_owned(), replica::world_model::show),
+        if by.is_some() { " and is told so" } else { "" },
+        sim::forms::WAY_WAIT / 1_000_000
+    )
+}
+
 /// The world's entry for a still body stepped aside at `at` for walker `walker` (a form's walk, whose order the ladder
 /// does not keep): the same entry as the ladder's step aside, with the walker as its own order.
 pub fn stepped_aside(at: Micros, walker: Id, body: Id, node: Id, from: Vec3, to: Vec3) -> Effect {

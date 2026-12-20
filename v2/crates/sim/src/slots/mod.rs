@@ -2430,6 +2430,12 @@ impl Slots {
     /// asking: a queue's head, offered its seat only once the way is clear (main, 29 Nov). None when the way is clear
     /// or there is no free slot (the sit answers that itself).
     pub fn way_refused(&self, c: &Controller, body: Id, thing: Id) -> Option<Refusal> {
+        self.way_of(c, body, thing).map(|w| way_refusal(thing, w))
+    }
+
+    /// [`Slots::way_refused`]'s fact: the body in the way of a sit of `body` into `thing`'s free slot nearest it, and
+    /// whether it moves across the way (`true`) or stands still in it (#8853).
+    pub fn way_of(&self, c: &Controller, body: Id, thing: Id) -> Option<(Id, bool)> {
         let slot = self.free(c, body, thing)?;
         // Boarding a seat that moves with its cabin is never judged for the way (main, 28 Nov).
         if self.runs.contains_key(&(thing, slot)) {
@@ -2438,7 +2444,7 @@ impl Slots {
         let key = (thing, slot);
         let at = self.places.get(&key)?;
         let spot = self.free_spot(key)?;
-        way_taken(c, at, spot, body).map(|w| way_refusal(thing, w))
+        way_taken(c, at, spot, body)
     }
 
     /// The body in the way of a sit of `body` into slot `slot` of `thing` now, and whether it moves across the way

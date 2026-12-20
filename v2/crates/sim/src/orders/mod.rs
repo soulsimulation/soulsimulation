@@ -96,6 +96,9 @@ pub const TAKE: &str = "souls:order-take";
 /// slot again each tick, once the way is clear. `{1: intent, 2: slot's thing, 3: the refusal's name, 4: its words}`,
 /// written when the reason changes: the order's last reason, for its Soul's agent to read why it waits.
 pub const WAITS: &str = "souls:order-waits";
+/// A body standing still in the way of a queue's head is told so (#8853): the stalled walk's event, written where
+/// [`WAITS`] is.
+pub const MAKE_WAY: &str = "souls:make-way";
 
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
     Err(Refusal {
@@ -178,6 +181,10 @@ pub trait Where: Ground {
     /// What `body`'s sit into `thing` would be refused for its way now (P4e R1), if anything: its queue waits while it
     /// would (`sim::slots::Slots::way_refused`). None by default.
     fn way(&self, _c: &Controller, _body: Id, _thing: Id) -> Option<Refusal> {
+        None
+    }
+    /// The body standing still in the way [`Where::way`] refuses for (#8853), if it is a still one. None by default.
+    fn way_still(&self, _c: &Controller, _body: Id, _thing: Id) -> Option<Id> {
         None
     }
 }
@@ -1003,6 +1010,22 @@ impl Orders {
                             (4, Value::Bytes(r.detail.as_bytes().to_vec())),
                         ],
                     );
+                    // #8853: a body standing still in the head's way is told so, by the event a stalled walk and a
+                    // waiting sit tell one by, on the one who waits: 1 the head, 2 its order, 3 the still body, 4 the
+                    // thing. The head's wait is its order's, unchanged.
+                    if let Some(by) = w.way_still(c, head, slot) {
+                        self.write(
+                            &order,
+                            now,
+                            MAKE_WAY,
+                            vec![
+                                (1, head.to_value()),
+                                (2, order.intent.to_value()),
+                                (3, by.to_value()),
+                                (4, slot.to_value()),
+                            ],
+                        );
+                    }
                 }
                 if let Some(o) = self.open.get_mut(&head) {
                     o.waits = Some(r);

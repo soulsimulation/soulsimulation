@@ -861,6 +861,9 @@ pub struct InWay {
     /// The thing whose place is waited for, and when the wait ends at the latest.
     pub thing: Id,
     pub until: Micros,
+    /// Whether the wait begins with this (the body in the way is told now), or only the body in its way changed (the
+    /// one who waits is told again; nobody else is).
+    pub first: bool,
 }
 /// A round's legs (#7374) that the world's mover stopped (`skills::round`): its refusal names what is in the way.
 pub const ROUND_BLOCKED: &str = "round-blocked";
@@ -3430,15 +3433,16 @@ impl Forms {
                                     name: name("souls:form-deadline"),
                                 });
                             }
+                        }
+                        if begun.is_none_or(|(_, old)| old != by) {
                             self.in_way.push(InWay {
                                 waiter: body,
                                 intent: fr.intent.id,
                                 by,
                                 thing: node,
                                 until: end,
+                                first: begun.is_none(),
                             });
-                        }
-                        if begun.is_none_or(|(_, old)| old != by) {
                             self.waits.push((
                                 run,
                                 Refusal {

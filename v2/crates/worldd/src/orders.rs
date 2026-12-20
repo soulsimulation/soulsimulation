@@ -65,6 +65,11 @@ impl Where for World<'_> {
     fn way(&self, c: &sim::controller::Controller, body: Id, thing: Id) -> Option<Refusal> {
         self.slots.way_refused(c, body, thing)
     }
+    fn way_still(&self, c: &sim::controller::Controller, body: Id, thing: Id) -> Option<Id> {
+        self.slots
+            .way_of(c, body, thing)
+            .and_then(|(by, moving)| (!moving).then_some(by))
+    }
 }
 fn available(slots: &Slots, thing: Id) -> bool {
     slots
