@@ -413,9 +413,8 @@ pub fn edit_check_forked() -> String {
             .expect("its kind")
     };
     let (mine, theirs) = (pin(ours), pin(kept));
-    let served = format!(
-        "{base}{ours}\n# souls-kind-kept {kept}\n# souls-kind-taken {theirs} {mine}\n"
-    );
+    let served =
+        format!("{base}{ours}\n# souls-kind-kept {kept}\n# souls-kind-taken {theirs} {mine}\n");
     let before = format!("{base}{kept}\n");
     let pinned = parse_kinds(base).expect("kinds text");
     let full = |plain: &str| {
@@ -426,7 +425,12 @@ pub fn edit_check_forked() -> String {
             .expect("pinned")
             .clone()
     };
-    let (room, shelf, tag, jar) = (full("t:room"), full("t:shelf"), full("t:tag"), full("t:jar"));
+    let (room, shelf, tag, jar) = (
+        full("t:room"),
+        full("t:shelf"),
+        full("t:tag"),
+        full("t:jar"),
+    );
     let mut w = World::default();
     w.put(0, &room, None);
     // 1 is the fork's own tray; 2 borrows the tray's entry by its plain name, as an imported map row does.
@@ -448,12 +452,42 @@ pub fn edit_check_forked() -> String {
     };
     let refused = "edit.child-not-admitted";
     let cases: Vec<(&str, &str, String, &str)> = vec![
-        ("served-tag-into-the-forks-tray", &served, into(&one, &tag), "ok"),
-        ("served-jar-into-the-forks-tray", &served, into(&one, &jar), refused),
-        ("served-tag-into-the-borrowing-shelf", &served, into(&two, &tag), "ok"),
-        ("served-jar-into-the-borrowing-shelf", &served, into(&two, &jar), refused),
-        ("before-tag-into-the-forks-tray", &before, into(&one, &tag), refused),
-        ("before-jar-into-the-forks-tray", &before, into(&one, &jar), "ok"),
+        (
+            "served-tag-into-the-forks-tray",
+            &served,
+            into(&one, &tag),
+            "ok",
+        ),
+        (
+            "served-jar-into-the-forks-tray",
+            &served,
+            into(&one, &jar),
+            refused,
+        ),
+        (
+            "served-tag-into-the-borrowing-shelf",
+            &served,
+            into(&two, &tag),
+            "ok",
+        ),
+        (
+            "served-jar-into-the-borrowing-shelf",
+            &served,
+            into(&two, &jar),
+            refused,
+        ),
+        (
+            "before-tag-into-the-forks-tray",
+            &before,
+            into(&one, &tag),
+            refused,
+        ),
+        (
+            "before-jar-into-the-forks-tray",
+            &before,
+            into(&one, &jar),
+            "ok",
+        ),
     ];
     let code = |v: &str| {
         let at = v.find(r#""code":""#).map(|i| i + 8);

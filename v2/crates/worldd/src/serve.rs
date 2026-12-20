@@ -1549,7 +1549,10 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
             && let Some(now) = built.rules.kinds.get(ours.as_str()).cloned()
         {
             built.rules.kinds.insert(pin.as_str().to_owned(), now);
-            added.push_str(&format!("{KEPT_LINE}{line}\n# souls-kind-taken {} {ours}\n", pin.as_str()));
+            added.push_str(&format!(
+                "{KEPT_LINE}{line}\n# souls-kind-taken {} {ours}\n",
+                pin.as_str()
+            ));
             taken.push(pin.clone());
             continue;
         }
@@ -9497,7 +9500,11 @@ mod header_tests {
                 );
                 tree.commit(&world, &made, &b.rules)
                     .expect("the holder and a loose thing");
-                let into = part(&tree, on, vec![create(thing, put, pose(on, Some(slot)), BTreeMap::new())]);
+                let into = part(
+                    &tree,
+                    on,
+                    vec![create(thing, put, pose(on, Some(slot)), BTreeMap::new())],
+                );
                 let edit = |kinds: &BTreeMap<String, replica::world_model::Kind>| {
                     let creator = Id::new(Scope([0xc0; 16]), 1).unwrap();
                     let copy = replica::apply::Replica::restored(world.clone(), tree.frozen(), 1);
@@ -9564,7 +9571,11 @@ mod header_tests {
         );
         // The served text keeps the kept line for the next start, never as a kind line, and reads the pin as this
         // build's revision.
-        assert!(b.kinds_text.lines().any(|l| l == format!("{KEPT_LINE}{line}")));
+        assert!(
+            b.kinds_text
+                .lines()
+                .any(|l| l == format!("{KEPT_LINE}{line}"))
+        );
         assert!(!b.kinds_text.lines().any(|l| l == line));
         assert!(
             b.kinds_text
@@ -9602,7 +9613,14 @@ mod header_tests {
             entry("trial:tag", ""),
             entry("trial:jar", ""),
         ];
-        fork_judged(&facts, &entries, "trial:tray", "trial:shelf", "trial:tag", "trial:jar");
+        fork_judged(
+            &facts,
+            &entries,
+            "trial:tray",
+            "trial:shelf",
+            "trial:tag",
+            "trial:jar",
+        );
     }
 
     /// #9078 on a real assembly that is no rack: the repository's shade site (`content/kinds/carpentry`), whose bent's
@@ -9865,7 +9883,11 @@ mod header_tests {
             // A creator's copy reads each pin as the world does.
             let mut copy = parse_kinds(&b.kinds_text).unwrap();
             replica::world_model::take_revisions(&b.kinds_text, &mut copy).unwrap();
-            assert_eq!(copy[&thing.1], parse_kinds(&thing.3).unwrap()[&thing.0], "{start}");
+            assert_eq!(
+                copy[&thing.1],
+                parse_kinds(&thing.3).unwrap()[&thing.0],
+                "{start}"
+            );
             // As the start writes it.
             std::fs::write(d.join(KEPT_KINDS), &b.kinds_text).unwrap();
         }
