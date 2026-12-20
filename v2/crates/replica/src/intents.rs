@@ -485,18 +485,59 @@ pub const ANSWER_TIMES: u64 = 3;
 /// The most bytes of a refusal's detail an answer carries (its field 8).
 pub const DETAIL_MOST: usize = 240;
 
-/// A refusal's detail as an answer carries it: printable, on one line, at most [`DETAIL_MOST`] bytes cut at a
-/// character; None when nothing is left.
+/// Where an answer's words say what to do next, last (`<why>; next: <step>`).
+pub const NEXT_STEP: &str = "; next: ";
+
+/// What ends words cut to fit [`DETAIL_MOST`], so a reader can tell they were cut.
+pub const CUT_MARK: &str = "…";
+
+/// A refusal's detail as an answer carries it: printable, on one line, at most [`DETAIL_MOST`] bytes; None when
+/// nothing is left. Words over it are cut at a word and end in [`CUT_MARK`], and a next step is kept whole (#9085):
+/// words that hold [`NEXT_STEP`] lose the part before it, cut at a word, and keep `; next: <step>` whole; only a step
+/// over it alone is cut, at a word, with the mark, and the words before it are left out.
 pub fn answer_detail(text: &str) -> Option<String> {
-    let mut out = String::new();
-    for c in text.chars().map(|c| if c.is_control() { ' ' } else { c }) {
-        if out.len() + c.len_utf8() > DETAIL_MOST {
+    let text: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let text = text.trim();
+    if text.len() <= DETAIL_MOST {
+        return (!text.is_empty()).then(|| text.to_owned());
+    }
+    let out = match text.rfind(NEXT_STEP) {
+        Some(at) if text.len() - at + CUT_MARK.len() <= DETAIL_MOST => {
+            let step = &text[at..];
+            format!(
+                "{}{step}",
+                cut_at_word(&text[..at], DETAIL_MOST - step.len())
+            )
+        }
+        Some(at) => cut_at_word(text[at..].trim_start_matches([';', ' ']), DETAIL_MOST),
+        None => cut_at_word(text, DETAIL_MOST),
+    };
+    (!out.is_empty()).then_some(out)
+}
+
+/// `text` within `most` bytes with [`CUT_MARK`] at its end: cut at the last word that fits whole (at a character when
+/// its first word does not), the spaces and `,;:` before the cut left out.
+fn cut_at_word(text: &str, most: usize) -> String {
+    let room = most.saturating_sub(CUT_MARK.len());
+    let mut end = 0;
+    for (i, c) in text.char_indices() {
+        if i + c.len_utf8() > room {
             break;
         }
-        out.push(c);
+        end = i + c.len_utf8();
     }
-    let out = out.trim().to_owned();
-    (!out.is_empty()).then_some(out)
+    let whole = text[end..].chars().next().is_none_or(char::is_whitespace);
+    let kept = match text[..end].rfind(char::is_whitespace) {
+        Some(space) if !whole => &text[..space],
+        _ => &text[..end],
+    };
+    format!(
+        "{}{CUT_MARK}",
+        kept.trim_end_matches(|c: char| c.is_whitespace() || ",;:".contains(c))
+    )
 }
 
 /// A refusal's place to stand (its field 9, #8833): the node to stand on (the open ground, a floor of a building, a

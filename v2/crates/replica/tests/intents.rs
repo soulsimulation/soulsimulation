@@ -544,8 +544,43 @@ fn a_creators_bulk_edit_is_read_over_the_frame_limit_and_nothing_else_is() {
     );
 }
 
+/// #9085: words over the cap keep their next step whole. The part before `; next: ` is cut at a word and marked; only
+/// a step over the cap alone is cut, at a word, with the mark.
 #[test]
-fn a_refusals_detail_is_printable_one_line_and_at_most_240_bytes_cut_at_a_character() {
+fn i9085_a_cut_answer_keeps_its_next_step_whole() {
+    use replica::intents::{CUT_MARK, DETAIL_MOST, answer_detail};
+    // Under the cap: as said.
+    let short = "too far: 12500 mm; next: walk to (1, 2) mm";
+    assert_eq!(answer_detail(short).as_deref(), Some(short));
+    // Over, with a step: the why cut at a word and marked, the step whole.
+    let step = "; next: stand at (-1250000, 3000) mm and ask again";
+    let why = "the kind's own words, ".repeat(20);
+    let said = answer_detail(&format!("{why}{step}")).unwrap();
+    assert!(said.len() <= DETAIL_MOST, "{said}");
+    assert!(said.ends_with(&format!("{CUT_MARK}{step}")), "{said}");
+    let before = said.strip_suffix(&format!("{CUT_MARK}{step}")).unwrap();
+    assert!(
+        why.starts_with(before) && why[before.len()..].starts_with([' ', ',']),
+        "cut at a word: {before:?}"
+    );
+    // The step alone over: the words before it left out, the step cut at a word and marked.
+    let long_step = format!("; next: {}", "walk around the yard ".repeat(15));
+    let said = answer_detail(&format!("why{long_step}")).unwrap();
+    assert!(said.len() <= DETAIL_MOST, "{said}");
+    assert!(
+        said.starts_with("next: walk around") && said.ends_with(&format!("yard{CUT_MARK}")),
+        "{said}"
+    );
+    // No step: cut at a word, marked.
+    let said = answer_detail(&"one two three ".repeat(30)).unwrap();
+    assert!(
+        said.len() <= DETAIL_MOST && said.ends_with(&format!("three{CUT_MARK}")),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_refusals_detail_is_printable_one_line_and_at_most_240_bytes_cut_with_a_mark() {
     use replica::intents::{Answer, DETAIL_MOST, answer_detail};
     assert_eq!(answer_detail(""), None);
     assert_eq!(answer_detail(" \n\t "), None, "nothing printable left");
@@ -554,10 +589,9 @@ fn a_refusals_detail_is_printable_one_line_and_at_most_240_bytes_cut_at_a_charac
         Some("too far: walk up first"),
         "control characters are spaces"
     );
-    // 239 ASCII bytes and a two-byte µ: the µ would end at byte 241, so it is left out whole.
+    // 239 ASCII bytes and a two-byte µ, one word: cut at a character, the mark (3 bytes) in the last 3 of the 240.
     let cut = answer_detail(&format!("{}µm", "a".repeat(DETAIL_MOST - 1))).unwrap();
-    assert_eq!(cut.len(), DETAIL_MOST - 1);
-    assert!(cut.chars().all(|c| c == 'a'));
+    assert_eq!(cut, format!("{}…", "a".repeat(DETAIL_MOST - 3)));
     // 238 bytes and a µ fit exactly.
     let fits = answer_detail(&format!("{}µ", "a".repeat(DETAIL_MOST - 2))).unwrap();
     assert_eq!(fits.len(), DETAIL_MOST);
@@ -720,15 +754,23 @@ fn i8833_a_refusals_place_to_stand_is_field_9_and_without_one_the_bytes_are_as_b
             replica::world_model::show(node)
         )
     );
-    // Words past 240 bytes are cut, their last clause lost; the fact is whole.
-    let long = format!("{}; next: {}", "a".repeat(DETAIL_MOST), stand.clause(true));
+    // Words past 240 bytes are cut before their next step, which is kept whole (#9085); the fact is whole too.
+    let long = format!(
+        "{}; next: {}",
+        "a ".repeat(DETAIL_MOST / 2),
+        stand.clause(true)
+    );
     let Value::Map(m) = refused(answer_detail(&long), Some(stand)).to_value() else {
         panic!("a map")
     };
     let Some(Value::Bytes(said)) = m.get(&8) else {
         panic!("its words")
     };
-    assert_eq!(said.len(), DETAIL_MOST);
-    assert!(!String::from_utf8_lossy(said).contains("stand at"));
+    let said = String::from_utf8_lossy(said);
+    assert!(said.len() <= DETAIL_MOST, "{said}");
+    assert!(
+        said.ends_with(&format!("…; next: {}", stand.clause(true))),
+        "{said}"
+    );
     assert_eq!(Stand::from_value(&m[&9]), Some(stand));
 }

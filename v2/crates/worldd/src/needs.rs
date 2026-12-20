@@ -1879,6 +1879,27 @@ mod tests {
               "fix": {"form": "stop"}}"#);
         let w = say(Some(&need), "field_differs", &verdict, &p("{}"), &p("{}"));
         assert_eq!(w, "its music is happy; it must be silent; next: stop");
+        // #9085: the kind author's own words come first and may be long; cut to an answer's 240 bytes, the step stays.
+        let guitar = p(&format!(
+            r#"{{"text": {{"loud": "{}"}}}}"#,
+            "The guitar is still ringing from the last song, and a sad one cannot start over it. "
+                .repeat(4)
+        ));
+        let verdict = p(r#"{"verdict": "no", "reason": "field_differs", "need": 2,
+              "detail": {"field": "music", "found": "happy", "wanted": {"is": "silent"}},
+              "fix": {"form": "stop"}, "says": "loud"}"#);
+        let w = say(Some(&need), "field_differs", &verdict, &guitar, &p("{}"));
+        assert!(
+            w.len() > replica::intents::DETAIL_MOST && w.ends_with("; next: stop"),
+            "{w}"
+        );
+        let said = replica::intents::answer_detail(&w).unwrap();
+        assert!(said.len() <= replica::intents::DETAIL_MOST, "{said}");
+        assert!(
+            said.starts_with("its music is happy; it must be silent: The guitar"),
+            "{said}"
+        );
+        assert!(said.ends_with("…; next: stop"), "{said}");
         // A bass guitar not in hand (`held_by_actor`, an empty detail), and a yes-or-no field.
         let verdict = p(
             r#"{"verdict": "no", "reason": "not_held", "need": 0, "detail": {},
