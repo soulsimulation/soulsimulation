@@ -17,7 +17,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["t1/link/1", 1], ["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/field/28", 52]]}
+      "expect": {"verdict": "yes", "read": [["t1/link/1", 1], ["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/field/28", 52], ["b1/hand/left", null], ["b1/hand/right", null]]}
     },
     {
       "name": "sit_in_holding_one_thing_takes_the_cards_in_the_free_hand",
@@ -35,7 +35,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["t1/link/1", 1], ["t1/slot/south", 0], ["b1/hand/left", "cup"], ["b1/hand/right", null], ["t1/field/28", 52]]}
+      "expect": {"verdict": "yes", "read": [["t1/link/1", 1], ["t1/slot/south", 0], ["b1/hand/left", "cup"], ["b1/hand/right", null], ["t1/field/28", 52], ["b1/hand/left", "cup"], ["b1/hand/right", null]]}
     },
     {
       "name": "sit_in_with_both_hands_full_is_refused_with_a_reason",

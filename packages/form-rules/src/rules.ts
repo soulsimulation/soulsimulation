@@ -24,6 +24,7 @@ export const REASONS = Object.freeze([
   'no_free_hand',
   'hand_not_empty',
   'not_holding_kind',
+  'holding_kind',
   'not_held',
   'in_hand',
   'not_linked',
@@ -71,6 +72,7 @@ export type Need = {
   /** A `hand` need: every hand holds nothing. */
   empty?: boolean;
   holds?: string;
+  holds_none?: string;
   /** The words of this need's refusal: a key of the entry's text table, returned on a `no` (SA-F6b). */
   says?: string;
   /** `held_by_actor` and `moves`: the thing argument the need is about (default, for held: this thing). */
@@ -420,6 +422,16 @@ export function decide(input: Input): Verdict {
     }
     return true;
   });
+  // #8880: whether the actor holds what form `f`'s `hand` needs of a kind (`holds` by the name as written, `holds_none`
+  // without the revision). A form that joins only one who holds a thing is no way in for one who holds none.
+  const handsReady = (f: Form): boolean => (f.needs ?? []).every((m) => {
+    if (m.need !== 'hand' || (typeof m.holds !== 'string' && typeof m.holds_none !== 'string')) return true;
+    const h = actor?.hands && typeof actor.hands === 'object' ? actor.hands : {};
+    const held = Object.values(h).filter((id): id is string => typeof id === 'string').map((id) => (has(nodes, id) ? nodes[id]?.kind : undefined));
+    if (typeof m.holds === 'string') return held.includes(m.holds);
+    const plain = (k: unknown) => (typeof k === 'string' ? k.split('@')[0] : null);
+    return !held.some((k) => plain(k) === plain(m.holds_none));
+  });
   // The form the actor starts to do form `name` (#8183): the form itself when anyone or its holder may start it, or the
   // actor is an end of the link its `who` names; when the actor is not, a form of this thing that anyone may start
   // and that makes the actor an end of that link (join a side, then score), while the link has room. `null`: no way,
@@ -438,7 +450,7 @@ export function decide(input: Input): Verdict {
     if (!def || !whole(def.most) || (Array.isArray(list) ? list.length : 0) >= def.most) return null;
     return sorted(entry.forms).find((g) => {
       const j = entry.forms![g];
-      return g !== act.form && j.who === 'anyone' && j.starts === 'act' && fixReady(j) &&
+      return g !== act.form && j.who === 'anyone' && j.starts === 'act' && fixReady(j) && handsReady(j) &&
         (j.effects ?? []).some((e) => e.change === 'link' && e.link === type && e.from === 'actor');
     }) ?? null;
   };
@@ -776,6 +788,41 @@ export function decide(input: Input): Verdict {
       const h = hands();
       if (typeof h === 'string') return { ok: false, no: bad(i, h) };
       const names = sorted(h);
+      // #8880: no hand holds a thing of the kind, compared by the kind's name without its revision (as the effects
+      // that take a held thing compare). A held thing whose kind is not known is refused, never passed.
+      if (has(n, 'holds_none')) {
+        const kind = n.holds_none;
+        if (typeof kind !== 'string' || has(n, 'free') || has(n, 'empty') || has(n, 'holds')) return { ok: false, no: bad(i, 'malformed_need') };
+        const plain = (k: string) => k.split('@')[0];
+        for (const k of names) {
+          const id = h[k];
+          if (typeof id !== 'string') continue;
+          const held = has(nodes, id) ? nodes[id]?.kind : undefined;
+          if (typeof held !== 'string') return { ok: false, no: bad(i, 'no_such_kind', { node: id }) };
+          if (plain(held) !== plain(kind)) continue;
+          // The fix, in order: a form ready now that needs this kind held and makes every link and change of place this
+          // act makes (it does the act with the thing held); then one that removes what is held of the kind; then put.
+          const holdsIt = (f: Form) => (f.needs ?? []).some((m) => m && m.need === 'hand' && typeof m.holds === 'string' && plain(m.holds) === plain(kind));
+          const moves = (form.effects ?? []).filter((a) => a && ['link', 'unlink', 'reparent'].includes(a.change as string));
+          const same = (a: Effect, b: Effect) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every((x) => x === 'event' || JSON.stringify((a as Record<string, unknown>)[x]) === JSON.stringify((b as Record<string, unknown>)[x]));
+          // It stands in for this act, so it is not judged by what it undoes of this act's needs (it joins as this would).
+          let instead: Fix | null = null;
+          for (const name of moves.length ? sorted(entry.forms) : []) {
+            const f = entry.forms![name];
+            if (name === act.form || f.starts !== 'act' || !fixReady(f) || !handsReady(f) || !holdsIt(f) || !moves.every((a) => (f.effects ?? []).some((b) => b && same(a, b)))) continue;
+            const via = startBy(name, f);
+            if (via !== name) continue;
+            const takes = f.takes && typeof f.takes === 'object' && !Array.isArray(f.takes) ? f.takes : {};
+            const needed = sorted(takes).filter((x) => !has(takes[x], 'select'));
+            const fix: Fix = needed.length ? { form: name, takes: needed } : { form: name };
+            if (!needed.length) { instead = fix; break; }
+            instead ??= fix;
+          }
+          const removes = formFix((e, f) => handsReady(f) && e.change === 'remove' && typeof (e.what as { held?: unknown } | undefined)?.held === 'string' && plain((e.what as { held: string }).held) === plain(kind));
+          return { ok: false, no: { verdict: 'no', reason: 'holding_kind', need: i, detail: { kind }, fix: instead ?? removes ?? { step: 'put' }, read } };
+        }
+        return { ok: true };
+      }
       if (n.free === true) {
         if (names.some((k) => h[k] === null || h[k] === undefined)) return { ok: true };
         return { ok: false, no: { verdict: 'no', reason: 'no_free_hand', need: i, detail: {}, fix: names.length ? { step: 'put' } : null, read } };

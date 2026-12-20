@@ -8041,8 +8041,8 @@
    }
   },
   {
-   "name": "d5_a_pile_that_does_not_fit_is_dealt_after_leaving_and_sitting_in_again",
-   "about": "#8854: a table in a world that took the new entry while hands dealt under the old one were still held: its pack is full and four of those cards are on the pile. The deal is refused with a step that works: leave (the hand stays, as the pack has no room), sit in again, deal.",
+   "name": "d5_a_pile_that_does_not_fit_is_refused_and_one_who_left_holding_cards_sits_back_in_with_them",
+   "about": "#8854, #8880: a table in a world that took the new entry while hands dealt under the old one were still held: its pack is full and four of those cards are on the pile. The deal is refused by name. Its player leaves, and the hand stays, as the pack has no room. Sitting in is then refused, as it holds a table hand already (one hand for one player), with sit_back_in as the step: that seats it with the hand it holds and deals none. The pile still does not fit.",
    "state": {
     "actor": "b1",
     "nodes": {
@@ -8196,7 +8196,62 @@
      },
      "receipt": "d52",
      "expect": {
+      "verdict": "no",
+      "reason": "holding_kind",
+      "need": 4,
+      "detail": {
+       "kind": "eden:table_hand"
+      },
+      "fix": {
+       "form": "sit_back_in"
+      },
+      "read": [
+       [
+        "t1/link/1",
+        0
+       ],
+       [
+        "t1/slot/south",
+        0
+       ],
+       [
+        "b1/hand/left",
+        "h1"
+       ],
+       [
+        "b1/hand/right",
+        null
+       ],
+       [
+        "t1/field/28",
+        52
+       ],
+       [
+        "b1/hand/left",
+        "h1"
+       ],
+       [
+        "b1/hand/right",
+        null
+       ]
+      ],
+      "says": "kept_hand"
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "sit_back_in",
+      "args": {
+       "seat": "south"
+      }
+     },
+     "receipt": "d52-back",
+     "expect": {
       "verdict": "yes",
+      "receipt": "d52-back",
+      "actor": "b1",
       "changes": [
        {
         "change": "link",
@@ -8211,25 +8266,6 @@
         "to": {
          "node": "t1",
          "slot": "south"
-        }
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
-        "to": 47
-       },
-       {
-        "change": "create",
-        "node": "d52.0",
-        "kind": "eden:table_hand",
-        "to": {
-         "node": "b1",
-         "hand": "right"
-        },
-        "fields": {
-         "cards": 5
         }
        }
       ],
@@ -8247,22 +8283,9 @@
         "changes": [
          1
         ]
-       },
-       {
-        "event": "eden:dealt_a_hand",
-        "node": "t1",
-        "changes": [
-         2
-        ]
-       },
-       {
-        "event": "eden:was_dealt_a_hand",
-        "node": "t1",
-        "changes": [
-         3
-        ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -8273,77 +8296,31 @@
      },
      "receipt": "d53",
      "expect": {
-      "verdict": "yes",
-      "changes": [
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 0,
-        "by": -4
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
-        "to": 51,
-        "by": 4
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "phase",
-        "n": 29,
-        "to": "playing"
-       },
-       {
-        "change": "unlink",
-        "node": "t1",
-        "link": "winner",
-        "n": 4,
-        "end": "b1"
-       },
-       {
-        "change": "link",
-        "node": "t1",
-        "link": "turn",
-        "n": 2,
-        "end": "b1"
-       }
+      "verdict": "no",
+      "reason": "no_room",
+      "need": 1,
+      "detail": {
+       "node": "t1",
+       "field": "cards",
+       "room": 0,
+       "amount": 4
+      },
+      "fix": null,
+      "read": [
+       [
+        "t1/link/2",
+        0
+       ],
+       [
+        "t1/field/30",
+        4
+       ],
+       [
+        "t1/field/28",
+        52
+       ]
       ],
-      "events": [
-       {
-        "event": "eden:shuffled",
-        "node": "t1",
-        "changes": [
-         0,
-         1
-        ]
-       },
-       {
-        "event": "eden:dealt",
-        "node": "t1",
-        "changes": [
-         2
-        ]
-       },
-       {
-        "event": "eden:dealt",
-        "node": "t1",
-        "changes": [
-         3
-        ]
-       },
-       {
-        "event": "eden:dealt",
-        "node": "t1",
-        "changes": [
-         4
-        ]
-       }
-      ]
+      "says": "pack_full"
      }
     }
    ],
@@ -8354,8 +8331,7 @@
       "player": [
        "b1"
       ],
-      "winner": [],
-      "turn": [
+      "winner": [
        "b1"
       ]
      },
@@ -8366,9 +8342,9 @@
       ]
      },
      "fields": {
-      "cards": 51,
-      "pile": 0,
-      "phase": "playing"
+      "cards": 52,
+      "pile": 4,
+      "phase": "over"
      }
     },
     "h1": {
@@ -8377,12 +8353,7 @@
       "cards": 3
      }
     },
-    "d52.0": {
-     "kind": "eden:table_hand",
-     "fields": {
-      "cards": 5
-     }
-    }
+    "d52.0": null
    }
   },
   {
