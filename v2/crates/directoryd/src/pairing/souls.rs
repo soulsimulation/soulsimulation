@@ -626,7 +626,8 @@ impl Pairing {
         for g in grants.into_iter().filter(|g| is_soul_grant(g)) {
             let elsewhere = match world {
                 Some(w) => {
-                    let mut theirs = store(worlds.query_map(params![g], |r| r.get::<_, String>(0)))?;
+                    let mut theirs =
+                        store(worlds.query_map(params![g], |r| r.get::<_, String>(0)))?;
                     let (mut any, mut here) = (false, false);
                     for t in theirs.by_ref() {
                         any = true;

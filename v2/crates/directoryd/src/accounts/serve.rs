@@ -1114,13 +1114,15 @@ fn route(req: &Request, app: &App) -> (u16, Value, String) {
     // Soul the account ever had until the gateway refused its sign-in frame (1009) and every card said World unavailable.
     // #9081: so does a Soul of another world, when the page names its own.
     let owned = match &app.pairing {
-        Some(p) => match p.left_out_of_view(owned.iter().map(|(g, _)| g.as_str()), world.as_deref()) {
-            Ok(left) => owned
-                .into_iter()
-                .filter(|(g, _)| !left.contains(g))
-                .collect(),
-            Err(_) => return refuse(500, "store"),
-        },
+        Some(p) => {
+            match p.left_out_of_view(owned.iter().map(|(g, _)| g.as_str()), world.as_deref()) {
+                Ok(left) => owned
+                    .into_iter()
+                    .filter(|(g, _)| !left.contains(g))
+                    .collect(),
+                Err(_) => return refuse(500, "store"),
+            }
+        }
         None => owned,
     };
     // Signed in and owning nothing yet is a normal state (a new person, or one whose Souls stayed behind): no token,

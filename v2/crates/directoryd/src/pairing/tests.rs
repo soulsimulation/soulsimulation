@@ -4384,9 +4384,11 @@ fn i9081_a_view_token_holds_its_worlds_grants_and_fits_the_frame_at_any_account_
                 When::Absent,
             )
             .unwrap();
-        rows.push(json!({"name": record.name, "lineage": to_hex(&record.lineage),
+        rows.push(
+            json!({"name": record.name, "lineage": to_hex(&record.lineage),
             "zone": crate::accounts::principal_text(record.zone),
-            "creator": crate::accounts::principal_text(record.creator)}));
+            "creator": crate::accounts::principal_text(record.creator)}),
+        );
     }
     bucket
         .put(
@@ -4460,11 +4462,20 @@ fn i9081_a_view_token_holds_its_worlds_grants_and_fits_the_frame_at_any_account_
             "{}: the token names them",
             world(n)
         );
-        assert!(frame(&token) <= most, "{}: {} bytes", world(n), frame(&token));
+        assert!(
+            frame(&token) <= most,
+            "{}: {} bytes",
+            world(n),
+            frame(&token)
+        );
     }
     // An older page names no world: the whole account's live grants, past the frame, as every page's were before.
     let (owned, token) = ask(json!({"name": "first"}));
-    assert_eq!(owned.len(), live, "every live grant, the retired one left out");
+    assert_eq!(
+        owned.len(),
+        live,
+        "every live grant, the retired one left out"
+    );
     assert!(!owned.contains(&retired));
     assert!(frame(&token) > most, "the case is one the gateway refused");
     // A world that is not a world's name is refused by name.
