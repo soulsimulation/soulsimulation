@@ -873,3 +873,86 @@ fn i8853_a_bare_sit_behind_a_still_body_waits_and_is_done_once_it_walks_off() {
     assert!(sat.1.is_ok(), "the same intent's sit is done: {a:?}");
     g.world.stop();
 }
+
+/// #9020: a queue's own entries are public and logged, so they name a thing that is a closed container, or in one, no
+/// more than its head's make-way does (#8941, #8995). On the sofa's world, the first queues for the sofa to sit, the
+/// second standing still in its way: the head waits (`souls:order-waits`) and the one in its way is told
+/// (`souls:make-way`); then the second walks off and the head takes the seat (`souls:order-take`). Open (the control),
+/// each names the sofa: the wait's field 2 and its words, the make-way's 4, the take's 2. The sofa a closed locker the
+/// one who queues owns: none of them does, no make-way carries the place, and the wait's words still say who stands in
+/// the way.
+#[test]
+fn i9020_a_queue_heads_entries_name_no_thing_in_a_closed_container() {
+    for (what, shut, named) in [
+        ("open", Shut::Open, true),
+        ("the sofa a closed locker", Shut::SofaIs(0), false),
+    ] {
+        let mut g = Game::standing(at_the_sofa(), shut);
+        let sit = BTreeMap::from([(1, Value::Text(name("eden:sit")))]);
+        let queued = g.each_at(vec![(0, (0, "souls:queue", Some(sofa()), sit))], 200);
+        let waits = g.events("souls:order-waits");
+        let told = g.events("souls:make-way");
+        println!("#9020 {what}: queued {queued:?}; waits {waits:?}; told {told:?}");
+        assert!(
+            queued.iter().all(|(_, r)| r.is_ok()),
+            "{what}: the queue: {queued:?}"
+        );
+        assert_eq!(waits.len(), 1, "{what}: the head waits once: {waits:?}");
+        let w = &waits[0].1;
+        assert_eq!(
+            w.get(&2),
+            named.then(|| sofa().to_value()).as_ref(),
+            "{what}: the wait's 2, the thing: {w:?}"
+        );
+        let words = match w.get(&4) {
+            Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+            other => panic!("{what}: 4, words: {other:?}"),
+        };
+        let sofa_named = replica::world_model::show(sofa());
+        assert_eq!(
+            words.contains(&sofa_named),
+            named,
+            "{what}: the wait's words name the sofa only when open: {words}"
+        );
+        assert!(
+            words.starts_with(&format!(
+                "{}stands in the way",
+                if named {
+                    format!("{sofa_named}: {} ", replica::world_model::show(member(1)))
+                } else {
+                    format!("{} ", replica::world_model::show(member(1)))
+                }
+            )),
+            "{what}: who stands in the way: {words}"
+        );
+        assert_eq!(told.len(), 1, "{what}: the one in the way told once");
+        let f = &told[0].1;
+        assert_eq!(f.get(&3), Some(&member(1).to_value()), "{what}: 3");
+        assert_eq!(
+            f.get(&4),
+            named.then(|| sofa().to_value()).as_ref(),
+            "{what}: the make-way's 4: {f:?}"
+        );
+        assert_eq!(
+            f.get(&6).is_some(),
+            named,
+            "{what}: the make-way's 6: {f:?}"
+        );
+        let off = g.all(
+            vec![(1, "eden:walk", Some(ground()), point(start_of(1)))],
+            400,
+        );
+        assert!(off[0].is_ok(), "{what}: walked off: {off:?}");
+        let took = g.events("souls:order-take");
+        println!("#9020 {what}: took {took:?}");
+        assert_eq!(took.len(), 1, "{what}: the head takes the seat once");
+        assert_eq!(
+            took[0].1.get(&2),
+            named.then(|| sofa().to_value()).as_ref(),
+            "{what}: the take's 2: {:?}",
+            took[0].1
+        );
+        assert!(seated(&g.now(), member(0)), "{what}: the head is seated");
+        g.world.stop();
+    }
+}

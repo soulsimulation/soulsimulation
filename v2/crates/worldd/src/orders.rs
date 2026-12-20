@@ -104,10 +104,11 @@ impl Where for World<'_> {
             .free(c, body, thing)
             .and_then(|s| self.slots.way_to(thing, s));
         let place = crate::unstick::place_shown(self.closed, self.tree, thing, to);
-        (
-            crate::unstick::thing_shown(self.closed, self.tree, thing),
-            to.filter(|_| place),
-        )
+        (self.thing_named(thing), to.filter(|_| place))
+    }
+    fn thing_named(&self, thing: Id) -> bool {
+        // #9020: the queue's own entries (its waits and its take) by the same rule as its head's make-way.
+        crate::unstick::thing_shown(self.closed, self.tree, thing)
     }
 }
 impl World<'_> {
