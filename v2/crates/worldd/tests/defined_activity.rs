@@ -798,6 +798,16 @@ async fn an_open_offer_of_a_withdrawn_kind_is_refused_on_accept() {
         "kind-withdrawn",
         "Soul 3 accepts the offer after its kind was withdrawn",
     );
+    // #8969: who was asked comes before why it ended. To a body the offer never asked (here the one that made it), an
+    // offer ended with its kind is one that is not there; on main it was told `kind-withdrawn`, that it once was.
+    for verb in ["activity:accept", "activity:decline"] {
+        hands[0].send(verb, offer, BTreeMap::new());
+        refused_as(
+            &socket_end(&mut hands[0].s),
+            "thing-missing",
+            "one the withdrawn offer never asked",
+        );
+    }
     std::thread::sleep(Duration::from_millis(500));
     assert!(
         activities_of(&w, "party:handshake_activity@").is_empty(),

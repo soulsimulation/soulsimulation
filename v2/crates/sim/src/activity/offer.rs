@@ -134,8 +134,9 @@ pub(super) struct Offers {
     /// Why each waiting pair's last start was refused, by its activity: said when a member asks it to act.
     pub(super) why: BTreeMap<Id, Refusal>,
     /// #7343: the offers that ended because their kind was withdrawn ([`Activities::end_withdrawn_offers`]): an
-    /// answer to one is refused `kind-withdrawn`.
-    pub(super) withdrawn: BTreeSet<Id>,
+    /// answer to one is refused `kind-withdrawn`. With the bodies it asked (#8969): to anyone else it is an offer that
+    /// is not there, as one that never was.
+    pub(super) withdrawn: BTreeMap<Id, BTreeSet<Id>>,
     /// #8867: each give accepted and not yet written, by the accept's intent: its offer as it was, and its node's
     /// activity, put back if the give is refused where it is written ([`Activities::give_unwritten`]).
     giving: BTreeMap<Id, (Id, Open, Option<super::Live>)>,
@@ -343,7 +344,30 @@ impl Activities {
     pub fn knows(&self, id: Id) -> bool {
         self.live.contains_key(&id)
             || self.offers.open.contains_key(&id)
-            || self.offers.withdrawn.contains(&id)
+            || self.offers.withdrawn.contains_key(&id)
+    }
+
+    /// #8969: whether `body` has a part in activity or offer `id`: a member of it, the body that made the offer, or
+    /// one it asks or (ended with its withdrawn kind) asked. Such a body may always let go of it.
+    pub fn has_part(&self, id: Id, body: Id) -> bool {
+        self.live
+            .get(&id)
+            .is_some_and(|l| l.node.members.iter().any(|m| m.body == body))
+            || self
+                .offers
+                .open
+                .get(&id)
+                .is_some_and(|o| o.asker == body || o.asked.contains(&body))
+            || self
+                .offers
+                .withdrawn
+                .get(&id)
+                .is_some_and(|asked| asked.contains(&body))
+    }
+
+    /// #8969: the place an open offer was made at: where it is, for one with no node of its own.
+    pub fn offered_at(&self, offer: Id) -> Option<Id> {
+        self.offers.open.get(&offer).map(|o| o.place)
     }
 
     /// The kind and the asking body of `offer` while it is open (0.134 T1: the engine checks a touch's reach before
@@ -360,7 +384,13 @@ impl Activities {
     }
 
     fn answerable(&self, offer: Id, body: Id, now: Micros) -> R<Open> {
-        if self.offers.withdrawn.contains(&offer) {
+        // #8969: only a body it asked is told an offer ended with its kind; to anyone else it is not there.
+        if self
+            .offers
+            .withdrawn
+            .get(&offer)
+            .is_some_and(|asked| asked.contains(&body))
+        {
             return refuse(
                 "kind-withdrawn",
                 format!(
@@ -372,6 +402,10 @@ impl Activities {
         let Some(o) = self.offers.open.get(&offer) else {
             return refuse("offer-missing", show(offer));
         };
+        // #8969: who was asked comes before why it ended.
+        if !o.asked.contains(&body) {
+            return refuse("not-asked", show(body));
+        }
         // Withdrawn at a commit earlier in this tick, its offers not yet ended ([`Activities::end_withdrawn_offers`]).
         if self.withdrawn.contains(&o.kind) {
             return refuse(
@@ -381,9 +415,6 @@ impl Activities {
                     show(offer)
                 ),
             );
-        }
-        if !o.asked.contains(&body) {
-            return refuse("not-asked", show(body));
         }
         if o.answered.contains(&body) {
             return refuse("offer-answered", show(body));
@@ -972,7 +1003,7 @@ impl Activities {
             };
             self.offers.timers.remove(&o.timer);
             due.cancel((o.expires, o.timer));
-            self.offers.withdrawn.insert(offer);
+            self.offers.withdrawn.insert(offer, o.asked.clone());
             if self.live.contains_key(&offer) {
                 continue;
             }
