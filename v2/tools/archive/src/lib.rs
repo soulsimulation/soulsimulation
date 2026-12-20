@@ -1111,7 +1111,7 @@ impl Bundler {
                     let kept = view.output().records.len() != prior;
                     let thinned = matches!(&e.body,replica::effects::Body::Changes(cs) if !cs.is_empty() && cs.iter().all(|c|matches!(&c.change,replica::effects::Change::Motion(_))))
                         && !kept;
-                    let rows = match (&self.public, touched(e)) {
+                    let rows = match (&self.public, touched(e, &self.before)) {
                         (Some(p), Some(t)) if !self.stale => {
                             p.rows(header, &self.after, &self.redactions, &t)
                         }
