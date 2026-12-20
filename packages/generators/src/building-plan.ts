@@ -37,7 +37,7 @@ export type Plan = {
   stairTurn?: number;
   /** make.args.stairClear (#8883): how far, metres, the centre of the widest body the house is made for keeps from walls
    *  and rails on its stair. A straight stair's line runs in the middle of the flight's clear width (off a lone rail), each
-   *  sideways end turns that far short of the wall beyond, a sideways foot steps on at least 0.15 m up the flight, and a
+   *  sideways end turns that far short of the wall beyond, a sideways foot or top turns at least 0.15 m into the flight, and a
    *  stairwell's rail is a 0.04 m solid. Absent: as before. */
   stairClear?: number;
   warnings: string[];

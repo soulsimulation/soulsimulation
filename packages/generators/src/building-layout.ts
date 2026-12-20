@@ -240,9 +240,10 @@ export function realize(p: Plan): Layout {
     // flight's very end the line lay on the wall's face, half the body in the wall (#8772). A revision without it keeps that line
     // #8883 with make.args.stairClear both turns keep that far from the wall beyond, and a sideways foot steps on at least
     // 0.15 m up the flight: the line rises from its first point, so nearer the foot a body's head would meet the rail across
-    // the stairwell's end above
+    // the stairwell's end above; and a sideways top turns at least 0.15 m short of the flight's end, so the line leaves the
+    // flight's solid in one unbroken stretch from the climb (broken at the end, its last part rises too little to be carried)
     const turn = (room: number, least = 0) => (room < 0.8 ? Math.max(clear ? least : 0, (clear || (p.stairTurn ?? room)) - room) : 0);
-    const path = [approach, pt(bottom + dir * turn(room0, 0.15)), pt(top - dir * turn(roomTop)), arrive];
+    const path = [approach, pt(bottom + dir * turn(room0, 0.15)), pt(top - dir * turn(roomTop, 0.15)), arrive];
     const sideways = roomTop < 0.8;
     L.stairs.push({ id: s.id, kind: 'straight', from: s.from, to: s.to, room: s.room, width: s.width, risers: s.risers, y0, y1, rect: s.rect, axis, dir, path, hole: rectPolyOf([x0 - 0.02, z0 - 0.02, x1 + 0.02, z1 + 0.02]) });
     // rails round the stairwell on the upper floor, except the arrival end and edges against a wall
