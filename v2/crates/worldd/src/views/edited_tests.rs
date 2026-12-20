@@ -1,0 +1,383 @@
+//! #8824: a creator's change near a followed body is told to its subscriber, once an edit, bounded, never of a hidden
+//! thing, never of a Soul's own act, and the same on a replay.
+
+use std::collections::BTreeMap;
+
+use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
+use replica::encode::{Name, Value, decode};
+use replica::ids::{Hash, Id, Purpose, Scope as IdScope};
+use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+use replica::views::Level;
+use replica::world_model::Audience;
+
+use super::NAMED_MOST;
+use crate::views::subscription::{Hub, Kind, Request, Scope};
+
+const M: i64 = 1_000_000;
+
+fn id(n: u64) -> Id {
+    Id::new(IdScope([0x88; 16]), n).unwrap()
+}
+fn pinned(kind: &str) -> Name {
+    Name::new(&format!("{kind}@1220{}", "00".repeat(32))).unwrap()
+}
+fn on(parent: Id, x: i64) -> Pose {
+    Pose {
+        frame: Frame {
+            node: parent,
+            slot: None,
+        },
+        position: Vec3::new(x, 0, 0),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: id(1),
+            height: 0,
+        },
+    }
+}
+fn create(node: Id, kind: &str, x: i64, audience: Audience) -> Change {
+    Change::Create {
+        node,
+        kind: pinned(kind),
+        pose: on(id(1), x),
+        audience,
+        fields: BTreeMap::new(),
+    }
+}
+fn moved(node: Id, x: i64) -> Change {
+    Change::Reparent {
+        node,
+        from: Frame {
+            node: id(1),
+            slot: None,
+        },
+        pose: on(id(1), x),
+    }
+}
+
+const CREATOR: u64 = 99;
+
+/// The test world: entries numbered in order, a part a tick.
+struct World {
+    hub: Hub,
+    seq: u64,
+}
+
+impl World {
+    fn new(hub: Hub) -> World {
+        World { hub, seq: 0 }
+    }
+    fn effect(
+        &mut self,
+        actor: Actor,
+        cause: Cause,
+        audience: Audience,
+        changes: Vec<Change>,
+    ) -> Effect {
+        self.seq += 1;
+        Effect {
+            envelope: Envelope {
+                sequence: self.seq,
+                at: i64::try_from(self.seq).unwrap() * 50_000,
+                cause,
+                actor,
+                audience,
+                node: id(1),
+            },
+            body: Body::Changes(
+                changes
+                    .into_iter()
+                    .map(|change| ChangeRec {
+                        change,
+                        rest: Rest::new(),
+                    })
+                    .collect(),
+            ),
+            events: None,
+            rest: Rest::new(),
+        }
+    }
+    fn tick(&mut self, effects: Vec<Effect>) -> Part {
+        let header = Hash::of(Purpose::Fixture, b"8824").to_bytes();
+        let part = Part::of_effects(header, effects).unwrap();
+        self.hub.tick(&part).unwrap();
+        part
+    }
+    /// One edit by the creator under its own cause: an effect for each group of changes, as `sim::edit` writes them.
+    fn edit(&mut self, cause: Cause, groups: Vec<(Audience, Vec<Change>)>) -> Part {
+        let effects = groups
+            .into_iter()
+            .map(|(a, cs)| self.effect(Actor::Creator(id(CREATOR)), cause, a, cs))
+            .collect();
+        self.tick(effects)
+    }
+    fn body(&mut self, node: Id, x: i64) -> usize {
+        let e = self.effect(
+            Actor::World,
+            Cause::World,
+            Audience::Everyone,
+            vec![create(node, "souls:body", x, Audience::Everyone)],
+        );
+        self.tick(vec![e]);
+        let s = self
+            .hub
+            .subscribe(Request {
+                scopes: vec![Scope::Follow(node)],
+                level: Level::Full,
+                budget: 1_000_000,
+            })
+            .unwrap();
+        self.hub.drain(s);
+        s
+    }
+    fn notices(&mut self, s: usize) -> Vec<BTreeMap<u64, Value>> {
+        self.hub
+            .drain(s)
+            .into_iter()
+            .filter(|o| o.kind == Kind::Edited)
+            .map(|o| {
+                assert!(
+                    o.bytes.len() < 512,
+                    "a notice is bounded: {} B",
+                    o.bytes.len()
+                );
+                match decode(&o.bytes).unwrap().value {
+                    Value::Map(m) => m,
+                    v => panic!("a notice is a map: {v:?}"),
+                }
+            })
+            .collect()
+    }
+}
+
+fn ids(m: &BTreeMap<u64, Value>, k: u64) -> Vec<Id> {
+    match m.get(&k) {
+        Some(Value::Array(v)) => v
+            .iter()
+            .map(|x| replica::effects::read_id(x).unwrap())
+            .collect(),
+        None => Vec::new(),
+        v => panic!("{k} is a list: {v:?}"),
+    }
+}
+
+fn intent(n: u64) -> Cause {
+    Cause::Intent(id(1000 + n))
+}
+
+#[test]
+fn a_resident_is_told_each_move_add_remove_and_undo_and_one_far_off_is_not() {
+    let mut w = World::new(Hub::new());
+    let (near, far) = (w.body(id(10), 0), w.body(id(11), 80 * M));
+    let (table, chair) = (id(20), id(21));
+    // Added: a table and a chair 3 m away, one effect (one writer).
+    let part = w.edit(
+        intent(1),
+        vec![(
+            Audience::Everyone,
+            vec![
+                create(table, "n8824:table", 3 * M, Audience::Everyone),
+                create(chair, "n8824:chair", 4 * M, Audience::Everyone),
+            ],
+        )],
+    );
+    let first = part.effects[0].envelope.sequence;
+    let n = w.notices(near);
+    assert_eq!(n.len(), 1, "one notice for the edit");
+    assert_eq!(n[0][&1], Value::Uint(11));
+    assert_eq!(
+        n[0][&2],
+        Value::Uint(first),
+        "named by the edit's first entry"
+    );
+    assert_eq!(n[0][&3], id(CREATOR).to_value(), "the creator did it");
+    assert_eq!(ids(&n[0], 5), vec![table, chair]);
+    assert!(ids(&n[0], 4).is_empty() && ids(&n[0], 6).is_empty() && !n[0].contains_key(&7));
+    assert!(w.notices(far).is_empty(), "80 m off: not told");
+    // Moved: the table to 10 m.
+    w.edit(
+        intent(2),
+        vec![(Audience::Everyone, vec![moved(table, 10 * M)])],
+    );
+    let n = w.notices(near);
+    assert_eq!((n.len(), ids(&n[0], 4)), (1, vec![table]));
+    assert!(w.notices(far).is_empty());
+    // Removed: the chair, measured where it was.
+    let removal = w.edit(
+        intent(3),
+        vec![(Audience::Everyone, vec![Change::Remove { node: chair }])],
+    );
+    let n = w.notices(near);
+    assert_eq!((n.len(), ids(&n[0], 6)), (1, vec![chair]));
+    // Undone: the chair again, under the removal's first sequence, as `sim::edit::undo` writes it.
+    let undo = Cause::Effect(removal.effects[0].envelope.sequence);
+    w.edit(
+        undo,
+        vec![(
+            Audience::Everyone,
+            vec![create(chair, "n8824:chair", 4 * M, Audience::Everyone)],
+        )],
+    );
+    let n = w.notices(near);
+    assert_eq!((n.len(), ids(&n[0], 5)), (1, vec![chair]));
+    assert!(w.notices(far).is_empty());
+    // A thing moved from beside the far body to beside the near one tells both: where it was and where it went.
+    let crate_ = id(22);
+    w.edit(
+        intent(4),
+        vec![(
+            Audience::Everyone,
+            vec![create(crate_, "n8824:crate", 79 * M, Audience::Everyone)],
+        )],
+    );
+    assert_eq!(w.notices(far).len(), 1);
+    assert!(w.notices(near).is_empty());
+    w.edit(
+        intent(5),
+        vec![(Audience::Everyone, vec![moved(crate_, 2 * M)])],
+    );
+    assert_eq!(w.notices(near).len(), 1);
+    assert_eq!(w.notices(far).len(), 1, "the far body saw it leave");
+}
+
+#[test]
+fn a_private_thing_and_one_in_a_closed_container_are_neither_named_nor_counted() {
+    let json = replica::rules::json::parse(
+        r#"{"closed": {"audience": {"rule": "creator"}, "fields": []}}"#,
+    )
+    .unwrap();
+    let mut hub = Hub::new();
+    hub.closed(&crate::closed::Closed::of(&[(
+        "n8824:chest".to_owned(),
+        json,
+    )]));
+    let mut w = World::new(hub);
+    let near = w.body(id(10), 0);
+    let chest = id(30);
+    w.edit(
+        intent(1),
+        vec![(
+            Audience::Everyone,
+            vec![create(chest, "n8824:chest", 2 * M, Audience::Everyone)],
+        )],
+    );
+    assert_eq!(w.notices(near).len(), 1, "the chest itself is in the open");
+    // A coin put in the chest, by the chest's own effect (a place is written by its parent).
+    let coin = Change::Create {
+        node: id(31),
+        kind: pinned("n8824:coin"),
+        pose: on(chest, 0),
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let private = id(40);
+    w.edit(
+        intent(2),
+        vec![
+            (Audience::Everyone, vec![coin]),
+            (
+                Audience::Of(id(77)),
+                vec![create(id(32), "n8824:note", 2 * M, Audience::Of(id(77)))],
+            ),
+        ],
+    );
+    assert!(
+        w.notices(near).is_empty(),
+        "nothing told: neither is named, neither is counted"
+    );
+    // The same edit with one open thing besides: told, the hidden ones not counted.
+    w.edit(
+        intent(3),
+        vec![
+            (
+                Audience::Of(private),
+                vec![create(id(33), "n8824:note", 2 * M, Audience::Of(private))],
+            ),
+            (
+                Audience::Everyone,
+                vec![create(id(34), "n8824:light", 2 * M, Audience::Everyone)],
+            ),
+        ],
+    );
+    let n = w.notices(near);
+    assert_eq!((n.len(), ids(&n[0], 5)), (1, vec![id(34)]));
+    assert!(!n[0].contains_key(&7), "no count of hidden things");
+}
+
+#[test]
+fn forty_things_in_one_edit_are_one_bounded_notice_with_a_count_of_the_rest() {
+    let mut w = World::new(Hub::new());
+    let near = w.body(id(10), 0);
+    let things: Vec<Id> = (0..40).map(|i| id(100 + i)).collect();
+    w.edit(
+        intent(1),
+        vec![(
+            Audience::Everyone,
+            things
+                .iter()
+                .map(|t| create(*t, "n8824:stone", 2 * M, Audience::Everyone))
+                .collect(),
+        )],
+    );
+    w.notices(near);
+    // Moved one by one: forty entries, as `sim::edit` writes moves (each by its own node), one edit.
+    let part = w.edit(
+        intent(2),
+        things
+            .iter()
+            .map(|t| (Audience::Everyone, vec![moved(*t, 3 * M)]))
+            .collect(),
+    );
+    assert_eq!(part.effects.len(), 40);
+    let n = w.notices(near);
+    assert_eq!(n.len(), 1, "one notice for one edit of forty entries");
+    assert_eq!(
+        ids(&n[0], 4),
+        things[..NAMED_MOST].to_vec(),
+        "the first, in log order"
+    );
+    assert_eq!(
+        n[0][&7],
+        Value::Uint(40 - NAMED_MOST as u64),
+        "the rest counted"
+    );
+}
+
+#[test]
+fn a_souls_own_act_tells_nothing_and_a_replay_tells_the_same() {
+    let run = || {
+        let mut w = World::new(Hub::new());
+        let near = w.body(id(10), 0);
+        let thing = id(20);
+        w.edit(
+            intent(1),
+            vec![(
+                Audience::Everyone,
+                vec![create(thing, "n8824:box", 2 * M, Audience::Everyone)],
+            )],
+        );
+        // A Soul moves the same thing: no notice.
+        let e = w.effect(
+            Actor::Soul(id(50)),
+            intent(9),
+            Audience::Everyone,
+            vec![moved(thing, 3 * M)],
+        );
+        w.tick(vec![e]);
+        w.edit(
+            intent(2),
+            vec![(Audience::Everyone, vec![Change::Remove { node: thing }])],
+        );
+        let out: Vec<Vec<u8>> = w
+            .hub
+            .drain(near)
+            .into_iter()
+            .filter(|o| o.kind == Kind::Edited)
+            .map(|o| o.bytes.to_vec())
+            .collect();
+        out
+    };
+    let a = run();
+    assert_eq!(a.len(), 2, "the place and the removal, not the Soul's move");
+    assert_eq!(a, run(), "the same bytes on a replay");
+}
