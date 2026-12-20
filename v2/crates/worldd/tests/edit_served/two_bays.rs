@@ -1605,3 +1605,96 @@ fn a_leave_while_the_hands_settle_ends_the_slide() {
         }
     }
 }
+
+/// #9084: the reasons said on crew `crew` why a kept leave waits (`souls:member-waiting`, field 2), in order.
+fn waits_said(w: &Seeded, crew: Id) -> Vec<String> {
+    logged(w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| {
+            ev.name.as_str() == "souls:member-waiting"
+                && ev.fields.get(&1) == Some(&crew.to_value())
+        })
+        .map(|ev| match ev.fields.get(&2) {
+            Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+/// #9084: a holder is a member whose hands are on the part. Souls 1 and 2 raise frame 1 into the row (unbraced, it
+/// stands only while held; one holder is enough); Soul 3, a joist in both hands, joins their crew (accepted) and holds
+/// nothing of it. Soul 1 leaves: Soul 2 still holds it. Soul 2's leave would leave it held by nobody (the helper is
+/// no holder), so it is kept: frame 1 is to be laid down by Soul 2, its last holder, alone. The row leaves no side
+/// clear to lay it on, so the wait says so once, and Soul 2 holds it on. Before, the helper counted as a holder: the
+/// leave went through at once, nothing was said, and frame 1 stood in its slot with no hands on it.
+#[test]
+fn i9084_a_helper_with_full_hands_holds_nothing_and_the_last_holder_holds_on() {
+    let mut r = Row::serve_with("i9084-helper", 3, |entries| {
+        let joist = DECK_JOIST.trim_end().strip_suffix('}').unwrap();
+        let take = r#""take": {"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}],
+            "steps": [{"step": "take"}],
+            "effects": [{"change": "reparent", "what": "this", "into": "actor_hand", "event": "taken"}]}"#;
+        let joist = format!("{joist}, \"forms\": {{{take}}}}}");
+        std::fs::write(entries.join("deck_joist.json"), joist).unwrap();
+    });
+    r.walk(
+        &(0..3)
+            .map(|s| (s, Row::at(-5_000, -6_000 + 1_200 * s as i64)))
+            .collect::<Vec<_>>(),
+        "the three to the site",
+    );
+    let (crew, _) = r.raise("frame_1", -1, (0, 1));
+    let frame = r.nodes["frame_1"];
+    let at = Row::at(-5_000, -3_600);
+    let got = r.conjure(
+        vec![r.lying(
+            1,
+            "mars:deck_joist",
+            v3(at.x + 700_000, 0, at.z),
+            Quat::IDENTITY,
+        )],
+        "a joist by Soul 3",
+    );
+    let joist = got.names[&1];
+    let got = r.hands[2].act("mars:take", joist, BTreeMap::new());
+    r.ok(&got, "Soul 3 takes the joist in both hands");
+    let (fx, fz) = (r.plan.x("frame_1"), r.plan.z("frame_1"));
+    r.walk(&[(2, Row::at(fx + 1_500, fz))], "Soul 3 beside the frame");
+    let got = r.hands[2].act("activity:join", crew, BTreeMap::new());
+    r.ok(&got, "Soul 3 joins with the joist in hand");
+    r.leave(0, crew, "one holder is enough");
+    let seated = where_is(&r.w, frame);
+    let holder = body_of(&r.w, r.w.souls[1]);
+    r.hands[1].send("activity:leave", crew, BTreeMap::new());
+    pass(&r.w, Duration::from_secs(5));
+    let said = waits_said(&r.w, crew);
+    let held = r.holds(crew).expect("the crew's holds");
+    println!(
+        "#9084 Soul 2 asks to leave, Soul 3 beside the frame: said {said:?}; frame 1 in {:?}; held by {:?}",
+        where_is(&r.w, frame),
+        held.holds.iter().map(|h| h.body).collect::<Vec<_>>()
+    );
+    // Kept, the frame held by its last holder: Soul 3 stands where it would be laid, and the wait says so.
+    assert_eq!(
+        said,
+        vec!["laydown.no-room".to_owned()],
+        "the wait names its cause"
+    );
+    assert_eq!(
+        where_is(&r.w, frame),
+        seated,
+        "frame 1 still standing in its slot"
+    );
+    assert_eq!(
+        held.holds.iter().map(|h| h.body).collect::<Vec<_>>(),
+        vec![holder],
+        "held by Soul 2, never by the helper"
+    );
+    assert_eq!(
+        where_is(&r.w, joist).0,
+        Some(body_of(&r.w, r.w.souls[2])),
+        "the joist still in Soul 3's hands"
+    );
+}

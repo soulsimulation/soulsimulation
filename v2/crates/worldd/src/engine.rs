@@ -1834,6 +1834,11 @@ fn hands_free(
     Ok(())
 }
 
+/// #9084: whether `body`'s hands are on `part` with its crew ([`sim::slots::hands::on_load`]).
+fn holds_part(tree: &Tree, body: Id, part: Id) -> bool {
+    sim::slots::hands::on_load(tree, body).is_some_and(|on| on.load == part)
+}
+
 /// Whether crew `activity` carries a load: lifted, or its lift or landing being written (#7128).
 fn carrying<V, W, X>(
     carries: &BTreeMap<Id, V>,
@@ -3457,17 +3462,21 @@ impl Engine {
                 // A lone holder of a seated part lays it down beside its bay (0.135 A2): it cannot carry it alone, and
                 // B18 would keep it holding the part for good. Alone counts the members whose bodies are in the world
                 // (a retired one leaves the crew, `Engine::holder_retired`; a body taken out at a restart has none).
+                // #9084: a kept leave's lay-down counts only the members whose hands are on the part: a helper that
+                // joined with its hands full is no holder, so the last holder lays the part down alone.
+                let kept_step = self.leave_waits.contains_key(&a.id);
                 if a.verb == Verb::Unseat
                     && let Some(activity) = a.target
                     && let Some(members) = self.activities.members(activity)
+                    && let Ok(part) = param_id(&a.params, 1, "take-needs-a-part")
                     && let [m] = members
                         .iter()
                         .filter(|m| c.body(m.body).is_some())
+                        .filter(|m| !kept_step || holds_part(&tree, m.body, part))
                         .collect::<Vec<_>>()
                         .as_slice()
                     && m.body == a.body
                 {
-                    let part = param_id(&a.params, 1, "take-needs-a-part")?;
                     return self.lay_down(
                         &mut tree,
                         c,
@@ -3495,6 +3504,25 @@ impl Engine {
                 if !members.iter().any(|m| m.body == a.body) {
                     return Err(refusal("not-a-member", show(a.body)));
                 }
+                // #9084: a kept leave's lay-down is carried by the members whose hands are on the part, never by a
+                // helper that holds nothing of it (its hands may be full).
+                let holders: Vec<_>;
+                let members = match (a.verb, kept_step) {
+                    (Verb::Unseat, true) => {
+                        let part = param_id(&a.params, 1, "take-needs-a-part")?;
+                        holders = members
+                            .iter()
+                            .filter(|m| holds_part(&tree, m.body, part))
+                            .cloned()
+                            .collect();
+                        if holders.is_empty() {
+                            members
+                        } else {
+                            holders.as_slice()
+                        }
+                    }
+                    _ => members,
+                };
                 // A crew of any size the carry takes (0.135 C5): its first two are its front and back, its sides
                 // walk beside the part.
                 let (front, back) = match members {
