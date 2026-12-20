@@ -99,6 +99,27 @@ fn median(mut v: Vec<f64>) -> f64 {
     v[v.len() / 2]
 }
 
+/// `[index, apply]`, µs, of one part on `state`.
+fn step(
+    header: &Header,
+    ix: &mut Indexer,
+    state: &mut State,
+    by: Actor,
+    what: Vec<Entry>,
+) -> [f64; 2] {
+    let p = Part::read(&part(header, state.next, 1_000_000, by, what)).expect("a part");
+    let t0 = Instant::now();
+    let unseen = ix.unseen(&p.effects, state);
+    let t1 = Instant::now();
+    for e in &p.effects {
+        state.apply_entry(header, e).expect("applies");
+    }
+    let t2 = Instant::now();
+    ix.feed(&p.effects, &unseen, state).expect("indexed");
+    let us = |d: std::time::Duration| d.as_secs_f64() * 1e6;
+    [us(t1 - t0) + us(t2.elapsed()), us(t2 - t1)]
+}
+
 
 fn main() {
     use replica::stream::public::{Projection, project, touched};
@@ -150,6 +171,20 @@ fn main() {
             to.push(t.elapsed().as_secs_f64() * 1e3);
         }
     }
+    // The index, on this world: µs [index, apply] of a carry part.
+    let mut ix = Indexer::new(Redactions::default(), ClosedKinds::default());
+    let mut s2 = state.clone();
+    let mut idx = vec![];
+    for n in 100..140 {
+        let to_ = [(own(BODIES[0]), Some(1)), (header.zone, None)][n as usize % 2];
+        idx.push(step(&header, &mut ix, &mut s2, Actor::Soul(soul(1)), carry(&header, n, to_, false)));
+    }
+    println!("index of a carry part µs {:.1}, its apply µs {:.1}", median(idx.iter().map(|x| x[0]).collect()), median(idx.iter().map(|x| x[1]).collect()));
+    let (mut lv, mut ar) = (vec![], vec![]);
+    for (i, x) in ta.iter().enumerate() {
+        if i % 2 == 0 { lv.push(*x) } else { ar.push(*x) }
+    }
+    println!("state apply: leave {:.2} ms, arrive {:.2} ms; rows: {:?}", median(lv), median(ar), &tr[..4]);
     println!(
         "per effect ms: tree apply (part) {:.2}, state clone {:.2}, state apply {:.2}, touched+rows {:.3}, commit+observe+digest {:.2}",
         median(tt), median(tc), median(ta), median(tr), median(to)
