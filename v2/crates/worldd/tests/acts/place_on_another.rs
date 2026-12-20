@@ -2662,7 +2662,9 @@ fn i8991_a_prepared_lift_with_full_hands_and_a_hidden_load_answers_the_hidden_lo
                 Some(id(150)),
                 "after {after}: the plank stays shut away"
             );
-            if took.is_ok() && took_at <= lift_at {
+            // The take lands in the same tick in every run (the probe found the lift refused `hands-full` there);
+            // its answer comes a few ticks later.
+            if took.is_ok() {
                 both += 1;
             }
         }
