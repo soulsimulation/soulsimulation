@@ -3955,6 +3955,80 @@ pub fn level_part(a: Vec3, c: Vec3, y: i64) -> Option<(Vec3, Vec3)> {
     Some((at(lo), at(hi)))
 }
 
+/// Point `p` of the open ground's plan (µm, the frame of the open ground `ground`; its height is not read) in the frame
+/// of floor `node`, at y 0: the inverse of the floor's move to the ground's frame.
+fn plan_in(tree: &Tree, ground: Id, node: Id, p: Vec3) -> Option<Vec3> {
+    let ground = tree.handle(ground)?;
+    let x = xform_to(tree, tree.handle(node)?, ground).ok()?;
+    let [w, qx, qy, qz] = x.rot.parts();
+    Quat::new(w, -qx, -qy, -qz)
+        .or_else(|_| Quat::new(-w, qx, qy, qz))
+        .ok()?
+        .rotate(Vec3::new(p.x, 0, p.z).minus(x.pos).ok()?)
+        .ok()
+}
+
+/// The levels a body may stand on at a point of the open ground's plan, as one size's map has them: the one reading of
+/// a walk's level rule ([`View::level_under`]), for a walker's own view and for the spot tables' ground
+/// ([`Ground::walk_ends_on`], #8964).
+struct Levels<'a> {
+    tree: &'a Tree,
+    map: &'a Map,
+    surfaces: &'a BTreeMap<Id, Surface>,
+    ground: Id,
+}
+
+impl Levels<'_> {
+    /// [`View::level_under`] for a walker standing at `from` (a node and the point in its frame) whose map mask is
+    /// `has`, with the key it chose by: whether the walk may not reach it, and its height's gap from the walker's own
+    /// level (µm). `terrain` is the open ground's height at a point of its plan, as a body stands there.
+    fn keyed(
+        &self,
+        from: (Id, Vec3),
+        has: Mask,
+        p: Vec3,
+        terrain: impl Fn(Vec3) -> i64,
+    ) -> Option<(bool, i64, Id, Vec3)> {
+        let ground = self.tree.handle(self.ground)?;
+        let height = |node: Id, at: Vec3| -> Option<i64> {
+            let x = xform_to(self.tree, self.tree.handle(node)?, ground).ok()?;
+            Some(x.point(at).ok()?.y)
+        };
+        let own = height(from.0, from.1)?;
+        // Where its walk leaves from: a level the map joins to it by no portal or link is not one it walks to.
+        let start = self.map.spot_near(from.0, from.1, AT_EDGE);
+        let joined = |s: &Spot| start.is_none_or(|a| self.map.may_reach(a.piece, s.piece));
+        // The nearest level its walk may reach, else (none joined to it: a pocket of ground walled in) the nearest of
+        // all, which the walk then goes as near to as it can, as before.
+        let mut best: Option<(bool, i64, Id, Vec3)> = None;
+        let mut keep = |node: Id, s: Spot, y: i64| {
+            let gap = (y - own).abs();
+            let at = Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000);
+            let far = !joined(&s);
+            if best.is_none_or(|(f, g, ..)| (far, gap) < (f, g)) {
+                best = Some((far, gap, node, at));
+            }
+        };
+        if let Some(s) = self.map.spot_for(self.ground, Vec3::new(p.x, 0, p.z), has) {
+            // The open ground's pieces are a plan at 0; a body there stands on its terrain (#3227).
+            let y = terrain(Vec3::new(s.at[0] * 1000, 0, s.at[2] * 1000));
+            keep(self.ground, s, y);
+        }
+        for &node in self.surfaces.keys() {
+            if node == self.ground || !self.map.is_floor(node) {
+                continue;
+            }
+            let Some(local) = plan_in(self.tree, self.ground, node, p) else {
+                continue;
+            };
+            if let Some(s) = self.map.spot(node, local) {
+                keep(node, s, self.map.world(s.piece, s.at)[1] * 1000);
+            }
+        }
+        best
+    }
+}
+
 /// The town as the spot tables read it (N9): N5's map for walkable ground and routes, N6's surfaces for a straight
 /// walk, N4's links for doorways and stairs.
 struct Grounds<'a> {
@@ -4083,6 +4157,31 @@ impl Ground for Grounds<'_> {
 
     fn in_passage_itself(&self, node: Id, p: Vec3) -> bool {
         self.passage_within(node, p, Size::Standard)
+    }
+
+    fn walk_ends_on(&self, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
+        if node != self.ground {
+            return true;
+        }
+        let frame = Frame {
+            node: self.ground,
+            slot: None,
+        };
+        let terrain = |at: Vec3| {
+            self.surfaces
+                .get(&self.ground)
+                .and_then(|g| g.place(self.ground, frame, at, Quat::IDENTITY).ok())
+                .map_or(0, |b| b.pose.position.y)
+        };
+        let levels = Levels {
+            tree: self.tree,
+            map: self.map.get(),
+            surfaces: self.surfaces,
+            ground: self.ground,
+        };
+        levels
+            .keyed(from, super::water::WALKER, p, terrain)
+            .is_none_or(|(_, _, level, _)| level == node)
     }
 
     fn mouth(&self, node: Id, p: Vec3) -> bool {
@@ -4847,68 +4946,30 @@ impl<'a> View<'a> {
     /// [`View::level_under`] with the key it chose by: whether the walk may not reach it, and its height's gap from
     /// the body's own level (µm).
     fn level_keyed(&self, body: &Body, p: Vec3) -> Option<(bool, i64, Id, Vec3)> {
-        let ground = self.tree.handle(self.ground)?;
-        let height = |node: Id, at: Vec3| -> Option<i64> {
-            let x = xform_to(self.tree, self.tree.handle(node)?, ground).ok()?;
-            Some(x.point(at).ok()?.y)
-        };
-        let own = height(node_of(body), body.pose.position)?;
         let (has, _) = self.wet(body);
-        // Where its walk leaves from: a level the map joins to it by no portal or link is not one it walks to.
-        let start = self
-            .map
-            .spot_near(node_of(body), body.pose.position, AT_EDGE);
-        let joined = |s: &Spot| start.is_none_or(|a| self.map.may_reach(a.piece, s.piece));
-        // The nearest level its walk may reach, else (none joined to it: a pocket of ground walled in) the nearest of
-        // all, which the walk then goes as near to as it can, as before.
-        let mut best: Option<(bool, i64, Id, Vec3)> = None;
-        let mut keep = |node: Id, s: Spot, y: i64| {
-            let gap = (y - own).abs();
-            let at = Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000);
-            let far = !joined(&s);
-            if best.is_none_or(|(f, g, ..)| (far, gap) < (f, g)) {
-                best = Some((far, gap, node, at));
-            }
-        };
-        if let Some(s) = self.map.spot_for(self.ground, Vec3::new(p.x, 0, p.z), has) {
-            // The open ground's pieces are a plan at 0; a body there stands on its terrain (#3227).
-            let at = Vec3::new(s.at[0] * 1000, 0, s.at[2] * 1000);
+        let terrain = |at: Vec3| {
             let frame = Frame {
                 node: self.ground,
                 slot: None,
             };
-            let y = self
-                .surfaces
+            self.surfaces
                 .get(&self.ground)
                 .and_then(|g| g.place(body.id, frame, at, body.pose.orientation).ok())
-                .map_or(0, |b| b.pose.position.y);
-            keep(self.ground, s, y);
-        }
-        for &node in self.surfaces.keys() {
-            if node == self.ground || !self.map.is_floor(node) {
-                continue;
-            }
-            let Some(local) = self.plan_in(node, p) else {
-                continue;
-            };
-            if let Some(s) = self.map.spot(node, local) {
-                keep(node, s, self.map.world(s.piece, s.at)[1] * 1000);
-            }
-        }
-        best
+                .map_or(0, |b| b.pose.position.y)
+        };
+        let levels = Levels {
+            tree: self.tree,
+            map: self.map,
+            surfaces: self.surfaces,
+            ground: self.ground,
+        };
+        levels.keyed((node_of(body), body.pose.position), has, p, terrain)
     }
 
     /// Point `p` of the open ground's plan (µm, the ground's frame; its height is not read) in the frame of floor
     /// `node`, at y 0: the inverse of the floor's move to the ground's frame.
     fn plan_in(&self, node: Id, p: Vec3) -> Option<Vec3> {
-        let ground = self.tree.handle(self.ground)?;
-        let x = xform_to(self.tree, self.tree.handle(node)?, ground).ok()?;
-        let [w, qx, qy, qz] = x.rot.parts();
-        Quat::new(w, -qx, -qy, -qz)
-            .or_else(|_| Quat::new(-w, qx, qy, qz))
-            .ok()?
-            .rotate(Vec3::new(p.x, 0, p.z).minus(x.pos).ok()?)
-            .ok()
+        plan_in(self.tree, self.ground, node, p)
     }
 
     /// Where a walk to point `p` of the open ground goes when no ground a body may stand on lies at `p` itself

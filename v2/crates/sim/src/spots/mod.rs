@@ -432,6 +432,15 @@ pub trait Ground {
     fn overflow_at(&self, _node: Id, _p: Vec3) -> Vec<(Id, Vec3)> {
         Vec::new()
     }
+    /// Whether a walk by a body standing at `from` (a node and the point in its frame, height included) to point `p`
+    /// of `node` ends on `node` (#8964). A point of the open ground is walked to on the level the walk's own rule picks
+    /// at that point of its plan (`walk::View::level_under`: of the open ground and the floors over it there, the one
+    /// nearest the walker's own level that its walk may reach), so from a deck a point on the ground under that deck
+    /// is walked to on the deck. A point of any other node is walked to on that node. Map lookups only, no route
+    /// search. A ground that cannot tell says `true`.
+    fn walk_ends_on(&self, _from: (Id, Vec3), _node: Id, _p: Vec3) -> bool {
+        true
+    }
     /// Where an asker at `p` on `node` leaves from: where it stands, else the nearest point of the walkable ground
     /// within the walk's own reach of it (a body pressed on an obstacle's edge, its centre a hair off the ground), as
     /// [`Ground::stand`] gives it; `None` when there is none. The default: [`Ground::stand`].
