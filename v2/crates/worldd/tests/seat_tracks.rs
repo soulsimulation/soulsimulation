@@ -818,6 +818,22 @@ fn a_sit_through_a_body_standing_in_the_way_waits_and_that_body_is_told_once() {
         Some(&replica::encode::Value::Uint((b.sit_waits[0].1) as u64)),
         "5: until"
     );
+    // #8941: 6 the place the waiter's line runs to (the chair's place, not its middle), on the floor both stand on.
+    let to = f
+        .get(&6)
+        .and_then(replica::intents::Stand::from_value)
+        .expect("6: the place's point");
+    assert_eq!(
+        to.at,
+        [seat().x, seat().y, seat().z],
+        "6: the place's point"
+    );
+    assert_eq!(
+        to.on,
+        pose(&b).frame.node,
+        "6: on the floor the waiter stands on"
+    );
+    assert!(!to.again && !to.carried, "6: no ask again, a walk target");
     assert_eq!(b.sit_waits.len(), 1, "the one who waits is told once");
     let (intent, until, words) = b.sit_waits[0].clone();
     assert_eq!(intent, id(101));

@@ -91,6 +91,24 @@ impl Where for World<'_> {
             .way_of(c, body, thing)
             .and_then(|(by, moving)| (!moving && !self.hidden(by, body)).then_some(by))
     }
+    fn way_named(
+        &self,
+        c: &sim::controller::Controller,
+        body: Id,
+        thing: Id,
+    ) -> (bool, Option<(Id, Vec3)>) {
+        // #8995: the same rule as a waiting sit's make-way (#8941): neither the thing nor the place is named where the
+        // thing, or the place's floor, is a closed container or in one.
+        let to = self
+            .slots
+            .free(c, body, thing)
+            .and_then(|s| self.slots.way_to(thing, s));
+        let place = crate::unstick::place_shown(self.closed, self.tree, thing, to);
+        (
+            crate::unstick::thing_shown(self.closed, self.tree, thing),
+            to.filter(|_| place),
+        )
+    }
 }
 impl World<'_> {
     /// Whether either of two bodies is kept from the other by the closed kinds' one rule.

@@ -1166,6 +1166,7 @@ impl Town {
             ground,
             surfaces,
             passages,
+            water,
             ..
         } = self;
         let tree: &Tree = tree;
@@ -1178,6 +1179,7 @@ impl Town {
             passages,
             door: None,
             mouths: true,
+            water: Some(&*water),
         };
         f(tree, &mut g)
     }
@@ -4041,6 +4043,9 @@ struct Grounds<'a> {
     passages: &'a Passages,
     /// A door whose own doorway is not a passage here ([`in_passage_but`]).
     door: Option<Id>,
+    /// Each body's abilities and the water's grounds (#3225): a standard body's ground only; other classes never leave
+    /// dry ground.
+    water: Option<&'a Water>,
     /// Whether a place at a doorway's mouth may be told ([`Ground::mouth`]); off, a form's walk tries only places clear
     /// of every passage (the planner's first passes, [`View::stand_near_shape`]).
     mouths: bool,
@@ -4101,10 +4106,10 @@ impl ClassGround for ClassGrounds<'_> {
             .map(|g| g.overflow_at(node, p))
             .unwrap_or_default()
     }
-    fn walk_ends_on(&self, size: Size, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
+    fn walk_ends_on(&self, size: Size, body: Id, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
         self.0
             .get(&size)
-            .is_none_or(|g| g.walk_ends_on(from, node, p))
+            .is_none_or(|g| g.walk_ends_on(body, from, node, p))
     }
     fn start(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         self.0.get(&size)?.start(node, p)
@@ -4115,6 +4120,11 @@ impl Grounds<'_> {
     /// Whether a body of class `size` standing at `p` (µm, `node`'s frame) would be in a doorway or on a stair: within
     /// [`CLEAR`] of a link's end or of its width along its line, as a walker is kept (A3: no standing place narrows a
     /// doorway or a stair for others; #5254).
+    /// `body`'s abilities, as its own walk has them ([`View`]'s `wet`): a walker's where the town keeps none.
+    fn has(&self, body: Id) -> Mask {
+        self.water.map_or(super::water::WALKER, |w| w.has(body))
+    }
+
     fn passage_within(&self, node: Id, p: Vec3, _size: Size) -> bool {
         passage_named(
             self.buildings,
@@ -4149,6 +4159,11 @@ impl Ground for Grounds<'_> {
         })
     }
 
+    /// A spot is at the point asked, in whole mm ([`Map::spot_for`]).
+    fn stands_where_asked(&self) -> bool {
+        true
+    }
+
     fn passage(&self, node: Id, p: Vec3) -> bool {
         in_passage_indexed(
             self.buildings,
@@ -4164,7 +4179,7 @@ impl Ground for Grounds<'_> {
         self.passage_within(node, p, Size::Standard)
     }
 
-    fn walk_ends_on(&self, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
+    fn walk_ends_on(&self, body: Id, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
         if node != self.ground {
             return true;
         }
@@ -4185,7 +4200,7 @@ impl Ground for Grounds<'_> {
             ground: self.ground,
         };
         levels
-            .keyed(from, super::water::WALKER, p, terrain)
+            .keyed(from, self.has(body), p, terrain)
             .is_none_or(|(_, _, level, _)| level == node)
     }
 
@@ -4318,6 +4333,7 @@ impl World for Town {
             surfaces,
             classes,
             passages,
+            water,
             ..
         } = self;
         let mut gs = BTreeMap::new();
@@ -4332,6 +4348,7 @@ impl World for Town {
                 passages,
                 door: None,
                 mouths: false,
+                water: Some(&*water),
             },
         );
         for (&size, g) in classes {
@@ -4346,6 +4363,7 @@ impl World for Town {
                     passages: &g.passages,
                     door: None,
                     mouths: false,
+                    water: None,
                 },
             );
         }
@@ -4882,6 +4900,25 @@ impl<'a> View<'a> {
         sealed_on(self.map, self.entry, node, at)
     }
 
+    /// The town's buildings, as this view reads them: borrowed, so a caller that asks the view its questions and reads
+    /// the buildings beside them copies none (#8943).
+    pub fn buildings(&self) -> &'a [Building] {
+        self.buildings
+    }
+
+    /// Whether `p` (µm, `node`'s frame) lies in a doorway's clearance or on a stair ([`in_passage`] with no boxes):
+    /// only the links with an end on `node` are tested, through the town's index of them ([`Passages`]), the same
+    /// answer as testing every link of every building, as a link with no end on `node` is in no passage there (#8943).
+    /// No building is skipped by its box on the open ground, as [`in_passage`] with no boxes skips none.
+    pub fn in_passage(&self, node: Id, p: Vec3) -> bool {
+        let links = self.passages.on.get(&node).map_or(&[][..], |v| &v[..]);
+        links.iter().any(|&(bi, li)| {
+            let b = &self.buildings[bi as usize];
+            let l = &b.links[li as usize];
+            link_passage(b, l, self.ground, node, p, None, false, CLEARS) != Lies::Clear
+        })
+    }
+
     /// Whether this view's body size has dry ground at `at` (µm, `node`'s frame) on its walk map: the spot a walk's
     /// route ends at ([`Map::spot_for`], no water abilities), so a walk there is not refused `destination-gone` for
     /// want of one (#7671). One lookup, no route search.
@@ -5080,6 +5117,7 @@ impl<'a> View<'a> {
             passages: self.passages,
             door: None,
             mouths: false,
+            water: self.water,
         };
         crate::spots::beside(&mut g, node, p, to)
     }
@@ -5112,6 +5150,7 @@ impl<'a> View<'a> {
             passages: self.passages,
             door,
             mouths,
+            water: self.water,
         };
         match ring {
             Some((ring, on)) => {
@@ -5213,6 +5252,7 @@ impl<'a> View<'a> {
             passages: self.passages,
             door,
             mouths: true,
+            water: self.water,
         };
         crate::spots::within_any(&mut g, Target::new(node, at), reach)
     }

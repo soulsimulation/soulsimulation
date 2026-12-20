@@ -156,11 +156,17 @@ on. When a carrier is more than half a metre off its place (`engine::HELD_UP`, h
 the other against the span at the lift or take, a side's drift from its place) and further off than when the walk began,
 the leader's walk stops, refused `souls:crew-held-up`, and the carriers' orders are cancelled (`Engine::held_up`, read in
 worldd's `keep_carry_orders`). Nothing is set down: the crew keeps holding its load, and any member may walk it another
-way or leave. The refusal names the carrier, how far off its place it is, where it stands and where its place is, the
-thing in its straight way (or `nothing in its way`), and the next step: a metre square to the load either side of the
-leader, clear of that thing, then on. Past 1 m the carry still breaks off `souls:carriers-apart` as above, with the same
+way or leave. The refusal names the carrier, how far off its place it is, where it stands and where its place is,
+what is in its straight way, and the next step. What is in its way is a thing, else the nearest body there (#8998),
+named as the hiding rule allows: a body in a closed container is told as the outermost closed container it is in; with
+neither it says `nothing in its way`. The next step is a point a metre or two square to the load either side of the
+leader, or back, or one to three metres short of the walk's goal, whose way keeps the load clear of every box and each
+carrier clear of every other body, then on. Where the ground's geometry is not read the same search runs with no boxes,
+and the words say so (`(clear of bodies; walls here not read)`). When no point is clear, none is told and the next step
+is to set the load down (`no point to carry it to is clear; next: carry set-down <crew>`). Past 1 m the carry still breaks off `souls:carriers-apart` as above, with the same
 facts in its refusal, where the load was set down and `next: part take <crew> <part>`; its `souls:carry-set-down` adds
-fields 4 (the carrier), 5 (how far off its place, µm) and 6 (the thing in its way, absent when none).
+fields 4 (the carrier), 5 (how far off its place, µm) and 6 (what is in its way: a thing, a body, or the closed
+container a body is in; absent when none).
 
 **Seated parts are in the crew's way (#5571).** A part lower than a step where it lies (a beam, a 2x4, a rail) has no
 walk outline of its own, so seated in a slot at knee or chest height it is in no walker's map. A creator's live place
