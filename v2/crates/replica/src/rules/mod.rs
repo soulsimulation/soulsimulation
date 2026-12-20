@@ -1762,6 +1762,41 @@ impl<'a> Rules<'a> {
         let asked = has(forms, &current);
         let role = asked.and_then(who_link);
         let keeps_role = role.is_none() || asked.is_some_and(|f| !loses_role(f, role));
+        // #8934: a form that needs held a kind this act needs held by nobody is no fix to one who holds none, when no
+        // thing of that kind lies loose anywhere in the state: there is none to pick up and start it with (a card
+        // table's give_back, to one who holds no table hand, with none lying about). With one loose, take it, then the
+        // form is the way (d4); to one who holds it (this act refused `holding_kind`), it is too. The loose lists are
+        // scanned for the fix only, not the verdict, so they are not added to what was read.
+        let plain = |k: &str| k.split('@').next().unwrap_or(k).to_owned();
+        let hand_kinds = |f: Option<&Value>, key: &str| -> Vec<String> {
+            f.and_then(|f| f.get("needs"))
+                .and_then(Value::arr)
+                .unwrap_or(&[])
+                .iter()
+                .filter(|m| m.get("need").and_then(Value::str) == Some("hand"))
+                .filter_map(|m| m.get(key).and_then(Value::str).map(plain))
+                .collect()
+        };
+        let nodes = self.nodes();
+        let loose: Vec<String> = nodes
+            .and_then(Value::obj)
+            .unwrap_or(&[])
+            .iter()
+            .flat_map(|(_, n)| n.get("loose").and_then(Value::arr).unwrap_or(&[]))
+            .filter_map(|id| {
+                let id = id.str()?;
+                has(has(nodes, id), "kind").and_then(Value::str).map(plain)
+            })
+            .collect();
+        let held_by_none: Vec<String> = hand_kinds(asked, "holds_none")
+            .into_iter()
+            .filter(|k| !loose.contains(k))
+            .collect();
+        let barred = |f: &Value| {
+            hand_kinds(Some(f), "holds")
+                .iter()
+                .any(|k| held_by_none.contains(k))
+        };
         let mut first = Value::Null;
         let mut instead = Value::Null;
         for name in sorted(forms) {
@@ -1769,6 +1804,7 @@ impl<'a> Rules<'a> {
             if name == current
                 || f.get("starts").and_then(Value::str) != Some("act")
                 || !self.fix_ready(entry, f)
+                || (barred(f) && !self.hands_ready(f))
                 || !f
                     .get("effects")
                     .and_then(Value::arr)

@@ -124,10 +124,12 @@ fn available(slots: &Slots, thing: Id) -> bool {
 }
 
 /// #8871: whether nobody can stand at any place of `thing` to take it ([`Slots::no_ground`]): a queue for it would wait
-/// for good, as no place of it is offered until its thing, or what stands in the way, moves.
+/// for good, as no place of it is offered until its thing, or what stands in the way, moves. A place that waits to be
+/// judged again, asked for (#9009, [`Slots::judging`]), is not known to have no ground.
 fn no_ground_at_all(slots: &Slots, thing: Id) -> bool {
     let mut of = slots.places_of(thing).peekable();
-    of.peek().is_some() && of.all(|p| slots.no_ground(thing, p.place.slot))
+    of.peek().is_some()
+        && of.all(|p| slots.no_ground(thing, p.place.slot) && !slots.judging(thing, p.place.slot))
 }
 
 /// `body` is resolved by the authenticated actor's world membership, never taken from the submitted field. The closed

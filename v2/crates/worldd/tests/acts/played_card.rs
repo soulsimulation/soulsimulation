@@ -3,7 +3,9 @@
 //! step writes one end of a move without the other: over a round, a player who leaves in the middle by the table's own
 //! leave or by rising, one who comes in late, a deal after the round, a hand played empty and drawn again, and a
 //! restart. `cargo test -p worldd --test acts played_card -- --nocapture`.
-use super::table_leave::{Game, Shut, held_by, holders, member, seated, start_of, table_at};
+use super::table_leave::{
+    Game, Shut, held_by, holders, member, seated, second_table, start_of, table_at,
+};
 use super::*;
 
 /// How many cards `node` holds (the count's number, 28, is the same on the table and on a hand), `or` with none said.
@@ -1035,4 +1037,54 @@ fn i9055_a_queues_record_is_its_own_bodys_where_its_thing_is_closed_and_a_restar
         );
         g.world.stop();
     }
+}
+
+/// `k`'s act `verb` at `table` is refused and moves no card; the words it is refused with.
+fn refused_at(g: &mut Game, k: usize, verb: &str, table: Id) -> String {
+    let was = cards(&g.now());
+    let mut a = g.all_said(vec![(k, verb, Some(table), BTreeMap::new())], 200);
+    let why = a.remove(0).expect_err("refused");
+    println!("#8934 {verb}: {why}");
+    assert_eq!(cards(&g.now()), was, "{verb}: nothing moved");
+    why
+}
+
+/// #8934, the design's "a hand from a second table at a full pack": one who left the first table holding two cards (the
+/// pack had no room for them) asks to sit in at a second table whose pack is full. It is refused by name, holding a
+/// table hand already, with `sit_back_in` as the step; `give_back` there is refused, as the full pack has no room; and
+/// the step told works: it sits in at the second table with the hand it holds, dealt none.
+#[test]
+fn i8934_a_hand_from_a_second_table_at_a_full_pack_is_refused_with_a_way_that_works() {
+    let mut g = Game::two_tables(BTreeMap::from([
+        (28, Value::Uint(50)),
+        (30, Value::Uint(4)),
+    ]));
+    g.ok(0, "test:sit_in", 200);
+    g.ok(0, "test:deal", 20);
+    g.ok(0, "test:leave", 200);
+    let kept = held_by(&g.now(), member(0));
+    assert_eq!(kept.len(), 1, "it left holding a hand");
+    assert_eq!(count(&g.now(), kept[0], 28, 0), 2, "of two cards");
+    let other = second_table();
+    let why = refused_at(&mut g, 0, "test:sit_in", other);
+    assert!(why.starts_with("holding_kind: "), "{why}");
+    assert!(why.contains("sit_back_in sits you in with it"), "{why}");
+    assert!(why.ends_with("next: sit_back_in"), "{why}");
+    let back = refused_at(&mut g, 0, "test:give_back", other);
+    assert!(back.starts_with("no_room: "), "{back}");
+    let a = g.all(
+        vec![(0, "test:sit_back_in", Some(other), BTreeMap::new())],
+        400,
+    );
+    assert!(a[0].is_ok(), "the step told: {a:?}");
+    let r = g.now();
+    let t = r.tree();
+    let on = t
+        .handle(member(0))
+        .and_then(|h| t.node(h))
+        .expect("the body");
+    assert_eq!(on.parent(), Some(other), "seated at the second table");
+    assert_eq!(held_by(&r, member(0)), kept, "with the hand it holds");
+    assert_eq!(count(&r, other, 28, 52), 52, "and dealt none");
+    g.world.stop();
 }

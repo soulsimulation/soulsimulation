@@ -295,8 +295,8 @@ slot) with the stance the request named. Postures are the controller's stance in
 Neither is a jump (P4d). Over the sit's start-up the world glides the body from where it stands onto its place in the
 seat (`Controller::glide`: a short straight move of the root by a time, eased `u²(3 - 2u)`, with no driver), so
 contact finds it there; from the rise's contact it glides it to the stand point over `slots::STEP_OFF` (0.6 s, as
-long as a sit's lowering), or as long as a walk takes over a longer step (`slots::step_off_time`, #6823: a boat's
-seat and the bank it is boarded from), outlasting the rise's move: a walk asked meanwhile waits for the landing. The feet's
+long as a sit's lowering), or for a longer step 1.5 times as long as a walk takes over it, so at its fastest it moves
+at a walk (`slots::step_off_time`, #6823: a boat's seat and the bank it is boarded from; #9030), outlasting the rise's move: a walk asked meanwhile waits for the landing. The feet's
 support stays the floor throughout. Each glide's line is a way out, as a climb out's is; where it is not (a chair
 pushed under a table) the body is handed over at contact as before. A body that stood in a standing slot (its point
 is where the feet are, perhaps raised: a lectern 100 mm, a phone box 120 mm, a stage 940 mm) is neither glided nor
@@ -475,7 +475,7 @@ world opened again starts a new run: each place is offered, as if somebody could
 sit, a lie or a walk at any rank, an order at its intake) are judged first, by the same rule, beyond the tick's
 lookups if need be, and what they cost is taken from what the tick has left. So an answer about a named thing never
 rests on an answer its place waits to have judged again. An intent that names no thing (a seat by kind, a bare act
-word) still picks among the places as they are marked, and so does what a view lists as offered. A
+word) still picks among the places as they are marked, and so does what a view lists as offered. Those judged for intents are bounded too (#9009, `ASKED_LOOKS`, 32 lookups a tick, the calls of one tick together): a place asked for past that waits its turn and is neither offered nor refused on its old answer, but refused `place-judging` by name, with the next step to ask again in a moment, until it is judged. Places asked for are taken in their turns, so one asked tick after tick is never passed over; a queue for a thing whose place so waits is woken when it is judged, and is never ended `place-no-ground` on the old answer meanwhile. A
 place whose thing moves on a course is never looked at. A queue for a thing nobody can stand at any place of is refused `place-no-ground` at once,
 and one already in its line when the last place loses its ground ends so (`worldd::orders`), not left to wait.
 
