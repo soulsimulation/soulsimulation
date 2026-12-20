@@ -4271,20 +4271,31 @@ pub(crate) fn running_step(tree: &Tree, kinds: &Json, node: Id, now: Micros) -> 
         .ok()
 }
 
-/// A step `step` in the zone's frame as seen in node `frame`'s frame: turned back by every turn above it (a seat's run
-/// moves a point and never turns it, so a place moved by it is its still place plus this).
+/// A step `step` in the zone's frame as seen in node `frame`'s frame: turned back by every turn above it, `frame`'s own
+/// place's included, as [`carried`] turns a point of `frame`'s frame into the zone's (a seat's run moves a point and
+/// never turns it, so a place moved by it is its still place plus this). Only the turns are composed: a slot its parent
+/// gives no point for (a body in a seat that runs, a carried load) moves nothing and turns nothing.
 fn step_in(tree: &Tree, frame: Id, step: Vec3) -> Option<Vec3> {
     if step == Vec3::ZERO {
         return Some(step);
     }
-    let rot = sim::ground::scene::xform_to(tree, tree.handle(frame)?, tree.root())
-        .ok()?
-        .rot;
-    let [w, x, y, z] = rot.parts();
-    let back = replica::pose::Quat::new(w, -x, -y, -z)
-        .or_else(|_| replica::pose::Quat::new(-w, x, y, z))
-        .ok()?;
-    back.rotate(step).ok()
+    let mut turns = Vec::new();
+    let mut up = Some(frame);
+    for _ in 0..64 {
+        let Some(at) = up else { break };
+        let n = tree.node(tree.handle(at)?)?;
+        if let Some(place) = n.place() {
+            turns.push(place.orientation);
+        }
+        up = n.parent();
+    }
+    if up.is_some() {
+        return None;
+    }
+    turns
+        .iter()
+        .rev()
+        .try_fold(step, |v, turn| turn.unrotate(v).ok())
 }
 
 /// Where intake measures body `body` from, in the zone's frame: one the tree holds in a slot at `body_at` ([`body_where`],

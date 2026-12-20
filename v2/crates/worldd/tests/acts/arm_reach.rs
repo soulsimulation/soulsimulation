@@ -1312,7 +1312,6 @@ fn i9048_a_can_in_a_cabin_seat_is_taken_at_the_far_stop() {
     assert_eq!(answer.map(|_| ()), Ok(()), "{words}");
     assert_eq!(after.0, Some(w2()), "in the second walker's hand");
     let far = lift_at().z + 4_000_000;
-    println!("STOOD {stood:?}");
     assert!(
         (stood.z - far).abs() <= 1_500_000,
         "taken from beside the far stop: the second walker at {stood:?}"
