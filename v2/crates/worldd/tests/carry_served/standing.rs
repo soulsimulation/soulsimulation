@@ -114,7 +114,7 @@ fn tall_thing_world(d: &Path, path: &str, over: &[Over]) -> String {
 
 impl Soul {
     /// [`Soul::act`], a refusal's reason with its detail (the answer's field 8).
-    async fn act_why(
+    async fn act_told(
         &mut self,
         verb: &str,
         target: Id,
@@ -266,7 +266,7 @@ async fn lifted_standing(y: &mut Stood) -> (Id, Pose) {
     .await;
     still(&y.dir, &y.bodies).await;
     let got = y.souls[0]
-        .act_why(
+        .act_told(
             "carry:lift",
             carry,
             BTreeMap::from([(1, y.thing.to_value())]),
@@ -319,7 +319,7 @@ async fn standing_two_souls_lift_a_tall_thing_carry_it_8_m_and_set_it_down_uprig
         );
         // The front walks 8 m the way it leads; the crew goes with it.
         let to = Vec3::new(y.places[0].x + 8 * M, 0, y.places[0].z);
-        let walked = y.souls[0].act_why("eden:walk", y.ground, point(to)).await;
+        let walked = y.souls[0].act_told("eden:walk", y.ground, point(to)).await;
         println!(
             "{path}: the walk answered {walked:?}; broke off {:?}",
             broke(&y.dir)
@@ -411,7 +411,7 @@ async fn standing_a_lift_under_a_box_lower_than_the_carried_top_is_refused_with_
         .await;
         still(&y.dir, &y.bodies).await;
         let (name, why) = y.souls[0]
-            .act_why(
+            .act_told(
                 "carry:lift",
                 carry,
                 BTreeMap::from([(1, y.thing.to_value())]),
@@ -462,7 +462,7 @@ async fn standing_a_way_under_a_beam_lower_than_the_load_is_refused_before_the_l
         Value::Array(vec![int(AT[0] + 11 * M), int(0), int(AT[1])]),
     );
     let (name, why) = y.souls[0]
-        .act_why("carry:lift", carry, to)
+        .act_told("carry:lift", carry, to)
         .await
         .expect_err("a way under a beam lower than its top");
     println!("a way under a beam: {name}: {why}");
@@ -481,7 +481,7 @@ async fn standing_a_way_under_a_beam_lower_than_the_load_is_refused_before_the_l
         "nothing changed hands"
     );
     assert!(node_poses(&y.dir, carry).is_empty(), "nothing moved");
-    let got = y.souls[0].act_why("carry:lift", carry, lift).await;
+    let got = y.souls[0].act_told("carry:lift", carry, lift).await;
     got.expect("with no way named, it is lifted where it stands");
     drop(y.served);
 }
