@@ -1608,6 +1608,11 @@ fn a_leave_while_the_hands_settle_ends_the_slide() {
 
 /// #9084: the reasons said on crew `crew` why a kept leave waits (`souls:member-waiting`, field 2), in order.
 fn waits_said(w: &Seeded, crew: Id) -> Vec<String> {
+    waits_said_at(w, crew, 2)
+}
+
+/// #9084: field `f` of each `souls:member-waiting` said on crew `crew` (2 the reason, 3 its words), in order.
+fn waits_said_at(w: &Seeded, crew: Id, f: u64) -> Vec<String> {
     logged(w)
         .iter()
         .flat_map(|p| p.effects.iter())
@@ -1616,7 +1621,7 @@ fn waits_said(w: &Seeded, crew: Id) -> Vec<String> {
             ev.name.as_str() == "souls:member-waiting"
                 && ev.fields.get(&1) == Some(&crew.to_value())
         })
-        .map(|ev| match ev.fields.get(&2) {
+        .map(|ev| match ev.fields.get(&f) {
             Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
             other => format!("{other:?}"),
         })
@@ -1667,9 +1672,32 @@ fn i9084_a_helper_with_full_hands_holds_nothing_and_the_last_holder_holds_on() {
     r.leave(0, crew, "one holder is enough");
     let seated = where_is(&r.w, frame);
     let holder = body_of(&r.w, r.w.souls[1]);
+    let helper = body_of(&r.w, r.w.souls[2]);
+    while r.s.lines.try_recv().is_ok() {}
     r.hands[1].send("activity:leave", crew, BTreeMap::new());
     pass(&r.w, Duration::from_secs(5));
     let said = waits_said(&r.w, crew);
+    let words = waits_said_at(&r.w, crew, 3);
+    // R92: the kept leave is asked again every tick; the hold it would drop is refused by B18 each time, quietly.
+    let noise: Vec<String> = std::iter::from_fn(|| r.s.lines.try_recv().ok())
+        .filter(|l| l.contains("were not said"))
+        .collect();
+    println!(
+        "#9084 the wait's words {words:?}; {} lines of grips not said",
+        noise.len()
+    );
+    assert!(
+        noise.is_empty(),
+        "the kept leave is quiet: {:?}",
+        noise.first()
+    );
+    // R92: the member with no hands on the frame is named, with its next step.
+    assert!(
+        words
+            .iter()
+            .any(|w| w.contains(&show(helper)) && w.contains("frees its hands and takes hold")),
+        "names the helper: {words:?}"
+    );
     let held = r.holds(crew).expect("the crew's holds");
     println!(
         "#9084 Soul 2 asks to leave, Soul 3 beside the frame: said {said:?}; frame 1 in {:?}; held by {:?}",

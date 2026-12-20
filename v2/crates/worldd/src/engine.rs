@@ -6458,7 +6458,11 @@ impl Engine {
             h.holds.retain(|x| x.body != body);
             h.since = now;
             self.activities.next = tree.next();
-            if let Err(r) = self.activities.carry_grips(tree, activity, &h, word) {
+            // #9084: the last hold refused by B18 is a holder's leave that is kept (the fifth order), asked again each
+            // tick and said on the crew why it waits: nothing to say here.
+            if let Err(r) = self.activities.carry_grips(tree, activity, &h, word)
+                && !matches!(r.name, "support.none" | "support.holders")
+            {
                 eprintln!("worldd: the grips of {} were not said: {r}", show(activity));
             }
         }
@@ -7845,11 +7849,34 @@ impl Engine {
                     show(part)
                 )
             } else {
-                format!(
-                    "{}: no side clear of walls and parts; next: ask another Soul to join this crew, then take it \
-                     down together (part:unseat)",
-                    show(part)
-                )
+                // #9084: a member of the crew whose hands are not on the part (a helper that joined with them full)
+                // is named, with the step it takes: no other Soul need join.
+                let idle: BTreeSet<Id> = sim::slots::hands::on_load(tree, holder)
+                    .and_then(|on| self.activities.members(on.activity))
+                    .map(|ms| {
+                        ms.iter()
+                            .map(|m| m.body)
+                            .filter(|b| *b != holder && !holds_part(tree, *b, part))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                match idle.first() {
+                    Some(first) => format!(
+                        "{}: no side clear of walls and parts; {} in this crew {} no hands on it; next: {} frees its \
+                         hands and takes hold, then the crew takes it down together (part:unseat), or {} cancels its \
+                         leave and holds on",
+                        show(part),
+                        named(tree, &idle),
+                        if idle.len() == 1 { "has" } else { "have" },
+                        show(*first),
+                        show(holder)
+                    ),
+                    None => format!(
+                        "{}: no side clear of walls and parts; next: ask another Soul to join this crew, then take it \
+                         down together (part:unseat)",
+                        show(part)
+                    ),
+                }
             };
             return Err(refusal("laydown.no-room", detail));
         };
