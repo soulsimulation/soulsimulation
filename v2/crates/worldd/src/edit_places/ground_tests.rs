@@ -901,11 +901,7 @@ fn eden_judging_cost_a_tick() {
                 let mut n = 1;
                 while !w.due.is_empty() {
                     let (_, took) = w.judge_timed(&BTreeSet::new(), false, GROUND_LOOKS);
-                    (slowest, most, n) = (
-                        slowest.max(took),
-                        most.max(w.due.spent()),
-                        n + 1,
-                    );
+                    (slowest, most, n) = (slowest.max(took), most.max(w.due.spent()), n + 1);
                 }
                 most_ticks = most_ticks.max(n);
             }
