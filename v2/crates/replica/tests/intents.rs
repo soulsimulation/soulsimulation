@@ -305,6 +305,7 @@ fn g1b_an_edit_reads_to_its_batch_and_other_answers_keep_their_bytes() {
         changed: Vec::new(),
         op: None,
         detail: None,
+        stand: None,
     };
     assert_eq!(keys(&receipt), [1, 2, 3, 4, 5]);
     assert_eq!(keys(&refused), [1, 2, 3, 4, 5]);
@@ -569,6 +570,7 @@ fn a_refusals_detail_is_printable_one_line_and_at_most_240_bytes_cut_at_a_charac
         changed: Vec::new(),
         op: None,
         detail,
+        stand: None,
     })
     .to_value()
     {
@@ -581,3 +583,82 @@ fn a_refusals_detail_is_printable_one_line_and_at_most_240_bytes_cut_at_a_charac
     );
     assert!(!fields(None).contains_key(&8));
 }
+
+/// #8833: a refusal's place to stand is the answer's field 9, read back as it was written, with its height and with
+/// a point on the far side of an axis; left out, the refusal has the bytes it had before the field was known (the
+/// hex below is main's, from before it), so a client that never heard of the field sees nothing new. Words cut at 240
+/// bytes leave the field whole, and words and fact come from the one value.
+#[test]
+fn i8833_a_refusals_place_to_stand_is_field_9_and_without_one_the_bytes_are_as_before() {
+    use replica::effects::Actor;
+    use replica::ids::{Id, Scope};
+    use replica::intents::{Answer, DETAIL_MOST, Stand, answer_detail, stand_words};
+    let node = Id::new(Scope([0x5a; 16]), 7).unwrap();
+    let refused = |detail: Option<String>, stand| Answer::Refused {
+        actor: Actor::Soul(Id::new(Scope([0x11; 16]), 3).unwrap()),
+        sequence: 9,
+        reason: replica::encode::Name::new("out-of-reach").unwrap(),
+        now: Value::Uint(4),
+        changed: Vec::new(),
+        op: None,
+        detail,
+        stand,
+    };
+    let words = answer_detail("12500 mm to where it would be put down, reach 1500 mm");
+    let bare = encode(&refused(words.clone(), None).to_value()).unwrap();
+    println!("#8833 without a place: {}", replica::encode::to_hex(&bare));
+    assert_eq!(replica::encode::to_hex(&bare), WITHOUT_A_PLACE);
+    for (at, again) in [
+        ([1_250_000, 0, -14_000_000], true),
+        ([-3, 1_600_000, 0], false),
+        ([-1, -1, -1], false),
+    ] {
+        let stand = Stand {
+            on: node,
+            at,
+            again,
+        };
+        let Value::Map(m) = refused(words.clone(), Some(stand)).to_value() else {
+            panic!("a map")
+        };
+        assert_eq!(Stand::from_value(&m[&9]), Some(stand), "read back");
+        let Value::Map(nine) = &m[&9] else {
+            panic!("a map")
+        };
+        assert_eq!(nine.contains_key(&3), again, "3 only to ask again");
+        // The same answer but for field 9.
+        let mut rest = m.clone();
+        rest.remove(&9);
+        assert_eq!(encode(&Value::Map(rest)).unwrap(), bare);
+    }
+    assert_eq!(Stand::from_value(&Value::Uint(1)), None);
+    // The words: the plan alone on the open ground; the height and the node on any other.
+    let stand = Stand {
+        on: node,
+        at: [1_250_999, 1_600_000, -14_000_000],
+        again: true,
+    };
+    assert_eq!(stand.clause(true), "stand at (1250, -14000) mm");
+    assert_eq!(stand.clause(true), stand_words(stand.at, None));
+    assert_eq!(
+        stand.clause(false),
+        format!(
+            "stand at (1250, 1600, -14000) mm on {}",
+            replica::world_model::show(node)
+        )
+    );
+    // Words past 240 bytes are cut, their last clause lost; the fact is whole.
+    let long = format!("{}; next: {}", "a".repeat(DETAIL_MOST), stand.clause(true));
+    let Value::Map(m) = refused(answer_detail(&long), Some(stand)).to_value() else {
+        panic!("a map")
+    };
+    let Some(Value::Bytes(said)) = m.get(&8) else {
+        panic!("its words")
+    };
+    assert_eq!(said.len(), DETAIL_MOST);
+    assert!(!String::from_utf8_lossy(said).contains("stand at"));
+    assert_eq!(Stand::from_value(&m[&9]), Some(stand));
+}
+
+/// A refusal with words and no place to stand, as main encoded it before #8833.
+const WITHOUT_A_PLACE: &str = "TO-BE-READ-FROM-MAIN";

@@ -2131,7 +2131,7 @@ impl Bodies {
         })
     }
 
-    /// Where a walk to `node` goes: `point` in its frame; with none, the stand point of `node`'s seat; else a free
+    /// Where a walk to `node` goes: `point` in its frame, on a node a body stands on (`no-surface` on any other); with none, the stand point of `node`'s seat; else a free
     /// standing spot in `node` (C14): its middle by E2's shared library (`replica::select`, a client's answer at the
     /// same version), for N9's table to grant the nearest free legal standing spot to, the same every run.
     ///
@@ -2146,14 +2146,20 @@ impl Bodies {
         node: Id,
         point: Option<Vec3>,
     ) -> R<Target> {
+        // #8833: a point is asked what a thing is. A node a closed container keeps from the asker is one its copy
+        // does not have, with a point as without; and a point is walked to only on a node a body stands on (the open
+        // ground, a floor, a deck, the floor of a thing that moves), which is what a refusal's place to stand names.
+        if world.is_some_and(|w| w.hides(node, body)) {
+            return Err(out_of_copy(node));
+        }
         if let Some(p) = point {
             if node == self.town.ground {
                 return self.ground_point(body, p);
             }
+            if !self.town.surfaces.contains_key(&node) {
+                return Err(refusal("no-surface", node));
+            }
             return Ok(Target::new(node, p));
-        }
-        if world.is_some_and(|w| w.hides(node, body)) {
-            return Err(out_of_copy(node));
         }
         // The stand point of the free slot the world picks for `body` (C19), else of the thing's seat. Never a place
         // taken back while its thing is carried (#8726, #8513).

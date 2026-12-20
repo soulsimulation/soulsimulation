@@ -148,7 +148,7 @@ use replica::bodies::Family;
 use replica::edit::{self, Edit, Refused};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event as Named, Part, Refusal, Rest,
-    TimerRec, TransferRec,
+    TimerRec, Told, TransferRec,
 };
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Hash, Id, Minter, Purpose, Scope, Version};
@@ -3192,6 +3192,7 @@ impl Clock {
             changed: Vec::new(),
             op: None,
             detail: None,
+            stand: None,
         }
     }
 
@@ -3205,6 +3206,30 @@ impl Clock {
             changed: Vec::new(),
             op: None,
             detail: replica::intents::answer_detail(&r.detail),
+            stand: None,
+        }
+    }
+
+    /// #8833: a refusal that may name a place to stand, answered to the Soul of `body`: the place as the answer's
+    /// field 9, a fact beside the words that say it, when that Soul may be told it ([`acts::Acts::tells_stand`]); else
+    /// neither the field nor the words' clause, only the words that name no place. Judged here, as it is answered, on
+    /// the tree as it is now, never kept from when the act began.
+    fn told(&self, actor: Actor, sequence: u64, body: Id, t: &Told) -> Answer {
+        let tree = self.replica.tree();
+        let Some(p) = &t.place else {
+            return self.refused(actor, sequence, &t.refusal);
+        };
+        let tell = self.forms.tells_stand(tree, p, body);
+        let words = if tell { &t.refusal.detail } else { &p.bare };
+        Answer::Refused {
+            actor,
+            sequence,
+            reason: name(t.refusal.name),
+            now: self.version(),
+            changed: Vec::new(),
+            op: None,
+            detail: replica::intents::answer_detail(words),
+            stand: tell.then_some(p.stand),
         }
     }
 
@@ -3218,6 +3243,7 @@ impl Clock {
             changed: Vec::new(),
             op: r.op.map(|o| o as u64),
             detail: replica::intents::answer_detail(&r.detail),
+            stand: None,
         }
     }
 
@@ -7894,7 +7920,7 @@ impl Clock {
             let r = match (self.engine.as_mut(), self.bodies.as_mut()) {
                 (Some(e), Some(b)) => {
                     e.controller_tick = Some(b.runner.tick);
-                    e.act(
+                    e.act_told(
                         self.replica.tree(),
                         &mut b.runner.controller,
                         &mut b.slots,
@@ -7903,10 +7929,10 @@ impl Clock {
                         now,
                     )
                 }
-                _ => Err(Refusal {
+                _ => Err(Told::from(Refusal {
                     name: "engine-acts-off",
                     detail: "the world has no rules or no bodies for them".into(),
-                }),
+                })),
             };
             // A fit can outlast the ordinary act deadline. Allow the final sample, checker
             // dispatch and commit ticks. run_started still caps this at the caller's expiry.
@@ -7922,7 +7948,8 @@ impl Clock {
                 // names where its front goes when its way comes back (0.135 R2).
                 Ok(()) if a.verb.deferred() || waits => {}
                 Ok(()) => self.engine_done.push(a.id),
-                Err(r) => self.end(a.id, |c| c.refused(actor, sequence, &r)),
+                // #8833: with the place to stand its refusal names, when it names one.
+                Err(t) => self.end(a.id, |c| c.told(actor, sequence, a.body, &t)),
             }
         }
         // The ways the lifts asked for go to the way thread, each outstanding until it comes back, so lockstep waits

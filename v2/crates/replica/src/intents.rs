@@ -499,6 +499,66 @@ pub fn answer_detail(text: &str) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
+/// A refusal's place to stand (its field 9, #8833): the node to stand on (the open ground, a floor of a building, a
+/// deck, the floor of a thing that moves), the point in that node's own frame, µm, and whether the refused act is to
+/// be asked again from there. As `{1: node, 2: [x, y, z], 3: 1}`, 3 left out when standing there is the whole step.
+/// The node says the storey and the building by being that node, and a point in a moving frame stays true while the
+/// thing moves. The height is the point's own: a node's pieces at one point on the plan are told apart by it. It is
+/// followed by the walk intent that exists: a walk whose target is the node and whose point is this one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stand {
+    pub on: Id,
+    pub at: [i64; 3],
+    pub again: bool,
+}
+
+impl Stand {
+    pub fn to_value(&self) -> Value {
+        let mut m = vec![
+            (1, self.on.to_value()),
+            (2, Value::Array(self.at.iter().map(|n| int(*n)).collect())),
+        ];
+        if self.again {
+            m.push((3, Value::Uint(1)));
+        }
+        map(m)
+    }
+
+    /// The value read back; `None` for anything that is not one.
+    pub fn from_value(v: &Value) -> Option<Stand> {
+        let Value::Map(m) = v else { return None };
+        let on = read_id(m.get(&1)?).ok()?;
+        let Value::Array(p) = m.get(&2)? else {
+            return None;
+        };
+        let p: Vec<i64> = p.iter().map(|n| read_int(n).ok()).collect::<Option<_>>()?;
+        Some(Stand {
+            on,
+            at: p.try_into().ok()?,
+            again: m.get(&3) == Some(&Value::Uint(1)),
+        })
+    }
+
+    /// The words that say it ([`stand_words`]): the open ground's (`open`), or with its height and its node.
+    pub fn clause(&self, open: bool) -> String {
+        stand_words(self.at, (!open).then_some(self.on))
+    }
+}
+
+/// The one place a point to stand at is put in words, in whole mm: `stand at (x, z) mm` on the open ground (`on` is
+/// none), where the plan alone says where; on any other node its height and the node too, `stand at (x, y, z) mm on
+/// <node>`.
+pub fn stand_words(at: [i64; 3], on: Option<Id>) -> String {
+    let [x, y, z] = at.map(|n| n / 1000);
+    match on {
+        None => format!("stand at ({x}, {z}) mm"),
+        Some(node) => format!(
+            "stand at ({x}, {y}, {z}) mm on {}",
+            crate::world_model::show(node)
+        ),
+    }
+}
+
 /// How an intent is answered (rules 8 and 9). The zone's writer mints an id for each intent it reads (T3, from its
 /// own scope), which every effect it causes names as its cause (T6 rule 6). A checked act gets a receipt, naming that
 /// id and the entries that carried it out, or a refusal naming its reason and what changed since its basis. A move
@@ -519,7 +579,9 @@ pub enum Answer {
     /// failing operation, 8: detail}`: 6 left out when empty; 7, an edit's operation by its place in the batch (rule
     /// 15), left out when none; 8, the refusal's own words for a person or an agent (`together.too-far`'s distances),
     /// UTF-8 bytes (a text is a name), at most [`DETAIL_MOST`], left out when it has none. A client acts on the
-    /// reason; the detail is for reading.
+    /// reason; the detail is for reading. `9: stand`, the place to stand that is the refusal's next step ([`Stand`],
+    /// #8833), left out when it has none: a fact, so no client reads a point out of the words. An answer goes to the
+    /// asker alone.
     Refused {
         actor: Actor,
         sequence: u64,
@@ -528,6 +590,7 @@ pub enum Answer {
         changed: Vec<Id>,
         op: Option<u64>,
         detail: Option<String>,
+        stand: Option<Stand>,
     },
     /// `{1: actor, 2: sequence, 3: 3, 4: intent id}`: a move accepted, to be resolved.
     Accepted {
@@ -589,6 +652,7 @@ impl Answer {
                 changed,
                 op,
                 detail,
+                stand,
             } => {
                 let mut m = head(a, sequence, 2);
                 m.push((4, Value::Text(reason.clone())));
@@ -605,6 +669,7 @@ impl Answer {
                         .as_ref()
                         .map(|d| (8, Value::Bytes(d.as_bytes().to_vec()))),
                 );
+                m.extend(stand.map(|s| (9, s.to_value())));
                 map(m)
             }
             Answer::Accepted {

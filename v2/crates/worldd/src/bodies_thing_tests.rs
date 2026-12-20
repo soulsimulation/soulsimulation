@@ -581,6 +581,133 @@ fn the_owner_of_a_closed_container_walks_to_what_is_in_it_and_nobody_else_does()
     assert_eq!(b.gap_of(Some(&world), inside, walker), None);
 }
 
+/// #8833: a walk to a point in a node's own frame, which a refusal's place to stand is followed by, asks what a walk
+/// to the node asks. A point on a node a closed container keeps from the asker is refused in the words of a node
+/// that is not there, and its owner, who sees in, is not refused so; a point on a thing no body stands on is refused
+/// `no-surface`, and one on the open ground is walked to as before.
+#[test]
+fn a_walk_to_a_point_on_a_node_asks_the_hiding_rule_and_for_a_floor() {
+    use replica::effects::{Body, Change, ChangeRec, Rest};
+    use replica::world_model::End;
+    let (mut b, live, _) = bench();
+    let n = |name: &str| live.nodes[name];
+    let (walker, holder, inside, boxed) = (n("walker"), n("holder"), n("inside"), n("box"));
+    let (soul, link) = (
+        Id::new(Scope([0xc1; 16]), 1).unwrap(),
+        Id::new(live.nodes["world"].scope(), 3_000_000_001).unwrap(),
+    );
+    let to_soul = |link, ty: &str, from: Id| {
+        let change = Change::Link {
+            link,
+            ty: Name::new(ty).unwrap(),
+            ends: [from, soul],
+            owner: End::First,
+            audience: Audience::Everyone,
+        };
+        let rest = Rest::new();
+        (from, Body::Changes(vec![ChangeRec { change, rest }]))
+    };
+    let body_of = Id::new(link.scope(), 3_000_000_002).unwrap();
+    let now = after(live, |_| {
+        vec![
+            to_soul(link, "souls:owns", boxed),
+            to_soul(body_of, "souls:body-of", walker),
+        ]
+    });
+    let entry = r#"{"closed": {"audience": {"rule": "owner"}, "fields": []}}"#;
+    let closed = crate::closed::Closed::of(&[("eden:box".to_owned(), json::parse(entry).unwrap())]);
+    let world = World {
+        tree: now.tree(),
+        closed: &closed,
+    };
+    let p = Some(Vec3::new(100_000, 0, 100_000));
+    let kept = b.goal(Some(&world), holder, inside, p).unwrap_err();
+    assert_eq!(
+        (kept.name, kept.detail),
+        ("node-missing", replica::world_model::show(inside)),
+        "a point on a node kept from the asker"
+    );
+    let seen = b.goal(Some(&world), walker, inside, p).unwrap_err();
+    assert_eq!(seen.name, "no-surface", "its owner sees it: no floor");
+    let on_thing = b.goal(Some(&world), holder, boxed, p).unwrap_err();
+    assert_eq!(
+        (on_thing.name, on_thing.detail),
+        ("no-surface", replica::world_model::show(boxed)),
+        "a thing in the open that no body stands on"
+    );
+    let ground = b.town.ground;
+    let at = b.pose(holder).expect("the holder stands").1;
+    b.goal(Some(&world), holder, ground, Some(at))
+        .expect("a point on the open ground");
+}
+
+/// #8833: a refusal's place to stand is told only to a Soul that may know it. A place on the floor of a closed
+/// container, or in it at any depth, and a place by a thing in one, are not told to a Soul the container keeps out,
+/// and are told to its owner, who sees in; a place on the open ground by a thing in the open is told to both; a node
+/// that is not in the world is told to nobody.
+#[test]
+fn a_place_to_stand_in_a_closed_container_is_told_only_to_a_soul_that_sees_in() {
+    use replica::effects::{Body, Change, ChangeRec, Place, Rest};
+    use replica::intents::Stand;
+    use replica::world_model::End;
+    let (b, live, _) = bench();
+    let n = |name: &str| live.nodes[name];
+    let (walker, holder, inside, boxed, table) =
+        (n("walker"), n("holder"), n("inside"), n("box"), n("table"));
+    let ground = b.town.ground;
+    let (soul, link) = (
+        Id::new(Scope([0xc1; 16]), 1).unwrap(),
+        Id::new(live.nodes["world"].scope(), 3_000_000_001).unwrap(),
+    );
+    let to_soul = |link, ty: &str, from: Id| {
+        let change = Change::Link {
+            link,
+            ty: Name::new(ty).unwrap(),
+            ends: [from, soul],
+            owner: End::First,
+            audience: Audience::Everyone,
+        };
+        let rest = Rest::new();
+        (from, Body::Changes(vec![ChangeRec { change, rest }]))
+    };
+    let body_of = Id::new(link.scope(), 3_000_000_002).unwrap();
+    let now = after(live, |_| {
+        vec![
+            to_soul(link, "souls:owns", boxed),
+            to_soul(body_of, "souls:body-of", walker),
+        ]
+    });
+    let kinds = json::parse(
+        r#"{"eden:box": {"closed": {"audience": {"rule": "owner"}, "fields": []}}}"#,
+    )
+    .unwrap();
+    let place = |on: Id, about: Option<Id>| Place {
+        stand: Stand {
+            on,
+            at: [1_000_000, 0, 2_000_000],
+            again: true,
+        },
+        about,
+        bare: String::new(),
+    };
+    let tells = |p: &Place, body: Id| crate::acts::tells_stand(now.tree(), &kinds, p, body);
+    let gone = Id::new(Scope([0x99; 16]), 77).unwrap();
+    // (the node to stand on, what the refusal is about, told to the one kept out, told to the owner)
+    for (what, on, about, out, owner) in [
+        ("the open ground, a thing in the open", ground, Some(table), true, true),
+        ("the open ground, no thing", ground, None, true, true),
+        ("the closed container's own floor", boxed, None, false, true),
+        ("a node in the closed container", inside, None, false, true),
+        ("the open ground, a thing in the closed container", ground, Some(inside), false, true),
+        ("the open ground, by the closed container itself", ground, Some(boxed), true, true),
+        ("a node that is not there", gone, None, false, false),
+        ("a thing that is not there", ground, Some(gone), false, false),
+    ] {
+        let p = place(on, about);
+        assert_eq!((tells(&p, holder), tells(&p, walker)), (out, owner), "{what}");
+    }
+}
+
 /// #8812: a body held standing at a thing that was moved since the walking map heard of it, its Soul away: once off the
 /// slot it walks back straight away from where the thing stands now, not from where it stood before.
 #[test]

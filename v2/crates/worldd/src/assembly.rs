@@ -121,7 +121,9 @@ use replica::time::Micros;
 use replica::tree::{Rules, Tree};
 use replica::world_model::{Audience, show};
 use sim::activity::carry::grips::{self, Grip};
-use sim::activity::carry::{Carry, Fixed, GRIP_REACH, HEIGHT, Load, between, yaw_toward};
+use sim::activity::carry::{
+    Carry, Fixed, GRIP_REACH, HEIGHT, Holder, Load, NoLift, OffGrip, between, yaw_toward,
+};
 use sim::activity::seating::{Seating, Target};
 use sim::activity::{Activities, Tested};
 use sim::ground::scene::{slot_points, xform_to};
@@ -1778,6 +1780,18 @@ impl Crew<'_> {
         middle: [i64; 2],
         axis: Option<[i64; 2]>,
     ) -> R<()> {
+        self.reach_told(held, node, middle, axis)
+            .map_err(NoLift::said)
+    }
+
+    /// [`Crew::reach`], the place its refusal names told as a value beside its words ([`OffGrip`], #8833).
+    pub fn reach_told(
+        &self,
+        held: (Vec3, Quat),
+        node: (Vec3, Quat),
+        middle: [i64; 2],
+        axis: Option<[i64; 2]>,
+    ) -> Result<(), NoLift> {
         use sim::activity::carry::{REACH, SIDE_REACH};
         let carriers = self.carriers(held)?;
         let Err(r) = out_of_reach(&carriers, node) else {
@@ -1854,7 +1868,7 @@ impl Crew<'_> {
             .filter(|p| p.4 > i128::from(PLACED));
         let first = placed.iter().find(|p| out_of_reach(&[*p.0], node).is_err());
         let Some((c, role, name, to, _)) = farthest.or(first) else {
-            return Err(r);
+            return Err(r.into());
         };
         // Where it holds the load, on the plan, with the crew's node at `node`: an authored pair's farther hand (#7755).
         let mut held_at = Vec::new();
@@ -1869,25 +1883,32 @@ impl Crew<'_> {
         let (off, grip) = held_at.into_iter().max().expect("two hands");
         if off <= i128::from(GRIP_REACH) && farthest.is_none() {
             // Out of reach above it, not on the plan: no place on the ground reaches it.
-            return Err(r);
+            return Err(r.into());
         }
         let between = if role.starts_with("the side") {
             ", its grip between its ends in order along the load,"
         } else {
             ""
         };
-        Err(refusal(
-            r.name,
-            format!(
-                "{role} stands {} mm from {name}{between} at ({}, {}) mm; at most {} mm; next: stand at ({}, {}) mm",
+        let who = if c.body == self.front.body {
+            Holder::Front
+        } else if c.body == self.back.body {
+            Holder::Back
+        } else {
+            Holder::Side(c.body)
+        };
+        Err(NoLift::OffGrip(OffGrip {
+            name: r.name,
+            words: format!(
+                "{role} stands {} mm from {name}{between} at ({}, {}) mm; at most {} mm",
                 off / 1000,
                 grip[0] / 1000,
                 grip[1] / 1000,
                 GRIP_REACH / 1000,
-                to[0] / 1000,
-                to[1] / 1000
             ),
-        ))
+            who,
+            to: *to,
+        }))
     }
 }
 
@@ -3088,6 +3109,43 @@ impl Assembly {
         reach: i64,
         crew: Option<&Crew>,
     ) -> R<(Taken, (Vec3, Quat))> {
+        self.take_check_told(
+            tree,
+            acts,
+            activity,
+            part,
+            (front, back),
+            ground,
+            unseat,
+            reach,
+            crew,
+        )
+        .map_err(NoLift::said)
+    }
+
+    /// [`Assembly::take_check`], the place a carrier out of reach of its grip is told to stand at as a value beside
+    /// the refusal's words ([`OffGrip`], #8833), for the one who answers the take's Soul.
+    #[allow(clippy::too_many_arguments)]
+    pub fn take_check_told(
+        &self,
+        tree: &Tree,
+        acts: &Activities,
+        activity: Id,
+        part: Id,
+        (front, back): (Vec3, Vec3),
+        ground: Id,
+        unseat: bool,
+        reach: i64,
+        crew: Option<&Crew>,
+    ) -> Result<(Taken, (Vec3, Quat)), NoLift> {
+        // Every refusal made below is this function's own kind: the module's makers under their own names.
+        fn refusal(name: &'static str, detail: impl Into<String>) -> NoLift {
+            NoLift::Refused(self::refusal(name, detail))
+        }
+        let held_part_unproven =
+            |tree: &Tree, activity: Id, part: Id, held: bool, standing: Option<Id>| {
+                NoLift::from(held_part_unproven(tree, activity, part, held, standing))
+            };
         if self.held.contains_key(&activity) {
             return Err(refusal("part.held", show(activity)));
         }
@@ -3236,7 +3294,7 @@ impl Assembly {
         if let Some(c) = crew {
             let axis = c.load.lies_along(at.rot)?;
             let m = [at.pos.x + off.x, at.pos.z + off.z];
-            c.reach((slot, inside), (held_at, turn), m, axis)?;
+            c.reach_told((slot, inside), (held_at, turn), m, axis)?;
         }
         out_of_reach(&carriers, (held_at, turn))?;
         Ok((

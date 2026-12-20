@@ -4535,6 +4535,23 @@ fn hidden_from(tree: &Tree, kinds: &Json, id: Id, body: Id) -> bool {
         && crate::closed::Closed::of(kinds.obj().unwrap_or(&[])).hides_from(tree, id, body)
 }
 
+/// #8833: whether the place to stand a refusal names may be told to the Soul of `body`, by the hiding rules every act
+/// asks, called and not copied. Not when what the refusal is about is kept from that Soul in a closed container
+/// ([`hidden_from`]); not when the node to stand on is in one, or is one, or is in one at any depth, that keeps its
+/// places from that Soul ([`kept_from`]: a closed container is not hidden itself, but its floor is inside it); not
+/// when either is not in the tree. A Soul that sees in is told. Lookups up the tree only.
+pub(crate) fn tells_stand(
+    tree: &Tree,
+    kinds: &Json,
+    p: &replica::effects::Place,
+    body: Id,
+) -> bool {
+    let seen = |id: Id| tree.handle(id).is_some() && !hidden_from(tree, kinds, id, body);
+    seen(p.stand.on)
+        && !kept_from(tree, kinds, p.stand.on, soul_of(tree, body))
+        && p.about.is_none_or(seen)
+}
+
 /// The thing inside a closed container, seen by anybody or not ([`crate::closed::Closed::hides`]), that form `form` on
 /// `node` puts the actor's own body in a place of (an effect that reparents `actor`): `node`, or the thing of a place an
 /// argument names (#8878).
@@ -4906,6 +4923,11 @@ impl Acts {
     /// a bare act word's list, a set-down, an engine act.
     pub(crate) fn hides_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
         hidden_from(tree, &self.kinds, id, body)
+    }
+
+    /// #8833: whether the place to stand a refusal names may be told to the Soul of `body` ([`tells_stand`]).
+    pub(crate) fn tells_stand(&self, tree: &Tree, p: &replica::effects::Place, body: Id) -> bool {
+        tells_stand(tree, &self.kinds, p, body)
     }
 
     /// The things of `tree` that offer `form` by the entry each goes by and `may` allows (not a body, not another's
