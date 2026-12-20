@@ -26,7 +26,11 @@ fn entries(d: &Path) -> PathBuf {
             "\"rule\": \"creator\"",
             "\"rule\": \"linked\", \"link\": \"keeper\"",
         );
-    assert_eq!(two.matches("keeper").count(), 1, "the stump is kept by a link");
+    assert_eq!(
+        two.matches("keeper").count(),
+        1,
+        "the stump is kept by a link"
+    );
     assert_ne!(two, stump, "the stump's one place is made two");
     std::fs::write(out.join("hollow_stump.json"), two).unwrap();
     for (folder, file) in [("food", "coffee_mug.json"), ("body", "humanoid.json")] {
