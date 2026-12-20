@@ -386,8 +386,11 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   act is due at its route's own deadline, and it is answered in progress once planned. A
   queue's head is not offered its freed seat while its sit would be refused for its way (the head before it just
   risen onto the stand point): it waits at the head of its line, legs held, logs `souls:order-waits` with that refusal
-  when the reason changes (its last reason, for its agent), and is offered the seat once the way is clear
-  (`Slots::way_refused`).
+  (its name as `souls:place-way-taken` or `souls:place-way-crossing`: before #9020 the bare name was refused by the
+  world, and the entry and its make-way were never written) when the reason changes (its last reason, for its agent), and is offered the seat once the way is clear
+  (`Slots::way_refused`). That entry and the head's `souls:order-take` are public and logged, so where the thing is a
+  closed container or in one they name it nowhere, by the make-way's rule: field 2 is left out of both, and the wait's
+  words begin with who is in the way (#9020).
 - **A seat above standing reach is refused** `place-out-of-reach`. Its height alone is compared with the body's
   standing reach: 2.06 m for the standard 1.75 m body, scaled by the admitted build's height, unscaled for a hovering
   body (`sim::slots::standing_reach`, today's SEATDEF). The move's own reach is horizontal, to the seat's stand point.
