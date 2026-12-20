@@ -460,6 +460,7 @@ async fn a_crew_restarted_after_setting_its_load_down_ends_its_goal() {
         assert!(Instant::now() < end, "the goal ends once the beam is down");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    let sent = a.sequence;
     drop((a, b));
     drop(served);
 
@@ -514,6 +515,18 @@ async fn a_crew_restarted_after_setting_its_load_down_ends_its_goal() {
     let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     file.set_len(ends[ended - 1] as u64).unwrap();
     drop(file);
+    // A start reads from the newest checkpoint: none is past the cut (one is taken each 8 MiB of log).
+    let kept: Vec<String> = std::fs::read_dir(dir.join("checkpoints"))
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(
+        kept.iter().all(|k| k == "ckpt-00000000000000000000"),
+        "only the start's checkpoint: {kept:?}"
+    );
     assert!(
         matches!(last_set(&dir, crew, F_GOAL), Some(Value::Array(v)) if v.len() == 2),
         "the cut log keeps the goal"
@@ -531,5 +544,33 @@ async fn a_crew_restarted_after_setting_its_load_down_ends_its_goal() {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+
+    // A goal named with no load, the crew holding nothing: it has not held since, so a restart keeps its goal. Nothing
+    // in the world but its node's word tells it from a crew that took its load and set it down.
+    let (url, tokens) = gateway(&socket2, &ids).await;
+    let mut a = Soul::connect(&url, ids[0], lineage, &tokens[0]).await;
+    let _b = Soul::connect(&url, ids[1], lineage, &tokens[1]).await;
+    a.sequence = sent + 10;
+    let bare = BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(slots["beam_low_l"]))]);
+    a.act("carry:goal", crew, bare)
+        .await
+        .expect("a goal naming no load");
+    let named = Some(Value::Array(vec![
+        bay.to_value(),
+        Value::Uint(slots["beam_low_l"]),
+    ]));
+    assert_eq!(last_set(&dir, crew, F_GOAL), named, "the goal named again");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    drop((a, _b));
+    drop(served);
+    let socket3 = d.join("s3");
+    let served = super::grips::serve_again(&dir, &socket3);
+    served.line("listening ", 180);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        last_set(&dir, crew, F_GOAL),
+        named,
+        "a crew that has held nothing since its goal keeps it through a restart"
+    );
     drop(served);
 }
