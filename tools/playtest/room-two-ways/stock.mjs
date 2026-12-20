@@ -7,7 +7,9 @@ import { REPO_ROOT } from '../../lib/paths.mjs';
 const GROUND = 'v2/crates/worldd/tests/fixtures/party-benches.facts.json';
 const ENTRY = { chair: 'seating/chair', bench: 'seating/bench', table: 'furniture/table', bowl: 'kitchen/bowl', lamp: 'lights/floor_lamp', crates: 'construction/pallet_crates', counter: 'furniture/shop_counter',
   workbench: 'furniture/workbench', desk: 'furniture/office_desk', longtable: 'furniture/long_table', picnic: 'furniture/picnic_table', bed: 'rest/bed',
-  oldbench: 'repair/repairable_bench', pew: 'seating/pew', log: 'seating/log', pool: 'play/pool_table', piano: 'rest/piano', bunk: 'rest/bunk', shelving: 'storage/shop_shelving', canoe: 'vehicles/canoe', rowboat: 'vehicles/rowing_boat' };
+  oldbench: 'repair/repairable_bench', pew: 'seating/pew', log: 'seating/log', pool: 'play/pool_table', piano: 'rest/piano', bunk: 'rest/bunk', shelving: 'storage/shop_shelving', canoe: 'vehicles/canoe', rowboat: 'vehicles/rowing_boat',
+  fridge: 'kitchen/fridge', wardrobe: 'storage/wardrobe', bookcase: 'storage/bookcase', bookshelf: 'storage/bookshelf', arcade: 'play/arcade_cabinet', podium: 'signage/podium',
+  question: 'conference/conference_question', screen: 'signage/screen', wallboard: 'signage/wall_board' };
 const entryOf = (k) => JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds', `${ENTRY[k]}.json`), 'utf8'));
 
 /** Where each thing starts: [x, z] metres and degrees about +y. */
@@ -52,7 +54,19 @@ export const CARRIED = [
   { name: 'stock shelving', is: 'shelving', at: [10, -15] },
   { name: 'stock canoe', is: 'canoe', at: [-6, -15], yaw: 90 },
   { name: 'stock rowboat', is: 'rowboat', at: [-6, -20], yaw: 90 },
+  // #8885: tall things carried standing, each held at the two ends of its x side
+  { name: 'stock fridge', is: 'fridge', at: [-21, -20] },
+  { name: 'stock wardrobe', is: 'wardrobe', at: [-21, -15] },
+  { name: 'stock bookcase', is: 'bookcase', at: [-21, -10] },
+  { name: 'stock bookshelf', is: 'bookshelf', at: [-21, -5] },
+  { name: 'stock arcade', is: 'arcade', at: [-21, 0] },
+  { name: 'stock podium', is: 'podium', at: [-21, 5] },
+  { name: 'stock question', is: 'question', at: [-21, 10] },
+  { name: 'stock screen', is: 'screen', at: [-21, 15] },
+  { name: 'stock wallboard', is: 'wallboard', at: [-21, 20] },
 ];
+/** The tall things of CARRIED (#8885): set down, each still stands; `--film` records the first two of them too. */
+export const STANDING = ['fridge', 'wardrobe', 'bookcase', 'bookshelf', 'arcade', 'podium', 'question', 'screen', 'wallboard'];
 
 const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 /** Has the picture the thing set down? `seen` {parent, at} as the stream has it, `home` the ground it stood on, `from`

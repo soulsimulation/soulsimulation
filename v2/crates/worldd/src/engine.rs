@@ -4037,31 +4037,49 @@ impl Engine {
                             floor,
                         )?;
                     }
-                    let fixed = match to {
-                        Some(_) => {
-                            // #5571: the parts seated on the ground are in the load's way too, but never the load's
-                            // own resting box (#6494: a creator's edit records it on a load it places).
-                            // The lift is made on a private copy first, so the scene reads the load as carried, and
-                            // every other obstacle stays; neither its effects nor that carry enter the engine.
-                            let mut projected = tree.frozen();
-                            let mut preview = Carry::new(
-                                activity,
-                                board,
-                                ground,
-                                audience,
-                                self.header.clone(),
-                                self.rules.clone(),
-                            );
-                            preview.load = load;
-                            preview.lift(&mut projected, now, f, k, lay, transfer)?;
-                            Some(
-                                fixed_seated(&projected, &self.loads, ground)
-                                    .map_err(|e| refusal("carry-geometry", e))?
-                                    .0,
-                            )
-                        }
-                        None => None,
+                    // The scene a lift is read against, when it is: with a destination (its way) or as any lift not
+                    // taken by its sides (#8885). #5571: the parts seated on the ground are in the load's way too, but
+                    // never the load's own resting box (#6494: a creator's edit records it on a load it places).
+                    // The lift is made on a private copy first, so the scene reads the load as carried, and
+                    // every other obstacle stays; neither its effects nor that carry enter the engine.
+                    let fixed = if to.is_some() || !by_sides {
+                        let mut projected = tree.frozen();
+                        let mut preview = Carry::new(
+                            activity,
+                            board,
+                            ground,
+                            audience,
+                            self.header.clone(),
+                            self.rules.clone(),
+                        );
+                        preview.load = load;
+                        preview.lift(&mut projected, now, f, k, lay, transfer)?;
+                        Some(
+                            fixed_seated(&projected, &self.loads, ground)
+                                .map_err(|e| refusal("carry-geometry", e))?
+                                .0,
+                        )
+                    } else {
+                        None
                     };
+                    if let (false, Some(fixed)) = (by_sides, &fixed) {
+                        // #8885: any other lift brings the load into its carriers' hands between them. As it is
+                        // carried there it meets no fixed thing or seated part in the heights between its top where it
+                        // lies and its top as carried (a ceiling or a shelf over a tall thing), or nothing is written:
+                        // one outline, once a lift, read as its steps will read it. What it already meets where it
+                        // lies is not counted. Here and not in the checks a crew's `ready` shares, which run more
+                        // often than a lift and build no scene.
+                        let floor = (f.y + k.y) / 2;
+                        sim::activity::carry::lift_way(
+                            &fixed.seen_from(floor),
+                            &load,
+                            load.lying(lay)?,
+                            Carry::pose_at(f, k, load.carried)?,
+                            floor,
+                        )
+                        .map_err(|r| refusal(r.name, format!("{}: {}", show(board), r.detail)))?;
+                    }
+                    let fixed = if to.is_some() { fixed } else { None };
                     let xz = |v: Vec3| [v.x, v.z];
                     // 0.135 R2, off the clock: the way to a destination is swept, and when the straight way clips one
                     // that turns the load is searched, on the way thread; the lift waits for it, nothing written, and
@@ -10317,8 +10335,9 @@ fn points(p: &[[i64; 2]]) -> String {
         .join(" or ")
 }
 
-/// The words of a carry stopped by fixed geometry (#5533): what it met and where the load stopped, where it was set down
-/// and the crew's next: take it again, then carry it to a point whose way is clear ([`blocked_by`]).
+/// The words of a carry stopped by fixed geometry (#5533): what it met, where it was set down, the crew's next (take
+/// it again, then carry it to a point whose way is clear, [`blocked_by`]) and last where the load stopped and the
+/// heights compared.
 fn blocked_words(
     carry: &Carry,
     thing: Option<Id>,
@@ -10327,8 +10346,8 @@ fn blocked_words(
     aside: &[[i64; 2]],
 ) -> String {
     let what = thing.map_or_else(
-        || format!("the load met fixed geometry ({said})"),
-        |t| format!("the load met {} ({said})", show(t)),
+        || "the load met fixed geometry".to_owned(),
+        |t| format!("the load met {}", show(t)),
     );
     let again = format!("part take {} {}", show(carry.activity), show(carry.board));
     let then = match aside {
@@ -10340,8 +10359,10 @@ fn blocked_words(
             points(aside)
         ),
     };
+    // #8885: what was compared (the load's heights and the box's, now said too) comes last. An answer's detail holds
+    // 240 bytes, and the set-down and the next, which a carrier acts on, are never the part cut.
     format!(
-        "{what}; set down at {},{} m; next: {again}{then}",
+        "{what}; set down at {},{} m; next: {again}{then}; {said}",
         metres(rest.x),
         metres(rest.z)
     )

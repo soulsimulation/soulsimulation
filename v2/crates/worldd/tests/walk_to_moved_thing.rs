@@ -952,10 +952,9 @@ fn i8878_a_seat_hidden_in_a_crate_is_never_sat_on() {
     );
 }
 
-/// #8878: a Soul hidden in a closed wardrobe, which shuts out every opener, still acts on what it holds: its own copy
-/// has the thing, so it is never answered as one not in the world.
-#[test]
-fn i8878_a_soul_hidden_in_a_wardrobe_still_has_what_it_holds() {
+/// [`with_crate`] with a wardrobe on the square beside the first table: a closed container whose doors shut out every
+/// opener when a Soul hides in its place (`content/kinds/storage/wardrobe.json`).
+fn with_wardrobe() -> String {
     let wardrobe = r#"{"id": "wardrobe", "def": "core-wardrobe@1", "ref": "core-wardrobe@1", "parent": null,
         "pose": [-8000, 0, 30000, 0], "world": [-8000, 0, 30000, 0], "scale_ppm": 1000000, "name": "wardrobe",
         "solids": [[0, 0, 575, 318, 0, 0, 1975, 0, 0]]}"#;
@@ -974,7 +973,14 @@ fn i8878_a_soul_hidden_in_a_wardrobe_still_has_what_it_holds() {
             );
         }
     }
-    let mut r = Run::of("hidden-holder", &text.to_json(), "0,26");
+    text.to_json()
+}
+
+/// #8878: a Soul hidden in a closed wardrobe, which shuts out every opener, still acts on what it holds: its own copy
+/// has the thing, so it is never answered as one not in the world.
+#[test]
+fn i8878_a_soul_hidden_in_a_wardrobe_still_has_what_it_holds() {
+    let mut r = Run::of("hidden-holder", &with_wardrobe(), "0,26");
     let (wardrobe, cup) = (r.id("wardrobe"), r.id("cup"));
     r.a.done("eden:walk", cup, BTreeMap::new());
     r.a.done("eden:take", cup, BTreeMap::new());
@@ -987,6 +993,236 @@ fn i8878_a_soul_hidden_in_a_wardrobe_still_has_what_it_holds() {
         !sip.as_ref().is_err_and(|e| e.starts_with("thing-missing")),
         "its own cup is in its copy: {sip:?}"
     );
+}
+
+/// What a Soul's view is sent of utterances, as `replica::speech::heard` reads each item.
+type Heard = std::sync::Arc<std::sync::Mutex<Vec<replica::speech::Heard>>>;
+
+/// Follows `body` on the world's view tier (`gateway.views`) as the gateway subscribes Soul `soul`: every utterance it
+/// is sent, with its words when the Soul may read them.
+fn hear(dir: &Path, soul: Id, body: Id) -> Heard {
+    let mut s = UnixStream::connect(dir.join("gateway.views")).unwrap();
+    let follow = Value::Map([(2, body.to_value())].into());
+    let request = BTreeMap::from([
+        (1, Value::Array(vec![follow])),
+        (2, Value::Uint(replica::views::Level::Full.number())),
+        (3, Value::Uint(1_000_000)),
+    ]);
+    let f = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Uint(1)),
+        (2, Value::Map(request)),
+        (3, Value::Array(vec![soul.to_value(), body.to_value()])),
+    ])))
+    .unwrap();
+    s.write_all(&u32::try_from(f.len()).unwrap().to_be_bytes())
+        .unwrap();
+    s.write_all(&f).unwrap();
+    let got = Heard::default();
+    let (out, (held, first)) = (std::sync::Arc::clone(&got), std::sync::mpsc::channel());
+    std::thread::spawn(move || {
+        let mut len = [0u8; 4];
+        while s.read_exact(&mut len).is_ok() {
+            let mut f = vec![0u8; u32::from_be_bytes(len) as usize];
+            if s.read_exact(&mut f).is_err() {
+                return;
+            }
+            let Value::Map(m) = decode(&f).unwrap().value else {
+                panic!("a view frame")
+            };
+            assert!(!m.contains_key(&3), "subscribed: {m:?}");
+            let _ = held.send(());
+            if let Some(Value::Bytes(item)) = m.get(&2)
+                && let Ok(Some(h)) = replica::speech::heard(item)
+            {
+                out.lock().unwrap().push(h);
+            }
+        }
+    });
+    first
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the view is held");
+    got
+}
+
+/// `words` said by `c`, a public say.
+fn say(c: &mut Client, words: &str) {
+    let w = Value::Map(
+        [(
+            worldd::words::WORDS,
+            Value::Bytes(words.as_bytes().to_vec()),
+        )]
+        .into(),
+    );
+    let said = c.act("eden:say", None, BTreeMap::from([(1, w)]));
+    assert!(said.is_ok(), "say {words:?}: {said:?}");
+}
+
+/// The copy of the line `words` a view was sent, once it is.
+fn copy_of(seen: &Heard, words: &str, whose: &str) -> replica::speech::Heard {
+    // A minute of 50 ms waits.
+    for _ in 0..1_200 {
+        let found = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|h| {
+                h.words
+                    .as_deref()
+                    .is_some_and(|w| String::from_utf8_lossy(w) == words)
+            })
+            .cloned();
+        if let Some(h) = found {
+            return h;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("{whose} is sent {words:?}");
+}
+
+/// The hider says `line`, then the opener says `mark`. A view is sent its utterances in the log's order, so once the
+/// opener's view has its own copy of `mark` it has been sent anything of `line` it ever will be. The hider's own copy
+/// of `line`, and the opener's (none when it was sent none).
+fn exchange(
+    r: &mut Run,
+    its: &Heard,
+    by: &Heard,
+    line: &str,
+    mark: &str,
+) -> (replica::speech::Heard, Option<replica::speech::Heard>) {
+    say(&mut r.a, line);
+    say(&mut r.b, mark);
+    let own = copy_of(its, line, "the hider's own view");
+    copy_of(by, mark, "the opener's own view");
+    assert_eq!(own.speaker, r.me, "said by the hider's body");
+    let heard = by
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|h| h.sequence == own.sequence)
+        .cloned();
+    (own, heard)
+}
+
+/// #8937, from #8861 (PR 8888): a Soul hidden in a closed wardrobe speaks. The opener opens the doors and stands
+/// 2.9 m off; the hider hides in the wardrobe, which shuts the doors and drops every opener's link. While it is shut,
+/// the opener's view is sent nothing of what the hider says, neither the entry nor its words; the hider's own view is
+/// sent its line with its words, counting nobody else who heard it. Once it is open again, the opener hears it, and
+/// once the opener shuts it again, no more. Each
+/// line is checked through the view tier of a served world, as the gateway subscribes a Soul.
+#[test]
+fn i8937_a_soul_hidden_in_a_wardrobe_is_heard_by_nobody_near_until_it_is_opened() {
+    let mut r = Run::of("hidden-say", &with_wardrobe(), "0,26");
+    let (wardrobe, ground) = (r.id("wardrobe"), r.id("ground"));
+    let soul = |n| Id::new(Scope([0xc1; 16]), n).unwrap();
+    let its = hear(&r.dir, soul(1), r.me);
+    let by = hear(&r.dir, soul(2), r.other);
+    r.b.done("eden:open", wardrobe, BTreeMap::new());
+    r.b.done("eden:walk", ground, ground_point(-6_500, 27_500));
+    r.a.done("eden:walk", ground, ground_point(-9_500, 27_500));
+    let words = |h: &replica::speech::Heard| {
+        h.words
+            .as_deref()
+            .map(|w| String::from_utf8_lossy(w).into_owned())
+    };
+    let mut wrong = Vec::new();
+
+    // The control: in the open, 3 m apart, the opener hears the line with its words.
+    let line = "in the open, before hiding";
+    let (own, heard) = exchange(&mut r, &its, &by, line, "the opener's first word");
+    println!("in the open: the hider's copy {own:?}; the opener's {heard:?}");
+    if heard.as_ref().and_then(words).as_deref() != Some(line) {
+        wrong.push(format!(
+            "in the open, the opener is not sent the line: {heard:?}"
+        ));
+    }
+    if own.heard_by != Some(1) {
+        wrong.push(format!(
+            "in the open, the hider's copy counts {:?} others",
+            own.heard_by
+        ));
+    }
+
+    r.a.done("eden:hide_in", wardrobe, BTreeMap::new());
+    assert_eq!(placed(&r.dir, r.me).0, wardrobe, "hidden in the wardrobe");
+    let line = "from inside, the doors shut";
+    let (own, heard) = exchange(&mut r, &its, &by, line, "the opener's second word");
+    println!("shut: the hider's copy {own:?}; the opener's {heard:?}");
+    if let Some(h) = &heard {
+        wrong.push(format!(
+            "shut, the opener is sent the line, words {:?}",
+            words(h)
+        ));
+    }
+    if words(&own).as_deref() != Some(line) {
+        wrong.push(format!(
+            "shut, the hider's own copy lacks its words: {own:?}"
+        ));
+    }
+    if own.heard_by != Some(0) {
+        wrong.push(format!(
+            "shut, the hider's own copy counts {:?} others who heard it",
+            own.heard_by
+        ));
+    }
+
+    // The opener opens the doors again: it sees into the wardrobe, and hears the Soul in it.
+    let opened = r.b.act("eden:open", Some(wardrobe), BTreeMap::new());
+    println!("opened again: {opened:?}");
+    match opened {
+        Err(e) => wrong.push(format!("the opener cannot open the doors again: {e}")),
+        Ok(_) => {
+            let line = "from inside, the doors open";
+            let (own, heard) = exchange(&mut r, &its, &by, line, "the opener's third word");
+            println!("opened: the hider's copy {own:?}; the opener's {heard:?}");
+            if heard.as_ref().and_then(words).as_deref() != Some(line) {
+                wrong.push(format!(
+                    "opened, with the hider still inside, the opener is not sent the line: {heard:?}"
+                ));
+            }
+            if own.heard_by != Some(1) {
+                wrong.push(format!(
+                    "opened, the hider's copy counts {:?} others",
+                    own.heard_by
+                ));
+            }
+            // The opener shuts the doors on the hider: it looks in no more, and hears nothing again.
+            r.b.done("eden:close", wardrobe, BTreeMap::new());
+            let line = "from inside, shut in again";
+            let (own, heard) = exchange(&mut r, &its, &by, line, "the opener's fourth word");
+            println!("shut again: the hider's copy {own:?}; the opener's {heard:?}");
+            if let Some(h) = &heard {
+                wrong.push(format!(
+                    "shut again, the opener is sent the line, words {:?}",
+                    words(h)
+                ));
+            }
+            if own.heard_by != Some(0) {
+                wrong.push(format!(
+                    "shut again, the hider's copy counts {:?} others",
+                    own.heard_by
+                ));
+            }
+        }
+    }
+
+    // The hider steps out: heard as in the open.
+    r.a.done("eden:step_out", wardrobe, BTreeMap::new());
+    assert_ne!(placed(&r.dir, r.me).0, wardrobe, "out of the wardrobe");
+    let line = "stepped out again";
+    let (own, heard) = exchange(&mut r, &its, &by, line, "the opener's last word");
+    println!("stepped out: the hider's copy {own:?}; the opener's {heard:?}");
+    if heard.as_ref().and_then(words).as_deref() != Some(line) {
+        wrong.push(format!(
+            "stepped out, the opener is not sent the line: {heard:?}"
+        ));
+    }
+    if own.heard_by != Some(1) {
+        wrong.push(format!(
+            "stepped out, the hider's copy counts {:?} others",
+            own.heard_by
+        ));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// #8812: the Soul a closed container shows its contents to walks to a thing in it. No entry that another Soul is sent

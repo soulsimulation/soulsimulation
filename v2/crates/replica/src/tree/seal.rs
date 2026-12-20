@@ -955,50 +955,46 @@ impl Tree {
         t.apart |= apart;
         let mut hashes = Vec::new();
         t.place_all(nodes, Life::Live, &mut hashes)?;
+        // #8942: flights parents first. A flight's root names the node it left, which may itself be in a flight (a cup
+        // that left a body, then the body that left its room), so a flight is placed once its old parent is: each
+        // pass places, in transfer-id order, every flight whose old parent is here, until all are or a pass places
+        // none, when an old parent is missing.
+        let mut pending = Vec::with_capacity(flights.len());
         for (id, f) in flights {
-            let mut f = map(f)?;
-            let root = read_id(&take(&mut f, 1)?)?;
-            let lineage: [u8; 16] = bytes(take(&mut f, 2)?)?
-                .try_into()
-                .or_else(|_| refuse("checkpoint-record", "a lineage is 16 bytes"))?;
-            let zone = read_id(&take(&mut f, 3)?)?;
-            let pose = pose(&take(&mut f, 4)?)?;
-            let mut carried = BTreeMap::new();
-            let mut ns = Vec::new();
-            for v in array(take(&mut f, 5)?)? {
-                ns.push(node_in(v, &mut carried)?);
-            }
-            let from = ns
-                .iter()
-                .find(|n| n.id == root)
-                .and_then(|n| n.parent)
-                .map_or_else(
-                    || refuse("checkpoint-record", "a flight without its root"),
-                    Ok,
-                )?;
-            let placed = t.place_all(ns, Life::Flying, &mut Vec::new())?;
-            for p in array(take(&mut f, 6)?)? {
-                let (lid, l) = link_in(p)?;
-                carried.insert(lid, l);
-            }
-            closed(&f, "a flight")?;
-            let links = carried
+            pending.push(flight_in(id, f)?);
+        }
+        while !pending.is_empty() {
+            let (ready, wait): (Vec<FlightIn>, Vec<FlightIn>) = pending
                 .into_iter()
-                .map(|(lid, l)| (lid, t.link_rec(l)))
-                .collect();
-            let root_slot = t.by_id[&root];
-            t.in_flight.insert(
-                id,
-                Away {
-                    root: root_slot,
-                    from,
-                    lineage: Scope(lineage),
-                    zone,
-                    pose,
-                    nodes: placed,
-                    links,
-                },
-            );
+                .partition(|f| t.by_id.contains_key(&f.from));
+            if ready.is_empty() {
+                return refuse(
+                    "checkpoint-record",
+                    format!("{}'s parent is missing", show(wait[0].root)),
+                );
+            }
+            pending = wait;
+            for f in ready {
+                let placed = t.place_all(f.nodes, Life::Flying, &mut Vec::new())?;
+                let links = f
+                    .links
+                    .into_iter()
+                    .map(|(lid, l)| (lid, t.link_rec(l)))
+                    .collect();
+                let root = t.by_id[&f.root];
+                t.in_flight.insert(
+                    f.id,
+                    Away {
+                        root,
+                        from: f.from,
+                        lineage: f.lineage,
+                        zone: f.zone,
+                        pose: f.pose,
+                        nodes: placed,
+                        links,
+                    },
+                );
+            }
         }
         for (id, l) in links {
             let rec = t.link_rec(l);
@@ -1046,12 +1042,15 @@ impl Tree {
             below.entry(key).or_default().push(n);
         }
         let mut order: Vec<NodeIn> = below.remove(&None).unwrap_or_default();
+        let tops = order.len();
         let mut placed = Vec::new();
         let mut i = 0;
         while i < order.len() {
             let n = std::mem::replace(&mut order[i], NodeIn::empty());
             let id = n.id;
-            let slot = self.place_one(n, life, hashes)?;
+            // A flight's root stays out of the children of the node it left, flying or not (#8942).
+            let detached = life == Life::Flying && i < tops;
+            let slot = self.place_one(n, life, detached, hashes)?;
             placed.push(slot);
             order.extend(below.remove(&Some(id)).unwrap_or_default());
             i += 1;
@@ -1065,7 +1064,13 @@ impl Tree {
         Ok(placed)
     }
 
-    fn place_one(&mut self, n: NodeIn, life: Life, hashes: &mut Vec<(u32, Hash)>) -> R<u32> {
+    fn place_one(
+        &mut self,
+        n: NodeIn,
+        life: Life,
+        detached: bool,
+        hashes: &mut Vec<(u32, Hash)>,
+    ) -> R<u32> {
         let kind = self.intern(&n.kind);
         let root_id = self.nodes[self.root as usize].id;
         let slot = if n.id == root_id && life == Life::Live {
@@ -1107,10 +1112,7 @@ impl Tree {
                 hash: None,
                 state: None,
             });
-            // A flight's root stays out of the children of the node it left.
-            let flight_root =
-                life == Life::Flying && self.nodes[parent as usize].life == Life::Live;
-            if !flight_root {
+            if !detached {
                 self.attach(slot);
             }
             if let (Some(place), Some(moved)) = (n.place, n.moved) {
@@ -1123,6 +1125,56 @@ impl Tree {
         }
         Ok(slot)
     }
+}
+
+/// A flight as a record gives it: its transfer id, root and old parent (the node it left), and its nodes and links.
+struct FlightIn {
+    id: Id,
+    root: Id,
+    from: Id,
+    lineage: Scope,
+    zone: Id,
+    pose: Pose,
+    nodes: Vec<NodeIn>,
+    links: BTreeMap<Id, LinkIn>,
+}
+
+fn flight_in(id: Id, f: Value) -> R<FlightIn> {
+    let mut f = map(f)?;
+    let root = read_id(&take(&mut f, 1)?)?;
+    let lineage: [u8; 16] = bytes(take(&mut f, 2)?)?
+        .try_into()
+        .or_else(|_| refuse("checkpoint-record", "a lineage is 16 bytes"))?;
+    let zone = read_id(&take(&mut f, 3)?)?;
+    let pose = pose(&take(&mut f, 4)?)?;
+    let mut links = BTreeMap::new();
+    let mut nodes = Vec::new();
+    for v in array(take(&mut f, 5)?)? {
+        nodes.push(node_in(v, &mut links)?);
+    }
+    let from = nodes
+        .iter()
+        .find(|n| n.id == root)
+        .and_then(|n| n.parent)
+        .map_or_else(
+            || refuse("checkpoint-record", "a flight without its root"),
+            Ok,
+        )?;
+    for p in array(take(&mut f, 6)?)? {
+        let (lid, l) = link_in(p)?;
+        links.insert(lid, l);
+    }
+    closed(&f, "a flight")?;
+    Ok(FlightIn {
+        id,
+        root,
+        from,
+        lineage: Scope(lineage),
+        zone,
+        pose,
+        nodes,
+        links,
+    })
 }
 
 /// A node as a record gives it.

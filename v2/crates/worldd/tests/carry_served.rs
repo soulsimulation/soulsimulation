@@ -2411,3 +2411,6 @@ mod inverse;
 
 #[path = "carry_served/side_holds.rs"]
 mod side_holds;
+
+#[path = "carry_served/standing.rs"]
+mod standing;
