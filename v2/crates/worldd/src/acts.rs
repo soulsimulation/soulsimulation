@@ -7279,8 +7279,11 @@ impl Acts {
             if w.tell && !hidden {
                 // #8941: the place's point, field 6, is public and logged ([`crate::unstick::place_shown`]).
                 let closed = crate::closed::Closed::of(self.kinds.obj().unwrap_or(&[]));
+                let thing = crate::unstick::thing_shown(&closed, tree, &w);
                 let shown = crate::unstick::place_shown(&closed, tree, &w);
-                self.forms.out.push(crate::unstick::in_way(&w, shown));
+                self.forms
+                    .out
+                    .push(crate::unstick::in_way(&w, thing, shown));
             }
             let by = (!hidden).then_some(w.by);
             words.insert(w.intent, crate::unstick::way_waits(w.thing, by));

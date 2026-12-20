@@ -199,8 +199,9 @@ pub fn entry(r: &Record) -> Effect {
 /// body, 4 the thing whose place is waited for, 5 when the wait ends at the latest, world time µs, and (#8941) 6 the
 /// place the waiter's line runs to, as a refusal's place to stand is written (`replica::intents::Stand`, without `again`):
 /// `{1: the floor, 2: [x, y, z] µm in its frame}`, so the body in the way steps off that line, not off a line to the
-/// thing's middle. 6 is written only when `place` (the caller's hiding rule lets anyone read its floor) and it is known.
-pub fn in_way(w: &sim::forms::InWay, place: bool) -> Effect {
+/// thing's middle. 4 is written only when `thing` (the caller's hiding rule lets anyone read it: [`thing_shown`]), and
+/// 6 only when `place` ([`place_shown`]) and it is known.
+pub fn in_way(w: &sim::forms::InWay, thing: bool, place: bool) -> Effect {
     let mut e = entry(&Record {
         at: w.at,
         who: w.waiter,
@@ -208,7 +209,9 @@ pub fn in_way(w: &sim::forms::InWay, place: bool) -> Effect {
         rung: Rung::MakeWay { to: w.by },
     });
     if let Some(ev) = e.events.as_mut().and_then(|v| v.first_mut()) {
-        ev.fields.insert(4, w.thing.to_value());
+        if thing {
+            ev.fields.insert(4, w.thing.to_value());
+        }
         ev.fields
             .insert(5, Value::Uint(u64::try_from(w.until).unwrap_or(0)));
         if let Some((on, p)) = w.to.filter(|_| place) {
@@ -234,6 +237,16 @@ pub fn way_waits(thing: Id, by: Option<Id>) -> String {
         if by.is_some() { " and is told so" } else { "" },
         sim::forms::WAY_WAIT / 1_000_000
     )
+}
+
+/// #8941: whether a waiting sit's make-way may name its thing (field 4), which is public and logged: not when the thing
+/// is a closed container or in one ([`crate::closed::Closed::holds`]), as for field 6 ([`place_shown`]).
+pub(crate) fn thing_shown(
+    closed: &crate::closed::Closed,
+    tree: &replica::tree::Tree,
+    w: &sim::forms::InWay,
+) -> bool {
+    !closed.holds(tree, w.thing)
 }
 
 /// #8941: whether a waiting sit's make-way may carry the place its line runs to (field 6), which is public and logged:
@@ -382,7 +395,7 @@ mod tests {
             to: Some((id(5), Vec3::new(-350_000, 465_000, 600_000))),
         };
         let fields = |e: &Effect| e.events.as_ref().expect("an event")[0].fields.clone();
-        let told = fields(&in_way(&w, true));
+        let told = fields(&in_way(&w, true, true));
         assert_eq!(
             told.get(&6).and_then(replica::intents::Stand::from_value),
             Some(replica::intents::Stand {
@@ -394,12 +407,13 @@ mod tests {
         );
         let bare: Vec<u64> = (1..=5).collect();
         for e in [
-            in_way(&w, false),
+            in_way(&w, true, false),
             in_way(
                 &sim::forms::InWay {
                     to: None,
                     ..w.clone()
                 },
+                true,
                 true,
             ),
         ] {

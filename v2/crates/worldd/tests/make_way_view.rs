@@ -148,6 +148,7 @@ fn i8853_the_still_bodys_soul_receives_the_make_way_written_on_the_one_who_waits
             to: Some((floor, Vec3::new(1_250_000, 465_000, -700_000))),
         },
         true,
+        true,
     );
     own.envelope.sequence = 3;
     assert_eq!(own.envelope.node, waiter, "written on the one who waits");

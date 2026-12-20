@@ -692,18 +692,23 @@ fn i8941_a_body_kept_from_the_one_who_sits_is_never_named_on_either_path() {
 }
 
 /// #8941: a make-way's place (field 6) is public and logged, so it is left out when the floor of that place, or the
-/// thing it is a place of, is a closed container or in one (`Closed::holds`); the entry is still written, fields 1 to 5,
-/// as both bodies see each other. Three worlds, a bare sit to the sofa through one standing still in its way: all open
+/// thing it is a place of, is a closed container or in one (`Closed::holds`); and so is the thing (field 4) when it is
+/// so. The entry is still written, with the rest, as both bodies see each other. Three worlds, a bare sit to the sofa through one standing still in its way: all open
 /// (the control: field 6 is there); the ground itself a closed locker both players own (a floor that is one, which
 /// `Closed::hides` alone missed); the sofa itself a closed locker the one who sits owns, on the open ground. The last
 /// answers whether a seat inside a closed container is reached from a floor outside it: it is (the sit waits there as on
 /// any sofa), since only a thing inside a closed container is refused, not the places of one that is itself closed.
 #[test]
 fn i8941_a_make_ways_place_is_left_out_when_its_floor_or_thing_is_closed() {
-    for (what, shut, shown) in [
-        ("open", Shut::Open, true),
-        ("the ground a closed locker", Shut::GroundIs(&[0, 1]), false),
-        ("the sofa a closed locker", Shut::SofaIs(0), false),
+    for (what, shut, shown, named) in [
+        ("open", Shut::Open, true, true),
+        (
+            "the ground a closed locker",
+            Shut::GroundIs(&[0, 1]),
+            false,
+            true,
+        ),
+        ("the sofa a closed locker", Shut::SofaIs(0), false, false),
     ] {
         let mut g = Game::standing(at_the_sofa(), shut);
         let a = g.each_at(
@@ -721,6 +726,13 @@ fn i8941_a_make_ways_place_is_left_out_when_its_floor_or_thing_is_closed() {
         assert_eq!(f.get(&3), Some(&member(1).to_value()), "{what}: 3");
         assert!(f.get(&5).is_some(), "{what}: 5, until");
         assert_eq!(f.get(&6).is_some(), shown, "{what}: 6, the place: {f:?}");
+        // 4, the thing, by the same rule: a closed thing is not named (its node is the sofa's, so the open worlds,
+        // where the sofa is no node of the tree, still name it).
+        assert_eq!(
+            f.get(&4),
+            named.then(|| sofa().to_value()).as_ref(),
+            "{what}: 4, the thing: {f:?}"
+        );
         g.world.stop();
     }
 }

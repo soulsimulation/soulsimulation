@@ -364,7 +364,7 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   told once by `souls:make-way`, written on the one who waits: 1 who waits, 2 its intent, 3 the still body, 4 the
   thing, 5 until (world time, µs), 6 the place the line runs to (#8941: `{1: floor, 2: [x, y, z] µm in its frame}`,
   a place to stand's value without `again`; left out when that floor or the thing is a closed container or in
-  one, `Closed::holds`), so its Soul steps off
+  one, `Closed::holds`, and field 4 too when the thing is), so its Soul steps off
   that line. The world moves nobody. At the bound the request is refused `place-way-taken`,
   naming the body then in the way. A queue's head keeps its own wait (`souls:order-waits`), and the still body is
   told by the same `souls:make-way` (fields 1 to 4). With either body kept from the other by a closed kind's rule (read
