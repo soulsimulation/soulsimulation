@@ -1106,7 +1106,8 @@ fn exchange(
 /// #8937, from #8861 (PR 8888): a Soul hidden in a closed wardrobe speaks. The opener opens the doors and stands
 /// 2.9 m off; the hider hides in the wardrobe, which shuts the doors and drops every opener's link. While it is shut,
 /// the opener's view is sent nothing of what the hider says, neither the entry nor its words; the hider's own view is
-/// sent its line with its words, counting nobody else who heard it. Once it is open again, the opener hears it. Each
+/// sent its line with its words, counting nobody else who heard it. Once it is open again, the opener hears it, and
+/// once the opener shuts it again, no more. Each
 /// line is checked through the view tier of a served world, as the gateway subscribes a Soul.
 #[test]
 fn i8937_a_soul_hidden_in_a_wardrobe_is_heard_by_nobody_near_until_it_is_opened() {
@@ -1181,6 +1182,23 @@ fn i8937_a_soul_hidden_in_a_wardrobe_is_heard_by_nobody_near_until_it_is_opened(
             if own.heard_by != Some(1) {
                 wrong.push(format!(
                     "opened, the hider's copy counts {:?} others",
+                    own.heard_by
+                ));
+            }
+            // The opener shuts the doors on the hider: it looks in no more, and hears nothing again.
+            r.b.done("eden:close", wardrobe, BTreeMap::new());
+            let line = "from inside, shut in again";
+            let (own, heard) = exchange(&mut r, &its, &by, line, "the opener's fourth word");
+            println!("shut again: the hider's copy {own:?}; the opener's {heard:?}");
+            if let Some(h) = &heard {
+                wrong.push(format!(
+                    "shut again, the opener is sent the line, words {:?}",
+                    words(h)
+                ));
+            }
+            if own.heard_by != Some(0) {
+                wrong.push(format!(
+                    "shut again, the hider's copy counts {:?} others",
                     own.heard_by
                 ));
             }
