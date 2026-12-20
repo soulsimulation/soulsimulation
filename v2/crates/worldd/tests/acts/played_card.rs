@@ -409,3 +409,52 @@ fn i8853_a_restart_during_the_wait_leaves_no_wait_and_no_second_telling() {
     assert!(seated(&g.now(), member(0)), "a new ask is done");
     g.world.stop();
 }
+
+/// #8853 rule 2, the bare sit, served: one stands still beside the line into the sofa's first place, 300 mm from it and
+/// nearer the place; the next stands 900 mm in front of the place and sits. The sit is not refused: it waits, noted
+/// once in its receipt; the one in the way is told once; 10 s on that one walks off, and the same intent's sit is done.
+#[test]
+fn i8853_a_bare_sit_behind_a_still_body_waits_and_is_done_once_it_walks_off() {
+    let mut g = Game::new(false);
+    g.ok(1, "test:leave", 200);
+    let by = Vec3::new(sofa_at().x - 200_000, 0, sofa_at().z + 520_000);
+    let onto = g.all(vec![(1, "eden:walk", Some(ground()), point(by))], 600);
+    println!(
+        "#8853 bare: onto {onto:?}, at {:?}",
+        at(&g.now(), member(1))
+    );
+    let back = g.all(vec![(0, "test:leave", Some(wheel()), BTreeMap::new())], 200);
+    assert!(back[0].is_ok(), "{back:?}");
+    let behind = Vec3::new(sofa_at().x - 500_000, 0, sofa_at().z + 1_000_000);
+    let walked = g.all(vec![(0, "eden:walk", Some(ground()), point(behind))], 600);
+    println!(
+        "#8853 bare: behind {walked:?}, at {:?}",
+        at(&g.now(), member(0))
+    );
+    let a = g.one_then(
+        (0, "eden:sit", Some(sofa()), BTreeMap::new()),
+        200,
+        (1, "eden:walk", Some(ground()), point(start_of(0))),
+        800,
+    );
+    let told = g.events("souls:make-way");
+    let waits = g.events("souls:place-way-waits");
+    println!("#8853 bare: answers {a:?}; told {told:?}; waits {waits:?}");
+    assert_eq!(told.len(), 1, "the one in the way is told once: {told:?}");
+    let (node, f, _) = &told[0];
+    assert_eq!(*node, member(0), "written on the one who waits");
+    assert_eq!(
+        f.get(&3),
+        Some(&member(1).to_value()),
+        "3: who stands still"
+    );
+    assert_eq!(f.get(&4), Some(&sofa().to_value()), "4: the thing");
+    assert_eq!(waits.len(), 1, "the one who waits is told once: {waits:?}");
+    assert_eq!(a.len(), 2, "each answered once: {a:?}");
+    assert!(a.iter().all(|(_, r)| r.is_ok()), "both done: {a:?}");
+    // The sit's own answer is its proof here: this game's tree holds no sofa node for the body to be read under (only
+    // the sofa's places are registered with the bodies).
+    let sat = a.iter().find(|(k, _)| *k == 0).expect("the sit's answer");
+    assert!(sat.1.is_ok(), "the same intent's sit is done: {a:?}");
+    g.world.stop();
+}

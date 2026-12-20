@@ -141,6 +141,10 @@ fn opened(initial: &Replica, store: &Mem) -> answers::World {
                 turns: Vec::new(),
             })?;
         }
+        // The sofa's two places, 4 m south of the table, for a bare sit (#8853).
+        for p in sofa_places(ground) {
+            b.add_place(p)?;
+        }
         Ok(b)
     }));
     cfg.engine = Some((tree_rules(), Vec::new()));
