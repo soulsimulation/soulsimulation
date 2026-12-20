@@ -3521,9 +3521,33 @@ pub struct Acts {
     /// The forms of the world's things whose walk point no body reaches, as the start worked them out (#7365,
     /// [`crate::no_reach`]): such a form is refused by the reason's name before any walk.
     no_reach: Arc<crate::no_reach::NoReach>,
-    /// #9046: the things whose place classes the edit checker judges again ([`Acts::places_sent`]) and how many such
-    /// judgements are out: until they are all back, a listing of one of them proved for every class may be stale.
-    places_out: (u32, BTreeSet<Id>),
+    /// #9046: the things whose place classes the edit checker judges again ([`Acts::places_sent`]), one set a job:
+    /// until its job is back, a listing of one of them proved for every class may be stale.
+    places_out: PlacesOut,
+}
+
+/// #9046: the place-classes jobs out on the edit checker, oldest first, each the things it judges again. The checker
+/// takes them in order and answers each once (`Event::PlacesNoneTake`), so each answer is the front job's.
+#[derive(Debug, Default)]
+struct PlacesOut(std::collections::VecDeque<BTreeSet<Id>>);
+
+impl PlacesOut {
+    fn sent(&mut self, touched: &BTreeSet<Id>) {
+        self.0.push_back(touched.clone());
+    }
+
+    /// The front job is back, or (`all`, the edit checker gone) none will come back.
+    fn back(&mut self, all: bool) {
+        match all {
+            true => self.0.clear(),
+            false => _ = self.0.pop_front(),
+        }
+    }
+
+    /// Whether a job out judges `thing` again.
+    fn judging(&self, thing: Id) -> bool {
+        self.0.iter().any(|t| t.contains(&thing))
+    }
 }
 
 /// A form's links from a body that sat it on a seat of another thing (E14b: a lecture's listener on the hall's
@@ -5265,7 +5289,7 @@ impl Acts {
             stocks: Arc::default(),
             timed_defaults,
             no_reach: Arc::default(),
-            places_out: (0, BTreeSet::new()),
+            places_out: PlacesOut::default(),
         }
     }
 
@@ -5774,21 +5798,13 @@ impl Acts {
 
     /// #9046: the place classes of `touched` are sent to be judged again, off the clock.
     pub fn places_sent(&mut self, touched: &BTreeSet<Id>) {
-        self.places_out.0 = self.places_out.0.saturating_add(1);
-        self.places_out.1.extend(touched.iter().copied());
+        self.places_out.sent(touched);
     }
 
     /// #9046: a judgement of place classes is back (its listing made again by [`Acts::places_again`] first), or none
-    /// will come back (`all`, the edit checker gone): once none is out, no listing waits on one.
+    /// will come back (`all`, the edit checker gone): a thing waits only on the jobs out that judge it.
     pub fn places_back(&mut self, all: bool) {
-        self.places_out.0 = if all {
-            0
-        } else {
-            self.places_out.0.saturating_sub(1)
-        };
-        if self.places_out.0 == 0 {
-            self.places_out.1.clear();
-        }
+        self.places_out.back(all);
     }
 
     /// The world's stocked containers (#4837, [`crate::stock`]): a take from one gives the thing it makes the fields
@@ -6889,7 +6905,7 @@ impl Acts {
                 // #9046: a listing proved for every class whose thing's place classes are being judged again (its
                 // ground changed since) may be stale: said so by name, never refused on it.
                 let e = match self.no_reach.all_classes(*node, form)
-                    && self.places_out.1.contains(node)
+                    && self.places_out.judging(*node)
                 {
                     true => Refusal {
                         name: sim::slots::PLACE_JUDGING,
