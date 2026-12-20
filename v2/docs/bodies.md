@@ -470,7 +470,7 @@ world opened again starts a new run: each place is offered, as if somebody could
 sit, a lie or a walk at any rank, an order at its intake) are judged first, by the same rule, beyond the tick's
 lookups if need be, and what they cost is taken from what the tick has left. So an answer about a named thing never
 rests on an answer its place waits to have judged again. An intent that names no thing (a seat by kind, a bare act
-word) still picks among the places as they are marked, and so does what a view lists as offered. A
+word) still picks among the places as they are marked, and so does what a view lists as offered. Those judged for intents are bounded too (#9009, `ASKED_LOOKS`, 32 lookups a tick, the calls of one tick together): a place asked for past that waits its turn and is neither offered nor refused on its old answer, but refused `place-judging` by name, with the next step to ask again in a moment, until it is judged. Places asked for are taken in their turns, so one asked tick after tick is never passed over; a queue for a thing whose place so waits is woken when it is judged, and is never ended `place-no-ground` on the old answer meanwhile. A
 place whose thing moves on a course is never looked at. A queue for a thing nobody can stand at any place of is refused `place-no-ground` at once,
 and one already in its line when the last place loses its ground ends so (`worldd::orders`), not left to wait.
 
@@ -619,7 +619,10 @@ this way is a new revision worn by its name; its earlier revision stays in the c
 `monster@1`), bytes unchanged, so a Soul wearing it keeps it. Medium (#6268) fits a body about 0.78 m wide through
 Eden's 900 mm doors and up its stairs (its cottages' from `core/cottage@5`, #8883: before it their landings and stair
 lines left room for a standard body only; a large body, 1,120 mm with its clearance, is told a 950 mm flight is too
-narrow): the twelve Little Martians up to 381 mm, Pip (384) and the ghost (315) each
+narrow. Its walk upstairs is answered `spot-none-free` with the route's words, #8950: "it cannot be reached by this
+body: link <id>: link-too-narrow: the flight of stairs is 950 mm wide; a large body is 1000 mm wide, 1120 mm with its
+clearance; next: no way there fits a large body, so walk somewhere else, or wear a smaller body"): the twelve Little
+Martians up to 381 mm, Pip (384) and the ghost (315) each
 became a medium revision (`pip@2`, `ghost@1` and `<martian>@1` stay large). A kind made before Medium lists the four
 older classes in its `size` enum and keeps those bytes; a body whose class Medium does not change keeps its kind.
 

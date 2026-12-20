@@ -19,6 +19,15 @@ pub(super) fn table_at() -> Vec3 {
     Vec3::new(sofa_at().x, 0, sofa_at().z + 4_000_000)
 }
 
+/// #8934: a second card table of the same kind, 4 m west of the first ([`Game::two_tables`]).
+pub(super) fn second_table() -> Id {
+    id(760)
+}
+
+pub(super) fn second_at() -> Vec3 {
+    Vec3::new(table_at().x - 4_000_000, 0, table_at().z)
+}
+
 /// Where each player starts, 2.5 m off the table.
 pub(super) fn start_of(k: usize) -> Vec3 {
     let t = table_at();
@@ -71,6 +80,8 @@ pub(super) struct Game {
     /// Where each player stands as built, and whether the world has the closed locker ([`Game::standing`]).
     starts: [Vec3; 3],
     locker: bool,
+    /// #8934: whether the world has a second table ([`Game::two_tables`]).
+    second: bool,
 }
 
 /// #8941: a closed container whose owners alone see into it ([`Game::standing`]).
@@ -98,7 +109,13 @@ pub(super) fn locker() -> Id {
 
 /// The table's world on `store`'s log, from `initial`, its players standing at `starts` as built, with the closed
 /// locker's entry when `locker`.
-fn opened(initial: &Replica, store: &Mem, starts: [Vec3; 3], locker: bool) -> answers::World {
+fn opened(
+    initial: &Replica,
+    store: &Mem,
+    starts: [Vec3; 3],
+    locker: bool,
+    second: bool,
+) -> answers::World {
     const TABLE: &str = include_str!("../../../../../content/kinds/games/card_table.json");
     const HAND: &str = include_str!("../../../../../content/kinds/games/table_hand.json");
     let at = table_at();
@@ -153,15 +170,22 @@ fn opened(initial: &Replica, store: &Mem, starts: [Vec3; 3], locker: bool) -> an
         for p in placed {
             b.add_body(humanoid(), p)?;
         }
-        // The table's four seats (north, east, south, west: slots 1 to 4), as a served world registers them.
-        for (slot, dx, dz) in [
-            (1, 0, -620_000),
-            (2, 620_000, 0),
-            (3, 0, 620_000),
-            (4, -620_000, 0),
-        ] {
+        // The table's four seats (north, east, south, west: slots 1 to 4), as a served world registers them; the second
+        // table's too, when there is one.
+        let tables = [(wheel(), at), (second_table(), second_at())];
+        for ((thing, at), (slot, dx, dz)) in
+            tables[..if second { 2 } else { 1 }].iter().flat_map(|t| {
+                [
+                    (1, 0, -620_000),
+                    (2, 620_000, 0),
+                    (3, 0, 620_000),
+                    (4, -620_000, 0),
+                ]
+                .map(|s| (*t, s))
+            })
+        {
             b.add_place(sim::slots::PlaceAt {
-                thing: wheel(),
+                thing,
                 place: replica::moves::Place {
                     slot,
                     height: 460_000,
@@ -221,12 +245,24 @@ impl Game {
             fields,
             [start_of(0), start_of(1), start_of(2)],
             Shut::Open,
+            false,
+        )
+    }
+
+    /// #8934: [`Game::holding`] with a second table of the kind, as built (a full pack), 4 m west ([`second_table`]).
+    pub(super) fn two_tables(fields: BTreeMap<u64, Value>) -> Game {
+        Game::built(
+            false,
+            fields,
+            [start_of(0), start_of(1), start_of(2)],
+            Shut::Open,
+            true,
         )
     }
 
     /// #8941: the table with nobody at it, each player standing at `starts` as built, and what is closed ([`Shut`]).
     pub(super) fn standing(starts: [Vec3; 3], shut: Shut) -> Game {
-        Game::built(false, BTreeMap::new(), starts, shut)
+        Game::built(false, BTreeMap::new(), starts, shut, false)
     }
 
     fn built(
@@ -234,6 +270,7 @@ impl Game {
         fields: BTreeMap<u64, Value>,
         starts: [Vec3; 3],
         shut: Shut,
+        second: bool,
     ) -> Game {
         let at = table_at();
         let g = ground();
@@ -269,6 +306,9 @@ impl Game {
         if let Some((_, Change::Create { fields: f, .. })) = built.last_mut() {
             *f = fields;
         }
+        if second {
+            built.push(create(second_table(), WHEEL, on, second_at()));
+        }
         for (k, at) in starts.into_iter().enumerate() {
             built.push(create(member(k), WALKER, g, at));
         }
@@ -301,13 +341,14 @@ impl Game {
         }
         let store = Mem::with(Vec::new());
         Game {
-            world: opened(&initial, &store, starts, closed.is_some()),
+            world: opened(&initial, &store, starts, closed.is_some(), second),
             initial,
             store,
             seq: [0; 3],
             t: 0,
             starts,
             locker: closed.is_some(),
+            second,
         }
     }
 
@@ -315,13 +356,20 @@ impl Game {
     pub(super) fn reopen(self) -> Game {
         self.world.stop();
         Game {
-            world: opened(&self.initial, &self.store, self.starts, self.locker),
+            world: opened(
+                &self.initial,
+                &self.store,
+                self.starts,
+                self.locker,
+                self.second,
+            ),
             initial: self.initial,
             store: self.store,
             seq: self.seq,
             t: self.t + 5,
             starts: self.starts,
             locker: self.locker,
+            second: self.second,
         }
     }
 

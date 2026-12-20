@@ -5281,6 +5281,14 @@ impl<'a> View<'a> {
         Some((floor, ring, middle))
     }
 
+    /// #8950: the first link on `legs` (a route a body of another class takes) too narrow for this view's class, said
+    /// as a route refused for it says it ([`Map::too_narrow_words`]).
+    pub fn too_narrow_on(&self, legs: &[Leg]) -> Option<String> {
+        legs.iter()
+            .filter_map(|l| l.link)
+            .find_map(|id| self.map.too_narrow_words(id))
+    }
+
     /// The legs a form's walk takes from where `body` stands to `goal` (µm, `node`'s frame), across the links on the
     /// way (C17, #3453): [`Town::plan`]'s route, the ground it crosses not recorded (a form's walk is not planned again
     /// by the ladder).
