@@ -699,6 +699,9 @@ pub struct Engine {
     held_boxes: BTreeSet<String>,
     /// #7136: the kinds whose entry states a load, grips or a raise that does not read, each its `entry.unread`.
     unread: BTreeMap<String, Refusal>,
+    /// #8935: the kinds [`held_in_hands`] filled, of the engine's rules and of its activities' rules in that order:
+    /// cleared and read again at each [`Engine::update_loads`].
+    held_filled: [BTreeSet<String>; 2],
     /// Each load's grips by its entry's point names, by plain kind (#5067, [`grips::grips_of`]).
     grips: BTreeMap<String, Vec<Grip>>,
     /// The parts that are raised about a foot, by plain kind (#5067, `sim::activity::carry::raise::Spec`), and each
@@ -1009,7 +1012,20 @@ pub struct Stated {
 /// #8867: each kind of `kinds` that says no hands takes the hands its entry's `motion` says, by full name or plain.
 /// A kind a world imported carries no section 18 in its line, so a two-handed thing counted as one in the hands
 /// it filled while the form's needs, which read the entry, counted two.
-fn held_in_hands(kinds: &mut BTreeMap<String, replica::world_model::Kind>, entries: &Json) {
+///
+/// #8935: `filled` names the kinds an earlier call filled; each is cleared first and read again from `entries` as they
+/// are now, so a changed entry is followed (one that no longer says how it is held leaves its kind saying none), and
+/// a kind whose own line says its hands is never touched.
+fn held_in_hands(
+    kinds: &mut BTreeMap<String, replica::world_model::Kind>,
+    entries: &Json,
+    filled: &mut BTreeSet<String>,
+) {
+    for name in std::mem::take(filled) {
+        if let Some(k) = kinds.get_mut(&name) {
+            k.hands = None;
+        }
+    }
     for (name, kind) in kinds.iter_mut().filter(|(_, k)| k.hands.is_none()) {
         let how = entries
             .get(name)
@@ -1022,6 +1038,9 @@ fn held_in_hands(kinds: &mut BTreeMap<String, replica::world_model::Kind>, entri
             Some("two_hands") => Some(2),
             _ => None,
         };
+        if kind.hands.is_some() {
+            filled.insert(name.clone());
+        }
     }
 }
 
@@ -1992,8 +2011,9 @@ impl Engine {
     }
 
     fn update_loads(&mut self, entries: &Arc<Json>, stated: Stated) {
-        for rules in [&mut self.rules, &mut self.activities.rules] {
-            held_in_hands(&mut rules.kinds, entries);
+        let rules = [&mut self.rules, &mut self.activities.rules];
+        for (rules, filled) in rules.into_iter().zip(self.held_filled.iter_mut()) {
+            held_in_hands(&mut rules.kinds, entries, filled);
         }
         self.entries = Arc::clone(entries);
         self.held_boxes = crate::assembly::held_box_kinds(entries);
@@ -2258,6 +2278,7 @@ impl Engine {
             loads: BTreeMap::new(),
             held_boxes: BTreeSet::new(),
             unread: BTreeMap::new(),
+            held_filled: Default::default(),
             grips: BTreeMap::new(),
             set_sides: BTreeMap::new(),
             set_held: BTreeMap::new(),
@@ -2650,6 +2671,8 @@ impl Engine {
         let kinds = self.kinds.clone();
         self.activities =
             Activities::restore(self.header.clone(), self.rules.clone(), kinds, live, c)?;
+        // #8935: the activities' rules are now a copy of the engine's, with the hands `held_in_hands` filled there.
+        self.held_filled[1] = self.held_filled[0].clone();
         // #6370: an activity that could not take its claims again ends alone at the first tick; a node that did not
         // read is left in the tree, its linked members let go from the first tick as from a withdrawn kind's (#7728,
         // [`Engine::withdraw_members`]). Each is named here.
@@ -10621,6 +10644,61 @@ mod kind_tests {
             assert_eq!(
                 param_kind(&params(pair(h)), 1, "bad").unwrap_err().name,
                 "bad"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod held_in_hands_tests {
+    use super::*;
+
+    /// #8935: the hands a kind takes from its entry follow the entry each time the entries are read. A kind its entry
+    /// first says two-handed, then one-handed, then says nothing of, says 2, 1, then none; a kind whose own line says
+    /// its hands keeps them whatever its entry says.
+    #[test]
+    fn i8935_a_changed_entry_is_followed() {
+        let mut kinds = replica::world_model::parse_kinds(
+            "{1: \"test:plank\", 2: \"thing\"}\n{1: \"test:mug\", 2: \"thing\", 18: {1: \"one_hand\"}}",
+        )
+        .expect("the kinds");
+        let entries = |how: &str| {
+            let motion = |h: &str| match h {
+                "" => String::new(),
+                h => format!(r#", "motion": {{"how": "{h}"}}"#),
+            };
+            replica::rules::json::parse(&format!(
+                r#"{{"test:plank": {{"kind": "test:plank"{}}}, "test:mug": {{"kind": "test:mug"{}}}}}"#,
+                motion(how),
+                motion(if how.is_empty() { "two_hands" } else { how }),
+            ))
+            .expect("the entries")
+        };
+        let named = |kinds: &BTreeMap<String, replica::world_model::Kind>, p: &str| {
+            kinds
+                .keys()
+                .find(|n| plain(n) == p)
+                .expect("the kind")
+                .clone()
+        };
+        let (plank, mug) = (named(&kinds, "test:plank"), named(&kinds, "test:mug"));
+        let mut filled = BTreeSet::new();
+        for (how, want) in [
+            ("two_hands", Some(2)),
+            ("one_hand", Some(1)),
+            ("", None),
+            ("two_hands", Some(2)),
+        ] {
+            held_in_hands(&mut kinds, &entries(how), &mut filled);
+            println!(
+                "#8935 entry {how:?}: the plank takes {:?}",
+                kinds[&plank].hands
+            );
+            assert_eq!(kinds[&plank].hands, want, "the plank's entry says {how:?}");
+            assert_eq!(
+                kinds[&mug].hands,
+                Some(1),
+                "the mug's own line says one hand"
             );
         }
     }

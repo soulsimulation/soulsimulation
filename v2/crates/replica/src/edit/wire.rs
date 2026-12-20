@@ -15,8 +15,9 @@
 //! its build's name and its step's (`{3: build, 4: step}`, both UTF-8 bytes, 1 to [`STEP_NAME_MOST`] each: words are
 //! bytes, T8) so the world keeps it as that build's step.
 //!
-//! What the world still keeps for undo (#8862) is asked with `{8: first}` and nothing else: the newest edits with 0, or
-//! those before the one so numbered. It is a question, never a change: answered to the asker alone
+//! What the world still keeps for undo (#8862) is asked with `{8: page}` and nothing else: the newest edits with
+//! `[]`, or those before the one so numbered with `[first]` (#8936: an edit's `first` may be 0, so 0 never means the
+//! newest). It is a question, never a change: answered to the asker alone
 //! (`intents::Answer::Kept`, [`super::kept`]).
 //!
 //! A node is an id (`[scope, counter]`) or, for one placed earlier in the batch, its temporary name (an integer). A
@@ -52,8 +53,9 @@ pub const CLAIM: u64 = 6;
 /// names, or the refusal by name. A batch only, never an undo or a redo, and one with no words.
 pub const CHECK: u64 = 7;
 
-/// The parameter that asks which edits the world still keeps for undo (#8862): 0 for the newest, else those before the
-/// edit of that `first` ([`super::kept::Edit`]). Nothing goes with it, and nothing is written for it.
+/// The parameter that asks which edits the world still keeps for undo (#8862): `[]` for the newest, else `[first]` for
+/// those before the edit of that `first` ([`super::kept::Edit`]; #8936). Nothing goes with it, and nothing is written
+/// for it.
 pub const KEPT: u64 = 8;
 
 /// What an edit intent asks for.
@@ -63,8 +65,8 @@ pub enum Asked {
     Batch(Vec<Op>, Option<(String, String)>),
     Undo,
     Redo,
-    /// The edits kept for undo, before this one's `first` (0: the newest).
-    Kept(u64),
+    /// The edits kept for undo, before this one's `first` (none: the newest).
+    Kept(Option<u64>),
 }
 
 type R<T> = Result<T, String>;
@@ -418,7 +420,10 @@ pub fn parameters_of(asked: &Asked) -> BTreeMap<u64, Value> {
     match asked {
         Asked::Undo => BTreeMap::from([(UNDO, Value::Uint(UNDO_ONE))]),
         Asked::Redo => BTreeMap::from([(UNDO, Value::Uint(REDO_ONE))]),
-        Asked::Kept(before) => BTreeMap::from([(KEPT, Value::Uint(*before))]),
+        Asked::Kept(before) => BTreeMap::from([(
+            KEPT,
+            Value::Array(before.iter().map(|f| Value::Uint(*f)).collect()),
+        )]),
         Asked::Batch(ops, step) => {
             let mut p = parameters(ops);
             if let Some((b, s)) = step {
@@ -463,8 +468,9 @@ pub fn check_only(parameters: &BTreeMap<u64, Value>) -> R<bool> {
     }
 }
 
-/// The page of kept edits the parameters ask for, when they ask that ([`KEPT`]).
-pub fn kept_asked(parameters: &BTreeMap<u64, Value>) -> Option<u64> {
+/// The page of kept edits the parameters ask for, when they ask that ([`KEPT`]): before which edit's `first`, or none
+/// for the newest.
+pub fn kept_asked(parameters: &BTreeMap<u64, Value>) -> Option<Option<u64>> {
     match asked(parameters) {
         Ok(Asked::Kept(before)) => Some(before),
         _ => None,
@@ -500,13 +506,18 @@ fn step_name(b: &[u8]) -> Option<String> {
         .flatten()
 }
 
-/// Reads what an edit intent's parameters ask for: `{5: 1}` an undo, `{5: 2}` a redo, `{8: first}` the kept edits, else a batch
+/// Reads what an edit intent's parameters ask for: `{5: 1}` an undo, `{5: 2}` a redo, `{8: []}` or `{8: [first]}` the
+/// kept edits, else a batch
 /// (`{1: [...]}`, with `{3: build, 4: step}` both or neither).
 pub fn asked(parameters: &BTreeMap<u64, Value>) -> R<Asked> {
     if let Some(v) = parameters.get(&KEPT) {
         return match (v, parameters.len()) {
-            (Value::Uint(before), 1) => Ok(Asked::Kept(*before)),
-            _ => Err("the kept edits are asked with {8: first}, alone".into()),
+            (Value::Array(a), 1) => match a.as_slice() {
+                [] => Ok(Asked::Kept(None)),
+                [Value::Uint(first)] => Ok(Asked::Kept(Some(*first))),
+                _ => Err("the kept edits are asked with {8: []} or {8: [first]}".into()),
+            },
+            _ => Err("the kept edits are asked with {8: []} or {8: [first]}, alone".into()),
         };
     }
     // Parameter 6, the claim (#3701), may go with any of them; parameter 7, a check only (#8271), with a batch.
@@ -581,10 +592,11 @@ pub fn edit_of(intent: &Intent, id: Id) -> Option<Edit> {
 mod tests {
     use super::*;
 
-    /// #8862: the question for the kept edits goes alone, and reads as nothing else.
+    /// #8862: the question for the kept edits goes alone, and reads as nothing else. #8936: the newest is asked with no
+    /// `first`, so the edit whose `first` is 0 (the world's very first effect) can be paged back from.
     #[test]
     fn the_kept_edits_are_asked_alone() {
-        for before in [0, 41] {
+        for before in [None, Some(0), Some(41)] {
             let p = parameters_of(&Asked::Kept(before));
             assert_eq!(asked(&p), Ok(Asked::Kept(before)));
             assert_eq!(kept_asked(&p), Some(before));
@@ -595,6 +607,17 @@ mod tests {
             assert!(asked(&undo).is_err(), "nor an undo");
         }
         assert_eq!(kept_asked(&parameters_of(&Asked::Undo)), None);
+        assert_ne!(
+            parameters_of(&Asked::Kept(None)),
+            parameters_of(&Asked::Kept(Some(0))),
+            "the newest is not the page before the edit of first 0"
+        );
+        for bad in [
+            Value::Uint(0),
+            Value::Array(vec![Value::Uint(1), Value::Uint(2)]),
+        ] {
+            assert!(asked(&BTreeMap::from([(KEPT, bad)])).is_err());
+        }
     }
 
     /// #8271: a batch marked check only reads as the batch it marks, with or without a claim; parameter 7 is `{7: 1}`

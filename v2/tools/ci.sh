@@ -4,8 +4,8 @@
 # that call it in Node and in a headless browser (K1, #2638). Later tasks add their steps to a leg here, not new jobs.
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
-# CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-edit,
-# worldd-nightly, worldd-slots, worldd-rack, wasm, client, facts-sim-0 to -1, facts-worldd-0 to -6 or facts-tools (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, worldd-rack and the facts legs only in
+# CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-slow,
+# worldd-edit, worldd-nightly, worldd-slots, worldd-rack, wasm, client, facts-sim-0 to -1, facts-worldd-0 to -6 or facts-tools (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, worldd-rack and the facts legs only in
 # the daily and manual full runs). No argument
 # (or `all`) runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
@@ -14,7 +14,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules: rust leg; hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-edit | worldd-nightly | worldd-slots | worldd-rack | wasm | client | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit | worldd-nightly | worldd-slots | worldd-rack | wasm | client | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 step() {
@@ -82,14 +82,17 @@ step arch node tools/arch/check.mjs
 # No document or skill names a path that is gone (V3, #4039): a self-test, then docs/ and .claude/ on X8's delete list.
 step no-dead-paths node tools/ci/no-dead-paths.mjs
 }
-# `cargo test --workspace`, in five parts that run on five runners: sim's tests, worldd's tests in three parts, and
+# `cargo test --workspace`, in six parts that run on six runners: sim's tests, worldd's tests in four parts, and
 # every other package's. worldd's tests/edit_served.rs runs on its own leg (worldd-edit): on 29 Nov it took about
 # 23 of worldd's 38 minutes. The files in WORLDD_LONG, about 16 minutes of tests on 7 Dec, run on worldd-long: with them
 # the worldd leg's tests took 30 minutes on 7 Dec (three new files since 6 Dec, about 2.5 minutes) and, with the slot
-# exits after them, the job passed its 45-minute limit (#6793). Together the three parts run every target
-# `cargo test -p worldd` runs: the library, the binary, every file in tests/ (found by name, so a new one runs in the
-# worldd leg with no edit here) and the doc tests.
+# exits after them, the job passed its 45-minute limit (#6793). The files in WORLDD_SLOW, about 19 minutes of tests on
+# 20 Dec, run on worldd-slow: with them the worldd job took 42 to 44 minutes of its 45 and one was cancelled at the
+# limit (#8947); without them its tests take about 14. Together the four parts run every target `cargo test -p worldd`
+# runs: the library, the binary, every file in tests/ (found by name, so a new one runs in the worldd leg with no edit
+# here) and the doc tests. A file moves to a list by its time in the worldd job's log (`finished in`).
 WORLDD_LONG=(carry_served serve acts moves restart_crew_walk)
+WORLDD_SLOW=(setdown walk_to_moved_thing moved_places stage_restart landing_stranger walk_map)
 # The rest's doc tests run first, in their own cargo run (#6795): a test that builds a binary into this target folder
 # (`cargo build -p worldd`, with another package set) rebuilds replica's rlib, which is a cdylib too and so has no hash
 # in its file name; the doc tests of the same cargo run, after it, would then be handed that rlib and fail
@@ -103,7 +106,7 @@ tests_worldd() {
   local f args=()
   for f in crates/worldd/tests/*.rs; do
     f=${f##*/}; f=${f%.rs}
-    [[ $f == edit_served || " ${WORLDD_LONG[*]} " == *" $f "* ]] || args+=(--test "$f")
+    [[ $f == edit_served || " ${WORLDD_LONG[*]} ${WORLDD_SLOW[*]} " == *" $f "* ]] || args+=(--test "$f")
   done
   step tests-worldd cargo test -p worldd --locked --lib --bins "${args[@]}"
   step tests-worldd-doc cargo test -p worldd --locked --doc
@@ -131,14 +134,17 @@ tests_worldd_disk() {
     { echo "v2: not all $n full-disk tests ran and passed" >&2; return 1; }
   rm -f "$log"
 }
-tests_worldd_long() {
-  local f args=()
-  for f in "${WORLDD_LONG[@]}"; do
-    [[ -f crates/worldd/tests/$f.rs ]] || { echo "v2: WORLDD_LONG names tests/$f.rs, which is gone" >&2; return 1; }
+# One of worldd's file lists (WORLDD_LONG, WORLDD_SLOW) on its own leg: `tests_worldd_files <list> <step>`.
+tests_worldd_files() {
+  local f args=() list="$1[@]"
+  for f in "${!list}"; do
+    [[ -f crates/worldd/tests/$f.rs ]] || { echo "v2: $1 names tests/$f.rs, which is gone" >&2; return 1; }
     args+=(--test "$f")
   done
-  step tests-worldd-long cargo test -p worldd --locked "${args[@]}"
+  step "$2" cargo test -p worldd --locked "${args[@]}"
 }
+tests_worldd_long() { tests_worldd_files WORLDD_LONG tests-worldd-long; }
+tests_worldd_slow() { tests_worldd_files WORLDD_SLOW tests-worldd-slow; }
 tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --test edit_served; }
 # The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
@@ -629,6 +635,7 @@ fi
 if on sim; then tests_sim; wasm_pkg; hatch; fi
 if on worldd; then tests_worldd; tests_worldd_disk; fi
 if on worldd-long; then tests_worldd_long; fi
+if on worldd-slow; then tests_worldd_slow; fi
 if on worldd-edit; then tests_worldd_edit; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
 if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
