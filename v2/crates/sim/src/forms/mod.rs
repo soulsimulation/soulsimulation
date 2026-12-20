@@ -861,9 +861,12 @@ pub struct InWay {
     /// The thing whose place is waited for, and when the wait ends at the latest.
     pub thing: Id,
     pub until: Micros,
-    /// Whether the wait begins with this (the body in the way is told now), or only the body in its way changed (the
-    /// one who waits is told again; nobody else is).
+    /// Whether the wait begins with this, or only the body in its way changed (the one who waits is told again).
     pub first: bool,
+    /// Whether the body in the way is told now: the first time this wait names it. Each body once per wait.
+    pub tell: bool,
+    /// When this was found, world time µs.
+    pub at: Micros,
 }
 /// A round's legs (#7374) that the world's mover stopped (`skills::round`): its refusal names what is in the way.
 pub const ROUND_BLOCKED: &str = "round-blocked";
@@ -951,6 +954,8 @@ pub struct Forms {
     left: BTreeSet<RunId>,
     /// Runs whose sit waits on a body standing still in its way (#8853): when the wait ends, and the body last named.
     still_way: BTreeMap<RunId, (Micros, Id)>,
+    /// The bodies each such wait has told: each is told once per wait, however often it is found in the way again.
+    still_told: BTreeMap<RunId, BTreeSet<Id>>,
     /// Each wait on a still body begun since the caller last took them (#8853), for the host to tell that body's Soul.
     pub in_way: Vec<InWay>,
     /// Runs whose rise waits on a way out of a standing place (#7472), named once in [`Forms::waits`], each with when its
@@ -3366,6 +3371,7 @@ impl Forms {
                         // #8853: a sit that waited on a still body has its whole step from now, and its act is due
                         // again by it, as a leave whose way out cleared.
                         if self.still_way.remove(&run).is_some() {
+                            self.still_told.remove(&run);
                             fr.due = now
                                 .saturating_add(span(fr.runner.ahead(), fr.runner.limits()))
                                 .min(fr.intent.expiry);
@@ -3395,6 +3401,7 @@ impl Forms {
                             && self.still_way.get(&run).is_some_and(|(end, _)| now >= *end) =>
                     {
                         self.still_way.remove(&run);
+                        self.still_told.remove(&run);
                         let r = Refusal {
                             name: "place-way-taken",
                             detail: r.detail,
@@ -3442,6 +3449,8 @@ impl Forms {
                                 thing: node,
                                 until: end,
                                 first: begun.is_none(),
+                                tell: self.still_told.entry(run).or_default().insert(by),
+                                at: now,
                             });
                             self.waits.push((
                                 run,
@@ -3954,6 +3963,7 @@ impl Forms {
         self.landing.remove(&run);
         self.seat_way.remove(&run);
         self.still_way.remove(&run);
+        self.still_told.remove(&run);
         self.rise_way.remove(&run);
         self.left.remove(&run);
         self.blocked.remove(&run);

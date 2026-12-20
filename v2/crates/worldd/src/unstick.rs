@@ -199,7 +199,7 @@ pub fn entry(r: &Record) -> Effect {
 /// body, 4 the thing whose place is waited for, 5 when the wait ends at the latest, world time µs.
 pub fn in_way(w: &sim::forms::InWay) -> Effect {
     let mut e = entry(&Record {
-        at: w.until.saturating_sub(sim::forms::WAY_WAIT),
+        at: w.at,
         who: w.waiter,
         order: w.intent,
         rung: Rung::MakeWay { to: w.by },

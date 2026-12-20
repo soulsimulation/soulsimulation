@@ -142,6 +142,8 @@ fn i8853_the_still_bodys_soul_receives_the_make_way_written_on_the_one_who_waits
         thing,
         until: 64_000_000,
         first: true,
+        tell: true,
+        at: 4_000_000,
     });
     own.envelope.sequence = 3;
     assert_eq!(own.envelope.node, waiter, "written on the one who waits");
@@ -195,4 +197,19 @@ fn i8853_the_still_bodys_soul_receives_the_make_way_written_on_the_one_who_waits
         got[1], 1,
         "the still body's Soul receives the queue head's, once"
     );
+}
+
+/// #8853: what the one who waits reads when the body in its way is one it may not see, or that may not see it: the
+/// thing and "somebody", no id, and no claim that anybody was told.
+#[test]
+fn i8853_a_hidden_body_in_the_way_is_somebody() {
+    let (thing, by) = (id(9), id(3));
+    let named = worldd::unstick::way_waits(thing, Some(by));
+    let hidden = worldd::unstick::way_waits(thing, None);
+    println!("{named}\n{hidden}");
+    let shown = replica::world_model::show(by);
+    assert!(named.contains(&shown) && named.contains("is told so"));
+    assert!(hidden.contains("somebody stands in the way") && !hidden.contains(&shown));
+    assert!(!hidden.contains("told"), "nobody was told: {hidden}");
+    assert!(hidden.contains("at most 60 s"));
 }

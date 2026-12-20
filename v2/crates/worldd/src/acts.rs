@@ -7185,7 +7185,7 @@ impl Acts {
         for w in std::mem::take(&mut self.forms.in_way) {
             let hidden =
                 self.hides_from(tree, w.by, w.waiter) || self.hides_from(tree, w.waiter, w.by);
-            if w.first && !hidden {
+            if w.tell && !hidden {
                 self.forms.out.push(crate::unstick::in_way(&w));
             }
             let by = (!hidden).then_some(w.by);

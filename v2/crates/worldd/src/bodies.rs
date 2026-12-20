@@ -403,6 +403,8 @@ pub struct Bodies {
     /// #8853: bare sits that wait on a body standing still in their way, by intent: when the wait ends at the latest,
     /// and the body last named.
     still_sit: BTreeMap<Id, (Micros, Id)>,
+    /// The bodies each such wait has told: each once per wait.
+    sit_told: BTreeMap<Id, BTreeSet<Id>>,
     /// #8853: each such wait as it begins, or as the body in its way changes, for the answers to note in the act's
     /// receipt: the intent, the wait's end, the words.
     pub sit_waits: Vec<(Id, Micros, String)>,
@@ -737,6 +739,7 @@ impl Bodies {
             ),
             wind_log: Vec::new(),
             still_sit: BTreeMap::new(),
+            sit_told: BTreeMap::new(),
             sit_waits: Vec::new(),
             resumed: Vec::new(),
             on_holds: BTreeSet::new(),
@@ -2077,6 +2080,7 @@ impl Bodies {
             let w = self.waiting.remove(k);
             self.approach.remove(&w.id);
             self.still_sit.remove(&w.id);
+            self.sit_told.remove(&w.id);
             self.ended.push((w.id, Err("claim-taken".into())));
         }
         if let Some(&(old, Live::Walk)) = self.live.get(&body) {
@@ -3045,14 +3049,20 @@ impl Bodies {
                                 thing,
                                 until: end,
                                 first: begun.is_none(),
+                                tell: self.sit_told.entry(id).or_default().insert(by),
+                                at: now,
                             };
-                            if w.first {
+                            // Nobody learns of a body it may not see (the closed kinds' one rule): with either kept
+                            // from the other, no entry is written and the one who waits reads "somebody".
+                            let hidden = self.closed.hides_from(&self.town.tree, by, body)
+                                || self.closed.hides_from(&self.town.tree, body, by);
+                            if w.tell && !hidden {
                                 self.wind_log.push(crate::unstick::in_way(&w));
                             }
                             self.sit_waits.push((
                                 id,
                                 end,
-                                crate::unstick::way_waits(thing, Some(by)),
+                                crate::unstick::way_waits(thing, (!hidden).then_some(by)),
                             ));
                         }
                         self.still_sit.insert(id, (end, by));
@@ -3081,6 +3091,7 @@ impl Bodies {
                 continue;
             }
             self.still_sit.remove(&id);
+            self.sit_told.remove(&id);
             // #7253: out of its place's reach where it stands, a bare sit or lie walks to the place's stand point
             // first, once, as a form's sit walks to its seat; it is asked again where that walk ends.
             if r.as_ref().is_err_and(|e| e.name == "out-of-reach")
@@ -3699,6 +3710,7 @@ impl Bodies {
         self.waiting.retain(|w| w.id != id);
         self.approach.remove(&id);
         self.still_sit.remove(&id);
+        self.sit_told.remove(&id);
         let (&body, &(_, live)) = self.live.iter().find(|(_, (i, _))| *i == id)?;
         if !matches!(live, Live::Walk) {
             return Some(Cut::Finishing);

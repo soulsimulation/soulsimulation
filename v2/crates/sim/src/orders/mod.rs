@@ -205,6 +205,8 @@ struct Open {
     last: Option<ControllerInput>,
     /// The way refusal its queue last waited for (P4e), so [`WAITS`] is written when it changes.
     waits: Option<Refusal>,
+    /// The still bodies its queue's wait has told (#8853): each once.
+    told: std::collections::BTreeSet<Id>,
     /// A follow the world has paused while it walks the body after its leader by a planned walk (#7183): no skill
     /// runs and no driver holds the legs; its record stays open until the world takes it up again or ends it.
     paused: bool,
@@ -793,6 +795,7 @@ impl Orders {
                 driver,
                 last: None,
                 waits: None,
+                told: std::collections::BTreeSet::new(),
                 paused: false,
             },
         );
@@ -1013,7 +1016,9 @@ impl Orders {
                     // #8853: a body standing still in the head's way is told so, by the event a stalled walk and a
                     // waiting sit tell one by, on the one who waits: 1 the head, 2 its order, 3 the still body, 4 the
                     // thing. The head's wait is its order's, unchanged.
-                    if let Some(by) = w.way_still(c, head, slot) {
+                    if let Some(by) = w.way_still(c, head, slot)
+                        && self.open.get_mut(&head).is_some_and(|o| o.told.insert(by))
+                    {
                         self.write(
                             &order,
                             now,

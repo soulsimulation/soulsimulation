@@ -317,22 +317,33 @@ impl Game {
         then: Sent,
         ticks: i64,
     ) -> Vec<(usize, Result<Vec<u64>, String>)> {
+        self.each_at(vec![(0, first), (gap, then)], ticks)
+    }
+
+    /// Each of `sent` arriving its own number of ticks after the next tick, the world then run `ticks` past the last:
+    /// each one's final answer, with who it answers, in the order they were sent.
+    pub(super) fn each_at(
+        &mut self,
+        sent: Vec<(i64, Sent)>,
+        ticks: i64,
+    ) -> Vec<(usize, Result<Vec<u64>, String>)> {
         let mut out = Vec::new();
         let mut rxs = Vec::new();
-        for (at, (k, verb, target, args)) in [(self.t + 1, first), (self.t + 1 + gap, then)] {
+        let last = sent.iter().map(|(gap, _)| *gap).max().unwrap_or(0);
+        for (gap, (k, verb, target, args)) in sent {
             let (tx, rx) = std::sync::mpsc::channel();
             self.seq[k] += 1;
             self.world
                 .events
                 .send(answers::Event::ArrivalAt {
-                    tick: at,
+                    tick: self.t + 1 + gap,
                     bytes: intent_bytes(member(k), self.seq[k], verb, target, args),
                     reply: tx,
                 })
                 .unwrap();
             rxs.push((k, rx));
         }
-        self.t += gap + ticks;
+        self.t += last + ticks;
         let _ = ran(&self.world, self.t);
         for (k, rx) in rxs {
             for f in rx.try_iter().filter(|f| answers::progress_of(f).is_none()) {
