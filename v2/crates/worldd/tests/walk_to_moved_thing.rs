@@ -1059,8 +1059,8 @@ fn say(c: &mut Client, words: &str) {
 
 /// The copy of the line `words` a view was sent, once it is.
 fn copy_of(seen: &Heard, words: &str, whose: &str) -> replica::speech::Heard {
-    let end = std::time::Instant::now() + Duration::from_secs(60);
-    loop {
+    // A minute of 50 ms waits.
+    for _ in 0..1_200 {
         let found = seen
             .lock()
             .unwrap()
@@ -1074,9 +1074,9 @@ fn copy_of(seen: &Heard, words: &str, whose: &str) -> replica::speech::Heard {
         if let Some(h) = found {
             return h;
         }
-        assert!(std::time::Instant::now() < end, "{whose} is sent {words:?}");
         std::thread::sleep(Duration::from_millis(50));
     }
+    panic!("{whose} is sent {words:?}");
 }
 
 /// The hider says `line`, then the opener says `mark`. A view is sent its utterances in the log's order, so once the
