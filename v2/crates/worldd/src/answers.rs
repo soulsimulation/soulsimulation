@@ -9565,6 +9565,7 @@ impl Clock {
             && over.is_empty()
             && cancel.is_empty()
         {
+            self.carry_waits.clear();
             for (walk, detail) in held_walks {
                 let said = Refusal {
                     name: CREW_HELD_UP,
