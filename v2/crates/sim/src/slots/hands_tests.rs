@@ -674,6 +674,7 @@ fn i5275_a_thing_in_another_bodys_hand_is_refused_held_by_another_naming_the_hol
             within_reach: &|_| None,
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
         }
         .entries(
             &mut Minter::new(Scope([0x52; 16])),

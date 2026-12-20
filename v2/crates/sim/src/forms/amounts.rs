@@ -499,6 +499,9 @@ pub(crate) struct Cx<'a> {
     /// The kinds of the things the run names, as they were when it started ([`kinds_named`], #8632): how one of them
     /// gone since, which the tree no longer holds, is still named in its refusal.
     pub kinds: &'a BTreeMap<Id, Name>,
+    /// #8809: every kind and what each slot takes (the clock's, held once): a put or a make into a slot asks it
+    /// ([`takes_there`]). Empty asks nothing.
+    pub rules: &'a replica::tree::Rules,
 }
 
 /// The things effect `e` of a run on `this` names: each must be in the world when the effect is worked out.
@@ -1096,7 +1099,30 @@ impl Cx<'_> {
                 // names places, else the slot's point.
                 let (frame, spot) = match into {
                     Place::Hand => (self.free_hand()?, None),
-                    Place::Slot(s) => self.slot_place(self.node, *s)?,
+                    Place::Slot(s) => {
+                        // #8809: made into a slot that does not take its kind, nothing is made.
+                        if let Some(of) = self.view.kind(self.node) {
+                            self.rules
+                                .takes_in(
+                                    self.view.tree,
+                                    self.node,
+                                    kind.as_str(),
+                                    self.node,
+                                    of.as_str(),
+                                    *s,
+                                )
+                                .map_err(|r| Refusal {
+                                    name: r.name,
+                                    detail: format!(
+                                        "slot {s} of {} does not take a {}; {}",
+                                        show(self.node),
+                                        plain(kind.as_str()),
+                                        r.detail
+                                    ),
+                                })?;
+                        }
+                        self.slot_place(self.node, *s)?
+                    }
                     // Placed by the world off the clock ([`Cx::made_here`]): never worked out here.
                     Place::Here => return refuse("effect-not-built", "create here with no place"),
                 };
@@ -1281,7 +1307,7 @@ impl Cx<'_> {
                     );
                 }
                 self.not_in_use(thing)?;
-                self.not_fixed_unjudged(thing, into, *slot)?;
+                takes_there(&self.view, self.rules, thing, into, *slot)?;
                 // #7748: at the slot's first free place when its row names places or hangs what it holds, else at
                 // its point while it holds fewer than its `most` (`slot_place`).
                 match self.slot_place(into, *slot)? {
@@ -1415,43 +1441,87 @@ impl Cx<'_> {
     }
 }
 
-impl Cx<'_> {
-    /// A thing of a creator's kind with solids goes where it is fixed geometry (a slot its holder gives a point,
-    /// N19) only by an edit or a set-down, which judge what it would bury or cut off (BUILDSAFE). A form's put or
-    /// reparent judges nothing, so it is refused `solid-into-slot` (#3697 re-review); a boot thing keeps today's
-    /// behaviour (C12).
-    fn not_fixed_unjudged(&self, thing: Id, into: Id, slot: u64) -> R<()> {
-        let tree = self.view.tree;
-        let Some(kind) = self.view.kind(thing) else {
-            return Ok(());
-        };
-        if replica::kinds::defined::defined_named(tree, kind.as_str()).is_none() {
-            return Ok(());
-        }
-        let solid = self
-            .view
-            .field(thing, crate::ground::scene::F_SOLIDS)
-            .is_some()
-            || !made_fields(tree, &kind).is_empty();
-        let pointed = matches!(
-            self.view.field(into, crate::ground::scene::F_SLOTS),
-            Some(Value::Array(rows)) if rows.iter().any(|r| matches!(
-                r,
-                Value::Array(c) if c.first().and_then(int) == i64::try_from(slot).ok()
-            ))
-        );
-        if solid && pointed {
-            return refuse(
-                "solid-into-slot",
-                format!(
-                    "{} has solids and slot {slot} of {} is fixed ground: set it down instead, where it is judged",
+/// #8809: whether place `slot` of `into` takes `thing`, one question for every asker: the put where it is judged
+/// ([`Cx`]'s `Bound::Put`, the run alone refused and the thing left in the hand) and the act before any walk, for a
+/// named place and for each place the world may choose ([`place_takes`]), so a place chosen is never one the put
+/// refuses. Two answers, in this order:
+/// - **kind**: the slot's list, or the list of the entry `into` borrows (field 27), holds the thing's kind or category
+///   ([`replica::tree::Rules::takes_in`]), else `child-not-admitted`, saying what the slot takes and never what is in
+///   it. A body is not asked: its place is the seats' matter.
+/// - **judged where fixed**: a thing of a creator's kind with solids goes where it is fixed geometry (a slot its holder
+///   gives a point, N19) only by an edit or a set-down, which judge what it would bury or cut off (BUILDSAFE). A form's
+///   put or reparent judges nothing, so it is refused `solid-into-slot` (#3697 re-review); a boot thing keeps today's
+///   behaviour (C12).
+///
+/// Room (the slot's `most`, its places) is not asked here: it changes with time, and is `slot-occupied` or
+/// `place.none-free`. Cost: two kind lookups, one list scan and two field reads.
+pub(crate) fn takes_there(
+    view: &View,
+    rules: &replica::tree::Rules,
+    thing: Id,
+    into: Id,
+    slot: u64,
+) -> R<()> {
+    let tree = view.tree;
+    let Some(kind) = view.kind(thing) else {
+        return Ok(());
+    };
+    if let Some(of) = view.kind(into) {
+        rules
+            .takes_in(tree, thing, kind.as_str(), into, of.as_str(), slot)
+            .map_err(|r| Refusal {
+                name: r.name,
+                detail: format!(
+                    "slot {slot} does not take {}; {}; next: name a place that takes it, or put it somewhere else",
                     show(thing),
-                    show(into)
+                    r.detail
                 ),
-            );
-        }
-        Ok(())
+            })?;
     }
+    if replica::kinds::defined::defined_named(tree, kind.as_str()).is_none() {
+        return Ok(());
+    }
+    let solid = view.field(thing, crate::ground::scene::F_SOLIDS).is_some()
+        || !made_fields(tree, &kind).is_empty();
+    let pointed = matches!(
+        view.field(into, crate::ground::scene::F_SLOTS),
+        Some(Value::Array(rows)) if rows.iter().any(|r| matches!(
+            r,
+            Value::Array(c) if c.first().and_then(int) == i64::try_from(slot).ok()
+        ))
+    );
+    if solid && pointed {
+        return refuse(
+            "solid-into-slot",
+            format!(
+                "{} has solids and slot {slot} of {} is fixed ground: set it down instead, where it is judged",
+                show(thing),
+                show(into)
+            ),
+        );
+    }
+    Ok(())
+}
+
+/// No kinds: a [`Cx`] given these asks no slot what it takes (a bench without a world's kinds).
+#[cfg(test)]
+pub(crate) static NO_RULES: replica::tree::Rules = replica::tree::Rules {
+    kinds: BTreeMap::new(),
+    souls: std::collections::BTreeSet::new(),
+    audiences: BTreeMap::new(),
+    plain: BTreeMap::new(),
+};
+
+/// [`takes_there`] on `tree` as it stands, for an act before anybody walks (`worldd`'s acts): `None` when the place
+/// takes the thing.
+pub fn place_takes(
+    tree: &Tree,
+    rules: &replica::tree::Rules,
+    thing: Id,
+    into: Id,
+    slot: u64,
+) -> Option<Refusal> {
+    takes_there(&View { tree, out: &[] }, rules, thing, into, slot).err()
 }
 
 /// The fields a made thing starts with: a creator's kind's solids (N1's field 12, from its record's bounds), as the

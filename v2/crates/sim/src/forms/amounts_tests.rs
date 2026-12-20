@@ -1828,6 +1828,7 @@ fn e5_transfer(at: usize, form: &str, args: &[(&str, u64)]) -> Result<Vec<E5Set>
         within_reach: &|_| None,
         body_place: &|_, _| false,
         kinds: &BTreeMap::new(),
+        rules: &crate::forms::amounts::NO_RULES,
     }
     .entries(&mut Minter::new(Scope([0xe5; 16])), &effects[0])
     .map_err(|r| r.name)?;
@@ -1907,6 +1908,7 @@ fn e5_a_transfer_between_kinds_that_number_the_field_differently_moves_the_amoun
         within_reach: &|_| None,
         body_place: &|_, _| false,
         kinds: &BTreeMap::new(),
+        rules: &crate::forms::amounts::NO_RULES,
     }
     .entries(&mut Minter::new(Scope([0xe5; 16])), &effects[0])
     .expect("the transfer is not refused");
@@ -2077,6 +2079,7 @@ fn a_make_at_a_stocked_container_carries_the_top_row_of_its_pile() {
             within_reach: &|_| None,
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
         }
         .entries(
             &mut Minter::new(Scope([0x48; 16])),
@@ -2185,6 +2188,7 @@ fn a_made_thing_has_its_kinds_timed_fields_set_at_the_make() {
             within_reach: &|_| None,
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
         }
         .entries(
             &mut Minter::new(Scope([0x63; 16])),
@@ -2318,6 +2322,7 @@ fn a_transfer_lands_in_a_timed_field_in_a_finer_unit() {
             within_reach: &|_| None,
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
         }
         .entries(
             &mut Minter::new(Scope([0x63; 16])),
@@ -3029,6 +3034,7 @@ fn i8632_each_effect_names_a_thing_gone_by_its_kind_or_says_it_never_was() {
             within_reach: &|_| None,
             body_place: &|_, _| false,
             kinds: kept,
+            rules: &crate::forms::amounts::NO_RULES,
         };
         let r = match ask {
             Ask::Effect(e) => cx.entries(&mut Minter::new(Scope([0xe5; 16])), &e),
@@ -3149,6 +3155,7 @@ fn i8725_a_removal_of_a_thing_in_use_is_refused_wherever_it_is_held() {
             within_reach: &|_| None,
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
         };
         cx.entries(&mut Minter::new(Scope([0xe5; 16])), &effect)
             .map(|out| out.len())
