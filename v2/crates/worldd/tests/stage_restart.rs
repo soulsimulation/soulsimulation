@@ -203,13 +203,8 @@ fn connect(dir: &Path, n: u64, seq: u64, lineage: Scope) -> Client {
     Client(s, soul, seq, lineage, step(dir))
 }
 
-/// N2's test world with the stage at [`AT`], as facts; the stage's and the body's entries copied, as shipped, to
-/// `entries`.
-fn facts(entries: &Path) -> String {
-    facts_without(entries, &[])
-}
-
-/// [`facts`] without the things named in `skip`.
+/// N2's test world with the stage at [`AT`], as facts, without the things named in `skip`; the stage's and the body's
+/// entries copied, as shipped, to `entries`.
 fn facts_without(entries: &Path, skip: &[&str]) -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     std::fs::create_dir_all(entries).unwrap();
@@ -1029,12 +1024,11 @@ fn i8926_two_things_left_on_one_seat_are_put_down_apart() {
 }
 
 /// #9010: a bowl left on the cable car on its way up, in a world seeded without the things in `skip`: its folders, the
-/// world serving it, the seat and its run, the cable car, the bowl and the clock's step.
+/// world serving it, the seat's run, the cable car, the bowl and the clock's step.
 struct LeftUp {
     d: PathBuf,
     dir: PathBuf,
     served: Option<Served>,
-    slot: u64,
     run: sim::courses::Table,
     ride: Id,
     bowl: Id,
@@ -1056,10 +1050,18 @@ fn left_on_the_way_up(tag: &str, skip: &[&str]) -> LeftUp {
         if let Some(Value::Map(m)) = last_set(&dir, things["cable_car"], F_SEAT_COURSES) {
             break m
                 .iter()
-                .map(|(k, v)| (*k, Course::read(v).expect("a run").load().expect("it loads")))
+                .map(|(k, v)| {
+                    (
+                        *k,
+                        Course::read(v).expect("a run").load().expect("it loads"),
+                    )
+                })
                 .collect();
         }
-        assert!(answers::now() - from < 30 * S, "the cable car's runs written");
+        assert!(
+            answers::now() - from < 30 * S,
+            "the cable car's runs written"
+        );
         std::thread::sleep(Duration::from_millis(100));
     };
     drop(served);
@@ -1094,19 +1096,24 @@ fn left_on_the_way_up(tag: &str, skip: &[&str]) -> LeftUp {
     };
     let from = answers::now();
     while !up(answers::now() + step) {
-        assert!(answers::now() - from < 200 * S, "the cable car's run up comes");
+        assert!(
+            answers::now() - from < 200 * S,
+            "the cable car's run up comes"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
     soul.act(answers::LEAVE, None, BTreeMap::new())
         .expect("a leave is never refused");
     let put = last_put(&dir, bowl);
     println!("#9010 {tag}: left on the way up, its bowl at {put:?}");
-    assert!(put.is_some_and(|(on, _)| on == ride), "{put:?}: on its seat");
+    assert!(
+        put.is_some_and(|(on, _)| on == ride),
+        "{put:?}: on its seat"
+    );
     LeftUp {
         d,
         dir,
         served: Some(served),
-        slot,
         run,
         ride,
         bowl,
@@ -1116,7 +1123,12 @@ fn left_on_the_way_up(tag: &str, skip: &[&str]) -> LeftUp {
 
 /// The bowl left on the cable car next written, within `within` s: the stop its seat stood at then (by `run`), what
 /// the bowl is on, and how far it lies from the stand point `stand`, mm in the world.
-fn put_off(up: &LeftUp, run: &sim::courses::Table, within: i64, stand: [i64; 2]) -> (Option<usize>, Id, i64) {
+fn put_off(
+    up: &LeftUp,
+    run: &sim::courses::Table,
+    within: i64,
+    stand: [i64; 2],
+) -> (Option<usize>, Id, i64) {
     const S: i64 = 1_000_000;
     let rode = last_put(&up.dir, up.bowl);
     let from = answers::now();
@@ -1135,7 +1147,9 @@ fn put_off(up: &LeftUp, run: &sim::courses::Table, within: i64, stand: [i64; 2])
     let (on, p) = put.expect("put");
     let (dx, dz) = (p.x / 1000 - stand[0], p.z / 1000 - stand[1]);
     let far = ((dx * dx + dz * dz) as f64).sqrt() as i64;
-    println!("#9010 put down at {put:?}, {far} mm from the stand point, its seat stopped at {stood:?}");
+    println!(
+        "#9010 put down at {put:?}, {far} mm from the stand point, its seat stopped at {stood:?}"
+    );
     (stood, on, far)
 }
 
@@ -1150,12 +1164,21 @@ fn i9010_a_thing_riding_when_the_world_restarts_is_put_down_at_the_stop_after() 
     up.served = Some(serve(&up.dir));
     let mountain = [CABLE[0] + 5_000, CABLE[1] - 59_500];
     let (stood, on, far) = put_off(&up, &up.run, 300, mountain);
-    let LeftUp { d, served, ride, .. } = up;
+    let LeftUp {
+        d, served, ride, ..
+    } = up;
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
     assert_ne!(on, ride, "off the ride");
-    assert_eq!(stood, Some(1), "put down while its seat stood at the mountain station");
-    assert!((250..=2_000).contains(&far), "beside the stand point, not on it: {far} mm");
+    assert_eq!(
+        stood,
+        Some(1),
+        "put down while its seat stood at the mountain station"
+    );
+    assert!(
+        (250..=2_000).contains(&far),
+        "beside the stand point, not on it: {far} mm"
+    );
 }
 
 /// #9010 (#8926): a thing left on a ride whose next stop has no room for it rides on, and is put down at the stop
@@ -1168,7 +1191,9 @@ fn i9010_a_thing_whose_next_stop_has_no_room_rides_on_to_the_stop_after() {
     let up = left_on_the_way_up("i9010-no-room", &["bowl_far"]);
     let valley = [CABLE[0] - 5_000, CABLE[1] + 59_800];
     let (stood, on, far) = put_off(&up, &up.run, 600, valley);
-    let LeftUp { d, served, ride, .. } = up;
+    let LeftUp {
+        d, served, ride, ..
+    } = up;
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
     assert_ne!(on, ride, "off the ride");
@@ -1177,7 +1202,10 @@ fn i9010_a_thing_whose_next_stop_has_no_room_rides_on_to_the_stop_after() {
         Some(0),
         "put down while its seat stood at the valley station, not at the mountain station"
     );
-    assert!((250..=2_000).contains(&far), "beside the stand point, not on it: {far} mm");
+    assert!(
+        (250..=2_000).contains(&far),
+        "beside the stand point, not on it: {far} mm"
+    );
 }
 
 /// #8827: a thing put down is kept clear of where a Soul in a place is, and of nowhere else, whether or not its thing
