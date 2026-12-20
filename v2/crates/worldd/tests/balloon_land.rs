@@ -237,3 +237,100 @@ fn a_held_punt_still_rows_home_at_rowing_pace() {
     slots.moving(thing, &stop, home).unwrap();
     rises_when_it_says(&slots, thing, &stop, home, t + S);
 }
+
+/// #9041 (#9016): where a ride that moves itself on a course stands, for a board, a rise or a leave and for the end of
+/// its trip, is judged where the world's clock has it (`Slots::judged`), as the clock tells the slots each tick
+/// (`Slots::set_clock`): a restarted world runs the ticks it owes, each at its own past start. The balloon on its own
+/// loop:
+/// - A tick that starts in its boarding minute while the clock has it flown off: a board and a rise are refused
+///   `boarding-frame-away`, and the clock's time is kept for the tick's `Late` input (`Slots::counted_late`).
+/// - A tick that starts while it flies, the clock with it back at its stop: boarded and left there.
+/// - Its trip ends at such a tick, the clock read; without the clock it does not end there.
+/// - The clock no further than the tick: judged at the tick's start, and nothing read past it.
+#[test]
+fn i9041_a_balloon_is_boarded_left_and_ends_its_trip_where_the_clock_has_it() {
+    use replica::encode::Value;
+    use sim::links::boarding::CROSSING;
+    let (own, home) = balloon();
+    let (thing, _) = ids();
+    let away = |slots: &Slots, t: Micros| {
+        for (what, r) in [
+            ("a board", slots.boardable(thing, t)),
+            ("a rise", slots.leavable(thing, t)),
+        ] {
+            let r = r.expect_err(what);
+            assert_eq!(r.name, "boarding-frame-away", "{what}: {}", r.detail);
+        }
+    };
+    let at_stop = |slots: &Slots, t: Micros| {
+        slots.boardable(thing, t).expect("a board at its stop");
+        slots.leavable(thing, t).expect("a rise at its stop");
+    };
+    // A tick in its boarding minute, the clock a minute and a half on, aloft, and its next stop with room to board.
+    let start = BOARDING / 2;
+    let aloft = BOARDING + 30 * S;
+    let back = home_at(&own, home, aloft).expect("it comes back to its stop") + CROSSING;
+    let flying = aloft + S;
+    assert_eq!(
+        home_at(&own, home, start),
+        Some(start),
+        "at its stop at the tick"
+    );
+    assert_ne!(
+        home_at(&own, home, aloft),
+        Some(aloft),
+        "aloft by the clock"
+    );
+    assert_ne!(
+        home_at(&own, home, flying),
+        Some(flying),
+        "aloft at the later tick"
+    );
+
+    let mut slots = Slots::new();
+    slots.moving(thing, &own, home).unwrap();
+    at_stop(&slots, start);
+    assert_eq!(
+        slots.counted_late(),
+        None,
+        "on time, nothing read past the tick"
+    );
+    // The clock past the tick: judged aloft.
+    slots.set_clock(Some(aloft));
+    away(&slots, start);
+    assert_eq!(slots.counted_late(), Some(aloft), "the clock's time, read");
+    // A tick that starts while it flies, the clock with it back at its stop.
+    let mut on_time = Slots::new();
+    on_time.moving(thing, &own, home).unwrap();
+    away(&on_time, flying);
+    slots.set_clock(Some(back));
+    at_stop(&slots, flying);
+    assert_eq!(slots.counted_late(), Some(back));
+    // The clock no further than the tick: its start.
+    slots.set_clock(Some(start));
+    at_stop(&slots, start);
+    assert_eq!(slots.counted_late(), None, "nothing read past the tick");
+
+    // Its trip: taken at its stop, away aloft, ended at a tick that starts aloft only by the clock.
+    let ends = vec![(28, Value::Uint(0))];
+    let trip = |clock: Option<Micros>| {
+        let mut slots = Slots::new();
+        slots.moving(thing, &own, home).unwrap();
+        slots.trip_ends(thing, ends.clone());
+        assert!(slots.trip_ended(start).is_empty(), "a start ends no trip");
+        assert!(slots.trip_ended(aloft).is_empty(), "aloft");
+        slots.set_clock(clock);
+        let ended = slots.trip_ended(flying);
+        (ended, slots.counted_late())
+    };
+    assert_eq!(
+        trip(Some(back)),
+        (vec![(thing, ends.clone())], Some(back)),
+        "the trip ends where the clock has it home, and the clock's time is read"
+    );
+    assert_eq!(
+        trip(None),
+        (Vec::new(), None),
+        "judged at the tick: still aloft"
+    );
+}
