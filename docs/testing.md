@@ -327,7 +327,8 @@ the tools' folders that need no Rust, media, ffmpeg or browser (`TOOL_DIRS` in `
 What only a person starts is listed by name with its reason (`BY_HAND` in `.github/scripts/tests-not-run.mjs`).
 
 **Engine v2 (`v2/`).** Eight parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
-on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that file and `v2/Cargo.lock` (every leg
+on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that file and `v2/Cargo.lock` (every cargo build in `ci.yml` keeps line numbers only,
+`CARGO_PROFILE_DEV_DEBUG=line-tables-only`, which the key's `lt` names, so the target and the cache stay small, #8947; every leg
 restores it; `v2-rust` saves it on main, on a miss: an entry saved from a pull request would evict main's); they skip the pnpm install. `v2-rust` runs format, Clippy, the small checks
 and every package's tests but sim's and worldd's; `v2-sim` and `v2-worldd` run those two packages' tests, all but
 worldd's `tests/edit_served.rs`, which runs on its own as `v2-worldd-edit` (about 23 minutes on 29 Nov: in one job
