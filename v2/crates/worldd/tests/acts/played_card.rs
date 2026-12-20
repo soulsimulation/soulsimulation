@@ -888,7 +888,22 @@ fn i9020_a_queue_heads_entries_name_no_thing_in_a_closed_container() {
         ("the sofa a closed locker", Shut::SofaIs(0), false),
     ] {
         let mut g = Game::standing(at_the_sofa(), shut);
-        let queued = g.queue(0, sofa(), "eden:sit", 120, 200);
+        let queued = g.queue(0, sofa(), "eden:sit", 120, 20);
+        for k in 0..12 {
+            let r = g.now();
+            println!(
+                "#9020 {what} +{}s: head {:?}, in the way {:?}, inputs {}, ended {:?}",
+                1 + k,
+                at(&r, member(0)),
+                at(&r, member(1)),
+                g.events("souls:order-input").len(),
+                g.events("souls:order-ended")
+            );
+            if !g.events("souls:order-waits").is_empty() {
+                break;
+            }
+            g.all(Vec::new(), 20);
+        }
         let waits = g.events("souls:order-waits");
         let told = g.events("souls:make-way");
         println!("#9020 {what}: queued {queued:?}; waits {waits:?}; told {told:?}");
