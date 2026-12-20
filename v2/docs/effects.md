@@ -149,6 +149,8 @@ the log (K4), the in-memory tree (K2), applying and querying at speed (R1) and v
       flight, and neither flight could end. So the body's leave waits for the cup's flight to end. A leave inside the
       zone may carry an old parent: its arrive, in the next tick, is this zone's own to write. While it flies the old
       parent writes nothing (`node-missing`), so the flight it must end waits for that arrive.
+    - A leave inside the zone to the leaving node itself or to a node under it is refused (`tree-cycle`, #8977): it
+      would fly with where it goes, and its arrive could never land. Older logs may hold one.
     - A checkpoint's flights nest no deeper than a tree does, 32: a deeper one is refused (`checkpoint-record`).
     - An id held in flight, a node's or a link's, is not fresh (`id-duplicate`): the return brings it back.
 15. **A pending timer is state, written by a timer record** (body 11), never only by an event: set `{1: 1, 2: timer,

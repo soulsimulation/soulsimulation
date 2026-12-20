@@ -532,51 +532,26 @@ fn a_checkpoint_with_flights_nested_deeper_than_32_is_refused() {
     assert_eq!(refused, "checkpoint-record: flights nested deeper than 32");
 }
 
-/// #8907: a leave to the leaving node itself, or to a node under it, inside this zone. The tree and the harness both
-/// take it, as any leave: where a flight goes is judged when it lands. It can never land, since where it goes flies
-/// with it: its arrive is refused (`node-missing`), and its return puts it back where it was. The history's walk
-/// records such a leave as a move to the parent it had (`history::events`).
+/// #8977: a leave inside this zone to the leaving node itself, or to a node under it, would fly with where it goes: its
+/// arrive could never land (#8907). The tree and the harness both refuse it as `tree-cycle`, and nothing changes. The
+/// same node leaves for a node outside its subtree as ever. An older log may still hold such a leave; the history's
+/// walk records it as a move to the parent the node had (`history::events`).
 #[test]
-fn a_leave_to_itself_or_under_itself_is_taken_and_only_comes_back() {
+fn a_leave_to_itself_or_under_itself_is_refused() {
     let (h, mut t, mut s) = base();
     let (room, body, cup) = (ee(1), ee(2), ee(4));
-    let mut n = t.to_state().next;
-    for (what, node, to, from) in [
-        ("to itself", body, body, room),
-        ("under itself", room, cup, ee(0)),
-    ] {
-        let id = ee(80 + n);
-        let away = TransferRec::Leave {
-            transfer: id,
-            node,
-            lineage: h.lineage,
-            zone: h.zone,
-            pose: pose(to),
-        };
-        let taken = both(&h, &mut t, &mut s, transfer(n, node, away));
-        let carried = Vec::new();
-        let arrive = transfer(
-            n + 1,
-            to,
-            TransferRec::Arrive {
-                transfer: id,
-                carried,
-            },
-        );
-        let landed = both(&h, &mut t, &mut s, arrive);
-        let returned = both(&h, &mut t, &mut s, back(n + 1, from, id));
-        println!(
-            "#8907: a leave {what}: {taken:?}; its arrive {landed:?}; its return {returned:?}"
-        );
-        assert_eq!(taken, Ok(()), "a leave {what} is taken");
-        assert_eq!(
-            landed,
-            Err("node-missing"),
-            "it never lands: where it goes is away"
-        );
-        assert_eq!(returned, Ok(()), "it comes back");
-        assert_eq!(s.nodes[&node].parent, Some(from), "where it was");
+    let n = t.to_state().next;
+    let before = t.to_state();
+    for (what, node, to) in [("to itself", body, body), ("under itself", room, cup)] {
+        let refused = both(&h, &mut t, &mut s, leave_here(&h, n, ee(80), node, to));
+        println!("#8977: a leave {what}: {refused:?}");
+        assert_eq!(refused, Err("tree-cycle"), "a leave {what} is refused");
+        assert_eq!(t.to_state(), before, "a refused leave changes nothing");
         assert_eq!(t.to_state(), s, "the tree's state is the harness's");
-        n = t.to_state().next;
     }
+    // The cup leaves for the room, which is not under it, and lands there.
+    both(&h, &mut t, &mut s, leave_here(&h, n, ee(80), cup, room)).unwrap();
+    both(&h, &mut t, &mut s, arrive(n + 1, room, ee(80))).unwrap();
+    assert_eq!(s.nodes[&cup].parent, Some(room));
+    assert_eq!(t.to_state(), s, "the tree's state is the harness's");
 }
