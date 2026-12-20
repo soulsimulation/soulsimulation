@@ -10335,8 +10335,9 @@ fn points(p: &[[i64; 2]]) -> String {
         .join(" or ")
 }
 
-/// The words of a carry stopped by fixed geometry (#5533): what it met and where the load stopped, where it was set down
-/// and the crew's next: take it again, then carry it to a point whose way is clear ([`blocked_by`]).
+/// The words of a carry stopped by fixed geometry (#5533): what it met, where it was set down, the crew's next (take
+/// it again, then carry it to a point whose way is clear, [`blocked_by`]) and last where the load stopped and the
+/// heights compared.
 fn blocked_words(
     carry: &Carry,
     thing: Option<Id>,
@@ -10345,8 +10346,8 @@ fn blocked_words(
     aside: &[[i64; 2]],
 ) -> String {
     let what = thing.map_or_else(
-        || format!("the load met fixed geometry ({said})"),
-        |t| format!("the load met {} ({said})", show(t)),
+        || "the load met fixed geometry".to_owned(),
+        |t| format!("the load met {}", show(t)),
     );
     let again = format!("part take {} {}", show(carry.activity), show(carry.board));
     let then = match aside {
@@ -10358,8 +10359,10 @@ fn blocked_words(
             points(aside)
         ),
     };
+    // #8885: what was compared (the load's heights and the box's, now said too) comes last. An answer's detail holds
+    // 240 bytes, and the set-down and the next, which a carrier acts on, are never the part cut.
     format!(
-        "{what}; set down at {},{} m; next: {again}{then}",
+        "{what}; set down at {},{} m; next: {again}{then}; {said}",
         metres(rest.x),
         metres(rest.z)
     )
