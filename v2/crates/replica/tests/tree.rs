@@ -38,6 +38,7 @@ fn rules() -> Rules {
         kinds: parse_kinds(FIXTURE_KINDS).unwrap(),
         souls: [dd(100), dd(101)].into(),
         audiences: BTreeMap::new(),
+        plain: Default::default(),
     }
 }
 

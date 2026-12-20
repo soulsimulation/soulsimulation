@@ -24,9 +24,31 @@ pub struct Rules {
     pub kinds: BTreeMap<String, Kind>,
     pub souls: BTreeSet<Id>,
     pub audiences: BTreeMap<Id, BTreeSet<Id>>,
+    /// Each plain name (`eden:jar`) one kind alone holds, to that kind's full name, built once by [`Rules::of_kinds`]:
+    /// how a kind named under another hash is found (B20, #3356). Empty, a kind is found by its full name alone.
+    pub plain: BTreeMap<String, String>,
 }
 
 impl Rules {
+    /// Rules of `kinds` alone, with their plain names indexed (#8809): what a write's slots are asked of by kind.
+    pub fn of_kinds(kinds: BTreeMap<String, Kind>) -> Rules {
+        let mut one: BTreeMap<&str, Option<&String>> = BTreeMap::new();
+        for n in kinds.keys() {
+            one.entry(plain(n))
+                .and_modify(|e| *e = None)
+                .or_insert(Some(n));
+        }
+        let plain = one
+            .into_iter()
+            .filter_map(|(p, n)| Some((p.to_owned(), n?.clone())))
+            .collect();
+        Rules {
+            kinds,
+            plain,
+            ..Rules::default()
+        }
+    }
+
     /// A kind by full name: the world's boot kinds, else one a creator defined in `tree` (#3697), by the one loader.
     fn kind(&self, tree: &Tree, node: Id, kind: &str) -> R<Cow<'_, Kind>> {
         if let Some(k) = self.kinds.get(kind) {
@@ -156,18 +178,14 @@ impl Rules {
         }
     }
 
-    /// The name `kind` is held under here: its own, else the one kind of the same plain name. A running world's kinds
+    /// The name `kind` is held under here: its own, else the one kind of the same plain name (the index [`Rules::of_kinds`] built). A running world's kinds
     /// are pinned by its facts, and rules read from its entries hold the same kinds under other hashes (B20, #3356).
     /// A kind held under neither is given back as it is, for a creator's kind the tree defines.
     fn named<'k>(&'k self, kind: &'k str) -> &'k str {
         if self.kinds.contains_key(kind) {
             return kind;
         }
-        let mut same = self.kinds.keys().filter(|n| plain(n) == plain(kind));
-        match (same.next(), same.next()) {
-            (Some(n), None) => n,
-            _ => kind,
-        }
+        self.plain.get(plain(kind)).map_or(kind, String::as_str)
     }
 
     /// Every kind and category slot `slot` of `parent` lists: its own kind's, and the entry's it borrows (field 27).
@@ -190,15 +208,7 @@ impl Rules {
         let Some(Value::Text(entry)) = n.fields().get(&F_BORROWS) else {
             return None;
         };
-        let entry = entry.as_str();
-        if let Some(k) = self.kinds.get(entry) {
-            return Some(k);
-        }
-        let mut same = self.kinds.iter().filter(|(n, _)| plain(n) == plain(entry));
-        match (same.next(), same.next()) {
-            (Some((_, k)), None) => Some(k),
-            _ => None,
-        }
+        self.kinds.get(self.named(entry.as_str()))
     }
 
     /// #8809: [`Rules::takes_in`] asked of a part before it is written, on `tree` as it stands, as the write's last
@@ -442,6 +452,7 @@ impl Tree {
             kinds: draft.kinds.clone(),
             souls: draft.souls.clone(),
             audiences: draft.audiences.clone(),
+            plain: BTreeMap::new(),
         };
         let mut roots = draft.nodes.iter().filter(|n| n.parent.is_none());
         let (Some(root), None) = (roots.next(), roots.next()) else {
@@ -837,7 +848,7 @@ mod admission_tests {
         let mut tray = rules.kinds.remove(&name).expect("the tray");
         tray.slots.insert(1, BTreeSet::from(["t:jar".to_owned()]));
         rules.kinds.insert("t:tray@other".to_owned(), tray);
-        (tree, rules)
+        (tree, Rules::of_kinds(rules.kinds))
     }
 
     fn pose(node: u64, slot: Option<u64>) -> Pose {
@@ -892,6 +903,16 @@ mod admission_tests {
         let no = ask(moved(&tree, 12, 10, Some(1))).expect_err("the jars' place");
         assert_eq!(no.name, "child-not-admitted");
         assert!(no.detail.contains("it takes t:jar"), "{}", no.detail);
+        // The tray is held under another hash than the tree's (B20): found by the plain-name index alone.
+        let blind = Rules {
+            kinds: rules.kinds.clone(),
+            ..Rules::default()
+        };
+        assert_eq!(
+            blind.admits_written(&tree, &moved(&tree, 12, 10, Some(1))),
+            Ok(()),
+            "with no index the tray is not found, so the refusal above is the index's"
+        );
         assert_eq!(
             ask(moved(&tree, 12, 10, Some(2))),
             Ok(()),

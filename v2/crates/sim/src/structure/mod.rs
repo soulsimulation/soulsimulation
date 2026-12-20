@@ -332,10 +332,7 @@ impl Structure {
             })
         };
         let mut s = Structure {
-            takes: std::sync::Arc::new(replica::tree::Rules {
-                kinds: kinds.admits(),
-                ..Default::default()
-            }),
+            takes: std::sync::Arc::new(replica::tree::Rules::of_kinds(kinds.admits())),
             ..Structure::default()
         };
         for k in defs.iter().filter(|k| k.joins()) {

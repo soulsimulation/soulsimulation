@@ -1509,6 +1509,7 @@ pub(crate) static NO_RULES: replica::tree::Rules = replica::tree::Rules {
     kinds: BTreeMap::new(),
     souls: std::collections::BTreeSet::new(),
     audiences: BTreeMap::new(),
+    plain: BTreeMap::new(),
 };
 
 /// [`takes_there`] on `tree` as it stands, for an act before anybody walks (`worldd`'s acts): `None` when the place

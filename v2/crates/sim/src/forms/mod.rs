@@ -2698,10 +2698,7 @@ impl Forms {
     pub fn kinds(&mut self, kinds: &replica::kinds::Kinds) {
         self.limits = amounts::limits(kinds);
         self.defs = amounts::defs(kinds);
-        self.hand_rules = replica::tree::Rules {
-            kinds: kinds.admits(),
-            ..Default::default()
-        };
+        self.hand_rules = replica::tree::Rules::of_kinds(kinds.admits());
         self.postures = kinds
             .admits()
             .keys()

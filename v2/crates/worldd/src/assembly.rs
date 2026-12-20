@@ -6657,6 +6657,7 @@ mod tests {
                 ]),
                 souls: souls.iter().copied().collect(),
                 audiences: BTreeMap::new(),
+                plain: Default::default(),
             };
             // The frame's boxes, as its entry states them.
             let Some(Json::Arr(boxes)) = frame.get("geometry").and_then(|g| g.get("solids_mm"))

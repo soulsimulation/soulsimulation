@@ -395,6 +395,7 @@ impl Zone {
                 kinds: draft.kinds,
                 souls: draft.souls,
                 audiences: draft.audiences,
+                plain: Default::default(),
             },
             nodes: draft.nodes,
             links: draft.links,
