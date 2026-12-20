@@ -6729,9 +6729,7 @@ impl Clock {
                 // A seat the places hold no run of: as the tree and its entry have it; with no run to read at all,
                 // at its own stand point.
                 None => {
-                    if on_course
-                        && own.is_some()
-                        && !sim::setdown::rests(tree, frame, &points, now)
+                    if on_course && own.is_some() && !sim::setdown::rests(tree, frame, &points, now)
                     {
                         continue;
                     }
