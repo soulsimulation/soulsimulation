@@ -420,3 +420,17 @@ test('#8880: a hand need may ask that no hand holds a kind (holds_none), alone a
   bad({need: 'hand', holds_none: 'table hand'}, `${p}.holds_none`, 'a kind');
   bad({need: 'hand', holds_none: 'eden:table_hand', free: true}, p, 'exactly one');
 });
+
+test('#9006: where a load\'s crew stands sits beside its meaning: its hash keeps, and a malformed one is named', () => {
+  const beam = load('content/kinds/construction/rack_beam.json'), frame = load('content/kinds/construction/rack_upright.json');
+  for (const e of [beam, frame]) assert.deepEqual(F.validateEntry(e), [], e.kind);
+  const bare = copy(beam); delete bare.crew;
+  assert.equal(F.hashKinds([beam]).get(beam.kind).ref, F.hashKinds([bare]).get(beam.kind).ref, 'the same kind');
+  const bad = (crew, path, word) => { const b = copy(beam); b.crew = crew; refused(b, path, word); };
+  bad([], 'crew', 'an object');
+  bad({}, 'crew', 'at least one');
+  bad({stop_mm: 450}, 'crew.stop_mm', 'unknown key');
+  bad({put_off_mm: 0}, 'crew.put_off_mm', 'above zero');
+  bad({carry_mm: [[0, 0, 760]]}, 'crew.carry_mm', 'two different places');
+  bad({hold_mm: [[0, 0, 500], [0, 0, 500]]}, 'crew.hold_mm', 'two different places');
+});
