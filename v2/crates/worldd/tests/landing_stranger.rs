@@ -533,7 +533,7 @@ fn a_crew_held_up_by_a_body_names_it_and_points_past_it() {
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     let stranger = body_of(&c.w, c.w.souls[2]);
     let b = c.at(1);
-    c.walk(2, Vec3::new(b.x + 750_000, 0, b.z - 200_000));
+    c.walk(2, Vec3::new(b.x + M, 0, b.z));
     let s = c.at(2);
     let f = c.at(0);
     println!("front {f:?}, back {b:?}, the stranger {s:?}");
