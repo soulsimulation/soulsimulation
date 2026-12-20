@@ -524,8 +524,10 @@ impl Planner {
 /// Whether a walk of `reach` (µm, the asker's: its class's extra reach included, [`Size::reach_more_mm`]) has no end
 /// for any walker of class `size` and one for a standard body at a standard body's reach (#8944): a standard body is
 /// probed with its own reach, never the larger class's, so "room for a standard body" is said only where a standard
-/// body would itself be let walk. A walk whose reach has no class extra in it (an arm's, from the shoulder) is probed
-/// shorter for the standard body: it may miss saying so, never says it falsely.
+/// body would itself be let walk. A walk planned by an arm's reach (from the shoulder, scaled with the body's height,
+/// `crate::slots::hand_places`) has no class extra in it, so for a tall large or giant body the standard probe can be
+/// longer than a standard body's own arm and could say room where it has none; that is never told today, since the
+/// form runner does not tell an arm-planned walk's no-way (it plans again wider, `skills::form_runner`).
 fn room_for_standard(size: Size, reach: i64, mut ends: impl FnMut(Size, i64) -> bool) -> bool {
     let standard = reach
         .saturating_sub(size.reach_more_mm().saturating_mul(1000))
