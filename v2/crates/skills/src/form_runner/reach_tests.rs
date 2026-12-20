@@ -476,3 +476,53 @@ fn i8860_an_arm_not_measured_and_a_put_are_as_before() {
     assert_eq!(h.arm_asked.get(), 0, "a put never asks the arm");
     assert_eq!((h.asked.borrow().len(), h.beyond.get()), (0, 0));
 }
+
+/// #8915: a body a moving thing carries ([`Held::Riding`]) walks nowhere. A take of a thing beyond reach, or one the
+/// world does not measure, ends `out-of-reach` with a rider's next step and no walk; nothing is named where the world
+/// does not say how far the thing is (`reach_told`, `None` here). A thing within reach is taken from where it rides.
+/// A form that rises first is no longer riding when it walks: its walk is made.
+#[test]
+fn i8915_a_rider_walks_nowhere_and_is_told_to_get_off() {
+    use replica::host::Held;
+    let take = bind_with(&parse(ENTRY).expect("JSON"), "take", &Args::new()).expect("binds");
+    let world = |reach| World {
+        reach,
+        no_way: false,
+        next: 0,
+    };
+    let riding = |steps: Vec<Step>| {
+        let mut r = Runner::new(steps, fixture(2), Limits::default());
+        r.held(Held::Riding);
+        r
+    };
+    let refused = |reach| {
+        let (mut h, mut r) = (world(reach), riding(take.clone()));
+        let how = Name::new("out-of-reach").expect("a name");
+        assert!(ended(&r.wake(&mut h, Woke::Start), "out-of-reach"), "{reach:?}: no walk");
+        assert!(!r.take_effect(), "{reach:?}: nothing taken");
+        assert_eq!(
+            r.words(&how),
+            Some("not within reach of the place the body rides in; next: get off, then ask again"),
+            "{reach:?}"
+        );
+    };
+    refused(Some(false));
+    // Not measured: never a walk its place's legs would refuse.
+    refused(None);
+    // Within reach: taken from where it rides.
+    let (mut h, mut r) = (world(Some(true)), riding(take.clone()));
+    assert!(ended(&r.wake(&mut h, Woke::Start), "done"));
+    assert!(r.take_effect(), "taken");
+    // A rise first: then it walks.
+    let mut rises = vec![Step::Rise];
+    rises.extend(take.iter().cloned());
+    let (mut h, mut r) = (world(Some(false)), riding(rises));
+    assert!(matches!(r.wake(&mut h, Woke::Start), Next::Rise));
+    assert!(
+        matches!(
+            r.wake(&mut h, Woke::Moved(Name::new("done").expect("a name"))),
+            Next::Walk(_)
+        ),
+        "risen, it walks to the thing"
+    );
+}

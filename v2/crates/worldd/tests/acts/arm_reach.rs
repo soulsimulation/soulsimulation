@@ -14,7 +14,7 @@
 //!   stays for a hold overhead;
 //! - seated on a thing that moves, which only that thing's forms take it out of: taken as before (the arm is not
 //!   measured, so no walk is asked of legs the seat holds); out of reach of the seat, refused `out-of-reach` with a
-//!   rider's next step (wait for a stop within reach, or get off), never a walk (#8915);
+//!   rider's next step (get off), never a walk (#8915);
 //! - kept off the place that reaches by a ring of bodies, inside the old 1.5 m: refused `out-of-reach`, with that
 //!   place as the next step, and nothing taken.
 //!
@@ -719,7 +719,7 @@ fn i8860_a_soul_kept_short_of_the_place_that_reaches_is_refused_with_that_place(
 /// #8915: a Soul seated in the lift's cabin, at its low stop after a lap, asks for a can by the far stop, 4.2 m off:
 /// out of reach of its seat. Before, the walk to it was asked of legs the seat holds, and the take ended
 /// `resource-held` with no next step. Now it ends `out-of-reach`, naming the can, with a next step a rider can take
-/// (no walk), and nothing moves: the can stays on the ground, the Soul in its seat.
+/// (get off; no walk), and nothing moves: the can stays on the ground, the Soul in its seat.
 #[test]
 fn i8915_a_rider_asking_for_a_thing_out_of_reach_is_told_so_with_a_rider_s_next_step() {
     let made = by_the_far_stop;
@@ -743,15 +743,13 @@ fn i8915_a_rider_asking_for_a_thing_out_of_reach_is_told_so_with_a_rider_s_next_
     run.stop();
     let (answer, words) = took.expect("the take ended within 4 s");
     assert_eq!(answer, Err("out-of-reach".to_owned()), "{words}");
-    assert!(
-        words.contains(&replica::world_model::show(can_by_the_stop())),
-        "the can named: {words}"
-    );
-    assert!(
-        words.ends_with(
-            "; next: wait for a stop where that is within reach, or get off, then ask again"
+    assert_eq!(
+        words,
+        format!(
+            "{} is not within reach of the place the body rides in; next: get off, then ask again",
+            replica::world_model::show(can_by_the_stop())
         ),
-        "a rider's next step: {words}"
+        "the can named, and a rider's next step"
     );
     assert_eq!(parent(&r, can_by_the_stop()).0, Some(ground()), "not taken");
     assert_eq!(
