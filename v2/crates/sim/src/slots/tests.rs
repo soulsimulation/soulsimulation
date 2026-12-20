@@ -2346,7 +2346,7 @@ fn i9016_a_moving_seat_is_judged_where_the_clock_has_it() {
         "the clock's time, read"
     );
     assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
-    assert_eq!(w.slots.held_by(b), Some(w.chair), "still in its seat");
+    assert_eq!(w.slots.held_by(b), Some(w.chair), "still held in its place");
     let slot = w.slots.place(w.chair).expect("the chair").place.slot;
     assert!(!w.slots.at_own_stop(w.chair, slot, now), "not boarded");
     let r = w
