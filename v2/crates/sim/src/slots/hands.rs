@@ -572,7 +572,7 @@ impl Holding {
         if all.is_empty() {
             return refuse("take-needs-hands", format!("{} has no hands", show(body)));
         }
-        node_of(cx.tree, thing, None)?;
+        let (kind, ..) = node_of(cx.tree, thing, None)?;
         let Some(need) = cx.log.rules.hands_of(cx.tree, thing) else {
             return refuse(
                 "thing-not-carried",
