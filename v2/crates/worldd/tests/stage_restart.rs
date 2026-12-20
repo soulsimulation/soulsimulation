@@ -780,8 +780,9 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     );
     faults.extend(check(&mut cable, mountain, CABLE));
 
-    // A third Soul boards the carousel while it stands, past what was left at its gate, and picks that bowl up.
-    let (mut third, body) = born(&dir, 3, lineage);
+    // A third Soul boards the carousel while it stands, past what was left at its gate; a fourth picks that bowl up
+    // there (a Soul in a seat is held by it and takes nothing).
+    let (mut third, _) = born(&dir, 3, lineage);
     until("the carousel's stop", &|at| {
         speed(turns, at) == Vec3::ZERO && left(turns, at).is_some_and(|(_, l)| l >= 60)
     });
@@ -790,7 +791,8 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     if let Err(r) = aboard {
         faults.push(format!("a third Soul cannot board the carousel: {r}"));
     }
-    let took = third.act("eden:pick_up", Some(body), item(things["bowl"]));
+    let (mut fourth, body) = born(&dir, 4, lineage);
+    let took = fourth.act("eden:pick_up", Some(body), item(things["bowl"]));
     println!("#8849 and picks it up: {took:?}");
     match (took, last_put(&dir, things["bowl"])) {
         (Ok(_), Some((on, _))) if on == body => {}
