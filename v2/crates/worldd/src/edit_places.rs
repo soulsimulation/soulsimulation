@@ -297,6 +297,12 @@ fn read_where_they_rest(
 /// whatever it finds. What is left waits for the next tick, in the order it came ([`GroundDue`]).
 pub const GROUND_LOOKS: u32 = 16;
 
+/// #8871: what reading a thing's places again whole costs against [`GROUND_LOOKS`], beside one lookup for each of its
+/// places: the thing's entry and the town's buildings are read again, and each stand point stepped clear. Sized from the
+/// Eden 2026 measure (`ground_tests::eden_judging_cost_a_tick`). A read again that the tick cannot pay for waits at the
+/// front for the next tick, which begins with it.
+pub const READ_AGAIN_LOOKS: u32 = 8;
+
 /// #8871: the places still to be judged where somebody can stand at them ([`judge_ground`]), each once, in the order
 /// they came. The clock keeps it from tick to tick; it is never stored, as a start puts every place in it again. A place
 /// that waits keeps the last answer.
@@ -322,20 +328,36 @@ struct Due {
     by_cut: bool,
     /// Put in at the world's first tick: one with a boarding reach is judged as any.
     start: bool,
+    /// Put at the front, with the place of its thing whose read again had it read: it is judged next, as it is, and
+    /// never read again from there.
+    front: bool,
+    /// Ground by it was cut again while it waited at the front: once judged, it is due at the back for that.
+    cut_after: bool,
 }
 
 impl GroundDue {
     /// `key` is due, at the back if it was not, with what it is due for now.
+    /// One at the front keeps its turn and what it is due for, and a cut is remembered for after it.
     fn add(&mut self, key: (Id, u64), by_cut: bool, start: bool) {
         if let Some((_, d)) = self.due.get_mut(&key) {
-            d.by_cut = by_cut;
+            if d.front {
+                d.cut_after |= by_cut;
+            } else {
+                d.by_cut = by_cut;
+            }
             d.start |= start;
             return;
         }
         let turn = self.back;
         self.back += 1;
         self.order.insert(turn, key);
-        self.due.insert(key, (turn, Due { by_cut, start }));
+        let why = Due {
+            by_cut,
+            start,
+            front: false,
+            cut_after: false,
+        };
+        self.due.insert(key, (turn, why));
     }
 
     /// `key` is due next: a place of a thing just read again, judged with the one that had it read.
@@ -347,12 +369,22 @@ impl GroundDue {
             }
             None => start,
         };
-        self.front -= 1;
-        self.order.insert(self.front, key);
         let why = Due {
             by_cut: false,
             start,
+            front: true,
+            cut_after: false,
         };
+        self.put_first(key, why);
+    }
+
+    /// `key` is due next, for `why`, and for nothing else.
+    fn put_first(&mut self, key: (Id, u64), why: Due) {
+        if let Some((turn, _)) = self.due.remove(&key) {
+            self.order.remove(&turn);
+        }
+        self.front -= 1;
+        self.order.insert(self.front, key);
         self.due.insert(key, (self.front, why));
     }
 
@@ -398,10 +430,13 @@ impl GroundDue {
 /// they were.
 ///
 /// #8871: the places are put in `due` and judged from it, in the order they came, until the tick's walk map lookups are
-/// spent ([`GroundDue::at_tick`], [`GROUND_LOOKS`]); the last judged may go past it by its own looks. The rest wait for the next call, keeping the last answer. A place whose thing moves on a
-/// course or runs with its cabin is offered as its course offers it, with no look. Every place is judged by the same
-/// rule; the bound only spreads the looks over ticks, in an order fixed by the world's own changes, so a replay judges
-/// the same places at the same ticks.
+/// spent ([`GroundDue::at_tick`], [`GROUND_LOOKS`]); the last judged may go past it by its own looks, and a thing's
+/// places read again whole cost [`READ_AGAIN_LOOKS`] more. The rest wait for the next call, keeping the last answer. A
+/// place whose thing moves on a course or runs with its cabin is offered as its course offers it, with no look. Every
+/// place is judged by the same rule; the bound only spreads the looks over ticks, in an order fixed by the world's own
+/// changes, so a run from the same start, fed the same inputs at the same ticks, judges the same places at the same
+/// ticks. A world opened again starts a new run: each place is offered, as if somebody could stand at it, until its turn
+/// comes.
 #[allow(clippy::too_many_arguments)]
 pub fn judge_ground(
     slots: &mut Slots,
@@ -436,6 +471,11 @@ pub fn judge_ground(
         let Some(((thing, slot), why)) = due.next() else {
             break;
         };
+        // A cut while it waited at the front: due again at the back for that.
+        if why.cut_after {
+            due.add((thing, slot), true, false);
+        }
+        let before = spent;
         let Some(at) = slots.place_in(thing, slot).cloned() else {
             continue;
         };
@@ -454,11 +494,21 @@ pub fn judge_ground(
             && (slots.no_ground(thing, slot) || ground == Ground::Nothing)
             && !boards(tree, entries, thing, None)
         {
+            let all: Vec<u64> = slots.places_of(thing).map(|p| p.place.slot).collect();
+            let cost = READ_AGAIN_LOOKS.saturating_add(u32::try_from(all.len()).unwrap_or(u32::MAX));
+            // What the tick cannot pay for begins the next one, unless it is the tick's first.
+            if before > 0 && before.saturating_add(cost) > due.looks {
+                let why = Due {
+                    cut_after: false,
+                    ..why
+                };
+                due.put_first((thing, slot), why);
+                break;
+            }
             read.insert(thing);
             let again =
                 read_where_they_rest(slots, town, c, tree, entries, BTreeSet::from([thing]));
-            let all: Vec<u64> = slots.places_of(thing).map(|p| p.place.slot).collect();
-            spent = spent.saturating_add(u32::try_from(all.len()).unwrap_or(u32::MAX));
+            spent = spent.saturating_add(cost);
             if again.contains(&thing) {
                 out.insert(thing);
                 for s in all.into_iter().rev().filter(|s| *s != slot) {

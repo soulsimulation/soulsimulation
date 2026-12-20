@@ -900,3 +900,50 @@ fn eden_judging_cost_a_tick() {
         );
     }
 }
+
+/// A thing read again whole never holds the front (#8871, from the read of PR 8894): a bench shut in by a crate, with
+/// ground cut beside it every tick (the crate moved a little and back), has its places read again each time a cut puts
+/// it due; the places its read again puts at the front are judged as they are, and a cut while they wait there puts them
+/// at the back once judged. Before, each such cut read the bench again from the front every tick, and with few lookups a
+/// tick the places behind it waited for good. Here 80 places of 20 tables out in the open wait behind it, each wrongly
+/// marked as having no ground, with 4 lookups a tick: every one is answered within 80 ticks, at least one a tick.
+#[test]
+fn a_thing_read_again_every_tick_does_not_hold_the_front() {
+    let mut things = alcove(900);
+    things.push(bench([0, 450], 0));
+    things.push(wall("crate", [0, 1_700], [800, 900]));
+    for i in 0..20_i64 {
+        let name: &'static str = Box::leak(format!("b{i:02}").into_boxed_str());
+        things.push(table_named(name, [-14_000 + i * 1_400, -12_000], 0));
+    }
+    let mut w = World::new(&things);
+    let it = w.id("it");
+    assert_eq!(w.offered(), [0_u64; 0], "shut in");
+    let open: Vec<(Id, u64)> = w
+        .slots
+        .every_place()
+        .filter(|p| p.thing != it)
+        .map(|p| (p.thing, p.place.slot))
+        .collect();
+    assert_eq!(open.len(), 80);
+    for (t, s) in &open {
+        w.slots.set_ground(*t, *s, false);
+    }
+    let wrong = |w: &World| open.iter().filter(|(t, s)| w.slots.no_ground(*t, *s)).count();
+    // All of them due behind the bench.
+    for (t, _) in &open {
+        let keys: Vec<u64> = w.slots.places_of(*t).map(|p| p.place.slot).collect();
+        for s in keys {
+            w.due.add((*t, s), false, false);
+        }
+    }
+    let mut ticks = 0;
+    while wrong(&w) > 0 {
+        assert!(ticks < 80, "{} still wrong after {ticks} ticks", wrong(&w));
+        let z = if ticks % 2 == 0 { 1_650 } else { 1_700 };
+        w.install("crate", [0, z]);
+        w.judge_tick(&BTreeSet::new(), false, 4);
+        ticks += 1;
+    }
+    assert_eq!(w.offered(), [0_u64; 0], "still shut in");
+}
