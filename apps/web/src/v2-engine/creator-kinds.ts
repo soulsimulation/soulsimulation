@@ -215,6 +215,9 @@ export class CreatorKinds {
   private definers = new Map<string, string>();
   /** What the layer was last sent: each thing's def and place. */
   private sent = new Map<string, string>();
+  /** #8874: the sequence of the newest diff from the log that puts each thing: until the layer is past it, it may still
+   *  apply it, so one not drawn now is still to be taken out once it is. */
+  private readonly puts = new Map<string, number>();
   /** #8364: the things taken out of the layer because they are in a hand: each set down is drawn where it rests at once. */
   private inHands = new Set<string>();
   /** K5: the things last sent tilted. */
@@ -421,9 +424,11 @@ export class CreatorKinds {
         : drawn && Object.keys(drawn).length ? drawn : tint !== undefined ? { tint } : undefined;
       // #6895: a thing placed on an outline (`place --rect`, `--size`) is drawn on it, as the world lays its places
       const outline = outlineParam(n);
-      const ref = d ? d.def.ref : old!, key = JSON.stringify([ref, to.p.map((v) => Math.round(v * 1000)), [to.yaw, ...(to.tilt ?? [])].map((v) => Math.round(v * 1000)), shown ?? null, outline ?? null]);
+      const ref = d ? d.def.ref : old!, mm = (p: readonly number[]) => p.map((v) => Math.round(v * 1000)).join();
+      const key = JSON.stringify([ref, mm(to.p), [to.yaw, ...(to.tilt ?? [])].map((v) => Math.round(v * 1000)), shown ?? null, outline ?? null]), e = m.entities.get(eid);
       live.add(eid);
-      if (this.sent.get(eid) === key && m.entities.has(eid) && !(d && need(d.def))) continue;
+      // #8874: and the layer draws it there: of two diffs with one sequence it applies the first, which may be an older one
+      if (this.sent.get(eid) === key && e?.def === ref && mm(e.p ?? []) === mm(to.p) && !(d && need(d.def))) continue;
       if (d && need(d.def)) defs.push(d.def);
       if (this.inHands.delete(eid) && !m.entities.has(eid)) hand(eid);
       // #8653: a thing made in a place of a thing already there (a roll laid on a table) appears in that place: the drop
@@ -442,11 +447,13 @@ export class CreatorKinds {
     const asked = only && new Set([...only].map(entityId));
     for (const eid of [...this.sent.keys()]) {
       if (live.has(eid) || (asked && !asked.has(eid))) continue;
-      this.sent.delete(eid);
       if (m.entities.has(eid)) { removes.push(eid); if (inHandNow.has(eid)) { hand(eid); this.inHands.add(eid); } }
+      if (!((this.puts.get(eid) ?? 0) > seq)) { this.sent.delete(eid); this.puts.delete(eid); }
     }
     if (!upserts.length && !removes.length) return null;
-    return { type: 'edge', kind: 'world-diff', seq: Math.max(seq, after ?? seq) + 1, at, by: 'engine', ...(handed.length ? { handed } : {}), ...(inPlace.length ? { inPlace } : {}), diff: { upserts, removes, defs, tiles: [] } };
+    const next = Math.max(seq, after ?? seq) + 1;
+    if (!only) for (const u of upserts) this.puts.set((u as { id: string }).id, next);
+    return { type: 'edge', kind: 'world-diff', seq: next, at, by: 'engine', ...(handed.length ? { handed } : {}), ...(inPlace.length ? { inPlace } : {}), diff: { upserts, removes, defs, tiles: [] } };
   }
 }
 

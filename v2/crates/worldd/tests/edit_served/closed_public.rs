@@ -2,7 +2,8 @@
 //! creator put in it; a Soul takes a second mug from the ground, hides it in the stump, finds it again and sets it down.
 //! The creator also links the stump to the first mug. Read back are the saved public bundles, the public stream and what
 //! the view tier sends a second Soul who stands by: none names the first mug at all, nor the second while it is in the
-//! stump. The Soul who hid it is told of it.
+//! stump. The view tier sends a Soul the entries about the bodies near it (`views::interest`), never a thing's own: its
+//! half here shows only that no such entry names a mug. Both Souls' views are told on past the find.
 use super::*;
 use replica::effects::{Body, Effect, Header, TransferRec};
 use replica::history::{Bundle, DayIndex, seek};
@@ -438,14 +439,5 @@ async fn i8861_what_is_in_a_closed_container_is_told_to_nobody_who_could_not_see
         "told in public:\n{}\nthe mug hidden at {hid}, found at {found}, set down at {last}; the stream's parts \
          (from, to, whether it holds the mug after): {spans:?}",
         tells.join("\n")
-    );
-    let own = Told {
-        place: "its own view",
-        entries: of(&its),
-    };
-    assert!(
-        !own.naming(second, hid, found).is_empty(),
-        "the Soul who hid it is told of it: hidden at {hid}, found at {found}; what its view says of it:\n{}",
-        own.naming(second, from, ever).join("\n")
     );
 }

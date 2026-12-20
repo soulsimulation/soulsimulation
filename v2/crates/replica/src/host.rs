@@ -137,6 +137,49 @@ pub enum MakePlan {
     Refused(Name, String),
 }
 
+/// How a body is held in a place of a thing while it reaches to take (#8860): the world measures its arm from where
+/// it is by this. A body held nowhere stands on its floor, whatever this says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Held {
+    /// Sitting or lying: measured with a seated span from its place.
+    #[default]
+    Seated,
+    /// Standing in a standing place: measured as a body standing there.
+    Standing,
+    /// In a place of a thing that moves, which only that thing's own forms take it out of: its arm is not measured,
+    /// so its take is done as before.
+    Riding,
+}
+
+/// A hand's reach to a thing it takes (#8860), µm: how far the nearest point the thing is held by (`hold`: a grip its
+/// kind names, else its origin; in the frame of the world's root) is from the body's shoulder, how far an arm of
+/// this body reaches from it, from how far across the floor a body standing at that height gets a hand to it
+/// (`None`: from nowhere at that height), and how far across the floor the hold is from the thing's origin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HandReach {
+    pub gap: i64,
+    pub arm: i64,
+    pub across: Option<i64>,
+    pub off: i64,
+    pub hold: Vec3,
+}
+
+impl HandReach {
+    /// Whether the arm gets to the hold, with `spare` µm to spare.
+    pub fn reaches(&self, spare: i64) -> bool {
+        self.gap.saturating_add(spare) <= self.arm
+    }
+}
+
+/// A place to stand (#8860): the floor it is on, the point in that floor's frame, µm, and the same point on the
+/// ground's plan, `[x, z]` µm, as a refusal's words give it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stand {
+    pub node: Id,
+    pub at: Vec3,
+    pub plan: [i64; 2],
+}
+
 /// The one interface a skill touches the world through (rule 7). The world implements it; a test implements a fake.
 /// It offers no clock but world time, no randomness but the world's draw, and no write but the skill's own body's.
 pub trait Host {
@@ -208,6 +251,22 @@ pub trait Host {
     fn reach_told(&self, _node: Id) -> Option<(i64, i64)> {
         None
     }
+    /// How a hand of the body gets to `node` to take it (#8860): from its shoulder to the nearest point the thing is
+    /// held by, height included. With `from` (µm, the frame of the floor the body stands on), as it would stand there;
+    /// with none, where and as it is now: a body in a place of a thing as `held` says. `None` when the world does not
+    /// say (a body [`Held::Riding`] among them), or when the body's Soul may not know where the thing is (a thing in a
+    /// closed container that keeps it from that Soul).
+    fn hand_reach(&self, _node: Id, _from: Option<Vec3>, _held: Held) -> Option<HandReach> {
+        None
+    }
+    /// The place `at` (µm, the frame of the floor the body stands on) as a place to stand a refusal may name
+    /// (#8860); `None` when the world does not say.
+    fn stand_told(&self, _at: Vec3) -> Option<Stand> {
+        None
+    }
+    /// Counts one take done from where no arm of the body reaches its thing, because the world found no place to
+    /// stand that reaches it (#8860).
+    fn took_beyond_arm(&self) {}
     /// A timer on the body, due `after` microseconds of world time from now, named for what it is for (T6 rule 15).
     fn set_timer(&mut self, after: Micros, name: Name) -> Id;
     /// Clears a timer the skill set (fired or cancelled).

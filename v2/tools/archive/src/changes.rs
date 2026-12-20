@@ -1,0 +1,509 @@
+//! A seeded history of things that change hands while links come and go (#8851): what the archiver is compared on,
+//! one build against another and live against made again. Links of a body to its Soul and of a member to its crew are
+//! made, taken away, made again under the same id and dropped with the node at their end; things go between a Soul, a
+//! crew, the ground and one another, some over the end of a part, some back again.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use directoryd::directory::store::{Memory, Store};
+use replica::effects::{
+    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Header, Part, Rest, TransferRec,
+};
+use replica::encode::{Name, Value, encode};
+use replica::history::events::{ClosedKinds, EventIndex};
+use replica::ids::{Id, Scope, Version, sha256};
+use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+use replica::tree::Tree;
+use replica::views::Redactions;
+use replica::world_model::{Audience, End, plain};
+
+use crate::{Archiver, Base, R, Shared, fetch, rebuild_views_with_redactions, refuse};
+
+const PREFIX: &str = "worlds/changes/";
+
+/// The types its links are of: the two the index reads, plain and pinned to a revision, and one it does not.
+const TYPES: [&str; 5] = [
+    "souls:body-of",
+    "souls:member",
+    "souls:owns",
+    "souls:body-of@1220abababababababababababababababababababababababababababababababab",
+    "souls:member@1220abababababababababababababababababababababababababababababababab",
+];
+
+pub struct Changes {
+    seed: u64,
+    ids: u64,
+    at: i64,
+    header: Header,
+    /// The world as the history leaves it.
+    pub tree: Tree,
+    kinds: Vec<Name>,
+    root: Id,
+    bodies: Vec<Id>,
+    things: Vec<Id>,
+    crews: Vec<Id>,
+    links: Vec<Change>,
+    /// Links that are gone, to be made again as they were.
+    gone: Vec<Change>,
+    /// Transfers an earlier part began: each one's id, where it came from and where it goes.
+    flights: Vec<(Id, Id, Id)>,
+}
+
+type Entry = (Id, Body, Option<Event>);
+
+fn changes(list: Vec<Change>) -> Body {
+    Body::Changes(
+        list.into_iter()
+            .map(|change| ChangeRec {
+                change,
+                rest: Rest::new(),
+            })
+            .collect(),
+    )
+}
+
+pub fn pose(node: Id, slot: Option<u64>) -> Pose {
+    Pose {
+        frame: Frame { node, slot },
+        position: Vec3::ZERO,
+        orientation: Quat::IDENTITY,
+        support: slot.map_or(
+            Support::Surface {
+                surface: node,
+                height: 0,
+            },
+            |_| Support::Slot,
+        ),
+    }
+}
+
+pub fn soul(n: u64) -> Id {
+    Id::new(Scope([0x50; 16]), n).expect("a Soul")
+}
+
+/// One part's bytes, `entries` in order from `next`, by `actor` at `at`, for everyone.
+pub fn part(header: &Header, next: u64, at: i64, actor: Actor, entries: Vec<Entry>) -> Vec<u8> {
+    let effects = entries.into_iter().zip(next..);
+    let effects = effects.map(|((node, body, event), sequence)| {
+        let envelope = Envelope {
+            sequence,
+            at,
+            cause: Cause::World,
+            actor,
+            audience: Audience::Everyone,
+            node,
+        };
+        let e = Effect {
+            envelope,
+            body,
+            events: event.map(|e| vec![e]),
+            rest: Rest::new(),
+        };
+        e.to_value()
+    });
+    encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(header.hash().to_bytes())),
+        (2, Value::Array(effects.collect())),
+    ])))
+    .expect("bytes")
+}
+
+/// The crew's word, at the crew, of whose body holds which grip of `load`.
+pub fn grips(crew: Id, load: Id, by: &[Id]) -> Entry {
+    let holds = by
+        .iter()
+        .map(|b| Value::Map(BTreeMap::from([(1, b.to_value())])))
+        .collect();
+    let event = Event {
+        name: Name::new("souls:carry-grips").expect("a name"),
+        fields: BTreeMap::from([
+            (1, crew.to_value()),
+            (2, load.to_value()),
+            (6, Value::Array(holds)),
+        ]),
+        changes: Vec::new(),
+        rest: Rest::new(),
+    };
+    (crew, changes(Vec::new()), Some(event))
+}
+
+impl Changes {
+    /// A history that goes on from `tree`, what it makes of `kinds`, the same for the same `seed`.
+    pub fn new(seed: u64, header: Header, tree: Tree, kinds: Vec<Name>) -> Changes {
+        let root = tree.node(tree.root()).expect("the root").id();
+        Changes {
+            seed: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1,
+            ids: 0,
+            at: 0,
+            header,
+            tree,
+            kinds,
+            root,
+            bodies: Vec::new(),
+            things: Vec::new(),
+            crews: Vec::new(),
+            links: Vec::new(),
+            gone: Vec::new(),
+            flights: Vec::new(),
+        }
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        self.seed ^= self.seed >> 12;
+        self.seed ^= self.seed << 25;
+        self.seed ^= self.seed >> 27;
+        (self.seed.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 33) as usize % n
+    }
+
+    /// A new id, not in order: the first of two links at a body is not always the older.
+    fn id(&mut self) -> Id {
+        self.ids += 1;
+        let high = self.below(1 << 20) as u64;
+        Id::new(Scope([0x78; 16]), high << 24 | self.ids).expect("an id")
+    }
+
+    fn pick(&mut self, of: &[Id]) -> Id {
+        match of.len() {
+            0 => self.root,
+            n => of[self.below(n)],
+        }
+    }
+
+    fn node(&mut self) -> Id {
+        let all = [&self.bodies[..], &self.things[..], &self.crews[..]].concat();
+        self.pick(&all)
+    }
+
+    fn create(&mut self, parent: Id) -> (Id, Change) {
+        let (node, n) = (self.id(), self.kinds.len());
+        let create = Change::Create {
+            node,
+            kind: self.kinds[self.ids as usize % n].clone(),
+            pose: pose(parent, None),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        (node, create)
+    }
+
+    fn link(&mut self, ty: &str, ends: [Id; 2], owner: End) -> Change {
+        Change::Link {
+            link: self.id(),
+            ty: Name::new(ty).expect("a name"),
+            ends,
+            owner,
+            audience: Audience::Everyone,
+        }
+    }
+
+    /// The link's id and the node that owns it.
+    fn owned(link: &Change) -> (Id, Id) {
+        match link {
+            Change::Link {
+                link, ends, owner, ..
+            } => (*link, ends[usize::from(*owner == End::Second)]),
+            _ => unreachable!("a link"),
+        }
+    }
+
+    /// The history's next part, as the log holds it. One the tree refuses (a node put into itself, a link whose node
+    /// is gone) is passed over for another.
+    pub fn next_part(&mut self) -> Vec<u8> {
+        for _ in 0..100_000 {
+            let actor = match self.below(8) {
+                0 => Actor::World,
+                1 => Actor::Creator(Id::new(Scope([0xc0; 16]), 0).expect("an id")),
+                n => Actor::Soul(soul(n as u64 % 4)),
+            };
+            let entries = self.propose();
+            let bytes = part(
+                &self.header,
+                self.tree.next(),
+                self.at + 1_000_000,
+                actor,
+                entries,
+            );
+            let read = Part::read(&bytes).expect("a part");
+            if self.tree.apply(&self.header, &read).is_ok() {
+                self.at += 1_000_000;
+                self.follow(&read);
+                return bytes;
+            }
+        }
+        panic!("seed {}: the tree took none of 100,000 parts", self.seed)
+    }
+
+    fn propose(&mut self) -> Vec<Entry> {
+        match self.below(16) {
+            0 => {
+                let (body, create) = self.create(self.root);
+                let n = self.below(6) as u64;
+                let of = self.link(TYPES[0], [body, soul(n)], End::First);
+                vec![(self.root, changes(vec![create, of]), None)]
+            }
+            1 | 2 => {
+                let parent = if self.below(3) == 0 {
+                    self.node()
+                } else {
+                    self.root
+                };
+                let (_, create) = self.create(parent);
+                vec![(parent, changes(vec![create]), None)]
+            }
+            3 => {
+                let (crew, create) = self.create(self.root);
+                let mut out = vec![(self.root, changes(vec![create]), None)];
+                for _ in 0..2 {
+                    let bodies = self.bodies.clone();
+                    let body = self.pick(&bodies);
+                    let member = self.link(TYPES[1], [body, crew], End::First);
+                    out.push((body, changes(vec![member]), None));
+                }
+                out
+            }
+            4 | 5 => {
+                let (a, n) = (self.node(), self.below(6) as u64);
+                let b = if self.below(2) == 0 {
+                    soul(n)
+                } else {
+                    self.node()
+                };
+                let ty = TYPES[self.below(TYPES.len())];
+                let (ends, owner) = if self.below(2) == 0 {
+                    ([a, b], End::First)
+                } else {
+                    ([b, a], End::Second)
+                };
+                vec![(a, changes(vec![self.link(ty, ends, owner)]), None)]
+            }
+            6 | 7 if !self.links.is_empty() => {
+                let n = self.below(self.links.len());
+                let (link, owner) = Self::owned(&self.links[n]);
+                vec![(owner, changes(vec![Change::Unlink { link }]), None)]
+            }
+            8 if !self.gone.is_empty() => {
+                let n = self.below(self.gone.len());
+                let again = self.gone[n].clone();
+                vec![(Self::owned(&again).1, changes(vec![again]), None)]
+            }
+            9 => {
+                let node = self.node();
+                vec![(node, changes(vec![Change::Remove { node }]), None)]
+            }
+            10 if !self.flights.is_empty() => {
+                let n = self.below(self.flights.len());
+                let (transfer, from, to) = self.flights[n];
+                if self.below(3) == 0 {
+                    let reason = Name::new("souls:refused").expect("a name");
+                    let back = TransferRec::Return { transfer, reason };
+                    vec![(from, Body::Transfer(back), None)]
+                } else {
+                    vec![(to, arrive(transfer), None)]
+                }
+            }
+            _ => self.carry(),
+        }
+    }
+
+    /// A thing, or now and then a body, to a body, a crew, the ground or another thing; by a crew, with its word of
+    /// who holds it; or only on its way, to land in a later part.
+    fn carry(&mut self) -> Vec<Entry> {
+        let things = if self.below(8) == 0 {
+            self.bodies.clone()
+        } else {
+            self.things.clone()
+        };
+        let (node, transfer) = (self.pick(&things), self.id());
+        let to = match self.below(8) {
+            0..=2 => self.pick(&self.bodies.clone()),
+            3 | 4 => self.pick(&self.crews.clone()),
+            5 => self.node(),
+            _ => self.root,
+        };
+        let slot = (to != self.root && self.below(5) > 0).then_some(1 + self.ids);
+        let leave = Body::Transfer(TransferRec::Leave {
+            transfer,
+            node,
+            lineage: self.header.lineage,
+            zone: self.header.zone,
+            pose: pose(to, slot),
+        });
+        let mut out = vec![(node, leave, None)];
+        if self.below(10) > 0 {
+            out.push((to, arrive(transfer), None));
+            if self.below(3) == 0 {
+                let (crews, bodies) = (self.crews.clone(), self.bodies.clone());
+                let crew = if self.crews.contains(&to) {
+                    to
+                } else {
+                    self.pick(&crews)
+                };
+                let by = [self.pick(&bodies), self.pick(&bodies)];
+                out.push(grips(crew, node, &by));
+            }
+        }
+        out
+    }
+
+    /// Keeps what there is to change next in step with the tree, which has taken `part`.
+    fn follow(&mut self, part: &Part) {
+        for e in &part.effects {
+            match &e.body {
+                Body::Changes(list) => {
+                    for c in list {
+                        match &c.change {
+                            Change::Create { node, .. } => {
+                                let made = |ty: &str| {
+                                    let mut all = part.effects.iter().flat_map(|e| match &e.body {
+                                        Body::Changes(l) => l.as_slice(),
+                                        _ => &[],
+                                    });
+                                    all.any(|c| {
+                                        matches!(&c.change, Change::Link { ty: t, ends, .. }
+                                            if t.as_str() == ty && ends.contains(node))
+                                    })
+                                };
+                                if made(TYPES[0]) {
+                                    self.bodies.push(*node);
+                                } else if made(TYPES[1]) {
+                                    self.crews.push(*node);
+                                } else {
+                                    self.things.push(*node);
+                                }
+                            }
+                            link @ Change::Link { .. } => self.links.push(link.clone()),
+                            _ => {}
+                        }
+                    }
+                }
+                Body::Transfer(TransferRec::Leave {
+                    transfer,
+                    node,
+                    pose,
+                    ..
+                }) => {
+                    let state = self.tree.to_state();
+                    let from = state.in_flight.get(transfer).and_then(|f| {
+                        let root = f.nodes.get(node)?;
+                        root.parent
+                    });
+                    self.flights
+                        .extend(from.map(|from| (*transfer, from, pose.frame.node)));
+                }
+                _ => {}
+            }
+        }
+        let state = self.tree.to_state();
+        let flying = |id: &Id| state.in_flight.values().any(|f| f.nodes.contains_key(id));
+        for list in [&mut self.bodies, &mut self.things, &mut self.crews] {
+            list.retain(|id| state.nodes.contains_key(id) || flying(id));
+        }
+        self.flights.retain(|f| state.in_flight.contains_key(&f.0));
+        let here = |l: &Change| {
+            let id = Self::owned(l).0;
+            let aloft = state.in_flight.values().any(|f| f.links.contains_key(&id));
+            state.links.contains_key(&id) || aloft
+        };
+        let (kept, gone): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.links).into_iter().partition(here);
+        self.links = kept;
+        self.gone.retain(|l| !here(l));
+        self.gone.extend(gone);
+    }
+}
+
+pub fn arrive(transfer: Id) -> Body {
+    Body::Transfer(TransferRec::Arrive {
+        transfer,
+        carried: Vec::new(),
+    })
+}
+
+/// `tree` as a saved state an archive opens from.
+pub fn base(header: &Header, tree: &mut Tree) -> R<Base> {
+    static DIRS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = DIRS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("archive-changes-{}-{n}", std::process::id()));
+    let version = Version {
+        lineage: header.lineage,
+        zone: header.zone,
+        epoch: header.epoch,
+        sequence: tree.next(),
+    };
+    let mut saved = sim::checkpoint::Checkpoints::open(&dir, 1, Default::default())?;
+    saved.take(tree, version, 0, b"changes")?;
+    saved.wait()?;
+    let bytes = std::fs::read(dir.join(format!("ckpt-{:020}", 0)));
+    let _ = std::fs::remove_dir_all(&dir);
+    Base::read(
+        header.stored(),
+        &bytes.or_else(|e| refuse("io", e.to_string()))?,
+    )
+}
+
+/// What an archive of a history is: the SHA-256 of every key and object in its store, and how many rows of each kind
+/// its event index has.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Archived {
+    pub sum: String,
+    pub rows: BTreeMap<String, usize>,
+}
+
+/// Archives `parts` parts of the history of `seed` from the saved state of `tree`, opened again half-way as a restart
+/// does. The last of `kinds` is a closed container. The index made again from the store must be the live one.
+pub fn archived(
+    seed: u64,
+    header: &Header,
+    mut tree: Tree,
+    kinds: Vec<Name>,
+    parts: u64,
+) -> R<Archived> {
+    let base = base(header, &mut tree)?;
+    let closed: ClosedKinds = Arc::new(
+        kinds
+            .last()
+            .map(|k| plain(k.as_str()).to_owned())
+            .into_iter()
+            .collect(),
+    );
+    let mut world = Changes::new(seed, header.clone(), tree, kinds);
+    let store = Shared(Arc::new(Memory::default()));
+    let none = Redactions::default;
+    let open = || {
+        Archiver::open_based_with_redactions(store.clone(), PREFIX, &base, none(), closed.clone())
+    };
+    let mut a = open()?;
+    for n in 0..parts {
+        if n == parts / 2 {
+            a.flush()?;
+            a = open()?;
+        }
+        a.push(n, world.next_part())?;
+    }
+    a.flush()?;
+    let again = rebuild_views_with_redactions(&fetch(&store, PREFIX)?, none(), closed.clone())?;
+    let mut rows = BTreeMap::new();
+    for (key, bytes) in &again {
+        let live = store.get(&format!("{PREFIX}{key}"))?.map(|o| o.bytes);
+        if live.as_ref() != Some(bytes) {
+            return refuse("index-differs", format!("{key} made again"));
+        }
+        if key.contains("/events/") {
+            for r in EventIndex::read(bytes)?.rows {
+                *rows.entry(r.kind.as_str().to_owned()).or_default() += 1;
+            }
+        }
+    }
+    let mut all = Vec::new();
+    for key in store.0.keys() {
+        let bytes = store.get(&key)?.map(|o| o.bytes).unwrap_or_default();
+        all.extend(key.as_bytes());
+        all.extend((bytes.len() as u64).to_le_bytes());
+        all.extend(bytes);
+    }
+    Ok(Archived {
+        sum: replica::encode::to_hex(&sha256(&all)),
+        rows,
+    })
+}

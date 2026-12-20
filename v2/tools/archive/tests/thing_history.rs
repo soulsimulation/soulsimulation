@@ -11,10 +11,10 @@ use archive::{
     Archiver, fetch, rebuild_bundles_with_redactions, rebuild_views_with_redactions, seek,
     stored_bundles,
 };
-use directoryd::directory::store::{Memory, Store};
+use directoryd::directory::store::{Memory, Store, When};
 use replica::effects::{
-    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Header, Part, Rest, State,
-    TransferRec,
+    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Header, Part, Refusal, Rest,
+    State, TransferRec,
 };
 use replica::encode::{Name, Value, encode};
 use replica::history::events::{ClosedKinds, EventIndex};
@@ -352,6 +352,134 @@ fn nothing_is_said_of_what_the_public_may_not_see_judged_as_the_world_stood() {
     for id in [chest, shelf, drawer, secret, made_inside, made_private] {
         assert_eq!(of(&rows, id), [], "never named");
     }
+}
+
+/// A store that writes a public file over the one there, as a served world's does on a restart: a remake writes over
+/// what the last run left.
+#[derive(Clone, Copy)]
+struct Served<'a>(&'a Memory);
+
+impl Store for Served<'_> {
+    fn get(&self, key: &str) -> Result<Option<directoryd::directory::store::Object>, Refusal> {
+        self.0.get(key)
+    }
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> Result<String, Refusal> {
+        match self.0.put(key, bytes, when) {
+            Err(e) if e.name == "precondition-failed" && when == When::Absent => {
+                match self.0.get(key)? {
+                    Some(old) if old.bytes == bytes => Ok(old.etag),
+                    Some(old) if !key.contains("/archive/") => {
+                        self.0.put(key, bytes, When::Is(&old.etag))
+                    }
+                    _ => Err(e),
+                }
+            }
+            other => other,
+        }
+    }
+    fn list(&self, prefix: &str) -> Result<Vec<String>, Refusal> {
+        self.0.list(prefix)
+    }
+}
+
+/// Archives all of `log` into `store` as a world starting again does, from part 0, its index to keep `closed`.
+fn started(store: &Memory, log: &Log, closed: ClosedKinds) {
+    let kind = log.kinds["souls:place"].clone();
+    let mut a = Archiver::open(Served(store), PREFIX, &log.header, log.ground, kind)
+        .expect("opens")
+        .keeping(closed);
+    for (n, p) in log.parts.iter().enumerate() {
+        a.push(n as u64, p.clone()).expect("archives");
+    }
+    a.flush().expect("flushes");
+}
+
+/// A public file's key, and a node one of its rows names or a kind it counts.
+type Said<T> = Vec<(String, T)>;
+
+/// Every row of every public index file in `store`, and the kinds each count file counts.
+fn public_files(store: &Memory) -> (Said<Id>, Said<String>) {
+    let (mut rows, mut counted) = (Vec::new(), Vec::new());
+    for key in store.list(&format!("{PREFIX}history/")).expect("lists") {
+        let bytes = store.get(&key).expect("get").expect("there").bytes;
+        if key.contains("/events/") {
+            for r in EventIndex::read(&bytes).expect("an index").rows {
+                rows.push((key.clone(), r.node));
+            }
+        } else if key.contains("/counts/") {
+            let c = replica::history::events::Counts::read(&bytes).expect("counts");
+            for (_, kind) in c.counts.keys() {
+                counted.push((key.clone(), kind.as_str().to_owned()));
+            }
+        }
+    }
+    (rows, counted)
+}
+
+/// #8870: a world whose index was made by an older rule, started with one that keeps a closed container's contents:
+/// once the remake has passed them, no public file it did not write again still says what went inside.
+#[test]
+fn a_remade_index_leaves_no_old_file_that_says_what_went_inside() {
+    let mut l = Log::new();
+    let (ground, ada) = (l.ground, Actor::Soul(soul(1)));
+    let a = l.body(1);
+    let chest = l.make("souls:room", ground, Audience::Everyone, Actor::World);
+    let cup = l.make("souls:cup", ground, Audience::Everyone, Actor::World);
+    l.carry(cup, (a, Some(1)), ada, key(), vec![]);
+    // The next world day: the cup goes into the chest, and nothing else happens that day.
+    l.at += replica::history::DAY;
+    l.carry(cup, (chest, None), ada, key(), vec![]);
+    // An hour busy enough for a file of its own, all of it at the cup in the chest.
+    let busy = (0..1_000).map(|_| entry(cup, ada, "souls:form-move", vec![]));
+    l.part(busy.collect());
+    // The day after: a mug is made in the open, so the remake passes the day the cup went in.
+    l.at += replica::history::DAY;
+    let mug = l.make("souls:cup", ground, Audience::Everyone, ada);
+
+    let store = Memory::default();
+    started(&store, &l, ClosedKinds::default());
+    let (rows, _) = public_files(&store);
+    let said = |rows: &[(String, Id)]| {
+        rows.iter()
+            .filter(|(_, n)| *n == cup)
+            .map(|(k, _)| k.clone())
+            .collect::<Vec<_>>()
+    };
+    let day = |d: i64| format!("{PREFIX}history/everyone/events/{d:08}");
+    let hour = format!("{}/00", day(1));
+    // The old rule said both moves of the cup, and the busy hour had a file of its own.
+    let mut old = said(&rows);
+    old.dedup();
+    assert_eq!(old, [day(0), hour.clone()], "the old rule's index");
+
+    started(&store, &l, closed());
+    let (rows, counted) = public_files(&store);
+    assert_eq!(said(&rows), [day(0)], "only the take in the open is said");
+    assert!(
+        store.get(&hour).expect("get").is_some(),
+        "the hour's file is there"
+    );
+    assert!(!rows.iter().any(|(k, _)| *k == hour), "and empty");
+    assert!(
+        rows.iter().any(|(k, n)| *k == day(2) && *n == mug),
+        "{rows:?}"
+    );
+    let day_one: Vec<_> = counted
+        .iter()
+        .filter(|(k, _)| k.ends_with("/counts/day/00000001"))
+        .collect();
+    assert_eq!(day_one, Vec::<&(String, String)>::new(), "nothing counted");
+    // Started once more, the files are the same: a blank file is not written again.
+    let before = store.list(PREFIX).expect("lists");
+    let bytes = |s: &Memory| -> Vec<Vec<u8>> {
+        before
+            .iter()
+            .map(|k| s.get(k).unwrap().unwrap().bytes)
+            .collect()
+    };
+    let was = bytes(&store);
+    started(&store, &l, closed());
+    assert_eq!(bytes(&store), was);
 }
 
 /// An event that explains every one of `n` changes, as an edit's and a form's do.
@@ -758,4 +886,134 @@ fn a_saved_bundle_tells_nothing_of_what_is_in_a_closed_container() {
     // A world that closes nothing tells it all.
     let open = bundled(&l, &ClosedKinds::default());
     assert!(open.iter().all(|b| names(b, ring)));
+}
+
+/// #8870 (4): an event that explains one change in the open and one inside is told; one that explains only the change
+/// inside is not, whatever else its entry changes.
+#[test]
+fn an_event_is_judged_by_the_changes_it_explains() {
+    let mut l = Log::new();
+    let (ground, everyone, world) = (l.ground, Audience::Everyone, Actor::World);
+    let chest = l.make("souls:room", ground, everyone, world);
+    // A cup made in the chest, and a change to the chest itself, in the open.
+    let mut made = || Change::Create {
+        node: l.id(),
+        kind: l.kinds["souls:cup"].clone(),
+        pose: pose(chest, None),
+        audience: everyone,
+        fields: BTreeMap::new(),
+    };
+    let (one, two) = (made(), made());
+    l.part(vec![entry(
+        chest,
+        god(),
+        "souls:both",
+        vec![one, set(chest)],
+    )]);
+    let first = Some(Event {
+        changes: vec![0],
+        ..event("souls:inside-only", BTreeMap::new())
+    });
+    let list = changes(vec![two, set(chest)]);
+    l.part(vec![(chest, god(), everyone, list, first)]);
+    let told_now = indexed(&l, closed());
+    assert_eq!(told(&told_now), [("souls:both", chest, god())]);
+}
+
+/// #8870 (4): a thing that leaves for the chest and comes back within one part is in the open for the rest of it; one
+/// that went over the end of a part is judged where it lands, at the time it lands.
+#[test]
+fn a_return_and_a_landing_are_judged_where_the_thing_ends_up() {
+    let mut l = Log::new();
+    let (ground, everyone, world) = (l.ground, Audience::Everyone, Actor::World);
+    let ada = Actor::Soul(soul(1));
+    l.body(1);
+    let chest = l.make("souls:room", ground, everyone, world);
+    let cup = l.make("souls:cup", ground, everyone, world);
+    let (lineage, zone) = (l.header.lineage, l.header.zone);
+    let leave = |transfer, node, to: Id| {
+        Body::Transfer(TransferRec::Leave {
+            transfer,
+            node,
+            lineage,
+            zone,
+            pose: pose(to, None),
+        })
+    };
+    let back = |transfer| {
+        Body::Transfer(TransferRec::Return {
+            transfer,
+            reason: name("souls:refused"),
+        })
+    };
+    let t = l.id();
+    l.part(vec![
+        (cup, ada, everyone, leave(t, cup, chest), None),
+        (ground, ada, everyone, back(t), None),
+        entry(cup, ada, "souls:form-move", vec![]),
+    ]);
+    let mut shown = vec![(l.at / 1_000_000, "souls:form-move".to_owned(), cup, ada)];
+    // Over the end of a part: into the chest, back into it from a leave for the ground, and out to the ground.
+    let bag = l.make("souls:cup", ground, everyone, world);
+    let coin = l.make("souls:cup", bag, everyone, world);
+    for (to, lands, seen) in [
+        (chest, true, false),
+        (ground, false, false),
+        (ground, true, true),
+    ] {
+        let t = l.id();
+        l.part(vec![(bag, ada, everyone, leave(t, bag, to), None)]);
+        let ends = if lands {
+            let arrive = TransferRec::Arrive {
+                transfer: t,
+                carried: Vec::new(),
+            };
+            (to, ada, everyone, Body::Transfer(arrive), None)
+        } else {
+            (chest, ada, everyone, back(t), None)
+        };
+        l.part(vec![ends, entry(coin, ada, "souls:form-move", vec![])]);
+        if seen {
+            shown.push((l.at / 1_000_000, "souls:form-move".to_owned(), coin, ada));
+        }
+    }
+    assert_eq!(indexed(&l, closed()), shown);
+}
+
+/// #8870: a remake blanks only the old files whose span it has reached.
+#[test]
+fn a_remake_blanks_only_files_it_has_passed() {
+    let mut l = Log::new();
+    let (ground, ada) = (l.ground, Actor::Soul(soul(1)));
+    let a = l.body(1);
+    let chest = l.make("souls:room", ground, Audience::Everyone, Actor::World);
+    let cup = l.make("souls:cup", ground, Audience::Everyone, Actor::World);
+    l.carry(cup, (a, Some(1)), ada, key(), vec![]);
+    let day_0 = l.parts.len();
+    l.at += replica::history::DAY;
+    l.carry(cup, (chest, None), ada, key(), vec![]);
+    l.at += replica::history::DAY;
+    l.make("souls:cup", ground, Audience::Everyone, ada);
+
+    let store = Memory::default();
+    started(&store, &l, ClosedKinds::default());
+    let day_1 = format!("{PREFIX}history/everyone/events/00000001");
+    let old = store.get(&day_1).expect("get").expect("there").bytes;
+    let kind = l.kinds["souls:place"].clone();
+    let open = || {
+        Archiver::open(Served(&store), PREFIX, &l.header, l.ground, kind.clone())
+            .expect("opens")
+            .keeping(closed())
+    };
+    // Half the log: the day the cup went in is not reached, so its file keeps its bytes.
+    let mut half = open();
+    for (n, p) in l.parts.iter().take(day_0).enumerate() {
+        half.push(n as u64, p.clone()).expect("archives");
+    }
+    half.publish_open().expect("publishes");
+    assert_eq!(
+        store.get(&day_1).unwrap().unwrap().bytes,
+        old,
+        "not reached"
+    );
 }
