@@ -275,8 +275,10 @@ where it stepped off.
     creator (`edit.not-the-creator`), checks the rest off the clock thread and answers each batch once (rule 8): a
     receipt mapping each name to the id the world minted, or the refusal's name and the operation that failed (a
     thing whose solid would stand through another's: `edit.overlaps-thing`, #8001). Code:
-    `replica::edit::wire`. With `8: first` and nothing else it is no edit but a question (#8862): which edits the
-    world still keeps for undo, the newest with 0, else those before the edit of that `first`. It is answered at once
+    `replica::edit::wire`. With `8: page` and nothing else it is no edit but a question (#8862): which edits the
+    world still keeps for undo, the newest with `[]`, else those before the edit of that `first` with `[first]` (#8936
+    changed this from `8: first` with 0 for the newest: the edit of the world's first effect is told with `first` 0,
+    so 0 could not mean the newest; a bare integer is now refused). It is answered at once
     to its asker alone, `{1: actor, 2: sequence, 3: 6, 4: [edit, ...], 5: older}` (`replica::edit::kept`: when, what,
     which thing, in what, whether that is a closed container, whether it was undone or redone since, and by whom; at
     most 64, the older ones counted), or refused `edit.not-the-creator`: only the world's creator is told, since the
