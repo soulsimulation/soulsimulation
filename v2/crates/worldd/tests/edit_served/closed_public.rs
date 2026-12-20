@@ -350,12 +350,24 @@ async fn i8861_what_is_in_a_closed_container_is_told_to_nobody_who_could_not_see
         door: None,
         bare: true,
     };
-    let keeper = link(1, "eden:keeper", body_of(&w, w.souls[0]));
-    let (got, _) = send(&mut ws, edit_intent(&w, god, 4, version, keeper)).await;
-    assert_eq!(got.kind, 1, "the keeper is linked: {got:?}");
-    let tag = link(2, "eden:tag", first);
-    let (got, _) = send(&mut ws, edit_intent(&w, god, 5, got.version, tag)).await;
-    assert_eq!(got.kind, 1, "the link is made: {got:?}");
+    // A body's own moves make an edit at it stale: each is planned on the world as it is now, and asked again then.
+    let mut sequence = 3;
+    for (op, what) in [
+        (link(1, "eden:keeper", body_of(&w, w.souls[0])), "the keeper"),
+        (link(2, "eden:tag", first), "the link to the first mug"),
+    ] {
+        let got = loop {
+            sequence += 1;
+            let planned = served_copy(&w).0.version().max(version);
+            let intent = edit_intent(&w, god, sequence, planned, op.clone());
+            let (got, _) = send(&mut ws, intent).await;
+            version = version.max(got.version);
+            if got.reason != "edit.stale" || sequence > 20 {
+                break got;
+            }
+        };
+        assert_eq!(got.kind, 1, "{what} made: {got:?}");
+    }
     let thing = |t: Id| {
         BTreeMap::from([(
             1,
