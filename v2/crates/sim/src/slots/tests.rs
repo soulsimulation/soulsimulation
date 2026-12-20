@@ -2325,23 +2325,34 @@ fn i9016_a_moving_seat_is_judged_where_the_clock_has_it() {
     let name = |r: Result<u64, replica::effects::Refusal>| r.map(|_| ()).map_err(|e| e.name);
     let n = sit_at(&mut w, 0, 0).expect("boarded at its stop");
     let contact = w.moves.record(n).expect("in progress").contact_at();
-    w.run(contact + 1);
-    let now = contact + 1;
+    let now = 5_000_000;
+    assert!(contact < now, "seated by then");
+    w.run(now);
     assert!(
         matches!(table.stopped(now), Ok(Some(s)) if s.station == 0 && s.left >= crate::links::boarding::CROSSING),
         "the tick starts with the cabin at its own stop"
     );
     let clock = 11_500_000;
-    assert!(matches!(table.stopped(clock), Ok(None)), "by the clock it is between stops");
+    assert!(
+        matches!(table.stopped(clock), Ok(None)),
+        "by the clock it is between stops"
+    );
     assert_eq!(w.slots.counted_late(), None);
     w.slots.set_clock(Some(clock));
     assert_eq!(name(rise_at(&mut w, b, now)), Err("boarding-frame-away"));
-    assert_eq!(w.slots.counted_late(), Some(clock), "the clock's time, read");
+    assert_eq!(
+        w.slots.counted_late(),
+        Some(clock),
+        "the clock's time, read"
+    );
     assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
     assert_eq!(w.slots.held_by(b), Some(w.chair), "still in its seat");
     let slot = w.slots.place(w.chair).expect("the chair").place.slot;
     assert!(!w.slots.at_own_stop(w.chair, slot, now), "not boarded");
-    let r = w.slots.boardable_seat(w.chair, now).expect_err("its cabin is away");
+    let r = w
+        .slots
+        .boardable_seat(w.chair, now)
+        .expect_err("its cabin is away");
     assert_eq!(r.name, "boarding-frame-away");
     // The clock no further than the tick: judged at the tick's start, nothing read past it.
     w.slots.set_clock(Some(now));

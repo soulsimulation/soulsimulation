@@ -1138,7 +1138,10 @@ fn i9016_a_rise_a_board_and_a_leave_are_judged_where_the_clock_has_the_ride_afte
     let mut cable_soul = connect(&dir, 2, cable_soul.2, lineage);
     let wheel_soul = connect(&dir, 1, wheel_soul.2, lineage);
     let board = third.act("eden:board", Some(cable_car), BTreeMap::new());
-    println!("#9016 a board of the cable car after the restart, at {}: {board:?}", now());
+    println!(
+        "#9016 a board of the cable car after the restart, at {}: {board:?}",
+        now()
+    );
     match &board {
         Err(r) if r == "boarding-frame-away" => {}
         other => faults.push(format!("cable_car: a board {other:?}, not refused as away")),
@@ -1148,7 +1151,10 @@ fn i9016_a_rise_a_board_and_a_leave_are_judged_where_the_clock_has_the_ride_afte
         .act(answers::LEAVE, None, BTreeMap::new())
         .expect("a leave is never refused");
     let put = last_put(&dir, bowl_2);
-    println!("#9016 cable_car: left at {}, its bowl from {held:?} to {put:?}", now());
+    println!(
+        "#9016 cable_car: left at {}, its bowl from {held:?} to {put:?}",
+        now()
+    );
     let [x, y, z] = [5_000, 0, -59_500];
     let want = Vec3::new(x * 1000, y * 1000, z * 1000);
     if put != Some((cable_car, want)) {
@@ -1175,7 +1181,10 @@ fn i9016_a_rise_a_board_and_a_leave_are_judged_where_the_clock_has_the_ride_afte
     let served = serve(&dir);
     let mut wheel_soul = connect(&dir, 1, wheel_soul.2, lineage);
     let rise = wheel_soul.act("eden:rise", None, BTreeMap::new());
-    println!("#9016 big_wheel: a rise after the restart, at {}: {rise:?}", now());
+    println!(
+        "#9016 big_wheel: a rise after the restart, at {}: {rise:?}",
+        now()
+    );
     match &rise {
         Err(r) if r == "boarding-frame-away" => {}
         other => faults.push(format!("big_wheel: a rise {other:?}, not refused as aloft")),
