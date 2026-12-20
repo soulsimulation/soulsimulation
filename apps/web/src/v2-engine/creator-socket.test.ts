@@ -65,7 +65,8 @@ test('a refusal is answered by name; a stale weather is sent once more against t
   assert.equal((await undo as { reason: string }).reason, 'undo.nothing', 'the panel\'s note shows the refusal\'s name');
 });
 
-test('#8862: the kept edits are asked with {8: []} (the newest, #8936) or {8: [first]}; a world that does not know the question refuses it unread, and no edit waits on it', async () => {
+// #8936: the newest is asked with {8: []}, those before an edit with {8: [first]} (a `first` may be 0). The name is kept.
+test('#8862: the kept edits are asked with {8: first}; a world that does not know the question refuses it unread, and no edit waits on it', async () => {
   const { s, sent } = signedIn();
   const asked = s.edit({ kept: null });
   assert.deepEqual([...(dec(sent.at(-1)!).get(4) as Map<number, unknown>)], [[8, []]]);
