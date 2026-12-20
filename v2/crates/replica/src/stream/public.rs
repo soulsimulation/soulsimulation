@@ -4737,10 +4737,7 @@ mod aloft_rows_tests {
                     kind: Name::new(&crate::kinds::defined::kind().0).unwrap(),
                     pose: pose(state.root, None),
                     audience: Audience::Everyone,
-                    fields: BTreeMap::from([(
-                        1,
-                        Value::Text(Name::new(DEFINED).unwrap()),
-                    )]),
+                    fields: BTreeMap::from([(1, Value::Text(Name::new(DEFINED).unwrap()))]),
                 };
                 (
                     state.root,
