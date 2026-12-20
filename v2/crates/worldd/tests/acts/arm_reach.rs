@@ -774,10 +774,12 @@ fn told_from_the_ride(words: &str, mm: std::ops::RangeInclusive<i64>) {
     );
 }
 
-/// #8917: a Soul seated in the lift's cabin, carried to its far stop (there from 12 s to 20 s), asks for a can: the
-/// answer and its words, what holds the can after, and what the Soul is in.
-fn taken_at_the_far_stop(
-    made: fn() -> Replica,
+/// #8917: a Soul seated in the lift's cabin, carried to its far stop (there from 12 s to 20 s), asks `verb` of
+/// `target`: the answer and its words, what holds the can after, and what the Soul is in.
+fn asked_at_the_far_stop(
+    made: impl Fn() -> Replica,
+    verb: &str,
+    target: Id,
 ) -> (
     Result<(), String>,
     String,
@@ -793,15 +795,26 @@ fn taken_at_the_far_stop(
         .send(answers::Event::RunTo { tick: 255, done })
         .unwrap();
     ran.recv().unwrap();
-    let took = asked(&run, 2, "test:take", can_by_the_stop(), 260, 340);
+    let got = asked(&run, 2, verb, target, 260, 340);
     let r = run.replay_on(made());
     let (held, seat) = (parent(&r, can_by_the_stop()).0, parent(&r, w1()));
     println!(
-        "#8917 rider at the far stop takes: {took:?}; the can's parent {held:?}, the rider's {seat:?}"
+        "#8917 rider at the far stop, {verb}: {got:?}; the can's parent {held:?}, the rider's {seat:?}"
     );
     run.stop();
-    let (answer, words) = took.expect("the take ended within 4 s");
+    let (answer, words) = got.expect("the act ended within 4 s");
     (answer.map(|_| ()), words, held, seat)
+}
+
+fn taken_at_the_far_stop(
+    made: fn() -> Replica,
+) -> (
+    Result<(), String>,
+    String,
+    Option<Id>,
+    (Option<Id>, Option<u64>),
+) {
+    asked_at_the_far_stop(made, "test:take", can_by_the_stop())
 }
 
 /// #8917: a rider is measured from where its seat is now. At the lift's far stop, a can 1.2 m beside the cabin there
@@ -823,4 +836,37 @@ fn i8917_a_rider_at_the_far_stop_cannot_take_a_can_by_the_low_stop() {
     told_from_the_ride(&words, 3_500..=4_300);
     assert_eq!(held, Some(ground()), "not taken");
     assert_eq!(seat, (Some(lift()), Some(1)), "still in its seat");
+}
+
+/// #8917: a planter 700 mm east of the lift's cabin seat, `north` µm north of its low stop, beside the can's world.
+fn planter_by_the_lift(north: i64) -> Replica {
+    let mut all = built();
+    all.push(create(
+        id(8917),
+        PLANTER,
+        ground(),
+        Vec3::new(lift_at().x + 700_000, 0, lift_at().z + north),
+    ));
+    world_of(zone_place(), all)
+}
+
+/// #8917: a move's own reach (a press where the body is, `from: here`, at a planter's soil: `Sight::body_on_floor`,
+/// not the take's measure) from a rider is measured from where its seat is now: at the far stop, a planter beside it
+/// is pressed, and one by the low stop, 4 m away, is refused `out-of-reach`. On main both were measured from the low
+/// stop: the first refused, the second pressed.
+#[test]
+fn i8917_a_rider_at_the_far_stop_presses_what_is_beside_it_only() {
+    let (beside, words, ..) = asked_at_the_far_stop(
+        || planter_by_the_lift(4_000_000),
+        "test:press_here",
+        id(8917),
+    );
+    assert_eq!(beside, Ok(()), "the planter beside the far stop: {words}");
+    let (away, words, ..) =
+        asked_at_the_far_stop(|| planter_by_the_lift(0), "test:press_here", id(8917));
+    assert_eq!(
+        away,
+        Err("out-of-reach".to_owned()),
+        "the planter by the low stop: {words}"
+    );
 }
