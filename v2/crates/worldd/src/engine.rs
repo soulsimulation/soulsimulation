@@ -10559,12 +10559,17 @@ fn blocked_words(
         ),
     };
     // #8885: what was compared (the load's heights and the box's, now said too) comes last. An answer's detail holds
-    // 240 bytes, and the set-down and the next, which a carrier acts on, are never the part cut.
-    format!(
-        "{what}; set down at {},{} m; next: {again}{then}; {said}",
+    // 240 bytes, and the set-down and the next, which a carrier acts on, are never the part cut. #8961: what was
+    // compared is said whole or not at all, never cut inside a number (a height cut short reads as another height).
+    let head = format!(
+        "{what}; set down at {},{} m; next: {again}{then}",
         metres(rest.x),
         metres(rest.z)
-    )
+    );
+    if said.is_empty() || head.len() + 2 + said.len() > replica::intents::DETAIL_MOST {
+        return head;
+    }
+    format!("{head}; {said}")
 }
 
 /// µm as metres, to the mm: `-6.951`.
@@ -11216,6 +11221,45 @@ mod joint_tests {
             carry.staged.is_none() && carry.track.is_empty(),
             "no step taken"
         );
+    }
+
+    /// #8961: a carry stopped on its walk says what was compared last, whole or not at all. Fails on main, where words
+    /// past an answer's 240 bytes were cut where they reached it, inside a word or a number (a height cut short reads
+    /// as another height).
+    #[test]
+    fn i8961_carry_blocked_words_drop_what_was_compared_whole() {
+        let mut mint = Minter::new(Scope([0xab; 16]));
+        let mut id = || mint.mint().unwrap();
+        let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
+        let header = Header::read(&fixture).unwrap();
+        let rules = Rules {
+            kinds: BTreeMap::new(),
+            souls: BTreeSet::new(),
+            audiences: BTreeMap::new(),
+            plain: Default::default(),
+        };
+        let everyone = replica::world_model::Audience::Everyone;
+        let carry = Carry::new(id(), id(), id(), everyone, header, rules);
+        let thing = Some(id());
+        let rest = Vec3::new(-12_345_678, 0, 23_456_789);
+        let aside = [[-11_222_333, 24_555_666], [-13_444_555, 22_666_777]];
+        let said = "the load between (-12950, 23300) and (-11750, 23620) mm, from 150 to 1835 mm above the floor, \
+                    meets the box at (-12000, 23000) mm, from 1700 to 1900 mm above the floor";
+        let words = blocked_words(&carry, thing, said, rest, &aside);
+        let sent = replica::intents::answer_detail(&words).unwrap();
+        assert_eq!(sent, words, "nothing of it is cut");
+        let next = format!(
+            ", then carry to {} -11.222,24.555 or -13.444,22.666, then on",
+            show(carry.activity)
+        );
+        assert!(sent.ends_with(&next), "the next is whole and last: {sent}");
+        // With what was compared after it, the words pass 240 bytes: that tail is the part left out.
+        assert!(words.len() + 2 + said.len() > replica::intents::DETAIL_MOST);
+        assert!(!sent.contains("from 150"), "{sent}");
+        // Short words still fit whole after the next.
+        let short = blocked_words(&carry, thing, "it met a box", rest, &aside);
+        assert!(short.ends_with("; it met a box"), "{short}");
+        assert!(short.len() <= replica::intents::DETAIL_MOST);
     }
 
     /// #8725: a crew's lift of a thing a body uses a place of is refused by the same rule as one body's take, naming the

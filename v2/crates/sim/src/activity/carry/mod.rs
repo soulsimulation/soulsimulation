@@ -2002,7 +2002,9 @@ pub fn rise_way(
 /// outline as it is carried against every box that reaches into the heights between its top at rest and its top as
 /// carried. A box it already meets where it lies (one it stands against, its own) is not counted: the rise brings it
 /// into nothing new there, and its first step may leave it ([`Carry::began_in`]). One outline, once per lift. Else
-/// `carry-load-blocked` with the heights compared: the load's as carried and the box's.
+/// `carry-load-blocked` with the heights compared, the load's as carried and the box's, and the next
+/// ([`lift_advice`]): where its two carriers stand to lift it from where it lies, else to clear what is in its way.
+/// The words fit [`LIFT_WORDS_MOST`]: when they would not, the box's clause goes first.
 pub fn lift_way(
     fixed: &Fixed,
     load: &Load,
@@ -2010,12 +2012,125 @@ pub fn lift_way(
     to: (Vec3, Quat),
     floor: i64,
 ) -> R<()> {
+    let Some((k, top)) = lift_meets(fixed, load, from, to, floor, 0)? else {
+        return Ok(());
+    };
+    refuse(
+        "carry-load-blocked",
+        lift_words(fixed, k, top, lift_advice(fixed, load, from, floor)),
+    )
+}
+
+/// [`lift_way`]'s words for the box `k` of `fixed` met, the load's heights as carried `top` (µm above the floor), and
+/// the places [`lift_advice`] found. Advice that could not be worked out (`Err`) is the plain next: it never replaces
+/// the refusal (#8961). Within [`LIFT_WORDS_MOST`]: when the whole would not be, the box's clause goes first.
+fn lift_words(fixed: &Fixed, k: usize, top: [i64; 2], advice: R<Option<[Xz; 2]>>) -> String {
+    let next = match advice {
+        Ok(Some([back, front])) => format!(
+            "lift it where it lies, front at ({}, {}) mm, back at ({}, {}) mm",
+            front[0] / 1000,
+            front[1] / 1000,
+            back[0] / 1000,
+            back[1] / 1000
+        ),
+        _ => "clear what is in its way".to_owned(),
+    };
+    let reach = format!(
+        "lifted, it reaches from {} to {} mm above the floor",
+        top[0] / 1000,
+        top[1] / 1000
+    );
+    let words = format!(
+        "{reach}; the box at ({}, {}) mm is {}; next: {next}",
+        fixed.quads[k][0][0] / 1000,
+        fixed.quads[k][0][1] / 1000,
+        span_words(fixed.heights[k])
+    );
+    if words.len() > LIFT_WORDS_MOST {
+        format!("{reach}; next: {next}")
+    } else {
+        words
+    }
+}
+
+/// The most bytes of [`lift_way`]'s words, so the whole refusal fits an answer's detail
+/// (`replica::intents::DETAIL_MOST`, 240): what is left of it after the thing's short id and `: ` that worldd puts
+/// first (`ff:` and a counter of up to 20 digits, 25 bytes).
+pub const LIFT_WORDS_MOST: usize = 240 - 25;
+
+/// How much a lift [`lift_way`] advises is grown on the plan each way when it is judged, µm: a holder this near its
+/// place stands on it ([`crate::spots::ARRIVED`]), so carriers who arrive that far off the places it names bring the
+/// load at most that far off too, and a lift clear by a hair is not advised and then refused again in the same words.
+pub const LIFT_ADVICE_MARGIN: i64 = crate::spots::ARRIVED;
+
+/// Where the back and the front carrier of `load` stand on the plan (µm) to lift it from where it lies, its carry's
+/// node at `from`, when that is worth saying (#8961: carriers off its line bring it between them, onto what is beside
+/// it): at [`Load::places`] along it, each where a standing body keeps its ground clear of `fixed` (the octagon
+/// within [`END_CLEAR`]'s disc, in a walking body's heights: no post or wall where it would stand), and the load lifted from there, grown by
+/// [`LIFT_ADVICE_MARGIN`], meeting nothing. None otherwise. Only the boxes are read, not the ground under the places.
+fn lift_advice(fixed: &Fixed, load: &Load, from: (Vec3, Quat), floor: i64) -> R<Option<[Xz; 2]>> {
+    let Some([back, front]) = lift_stations(load, from)? else {
+        return Ok(None);
+    };
+    // The ground a standing body keeps from a box ([`END_CLEAR`]: a standard body's radius and the walk's margin), as
+    // the regular octagon within that disc, its corners on it at 22.5° and every 45° after: as three quads, a middle
+    // band and a cap either side of it. Nearer than its sides (0.92 of the disc) there is no box, so none within a
+    // body's own radius either.
+    let (c, n) = (END_CLEAR * 924 / 1000, END_CLEAR * 383 / 1000);
+    let body = |p: Xz| -> [Quad; 3] {
+        let v = [
+            [c, n],
+            [n, c],
+            [-n, c],
+            [-c, n],
+            [-c, -n],
+            [-n, -c],
+            [n, -c],
+            [c, -n],
+        ]
+        .map(|d| [p[0] + d[0], p[1] + d[1]]);
+        [
+            [v[0], v[1], v[2], v[3]],
+            [v[0], v[3], v[4], v[7]],
+            [v[4], v[5], v[6], v[7]],
+        ]
+    };
+    if [back, front]
+        .into_iter()
+        .flat_map(body)
+        .any(|q| fixed.hit(&q).is_some())
+    {
+        return Ok(None);
+    }
+    let there = Carry::pose_at(
+        Vec3::new(front[0], floor, front[1]),
+        Vec3::new(back[0], floor, back[1]),
+        load.carried,
+    )?;
+    Ok(
+        lift_meets(fixed, load, from, there, floor, LIFT_ADVICE_MARGIN)?
+            .is_none()
+            .then_some([back, front]),
+    )
+}
+
+/// [`lift_way`]'s judgement: the first box of `fixed` the load lifted from `from` to `to` newly meets, its outline
+/// there grown by `grow` each way on the plan (µm), and its heights as carried there (µm above `floor`), or None.
+fn lift_meets(
+    fixed: &Fixed,
+    load: &Load,
+    from: (Vec3, Quat),
+    to: (Vec3, Quat),
+    floor: i64,
+    grow: i64,
+) -> R<Option<(usize, [i64; 2])>> {
     let (q, top) = outline_at(load, to, floor)?;
+    let q = grown(&q, grow);
     // A load lying at a pose with no outline along the ground is in nothing by that measure.
     let lies = outline_at(load, from, floor).ok();
     let rest_top = lies.map_or(top[0], |(_, rest)| rest[1]);
     if top[1] <= rest_top {
-        return Ok(());
+        return Ok(None);
     }
     let stops = |k: &usize| {
         let [lo, hi] = fixed.heights[*k];
@@ -2023,20 +2138,54 @@ pub fn lift_way(
         let began = lies.is_some_and(|(at, rest)| lo < rest[1] && hi > rest[0] && overlap(&at, f));
         lo < top[1] && hi > rest_top && !began && overlap(&q, f)
     };
-    match fixed.near(bounds(&q)).into_iter().find(stops) {
-        Some(k) => refuse(
-            "carry-load-blocked",
-            format!(
-                "lifted, it reaches from {} to {} mm above the floor; the box at ({}, {}) mm is {}",
-                top[0] / 1000,
-                top[1] / 1000,
-                fixed.quads[k][0][0] / 1000,
-                fixed.quads[k][0][1] / 1000,
-                span_words(fixed.heights[k])
-            ),
-        ),
-        None => Ok(()),
+    Ok(fixed
+        .near(bounds(&q))
+        .into_iter()
+        .find(stops)
+        .map(|k| (k, top)))
+}
+
+/// The rectangle `q` (its corners in order round it) grown by `by` µm each way along its own two sides.
+fn grown(q: &Quad, by: i64) -> Quad {
+    if by == 0 {
+        return *q;
     }
+    let side = |a: Xz, b: Xz| {
+        let d = [b[0] - a[0], b[1] - a[1]];
+        scale(d, by, len(d).max(1))
+    };
+    let (u, v) = (side(q[0], q[1]), side(q[0], q[3]));
+    let c = [
+        (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4,
+        (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4,
+    ];
+    let dot =
+        |a: Xz, b: Xz| i128::from(a[0]) * i128::from(b[0]) + i128::from(a[1]) * i128::from(b[1]);
+    q.map(|p| {
+        let d = [p[0] - c[0], p[1] - c[1]];
+        let (su, sv) = (dot(d, u).signum() as i64, dot(d, v).signum() as i64);
+        [p[0] + su * u[0] + sv * v[0], p[1] + su * u[1] + sv * v[1]]
+    })
+}
+
+/// Where the back and the front carrier of `load` stand on the plan (µm) to lift it from where it lies, its carry's
+/// node at `from`: along the node's +x (from the back toward the front), at [`Load::places`] from its middle. None
+/// when that axis is upright, with no line on the plan.
+fn lift_stations(load: &Load, from: (Vec3, Quat)) -> R<Option<[Xz; 2]>> {
+    let x = from
+        .1
+        .rotate(Vec3::new(1_000_000, 0, 0))
+        .map_err(pose_refusal)?;
+    let a = [x.x, x.z];
+    if 2 * len(a) < 1_000_000 {
+        return Ok(None);
+    }
+    let middle = [from.0.x, from.0.z];
+    let [b, f] = load.places();
+    Ok(Some([
+        Load::stand_at(middle, a, [b, 0]),
+        Load::stand_at(middle, a, [f, 0]),
+    ]))
 }
 
 /// Whether `load` may go from its node at `from` to its node at `to` (position in a straight line, turn blended, as
