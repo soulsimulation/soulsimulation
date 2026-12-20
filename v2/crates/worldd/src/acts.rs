@@ -1129,6 +1129,8 @@ struct Sight<'a> {
     /// The marks of each form walker and the bodies near it, as a body's own walk reads them (`Runner::marks_of`,
     /// #7273): waiting for a link, giving way, standing on a granted spot.
     marks: BTreeMap<Id, BTreeMap<u64, replica::encode::Value>>,
+    /// World time of this call: where a body in a seat that runs about its thing is ([`sim::reach::body_now`], #8917).
+    now: Micros,
 }
 
 impl Sight<'_> {
@@ -2181,7 +2183,8 @@ impl Geometry for Sight<'_> {
     }
 
     /// A body where the controller has it; a seated, lying or riding one at its slot's point in the frame of the thing
-    /// it is in ([`sim::reach::body_at`], 0.135 E21), so a walk to it goes to its seat, not to the thing's origin. A
+    /// it is in now ([`Sight::body_now`], 0.135 E21; a rider where its seat's run has it, #8917), so a walk to it goes
+    /// to its seat, not to the thing's origin. A
     /// thing in a slot its holder gives a point likewise at that point (#4120: a walk to a thing just made into a
     /// bench's slot goes to the slot); any other thing is read from the tree by the host.
     fn read(&self, node: Id) -> Option<Seen> {
@@ -2209,10 +2212,9 @@ impl Geometry for Sight<'_> {
         if self.carrying.contains(&node) {
             fields.insert(F_CROSSING, replica::encode::Value::Uint(1));
         }
-        let within = self.entry_at(b.pose.frame.node);
-        let (parent, position) =
-            sim::reach::body_at(&b.pose, within.as_deref(), |n, p| Some((n, p)))
-                .unwrap_or((sim::index::place_of(b).0, b.pose.position));
+        let (parent, position) = self
+            .body_now(&b.pose, |n, p| Some((n, p)))
+            .unwrap_or((sim::index::place_of(b).0, b.pose.position));
         Some(Seen {
             id: node,
             kind: self.kind.clone(),
@@ -2544,6 +2546,19 @@ impl Sight<'_> {
         None
     }
 
+    /// Where a body with pose `pose` is, carried by `on` from its frame's node ([`sim::reach::body_now`]): one in a slot
+    /// where its slot is at this call's world time, a rider in a seat that runs where its run has it, not where its
+    /// seat started (#8917).
+    fn body_now(
+        &self,
+        pose: &replica::pose::Pose,
+        on: impl Fn(Id, Vec3) -> Option<(Id, Vec3)>,
+    ) -> Option<(Id, Vec3)> {
+        let within = self.entry_at(pose.frame.node);
+        let points = |thing, slot| crate::edit_places::point_of(self.tree, self.kinds, thing, slot);
+        sim::reach::body_now(self.tree, pose, within.as_deref(), (&points, self.now), on)
+    }
+
     /// The entry of the thing `node` is.
     fn entry_at(&self, node: Id) -> Option<std::borrow::Cow<'_, Json>> {
         entry_in(
@@ -2553,15 +2568,13 @@ impl Sight<'_> {
         )
     }
 
-    /// Where body `b` is on a floor, seen for `body`'s build ([`sim::reach::body_at`], 0.135 E21): a seated, lying or
-    /// riding body at its slot's point of the thing it is in, carried onto the floor under it; any other at its pose.
+    /// Where body `b` is on a floor, seen for `body`'s build ([`Sight::body_now`], 0.135 E21): a seated, lying or
+    /// riding body at its slot's point of the thing it is in now (a rider where its seat's run has it, #8917), carried
+    /// onto the floor under it; any other at its pose.
     /// A seat whose entry or floor is not found leaves the pose as it is.
     fn body_on_floor(&self, body: Id, b: &Moved) -> (Id, Vec3) {
-        let within = self.entry_at(b.pose.frame.node);
         let found = self.with_view(body, |view| {
-            sim::reach::body_at(&b.pose, within.as_deref(), |n, p| {
-                self.carry(view, n, p, &|_| true)
-            })
+            self.body_now(&b.pose, |n, p| self.carry(view, n, p, &|_| true))
         });
         found
             .flatten()
@@ -5652,7 +5665,7 @@ impl Acts {
         &mut self,
         tree: &Tree,
         bodies: Option<&mut Bodies>,
-        seed: u64,
+        (seed, now): (u64, Micros),
         f: impl FnOnce(&mut Forms, &mut World<'_, Sight<'_>, Sight<'_>>) -> T,
     ) -> T {
         self.forms.defer_solids = self.defer_solids && bodies.is_some();
@@ -5802,6 +5815,7 @@ impl Acts {
             makes: &self.makes,
             near,
             marks,
+            now,
         };
         let mut w = World {
             tree,
@@ -6520,7 +6534,7 @@ impl Acts {
                     }
                     Some(measured) => {
                         let place = stand.map_or(Err(None), |p| {
-                            self.with(tree, bodies.as_deref_mut(), tick, |_, w| {
+                            self.with(tree, bodies.as_deref_mut(), (tick, now), |_, w| {
                                 w.reach.put_stand(body, *node, &p, put_at)
                             })
                         });
@@ -6705,13 +6719,13 @@ impl Acts {
                 .map(|effects| held_grips(&self.kinds, tree, &effects))
                 .unwrap_or_default();
             if let Some((key, on, name, needs)) = to_spot {
-                let at = self.with(tree, bodies.as_deref_mut(), tick, |_, w| {
+                let at = self.with(tree, bodies.as_deref_mut(), (tick, now), |_, w| {
                     w.reach.spot_beside(body, on, &needs)
                 });
                 on_spot = at.is_some();
                 to_stand = at.map(|at| (key, on, name, at));
             }
-            let r = self.with(tree, bodies.as_deref_mut(), tick, |forms, w| {
+            let r = self.with(tree, bodies.as_deref_mut(), (tick, now), |forms, w| {
                 if !picked
                     && hatched.is_none()
                     && args.things.is_empty()
@@ -6820,7 +6834,7 @@ impl Acts {
         intent: Option<Id>,
         now: Micros,
     ) {
-        let _ = self.with(tree, bodies, 0, |forms, w| {
+        let _ = self.with(tree, bodies, (0, now), |forms, w| {
             forms.leave(w, body, intent, now)
         });
     }
@@ -6834,7 +6848,7 @@ impl Acts {
         result: R<()>,
         now: Micros,
     ) {
-        self.with(tree, bodies, 0, |forms, w| {
+        self.with(tree, bodies, (0, now), |forms, w| {
             forms.committed(w, intent, result, now)
         });
     }
@@ -6884,7 +6898,7 @@ impl Acts {
         let mut stopped: Vec<(Id, [i64; 2])> = Vec::new();
         let mut approached = std::mem::take(&mut self.approached);
         let made_way = self.made_way.clone();
-        let fired = self.with(tree, bodies.as_deref_mut(), tick, |forms, w| {
+        let fired = self.with(tree, bodies.as_deref_mut(), (tick, now), |forms, w| {
             for body in walking {
                 let _ = forms.leave(w, body, None, now);
             }
@@ -6941,7 +6955,7 @@ impl Acts {
                 continue;
             }
             let approaching = self.forms.approaching(body);
-            let ended = self.with(tree, bodies.as_deref_mut(), tick, |forms, w| {
+            let ended = self.with(tree, bodies.as_deref_mut(), (tick, now), |forms, w| {
                 forms
                     .stall(w, body, BLOCKED, now)
                     .then(|| blocker(w.tree, node, here))
@@ -7148,7 +7162,7 @@ impl Acts {
                     t.due,
                 ) {
                     Err(e) => Err(e),
-                    Ok(()) => self.with(tree, bodies, tick, |forms, w| {
+                    Ok(()) => self.with(tree, bodies, (tick, t.due), |forms, w| {
                         let steps = skills::form_runner::bind(&entry, name)?;
                         let effects = skills::form_runner::bind_effects(&entry, name)?;
                         forms.start(w, node, node, intent, steps, effects, limits(), t.due)

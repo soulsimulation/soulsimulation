@@ -184,6 +184,25 @@ pub fn body_at(
     }
 }
 
+/// [`body_at`] in a world whose tree is `tree`, at world time `at`: a body in a slot is where
+/// [`crate::setdown::body_on`] has it, the one place a body in a slot is (its slot's point now; in a seat that runs about
+/// its thing, a lift's cabin, where its run has it, not where its seat started: #8917), carried by `on`. Where that
+/// cannot tell (no point for its slot), and for any other body, as [`body_at`] has it.
+pub fn body_now(
+    tree: &replica::tree::Tree,
+    pose: &Pose,
+    within: Option<&Json>,
+    (points, at): (&crate::setdown::Points, replica::time::Micros),
+    on: impl Fn(Id, Vec3) -> Option<(Id, Vec3)>,
+) -> Option<(Id, Vec3)> {
+    if pose.support == Support::Slot
+        && let Ok(p) = crate::setdown::body_on(tree, pose.frame, pose.position, points, at)
+    {
+        return on(pose.frame.node, p);
+    }
+    body_at(pose, within, on)
+}
+
 /// The point a move with no `at` and no `toward` reaches (C23, #3494): the body itself, always in reach (a wave, a
 /// stretch, a bow where it stands). The binder's own (#5873: a move there is made where the body stands).
 pub use skills::form_runner::AT_SELF;

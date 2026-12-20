@@ -718,8 +718,9 @@ fn i8860_a_soul_kept_short_of_the_place_that_reaches_is_refused_with_that_place(
 
 /// #8915: a Soul seated in the lift's cabin, at its low stop after a lap, asks for a can by the far stop, 4.2 m off:
 /// out of reach of its seat. Before, the walk to it was asked of legs the seat holds, and the take ended
-/// `resource-held` with no next step. Now it ends `out-of-reach`, naming the can, with a next step a rider can take
-/// (get off; no walk), and nothing moves: the can stays on the ground, the Soul in its seat.
+/// `resource-held` with no next step. Now it ends `out-of-reach`, naming the can and how far it is (#8917), with a
+/// next step a rider can take (wait for a stop, or get off; no walk), and nothing moves: the can stays on the ground,
+/// the Soul in its seat.
 #[test]
 fn i8915_a_rider_asking_for_a_thing_out_of_reach_is_told_so_with_a_rider_s_next_step() {
     let made = by_the_far_stop;
@@ -743,18 +744,83 @@ fn i8915_a_rider_asking_for_a_thing_out_of_reach_is_told_so_with_a_rider_s_next_
     run.stop();
     let (answer, words) = took.expect("the take ended within 4 s");
     assert_eq!(answer, Err("out-of-reach".to_owned()), "{words}");
-    assert_eq!(
-        words,
-        format!(
-            "{} is not within reach of the place the body rides in; next: get off, then ask again",
-            replica::world_model::show(can_by_the_stop())
-        ),
-        "the can named, and a rider's next step"
-    );
+    // #8917: measured from where the cabin has carried the rider, the can named with its distance (about 4 m north
+    // and 1.2 m east of the seat, less the body's edge) and a rider's next step.
+    told_from_the_ride(&words, 3_500..=4_300);
     assert_eq!(parent(&r, can_by_the_stop()).0, Some(ground()), "not taken");
     assert_eq!(
         parent(&r, w1()),
         (Some(lift()), Some(1)),
         "still in its seat"
     );
+}
+
+/// #8917: the words of a rider's `out-of-reach`: the can named, how far it is from where the body rides now (whole mm,
+/// within `mm`), the reach, and a rider's next step.
+fn told_from_the_ride(words: &str, mm: std::ops::RangeInclusive<i64>) {
+    let can = replica::world_model::show(can_by_the_stop());
+    let (gap, rest) = words.split_once(" mm to ").expect(words);
+    let gap: i64 = gap.parse().expect(words);
+    assert!(mm.contains(&gap), "{gap} mm, not in {mm:?}: {words}");
+    assert!(
+        rest.starts_with(&format!("{can} from the place the body rides in, reach ")),
+        "{words}"
+    );
+    assert!(
+        rest.ends_with(
+            " mm; next: wait for a stop where it is within reach, or get off, then ask again"
+        ),
+        "{words}"
+    );
+}
+
+/// #8917: a Soul seated in the lift's cabin, carried to its far stop (there from 12 s to 20 s), asks for a can: the
+/// answer and its words, what holds the can after, and what the Soul is in.
+fn taken_at_the_far_stop(
+    made: fn() -> Replica,
+) -> (
+    Result<(), String>,
+    String,
+    Option<Id>,
+    (Option<Id>, Option<u64>),
+) {
+    let run = lockstep_on(made(), bodies);
+    let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
+    assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 255, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let took = asked(&run, 2, "test:take", can_by_the_stop(), 260, 340);
+    let r = run.replay_on(made());
+    let (held, seat) = (parent(&r, can_by_the_stop()).0, parent(&r, w1()));
+    println!(
+        "#8917 rider at the far stop takes: {took:?}; the can's parent {held:?}, the rider's {seat:?}"
+    );
+    run.stop();
+    let (answer, words) = took.expect("the take ended within 4 s");
+    (answer.map(|_| ()), words, held, seat)
+}
+
+/// #8917: a rider is measured from where its seat is now. At the lift's far stop, a can 1.2 m beside the cabin there
+/// is taken from the seat; on main the rider was measured from its seat's low stop, 4 m away, and refused.
+#[test]
+fn i8917_a_rider_at_the_far_stop_takes_a_can_beside_it() {
+    let (answer, words, held, seat) = taken_at_the_far_stop(by_the_far_stop);
+    assert_eq!(answer, Ok(()), "{words}");
+    assert_eq!(held, Some(w1()), "in the hand");
+    assert_eq!(seat, (Some(lift()), Some(1)), "still in its seat");
+}
+
+/// #8917: and at the far stop a can by the low stop, about 4 m away, is refused `out-of-reach` with its distance and a
+/// rider's next step; on main the rider was measured from the low stop and took it from 4 m off.
+#[test]
+fn i8917_a_rider_at_the_far_stop_cannot_take_a_can_by_the_low_stop() {
+    let (answer, words, held, seat) = taken_at_the_far_stop(by_the_low_stop);
+    assert_eq!(answer, Err("out-of-reach".to_owned()), "{words}");
+    told_from_the_ride(&words, 3_500..=4_300);
+    assert_eq!(held, Some(ground()), "not taken");
+    assert_eq!(seat, (Some(lift()), Some(1)), "still in its seat");
 }
