@@ -168,10 +168,23 @@ impl World {
 
     /// One tick's judging, with `looks` walk map lookups.
     fn judge_tick(&mut self, things: &BTreeSet<Id>, every: bool, looks: u32) -> BTreeSet<Id> {
+        self.judge_timed(things, every, looks).0
+    }
+
+    /// [`World::judge_tick`], with the time judging took (#8943): the tree is copied first and not timed, as the
+    /// clock lends its own tree to judging and copies none.
+    #[allow(clippy::disallowed_methods)]
+    fn judge_timed(
+        &mut self,
+        things: &BTreeSet<Id>,
+        every: bool,
+        looks: u32,
+    ) -> (BTreeSet<Id>, std::time::Duration) {
         let tree = self.town.tree.frozen();
+        let started = std::time::Instant::now();
         self.tick += 1;
         self.due.at_tick(self.tick, looks);
-        judge_ground(
+        let out = judge_ground(
             &mut self.slots,
             &mut self.town,
             &self.c,
@@ -180,7 +193,8 @@ impl World {
             things,
             every,
             &mut self.due,
-        )
+        );
+        (out, started.elapsed())
     }
 
     /// Thing `name` put at `to` on the ground, mm, by one part; then what the clock does in that tick.
@@ -833,9 +847,7 @@ fn eden_judging_cost_a_tick() {
     let (mut ticks, mut slowest, mut most, mut all) = (0, Duration::ZERO, 0, Duration::ZERO);
     let mut first = true;
     while first || !w.due.is_empty() {
-        let started = Instant::now();
-        w.judge_tick(&BTreeSet::new(), std::mem::take(&mut first), GROUND_LOOKS);
-        let took = started.elapsed();
+        let (_, took) = w.judge_timed(&BTreeSet::new(), std::mem::take(&mut first), GROUND_LOOKS);
         (slowest, all, most, ticks) = (
             slowest.max(took),
             all + took,
@@ -883,17 +895,14 @@ fn eden_judging_cost_a_tick() {
                 let tree = w.town.tree.frozen();
                 let again = follow(&mut w.slots, &mut w.town, &w.c, &tree, &w.entries, &moved);
                 // Following it is as on main; judging is what this bounds, timed alone.
-                let started = Instant::now();
-                w.judge_tick(&again, false, GROUND_LOOKS);
-                let took = started.elapsed();
+                let (_, took) = w.judge_timed(&again, false, GROUND_LOOKS);
                 firsts.push(took);
                 (slowest, most) = (slowest.max(took), most.max(w.due.spent()));
                 let mut n = 1;
                 while !w.due.is_empty() {
-                    let started = Instant::now();
-                    w.judge_tick(&BTreeSet::new(), false, GROUND_LOOKS);
+                    let (_, took) = w.judge_timed(&BTreeSet::new(), false, GROUND_LOOKS);
                     (slowest, most, n) = (
-                        slowest.max(started.elapsed()),
+                        slowest.max(took),
                         most.max(w.due.spent()),
                         n + 1,
                     );
