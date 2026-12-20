@@ -1658,7 +1658,7 @@ fn i9016_a_rise_a_board_and_a_leave_are_judged_where_the_clock_has_the_ride_afte
         "#9016 cable_car: left at {}, its bowl from {held:?} to {put:?}",
         now()
     );
-    if !put.is_some_and(|(on, _)| on == cable_car) {
+    if put.is_none_or(|(on, _)| on != cable_car) {
         faults.push(format!(
             "cable_car: the bowl at {put:?}, not on its seat in the cable car"
         ));
