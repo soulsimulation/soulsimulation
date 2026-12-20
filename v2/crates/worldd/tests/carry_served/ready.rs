@@ -476,22 +476,25 @@ async fn a_crew_restarted_after_setting_its_load_down_ends_its_goal() {
             continue;
         }
         let Ok(p) = Part::read(rec) else { continue };
-        for c in p.effects.iter().filter_map(|e| match &e.body {
-            Body::Changes(cs) => Some(cs),
-            _ => None,
-        }) {
-            for c in c {
+        for e in &p.effects {
+            if ended.is_some() {
+                break;
+            }
+            let changes = match &e.body {
+                // A load moves between the ground and a crew's hands by a transfer inside the world.
+                Body::Transfer(TransferRec::Leave { node, .. }) if *node == beam => {
+                    landed = Some(i);
+                    continue;
+                }
+                Body::Changes(cs) => cs,
+                _ => continue,
+            };
+            for c in changes {
                 match &c.change {
-                    Change::Reparent { node, .. } if *node == beam && ended.is_none() => {
-                        landed = Some(i)
-                    }
+                    Change::Reparent { node, .. } if *node == beam => landed = Some(i),
                     Change::Set {
                         node, field, to, ..
-                    } if *node == crew
-                        && *field == F_GOAL
-                        && Some(to) == empty.as_ref()
-                        && ended.is_none() =>
-                    {
+                    } if *node == crew && *field == F_GOAL && Some(to) == empty.as_ref() => {
                         ended = Some(i)
                     }
                     _ => {}
@@ -499,9 +502,15 @@ async fn a_crew_restarted_after_setting_its_load_down_ends_its_goal() {
             }
         }
     }
-    let (landed, ended) = (landed.expect("the beam landed"), ended.expect("the goal ended"));
+    let (landed, ended) = (
+        landed.expect("the beam landed"),
+        ended.expect("the goal ended"),
+    );
     println!("#8910: the beam landed in record {landed}, the goal ended in record {ended}");
-    assert!(landed < ended, "the landing before the goal's end, in its own record");
+    assert!(
+        landed < ended,
+        "the landing before the goal's end, in its own record"
+    );
     let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     file.set_len(ends[ended - 1] as u64).unwrap();
     drop(file);
