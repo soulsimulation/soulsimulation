@@ -9151,7 +9151,7 @@ mod header_tests {
                 audience: Audience::Everyone,
                 fields,
             };
-        let commit = |tree: &mut replica::tree::Tree, changes: Vec<Change>| {
+        let commit = |tree: &mut replica::tree::Tree, on: Id, changes: Vec<Change>| {
             let effect = Effect {
                 envelope: Envelope {
                     sequence: tree.next(),
@@ -9159,7 +9159,7 @@ mod header_tests {
                     cause: Cause::World,
                     actor: Actor::World,
                     audience: Audience::Everyone,
-                    node: root,
+                    node: on,
                 },
                 body: Body::Changes(
                     changes
@@ -9191,12 +9191,14 @@ mod header_tests {
         let borrows = BTreeMap::from([(27, Value::Text(Name::new("trial:tray").unwrap()))]);
         commit(
             &mut tree,
+            root,
             vec![create(id(1), &shelf, pose(root, None), borrows)],
         )
         .expect("the shelf");
         assert_eq!(
             commit(
                 &mut tree,
+                id(1),
                 vec![create(
                     id(2),
                     &tag,
@@ -9209,6 +9211,7 @@ mod header_tests {
         );
         let refused = commit(
             &mut tree,
+            id(1),
             vec![create(
                 id(3),
                 &tag,
