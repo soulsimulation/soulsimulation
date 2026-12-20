@@ -42,7 +42,8 @@ impl std::error::Error for Refusal {}
 pub struct Told {
     /// The refusal, its words naming the place when there is one.
     pub refusal: Refusal,
-    pub place: Option<Place>,
+    /// Boxed, so a refusal with no place stays as small as it was.
+    pub place: Option<Box<Place>>,
 }
 
 /// The place to stand a [`Told`] refusal names, before it is judged for its asker.
@@ -73,11 +74,11 @@ impl Told {
                 name,
                 detail: format!("{before}{}{after}", stand.clause(open)),
             },
-            place: Some(Place {
+            place: Some(Box::new(Place {
                 stand,
                 about,
                 bare: format!("{before}{bare}"),
-            }),
+            })),
         }
     }
 

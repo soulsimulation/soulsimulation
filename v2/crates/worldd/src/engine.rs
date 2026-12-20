@@ -868,7 +868,7 @@ pub struct Engine {
     unmarked: Option<(Id, usize, usize)>,
     /// #8833: the place to stand the act now running named as it was refused, on its way out with that refusal
     /// ([`Engine::act_told`]). Empty between acts.
-    told: Option<replica::effects::Place>,
+    told: Option<Box<replica::effects::Place>>,
 }
 
 /// A lifted carry's front walking (moving-group rule 3): its body, its walk, and where that walk turns the crew: the
