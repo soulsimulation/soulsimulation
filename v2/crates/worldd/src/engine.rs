@@ -10037,6 +10037,7 @@ impl Engine {
             // #8998: where its ground's geometry is not read, the same search with no boxes, so a point told is never
             // through a body; none clear, none told.
             let unread = Fixed::new(Vec::new());
+            let walls_read = self.fixed.contains_key(&carry.ground);
             let aside = Some(
                 self.fixed
                     .get(&carry.ground)
@@ -10080,11 +10081,19 @@ impl Engine {
                 led.walk,
                 match aside.is_empty() {
                     false => format!(
-                        "{said}; still held; next: carry to {} {}, then on",
+                        "{said}; still held; next: carry to {} {}{}, then on",
                         show(*a),
-                        points(&aside)
+                        points(&aside),
+                        if walls_read {
+                            ""
+                        } else {
+                            " (clear of bodies; walls here not read)"
+                        }
                     ),
-                    true => format!("{said}; still held; no point aside within 2 m is clear"),
+                    true => format!(
+                        "{said}; still held; no point to carry it to is clear; next: carry set-down {}",
+                        show(*a)
+                    ),
                 },
             ));
         }
