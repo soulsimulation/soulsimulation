@@ -4,6 +4,8 @@
 // step below is one Soul's own command line, logged with its answer. The client is the release the worlds serve, or
 // soul's own checkout (`SOUL_CLIENT_SRC=<a soul checkout>/src`) for unreleased client code (`seatClient`, #7363); either
 // has the holders' `carry grip <frame> left|right --out` (soul's #136, #7227).
+// The beams' steps need a client that stands a beam's carriers between its end grips and stops its crew off the beam's
+// place by itself (soul's #433, #8997): an older one stops at the first low beam, its crew held up by a frame's holder.
 //
 // An unbraced frame stands only while two hold it (the frame's entry, `hold_crew` 2: `support.holders` refuses a
 // leave that would leave one), so a bay takes six: two hold each frame until both low beams brace it, two seat the
