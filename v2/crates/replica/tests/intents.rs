@@ -571,6 +571,19 @@ fn i9085_a_cut_answer_keeps_its_next_step_whole() {
         said.starts_with("next: walk around") && said.ends_with(&format!("yard{CUT_MARK}")),
         "{said}"
     );
+    // A step with no room for the mark before it, `next: <step>` exactly 240 bytes: said alone, whole (R97).
+    let fits = format!("next: {}", "a".repeat(DETAIL_MOST - "next: ".len()));
+    assert_eq!(fits.len(), DETAIL_MOST);
+    assert_eq!(
+        answer_detail(&format!("why; {fits}")).as_deref(),
+        Some(fits.as_str())
+    );
+    // A multi-byte character where the words before a step are cut: left out whole, the step kept.
+    let step = "; next: walk";
+    let room = DETAIL_MOST - step.len() - CUT_MARK.len();
+    let said = answer_detail(&format!("{}µm more{step}", "a".repeat(room - 1))).unwrap();
+    assert!(said.len() <= DETAIL_MOST, "{said}");
+    assert_eq!(said, format!("{}{CUT_MARK}{step}", "a".repeat(room - 1)));
     // No step: cut at a word, marked.
     let said = answer_detail(&"one two three ".repeat(30)).unwrap();
     assert!(

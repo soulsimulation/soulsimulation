@@ -644,7 +644,7 @@ pub fn check(
     // (`souls:timer-refused`) names no step, and keeps the change as data.
     let changes = verdict.get("detail").and_then(|d| d.get("changes"));
     let by_world = f.get("who").and_then(Value::str) == Some("world");
-    let words = match words.split_once("; next: ") {
+    let words = match words.rsplit_once("; next: ") {
         Some((said, _)) if by_world => said.to_owned(),
         _ => words,
     };
@@ -1515,7 +1515,7 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
 /// The words of a refusal with the world's own change after them ([`changes_said`]): one `next:`, last, the fix's step
 /// and then the wait, "next: hush, or wait 2 s, then ask again".
 fn with_wait(words: &str, when: &str) -> String {
-    match (words.split_once("; next: "), when.split_once("; next: ")) {
+    match (words.rsplit_once("; next: "), when.rsplit_once("; next: ")) {
         (Some((said, step)), Some((change, wait))) => {
             format!("{said}{change}; next: {step}, or {wait}")
         }
@@ -1900,6 +1900,15 @@ mod tests {
             "{said}"
         );
         assert!(said.ends_with("…; next: stop"), "{said}");
+        // An author's own words that hold "; next: " leave the step, the last, as the step (as `answer_detail` reads it).
+        assert_eq!(
+            with_wait(
+                "it is wet: Wait; next: dry it; next: stop",
+                "; its rain becomes 0 in 2 s, when its trip ends; next: wait 2 s, then ask again"
+            ),
+            "it is wet: Wait; next: dry it; its rain becomes 0 in 2 s, when its trip ends; next: stop, or wait 2 s, \
+             then ask again"
+        );
         // A bass guitar not in hand (`held_by_actor`, an empty detail), and a yes-or-no field.
         let verdict = p(
             r#"{"verdict": "no", "reason": "not_held", "need": 0, "detail": {},

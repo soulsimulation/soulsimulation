@@ -493,8 +493,9 @@ pub const CUT_MARK: &str = "…";
 
 /// A refusal's detail as an answer carries it: printable, on one line, at most [`DETAIL_MOST`] bytes; None when
 /// nothing is left. Words over it are cut at a word and end in [`CUT_MARK`], and a next step is kept whole (#9085):
-/// words that hold [`NEXT_STEP`] lose the part before it, cut at a word, and keep `; next: <step>` whole; only a step
-/// over it alone is cut, at a word, with the mark, and the words before it are left out.
+/// words that hold [`NEXT_STEP`] lose the part before it, cut at a word, and keep `; next: <step>` whole. A step with no
+/// room left for the mark before it is said alone, `next: <step>`, whole; only one over the cap alone is cut, at a word,
+/// with the mark.
 pub fn answer_detail(text: &str) -> Option<String> {
     let text: String = text
         .chars()
@@ -512,7 +513,14 @@ pub fn answer_detail(text: &str) -> Option<String> {
                 cut_at_word(&text[..at], DETAIL_MOST - step.len())
             )
         }
-        Some(at) => cut_at_word(text[at..].trim_start_matches([';', ' ']), DETAIL_MOST),
+        Some(at) => {
+            let step = text[at..].trim_start_matches([';', ' ']);
+            if step.len() <= DETAIL_MOST {
+                step.to_owned()
+            } else {
+                cut_at_word(step, DETAIL_MOST)
+            }
+        }
         None => cut_at_word(text, DETAIL_MOST),
     };
     (!out.is_empty()).then_some(out)
