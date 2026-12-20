@@ -91,8 +91,8 @@ const SIGN_IN_MOST: usize = 32 << 10;
 const SEND_MOST: usize = FRAME_MOST + 64;
 /// How long a socket has to send its first frame and to sign in.
 const SIGN_IN_WITHIN: Duration = Duration::from_secs(10);
-/// The close of a socket that sent a message over [`MESSAGE_MOST`] (O8, #2805): 1009, Message Too Big, refused from
-/// its header's length, unread.
+/// The close of a socket that sent a message over [`MESSAGE_MOST`] (O8, #2805): 1009, Message Too Big. One over
+/// [`SIGN_IN_MOST`] is refused from its header's length, unread; one between the two, once read (#9071).
 pub const TOO_BIG: u16 = 1009;
 pub const MESSAGE_TOO_BIG: &str = "message.too-big";
 /// The close of a socket that sent a frame the WebSocket protocol cannot read (O8): 1002, Protocol Error.
@@ -295,6 +295,11 @@ async fn unreadable(socket: &mut WebSocket, e: &axum::Error) {
     let _ = tokio::time::timeout(VIEW_BEHIND_GRACE, socket.send(Message::Close(Some(close)))).await;
 }
 
+/// #9071: whether a sign-in holds only a sign-in's keys (1 the token, 2 the cursor, 3 how many it has seen).
+fn sign_in_only(bytes: &[u8]) -> bool {
+    matches!(decode(bytes).map(|d| d.value), Ok(Value::Map(m)) if m.keys().all(|k| (1..=3).contains(k)))
+}
+
 /// #9071: whether a received message is over its limit: `binary` for a binary one, `text` for a text one.
 fn over(incoming: &Option<Result<Message, axum::Error>>, binary: usize, text: usize) -> bool {
     match incoming {
@@ -461,6 +466,16 @@ async fn serve(
         None => match tokio::time::timeout(SIGN_IN_WITHIN, next_binary(&mut socket, SIGN_IN_MOST))
             .await
         {
+            // #9071: a sign-in over an intent's frame is a page's view token alone, sized for its grants; any other is
+            // closed as too big
+            Ok(Some(bytes))
+                if bytes.len() > MESSAGE_MOST
+                    && !(sign_in_only(&bytes)
+                        && matches!(read_sign_in(&bytes).0, Some(Presented::View(_)))) =>
+            {
+                too_big(&mut socket).await;
+                return;
+            }
             Ok(Some(bytes)) => read_sign_in(&bytes),
             _ => return,
         },
@@ -816,12 +831,15 @@ async fn serve_view(gw: Arc<Gateway>, mut socket: WebSocket, presented: ViewToke
                     }
                     _ => break,
                 };
-                if bytes.len() > MESSAGE_MOST && !matches!(read_sign_in(&bytes).0, Some(Presented::View(_))) {
+                // #9071: a message over an intent's frame is a renewal or nothing: one that is not a view token this
+                // gateway accepts, or carries anything but a sign-in's keys, is closed as too big, never read further
+                let big = bytes.len() > MESSAGE_MOST;
+                if big && !(sign_in_only(&bytes) && matches!(read_sign_in(&bytes).0, Some(Presented::View(t)) if check(&t).and_then(&local).is_some())) {
                     too_big(&mut socket).await;
                     break;
                 }
                 if !allowed(&view,&authority) { send_view(&mut socket,&probe,&mut behind,refuse.clone()).await;break; }
-                if let Some(request) = views::request(&bytes) {
+                if !big && let Some(request) = views::request(&bytes) {
                     if let Some((n, _)) = sub.take() {
                         gw.views.end(n);
                     }

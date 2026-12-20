@@ -592,3 +592,85 @@ async fn i9071_a_view_sign_in_is_sized_for_its_token_and_nothing_else_is() {
         Some((socket::TOO_BIG, socket::MESSAGE_TOO_BIG.to_owned()))
     );
 }
+
+/// #9071 (its read): only a page's view sign-in, or its renewal with a token this gateway takes, may pass the intent
+/// frame. A 5 KB first message, a 5 KB agent sign-in, a view sign-in with another key beside the token, a 5 KB text on
+/// a view socket, and a 5 KB renewal whose token is refused are each closed 1009 by name, never read on.
+#[tokio::test]
+async fn i9071_nothing_but_a_view_sign_in_passes_the_frame() {
+    const KEY: [u8; 32] = [0x5a; 32];
+    let (gw, url) = start("view-sign-in-only", Tokens::default()).await;
+    let _ = gw.view_key.set(ViewKey::new(KEY));
+    let too_big = Some((socket::TOO_BIG, socket::MESSAGE_TOO_BIG.to_owned()));
+    let big = || vec![0xA5u8; 5000];
+    let fresh = async || {
+        let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        ws.send(hello()).await.unwrap();
+        assert!(matches!(ws.next().await, Some(Ok(Message::Binary(_)))));
+        ws
+    };
+    let map = |m: BTreeMap<u64, Value>| Message::Binary(encode(&Value::Map(m)).unwrap().into());
+    let bad_mac = |n: u64| {
+        let grants: Vec<String> = (1..=n).map(|i| soul(i).to_text()).collect();
+        format!(
+            "view.{}.{}.{}",
+            gatewayd::unix_now() + 60,
+            grants.join("/"),
+            "ab".repeat(32)
+        )
+    };
+    // A first message over the frame, before any sign-in.
+    let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    ws.send(Message::Binary(big().into())).await.unwrap();
+    assert_eq!(closed(&mut ws).await, too_big, "a first message");
+    // An agent's sign-in over the frame.
+    let mut ws = fresh().await;
+    ws.send(sign_in(&format!("soul-{}", "a".repeat(5000))))
+        .await
+        .unwrap();
+    assert_eq!(closed(&mut ws).await, too_big, "an agent's sign-in");
+    // A view sign-in with a bad MAC and a big key 30 beside it.
+    let mut ws = fresh().await;
+    ws.send(map(BTreeMap::from([
+        (1, Value::Text(Name::new("view.").unwrap())),
+        (30, Value::Bytes(big())),
+    ])))
+    .await
+    .unwrap();
+    assert_eq!(
+        closed(&mut ws).await,
+        too_big,
+        "a view sign-in with another key"
+    );
+    // On a page's open view socket: a text over the frame, and a renewal over it that is refused.
+    let body = format!("view.{}.{}", gatewayd::unix_now() + 60, soul(1).to_text());
+    let token = format!("{body}.{}", to_hex(&ViewKey::new(KEY).mac(body.as_bytes())));
+    let mut page = connect(&url, &token).await;
+    page.send(Message::Text("x".repeat(5000).into()))
+        .await
+        .unwrap();
+    assert_eq!(closed(&mut page).await, too_big, "a text over the frame");
+    let mut page = connect(&url, &token).await;
+    for _ in 0..3 {
+        if page.send(sign_in(&bad_mac(150))).await.is_err() {
+            break;
+        }
+    }
+    assert_eq!(
+        closed(&mut page).await,
+        too_big,
+        "a refused renewal over the frame"
+    );
+    let mut page = connect(&url, &token).await;
+    page.send(map(BTreeMap::from([
+        (1, Value::Text(Name::new(&token).unwrap())),
+        (30, Value::Bytes(big())),
+    ])))
+    .await
+    .unwrap();
+    assert_eq!(
+        closed(&mut page).await,
+        too_big,
+        "a renewal with another key"
+    );
+}
