@@ -993,7 +993,8 @@ fn a_place_at_day_30_has_its_kinds_timed_fields_set_at_the_commit() {
             &timed,
         )
         .expect("committed");
-        w.history.record(&before, &w.live, &c.part, None);
+        let me = w.creator();
+        w.history.record(&before, &w.live, &c.part, None, day30, me);
         w.append(&c.part);
         c
     };
@@ -1312,10 +1313,18 @@ fn an_edit_that_changed_nothing_is_told_paged_past_and_trimmed() {
     };
     let nothing = &all[0];
     assert!(nothing.things.is_empty());
-    assert_eq!((nothing.at, nothing.by), (w.at, Some(me)), "when and by whom");
+    assert_eq!(
+        (nothing.at, nothing.by),
+        (w.at, Some(me)),
+        "when and by whom"
+    );
     assert!(all.iter().all(|e| e.first != 0 && e.by == Some(me)));
     let firsts: BTreeSet<u64> = all.iter().map(|e| e.first).collect();
-    assert_eq!(firsts.len(), all.len(), "each is told by a `first` of its own");
+    assert_eq!(
+        firsts.len(),
+        all.len(),
+        "each is told by a `first` of its own"
+    );
     // A page of one at a time reaches the oldest, and never comes back.
     let (mut before, mut seen) = (0, Vec::new());
     for _ in 0..all.len() + 2 {

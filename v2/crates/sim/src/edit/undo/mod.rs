@@ -1079,7 +1079,10 @@ impl History {
         });
         let mut b = Batch {
             // `nothing` when it wrote nothing: its own number, or that of the batch it undoes or redoes.
-            first: part.effects.first().map_or(nothing, |e| e.envelope.sequence),
+            first: part
+                .effects
+                .first()
+                .map_or(nothing, |e| e.envelope.sequence),
             after,
             inverse,
             step,
@@ -1089,7 +1092,9 @@ impl History {
         // #8380: one that wrote nothing keeps no inverse and no thing, yet is told: it costs what telling it costs, so
         // the limit trims it as it trims every other.
         if part.effects.is_empty() {
-            b.kept = b.kept.max(encode(&b.tell().to_value()).map_or(1, |v| v.len()));
+            b.kept = b
+                .kept
+                .max(encode(&b.tell().to_value()).map_or(1, |v| v.len()));
         }
         b
     }
