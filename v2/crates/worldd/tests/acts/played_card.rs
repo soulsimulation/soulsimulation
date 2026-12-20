@@ -344,6 +344,75 @@ fn i8880_a_seat_its_last_player_still_stands_by_waits_and_is_taken_once_it_walks
     g.world.stop();
 }
 
+/// #8941 item 3, measured: a whole-thing form (the table's `sit_in` deals a hand, so it holds the whole table) whose
+/// sit waits on a body standing still in its way keeps its reservation while it waits, as any run of it does on its way
+/// to the seat. Another Soul's `sit_in` at the same table, at a seat free and out of that way, is refused
+/// `thing-reserved` meanwhile, its words naming the one who waits and "wait until it is free, then ask again"; once the
+/// way clears and the first is seated, the same ask is done. The wait is at most 60 s.
+#[test]
+fn i8941_a_waiting_whole_thing_form_holds_its_thing_and_another_is_told_who_and_to_ask_again() {
+    let mut g = Game::new(false);
+    g.ok(1, "test:leave", 200);
+    let by = Vec3::new(table_at().x + 620_000, 0, table_at().z + 520_000);
+    let onto = g.all(vec![(1, "eden:walk", Some(ground()), point(by))], 400);
+    assert!(onto[0].is_ok(), "{onto:?}");
+    g.ok(0, "test:leave", 200);
+    let walked = g.all(
+        vec![(0, "eden:walk", Some(ground()), point(start_of(1)))],
+        600,
+    );
+    assert!(walked[0].is_ok(), "{walked:?}");
+    g.ok(2, "test:leave", 200);
+    // The first asks; its sit waits on the one standing still in its way.
+    let first = g.each_at(
+        vec![(0, (0, "test:sit_in", Some(wheel()), BTreeMap::new()))],
+        40,
+    );
+    assert!(
+        first.is_empty(),
+        "the first is held, not answered: {first:?}"
+    );
+    assert_eq!(
+        g.events("souls:place-way-waits").len(),
+        1,
+        "the first waits"
+    );
+    // 2 s and 15 s into that wait, another asks for a place at the same table.
+    let early = g.all_said(vec![(2, "test:sit_in", Some(wheel()), BTreeMap::new())], 20);
+    let later = g.all_said(
+        vec![(2, "test:sit_in", Some(wheel()), BTreeMap::new())],
+        260,
+    );
+    println!("#8941 item 3: another's sit_in during the wait: at 2 s {early:?}; at 15 s {later:?}");
+    for got in [&early[0], &later[0]] {
+        let why = got.as_ref().expect_err("refused while the first waits");
+        assert!(why.starts_with("thing-reserved: "), "{why}");
+        assert!(
+            why.contains(&replica::world_model::show(member(0)))
+                && why.contains("wait until it is free, then ask again"),
+            "names the one who waits, and asks again: {why}"
+        );
+    }
+    // The one in the way walks off; the first is seated by its one ask; then the other's same ask is done.
+    let off = g.all(
+        vec![(1, "eden:walk", Some(ground()), point(start_of(0)))],
+        800,
+    );
+    assert!(off[0].is_ok(), "{off:?}");
+    assert!(
+        seated(&g.now(), member(0)),
+        "the first sits once the way is clear"
+    );
+    let after = g.all_said(
+        vec![(2, "test:sit_in", Some(wheel()), BTreeMap::new())],
+        400,
+    );
+    println!("#8941 item 3: the same ask after the first sat: {after:?}");
+    assert!(after[0].is_ok(), "done once the table is free: {after:?}");
+    assert!(seated(&g.now(), member(2)));
+    g.world.stop();
+}
+
 /// #8853 rule 2, the bound: the one in the way never moves. The sit waits 60 s from when it was first held, then is
 /// refused `place-way-taken` as it was at once before, answered once, never seated.
 #[test]
