@@ -613,10 +613,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
             .collect();
         for b in crew_now {
             if let Some([was, next]) = path(b) {
-                let (from, to) = (
-                    sim::index::place_of(&was).0,
-                    sim::index::place_of(&next).0,
-                );
+                let (from, to) = (sim::index::place_of(&was).0, sim::index::place_of(&next).0);
                 if from != to {
                     e.crossing.insert(key, (b, from, to));
                     carry.hold_lift(at);
@@ -3021,7 +3018,8 @@ impl Engine {
         match a.verb {
             Verb::Propose => {
                 let kind = param_kind(&a.params, 1, "propose-needs-a-kind")?;
-                let place = on_floor_ground(&tree, &self.rules, &kind, target("propose-needs-a-place")?);
+                let place =
+                    on_floor_ground(&tree, &self.rules, &kind, target("propose-needs-a-place")?);
                 e.propose(&mut tree, &mut self.mint, ask, &kind, place)?;
             }
             Verb::Offer => {
@@ -3031,7 +3029,8 @@ impl Engine {
                     Some(Value::Array(v)) => v.iter().filter_map(|x| read_id(x).ok()).collect(),
                     _ => BTreeSet::new(),
                 };
-                let place = on_floor_ground(&tree, &self.rules, &kind, target("offer-needs-a-place")?);
+                let place =
+                    on_floor_ground(&tree, &self.rules, &kind, target("offer-needs-a-place")?);
                 // An activity its entry plays through forms on its own thing (a harvest's picks) is offered at a thing
                 // of that kind: on the open ground no member would hold its role's link there, and every form refused.
                 if let Some(at) = at_its_thing(&self.entries, &kind)

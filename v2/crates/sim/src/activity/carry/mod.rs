@@ -2550,9 +2550,10 @@ pub fn onto(x: &Xform, node: Id, pose: Pose) -> R<Pose> {
     let frame = Frame { node, slot: None };
     Ok(Pose {
         frame,
-        position: x
-            .point(pose.position)
-            .map_err(|e| Refusal { name: "carry-pose", detail: e })?,
+        position: x.point(pose.position).map_err(|e| Refusal {
+            name: "carry-pose",
+            detail: e,
+        })?,
         orientation: x.rot.then(pose.orientation).map_err(pose_refusal)?,
         support: match pose.support {
             Support::Surface { height, .. } => Support::Surface {

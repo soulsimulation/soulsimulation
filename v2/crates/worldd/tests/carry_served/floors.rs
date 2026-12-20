@@ -26,7 +26,11 @@ const BEAMS: [(&str, Option<&str>, [i64; 4]); 4] = [
 ];
 
 /// The load that is not a rack part: the furniture entry's long table, its grips at the ends of its length along x.
-const TABLE: (&str, &str, &str) = ("testworld-long-table@1", "eden:long_table", "long_table.json");
+const TABLE: (&str, &str, &str) = (
+    "testworld-long-table@1",
+    "eden:long_table",
+    "long_table.json",
+);
 
 /// A load's entry: the construction entries, else the furniture ones.
 fn entry(file: &str) -> json::Value {
@@ -205,26 +209,57 @@ async fn i8784_a_crew_offered_on_the_hall_floor_lifts_walks_and_sets_down_there(
     let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
     let at = placed_at("hall-beam");
     // Row 1: offered at the floor the two stand on (main: `child-not-admitted`).
-    let carry = gather_on(&mut a, &mut b, &dir, floor, floor, ends("rack_beam.json", at))
-        .await
-        .expect("a carry offered at a building's floor is made");
-    assert_eq!(made_under(&dir, carry), ground, "the crew's node is on the open ground");
+    let carry = gather_on(
+        &mut a,
+        &mut b,
+        &dir,
+        floor,
+        floor,
+        ends("rack_beam.json", at),
+    )
+    .await
+    .expect("a carry offered at a building's floor is made");
+    assert_eq!(
+        made_under(&dir, carry),
+        ground,
+        "the crew's node is on the open ground"
+    );
     // Row 2: lifted by carriers on the floor (main: `frame-mismatch`), walked 3 m east and set down on the floor.
-    let rest = carry_on(&mut a, &mut b, &dir, floor, carry, beam, ends("rack_beam.json", at)[1], 3 * M).await;
+    let rest = carry_on(
+        &mut a,
+        &mut b,
+        &dir,
+        floor,
+        carry,
+        beam,
+        ends("rack_beam.json", at)[1],
+        3 * M,
+    )
+    .await;
     drop(served);
     println!("rests: {rest:?}");
     assert_eq!(rest.frame.node, floor, "set down on the hall's floor");
     assert!(
-        (rest.position.x - (at.x + 3 * M)).abs() < 300_000 && (rest.position.z - at.z).abs() < 300_000,
+        (rest.position.x - (at.x + 3 * M)).abs() < 300_000
+            && (rest.position.z - at.z).abs() < 300_000,
         "3 m east of where it lay: {:?}",
         rest.position
     );
-    assert!(rest.position.y.abs() < 200_000, "on the floor: {:?}", rest.position);
-    assert!(broke(&dir).is_empty(), "never broken off: {:?}", broke(&dir));
+    assert!(
+        rest.position.y.abs() < 200_000,
+        "on the floor: {:?}",
+        rest.position
+    );
+    assert!(
+        broke(&dir).is_empty(),
+        "never broken off: {:?}",
+        broke(&dir)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn i8784_a_crew_walked_into_a_building_is_held_at_the_doorway_and_its_members_leave_at_once() {
+async fn i8784_a_crew_walked_into_a_building_is_held_at_the_doorway_and_its_members_leave_at_once()
+{
     let d = scratch("i8784b");
     let facts = floors_world(&d);
     let socket = d.join("s");
@@ -241,19 +276,22 @@ async fn i8784_a_crew_walked_into_a_building_is_held_at_the_doorway_and_its_memb
     let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
     let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
     let at = placed_at("door-beam");
-    let carry = gather_on(&mut a, &mut b, &dir, ground, ground, ends("rack_beam.json", at))
-        .await
-        .expect("offered on the open ground");
+    let carry = gather_on(
+        &mut a,
+        &mut b,
+        &dir,
+        ground,
+        ground,
+        ends("rack_beam.json", at),
+    )
+    .await
+    .expect("offered on the open ground");
     a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
         .await
         .expect("lifted");
     // Row 3: the front walks it through the hall's front door, 10 m inside (main: broken off `souls:carriers-apart`).
     let walked = a
-        .act_told_at(
-            "eden:walk",
-            floor,
-            point(Vec3::new(0, 0, -10 * M)),
-        )
+        .act_told_at("eden:walk", floor, point(Vec3::new(0, 0, -10 * M)))
         .await;
     println!("the walk into the hall: {walked:?}");
     println!("set down: {:?}", broke(&dir));
@@ -262,7 +300,11 @@ async fn i8784_a_crew_walked_into_a_building_is_held_at_the_doorway_and_its_memb
     };
     assert_eq!(name, "souls:crew-held-up");
     assert!(words.contains("floor"), "it says why: {words}");
-    assert!(broke(&dir).is_empty(), "nothing set down: {:?}", broke(&dir));
+    assert!(
+        broke(&dir).is_empty(),
+        "nothing set down: {:?}",
+        broke(&dir)
+    );
     // The last row: every member leaves at once.
     for s in [&mut a, &mut b] {
         s.act("activity:leave", carry, BTreeMap::new())
@@ -270,9 +312,14 @@ async fn i8784_a_crew_walked_into_a_building_is_held_at_the_doorway_and_its_memb
             .expect("a leave is always accepted, at once");
     }
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let rest = *moves_of(&dir, beam).last().expect("set down as the crew left");
+    let rest = *moves_of(&dir, beam)
+        .last()
+        .expect("set down as the crew left");
     drop(served);
-    assert_eq!(rest.frame.node, ground, "set down on the open ground, where its crew stood");
+    assert_eq!(
+        rest.frame.node, ground,
+        "set down on the open ground, where its crew stood"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -293,10 +340,27 @@ async fn i8784_a_crew_upstairs_carries_and_sets_down_and_a_restart_sets_it_down_
     let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
     let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
     let at = placed_at("upstairs-beam");
-    let carry = gather_on(&mut a, &mut b, &dir, floor, ground, ends("rack_beam.json", at))
-        .await
-        .expect("offered on the open ground");
-    let rest = carry_on(&mut a, &mut b, &dir, floor, carry, beam, ends("rack_beam.json", at)[1], 2 * M).await;
+    let carry = gather_on(
+        &mut a,
+        &mut b,
+        &dir,
+        floor,
+        ground,
+        ends("rack_beam.json", at),
+    )
+    .await
+    .expect("offered on the open ground");
+    let rest = carry_on(
+        &mut a,
+        &mut b,
+        &dir,
+        floor,
+        carry,
+        beam,
+        ends("rack_beam.json", at)[1],
+        2 * M,
+    )
+    .await;
     println!("rests: {rest:?}");
     assert_eq!(rest.frame.node, floor, "set down upstairs");
     assert!(
@@ -307,9 +371,16 @@ async fn i8784_a_crew_upstairs_carries_and_sets_down_and_a_restart_sets_it_down_
     // A restart while it is held: set down on that floor, its members free.
     let at = Vec3::new(rest.position.x, at.y, rest.position.z);
     let before = moves_of(&dir, beam).len();
-    let carry = gather_on(&mut a, &mut b, &dir, floor, ground, ends("rack_beam.json", at))
-        .await
-        .expect("offered again");
+    let carry = gather_on(
+        &mut a,
+        &mut b,
+        &dir,
+        floor,
+        ground,
+        ends("rack_beam.json", at),
+    )
+    .await
+    .expect("offered again");
     a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
         .await
         .expect("lifted again");
@@ -322,17 +393,27 @@ async fn i8784_a_crew_upstairs_carries_and_sets_down_and_a_restart_sets_it_down_
     again.line("listening ", 180);
     let end = Instant::now() + Duration::from_secs(30);
     while !broke(&dir).iter().any(|w| w == "souls:world-restarted") {
-        assert!(Instant::now() < end, "set down after the restart: {:?}", broke(&dir));
+        assert!(
+            Instant::now() < end,
+            "set down after the restart: {:?}",
+            broke(&dir)
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
     let end = Instant::now() + Duration::from_secs(30);
     while moves_of(&dir, beam).len() < before + 2 {
-        assert!(Instant::now() < end, "lifted, then set down after the restart");
+        assert!(
+            Instant::now() < end,
+            "lifted, then set down after the restart"
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
     let rest = *moves_of(&dir, beam).last().unwrap();
     println!("after the restart: {rest:?}");
-    assert_eq!(rest.frame.node, floor, "set down upstairs after the restart");
+    assert_eq!(
+        rest.frame.node, floor,
+        "set down upstairs after the restart"
+    );
     assert!(
         (rest.position.y - at.y).abs() < 200_000,
         "on the first floor's surface, supported: {:?}",
@@ -366,13 +447,24 @@ async fn i8784_after_a_break_off_every_member_leaves_at_once() {
     let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
     let mut c = Soul::connect(&url, souls[2], lineage, &tokens[2]).await;
     let at = placed_at("door-beam");
-    let carry = gather_on(&mut a, &mut b, &dir, ground, ground, ends("rack_beam.json", at))
-        .await
-        .expect("offered on the open ground");
+    let carry = gather_on(
+        &mut a,
+        &mut b,
+        &dir,
+        ground,
+        ground,
+        ends("rack_beam.json", at),
+    )
+    .await
+    .expect("offered on the open ground");
     // A third Soul stands over the beam's middle, where it lies low enough to stand over.
-    c.act("eden:walk", ground, point(Vec3::new(at.x + 150_000, 0, at.z)))
-        .await
-        .expect("the third Soul stands by the beam's middle");
+    c.act(
+        "eden:walk",
+        ground,
+        point(Vec3::new(at.x + 150_000, 0, at.z)),
+    )
+    .await
+    .expect("the third Soul stands by the beam's middle");
     let lifted = a
         .act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
         .await;
@@ -433,16 +525,29 @@ async fn i8784_a_long_table_is_carried_on_the_hall_floor_as_a_beam_is() {
     let carry = gather_on(&mut a, &mut b, &dir, floor, floor, at_ends)
         .await
         .expect("a carry offered at a building's floor is made");
-    assert_eq!(made_under(&dir, carry), ground, "the crew's node is on the open ground");
+    assert_eq!(
+        made_under(&dir, carry),
+        ground,
+        "the crew's node is on the open ground"
+    );
     let rest = carry_on(&mut a, &mut b, &dir, floor, carry, table, at_ends[1], 3 * M).await;
     drop(served);
     println!("rests: {rest:?}");
     assert_eq!(rest.frame.node, floor, "set down on the hall's floor");
     assert!(
-        (rest.position.x - (at.x + 3 * M)).abs() < 300_000 && (rest.position.z - at.z).abs() < 300_000,
+        (rest.position.x - (at.x + 3 * M)).abs() < 300_000
+            && (rest.position.z - at.z).abs() < 300_000,
         "3 m east of where it stood: {:?}",
         rest.position
     );
-    assert!(rest.position.y.abs() < 200_000, "on the floor: {:?}", rest.position);
-    assert!(broke(&dir).is_empty(), "never broken off: {:?}", broke(&dir));
+    assert!(
+        rest.position.y.abs() < 200_000,
+        "on the floor: {:?}",
+        rest.position
+    );
+    assert!(
+        broke(&dir).is_empty(),
+        "never broken off: {:?}",
+        broke(&dir)
+    );
 }
