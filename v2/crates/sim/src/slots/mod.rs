@@ -1116,14 +1116,17 @@ pub const STEP_OFF_MIN: i64 = 50_000;
 /// ([`step_off_time`]).
 pub const STEP_OFF: Micros = 600_000;
 
-/// How long a rise's step off its seat takes over `len` µm, from its contact (#6823): [`STEP_OFF`], or as long as a walk
-/// ([`crate::gaits::WALK`]) takes over it when that is longer. A seat whose stand point is metres from it (a boat's
-/// seat and the bank it is boarded from, a punt's and its plank) is stepped off at walking pace, never slid there in
-/// [`STEP_OFF`] (4.5 m in 0.6 s was 7.5 m/s, faster than any gait).
+/// How long a rise's step off its seat takes over `len` µm, from its contact (#6823): [`STEP_OFF`], or longer where the
+/// step is long, so that no tick moves the body faster than a walk ([`crate::gaits::WALK`]). The step is an eased glide
+/// ([`crate::controller::Glide`], `3u² − 2u³`), at its fastest 1.5 times its mean, so it takes `3 × len ÷ (2 × walk)`, as
+/// [`climb_glide`] and [`holds::up_time`] are timed (#9030: timed at a walk's mean, a step off clear of the place, 860 mm
+/// and more since #8853, peaked at 2.1 m/s). A seat whose stand point is metres from it (a boat's seat and the bank it is
+/// boarded from, a punt's and its plank) is stepped off at walking pace, never slid there in [`STEP_OFF`] (4.5 m in 0.6 s
+/// was 7.5 m/s, faster than any gait).
 pub fn step_off_time(len: i64) -> Micros {
     let speed = crate::gaits::WALK.speed.unsigned_abs().max(1);
-    let walked = u128::from(len.unsigned_abs()) * 1_000_000;
-    let walked = walked.div_ceil(u128::from(speed));
+    let walked = 3 * u128::from(len.unsigned_abs()) * 1_000_000;
+    let walked = walked.div_ceil(2 * u128::from(speed));
     STEP_OFF.max(Micros::try_from(walked).unwrap_or(Micros::MAX))
 }
 
@@ -1636,6 +1639,19 @@ impl Slots {
     /// Whether the seat of `thing` in `slot` moves with its cabin (N14).
     pub fn runs(&self, thing: Id, slot: u64) -> bool {
         self.runs.contains_key(&(thing, slot))
+    }
+
+    /// Where the riders of the seat of `thing` in `slot`, one that moves with its cabin, get off at `now` (#8926): the
+    /// floor and the stand point on it (floor frame, µm; its height is the floor's) of the stop the seat stands at, as
+    /// registered (moved clear of a wall, as the case may be): where a rider who gets off is stood. The inner `None`
+    /// while it is between stops or stands where nobody gets off; `None` for a seat that does not run.
+    pub fn off_at(&self, thing: Id, slot: u64, now: Micros) -> Option<Option<(Id, Vec3)>> {
+        let r = self.runs.get(&(thing, slot))?;
+        let stop = match r.table.stopped(now) {
+            Ok(Some(s)) => r.stops.get(&s.station),
+            _ => None,
+        };
+        Some(stop.and_then(|p| Some((p.floor, p.stand().ok()?))))
     }
 
     /// The place `key` as it stands now: `None` when it does not move (its place is its registered one); the place at

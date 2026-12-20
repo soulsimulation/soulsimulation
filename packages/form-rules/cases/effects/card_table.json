@@ -7410,9 +7410,7 @@
         "at_least": 5
        }
       },
-      "fix": {
-       "form": "give_back"
-      },
+      "fix": null,
       "read": [
        [
         "t1/link/1",
@@ -7700,9 +7698,7 @@
         "at_least": 5
        }
       },
-      "fix": {
-       "form": "give_back"
-      },
+      "fix": null,
       "read": [
        [
         "t1/link/1",
@@ -7854,9 +7850,7 @@
         "at_least": 5
        }
       },
-      "fix": {
-       "form": "give_back"
-      },
+      "fix": null,
       "read": [
        [
         "t1/link/1",
@@ -8488,9 +8482,7 @@
         "at_least": 5
        }
       },
-      "fix": {
-       "form": "give_back"
-      },
+      "fix": null,
       "read": [
        [
         "t1/link/1",
@@ -9352,6 +9344,166 @@
      "fields": {
       "cards": 52,
       "pile": 2,
+      "phase": "playing"
+     },
+     "links": {
+      "player": [
+       "b1"
+      ],
+      "turn": [
+       "b1"
+      ],
+      "top": [
+       "b1"
+      ]
+     },
+     "slots": {
+      "south": [
+       "b1"
+      ]
+     }
+    },
+    "h1": {
+     "kind": "eden:table_hand",
+     "fields": {
+      "cards": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "d9_at_an_empty_pack_the_first_card_played_goes_to_the_pack_and_the_next_to_the_pile",
+   "about": "#8934: play_card lays a card on the pile from the pack, then makes the pack up from the hand, so a full pack takes the card (d8). At an empty pack (none in it, a table built so) the first play is done but lays nothing on the pile (it moves 0): the hand's card goes into the pack and the turn passes. No card is lost, and the next play lays one on the pile as any other. Pinned as it is.",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "t1",
+       "b1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:card_table",
+      "fields": {
+       "cards": 0,
+       "pile": 0,
+       "phase": "playing"
+      },
+      "links": {
+       "player": [
+        "b1"
+       ],
+       "turn": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "south": [
+        "b1"
+       ]
+      }
+     },
+     "h1": {
+      "kind": "eden:table_hand",
+      "fields": {
+       "cards": 2
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "h1",
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "play_card",
+      "args": {
+       "hand": "h1"
+      }
+     },
+     "receipt": "d90",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 0,
+        "by": 0
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 0,
+        "by": 0
+       },
+       {
+        "change": "set",
+        "node": "h1",
+        "field": "cards",
+        "n": 28,
+        "to": 1,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 1,
+        "by": 1
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b1"
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "play_card",
+      "args": {
+       "hand": "h1"
+      }
+     },
+     "receipt": "d91"
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:card_table",
+     "fields": {
+      "cards": 1,
+      "pile": 1,
       "phase": "playing"
      },
      "links": {

@@ -28,6 +28,7 @@ use worldd::answers::{self, JOIN};
 
 use crate::body_steps::{in_world, parts};
 use crate::world_child::SpawnWorld;
+use testworld::{BUILDING_WIDTH, STOREY};
 
 /// A place's outline, and the building and storey it is in, as the creator's client writes them.
 const OUTLINE: u64 = 11;
@@ -445,8 +446,19 @@ enum Want {
 #[test]
 fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
     let mut r = Run::open("own");
-    // A building's floors (the upper floor and the room under it) are #8898's: in this world no set-down fits at a
-    // point inside the building on main either, `here` included, so those rows are left out until it is found.
+    // #8898: a place on the test world's building's upper floor (storey 1), north of its corridor; in the building's
+    // own frame, mm, as `i8898_set_down_here_in_a_turned_building_lands_where_the_soul_stands` stands.
+    let in_building = |p: [i64; 3]| {
+        let w = in_world(
+            &r.im.tree,
+            r.id("building"),
+            Vec3::new(p[0] * 1_000, p[1] * 1_000, p[2] * 1_000),
+        )
+        .expect("the building is placed");
+        [w.x / 1_000, w.z / 1_000]
+    };
+    let upstairs = in_building([500, STOREY, 3_500]);
+    let upper = r.place(upstairs, Some(("building", Some(1))));
     let high = r.place([HIGH[0] + 2_300, HIGH[1]], Some(("high", Some(0))));
     // On the high deck 0.7 m in from its stepped edge, the steps 0.5 m off: the Soul on the ground beside the steps.
     let by_steps = r.place([HIGH[0] + 1_000, HIGH[1] + 3_300], Some(("high", Some(0))));
@@ -456,7 +468,7 @@ fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
     let part = r.place([800, 8_000], Some(("bowl_13", None)));
     let off = |m: [i64; 2]| [m[0] + 3_500, 0, m[1]];
     use Want::{On, Refused};
-    let rows: [Row; 7] = [
+    let rows: [Row; 9] = [
         (
             "a deck 1.6 m up, storey 0; the Soul on it",
             high,
@@ -506,6 +518,20 @@ fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
             ("ground", [0, 0, 9_000]),
             On("ground", 0),
         ),
+        (
+            "a building's upper floor, storey 1; the Soul on it",
+            upper,
+            0,
+            ("building/floor-1", [-900, STOREY, 3_500]),
+            On("building/floor-1", STOREY),
+        ),
+        (
+            "the same; the Soul in the room under it",
+            upper,
+            1,
+            ("building/floor-0", [500, 0, 3_500]),
+            Refused("out-of-reach"),
+        ),
     ];
     let mut wrong = Vec::new();
     for (what, place, who, from, want) in rows {
@@ -527,6 +553,15 @@ fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
         if !right {
             wrong.push(format!("{what}: {said}"));
         }
+    }
+    // #8898: from the room under it, the place to stand for the upper floor's place is on that floor (the storey), as a
+    // fact and in the words.
+    let s = STAND.with(std::cell::Cell::get);
+    println!("#8886 | the upper floor from the room under it: field 9 {s:?} |");
+    if s.map(|s| s.on) != Some(r.id("building/floor-1")) {
+        wrong.push(format!(
+            "from the room under the upper floor: field 9 {s:?}"
+        ));
     }
     // Two crates put in one place on the deck: the first stands at the place's middle and cuts the deck there, and the
     // second still goes onto the deck, beside it, not refused for want of a floor.
@@ -675,6 +710,64 @@ fn i8964_from_a_deck_the_place_to_stand_on_the_ground_below_is_one_a_walk_reache
     again.expect("put down from the place named");
     assert_eq!(parent, ground, "the bowl is on the open ground");
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// #8898: a set-down `here` in the test world's building, which stands turned 33 degrees: on its upper floor, in the
+/// room under that point, and on the open ground 1.5 m outside its north wall. Each lands where the Soul stands, on the
+/// floor or ground it stands on. On main each was refused `setdown.no-room`: the free-place search read each of the
+/// building's turned walls as the box square to the axes round it, and a long wall turned so covers the rooms
+/// beside it and the ground outside it.
+#[test]
+fn i8898_set_down_here_in_a_turned_building_lands_where_the_soul_stands() {
+    let mut r = Run::open("here-room");
+    let building = r.id("building");
+    // North of the upper corridor, between the stair hall's wall and the 1.5 m wall: a room upstairs; the north room
+    // under it. In the building's own frame, mm.
+    let (x, z) = (500, 3_500);
+    let outside = in_world(
+        &r.im.tree,
+        building,
+        Vec3::new(x * 1_000, 0, (BUILDING_WIDTH / 2 + 1_500) * 1_000),
+    )
+    .expect("the building is placed");
+    let outside = [outside.x / 1_000, 0, outside.z / 1_000];
+    let rows: [(&str, &str, [i64; 3]); 3] = [
+        ("the upper floor", "building/floor-1", [x, STOREY, z]),
+        ("the room under it", "building/floor-0", [x, 0, z]),
+        ("the open ground outside the north wall", "ground", outside),
+    ];
+    let mut wrong = Vec::new();
+    for (k, (what, on, at)) in rows.into_iter().enumerate() {
+        let bowl = r.id(&format!("bowl_{k}"));
+        let node = r.id(on);
+        // The two Souls in turn, so a hand a refusal left full never stops the next row.
+        let (soul, body) = &mut r.souls[k % 2];
+        let body = *body;
+        let thing = Value::Array(vec![Value::Bytes(b"thing".to_vec()), bowl.to_value()]);
+        soul.act(
+            "eden:pick_up",
+            Some(body),
+            BTreeMap::from([(1, Value::Array(vec![thing]))]),
+        )
+        .expect("a bowl in hand");
+        soul.walk(node, at);
+        let stood = placed(&r.dir, body).expect("the body is in the log");
+        let here = BTreeMap::from([(1, Value::Text(Name::new("place:here").unwrap()))]);
+        let said = soul.act("hands:set-down", Some(bowl), here);
+        let (parent, p) = placed(&r.dir, bowl).expect("the bowl is in the log");
+        println!(
+            "#8898 {what}: the Soul on {:?}; {said:?}; the bowl on {parent:?} at {p:?}",
+            stood.0
+        );
+        assert_eq!(stood.0, node, "{what}: the Soul stands on {on}");
+        match said {
+            Ok(_) if parent == node => {}
+            Ok(_) => wrong.push(format!("{what}: on {parent:?}, not {on}")),
+            Err(why) => wrong.push(format!("{what}: {why}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
 }
 
 /// #8992: a put in a place on the open ground deep under a deck 2.4 m up (its middle, 3 m in from the deck's nearest
