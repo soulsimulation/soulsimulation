@@ -32,6 +32,10 @@ struct World<'a> {
     ground: &'a mut dyn Ground,
     slots: &'a Slots,
     approaches: &'a BTreeMap<Id, Approach>,
+    /// #8853: the closed kinds and the tree their one rule is asked of, so a queue's head neither names nor tells a
+    /// body kept from it, or it from that body.
+    closed: &'a crate::closed::Closed,
+    tree: &'a replica::tree::Tree,
 }
 impl Ground for World<'_> {
     fn stand(&self, n: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
@@ -63,7 +67,35 @@ impl Where for World<'_> {
         })
     }
     fn way(&self, c: &sim::controller::Controller, body: Id, thing: Id) -> Option<Refusal> {
-        self.slots.way_refused(c, body, thing)
+        let (by, moving) = self.slots.way_of(c, body, thing)?;
+        let r = self.slots.way_refused(c, body, thing)?;
+        if self.hidden(by, body) {
+            // Nobody hidden is named (#8853): the same refusal, its words without the body.
+            return Some(Refusal {
+                name: r.name,
+                detail: format!(
+                    "{}: somebody {}",
+                    replica::world_model::show(thing),
+                    if moving {
+                        "crosses the way"
+                    } else {
+                        "stands in the way"
+                    }
+                ),
+            });
+        }
+        Some(r)
+    }
+    fn way_still(&self, c: &sim::controller::Controller, body: Id, thing: Id) -> Option<Id> {
+        self.slots
+            .way_of(c, body, thing)
+            .and_then(|(by, moving)| (!moving && !self.hidden(by, body)).then_some(by))
+    }
+}
+impl World<'_> {
+    /// Whether either of two bodies is kept from the other by the closed kinds' one rule.
+    fn hidden(&self, a: Id, b: Id) -> bool {
+        self.closed.hides_from(self.tree, a, b) || self.closed.hides_from(self.tree, b, a)
     }
 }
 fn available(slots: &Slots, thing: Id) -> bool {
@@ -111,11 +143,13 @@ pub fn accept_with_arrival(
     {
         return Err(e);
     }
-    b.town.with_ground(|_, ground| {
+    b.town.with_ground(|tree, ground| {
         let w = World {
             ground,
             slots: &b.slots,
             approaches: &BTreeMap::new(),
+            closed: &b.closed,
+            tree,
         };
         if exact {
             let c = &mut b.runner.controller;
@@ -188,11 +222,13 @@ pub fn step(b: &mut Bodies, now: Micros) -> Vec<(Moved, Vec3)> {
     let changed = b.slots.changes();
     // A climb out of a seat (E11d) is seen as the body's own motion; its record is not kept here.
     let _ = b.slots.climbs();
-    let (takes, mut staged) = b.town.with_ground(|_, ground| {
+    let (takes, mut staged) = b.town.with_ground(|tree, ground| {
         let w = World {
             ground,
             slots: &b.slots,
             approaches: &approaches,
+            closed: &b.closed,
+            tree,
         };
         for slot in changed {
             if available(&b.slots, slot) {
@@ -257,11 +293,13 @@ pub fn step(b: &mut Bodies, now: Micros) -> Vec<(Moved, Vec3)> {
 
 /// Restore the accepted order records in log order, after the bodies and seats have been restored.
 pub fn resume(b: &mut Bodies, parts: &[Part], now: Micros) -> R<()> {
-    b.town.with_ground(|_, ground| {
+    b.town.with_ground(|tree, ground| {
         let w = World {
             ground,
             slots: &b.slots,
             approaches: &BTreeMap::new(),
+            closed: &b.closed,
+            tree,
         };
         b.orders.resume(&mut b.runner.controller, &w, parts, now)?;
         let slots: std::collections::BTreeSet<Id> = b
@@ -295,11 +333,13 @@ pub fn unpause(b: &mut Bodies, body: Id) -> R<()> {
 /// Ends `body`'s open order by `reason`, written as its `souls:order-ended` (#7183: a follow whose walk after its
 /// leader was refused or ended short, by the walk's own reason).
 pub fn end(b: &mut Bodies, body: Id, reason: &str, now: Micros) {
-    b.town.with_ground(|_, ground| {
+    b.town.with_ground(|tree, ground| {
         let w = World {
             ground,
             slots: &b.slots,
             approaches: &BTreeMap::new(),
+            closed: &b.closed,
+            tree,
         };
         b.orders
             .end_by(&mut b.runner.controller, &w, body, reason, now);

@@ -286,6 +286,49 @@ fn obstructed_queue(heads: usize) {
             );
         }
     }
+    // #8853: wherever a head's wait was for a body standing still (`place-way-taken`), that body was told so by
+    // `souls:make-way` in the same tick, on the head: 1 the head, 2 its order, 3 the still body, 4 the chair.
+    let still: Vec<_> = b
+        .orders
+        .log
+        .iter()
+        .filter(|e| {
+            e.events.iter().flatten().any(|v| {
+                v.name.as_str() == sim::orders::WAITS
+                    && v.fields.get(&3)
+                        == Some(&replica::encode::Value::Text(
+                            replica::encode::Name::new("place-way-taken").unwrap(),
+                        ))
+            })
+        })
+        .map(|e| (e.envelope.node, e.envelope.at))
+        .collect();
+    let told: Vec<_> = b
+        .orders
+        .log
+        .iter()
+        .filter_map(|e| {
+            let v = e
+                .events
+                .iter()
+                .flatten()
+                .find(|v| v.name.as_str() == sim::orders::MAKE_WAY)?;
+            Some((e.envelope.node, e.envelope.at, v.fields.clone()))
+        })
+        .collect();
+    eprintln!("#8853 heads {heads}: waits on a still body {still:?}; told {told:?}");
+    assert_eq!(
+        still,
+        told.iter().map(|(n, at, _)| (*n, *at)).collect::<Vec<_>>(),
+        "each wait on a still body tells it, and nothing else does"
+    );
+    for (head, _, f) in &told {
+        assert_eq!(f.get(&1), Some(&head.to_value()), "1: the head");
+        assert_eq!(f.get(&4), Some(&chair.to_value()), "4: the thing");
+        let by = f.get(&3).expect("3: the still body");
+        assert_ne!(by, &head.to_value());
+        assert!(f.contains_key(&2), "2: its order");
+    }
     if heads == 3 {
         let waits = logged(&b, sim::orders::WAITS);
         assert!(

@@ -594,6 +594,11 @@ pub struct Inside {
     /// Each transfer in flight, the node it moves and the parent it left: its arrival is kept to the same readers when
     /// it lands in a closed container, a returned one goes back where it was, and a settled one is gone from here.
     transfers: BTreeMap<Id, (Id, Option<Id>)>,
+    /// Each link made with an end in a closed container, in the world as built or by the log, and its ends: nobody
+    /// standing by was told of it, so its ending is kept as its making was while an end is still inside (#8938). Once
+    /// its ends are in the open the public's state has it, and its ending is told as any link's.
+    /// One goes from here with a removed end. One whose end settles in another zone stays until it is ended, if ever.
+    unseen: BTreeMap<Id, [Id; 2]>,
 }
 
 impl Inside {
@@ -653,10 +658,12 @@ impl Inside {
         }
     }
 
-    /// Lets go of `node` and everything under it.
-    fn forget(&mut self, node: Id) {
+    /// Lets go of `node` and everything under it: the nodes let go.
+    fn forget(&mut self, node: Id) -> BTreeSet<Id> {
         let mut todo = vec![node];
+        let mut gone = BTreeSet::new();
         while let Some(n) = todo.pop() {
+            gone.insert(n);
             todo.extend(self.children.remove(&n).into_iter().flatten());
             if let Some(p) = self.parent.remove(&n)
                 && let Some(c) = self.children.get_mut(&p)
@@ -668,6 +675,7 @@ impl Inside {
             }
             self.containers.remove(&n);
         }
+        gone
     }
 
     /// The closed containers of a world as built, and every node's parent.
@@ -686,6 +694,13 @@ impl Inside {
                     self.set_parent(child.id(), Some(n.id()));
                 }
                 todo.push(c);
+            }
+        }
+        // The links at what is inside as the world was built: the public's copy began without them.
+        let hidden = self.parent.keys().copied().filter(|n| self.hides(*n));
+        for node in hidden.collect::<Vec<Id>>() {
+            for e in tree.links_at(node) {
+                self.unseen.insert(e.link, [node, e.other]);
             }
         }
     }
@@ -738,7 +753,7 @@ impl Inside {
                 // The other zone has it: the subtree is gone from here.
                 if let Some((node, _)) = self.transfers.remove(transfer) {
                     hit |= self.under(node, &mut about);
-                    self.forget(node);
+                    let _ = self.forget(node);
                 }
             }
             Body::Transfer(TransferRec::Return { transfer, .. }) => {
@@ -772,7 +787,11 @@ impl Inside {
             }
             Change::Remove { node } => {
                 let hit = self.under(*node, about);
-                self.forget(*node);
+                let gone = self.forget(*node);
+                if !self.unseen.is_empty() {
+                    let left = |ends: &[Id; 2]| !ends.iter().any(|n| gone.contains(n));
+                    self.unseen.retain(|_, ends| left(ends));
+                }
                 hit
             }
             Change::Reparent { node, .. }
@@ -780,10 +799,22 @@ impl Inside {
             | Change::Rows { node, .. } => self.under(*node, about),
             Change::Motion(m) => self.under(m.node, about),
             // A link with an end inside names that end (#8861).
-            Change::Link { ends, .. } => ends
-                .iter()
-                .fold(false, |hit, n| self.under(*n, about) | hit),
-            _ => false,
+            Change::Link { link, ends, .. } => {
+                let hit = ends
+                    .iter()
+                    .fold(false, |hit, n| self.under(*n, about) | hit);
+                if hit {
+                    self.unseen.insert(*link, *ends);
+                }
+                hit
+            }
+            // The end of a link nobody was told of names the link, which is all it says: kept as its making was, and
+            // about whichever of its ends is still inside (#8938).
+            Change::Unlink { link } => {
+                let ends = self.unseen.remove(link);
+                let ends = ends.iter().flatten();
+                ends.fold(false, |hit, n| self.under(*n, about) | hit)
+            }
         }
     }
 }
@@ -895,6 +926,7 @@ mod tests {
         tree.apply(&h, &base).unwrap();
         let id = |n: u64| Id::new(h.zone.scope(), 7_375_000 + n).unwrap();
         let (place, body, thing, link) = (id(1), id(2), id(3), id(4));
+        let to_thing = id(6);
         let (hider, seeker) = (
             Id::new(Scope([9; 16]), 1).unwrap(),
             Id::new(Scope([9; 16]), 2).unwrap(),
@@ -922,6 +954,13 @@ mod tests {
                             link,
                             ty: Name::new("souls:body-of").unwrap(),
                             ends: [body, hider],
+                            owner: End::First,
+                            audience: Audience::Everyone,
+                        },
+                        Change::Link {
+                            link: to_thing,
+                            ty: Name::new("souls:owns").unwrap(),
+                            ends: [zone, thing],
                             owner: End::First,
                             audience: Audience::Everyone,
                         },
@@ -963,6 +1002,10 @@ mod tests {
             }),
         );
         assert_eq!(inside.apply_about(&leave), Some(vec![body]));
+        // #8938: a link to a thing inside as the world was built was never told, and neither is its end.
+        let ended = changes(zone, vec![Change::Unlink { link: to_thing }]);
+        assert_eq!(inside.apply_about(&ended), Some(vec![thing]));
+        assert_eq!(inside.apply_about(&ended), None, "let go of");
         assert_eq!(
             inside.apply_about(&arrive),
             Some(vec![body]),
@@ -1131,5 +1174,42 @@ mod tests {
             None,
             "a link to its container"
         );
+        // #8938: the end of the link nobody was told of is not told, though the entry is at a node in the open and
+        // names only the link; a link's end that was told is.
+        assert_eq!(
+            inside.apply_about(&unlink(room)),
+            Some(vec![key]),
+            "its end"
+        );
+        assert_eq!(inside.apply_about(&unlink(room)), None, "known no more");
+        // One made while the key was inside, after the key is taken out and put back: kept again.
+        let h = header();
+        let moved = |transfer, to| {
+            entry(
+                key,
+                Body::Transfer(TransferRec::Leave {
+                    transfer: id(transfer),
+                    node: key,
+                    lineage: h.lineage,
+                    zone: room,
+                    pose: pose(to, None),
+                }),
+            )
+        };
+        let hidden = changes(room, vec![link([other, key])]);
+        assert!(inside.apply(&hidden));
+        assert_eq!(inside.apply_about(&moved(10, room)), None, "taken out");
+        assert_eq!(inside.apply_about(&moved(11, crate_)), Some(vec![key]));
+        assert_eq!(inside.apply_about(&unlink(room)), Some(vec![key]));
+        // Ended after the key is taken out: the public's state has had it since then, so its end is told.
+        assert!(inside.apply(&hidden));
+        assert_eq!(inside.apply_about(&moved(12, room)), None, "taken out");
+        assert_eq!(inside.apply_about(&unlink(room)), None);
+        // One whose end is removed goes with it.
+        assert_eq!(inside.apply_about(&moved(13, crate_)), Some(vec![key]));
+        assert!(inside.apply(&hidden));
+        assert!(inside.apply(&changes(key, vec![Change::Remove { node: key }])));
+        assert!(inside.unseen.is_empty());
+        assert_eq!(inside.apply_about(&unlink(room)), None);
     }
 }

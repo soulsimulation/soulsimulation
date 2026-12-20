@@ -5,9 +5,11 @@ use archive::{changes, script};
 
 /// The whole store of random histories, live, over a restart and made again: the sums are of the build that searched
 /// every link for each change (main at f504917afa), moved by #8861 alone: its bundles leave out what is in the closed
-/// kind, and with the bundler not keeping them the old sums came back. History 5 is left out: from main's engine
-/// it did not finish in four minutes (see #8851). #8942: histories 2 and 4 each propose once the remove of a node a
-/// flight still open had left; it is now refused (`flight-open`) and another part taken, so their sums moved.
+/// kind, and with the bundler not keeping them the old sums came back; and by #8938 alone, in histories 3 and 4 here
+/// and 4 and 8 below: a link a node in the open owns to a thing is in the bundles again when the thing is taken out
+/// of the closed kind, and with those links not made again the sums before came back. History 5 is left out: from
+/// main's engine it did not finish in four minutes (see #8851). #8942: histories 2 and 4 each propose once the remove
+/// of a node a flight still open had left; it is now refused (`flight-open`) and another part taken, so their sums moved.
 #[test]
 fn random_histories_are_archived_as_when_every_link_was_searched() {
     let (mut sums, mut rows) = (Vec::new(), Vec::new());
@@ -29,14 +31,14 @@ fn random_histories_are_archived_as_when_every_link_was_searched() {
 
 const SUMS: [&str; 4] = [
     "a3059eee1c9966572910cdf6aee946f7962e79f14b69500bb28a2dfd9d1f919a",
-    "03a8624820c8c9c5d6234f8c1d733c47cc47bb0ccf46c752c5fb9d989f253234",
-    "ad03e5facf84f00e663fa7506361b2a522bc95b43952c74d10602333281445fb",
-    "af91fe3db111497fb4de32f5c12952ccce5945794414ab9a96a9caf8d4f54ea6",
+    "acb019f3f4d3535bf95bbb74244e399598a48d6d60216382e2dab6f67ad0376e",
+    "ecc6e74dbaacf96832e9e57d500f6eebe740a7823279bcee508ddcf0cbd812a8",
+    "3f040efc618f4bc81dfe370294f12993ae5079ea76840b69e6d9c5abea02afe8",
 ];
 
 /// #8908: histories in which some things are made for one audience, so that flights whose root is not public carry
 /// public nodes and links (the projection's opaque fields), archive as main did before transfers and removes were told
-/// row by row. The sums are of main at cb58678d74, moved by #8861 alone as those above. Seeds 2 and 6 are left out:
+/// row by row. The sums are of main at cb58678d74, moved by #8861 and #8938 alone as those above. Seeds 2 and 6 are left out:
 /// they did not finish in 40 s on main's engine either (as history 5 above, see #8907). #8942: history 8 proposes once
 /// the remove of a node a flight still open had left; it is now refused (`flight-open`) and another part taken, so its
 /// sum moved.
@@ -60,7 +62,7 @@ fn private_histories_are_archived_as_when_transfers_were_projected_whole() {
 
 const PRIVATE_SUMS: [&str; 4] = [
     "c0dc0ac6325dbf1691e66f622003c54f9ad8a051886a5909d40f689b1fcd341d",
-    "b9c4664d6b38d6d135d0791044b36c8335df6f5790e07f17db3f3ce40c7b674c",
+    "76c68591caaf11ad825944b94b2c67972a47ae2166d3962be1b393930625f43d",
     "4d406569ac6d294cc83909c17eeaa8a208f8472d312cd682d5983f98e1fcc5e1",
-    "844e00b0f2586693095a719f1c708ce2eab7438a71f69620a59ca436cc1aee32",
+    "e87e8ae7db13dd579bedeafb241ff27ae033256b70c24c4c9569d9201199a681",
 ];

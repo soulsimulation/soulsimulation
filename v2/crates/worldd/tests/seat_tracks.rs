@@ -757,29 +757,80 @@ fn to_segment(q: (i64, i64), a: (i64, i64), b: (i64, i64)) -> i64 {
     (ex * ex + ez * ez).isqrt() as i64
 }
 
-/// P4e R1: a body standing still 200 mm in front of the chair's seat, between it and the first body at the stand
-/// point, refuses the first's sit `place-way-taken`, naming it; the seat stays free and the first does not move. Once
-/// the second has walked 1 m away the same sit is accepted and seats it. Before: seated through the second.
+/// The `souls:make-way` events in `log`: each one's fields.
+fn made_way(log: &[replica::effects::Effect]) -> Vec<BTreeMap<u64, replica::encode::Value>> {
+    log.iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|v| v.name.as_str() == "souls:make-way")
+        .map(|v| v.fields.clone())
+        .collect()
+}
+
+/// A bare sit by the first body, asked and not answered at once: the world stepped until `start` answers it (at
+/// most `ticks`), `None` if it never does.
+fn held_sit(b: &mut Bodies, n: u64, ticks: i64, now: &mut i64) -> Option<Result<(), Refusal>> {
+    for _ in 0..ticks {
+        *now += TICK;
+        b.step(*now);
+        if let Some((_, r)) = b
+            .start(Vec::new())
+            .into_iter()
+            .find(|(i, _)| *i == id(100 + n))
+        {
+            return Some(r);
+        }
+    }
+    None
+}
+
+/// P4e R1, #8853 rule 2: a body standing still 200 mm in front of the chair's seat, between it and the first body at
+/// the stand point. The first's bare sit is no longer refused: it waits, unanswered, the seat free and the first not
+/// moved; the one who waits is given its words once, naming the body, and that body is told once (`souls:make-way`: 1
+/// who waits, 2 its intent, 3 the still body, 4 the chair, 5 until). Once the second has walked 1 m away the same
+/// intent's sit starts by itself and seats it. Before #8853: refused `place-way-taken` at once.
 #[test]
-fn a_sit_through_a_body_standing_in_the_way_is_refused_by_name() {
+fn a_sit_through_a_body_standing_in_the_way_waits_and_that_body_is_told_once() {
     let between = Vec3::new(seat().x, 0, seat().z + 200_000);
     let mut b =
         world_of(&Placed::new(), 0, stand(), &[(other(), between)], false).expect("the world");
     let mut now = 4 * TICK;
     b.step(now);
     let was = place(&b);
-    let r = ask(&mut b, 1, Ask::Sit { thing: chair() }, &mut now).expect_err("refused");
-    println!("refused: {r}");
-    assert_eq!(r.name, "place-way-taken");
-    assert!(
-        r.detail.contains(&replica::world_model::show(other())),
-        "names the body in the way: {}",
-        r.detail
+    let asked = Asked {
+        body: body(),
+        actor: Actor::Soul(body()),
+        ask: Ask::Sit { thing: chair() },
+        fallbacks: Vec::new(),
+    };
+    let got = b.start(vec![(id(101), asked)]);
+    assert!(got.is_empty(), "not answered at once: {got:?}");
+    assert_eq!(held_sit(&mut b, 1, 40, &mut now), None, "held for 2 s");
+    let told = made_way(&b.wind_log);
+    println!("waits {:?}; told {told:?}", b.sit_waits);
+    assert_eq!(told.len(), 1, "the one in the way is told once");
+    let f = &told[0];
+    assert_eq!(f.get(&1), Some(&body().to_value()), "1: who waits");
+    assert_eq!(f.get(&2), Some(&id(101).to_value()), "2: its intent");
+    assert_eq!(f.get(&3), Some(&other().to_value()), "3: who stands still");
+    assert_eq!(f.get(&4), Some(&chair().to_value()), "4: the thing");
+    assert_eq!(
+        f.get(&5),
+        Some(&replica::encode::Value::Uint((b.sit_waits[0].1) as u64)),
+        "5: until"
     );
-    for _ in 0..10 {
-        now += TICK;
-        b.step(now);
-    }
+    assert_eq!(b.sit_waits.len(), 1, "the one who waits is told once");
+    let (intent, until, words) = b.sit_waits[0].clone();
+    assert_eq!(intent, id(101));
+    assert!(
+        (59_000_000..=60_500_000).contains(&(until - 4 * TICK)),
+        "a minute from the first tick it was held: {until}"
+    );
+    assert!(
+        words.contains(&replica::world_model::show(other()))
+            && words.contains("stands in the way and is told so")
+            && words.contains("at most 60 s"),
+        "{words}"
+    );
     assert_eq!(b.slots.holder(chair()), None, "the seat free");
     assert_eq!(place(&b), was, "the first has not moved");
     let away = Ask::Walk {
@@ -788,10 +839,128 @@ fn a_sit_through_a_body_standing_in_the_way_is_refused_by_name() {
         gait: None,
     };
     ask_by(&mut b, other(), 2, away, &mut now).expect("the walk away starts");
-    assert_eq!(until_ended(&mut b, 2, &mut now), Ok(()), "walked away");
-    ask(&mut b, 3, Ask::Sit { thing: chair() }, &mut now).expect("the same sit is accepted");
-    assert_eq!(until_ended(&mut b, 3, &mut now), Ok(()), "seated");
+    let started = held_sit(&mut b, 1, 200, &mut now);
+    assert_eq!(started, Some(Ok(())), "the same intent's sit starts");
+    assert_eq!(until_ended(&mut b, 1, &mut now), Ok(()), "seated");
     assert!(in_chair(&b));
+    assert_eq!(made_way(&b.wind_log).len(), 1, "told once in all");
+    assert_eq!(b.sit_waits.len(), 1, "noted once in all");
+}
+
+/// #8853 rule 2, two still bodies in the way: the lower id is named and told first. When it has walked off the other is
+/// in the way: the one who waits is told again, naming it, and that body is told too, once (before: the waiter read
+/// "is told so" of a body nobody told). The clock is the first one's. With both gone the same intent's sit starts.
+#[test]
+fn each_body_a_wait_names_is_told_once() {
+    let (left, right) = (
+        Vec3::new(seat().x - 120_000, 0, seat().z + 150_000),
+        Vec3::new(seat().x + 120_000, 0, seat().z + 150_000),
+    );
+    let second = id(5);
+    let mut b = world_of(
+        &Placed::new(),
+        0,
+        stand(),
+        &[(other(), left), (second, right)],
+        false,
+    )
+    .expect("the world");
+    let mut now = 4 * TICK;
+    b.step(now);
+    let asked = Asked {
+        body: body(),
+        actor: Actor::Soul(body()),
+        ask: Ask::Sit { thing: chair() },
+        fallbacks: Vec::new(),
+    };
+    assert!(b.start(vec![(id(101), asked)]).is_empty());
+    assert_eq!(held_sit(&mut b, 1, 20, &mut now), None, "held");
+    let named = |b: &Bodies| -> Vec<Id> {
+        made_way(&b.wind_log)
+            .iter()
+            .map(|f| {
+                if f.get(&3) == Some(&other().to_value()) {
+                    other()
+                } else {
+                    second
+                }
+            })
+            .collect()
+    };
+    assert_eq!(named(&b), vec![other()], "the lower id told first");
+    assert_eq!(b.sit_waits.len(), 1);
+    let until = b.sit_waits[0].1;
+    let away = |x: i64| Ask::Walk {
+        node: pose(&b).frame.node,
+        point: Some(Vec3::new(seat().x + x, 0, seat().z + 1_500_000)),
+        gait: None,
+    };
+    let (first_off, second_off) = (away(-1_500_000), away(1_500_000));
+    ask_by(&mut b, other(), 2, first_off, &mut now).expect("the first walks off");
+    assert_eq!(until_ended(&mut b, 2, &mut now), Ok(()), "walked off");
+    assert_eq!(
+        held_sit(&mut b, 1, 20, &mut now),
+        None,
+        "still held: the other is in the way"
+    );
+    println!("told {:?}; waits {:?}", made_way(&b.wind_log), b.sit_waits);
+    assert_eq!(named(&b), vec![other(), second], "the other told too, once");
+    assert_eq!(made_way(&b.wind_log)[1].get(&3), Some(&second.to_value()));
+    let last = b.sit_waits.last().unwrap().clone();
+    assert!(b.sit_waits.len() >= 2, "the one who waits is told again");
+    assert!(
+        last.2.contains(&replica::world_model::show(second)),
+        "{}",
+        last.2
+    );
+    assert_eq!(last.1, until, "one clock");
+    ask_by(&mut b, second, 3, second_off, &mut now).expect("the other walks off");
+    assert_eq!(
+        held_sit(&mut b, 1, 200, &mut now),
+        Some(Ok(())),
+        "the sit starts"
+    );
+    assert_eq!(until_ended(&mut b, 1, &mut now), Ok(()), "seated");
+    assert!(in_chair(&b));
+    assert_eq!(named(&b), vec![other(), second], "each once in all");
+}
+
+/// #8853 rule 2, the bound: the body in the way never moves. The bare sit waits a minute from the first tick it was
+/// held, then is refused `place-way-taken` naming that body, as it was at once before; nothing is held after, the seat
+/// free, and that body was told once.
+#[test]
+fn a_sit_whose_way_stays_taken_is_refused_after_a_minute() {
+    let between = Vec3::new(seat().x, 0, seat().z + 200_000);
+    let mut b =
+        world_of(&Placed::new(), 0, stand(), &[(other(), between)], false).expect("the world");
+    let mut now = 4 * TICK;
+    b.step(now);
+    let asked = Asked {
+        body: body(),
+        actor: Actor::Soul(body()),
+        ask: Ask::Sit { thing: chair() },
+        fallbacks: Vec::new(),
+    };
+    let from = now;
+    assert!(b.start(vec![(id(101), asked)]).is_empty());
+    let r = held_sit(&mut b, 1, 1_300, &mut now)
+        .expect("answered within 65 s")
+        .expect_err("refused");
+    println!("refused {} ms after it was asked: {r}", (now - from) / 1000);
+    assert_eq!(r.name, "place-way-taken");
+    assert!(
+        r.detail.contains(&replica::world_model::show(other())),
+        "{r}"
+    );
+    assert!(
+        (59_900_000..=60_200_000).contains(&(now - from)),
+        "at the minute: {} µs",
+        now - from
+    );
+    assert!(!b.asking(body()), "nothing held after");
+    assert_eq!(b.slots.holder(chair()), None, "the seat free");
+    assert_eq!(made_way(&b.wind_log).len(), 1, "told once");
+    assert_eq!(b.sit_waits.len(), 1, "noted once");
 }
 
 /// Main's decision (28 Nov): a body walking across the sit's way holds the sit in place, unanswered, and the sit
@@ -962,6 +1131,75 @@ fn two_bodies_sit_at_once_on_a_two_seat_bench_from_its_stand_points() {
             "{who:?} on the bench: {p:?}"
         );
     }
+}
+
+/// #8853, nobody in a place is waited for or named (a guard; so on main too): the second body seated in the bench's
+/// first seat, 150 mm from the line of the first body's sit into the second seat and nearer that seat than it. A body
+/// in a place is not on the floor's frame, so it is in nobody's way: the sit is accepted at once from where the first
+/// stands, nobody is told and nothing is noted. (How that sit, from 1.2 m to the side, then goes is not this test's.)
+#[test]
+fn a_body_seated_beside_a_sits_line_is_neither_waited_for_nor_named() {
+    let s1 = bench_seat(1);
+    let from = Vec3::new(s1.x - 560_000, 0, s1.z + STAND);
+    let mut b = world_of(
+        &Placed::new(),
+        0,
+        from,
+        &[(other(), Vec3::new(s1.x, 0, s1.z + STAND))],
+        true,
+    )
+    .expect("the world");
+    let mut now = 4 * TICK;
+    b.step(now);
+    let sit = |who: Id| Asked {
+        body: who,
+        actor: Actor::Soul(who),
+        ask: Ask::Sit { thing: bench() },
+        fallbacks: Vec::new(),
+    };
+    let mut got = b.start(vec![(id(102), sit(other()))]);
+    if got.is_empty() {
+        got.push((
+            id(102),
+            held_sit(&mut b, 2, 100, &mut now).expect("answered"),
+        ));
+    }
+    assert!(got[0].1.is_ok(), "the second sits: {got:?}");
+    assert_eq!(
+        until_ended(&mut b, 2, &mut now),
+        Ok(()),
+        "the second seated"
+    );
+    let sat = b.runner.controller.body(other()).unwrap().pose;
+    assert_eq!((sat.support, sat.frame.node), (Support::Slot, bench()));
+    let was = place(&b);
+    let s2 = bench_seat(2);
+    let gap = to_segment((s1.x, s1.z), was, (s2.x, s2.z));
+    println!("the seated one is {gap} µm from the line of the first's sit");
+    assert!(
+        gap < sim::controller::LANDING_ROOM,
+        "beside the line: {gap} µm"
+    );
+    let mut first = b.start(vec![(id(101), sit(body()))]);
+    if first.is_empty() {
+        first.push((
+            id(101),
+            held_sit(&mut b, 1, 100, &mut now).expect("answered"),
+        ));
+    }
+    println!(
+        "the first's sit: {first:?}, asked at {was:?}, now at {:?}",
+        place(&b)
+    );
+    assert!(first[0].1.is_ok(), "accepted: {first:?}");
+    assert!(made_way(&b.wind_log).is_empty(), "nobody told");
+    assert!(b.sit_waits.is_empty(), "nothing noted");
+    for _ in 0..100 {
+        now += TICK;
+        b.step(now);
+    }
+    assert!(made_way(&b.wind_log).is_empty(), "nobody told, 5 s on");
+    assert!(b.sit_waits.is_empty(), "nothing noted, 5 s on");
 }
 
 /// Main's decision (28 Nov), R2: a body walking across the stand point holds the rise in place, seated and
