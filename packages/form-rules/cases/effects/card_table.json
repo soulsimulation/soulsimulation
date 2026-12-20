@@ -8648,6 +8648,214 @@
      }
     }
    }
+  },
+  {
+   "name": "d7_a_hand_goes_back_whole_or_not_at_all_and_one_who_holds_it_sits_back_in_with_it",
+   "about": "#8880: give_back needs room for the whole hand: five cards held with room for three in the pack are refused by name, none moved (#8854 moved three and kept two). Sitting in is refused while the hand is held, naming sit_back_in, which seats the holder with that one hand and deals none.",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "t1",
+       "b1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:card_table",
+      "fields": {
+       "cards": 49
+      }
+     },
+     "h1": {
+      "kind": "eden:table_hand",
+      "fields": {
+       "cards": 5
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "h1",
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "give_back"
+     },
+     "receipt": "d70",
+     "expect": {
+      "verdict": "no",
+      "reason": "no_room",
+      "need": 2,
+      "detail": {
+       "node": "t1",
+       "field": "cards",
+       "room": 3,
+       "amount": 5
+      },
+      "fix": null,
+      "read": [
+       [
+        "t1/link/1",
+        0
+       ],
+       [
+        "b1/hand/left",
+        "h1"
+       ],
+       [
+        "b1/hand/right",
+        null
+       ],
+       [
+        "h1/field/28",
+        5
+       ],
+       [
+        "t1/field/28",
+        49
+       ]
+      ],
+      "says": "no_room_for_hand"
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "south"
+      }
+     },
+     "receipt": "d71",
+     "expect": {
+      "verdict": "no",
+      "reason": "holding_kind",
+      "need": 4,
+      "detail": {
+       "kind": "eden:table_hand"
+      },
+      "fix": {
+       "form": "sit_back_in"
+      },
+      "read": [
+       [
+        "t1/link/1",
+        0
+       ],
+       [
+        "t1/slot/south",
+        0
+       ],
+       [
+        "b1/hand/left",
+        "h1"
+       ],
+       [
+        "b1/hand/right",
+        null
+       ],
+       [
+        "t1/field/28",
+        49
+       ],
+       [
+        "b1/hand/left",
+        "h1"
+       ],
+       [
+        "b1/hand/right",
+        null
+       ]
+      ],
+      "says": "kept_hand"
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "sit_back_in",
+      "args": {
+       "seat": "south"
+      }
+     },
+     "receipt": "d72",
+     "expect": {
+      "verdict": "yes",
+      "receipt": "d72",
+      "actor": "b1",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "t1",
+         "slot": "south"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:card_table",
+     "fields": {
+      "cards": 49
+     },
+     "links": {
+      "player": [
+       "b1"
+      ]
+     },
+     "slots": {
+      "south": [
+       "b1"
+      ]
+     }
+    },
+    "h1": {
+     "kind": "eden:table_hand",
+     "fields": {
+      "cards": 5
+     }
+    },
+    "b1": {
+     "hands": {
+      "left": "h1",
+      "right": null
+     }
+    }
+   }
   }
  ]
 }

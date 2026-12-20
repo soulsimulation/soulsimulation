@@ -3084,6 +3084,12 @@ impl<'a> Rules<'a> {
         }
         let this_id = self.this_id();
         for e in effects {
+            if e.get("from").and_then(|f| f.get("held")).is_some() {
+                match self.held_moves(i, e, enough) {
+                    Some(out) => return out,
+                    None => continue,
+                }
+            }
             let m = match measure(
                 self.kinds,
                 self.nodes(),
@@ -3135,6 +3141,134 @@ impl<'a> Rules<'a> {
             }
         }
         Outcome::Ok
+    }
+
+    /// #8880: a transfer out of what the actor holds of a kind into this thing (`"from": {"held": <kind>}`), measured
+    /// as the effect moves it: every thing of that kind in its hands with the field, in the target's unit, counts as one
+    /// amount above its least. `room` refuses a move that would not fit whole, so nothing is moved in part. `None`: met.
+    fn held_moves(&mut self, i: i128, e: &Value, enough: bool) -> Option<Outcome> {
+        let kind = e.get("from").and_then(|f| f.get("held")).and_then(Value::str);
+        let field = e.get("field").and_then(Value::str).unwrap_or("").to_owned();
+        let Some(kind) = kind.filter(|_| {
+            e.get("into").and_then(Value::str) == Some("this") && e.get("into_field").is_none()
+        }) else {
+            return Some(Outcome::No(self.bad(i, "malformed_transfer", vec![])));
+        };
+        let this_id = self.this_id();
+        let at = |r: &Self| {
+            vec![
+                ("node".into(), Value::s(&r.this_id())),
+                ("field".into(), Value::s(&field)),
+            ]
+        };
+        let this = self.node(self.act.get("this"));
+        let entry = self.entry_of(this);
+        let into_def = has(has(entry, "state"), &field)
+            .filter(|d| d.get("type").and_then(Value::str) == Some("int"));
+        let Some(into_def) = into_def else {
+            return Some(Outcome::No(self.bad(i, "no_such_field", at(self))));
+        };
+        if !self.sees(audience_of(entry, &field, Some(into_def))) {
+            return Some(Outcome::Unknown(self.unknown(i, &this_id, "field", &field, false)));
+        }
+        let there = whole(has(this.and_then(|t| t.get("fields")), &field).or(into_def.get("default")));
+        let Some(there) = there.filter(|v| *v >= 0) else {
+            return Some(Outcome::No(self.bad(i, "not_whole_number", at(self))));
+        };
+        let mut room = None;
+        if let Some(max) = into_def.get("max") {
+            match whole(Some(max)) {
+                Some(m) if m >= there => room = Some(m - there),
+                _ => return Some(Outcome::No(self.bad(i, "over_capacity", at(self)))),
+            }
+        }
+        let plain = |k: &str| k.split('@').next().unwrap_or(k).to_owned();
+        let actor = self.node(self.state.get("actor"));
+        let mut ids: Vec<String> = match actor.and_then(|a| a.get("hands")) {
+            Some(Value::Obj(h)) => h.iter().map(|(_, v)| v).collect::<Vec<_>>(),
+            Some(Value::Arr(h)) => h.iter().collect(),
+            _ => Vec::new(),
+        }
+        .into_iter()
+        .filter_map(Value::str)
+        .filter(|id| {
+            has(has(self.nodes(), id), "kind")
+                .and_then(Value::str)
+                .is_some_and(|k| plain(k) == plain(kind))
+        })
+        .map(str::to_owned)
+        .collect();
+        ids.sort();
+        ids.dedup();
+        let mut total: i128 = 0;
+        for id in &ids {
+            let node = has(self.nodes(), id);
+            let held_entry = self.entry_of(node);
+            let Some(def) = has(has(held_entry, "state"), &field).filter(|d| {
+                d.get("type").and_then(Value::str) == Some("int")
+                    && d.get("unit") == into_def.get("unit")
+            }) else {
+                continue;
+            };
+            let Some(v) = whole(has(node.and_then(|n| n.get("fields")), &field).or(def.get("default")))
+            else {
+                continue;
+            };
+            if !self.sees(audience_of(held_entry, &field, Some(def))) {
+                return Some(Outcome::Unknown(self.unknown(i, id, "field", &field, false)));
+            }
+            self.push(format!("{id}/field/{}", js_text(def.get("n"))), Value::Int(v));
+            let least = whole(def.get("min")).unwrap_or(0);
+            total = total.saturating_add((v - least).max(0));
+        }
+        self.push(
+            format!("{this_id}/field/{}", js_text(into_def.get("n"))),
+            Value::Int(there),
+        );
+        let amount = e.get("amount");
+        let asked = if amount.and_then(Value::str) == Some("room") {
+            match room {
+                Some(r) => Some(r),
+                None => return Some(Outcome::No(self.bad(i, "no_capacity", at(self)))),
+            }
+        } else if let Some(a @ Value::Obj(_)) = amount
+            && a.get("arg").is_some()
+        {
+            whole(has(self.args(), &js_text(a.get("arg"))))
+        } else {
+            whole(amount)
+        };
+        let Some(asked) = asked.filter(|a| *a >= 0) else {
+            let shown = amount.cloned().unwrap_or(Value::Null);
+            return Some(Outcome::No(self.bad(
+                i,
+                "not_whole_number",
+                vec![("amount".into(), shown)],
+            )));
+        };
+        let moved = asked.min(total);
+        if !enough
+            && let Some(room) = room
+            && moved > room
+        {
+            let detail = vec![
+                ("node".into(), Value::s(&this_id)),
+                ("field".into(), Value::s(&field)),
+                ("room".into(), Value::Int(room)),
+                ("amount".into(), Value::Int(moved)),
+            ];
+            return Some(Outcome::No(self.no("no_room", i, detail, Value::Null)));
+        }
+        if enough && moved < asked {
+            let detail = vec![
+                ("node".into(), Value::s(&js_text(self.state.get("actor")))),
+                ("field".into(), Value::s(&field)),
+                ("has".into(), Value::Int(moved)),
+                ("amount".into(), Value::Int(asked)),
+            ];
+            return Some(Outcome::No(self.no("not_enough", i, detail, Value::Null)));
+        }
+        None
     }
 
     /// The `fields` list of a `sum` or `any` need, when it names two or more.

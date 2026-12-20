@@ -120,7 +120,7 @@
     "give_back": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{"need": "unlinked", "link": "player", "end": "actor", "says": "player_leaves"}, {"need": "hand", "holds": "eden:table_hand", "says": "no_table_hand"}],
+      "needs": [{"need": "unlinked", "link": "player", "end": "actor", "says": "player_leaves"}, {"need": "hand", "holds": "eden:table_hand", "says": "no_table_hand"}, {"need": "room", "says": "no_room_for_hand"}],
       "steps": [],
       "effects": [
         {"change": "transfer", "field": "cards", "from": {"held": "eden:table_hand"}, "into": "this", "amount": 52, "event": "put_the_cards_back"},
@@ -192,6 +192,7 @@
     "already_playing": "you are playing at this table, one hand for one player: play the cards you hold, and draw_a_hand when that hand is empty; to be dealt in afresh, leave, then sit in",
     "player_leaves": "you are playing: leave gives your hand back to the pack",
     "kept_hand": "you still hold a hand of cards from a card table: sit_back_in sits you in with it; give_back returns it when the pack has room",
+    "no_room_for_hand": "the pack has no room for all the cards you hold, and a hand goes back whole: sit_back_in sits you in with it to play them",
     "no_table_hand": "you hold no hand from a card table: pick one up to give it back",
     "round_on": "a round is on: play your card on your turn",
     "no_round": "no round is on: deal first",

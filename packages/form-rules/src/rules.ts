@@ -1028,6 +1028,11 @@ export function decide(input: Input): Verdict {
     const transfers = (form!.effects ?? []).filter((e) => e && e.change === 'transfer');
     if (!transfers.length) return { ok: false, no: bad(i, 'no_transfer') };
     for (const e of transfers) {
+      if (e.from && typeof e.from === 'object' && has(e.from, 'held')) {
+        const out = heldMoves(i, which, e);
+        if (out) return out;
+        continue;
+      }
       const m = measure(kinds, nodes, act.this, args, e, state.now_us);
       if ('bad' in m) return { ok: false, no: bad(i, m.bad, m.detail) };
       for (const [node, def] of [[m.from, m.fromDef], [m.into, m.intoDef]] as const) {
@@ -1045,6 +1050,48 @@ export function decide(input: Input): Verdict {
       }
     }
     return { ok: true };
+  }
+
+  // #8880: a transfer out of what the actor holds of a kind into this thing (`"from": {"held": <kind>}`), measured as
+  // the effect moves it: every thing of that kind in its hands with the field, in the target's unit, counts as one
+  // amount above its least. `room` refuses a move that would not fit whole, so nothing is moved in part.
+  function heldMoves(i: number, which: 'room' | 'enough', e: Effect): Outcome | null {
+    const kind = (e.from as { held?: unknown }).held, field = typeof e.field === 'string' ? e.field : '';
+    if (typeof kind !== 'string' || e.into !== 'this' || has(e, 'into_field')) return { ok: false, no: bad(i, 'malformed_transfer', {}) };
+    const intoDef = has(entry!.state, field) ? entry!.state![field] : undefined;
+    if (!intoDef || intoDef.type !== 'int') return { ok: false, no: bad(i, 'no_such_field', { node: act.this, field }) };
+    if (!sees(audienceOf(entry!, field, intoDef))) return { ok: 'unknown', unknown: { verdict: 'unknown', need: i, node: act.this, field, read } };
+    const there = has(self!.fields, field) ? self!.fields![field] : intoDef.default;
+    if (!whole(there) || there < 0) return { ok: false, no: bad(i, 'not_whole_number', { node: act.this, field }) };
+    let room: number | null = null;
+    if (has(intoDef, 'max')) {
+      if (!whole(intoDef.max) || intoDef.max < there) return { ok: false, no: bad(i, 'over_capacity', { node: act.this, field }) };
+      room = intoDef.max - there;
+    }
+    const plain = (k: unknown) => (typeof k === 'string' ? k.split('@')[0] : null);
+    const h = actor?.hands && typeof actor.hands === 'object' ? actor.hands : {};
+    const ids = [...new Set(Object.values(h).filter((id): id is string => typeof id === 'string' && has(nodes, id) && plain(nodes[id].kind) === plain(kind)))].sort();
+    let total = 0;
+    for (const id of ids) {
+      const k = nodes[id].kind, def = k && has(kinds, k) && has(kinds[k].state, field) ? kinds[k].state![field] : undefined;
+      if (!def || def.type !== 'int' || def.unit !== intoDef.unit) continue;
+      const v = has(nodes[id].fields, field) ? nodes[id].fields![field] : def.default;
+      if (!whole(v)) continue;
+      if (!sees(audienceOf(kinds[k!], field, def))) return { ok: 'unknown', unknown: { verdict: 'unknown', need: i, node: id, field, read } };
+      read.push([`${id}/field/${def.n}`, v]);
+      total += Math.max(0, v - (whole(def.min) ? def.min : 0));
+    }
+    read.push([`${act.this}/field/${intoDef.n}`, there]);
+    let asked: unknown = e.amount;
+    if (e.amount === 'room') {
+      if (room === null) return { ok: false, no: bad(i, 'no_capacity', { node: act.this, field }) };
+      asked = room;
+    } else if (e.amount && typeof e.amount === 'object' && has(e.amount, 'arg')) asked = args[(e.amount as { arg: string }).arg];
+    if (!whole(asked) || asked < 0) return { ok: false, no: bad(i, 'not_whole_number', { amount: e.amount ?? null }) };
+    const moved = Math.min(asked, total);
+    if (which === 'room' && room !== null && moved > room) return { ok: false, no: { verdict: 'no', reason: 'no_room', need: i, detail: { node: act.this, field, room, amount: moved }, fix: null, read } };
+    if (which === 'enough' && moved < asked) return { ok: false, no: { verdict: 'no', reason: 'not_enough', need: i, detail: { node: state.actor, field, has: moved, amount: asked }, fix: null, read } };
+    return null;
   }
 
   function link(n: Need, i: number, wantLinked: boolean): Outcome {
