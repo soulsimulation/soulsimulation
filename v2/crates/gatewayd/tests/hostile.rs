@@ -671,26 +671,3 @@ async fn i9071_nothing_but_a_view_sign_in_passes_the_frame() {
         "a renewal with another key"
     );
 }
-
-#[tokio::test]
-async fn dbg9081_text_on_view() {
-    const KEY: [u8; 32] = [0x5a; 32];
-    let (gw, url) = start("dbg-view-text", Tokens::default()).await;
-    let _ = gw.view_key.set(ViewKey::new(KEY));
-    let body = format!("view.{}.{}", gatewayd::unix_now() + 60, soul(1).to_text());
-    let token = format!("{body}.{}", to_hex(&ViewKey::new(KEY).mac(body.as_bytes())));
-    for (label, msg) in [
-        ("text5000", Message::Text("x".repeat(5000).into())),
-        ("bin5000", Message::Binary(vec![0xA5u8; 5000].into())),
-        ("text64k", Message::Text("x".repeat(65536).into())),
-    ] {
-        let mut page = connect(&url, &token).await;
-        let sent = page.send(msg).await;
-        println!("DBG {label} sent {:?}", sent.is_ok());
-        for _ in 0..6 {
-            let m = tokio::time::timeout(Duration::from_secs(3), page.next()).await;
-            println!("DBG {label} got {:?}", m.as_ref().map(|o| o.as_ref().map(|r| r.as_ref().map(|m| match m { Message::Text(t) => format!("text {}", &t[..t.len().min(80)]), Message::Binary(b) => format!("bin {}", b.len()), other => format!("{other:?}") }).map_err(|e| e.to_string()))));
-            if !matches!(m, Ok(Some(Ok(_)))) { break; }
-        }
-    }
-}

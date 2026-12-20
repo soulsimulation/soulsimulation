@@ -272,8 +272,9 @@ async fn next_binary(socket: &mut WebSocket) -> Option<Vec<u8>> {
 
 /// A socket sent what could not be read (O8, #2805): it is closed with the reason, [`MESSAGE_TOO_BIG`] for a message
 /// over [`MESSAGE_MOST`], else [`FRAME_UNREADABLE`], if it can still take a frame. One already gone takes nothing; the
-/// send is bounded either way. It then reads on for the client's close, as [`close_by_name`] does (#9081: a page's view
-/// socket was dropped at once, and the reset took the close with it).
+/// send is bounded either way. #9081: the socket is then held up to [`CLOSE_LINGER`] while its client reads the close
+/// and answers: the message's rest is never read, so the drop is a reset, which took the close with it (a page's view
+/// socket sent 5 KB was told nothing, 3 runs of 3).
 async fn unreadable(socket: &mut WebSocket, e: &axum::Error) {
     // tungstenite's `Error::Capacity` (axum's error shows its inner one): the message's length was over the limit.
     let (code, reason) = if e.to_string().starts_with("Space limit exceeded") {
@@ -285,7 +286,22 @@ async fn unreadable(socket: &mut WebSocket, e: &axum::Error) {
         code,
         reason: reason.into(),
     };
-    close_by_name(socket, None, close, VIEW_BEHIND_GRACE).await;
+    let told =
+        tokio::time::timeout(VIEW_BEHIND_GRACE, socket.send(Message::Close(Some(close)))).await;
+    if !matches!(told, Ok(Ok(()))) {
+        return;
+    }
+    // Its client's close cannot be read past the unread message: held until it ends the socket, or the linger does.
+    let _ = tokio::time::timeout(CLOSE_LINGER, async {
+        loop {
+            match socket.recv().await {
+                Some(Ok(Message::Close(_))) | None => break,
+                Some(Ok(_)) => {}
+                Some(Err(_)) => std::future::pending::<()>().await,
+            }
+        }
+    })
+    .await;
 }
 
 async fn send(socket: &mut WebSocket, frame: Vec<u8>) -> bool {
