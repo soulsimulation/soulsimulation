@@ -513,10 +513,16 @@ pub fn judge_ground(
                 for s in all.into_iter().rev().filter(|s| *s != slot) {
                     due.first((thing, s), why.start);
                 }
-                let Some(at) = slots.place_in(thing, slot).cloned() else {
+                let Some(now) = slots.place_in(thing, slot).cloned() else {
                     continue;
                 };
-                let (g, n) = ground_looked(town, &at);
+                // #8943: a place the read again left as it was has the ground just looked at for it, as the town is
+                // the same; its looks are charged again, so the tick judges what it judged before.
+                let (g, n) = if now == at {
+                    (ground, n)
+                } else {
+                    ground_looked(town, &now)
+                };
                 (ground, spent) = (g, spent.saturating_add(n));
             }
         }
