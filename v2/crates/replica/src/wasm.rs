@@ -1297,6 +1297,8 @@ struct Held {
     kind: Rc<str>,
     parent: Option<Id>,
     doorway: bool,
+    /// #9050: the entry it borrows (field 27), whose places it has too.
+    borrows: Option<Rc<str>>,
     /// The fields asked for by number, as the copy holds them (the fields a rows operation merges into).
     fields: BTreeMap<u64, Value>,
     /// A `souls:kind` node's full name and record (#3697).
@@ -1321,6 +1323,8 @@ struct SeenNode {
     owned: Vec<Id>,
     /// The link its field 7 names.
     link: Option<Id>,
+    /// #9050: the entry it borrows (field 27).
+    borrows: Option<Rc<str>>,
     definition: Option<(String, Vec<u8>)>,
     /// The record the definition's entry was read from, when it is a big field: the definition counts while that
     /// record is held, as [`Copy::field`] reads it.
@@ -1375,6 +1379,13 @@ fn seen_of(copy: &Copy, m: &BTreeMap<u64, Value>) -> Result<(Seen, bool), String
         Some(Value::Map(fields)) => fields.get(&7).and_then(|v| read_id(v).ok()),
         _ => None,
     };
+    let borrows = match m.get(&6) {
+        Some(Value::Map(fields)) => match fields.get(&crate::tree::F_BORROWS) {
+            Some(Value::Text(e)) => Some(Rc::from(e.as_str())),
+            _ => None,
+        },
+        _ => None,
+    };
     let (mut definition, mut entry_record, mut keep) = (None, None, true);
     if let Some(Value::Map(fields)) = m.get(&6)
         && defined::is_definition(&kind)
@@ -1397,6 +1408,7 @@ fn seen_of(copy: &Copy, m: &BTreeMap<u64, Value>) -> Result<(Seen, bool), String
         below: hashes(m.get(&10)),
         owned,
         link,
+        borrows,
         definition,
         entry_record,
     };
@@ -1468,6 +1480,7 @@ fn held(
                     kind: n.kind.clone(),
                     parent: n.parent,
                     doorway: false,
+                    borrows: n.borrows.clone(),
                     fields,
                     definition,
                 };
@@ -1640,6 +1653,8 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
     let mut definitions_gone: Vec<(usize, String)> = Vec::new();
     // Each name placed so far, with its kind and parent, and every node the batch has removed.
     let mut new: BTreeMap<u64, (String, Ref)> = BTreeMap::new();
+    // #9050: the entry each name placed so far borrows (its field 27), as `nodes` holds a held node's.
+    let mut new_borrows: BTreeMap<u64, String> = BTreeMap::new();
     let mut links = BTreeSet::new();
     let mut doorways: BTreeSet<Ref> = nodes
         .iter()
@@ -1682,6 +1697,19 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                 None => Some(&pk.children),
             };
             if list.is_some_and(|l| takes(l, plain(child), &ck.owner)) {
+                return Ok(());
+            }
+            // #9050: a slot the parent borrows (field 27) takes what the entry's slot lists, as the world's write and
+            // commit judge it (`tree::Rules`'s slot list): its own slot's list and the borrowed entry's.
+            let borrows = match at {
+                Ref::Node(id) => nodes.get(&id).and_then(|h| h.borrows.as_deref()),
+                Ref::New(n) => new_borrows.get(&n).map(String::as_str),
+            };
+            if let (Some(s), Some(entry)) = (slot, borrows)
+                && crate::tree::lent_by(kinds, entry)
+                    .and_then(|k| k.slots.get(&s))
+                    .is_some_and(|l| takes(l, plain(child), &ck.owner))
+            {
                 return Ok(());
             }
             let d = format!(
@@ -1994,6 +2022,9 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                 ..
             } => {
                 new.insert(*name, (kind.as_str().to_owned(), *parent));
+                if let Some(Value::Text(e)) = placed.get(&crate::tree::F_BORROWS) {
+                    new_borrows.insert(*name, e.as_str().to_owned());
+                }
                 if placed.get(&7).is_some_and(|v| read_id(v).is_ok()) {
                     doorways.insert(Ref::New(*name));
                 }

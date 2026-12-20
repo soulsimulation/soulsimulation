@@ -204,6 +204,7 @@ fn rules(souls: &[Id]) -> Rules {
         souls: souls.iter().copied().collect(),
         audiences: BTreeMap::new(),
         plain: Default::default(),
+        lends: Default::default(),
     }
 }
 

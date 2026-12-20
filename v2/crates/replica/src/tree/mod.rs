@@ -28,7 +28,7 @@ mod check;
 mod orphan_tests;
 mod seal;
 
-pub use check::Rules;
+pub use check::{F_BORROWS, Rules, lent_by};
 pub use seal::{BIG_FIELD, CHUNK, CHUNK_KEY, CHUNKED, FIELD_APART, FIELDS_APART, Sealed};
 
 use crate::effects::{
