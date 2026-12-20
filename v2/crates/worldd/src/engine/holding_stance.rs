@@ -188,7 +188,12 @@ impl Approach<'_> {
         let (at, face) = match self.said {
             Some((places, side)) => {
                 let said = places[usize::from(grip.hands[0].x >= 0)];
-                grips::stance_said(&grip, build.size, said, if side == 0 { said.z } else { side })?
+                grips::stance_said(
+                    &grip,
+                    build.size,
+                    said,
+                    if side == 0 { said.z } else { side },
+                )?
             }
             None => grips::stance_for(&grip, build.size)?,
         };
@@ -357,7 +362,13 @@ impl Engine {
         let kind = node.kind().as_str();
         let entry = self.entries.get(replica::world_model::plain(kind))?;
         let [left, right] = replica::kinds::crew::Crew::read(entry).ok()??.hold_mm?;
-        let um = |p: [i64; 3]| Some(Vec3::new(p[0].checked_mul(1000)?, 0, p[2].checked_mul(1000)?));
+        let um = |p: [i64; 3]| {
+            Some(Vec3::new(
+                p[0].checked_mul(1000)?,
+                0,
+                p[2].checked_mul(1000)?,
+            ))
+        };
         let places = [um(left)?, um(right)?];
         let side = match node.parent().filter(|&p| p != ground) {
             Some(seat) => {

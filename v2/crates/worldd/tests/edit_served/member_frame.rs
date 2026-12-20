@@ -110,7 +110,11 @@ fn setup_hold(
     );
     std::fs::write(plan, e.to_json()).unwrap();
     if let Some([l, r]) = hold {
-        let path = entries.join(if shade { "timber_bent.json" } else { "rack_upright.json" });
+        let path = entries.join(if shade {
+            "timber_bent.json"
+        } else {
+            "rack_upright.json"
+        });
         let mut e = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let said = format!(r#"{{"hold_mm": [{l:?}, {r:?}]}}"#);
         set(&mut e, "crew", json::parse(&said).unwrap());
@@ -274,23 +278,25 @@ fn held_where_said(tag: &str, shade: bool, half_width: i64, [along, out]: [i64; 
     let b = setup_hold(tag, shade, false, 1, (64, -31), false, Some(hold));
     let (b, child) = reach(b, half_width, Some(hold));
     let w = &b.w;
-    let (_, holders) =
-        grips_said(w, child, |p, h| p == sim::activity::carry::grips::HELD && !h.is_empty());
+    let (_, holders) = grips_said(w, child, |p, h| {
+        p == sim::activity::carry::grips::HELD && !h.is_empty()
+    });
     let site = where_is(w, b.part).0.expect("seated in its place");
     let wanted = |feet: Vec3| {
         let (copy, _) = served_copy(w);
         let t = copy.tree();
-        let at = sim::ground::scene::xform_to(
-            t,
-            t.handle(b.part).unwrap(),
-            t.handle(w.ground).unwrap(),
-        )
-        .unwrap();
+        let at =
+            sim::ground::scene::xform_to(t, t.handle(b.part).unwrap(), t.handle(w.ground).unwrap())
+                .unwrap();
         let seat = where_is(w, site).2;
         // The part's own x and z on the plan, and the side of its plane away from what it is seated in.
         let [x, z] = [Vec3::new(M, 0, 0), Vec3::new(0, 0, M)].map(|v| at.rot.rotate(v).unwrap());
         let dot = |d: Vec3, v: Vec3| (d.x * v.x + d.z * v.z) / M;
-        let side = if dot(at.pos.minus(seat).unwrap(), z) < 0 { -1 } else { 1 };
+        let side = if dot(at.pos.minus(seat).unwrap(), z) < 0 {
+            -1
+        } else {
+            1
+        };
         let d = feet.minus(at.pos).unwrap();
         let (fx, fz) = (dot(d, x), dot(d, z));
         let goal = (fx.signum() * along * 1_000, side * out * 1_000);
