@@ -2860,7 +2860,8 @@ impl Slots {
                 b.pose.position,
                 Vec3::new(at.point.x + d.x, 0, at.point.z + d.z),
             );
-            (b.pose.frame.node == at.floor && len >= STEP_OFF_MIN).then(|| whole_ticks(walk_glide_time(len)))
+            (b.pose.frame.node == at.floor && len >= STEP_OFF_MIN)
+                .then(|| whole_ticks(walk_glide_time(len)))
         };
         let paced = climb
             .as_ref()
