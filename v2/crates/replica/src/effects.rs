@@ -1731,12 +1731,37 @@ impl State {
             .map_or_else(|| refuse("node-missing", show(id)), Ok)
     }
 
+    /// #8942: an id held in flight is not fresh either, node or link, as the tree's: a return brings it back.
     fn fresh(&self, id: Id) -> R<()> {
-        if self.nodes.contains_key(&id) || self.links.contains_key(&id) {
+        let flying = || {
+            self.in_flight
+                .values()
+                .any(|f| f.nodes.contains_key(&id) || f.links.contains_key(&id))
+        };
+        if self.nodes.contains_key(&id) || self.links.contains_key(&id) || flying() {
             refuse("id-duplicate", show(id))
         } else {
             Ok(())
         }
+    }
+
+    /// #8942: a remove or a settle takes nodes out of this zone for good, so it is refused (`flight-open`) while one of
+    /// them is the node a flight still open here left (`but` aside): that flight's settle or return is its entry.
+    fn no_flight_from(&self, gone: impl Fn(Id) -> bool, but: Option<Id>) -> R<()> {
+        for (id, f) in &self.in_flight {
+            let from = f
+                .nodes
+                .get(&f.root)
+                .and_then(|n| n.parent)
+                .unwrap_or(self.root);
+            if Some(*id) != but && gone(from) {
+                return refuse(
+                    "flight-open",
+                    format!("{} is the old parent of flight {}", show(from), show(*id)),
+                );
+            }
+        }
+        Ok(())
     }
 
     /// How many ancestors `id` has, walked up with a loop; more than T2's 32 is refused, and so is a chain that
@@ -1885,6 +1910,9 @@ impl State {
                     .and_then(|n| n.parent)
                     .unwrap_or(self.root);
                 own.check(from)?;
+                if let TransferRec::Settle { .. } = t {
+                    self.no_flight_from(|n| f.nodes.contains_key(&n), Some(id))?;
+                }
                 let f = self
                     .in_flight
                     .remove(&id)
@@ -1949,6 +1977,7 @@ impl State {
                     return refuse("remove-root", show(*node));
                 }
                 let gone = self.subtree(*node)?;
+                self.no_flight_from(|n| gone.contains(&n), None)?;
                 self.nodes.retain(|id, _| !gone.contains(id));
                 for link in self.links.touching(&gone) {
                     self.links.remove(&link);

@@ -17,7 +17,7 @@ the log (K4), the in-memory tree (K2), applying and querying at speed (R1) and v
 2. **An entry applies in order, all or none,** and so does a part: one refusal leaves the state as it was, and every
    refusal has a name (`node-missing`, `not-own-node`, `crosses-nodes`, `audience-mismatch`, `parent-missing`,
    `id-duplicate`, `frame-mismatch`, `tree-cycle`, `depth-over-limit`, `remove-root`, `link-missing`,
-   `link-owner-not-node`, `kind-not-in-header`, `transfer-missing`, `arrive-not-here`, `arrive-parent-missing`,
+   `link-owner-not-node`, `kind-not-in-header`, `transfer-missing`, `arrive-not-here`, `arrive-parent-missing`, `flight-open`,
    `timer-missing`, `header-mismatch`, `schema-unknown`, `sequence-gap`, `change-unknown`, `record-unknown`,
    `int-out-of-range`, `not-canonical`, `name-not-pinned`, `text-not-a-name`, `not-a-record`, `encoding`, and T4's
    pose refusals such as `island-reserved` and `orientation-not-canonical`).
@@ -140,7 +140,10 @@ the log (K4), the in-memory tree (K2), applying and querying at speed (R1) and v
       rule 6. A transfer id arrives once: a second arrive changes nothing.
     - settle `{1: 3, 2: transfer}`: the other zone's arrive is durable; the subtree is gone from here.
     - return `{1: 4, 2: transfer, 3: reason}`: that arrive was refused, for the named reason; the subtree is back
-      where it stood. Settle and return are the entries of the node the subtree left.
+      where it stood. Settle and return are the entries of the node the subtree left, so that node stays while the
+      flight is open: its remove, a remove of an ancestor and the settle of a flight that carries it are refused
+      (`flight-open`, #8942). Ending the flight instead would drop a subtree whose fate elsewhere is not yet known.
+    - An id held in flight, a node's or a link's, is not fresh (`id-duplicate`): the return brings it back.
 15. **A pending timer is state, written by a timer record** (body 11), never only by an event: set `{1: 1, 2: timer,
     3: due, 4: name}` (due at a world time in T5's microseconds; the name says what it is for) and clear `{1: 2,
     2: timer}` (fired or cancelled), both by the entry of the node that owns it. It survives a restart and an idle
