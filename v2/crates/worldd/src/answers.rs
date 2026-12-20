@@ -4815,19 +4815,6 @@ impl Clock {
                 }
                 checked = Err(reason.into());
             }
-            // #8920: the hiding rule asked again of a prepared lift's or take's load: shut away in a closed container
-            // while the walkers' maps were prepared, it is not lifted. It ends as a thing not in the world, in the
-            // intake's words, and the prepared carry is cancelled as for any refusal here.
-            if let Some(gone) = members.iter().find_map(|m| self.hidden_prepared(m)) {
-                if let Ok(Some(pm)) = &mut checked {
-                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
-                }
-                checked = Err(Refusal {
-                    name: "thing-missing",
-                    detail: acts::gone_words(gone),
-                }
-                .into());
-            }
             // #8800: a carrier may have taken something up since the lift's check.
             if let (Some(engine), Some(b)) = (&self.engine, &self.bodies)
                 && let Some(full) = members.iter().find_map(|m| {
@@ -4852,6 +4839,20 @@ impl Clock {
                     kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
                 }
                 checked = Err(used.into());
+            }
+            // #8920: the hiding rule asked again of a prepared lift's or take's load: shut away in a closed container
+            // while the walkers' maps were prepared, it is not lifted. It ends as a thing not in the world, in the
+            // intake's words, and the prepared carry is cancelled as for any refusal here. Asked last (#8969), so no
+            // later check's words (hands full, a place taken) are said of a load out of sight.
+            if let Some(gone) = members.iter().find_map(|m| self.hidden_prepared(m)) {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                }
+                checked = Err(Refusal {
+                    name: "thing-missing",
+                    detail: acts::gone_words(gone),
+                }
+                .into());
             }
             // The walkers' map takes the part as they see it (`town_part`), the replica the whole part.
             let town = checked
@@ -5816,7 +5817,7 @@ impl Clock {
     fn hidden_named(&self, taken: &Taken) -> Option<Id> {
         match taken {
             Taken::SetDown(a) => self.first_hidden(a.body, a.named().into_iter().flatten(), None),
-            Taken::Engine(a) => self.hidden_acted(a),
+            Taken::Engine(a) => self.hidden_acted(a, true),
             _ => None,
         }
     }
@@ -5828,25 +5829,50 @@ impl Clock {
     /// Leaving, declining, a crew's set-down, and a holder's lower or unseat of the part its crew holds are never
     /// asked: a Soul may always let go. Asked at intake and again each time the act runs (#8921): a held act run
     /// again, a lift whose way came back.
-    fn hidden_acted(&self, a: &engine::Act) -> Option<Id> {
+    ///
+    /// #8969: a leave, a decline, a crew's set-down and turn, and a carrier's steering are asked of one who has no part
+    /// in what they aim at (no member, not asked, not aboard), at `intake` only: such a Soul holds nothing there, and
+    /// a hidden thing answers it as one that never was. One with a part in it is never asked, nor is an act that runs
+    /// again (its asker may have let go since).
+    fn hidden_acted(&self, a: &engine::Act, intake: bool) -> Option<Id> {
         let tree = self.replica.tree();
         let held = a.target.and_then(|crew| {
             self.engine
                 .as_ref()
                 .and_then(|e| e.held_by_crew_of(tree, crew, a.body))
         });
-        let (given, aimed) = a.named(held.as_deref());
+        let part = self.engine.as_ref().is_none_or(|e| e.takes_part(tree, a));
+        let aboard = matches!(
+            a.verb,
+            engine::Verb::Steer | engine::Verb::Land | engine::Verb::Stop
+        ) && self.bodies.as_ref().is_some_and(|b| {
+            b.slots
+                .seated()
+                .iter()
+                .any(|&(body, thing, _)| body == a.body && Some(thing) == a.target)
+        });
+        let (given, aimed) = a.named(held.as_deref(), !intake || part || aboard);
         // The engine's own answer comes first for an activity or an offer it knows that has no node: an open offer
         // without one, or one ended with its withdrawn kind (`kind-withdrawn`, a fact its Soul needs). One with a node
         // is asked the hiding rule first, and an id nothing knows is a thing not in the world.
-        let joins = matches!(
-            a.verb,
-            engine::Verb::Join | engine::Verb::Accept | engine::Verb::Start
-        );
+        // #8969: an offer with no node is where it was made, and the rule is asked of that place; one ended with its
+        // kind is not there for a body it never asked. A join and a start are of activities, which have nodes.
         let aimed = aimed.filter(|t| {
-            !(joins
-                && tree.handle(*t).is_none()
-                && self.engine.as_ref().is_some_and(|e| e.knows_activity(*t)))
+            let known = tree.handle(*t).is_none()
+                && self.engine.as_ref().is_some_and(|e| e.knows_activity(*t));
+            if !known {
+                return true;
+            }
+            if matches!(a.verb, engine::Verb::Join | engine::Verb::Start) {
+                return false;
+            }
+            let at = self.engine.as_ref().and_then(|e| e.offered_at(*t));
+            match at {
+                Some(place) => {
+                    tree.handle(place).is_none() || self.forms.hides_from(tree, place, a.body)
+                }
+                None => !part,
+            }
         });
         self.first_hidden(a.body, given, aimed)
     }
@@ -8081,7 +8107,7 @@ impl Clock {
             // #8921: the hiding rule asked again as the act runs: a held act run again, or a lift whose way came back,
             // may name a thing shut away since its intake. It ends as not there, as at intake; nothing it names has
             // moved, and the way it waited for is dropped.
-            if let Some(gone) = self.hidden_acted(&a) {
+            if let Some(gone) = self.hidden_acted(&a, false) {
                 if let Some(e) = self.engine.as_mut() {
                     e.way_late(a.id);
                 }

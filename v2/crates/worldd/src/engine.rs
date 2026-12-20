@@ -8502,6 +8502,25 @@ impl Engine {
         self.activities.knows(id)
     }
 
+    /// #8969: whether the asker of `a` has a part in what it is aimed at: a member of that activity, the maker of that
+    /// offer or one it asks, or (a leave) a worker under that request. Such a Soul is never asked the hiding rule to
+    /// let go of it. An act aimed at nothing has its own answer.
+    pub fn takes_part(&self, tree: &Tree, a: &Act) -> bool {
+        let Some(target) = a.target else {
+            return true;
+        };
+        self.activities.has_part(target, a.body)
+            || (a.verb == Verb::Leave
+                && (self.activities.holder(a.body) == Some(target)
+                    || self.leave_child(tree, a).is_some()))
+    }
+
+    /// #8969: the place an open offer with no node of its own was made at ([`Engine::knows_activity`]): the hiding
+    /// rule is asked of that place.
+    pub fn offered_at(&self, offer: Id) -> Option<Id> {
+        self.activities.offered_at(offer)
+    }
+
     /// #8920: the load a prepared lift or take moves into its crew's slot, for the hiding rule asked again just before
     /// its commit. `None` for every other step: a landing, a seating, a part laid down, and a raise's or a lowering's
     /// own commits let go of a load or keep holding it.
