@@ -1132,17 +1132,28 @@ impl Load {
     /// the clock.
     pub fn way_to(&self, fixed: &Fixed, front: Xz, back: Xz, to: Xz) -> R<Option<Vec<turn::Ends>>> {
         let span = len([front[0] - back[0], front[1] - back[1]]);
-        let Err(straight) = sweep_load(&[back, front, to], fixed, self, span) else {
-            return Ok(None);
+        let met = match sweep_met(&[back, front, to], fixed, self, span) {
+            Ok(Ok(_)) => return Ok(None),
+            Ok(Err(met)) => Some(met),
+            // A way shorter than the carriers stand apart is not swept; the search answers it.
+            Err(_) => None,
         };
         // #8885: when no way that turns it is found either, the refusal also says what the straight way met, with
-        // both heights: the load's as carried and the box's.
+        // both heights, the load's as carried and the box's: short, so the whole fits an answer's detail.
         turn::turn_way(self, fixed, front, back, to, turn::BUDGET)
             .map(Some)
-            .map_err(|r| match r.name {
-                "carry-load-blocked" | "carry-unproven" => Refusal {
+            .map_err(|r| match (r.name, &met) {
+                ("carry-load-blocked" | "carry-unproven", Some(m)) => Refusal {
                     name: r.name,
-                    detail: format!("{}; straight on, {}", r.detail, straight.detail),
+                    detail: format!(
+                        "{}; straight on, the load, from {} to {} mm above the floor, meets the box at ({}, {}) mm, {}",
+                        r.detail,
+                        m.held[0] / 1000,
+                        m.held[1] / 1000,
+                        m.fixed[0][0] / 1000,
+                        m.fixed[0][1] / 1000,
+                        span_words(m.span)
+                    ),
                 },
                 _ => r,
             })
@@ -1697,14 +1708,35 @@ fn span_words([lo, hi]: [i64; 2]) -> String {
     }
 }
 
+/// Where a sweep's load first met a fixed box: how far along the route, its outline there and the heights it spans
+/// as it is carried, the box and its heights.
+struct Met {
+    along: i64,
+    load: Quad,
+    held: [i64; 2],
+    fixed: Quad,
+    span: [i64; 2],
+}
+
 /// [`sweep`] for `load`, its carriers `span` µm apart (0.135 C2), as it is carried ([`Load::as_held`]).
 pub fn sweep_load(path: &[Xz], fixed: &Fixed, load: &Load, span: i64) -> R<u64> {
+    sweep_met(path, fixed, load, span)?.map_err(|m| Refusal {
+        name: "carry-board-clips",
+        detail: format!(
+            "{} mm along the route, {}",
+            m.along / 1000,
+            met_words("load", &m.load, m.held, &m.fixed, m.span)
+        ),
+    })
+}
+
+/// [`sweep_load`], its first meeting as what was compared ([`Met`]) for the caller to say.
+fn sweep_met(path: &[Xz], fixed: &Fixed, load: &Load, span: i64) -> R<Result<u64, Met>> {
     // #8885: the shape as it is carried, its own rectangle on the plan and the heights from its foot to its top,
     // joined with a walking body's: every box a body meets stops it as before, and so does a lintel over a body's
     // head that the load reaches, or a low box its foot does.
     let (plan, held) = load.as_held()?;
     let band = [held[0].min(BODY_LOW * 1000), held[1].max(BODY_HIGH * 1000)];
-    let load = &plan;
     let total: i64 = path
         .windows(2)
         .map(|w| len([w[1][0] - w[0][0], w[1][1] - w[0][1]]))
@@ -1716,20 +1748,19 @@ pub fn sweep_load(path: &[Xz], fixed: &Fixed, load: &Load, span: i64) -> R<u64> 
     let mut along = span;
     loop {
         let lead = at(path, along);
-        let q = outline(lead, trail(path, along, span), load);
+        let q = outline(lead, trail(path, along, span), &plan);
         if let Some((f, span_of)) = fixed.hit_span(&q, band, &[]) {
-            return refuse(
-                "carry-board-clips",
-                format!(
-                    "{} mm along the route, {}",
-                    (along - span) / 1000,
-                    met_words("board", &q, held, f, span_of)
-                ),
-            );
+            return Ok(Err(Met {
+                along: along - span,
+                load: q,
+                held,
+                fixed: *f,
+                span: span_of,
+            }));
         }
         poses += 1;
         if along >= total {
-            return Ok(poses);
+            return Ok(Ok(poses));
         }
         along = (along + SWEEP_STEP).min(total);
     }

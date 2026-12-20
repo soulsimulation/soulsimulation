@@ -223,6 +223,22 @@ fn a_way_under_a_box_lower_than_the_load_as_carried_is_refused_before_the_lift()
         "{}",
         why.detail
     );
+    // The whole of it fits an answer's detail, far from the origin too.
+    let far = |p: [i64; 2]| [p[0] - 400 * M, p[1] - 80 * M];
+    let far_deck = Fixed::with_heights(
+        vec![rect(-500 * M, -500 * M, 500 * M, 500 * M)],
+        vec![[1_900_000, 2_200_000]],
+    );
+    let why = flight
+        .way_to(&far_deck, far(front), far(back), far(to))
+        .expect_err("refused");
+    assert!(
+        why.detail.len() <= replica::intents::DETAIL_MOST
+            && why.detail.ends_with("from 1900 to 2200 mm above the floor"),
+        "{} bytes: {}",
+        why.detail.len(),
+        why.detail
+    );
     // Controls: a deck over its top, and no deck, are a straight way.
     let high = Fixed::with_heights(
         vec![rect(-50 * M, -50 * M, 50 * M, 50 * M)],
