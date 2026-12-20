@@ -4,7 +4,8 @@
 use archive::{changes, script};
 
 /// The whole store of random histories, live, over a restart and made again: the sums are of the build that searched
-/// every link for each change (main at f504917afa). History 5 is left out: from main's engine
+/// every link for each change (main at f504917afa), moved by #8861 alone: its bundles leave out what is in the closed
+/// kind, and with the bundler not keeping them the old sums came back. History 5 is left out: from main's engine
 /// it did not finish in four minutes (see #8851).
 #[test]
 fn random_histories_are_archived_as_when_every_link_was_searched() {
@@ -26,8 +27,8 @@ fn random_histories_are_archived_as_when_every_link_was_searched() {
 }
 
 const SUMS: [&str; 4] = [
-    "5dbf282103f66c10e1132178b58e8525427adc289582ff45f2417ffbc493e335",
-    "2500546adc87f2dfbe072b5c669c9e16cfb9b1f9d98f76db66e49b8d7f31caf6",
-    "3d77b67d32f1d1b624102fd59e35e470d79347aa97c1394f223b7bdecfee28ea",
-    "9d1aed216ea543fc4550ac73e00c2804d263172278c33ed7fcdeee966a34324d",
+    "a3059eee1c9966572910cdf6aee946f7962e79f14b69500bb28a2dfd9d1f919a",
+    "acb019f3f4d3535bf95bbb74244e399598a48d6d60216382e2dab6f67ad0376e",
+    "ad03e5facf84f00e663fa7506361b2a522bc95b43952c74d10602333281445fb",
+    "2471c99f851988234e3a39361298641fc659a4e4b227b32093db2718fc154f31",
 ];
