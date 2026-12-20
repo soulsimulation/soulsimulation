@@ -1602,6 +1602,12 @@ fn speech_full(
                     },
                     rest: Rest::new(),
                 });
+                // Handling a thing is the speaker's own entry: its actor is the speaker's Soul.
+                if touch.is_some()
+                    && let Some(&soul) = souls.get(&by)
+                {
+                    e.envelope.actor = Actor::Soul(soul);
+                }
                 e.body = Body::Changes(touch.into_iter().collect());
                 let mut ev = said.event();
                 if let Some(to) = to {
@@ -2143,8 +2149,10 @@ fn i8719_a_line_said_to_a_thing_is_not_heard_and_tells_nothing_of_a_hidden_one()
     assert_eq!(told, [(Some(1), Some(false)); 4], "{:?}", got[&a]);
 }
 
-/// #8719: a Soul hiding in a closed thing still hears a line said to it in reach, and the speaker, who does not see it,
-/// is told it did not hear (#8962), as of one out of reach, and the count of hearers is the plain line's.
+/// #8719: a Soul hiding in a closed thing still hears a line said to it in reach. In a conversation only its name
+/// reaches it: the speaker, who does not see it, is told it did not hear, as of one out of reach, and the count of
+/// hearers is the plain line's. In none, the line reaches it by the say's reach and counts it, and the copy says it
+/// heard, as of one in the open (#8962).
 #[test]
 fn i8719_a_hiding_soul_hears_its_line_and_the_speaker_is_told_nothing() {
     let (a, b, hider, away, talk) = (id(10), id(11), id(12), id(13), id(50));
@@ -2180,9 +2188,11 @@ fn i8719_a_hiding_soul_hears_its_line_and_the_speaker_is_told_nothing() {
     assert_eq!(told(&got), want, "in a conversation");
     let got = boxes(Vec::new());
     let plain = got[&a][0].1;
+    // In none, the plain line reaches the hidden one by the say's reach, not by its name, and counts it: its copy
+    // says it heard, as of one standing in the open there (#8962).
     assert_eq!(
         told(&got),
-        [(plain, None), (plain, not), (plain, not)],
+        [(plain, None), (plain, Some(true)), (plain, not)],
         "in none"
     );
 }
@@ -2656,6 +2666,7 @@ fn i8962_a_line_said_while_handling_a_thing_inside_says_its_named_soul_did_not_h
         Step::Stand(b, M),
         Step::Closed(chest, M / 2),
         Step::Inside(cup, "test:cup", chest),
+        Step::Soul(id(30), a, id(130)),
         Step::SayToTouching(a, "hold this", b, cup),
     ]);
     assert_eq!(lines_of(&got, a), [("hold this", Some(0), Some(false))]);
