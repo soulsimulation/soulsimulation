@@ -335,8 +335,8 @@ fn ids_held_in_flight_are_not_fresh() {
 
 /// #8907: a leave to the leaving node itself, or to a node under it, inside this zone. The tree and the harness both
 /// take it, as any leave: where a flight goes is judged when it lands. It can never land, since where it goes flies
-/// with it: its arrive is refused (`node-missing`), and its return puts it back where it was. The history's walk records such a leave
-/// as a move to the parent it had (`history::events`).
+/// with it: its arrive is refused (`node-missing`), and its return puts it back where it was. The history's walk
+/// records such a leave as a move to the parent it had (`history::events`).
 #[test]
 fn a_leave_to_itself_or_under_itself_is_taken_and_only_comes_back() {
     let (h, mut t, mut s) = base();
