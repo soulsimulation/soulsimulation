@@ -62,6 +62,12 @@ fn made_up() -> [(&'static str, Json); 6] {
       "needs": [{ "need": "slot_free", "slot": { "arg": "hook" } }],
       "steps": [{ "step": "walk_to", "point": { "arg": "hook" } }, { "step": "put", "slot": { "arg": "hook" } }],
       "effects": [{ "change": "reparent", "what": { "arg": "item" }, "into": { "arg": "hook" }, "event": "tucked" }] }"#;
+    // #8921: the tray itself into the nearest locker's shelf, at once: no walk, no hand.
+    let shut_away = r#"{ "who": "anyone", "starts": "act",
+      "takes": { "into": { "type": "slot", "select": { "of": "free_slots", "kind": "test:locker", "in": "here",
+          "anchor": "me", "order": "nearest", "rank": 1 } } },
+      "needs": [], "steps": [],
+      "effects": [{ "change": "reparent", "what": "this", "into": { "arg": "into" }, "event": "shut" }] }"#;
     let front = r#""points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
       "geometry": { "bounds_mm": [1000, 900, 400] }"#;
     let rail = format!(
@@ -74,7 +80,7 @@ fn made_up() -> [(&'static str, Json); 6] {
       "slots": {{ "cups": {{ "admits": "thing", "kinds": ["test:cup"], "most": 1, "at_mm": [300, 800, 0],
           "stand": "front" }},
         "tags": {{ "admits": "thing", "kinds": ["test:tag"], "most": 1, "at_mm": [-300, 800, 0],
-          "stand": "front" }} }}, "forms": {{ "stow": {stow}, "tuck": {tuck} }} }}"#
+          "stand": "front" }} }}, "forms": {{ "stow": {stow}, "tuck": {tuck}, "shut_away": {shut_away} }} }}"#
     );
     [
         (
@@ -1533,8 +1539,11 @@ fn crew_by_a_locker(owned: bool, private: bool) -> (Run, Client, Client, Id, Rep
         tree_rules(),
         vec![activity(CARRY, ["test:front", "test:back"])],
     ));
+    // One socket each: two tests ask for the same crew at once, and the second's bind found the first's file.
+    static CREWS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = CREWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (run, mut a, mut b) = serve_world(
-        &format!("i8901-crew-{owned}-{private}"),
+        &format!("i8901-crew-{owned}-{private}-{n}"),
         made.frozen(),
         with_these(),
         cfg,
@@ -1751,4 +1760,63 @@ fn i8901_a_thing_shut_away_mid_walk_ends_the_walk_with_a_true_reason() {
         replica::world_model::show(tags()[1]),
         "no distance, no place"
     );
+}
+
+/// #8921: a set-down next to a tray, and the tray shut away in a closed locker by the locker's owner, another Soul, after
+/// the set-down was taken and before it commits (both asked at one tick: the set-down is checked off the clock and
+/// commits at a later tick). The hiding rule is asked again at the commit: the set-down ends as a thing not in the
+/// world, in the words it gets at intake, and the tag stays in the hand. On main it was asked only at intake, and the
+/// tag was put down by the hidden tray. A Soul that owns the locker too still sees in: its tag is put down.
+#[test]
+fn i8921_a_set_down_by_a_thing_shut_away_before_its_commit_ends_as_not_there() {
+    let (locker, tray, tag) = (id(150), id(160), tags()[0]);
+    let down = |owned: bool| {
+        let mut more = vec![
+            create(locker, LOCKER, ground(), spot(-2_000_000, 2_200_000)),
+            create(tray, TRAY, ground(), spot(-100_000, 1_400_000)),
+        ];
+        // The second walker owns it, so it sees the shelf free; the first only when `owned`.
+        let owners = if owned { vec![w2(), w1()] } else { vec![w2()] };
+        for (who, link) in owners.into_iter().zip([id(151), id(152)]) {
+            more.push((
+                locker,
+                Change::Link {
+                    link,
+                    ty: Name::new(replica::audience::OWNS).unwrap(),
+                    ends: [who, locker],
+                    owner: replica::world_model::End::Second,
+                    audience: Audience::Everyone,
+                },
+            ));
+        }
+        let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
+        w.one(1, 200, w1(), "test:take", tag, none())
+            .expect("taken in the hand");
+        let on = BTreeMap::from([
+            (1, Value::Text(Name::new("place:next_to").unwrap())),
+            (2, tray.to_value()),
+        ]);
+        let got = w.acts(
+            201,
+            800,
+            &[
+                (w1(), "hands:set-down", tag, on),
+                (w2(), "test:shut_away", tray, none()),
+            ],
+        );
+        let now = w.now();
+        let (held, shut) = (parent(&now, tag), parent(&now, tray));
+        w.run.stop();
+        println!("#8921 owned {owned}: {got:?}; the tag on {held:?}, the tray on {shut:?}");
+        (got, held, shut)
+    };
+    let (got, held, shut) = down(false);
+    assert_eq!(got[1], Ok(()), "the tray is shut away");
+    assert_eq!(shut.0, Some(locker));
+    assert_eq!(got[0].clone().err(), Some(gone(tray)));
+    assert_eq!(held.0, Some(w1()), "the tag stays in the hand");
+    let (got, held, shut) = down(true);
+    assert_eq!(got, vec![Ok(()), Ok(())], "an owner");
+    assert_ne!(held.0, Some(w1()), "put down");
+    assert_eq!(shut.0, Some(locker));
 }
