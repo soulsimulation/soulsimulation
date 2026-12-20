@@ -1159,11 +1159,11 @@ fn a_burst_of_places_asked_for_is_judged_a_share_a_tick_and_the_rest_told_to_ask
 
 /// #9046: places asked for every tick never hold the queue still. A bench shut in by a crate; the crate is taken away,
 /// so the bench is due at the front of the queue to have its places read again whole (8 lookups and one for each of its
-/// two places). Every tick two tables out in the open are asked for (their 8 places, 8 lookups), as edits tick after
-/// tick ask: before, the read again was put back for the next tick each time (8 spent and 10 more past the tick's 16),
-/// and the bench waited for good. Now the queue's first place of the tick is judged whatever was asked before it: the
-/// bench is read again in the first tick, its places judged at the front of the next, and offered from where a start
-/// reads it.
+/// two places). Every tick four tables out in the open are asked for (their 16 places, 16 lookups: all the tick's), as
+/// edits tick after tick ask: before, the read again was put back for the next tick each time (16 spent and 10 more
+/// past the tick's 16), and with the tick's lookups all spent the queue was not turned at all; the bench waited for
+/// good. Now the queue's first place of the tick is judged whatever was asked before it: the bench is read again in
+/// the first tick, its two places judged at the front of the next two, and offered from where a start reads it.
 #[test]
 fn places_asked_for_every_tick_do_not_hold_a_read_again_at_the_front() {
     let mut things = alcove(900);
@@ -1176,12 +1176,12 @@ fn places_asked_for_every_tick_do_not_hold_a_read_again_at_the_front() {
     let mut w = World::new(&things);
     let it = w.id("it");
     assert_eq!(w.offered(), [0_u64; 0], "shut in");
-    let tables = BTreeSet::from([w.id("b00"), w.id("b01")]);
+    let tables: BTreeSet<Id> = ["b00", "b01", "b02", "b03"].map(|t| w.id(t)).into();
     let none = BTreeSet::new();
     w.install("crate", [0, 9_000]);
     let mut ticks = 0;
     loop {
-        // The two tables moved again: their places due, and asked for.
+        // The four tables moved again: their places due, and asked for.
         for t in &tables {
             let keys: Vec<u64> = w.slots.places_of(*t).map(|p| p.place.slot).collect();
             for s in keys {
@@ -1206,8 +1206,8 @@ fn places_asked_for_every_tick_do_not_hold_a_read_again_at_the_front() {
         );
     }
     assert_eq!(
-        ticks, 2,
-        "read again in the first tick, its places judged in the next"
+        ticks, 3,
+        "read again in the first tick, a place of it first in each of the next two"
     );
     assert_eq!(w.offered(), [1, 2], "offered, as a start reads it");
     w.judge(&none, false);
