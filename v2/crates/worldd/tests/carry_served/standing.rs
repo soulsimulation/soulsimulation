@@ -564,27 +564,28 @@ async fn standing_a_carrier_who_leaves_and_a_restart_each_leave_it_standing_wher
     }
 }
 
-/// A doorway standing on open ground 5 m ahead: two posts 1.2 m apart and a lintel from 1.9 m up. A fridge, 0.693 m
+/// A doorway in a wall on open ground 5 m ahead: an opening 1.2 m wide under a lintel from 1.9 m up. A fridge, 0.693 m
 /// across and 1.835 m to its top as carried, is lifted with its way named through it, walked through and set down
 /// beyond it, never broken off. A wardrobe, 2.037 m to its top as carried, with the same way named, is refused before
 /// anybody lifts, with both heights, and nothing is written. On main neither is a load.
 #[tokio::test(flavor = "multi_thread")]
 async fn standing_through_a_doorway_that_takes_it_and_refused_at_one_that_does_not() {
+    // The wall runs 9 m either side of the opening, so no way round it is within the search's room.
     let doorway = || {
         [
             Over {
-                off: [5_000, -700],
-                half: [100, 100],
+                off: [5_000, -4_800],
+                half: [100, 4_200],
                 heights: [0, 2100],
             },
             Over {
-                off: [5_000, 700],
-                half: [100, 100],
+                off: [5_000, 4_800],
+                half: [100, 4_200],
                 heights: [0, 2100],
             },
             Over {
                 off: [5_000, 0],
-                half: [100, 800],
+                half: [100, 600],
                 heights: [1900, 2100],
             },
         ]

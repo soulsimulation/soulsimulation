@@ -230,12 +230,13 @@ async function carry() {
   // the creator changes nothing here: its `describe` is the world's own answer to where a thing is, beside the picture
   const [god, a, b] = await both(pairCreator({ world, worldDir: world.dir, dir }), ...['ada', 'bo'].map((l) => pairSeat({ world, dir: join(dir, 'seats'), label: l, owner: `p-${l}`, name: l[0].toUpperCase() + l.slice(1) })), page ? null : registerCreator(world));
   await meet([a, b]);
-  const ada = hand(a, 'ada'), bo = hand(b, 'bo'), short = [], late = [];
+  const ada = hand(a, 'ada'), bo = hand(b, 'bo'), short = [], late = [], told = {};
   for (const { is, at } of CARRIED) {
     part = `the ${is}`;
-    const from = (await stand('before'))[is].at, refused = () => rows.filter((r) => r.part === part && r.outcome.startsWith('refused'));
+    const from = (await stand('before'))[is].at, refused = () => rows.filter((r) => r.part === part && r.outcome.startsWith('refused') && !r.followed);
     const home = viewer.nodes.get(pageKey(ids[is])).parent;
-    await both(ada(`carry grip @${is} front --wait`), bo(`carry grip @${is} back --wait`));
+    // a tall thing carried standing (#8885): the world's own answer places its carriers, below
+    if (!STANDING.includes(is)) await both(ada(`carry grip @${is} front --wait`), bo(`carry grip @${is} back --wait`));
     const take = filmed && FILMED.includes(is) ? await film(at, is) : null;
     ids.crew = (await ada('carry offer @bo --wait')).crew;
     // Bo's own copy must have the offer before Bo answers it: a seat decides from what it has been told
@@ -243,7 +244,17 @@ async function carry() {
     for (let i = 0; i < 25 && !(told = JSON.stringify(await b.cli('look')).includes(ids.crew)); i++) await sleep(200);
     if (!told) throw new Error(`script error: Bo's own copy never had the offer to carry the ${is}, in 25 looks, so nothing was accepted`);
     await bo('carry accept Ada --wait');
-    await ada(`carry lift @crew @${is} --wait`);
+    // #8885: the pinned client's `carry grip` reads a load by its longest side, so at a tall thing carried standing it
+    // puts a carrier off the wrong end; it is not asked for these. The lift's refusal names who stands too far and
+    // the point to stand at: that carrier walks there and the lift is asked again, twice at most (one walk each). Each
+    // such refusal stays in the record, marked as followed, and is counted apart.
+    for (let n = 0; ; n++) {
+      const a = await ada(`carry lift @crew @${is} --wait`), why = a.detail ?? a.receipt?.answers?.at(-1)?.detail ?? '';
+      const to = (a.reason ?? a.code ?? a.receipt?.answers?.at(-1)?.reason) === 'carry-grip-out-of-reach' && /^the (front|back) stands .*next: stand at \((-?\d+), (-?\d+)\) mm/.exec(why);
+      if (!to || n === 2) break;
+      rows.at(-1).followed = true; told[is] = (told[is] ?? 0) + 1;
+      await (to[1] === 'front' ? ada : bo)(`act walk:${to[2] / 1000},${to[3] / 1000} --wait`);
+    }
     await stand('lifted');
     const held = turned(is);
     await ada(`carry to @crew ${at[0] + 8},${at[1]} --wait`);
@@ -259,11 +270,11 @@ async function carry() {
     const shown = ms !== null ? `in the picture ${ms} ms after the set-down's answer` : moved <= 1 ? 'it never left its place' : `the picture is late by ${(waited / 1000).toFixed(1)} s or more`;
     if (ms === null && moved > 1) late.push(is);
     rows.push({ part, who: 'world', command: 'where it is now', outcome: JSON.stringify(to) }, { part, who: 'page', command: 'the set-down', outcome: shown });
-    console.error(`${is}: ${moved.toFixed(2)} m, ${refused().length} refused, at rest ${to[1]} m up; ${shown}`);
+    console.error(`${is}: ${moved.toFixed(2)} m, ${refused().length} refused, ${told[is] ?? 0} told where to stand, at rest ${to[1]} m up${STANDING.includes(is) ? `, ${tilted ? 'NOT upright' : 'upright held and set down'}` : ''}; ${shown}`);
     if (take) console.error(JSON.stringify(await take.stop()));
     if (refused().length || moved < 5 || to[1] !== from[1] || tilted) short.push(`${is}: ${moved.toFixed(2)} m, ${refused().map((r) => r.outcome).join(', ') || 'no refusal'}${tilted ? ', not upright' : ''}`);
   }
-  console.error(`${CARRIED.length - short.length} of ${CARRIED.length} carried; late pictures: ${late.length}${late.length ? ` (${late.join(', ')})` : ''}`);
+  console.error(`${CARRIED.length - short.length} of ${CARRIED.length} carried; late pictures: ${late.length}${late.length ? ` (${late.join(', ')})` : ''}; told where to stand before the lift: ${Object.keys(told).join(', ') || 'none'}`);
   if (short.length) throw new Error(`not carried 5 m and set down: ${short.join('; ')}`);
 }
 
