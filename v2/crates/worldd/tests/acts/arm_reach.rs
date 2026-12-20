@@ -522,12 +522,22 @@ fn can_by_the_stop() -> Id {
 
 /// The test world with the can 1.2 m east of the lift's cabin seat at its low stop.
 fn by_the_low_stop() -> Replica {
+    by_the_lift(0)
+}
+
+/// The test world with the can 1.2 m east of the lift's cabin seat at its far stop, 4 m north of the low one.
+fn by_the_far_stop() -> Replica {
+    by_the_lift(4_000_000)
+}
+
+/// The test world with the can 1.2 m east of the lift's cabin seat and `north` µm north of its low stop.
+fn by_the_lift(north: i64) -> Replica {
     let mut all = built();
     all.push(create(
         can_by_the_stop(),
         CAN,
         ground(),
-        Vec3::new(lift_at().x + 1_200_000, 0, lift_at().z),
+        Vec3::new(lift_at().x + 1_200_000, 0, lift_at().z + north),
     ));
     world_of(zone_place(), all)
 }
@@ -706,27 +716,27 @@ fn i8860_a_soul_kept_short_of_the_place_that_reaches_is_refused_with_that_place(
     );
 }
 
-/// #8915: the same Soul asks for the same can while the cabin stands at its far stop, 4 m north: out of reach of the
-/// seat. Before, the walk to it was asked of legs the seat holds, and the take ended `resource-held` with no next
-/// step. Now it ends `out-of-reach`, naming the can, with a next step a rider can take (no walk), and nothing moves:
-/// the can stays on the ground, the Soul in its seat.
+/// #8915: a Soul seated in the lift's cabin, at its low stop after a lap, asks for a can by the far stop, 4.2 m off:
+/// out of reach of its seat. Before, the walk to it was asked of legs the seat holds, and the take ended
+/// `resource-held` with no next step. Now it ends `out-of-reach`, naming the can, with a next step a rider can take
+/// (no walk), and nothing moves: the can stays on the ground, the Soul in its seat.
 #[test]
 fn i8915_a_rider_asking_for_a_thing_out_of_reach_is_told_so_with_a_rider_s_next_step() {
-    let made = by_the_low_stop;
+    let made = by_the_far_stop;
     let run = lockstep_on(made(), bodies);
     let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
     assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
-    // The cabin stands at its far stop from 12 s to 20 s.
+    // Back at its low stop from 24 s to 32 s, as in the take above.
     let (done, ran) = std::sync::mpsc::channel();
     run.world
         .events
-        .send(answers::Event::RunTo { tick: 275, done })
+        .send(answers::Event::RunTo { tick: 495, done })
         .unwrap();
     ran.recv().unwrap();
-    let took = asked(&run, 2, "test:take", can_by_the_stop(), 280, 360);
+    let took = asked(&run, 2, "test:take", can_by_the_stop(), 500, 580);
     let r = run.replay_on(made());
     println!(
-        "#8915 rider at the far stop asks: {took:?}; the can's parent {:?}, the rider's {:?}",
+        "#8915 rider asks for the can by the far stop: {took:?}; the can's parent {:?}, the rider's {:?}",
         parent(&r, can_by_the_stop()),
         parent(&r, w1())
     );
@@ -738,7 +748,9 @@ fn i8915_a_rider_asking_for_a_thing_out_of_reach_is_told_so_with_a_rider_s_next_
         "the can named: {words}"
     );
     assert!(
-        words.ends_with("; next: wait until it stops where that is within reach, or get off, then ask again"),
+        words.ends_with(
+            "; next: wait until it stops where that is within reach, or get off, then ask again"
+        ),
         "a rider's next step: {words}"
     );
     assert_eq!(parent(&r, can_by_the_stop()).0, Some(ground()), "not taken");
