@@ -1205,7 +1205,9 @@ const SPARE: i64 = skills::route::AT_GOAL;
 /// A point the body may walk to from which the same words choose the place `c` again, within reach wherever a walk to
 /// it ends (#8798): the node it stands on there, the point in that node's frame, and the point on the open ground's
 /// plan (#8833: a place on a deck is not said by the plan alone). Tried round the place from the side the
-/// body is on, each by the choice itself made from there, so it is never a guess; `None` when none of them does. The
+/// body is on, each by the choice itself made from there, so it is never a guess; a point a walk from where the body
+/// stands would end on another level is skipped ([`Ground::walk_ends_on`], #8964: from a deck, the ground under it).
+/// `None` when none of them does. The
 /// ground at hand is a standard body's, so a body of another size is named none: it might not stand there.
 fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option<(Id, Vec3, Vec3)> {
     if r.size != Size::Standard {
@@ -1222,6 +1224,9 @@ fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option
     };
     let fx = root_of(w.tree, node).ok()?;
     let from = select::standing(w.tree, a.body).ok();
+    // Where the body stands, its height included, as a walk from there measures its own level (#8964).
+    let level_from =
+        from.and_then(|(n, _)| Some((n, into(&root_of(w.tree, n).ok()?, r.from).ok()?)));
     let side = match [r.from.x - at.x, r.from.z - at.z] {
         [0, 0] => [0, 1_000_000],
         d => d,
@@ -1264,6 +1269,9 @@ fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option
                 || c.gap(w.tree, node, root).ok()? > most
                 || w.ground.passage(node, local)
                 || from.is_some_and(|(n, p)| !w.ground.may_reach(n, p, node, local))
+                // #8964: a point a walk from where the body stands would take to another level (the ground under the
+                // deck it is on: the walk stays on the deck) is not one it reaches by walking there.
+                || level_from.is_some_and(|f| !w.ground.walk_ends_on(f, node, local))
             {
                 continue;
             }

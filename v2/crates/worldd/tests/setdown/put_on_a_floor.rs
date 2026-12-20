@@ -1,5 +1,6 @@
 //! #8886, served: a thing put `in` a place comes to rest on the place's own floor, and a reach between two floors
-//! counts their heights. N2's test world with two raised decks of storey 0 (one 1.6 m up by steps, one 0.4 m up)
+//! counts their heights. N2's test world with three raised decks of storey 0 (one 1.6 m up by steps, one 0.4 m up, and
+//! one 2.4 m up by steps with open ground a body stands on beneath it, #8964)
 //! (a building's upper floor is #8898's), served by `worldd serve` from `worldd seed`; the places are named by the world's creator
 //! as the creator's client names them, under the open ground with the building and the storey (field 107). Two Souls
 //! act through the world's socket. Every reading is from the world's log and its answers. No mind runs.
@@ -36,6 +37,9 @@ const HIGH: [i64; 2] = [0, -8_000];
 const LOW: [i64; 2] = [16_000, -8_000];
 const HIGH_Y: i64 = 1_600;
 const LOW_Y: i64 = 400;
+/// A deck high enough to stand under (#8964), above a body's height, so the open ground beneath it is not cut.
+const LOFT: [i64; 2] = [-16_000, -8_000];
+const LOFT_Y: i64 = 2_400;
 /// Where the bowls lie, mm, one for each put, 0.6 m apart along x.
 const BOWLS: i64 = 14;
 const BOWLS_AT: [i64; 2] = [-4_000, 12_000];
@@ -242,6 +246,7 @@ fn facts() -> String {
             ("things", Json::Arr(a)) => {
                 a.push(deck("high", HIGH, HIGH_Y));
                 a.push(deck("low", LOW, LOW_Y));
+                a.push(deck("loft", LOFT, LOFT_Y));
                 let [x, z] = BOWLS_AT;
                 a.extend((0..BOWLS).map(|n| {
                     let x = x + 600 * n;
@@ -609,5 +614,65 @@ fn i8833_beside_a_deck_the_place_to_stand_is_a_fact_that_names_the_decks_floor()
     let (parent, p) = placed(&dir, bowl).expect("the bowl is in the log");
     println!("#8833 put down on {parent:?} at {p:?}");
     assert_eq!(parent, deck, "the bowl is on the deck");
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// #8964: a put in a place on the open ground under a deck 2.4 m up, asked from the deck, is out of reach. The place to
+/// stand it names (field 9) is one a walk to it reaches: told to a body on the deck, a point on the ground under the
+/// deck is walked to on the deck (the walk keeps the level nearest the walker's own, `View::level_under`), still out of
+/// reach, and the same place was told again. Walked to as it stands, the body is on the open ground and the same put is
+/// done there.
+#[test]
+fn i8964_from_a_deck_the_place_to_stand_on_the_ground_below_is_one_a_walk_reaches() {
+    let mut r = Run::open("loft");
+    // On the open ground under the loft, 0.3 m in from its west edge: the bowl rests on the ground there.
+    let under = r.place([LOFT[0] - 2_700, LOFT[1]], None);
+    let (ground, loft, bowl) = (r.id("ground"), r.id("loft/floor-0"), r.id("bowl_0"));
+    let dir = r.dir.clone();
+    let (soul, body) = &mut r.souls[0];
+    let body = *body;
+    let thing = Value::Array(vec![Value::Bytes(b"thing".to_vec()), bowl.to_value()]);
+    soul.act(
+        "eden:pick_up",
+        Some(body),
+        BTreeMap::from([(1, Value::Array(vec![thing]))]),
+    )
+    .expect("a bowl in hand");
+    // On the loft, 0.7 m east of the place's middle across the plan, 2.4 m above it.
+    soul.walk(loft, [-2_000, LOFT_Y, 0]);
+    assert_eq!(
+        placed(&dir, body).map(|p| p.0),
+        Some(loft),
+        "it stands on the loft"
+    );
+    let place = Value::Text(Name::new("place:in").unwrap());
+    let words = BTreeMap::from([(1, place), (2, under.to_value())]);
+    let put = |soul: &mut Client| soul.act("hands:set-down", Some(bowl), words.clone());
+    let why = put(soul).expect_err("out of reach from the loft");
+    let s = STAND
+        .with(std::cell::Cell::get)
+        .unwrap_or_else(|| panic!("a place to stand as a fact: {why}"));
+    println!("#8964 on the loft: {why}; field 9 {s:?}");
+    assert!(why.starts_with("out-of-reach"), "{why}");
+    assert_eq!(
+        (s.on, s.again),
+        (ground, true),
+        "on the open ground, to ask again"
+    );
+    // The fact, as it stands: a walk to that node and point.
+    let to = Value::Array(s.at.iter().map(|n| int(*n)).collect());
+    soul.act("eden:walk", Some(s.on), BTreeMap::from([(1, to)]))
+        .expect("walks to the place the fact names");
+    let (on, at) = placed(&dir, body).expect("the body is in the log");
+    println!("#8964 walked to the fact: on {on:?} at {at:?}");
+    assert_eq!(
+        on, ground,
+        "the walk ends on the open ground, not on the loft over it"
+    );
+    let again = put(soul);
+    let (parent, p) = placed(&dir, bowl).expect("the bowl is in the log");
+    println!("#8964 put again: {again:?}; the bowl on {parent:?} at {p:?}");
+    again.expect("put down from the place named");
+    assert_eq!(parent, ground, "the bowl is on the open ground");
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
