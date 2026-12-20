@@ -1089,7 +1089,8 @@ impl Projection {
                     if flight_node_shown(n) && !chain_ends(state, n.parent) {
                         return None;
                     }
-                    if !f.nodes.get(&f.root).is_some_and(flight_node_shown) && flight_node_shown(n) {
+                    if !f.nodes.get(&f.root).is_some_and(flight_node_shown) && flight_node_shown(n)
+                    {
                         validate_node(header, &self.defined, *id, n).ok()?;
                         let v = crate::audience::scrub(n.to_value(), redactions);
                         let read = NodeState::read(&v).ok()?;
@@ -4736,9 +4737,16 @@ mod aloft_rows_tests {
                     kind: Name::new(&crate::kinds::defined::kind().0).unwrap(),
                     pose: pose(state.root, None),
                     audience: Audience::Everyone,
-                    fields: BTreeMap::from([(1, Value::Text(DEFINED.into()))]),
+                    fields: BTreeMap::from([(
+                        1,
+                        Value::Text(Name::new(DEFINED).unwrap()),
+                    )]),
                 };
-                (state.root, Audience::Everyone, Body::Changes(vec![rec(make)]))
+                (
+                    state.root,
+                    Audience::Everyone,
+                    Body::Changes(vec![rec(make)]),
+                )
             }
             13 => {
                 // A thing of the defined kind: refused while no definition stands at the root.
@@ -4937,7 +4945,8 @@ mod aloft_rows_tests {
                 *told_alone.entry(sort).or_default() += 1;
                 let f = flight.filter(|_| matches!(sort, "arrive" | "settle"));
                 if let Some(f) = f {
-                    if sort == "arrive" && f.nodes.get(&f.root).is_some_and(|n| private(n.audience)) {
+                    if sort == "arrive" && f.nodes.get(&f.root).is_some_and(|n| private(n.audience))
+                    {
                         *told_alone.entry("arrive, private root").or_default() += 1;
                     }
                     let under = state.nodes.get(&f.pose.frame.node);
@@ -5002,7 +5011,12 @@ mod aloft_rows_tests {
             .iter()
             .find(|k| k.as_str().starts_with("souls:place@"))
             .unwrap();
-        let kind = header.kinds.iter().find(|k| *k != root_kind).unwrap().clone();
+        let kind = header
+            .kinds
+            .iter()
+            .find(|k| *k != root_kind)
+            .unwrap()
+            .clone();
         let id = |c: char, k: u64| Id::new(Scope([c as u8; 16]), k).unwrap();
         let mut state = State::start(header.zone, root_kind.clone());
         let apply = |state: &mut State, node: Id, body: Body| {

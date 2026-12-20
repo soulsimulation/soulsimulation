@@ -38,16 +38,21 @@ const SUMS: [&str; 4] = [
 #[test]
 fn private_histories_are_archived_as_when_transfers_were_projected_whole() {
     let (mut sums, mut opaque) = (Vec::new(), 0);
-    for seed in 1..=3 {
+    let seeds: Vec<u64> = std::env::var("O17_SEEDS").map_or(vec![1, 2, 3], |v| {
+        v.split(',').map(|x| x.parse().unwrap()).collect()
+    });
+    for seed in seeds {
         let w = script::world(2, 5, None);
         let kinds = ["souls:body", "souls:cup", "souls:room"].map(|k| w.kinds[k].clone());
-        let made =
-            changes::archived_private(seed, &w.header, w.tree, kinds.to_vec(), 300).unwrap();
+        let made = changes::archived_private(seed, &w.header, w.tree, kinds.to_vec(), 300).unwrap();
         println!("private seed {seed}: {} opaque {}", made.sum, made.opaque);
         opaque += made.opaque;
         sums.push(made.sum);
     }
-    assert!(opaque > 0, "a flight whose root is not public holds a public node");
+    assert!(
+        opaque > 0,
+        "a flight whose root is not public holds a public node"
+    );
     assert_eq!(sums, PRIVATE_SUMS);
 }
 

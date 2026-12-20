@@ -468,7 +468,9 @@ impl Changes {
                         root.parent
                     });
                     if let Some(f) = state.in_flight.get(transfer)
-                        && f.nodes.get(node).is_some_and(|n| n.audience != Audience::Everyone)
+                        && f.nodes
+                            .get(node)
+                            .is_some_and(|n| n.audience != Audience::Everyone)
                         && f.nodes.values().any(|n| n.audience == Audience::Everyone)
                     {
                         self.opaque += 1;
