@@ -2156,7 +2156,7 @@ impl Bodies {
             if node == self.town.ground {
                 return self.ground_point(body, p);
             }
-            if !self.town.surfaces.contains_key(&node) {
+            if !self.town.surfaces.contains_key(&node) && !self.town.map.is_floor(node) {
                 return Err(refusal("no-surface", node));
             }
             return Ok(Target::new(node, p));

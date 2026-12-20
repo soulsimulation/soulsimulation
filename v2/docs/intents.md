@@ -121,14 +121,15 @@ prove interrupted pending operations or crash replay.
    storey and the building by being that node), the point in that node's own frame, µm (true while a moving thing
    moves; its height tells a node's pieces at one point on the plan apart), and 3 when the refused act is to be asked
    again from there, left out when standing there is the whole step. The command is the walk that exists: a walk
-   whose target is 1 and whose point is 2 (the client's `walk:<x>,<y>,<z>@<node>`), which asks what a walk to the node
+   whose target is 1 and whose point is 2, which asks what a walk to the node
    asks: a node a closed container keeps from the asker is `node-missing`, one no body stands on `no-surface`. The
    place is the walk's own for the asker's body, so it tells nothing a walk to the same thing would not, and it is
    left out, with its clause of the words, when a closed container keeps what the refusal is about from the asker, or
    keeps the asker from the places of the node to stand on. Its words are made from the same value: `stand at (x, z)
    mm` on the open ground, `stand at (x, y, z) mm on <node>` elsewhere; words cut at 240 bytes leave the field whole.
-   It is in the answer alone, which goes to its asker; no event carries it. Today a set-down out of reach (at the
-   choice, and again at the commit) and a crew's lift whose asker stands out of reach of its grip carry one. Bytes refused before an actor and a sequence are read get `{3: 5, 4: reason}`. How an act
+   It is in the answer alone, which goes to its asker; no event carries it. Today a crew's lift or
+   take whose asker is the carrier out of reach of its grip carries one (the other carrier's answer has the words
+   alone). Bytes refused before an actor and a sequence are read get `{3: 5, 4: reason}`. How an act
    ends later (done, failed, timed out) is I4's. A form's act is due by its run's start plus its steps' own time (its
    walk, moves and pauses, C20), a walk's by its planned route's time from when it is planned (C29), and a sit's, a
    lie's or a rise's by a form's move step's time from when its move starts. Each is answered in progress in the tick

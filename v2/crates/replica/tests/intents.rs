@@ -606,8 +606,21 @@ fn i8833_a_refusals_place_to_stand_is_field_9_and_without_one_the_bytes_are_as_b
     };
     let words = answer_detail("12500 mm to where it would be put down, reach 1500 mm");
     let bare = encode(&refused(words.clone(), None).to_value()).unwrap();
-    println!("#8833 without a place: {}", replica::encode::to_hex(&bare));
-    assert_eq!(replica::encode::to_hex(&bare), WITHOUT_A_PLACE);
+    // The two frames `{1: version, 2: answer}` of fixtures/intents/stand.txt: the first is the refusal as main
+    // framed it before the field, the second the same with a place. The kit reads both (ci.sh `stand-frames`).
+    let frame = |stand| {
+        let answer = refused(words.clone(), stand).to_value();
+        let f = Value::Map([(1, Value::Uint(4)), (2, answer)].into());
+        to_hex(&encode(&f).unwrap())
+    };
+    let told = Stand {
+        on: node,
+        at: [1_250_000, 0, -14_000_000],
+        again: true,
+    };
+    let frames = format!("{}\n{}\n", frame(None), frame(Some(told)));
+    println!("#8833 frames:\n{frames}");
+    assert_eq!(frames, include_str!("../fixtures/intents/stand.txt"));
     for (at, again) in [
         ([1_250_000, 0, -14_000_000], true),
         ([-3, 1_600_000, 0], false),
@@ -659,6 +672,3 @@ fn i8833_a_refusals_place_to_stand_is_field_9_and_without_one_the_bytes_are_as_b
     assert!(!String::from_utf8_lossy(said).contains("stand at"));
     assert_eq!(Stand::from_value(&m[&9]), Some(stand));
 }
-
-/// A refusal with words and no place to stand, as main encoded it before #8833.
-const WITHOUT_A_PLACE: &str = "TO-BE-READ-FROM-MAIN";

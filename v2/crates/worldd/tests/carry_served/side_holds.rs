@@ -369,7 +369,11 @@ async fn side_holds_a_carrier_out_of_reach_is_told_where_to_stand_as_a_fact_and_
             let Some(s) = stand else {
                 continue;
             };
-            assert_eq!((s.on, s.again), (y.ground, true), "on its ground, to ask again");
+            assert_eq!(
+                (s.on, s.again),
+                (y.ground, true),
+                "on its ground, to ask again"
+            );
             assert!(
                 why.ends_with(&format!("; next: {}", s.clause(true))),
                 "the words say the fact's own point: {why}"
@@ -381,8 +385,12 @@ async fn side_holds_a_carrier_out_of_reach_is_told_where_to_stand_as_a_fact_and_
                 .expect("walks to the place the fact names");
             still(&y.dir, &y.bodies).await;
             let at = stood(&y.dir)[&y.bodies[k]];
-            let off = (i128::from(at.x - s.at[0]).pow(2) + i128::from(at.z - s.at[2]).pow(2)).isqrt();
-            assert!(off <= 300_000, "carrier {k} stands at its place: {off} µm off");
+            let off =
+                (i128::from(at.x - s.at[0]).pow(2) + i128::from(at.z - s.at[2]).pow(2)).isqrt();
+            assert!(
+                off <= 300_000,
+                "carrier {k} stands at its place: {off} µm off"
+            );
             walked.push(k);
         }
     }

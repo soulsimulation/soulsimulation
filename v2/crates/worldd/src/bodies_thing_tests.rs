@@ -677,10 +677,9 @@ fn a_place_to_stand_in_a_closed_container_is_told_only_to_a_soul_that_sees_in() 
             to_soul(body_of, "souls:body-of", walker),
         ]
     });
-    let kinds = json::parse(
-        r#"{"eden:box": {"closed": {"audience": {"rule": "owner"}, "fields": []}}}"#,
-    )
-    .unwrap();
+    let kinds =
+        json::parse(r#"{"eden:box": {"closed": {"audience": {"rule": "owner"}, "fields": []}}}"#)
+            .unwrap();
     let place = |on: Id, about: Option<Id>| Place {
         stand: Stand {
             on,
@@ -694,17 +693,45 @@ fn a_place_to_stand_in_a_closed_container_is_told_only_to_a_soul_that_sees_in() 
     let gone = Id::new(Scope([0x99; 16]), 77).unwrap();
     // (the node to stand on, what the refusal is about, told to the one kept out, told to the owner)
     for (what, on, about, out, owner) in [
-        ("the open ground, a thing in the open", ground, Some(table), true, true),
+        (
+            "the open ground, a thing in the open",
+            ground,
+            Some(table),
+            true,
+            true,
+        ),
         ("the open ground, no thing", ground, None, true, true),
         ("the closed container's own floor", boxed, None, false, true),
         ("a node in the closed container", inside, None, false, true),
-        ("the open ground, a thing in the closed container", ground, Some(inside), false, true),
-        ("the open ground, by the closed container itself", ground, Some(boxed), true, true),
+        (
+            "the open ground, a thing in the closed container",
+            ground,
+            Some(inside),
+            false,
+            true,
+        ),
+        (
+            "the open ground, by the closed container itself",
+            ground,
+            Some(boxed),
+            true,
+            true,
+        ),
         ("a node that is not there", gone, None, false, false),
-        ("a thing that is not there", ground, Some(gone), false, false),
+        (
+            "a thing that is not there",
+            ground,
+            Some(gone),
+            false,
+            false,
+        ),
     ] {
         let p = place(on, about);
-        assert_eq!((tells(&p, holder), tells(&p, walker)), (out, owner), "{what}");
+        assert_eq!(
+            (tells(&p, holder), tells(&p, walker)),
+            (out, owner),
+            "{what}"
+        );
     }
 }
 
