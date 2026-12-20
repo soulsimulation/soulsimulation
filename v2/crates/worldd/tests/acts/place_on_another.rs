@@ -1436,8 +1436,11 @@ fn crew_by_a_locker(owned: bool, private: bool) -> (Run, Client, Client, Id, Rep
         tree_rules(),
         vec![activity(CARRY, ["test:front", "test:back"])],
     ));
+    // One socket each: two tests ask for the same crew at once, and the second's bind found the first's file.
+    static CREWS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = CREWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (run, mut a, mut b) = serve_world(
-        &format!("i8901-crew-{owned}-{private}"),
+        &format!("i8901-crew-{owned}-{private}-{n}"),
         made.frozen(),
         with_these(),
         cfg,
@@ -1702,7 +1705,9 @@ fn i8921_a_set_down_by_a_thing_shut_away_before_its_commit_ends_as_not_there() {
     let (locker, tray, tag) = (id(150), id(160), tags()[0]);
     let down = |owned: bool| {
         let mut more = vec![
-            create(locker, LOCKER, ground(), spot(-2_000_000, 2_200_000)), create(tray, TRAY, ground(), spot(-100_000, 1_400_000))];
+            create(locker, LOCKER, ground(), spot(-2_000_000, 2_200_000)),
+            create(tray, TRAY, ground(), spot(-100_000, 1_400_000)),
+        ];
         // The second walker owns it, so it sees the shelf free; the first only when `owned`.
         let owners = if owned { vec![w2(), w1()] } else { vec![w2()] };
         for (who, link) in owners.into_iter().zip([id(151), id(152)]) {
