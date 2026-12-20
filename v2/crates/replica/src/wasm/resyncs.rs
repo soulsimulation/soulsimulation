@@ -301,3 +301,90 @@ pub fn edit_check_resyncs() -> String {
     checks("node-removed", &w, &mut live, all, &gone);
     out
 }
+
+/// #9050: [`edit_check`] judges a place into a borrowed place (field 27) as the world does: a slot the parent borrows
+/// takes what the borrowed entry's slot lists, beside its own kind's, field 27 read as the batch has left it, the rule
+/// `edit::check` judges by (worldd's `i9029` test). One line a check, `<case> <code>
+/// <ok|WRONG: wanted ..>`. `v2/tools/ci.sh`'s `edit-check-borrowed` step runs it in Node.
+#[wasm_bindgen(js_name = editCheckBorrowed)]
+pub fn edit_check_borrowed() -> String {
+    // A shelf of no places of its own; a tray's tags' place (slot 2) takes tags; the room takes shelves and tags.
+    let kinds = "{1: \"t:room\", 2: \"place\", 11: [\"t:shelf\", \"t:tag\"]}\n{1: \"t:shelf\", 2: \"thing\"}\n\
+                 {1: \"t:tray\", 2: \"thing\", 6: {2: [\"t:tag\"]}}\n{1: \"t:tag\", 2: \"thing\"}\n";
+    let pinned = parse_kinds(kinds).expect("kinds text");
+    let full = |plain: &str| {
+        let at = format!("{plain}@");
+        pinned
+            .keys()
+            .find(|k| k.starts_with(&at))
+            .expect("pinned")
+            .clone()
+    };
+    let (room, shelf, tag) = (full("t:room"), full("t:shelf"), full("t:tag"));
+    let mut w = World::default();
+    w.put(0, &room, None);
+    // 1 borrows the tray's entry by its plain name, as an imported map row does; 2 borrows nothing.
+    w.put(1, &shelf, Some(0));
+    w.nodes
+        .get_mut(&1)
+        .expect("put")
+        .fields
+        .insert(crate::tree::F_BORROWS, text("t:tray"));
+    w.put(2, &shelf, Some(0));
+    w.seal();
+    let mut live = WasmCopy::default();
+    w.sync(&mut live);
+    let (one, two, zero) = (id_text(id(1)), id_text(id(2)), id_text(id(0)));
+    let into = |node: &str, slot: u64| {
+        format!(
+            r#"[{{"op":"place","name":1,"kind":"{tag}","in":"{node}","at":[0,0,0],"slot":{slot},"fields":{{}}}}]"#
+        )
+    };
+    let cases: Vec<(&str, String, &str)> = vec![
+        ("tag-into-the-borrowed-tags-place", into(&one, 2), "ok"),
+        (
+            "tag-into-a-place-the-tray-lacks",
+            into(&one, 1),
+            "edit.child-not-admitted",
+        ),
+        (
+            "tag-into-a-shelf-that-borrows-nothing",
+            into(&two, 2),
+            "edit.child-not-admitted",
+        ),
+        (
+            "a-shelf-placed-borrowing-then-a-tag-into-it",
+            format!(
+                r#"[{{"op":"place","name":1,"kind":"{shelf}","in":"{zero}","at":[1000,0,0],"fields":{{"27":"t:tray"}}}},{{"op":"place","name":2,"kind":"{tag}","in":1,"at":[0,0,0],"slot":2,"fields":{{}}}}]"#
+            ),
+            "ok",
+        ),
+        (
+            "a-shelf-set-to-borrow-then-a-tag-into-it",
+            format!(
+                r#"[{{"op":"set","node":"{two}","field":27,"value":"t:tray"}},{{"op":"place","name":1,"kind":"{tag}","in":"{two}","at":[0,0,0],"slot":2,"fields":{{}}}}]"#
+            ),
+            "ok",
+        ),
+    ];
+    let code = |v: &str| {
+        let at = v.find(r#""code":""#).map(|i| i + 8);
+        at.and_then(|i| v[i..].split('"').next())
+            .unwrap_or("ok")
+            .to_owned()
+    };
+    let mut out = String::new();
+    for (name, batch, wanted) in cases {
+        let got = edit_check(&live, &batch, kinds);
+        let c = code(&got);
+        out.push_str(&format!(
+            "{name} {c} {}\n",
+            if c == wanted {
+                "ok".to_owned()
+            } else {
+                format!("WRONG: wanted {wanted}: {got}")
+            }
+        ));
+    }
+    out
+}

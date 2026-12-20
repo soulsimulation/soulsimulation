@@ -969,6 +969,63 @@ fn i9035_a_sit_from_beyond_its_stand_point_glides_on_at_a_walk_at_its_fastest() 
     assert_eq!((last.x, last.z), (0, 0), "at its place");
 }
 
+/// #9035: a move over to a place 1.7 m off takes a walk's time over the step and 1.5 times it, in whole ticks, so its
+/// contact is a tick's: before, 1.82 s, between ticks.
+#[test]
+fn i9035_a_long_move_over_lasts_whole_ticks() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let places = {
+        let mut second = chair();
+        second.slot = 2;
+        let at = |place: Place, x: i64, z: i64| PlaceAt {
+            thing: w.chair,
+            point: Vec3::new(x, place.height, z),
+            place,
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more: Vec::new(),
+            turns: Vec::new(),
+        };
+        vec![at(chair(), 0, 0), at(second, -1_200_000, -1_200_000)]
+    };
+    w.slots.replace(w.chair, places).expect("the places");
+    let b = w.bodies[0];
+    w.sit(&[0], &sit)[0].1.clone().expect("sat");
+    w.run(i64::MAX);
+    let geo = w.geo();
+    let over = Request {
+        body: b,
+        thing: w.chair,
+        slot: Some(2),
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    let at = 2_000_000;
+    let n = *w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[over],
+        at,
+    )[0]
+    .1
+    .as_ref()
+    .expect("moves over");
+    let far = (2 * 1_200_000i128 * 1_200_000).isqrt() as i64;
+    let took = super::step_off_time(far);
+    assert_ne!(took % super::TICK, 0, "a step that is not whole ticks");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    assert_eq!(
+        contact,
+        at + (took + super::TICK - 1) / super::TICK * super::TICK,
+        "its contact on a tick after {took} µs"
+    );
+}
+
 fn steps_off(mut w: World) {
     let (sit, rise) = (mv("souls:sit"), mv("souls:rise"));
     let b = *w.bodies.iter().min().expect("bodies");
@@ -2504,6 +2561,56 @@ fn n14_a_seat_that_moves_with_its_cabin_is_boarded_and_left_only_at_a_stop() {
         (stand.x, stand.z + 3_000_000 + 560_000)
     );
     assert_eq!(w.slots.holder(w.chair), None);
+}
+
+/// #9016: where a seat that moves with its cabin stands is judged where the world's clock has it. A restarted world runs
+/// the ticks it owes, each at its own past start: at a tick that starts while the cabin stands at its own stop, with the
+/// clock already on the way to the far stop, its rider's rise is refused as away and it stays carried in its seat, and
+/// the seat is not boarded; the clock's time read is kept for the tick's `Late` input. With the clock no further than
+/// the tick, the same rise is made there.
+#[test]
+fn i9016_a_moving_seat_is_judged_where_the_clock_has_it() {
+    let mut w = world(chair());
+    let table = cabin(&mut w);
+    let b = w.bodies[0];
+    let name = |r: Result<u64, replica::effects::Refusal>| r.map(|_| ()).map_err(|e| e.name);
+    let n = sit_at(&mut w, 0, 0).expect("boarded at its stop");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    let now = 5_000_000;
+    assert!(contact < now, "seated by then");
+    w.run(now);
+    assert!(
+        matches!(table.stopped(now), Ok(Some(s)) if s.station == 0 && s.left >= crate::links::boarding::CROSSING),
+        "the tick starts with the cabin at its own stop"
+    );
+    let clock = 11_500_000;
+    assert!(
+        matches!(table.stopped(clock), Ok(None)),
+        "by the clock it is between stops"
+    );
+    assert_eq!(w.slots.counted_late(), None);
+    w.slots.set_clock(Some(clock));
+    assert_eq!(name(rise_at(&mut w, b, now)), Err("boarding-frame-away"));
+    assert_eq!(
+        w.slots.counted_late(),
+        Some(clock),
+        "the clock's time, read"
+    );
+    assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
+    assert_eq!(w.slots.held_by(b), Some(w.chair), "still held in its place");
+    let slot = w.slots.place(w.chair).expect("the chair").place.slot;
+    assert!(!w.slots.at_own_stop(w.chair, slot, now), "not boarded");
+    let r = w
+        .slots
+        .boardable_seat(w.chair, now)
+        .expect_err("its cabin is away");
+    assert_eq!(r.name, "boarding-frame-away");
+    // The clock no further than the tick: judged at the tick's start, nothing read past it.
+    w.slots.set_clock(Some(now));
+    let _ = w.slots.counted_late();
+    assert!(w.slots.boardable_seat(w.chair, now).is_ok());
+    rise_at(&mut w, b, now).expect("rises at its own stop");
+    assert_eq!(w.slots.counted_late(), None);
 }
 
 #[test]

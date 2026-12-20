@@ -64,6 +64,10 @@
    "at_mm": [0, 51, 1197]
   }
  },
+ "crew": {
+  "carry_mm": [[0, 0, -760], [0, 0, 760]],
+  "put_off_mm": 450
+ },
  "geometry": {
   "under": "open",
   "bounds_mm": [51, 102, 2743]

@@ -1613,3 +1613,160 @@ fn the_walks_level_rule_is_asked_through_a_size_class() {
         );
     }
 }
+
+/// [`Ground`] `g`, every question passed on but [`Ground::stands_where_asked`]: [`within`]'s rings are all tried, as
+/// they were before #8943.
+struct EveryRing<'g>(&'g mut dyn Ground);
+
+impl Ground for EveryRing<'_> {
+    fn stand(&self, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        self.0.stand(node, p)
+    }
+    fn passage(&self, node: Id, p: Vec3) -> bool {
+        self.0.passage(node, p)
+    }
+    fn in_passage_itself(&self, node: Id, p: Vec3) -> bool {
+        self.0.in_passage_itself(node, p)
+    }
+    fn mouth(&self, node: Id, p: Vec3) -> bool {
+        self.0.mouth(node, p)
+    }
+    fn walk(&mut self, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64> {
+        self.0.walk(an, a, bn, b)
+    }
+    fn may_reach(&self, an: Id, a: Vec3, bn: Id, b: Vec3) -> bool {
+        self.0.may_reach(an, a, bn, b)
+    }
+    fn overflow_at(&self, node: Id, p: Vec3) -> Vec<(Id, Vec3)> {
+        self.0.overflow_at(node, p)
+    }
+    fn walk_ends_on(&self, body: Id, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
+        self.0.walk_ends_on(body, from, node, p)
+    }
+    fn start(&self, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        self.0.start(node, p)
+    }
+}
+
+/// #9024: with no walker, [`within`] on a walk map's ground stops at the first ring that has a place (#8943), and finds
+/// the place it found trying every ring, at a doorway's mouth too ([`within_any`]). That holds because a spot is the
+/// point asked to the millimetre ([`Ground::stands_where_asked`]), which is checked first at every point looked at:
+/// if a spot ever snaps, this fails before any answer is compared. N2's test world with 24 boxes in its rooms, the
+/// hall and the square: the points a body cannot stand on, on a half-metre grid of the open ground and of each
+/// building's floors, with ground a body stands on within the reach, up to 300 of each node's. The passage test the views read through the
+/// town's index (`View::in_passage`) is the whole test with no boxes (`walk::town::in_passage`) on a metre grid.
+#[test]
+fn i9024_the_first_ring_stop_finds_the_place_every_ring_finds() {
+    use crate::walk::town::{Town, in_passage};
+    const M: i64 = 1_000_000;
+    const STEP: i64 = 500_000;
+    const REACHES: [i64; 2] = [600_000, 1_300_000];
+    let w = testworld::generate(1, 24).expect("the test world");
+    let im = import_eden::load(&w.text).expect("the world loads");
+    let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
+    let header = import_eden::header(root, &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let doors = crate::links::Doors::new(header, im.rules, next);
+    let mut town = Town::new(im.tree, ground, doors).expect("the town");
+    let buildings = town.buildings.clone();
+    // Each node's grid: the open ground round the square, the hall, the ring and the building; each building's floors
+    // in its own frame, at the height its links' ends give it.
+    let mut grids = vec![(ground, 0, -80 * M, 80 * M, -50 * M, 80 * M)];
+    for b in &buildings {
+        for &floor in b.floors.keys() {
+            let ends = b.links.iter().flat_map(|l| l.ends.iter().flatten());
+            let y = ends.filter(|e| e.floor == floor).map(|e| e.a.y).next();
+            grids.push((floor, y.unwrap_or(0), -30 * M, 30 * M, -30 * M, 30 * M));
+        }
+    }
+    let cells = REACHES[1] / STEP;
+    let mut targets: Vec<(Id, Vec3)> = Vec::new();
+    town.with_ground(|_, g| {
+        // Off the grid too (#9060): each point stood on, moved by an odd number of mm on each axis. A snap to any step
+        // of more than a millimetre that divides the grid's 500 mm passes the grid's points but moves these by a
+        // millimetre or more.
+        const OFF: [i64; 2] = [137_000, 241_000];
+        let mut off_grid = 0;
+        for &(node, y, x0, x1, z0, z1) in &grids {
+            let (nx, nz) = ((x1 - x0) / STEP + 1, (z1 - z0) / STEP + 1);
+            let at = |i: i64, j: i64| Vec3::new(x0 + i * STEP, y, z0 + j * STEP);
+            let mut stands = vec![false; usize::try_from(nx * nz).unwrap()];
+            let cell = |i: i64, j: i64| usize::try_from(i * nz + j).unwrap();
+            for i in 0..nx {
+                for j in 0..nz {
+                    let p = at(i, j);
+                    let Some((s, _)) = g.stand(node, p) else {
+                        continue;
+                    };
+                    assert!(
+                        (s.x - p.x).abs() < 1_000 && (s.z - p.z).abs() < 1_000,
+                        "a spot is the point asked: {s:?} for {p:?} on {node:?}"
+                    );
+                    stands[cell(i, j)] = true;
+                    let q = Vec3::new(p.x + OFF[0], y, p.z + OFF[1]);
+                    if let Some((s, _)) = g.stand(node, q) {
+                        assert!(
+                            (s.x - q.x).abs() < 1_000 && (s.z - q.z).abs() < 1_000,
+                            "a spot is the point asked off the grid: {s:?} for {q:?} on {node:?}"
+                        );
+                        off_grid += 1;
+                    }
+                }
+            }
+            let mut near = Vec::new();
+            for i in 0..nx {
+                for j in 0..nz {
+                    let ground_by = |(di, dj): (i64, i64)| {
+                        let (a, b) = (i + di, j + dj);
+                        (0..nx).contains(&a) && (0..nz).contains(&b) && stands[cell(a, b)]
+                    };
+                    let round = || (-cells..=cells).any(|di| (-cells..=cells).any(|dj| ground_by((di, dj))));
+                    if !stands[cell(i, j)] && round() {
+                        near.push((node, at(i, j)));
+                    }
+                }
+            }
+            // At most 300 of a node's, spread over it.
+            let every = near.len().div_ceil(300).max(1);
+            targets.extend(near.into_iter().step_by(every));
+        }
+        assert!(off_grid > 1_000, "{off_grid} points off the grid stood on");
+        let (mut found, mut mouths) = (0, 0);
+        for &(node, p) in &targets {
+            let t = Target::new(node, p);
+            for reach in REACHES {
+                let first = within(g, t, reach, None);
+                let all = within(&mut EveryRing(&mut *g), t, reach, None);
+                assert_eq!(first, all, "{p:?} on {node:?}, reach {reach}");
+                found += usize::from(first.is_some());
+                // Any walker's search is [`within`]'s, then the doorways' mouths when it found none.
+                if first.is_none() {
+                    let first_any = within_any(g, t, reach);
+                    let all_any = within_any(&mut EveryRing(&mut *g), t, reach);
+                    assert_eq!(first_any, all_any, "any walker: {p:?} on {node:?}, reach {reach}");
+                    mouths += usize::from(first_any.is_some());
+                }
+            }
+        }
+        assert!(
+            found > 1_000 && mouths > 10,
+            "the rings found places for {found} targets ({} looked at, {mouths} only at a doorway's mouth)",
+            targets.len()
+        );
+    });
+    // The passage test, at every other point of each grid.
+    let view = town.view();
+    let half = usize::try_from(2 * STEP).unwrap();
+    for &(node, y, x0, x1, z0, z1) in &grids {
+        for x in (x0..=x1).step_by(half) {
+            for z in (z0..=z1).step_by(half) {
+                let p = Vec3::new(x, y, z);
+                assert_eq!(
+                    view.in_passage(node, p),
+                    in_passage(&buildings, &[], ground, node, p),
+                    "{p:?} on {node:?}"
+                );
+            }
+        }
+    }
+}

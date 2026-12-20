@@ -1095,6 +1095,18 @@ fn route(req: &Request, app: &App) -> (u16, Value, String) {
         Ok(_) => Vec::new(),
         Err(_) => return refuse(500, "store"),
     };
+    // #9071: a retired Soul's grant stays on the account for good; it leaves the token, which otherwise grew with every
+    // Soul the account ever had until the gateway refused its sign-in frame (1009) and every card said World unavailable.
+    let owned = match &app.pairing {
+        Some(p) => match p.retired_among(owned.iter().map(|(g, _)| g.as_str())) {
+            Ok(retired) => owned
+                .into_iter()
+                .filter(|(g, _)| !retired.contains(g))
+                .collect(),
+            Err(_) => return refuse(500, "store"),
+        },
+        None => owned,
+    };
     // Signed in and owning nothing yet is a normal state (a new person, or one whose Souls stayed behind): no token,
     // and no error for the page to show or retry on.
     if owned.is_empty() {

@@ -184,16 +184,17 @@ fn one_part(tag: &str, shade: bool) -> (Yard, Id, Id, Id, Id, u64) {
     let (on, at, center) = where_is(&y.w, stock);
     assert_eq!((on, at), (Some(y.w.ground), None));
     assert_eq!(center, y.at(-4_000, 0));
-    let offsets = if shade {
-        let entry = json::parse(include_str!(
-            "../../../../../content/kinds/carpentry/timber_rail.json"
-        ))
-        .unwrap();
-        let [back, front] = sim::activity::carry::Load::of(&entry).unwrap().places();
-        [[0, front], [0, back]]
+    // #9070: where the part's entry stands its crew (`crew`), as the world's build reads it: its carriers as far along
+    // it as `carry_mm` says, `put_off_mm` off its line on opposite sides (the front on its left, -x here), so a test
+    // fails if the build stands them anywhere else.
+    let crew = entry_crew(if shade {
+        "carpentry/timber_rail.json"
     } else {
-        [[-450_000, 850_000], [450_000, -850_000]]
-    };
+        "construction/deck_beam.json"
+    });
+    let [back, front] = crew.carry_mm.expect("its carriers' places");
+    let off = crew.put_off_mm.expect("its stop off a place's line") * 1_000;
+    let offsets = [[-off, front[2] * 1_000], [off, back[2] * 1_000]];
     for ((m, i), [dx, dz]) in members.members.iter().zip([0, 5]).zip(offsets) {
         assert_eq!(m.soul, y.hands[i].soul);
         assert_eq!(y.hands[i].sequence, 1);
@@ -439,7 +440,9 @@ fn a_joined_follow_names_its_own_member_and_keeps_a_distinct_order_id() {
     }
 }
 
-// The refused distance is a synthetic negative control. A served take at actual stations is the positive.
+// #9070: the rail's carriers stand where its entry's `crew` says (`carry_mm` along it, `put_off_mm` off its line on
+// opposite sides, the front on its left), as the world's build stands them; both reach their authored hands from
+// there. The refused distance is a synthetic negative control. A served take at actual stations is the positive.
 #[test]
 fn rail_stations_leave_both_authored_hands_in_reach() {
     use sim::activity::carry::{Load, grips};
@@ -448,17 +451,19 @@ fn rail_stations_leave_both_authored_hands_in_reach() {
     let entry = json::parse(bytes).unwrap();
     let load = Load::of(&entry).unwrap();
     let grips = grips::grips_of(&entry).unwrap();
-    let [back, front] = load.places();
-    let station = |i, z| Stood {
+    let said = entry_crew("carpentry/timber_rail.json");
+    let [back, front] = said.carry_mm.unwrap().map(|p| p[2] * 1000);
+    let off = said.put_off_mm.unwrap() * 1000;
+    let station = |i, x, z| Stood {
         body: Id::new(Scope([8; 16]), i).unwrap(),
-        feet: Vec3::new(0, 0, z),
+        feet: Vec3::new(x, 0, z),
         reach: 2_060_000,
     };
     let crew = Crew {
         load: &load,
         grips: &grips,
-        front: station(1, front),
-        back: station(2, back),
+        front: station(1, -off, front),
+        back: station(2, off, back),
         sides: &[],
     };
     let mut carriers = crew.carriers(load.held().unwrap()).unwrap();
@@ -478,7 +483,7 @@ fn rail_stations_leave_both_authored_hands_in_reach() {
         .into_iter()
         .min()
         .unwrap();
-    carriers[0].feet.z = sign * (inner + 795_000);
+    carriers[0].feet = Vec3::new(0, 0, sign * (inner + 795_000));
     let r = out_of_reach(&carriers, held).unwrap_err();
     assert_eq!(r.name, "part.grip-out-of-reach");
     assert!(r.detail.contains("795 mm"), "{r:?}");

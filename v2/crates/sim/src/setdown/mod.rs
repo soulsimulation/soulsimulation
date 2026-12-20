@@ -70,7 +70,7 @@ use replica::world_model::{Audience, show};
 use crate::activity::carry::{Quad, yaw_toward};
 use crate::edit::safety::{self, Who};
 use crate::ground::cut_round;
-use crate::ground::scene::{F_OUTLINE, F_SOLIDS, Terrain, Xform, xform_to};
+use crate::ground::scene::{F_OUTLINE, F_SOLIDS, F_SURFACES, Terrain, Xform, xform_to};
 use crate::slots::hands::Entry;
 use crate::spots::Ground;
 
@@ -627,13 +627,18 @@ fn holds(tree: &Tree, h: Handle, p: Vec3) -> bool {
             _ => None,
         })
         .collect();
+    in_ring(&ring, [q.x, q.z])
+}
+
+/// Whether plan point `q` lies inside `ring` (even-odd).
+fn in_ring(ring: &[[i64; 2]], q: [i64; 2]) -> bool {
     let mut inside = false;
     for i in 0..ring.len() {
         let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-        if (a[1] > q.z) != (b[1] > q.z) {
-            let t = i128::from(b[0] - a[0]) * i128::from(q.z - a[1]);
+        if (a[1] > q[1]) != (b[1] > q[1]) {
+            let t = i128::from(b[0] - a[0]) * i128::from(q[1] - a[1]);
             let x = i128::from(a[0]) + t / i128::from(b[1] - a[1]);
-            if i128::from(q.x) < x {
+            if i128::from(q[0]) < x {
                 inside = !inside;
             }
         }
@@ -732,7 +737,7 @@ impl Me {
 
 /// Where the words put the spot: the node whose frame it stands in and the point there (µm), as E2 resolves it, or
 /// where the body stands.
-fn spot_of(w: &World, a: &Ask, me: &Me) -> R<(Id, Vec3)> {
+fn spot_of(w: &World, a: &Ask, me: &Me) -> R<(Id, Vec3, bool)> {
     let anchor = || {
         a.anchor.ok_or_else(|| Refusal {
             name: "setdown.no-anchor",
@@ -740,7 +745,7 @@ fn spot_of(w: &World, a: &Ask, me: &Me) -> R<(Id, Vec3)> {
         })
     };
     let spot = match a.word {
-        Word::Here => return me.standing(w, a),
+        Word::Here => return me.standing(w, a).map(|(n, p)| (n, p, false)),
         Word::NextTo | Word::Against => Spot::By {
             node: anchor()?,
             toward: Anchor::Me,
@@ -761,11 +766,11 @@ fn spot_of(w: &World, a: &Ask, me: &Me) -> R<(Id, Vec3)> {
     };
     let r = select::resolve(w.tree, &spot, me.position(w, a), &|_, _| false)?;
     if let (Word::In | Word::Middle, Some(place)) = (a.word, a.anchor)
-        && let Some(on) = floor_of(w, a, me, place, (r.frame, r.local))?
+        && let Some((floor, at)) = floor_of(w, a, me, place, (r.frame, r.local))?
     {
-        return Ok(on);
+        return Ok((floor, at, true));
     }
-    Ok((r.frame, r.local))
+    Ok((r.frame, r.local, false))
 }
 
 /// The building a place is in and, when it gives one, its storey: `[building, storey?]`, as the creator's client
@@ -776,10 +781,13 @@ pub const F_PLACE_IN: u64 = 107;
 /// ([`F_PLACE_IN`], #8886): of that building's floors ([`crate::links::F_LEVEL`]; only the storey it names, when it
 /// names one), those with ground a body may stand on, clear of doorways and stairs, within the search's own reach of
 /// the middle (the points of [`rings`] that [`on_ground`] tries, nearest first, so a thing already at the middle,
-/// which cuts the floor there, does not hide it). Of them the one whose first such point is on the nearest ring, and
-/// of those the one whose ground there is nearest the asker's own height: a floor at the middle is never passed over
-/// for another floor beside it. That floor and the middle in its frame at that height, so a thing put in the place
-/// rests on the place's own floor and never on the ground under or beside it. `None` for a place that names no
+/// which cuts the floor there, does not hide it). Of them, first those with a surface under the middle (#9034: stacked
+/// floors), the one whose surface there is nearest the asker's own height, the lower on a tie, so a thing already at
+/// the middle of the asker's floor does not send the next to the floor over or under it; else the one whose first such
+/// point is on the nearest ring, and of those the one whose ground there is nearest the asker's height: a floor at the
+/// middle is never passed over for another floor beside it. That floor and the middle in its frame at that height (the
+/// surface's own, under the middle), so a thing put in the place rests on the place's own floor and never on the
+/// ground under or beside it. `None` for a place that names no
 /// building: it lies on the ground it stands in, as before. A building with no such floor there is refused
 /// `setdown.no-room`. Cost: map lookups only, per floor until one point stands, at most the rings' points (about
 /// 2,900) for a floor with none; on every choice of a put `in` such a place, which [`walk_to`] makes up to 12 times
@@ -808,7 +816,7 @@ fn floor_of(
     let storey = within.get(1).and_then(level);
     let middle = root_of(tree, frame)?.point(local).map_err(err)?;
     let own = me.root(w, a)?.y;
-    let mut best: Option<((u16, i64), Id, Vec3)> = None;
+    let mut best: Option<(FloorKey, Id, Vec3)> = None;
     // Its floors: a floor with no storey is storey 0, as the links read it (`crate::links`). A node with none (a
     // labelled part of a thing, which the creator's client also names in field 107, #6450) is no building: its place
     // lies on the ground it stands in, as before.
@@ -845,7 +853,9 @@ fn floor_of(
             }
         }
         let Some((ring, y)) = found else { continue };
-        let key = (ring, (y - own).abs());
+        let under = surface_under(tree, &f, middle)?;
+        let (ring, y) = under.map_or((ring, y), |u| (0, u));
+        let key = (under.is_none(), ring, (y - own).abs(), y);
         if best.is_none_or(|(k, ..)| key < k) {
             best = Some((key, f.id(), into(&x, Vec3::new(middle.x, y, middle.z))?));
         }
@@ -863,6 +873,37 @@ fn floor_of(
             ),
         ),
     }
+}
+
+/// #9034: how [`floor_of`] ranks a floor, least first: no surface under the middle, the ring of its first standing
+/// point (0 with a surface there), how far its height lies from the asker's, and its height.
+type FloorKey = (bool, u16, i64, i64);
+
+/// #9034: the height (root µm) of floor `floor`'s surface under root point `middle` on the plan (N1's
+/// [`F_SURFACES`], in the frame of the floor's thing), the highest if several; none when no surface lies under it.
+fn surface_under(tree: &Tree, floor: &replica::tree::NodeRef, middle: Vec3) -> R<Option<i64>> {
+    let (Some(v), Some(thing)) = (floor.fields().get(&F_SURFACES), floor.parent()) else {
+        return Ok(None);
+    };
+    let x = root_of(tree, thing)?;
+    let q = into(&x, middle)?;
+    let mut top = None;
+    for sfc in rows(v) {
+        let [y, ring] = rows(sfc) else { continue };
+        let Some(y) = um(y) else { continue };
+        let ring: Vec<[i64; 2]> = rows(ring)
+            .iter()
+            .filter_map(|r| match rows(r) {
+                [a, b, ..] => Some([um(a)?, um(b)?]),
+                _ => None,
+            })
+            .collect();
+        if in_ring(&ring, [q.x, q.z]) {
+            let at = x.point(Vec3::new(q.x, y, q.z)).map_err(err)?.y;
+            top = Some(top.map_or(at, |t: i64| t.max(at)));
+        }
+    }
+    Ok(top)
 }
 
 /// Whether a node of kind `kind` is a building's floor.
@@ -1320,7 +1361,9 @@ const SPARE: i64 = skills::route::AT_GOAL;
 /// stands would end on another level is skipped ([`Ground::walk_ends_on`], #8964: from a deck, the ground under it).
 /// [`Sent::Nowhere`] when none of them does. When every point near enough was skipped so (the place lies deep under
 /// the deck the body stands on), the next step is to get down first ([`Sent::Down`], #8992), with the nearest point
-/// to the place that a walk from where the body stands does end on, when there is one ([`get_down`]). The ground at
+/// to the place that a walk from where the body stands does end on, when there is one ([`get_down`]). When every point
+/// near enough was skipped because no walk from where the body stands reaches it at all, from another level than the
+/// place's, there is no way down ([`Sent::NoWayDown`], #9014). The ground at
 /// hand is a standard body's, so a body of another size is named none: it might not stand there.
 fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Sent {
     walk_to_or_down(w, a, r, c, held).unwrap_or(Sent::Nowhere)
@@ -1335,6 +1378,9 @@ enum Sent {
     /// The place is on a level a walk from where the body stands does not end on (the ground under the deck it is
     /// on): it gets down first, at the point given when one is found.
     Down(Option<(Id, Vec3, Vec3)>),
+    /// The place is on another level than the one the body stands on, and no walk from where it stands reaches any
+    /// point near it (#9014: a deck with no way down).
+    NoWayDown,
     /// None found.
     Nowhere,
 }
@@ -1371,6 +1417,8 @@ fn walk_to_or_down(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -
     let mut tried = 0;
     // Points skipped only because a walk there from where the body stands ends on another level (#8992).
     let mut elsewhere = 0;
+    // Points skipped only because no walk from where the body stands reaches them at all (#9014).
+    let mut cut = 0;
     let here = |b: &Vec3| crate::reach::flat([b.x, b.z], [r.from.x, r.from.z]) < 1_000;
     let crowded = |root: Vec3| {
         a.bodies.iter().any(|(b, size)| {
@@ -1405,8 +1453,11 @@ fn walk_to_or_down(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -
             if crowded(root)
                 || c.gap(w.tree, node, root).ok()? > most
                 || w.ground.passage(node, local)
-                || from.is_some_and(|(n, p)| !w.ground.may_reach(n, p, node, local))
             {
+                continue;
+            }
+            if from.is_some_and(|(n, p)| !w.ground.may_reach(n, p, node, local)) {
+                cut += 1;
                 continue;
             }
             // #8964: a point a walk from where the body stands would take to another level (the ground under the
@@ -1448,7 +1499,14 @@ fn walk_to_or_down(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -
     }
     // #8992: every point near enough is walked to on the level the body stands on, none on the place's own: it gets
     // down first, at the nearest point to the place that a walk from where it stands does end on, if one is near.
-    if elsewhere == 0 || tried > 0 {
+    // #9014: only from another level than the place's own (a deck over it). A body on the place's own ground whose walk
+    // would end on a deck (sloping ground well above the ground under it) is told to walk nearer, as before #8992.
+    // From another level where no walk reaches any point near enough at all, there is no way down.
+    let other = from.is_some_and(|(n, _)| n != node);
+    if other && tried == 0 && elsewhere == 0 && cut > 0 {
+        return Some(Sent::NoWayDown);
+    }
+    if elsewhere == 0 || tried > 0 || !other {
         return None;
     }
     let near = get_down(at, side, |p| {
@@ -1533,7 +1591,7 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
     } = held;
     let (thing, now) = (*thing, *now);
     let within = a.reach.filter(|_| a.word == Word::Here);
-    let (node, local) = spot_of(w, a, me)?;
+    let (node, local, level) = spot_of(w, a, me)?;
     let fx = root_of(w.tree, node)?;
     let target = fx.point(local).map_err(err)?;
     let q = turn(w, a, o, target, now)?;
@@ -1570,7 +1628,15 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
     )
     .ok()
     .flatten();
-    for (ring, k, off) in rings(PITCH, RINGS)? {
+    // #9034: in a place on a floor, first the points at the place's own height (its floor's surface under its middle),
+    // so a thing does not land on a step's tread beside it; then any.
+    let passes: &[bool] = if level { &[true, false] } else { &[false] };
+    for (same, (ring, k, off)) in passes.iter().flat_map(|s| {
+        rings(PITCH, RINGS)
+            .into_iter()
+            .flatten()
+            .map(move |r| (*s, r))
+    }) {
         let p = Vec3::new(target.x + off[0], target.y, target.z + off[1]);
         let Some((at, _)) = w.ground.stand(node, into(&fx, p)?) else {
             continue;
@@ -1585,6 +1651,9 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
             at.y = y;
         }
         let floor = fx.point(at).map_err(err)?;
+        if same && (floor.y - target.y).abs() > LEVEL_SLACK {
+            continue;
+        }
         let mut p = floor;
         let (lo, hi) = match &chosen {
             Some(b) => {
@@ -1640,6 +1709,9 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
         },
     )
 }
+
+/// #9034: how far a point's ground may lie off a place's own height and still count as at it (µm): less than a step.
+const LEVEL_SLACK: i64 = 20_000;
 
 /// Whether a thing whose footprint is the box `lo`..`hi` (root µm) leaves a body of class `size` standing at `b` on
 /// its class's ground (#6320). The map step cuts each class's ground round the thing by that class's radius, the cut's
@@ -1930,16 +2002,32 @@ pub struct Far {
     pub words: String,
     pub stand: Option<(Id, Vec3, Vec3)>,
     pub about: Id,
-    /// The place is on a level a walk from where the body stands does not end on (the ground under the deck it is
-    /// on, #8992): the next step is to get down first, at `stand` when one was found.
-    pub down: bool,
+    /// The next step it says (#8992, #9014).
+    pub next: Next,
+}
+
+/// The next step a place out of reach says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// Walk to `stand`, or nearer when none was found.
+    Walk,
+    /// The place is on a level a walk from where the body stands does not end on (the ground under the deck it is on,
+    /// #8992): get down first, at `stand` when one was found, else off the level it stands on.
+    GetDown,
+    /// No walk from where the body stands reaches any point near the place (#9014): none, said plainly.
+    NoWayDown,
 }
 
 /// What a place out of reach says before its next step when the body gets down first (#8992).
 pub const GET_DOWN: &str = "get down first: ";
 
-/// What it says for a body to get down first when no point to stand at is named.
+/// What it says for a body to get down first when a point to get down at was found but is not named to it.
 pub const WALK_OFF: &str = "walk off the level you stand on, then ask again";
+
+/// What it says when no walk from where the body stands reaches any point near the place, from another level (#9014: a
+/// deck with no way down, or ground near the place walled off, said plainly, not as a step it cannot take).
+pub const NO_WAY_DOWN: &str =
+    "there is no way down from here: no walk from where you stand reaches it";
 
 /// What a place out of reach says when no point to stand at is named.
 pub const WALK_NEARER: &str = "walk nearer to that place, then ask again";
@@ -1956,17 +2044,22 @@ impl NoPlan {
         match self {
             NoPlan::Refused(r) => r,
             NoPlan::Far(f) => {
-                let down = if f.down { GET_DOWN } else { "" };
+                let down = if f.next == Next::GetDown {
+                    GET_DOWN
+                } else {
+                    ""
+                };
                 Refusal {
                     name: "out-of-reach",
-                    detail: match (f.stand, f.down) {
+                    detail: match (f.stand, f.next) {
+                        (_, Next::NoWayDown) => format!("{}; {NO_WAY_DOWN}", f.words),
                         (Some((_, _, p)), _) => format!(
                             "{}; next: {down}{}, then ask again",
                             f.words,
                             replica::intents::stand_words([p.x, 0, p.z], None)
                         ),
-                        (None, true) => format!("{}; next: {down}{WALK_OFF}", f.words),
-                        (None, false) => format!("{}; next: {WALK_NEARER}", f.words),
+                        (None, Next::GetDown) => format!("{}; next: {GET_DOWN}{WALK_OFF}", f.words),
+                        (None, Next::Walk) => format!("{}; next: {WALK_NEARER}", f.words),
                     },
                 }
             }
@@ -2028,10 +2121,11 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
     if let Some(r) = &a.reach {
         let far = choice.gap(tree, a.body, r.from)?;
         if far > r.um {
-            let (stand, down) = match walk_to(w, a, r, &choice, &what) {
-                Sent::To(s) => (Some(s), false),
-                Sent::Down(s) => (s, true),
-                Sent::Nowhere => (None, false),
+            let (stand, next) = match walk_to(w, a, r, &choice, &what) {
+                Sent::To(s) => (Some(s), Next::Walk),
+                Sent::Down(s) => (s, Next::GetDown),
+                Sent::NoWayDown => (None, Next::NoWayDown),
+                Sent::Nowhere => (None, Next::Walk),
             };
             return Err(NoPlan::Far(Box::new(Far {
                 words: format!(
@@ -2041,7 +2135,7 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
                 ),
                 stand,
                 about: choice.chosen.parent,
-                down,
+                next,
             })));
         }
     }

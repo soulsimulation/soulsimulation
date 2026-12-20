@@ -378,23 +378,23 @@ impl Doorway<'_> {
     /// within `far` of that middle in (#8943: it asked every box of the building at every point it tried). Picked at
     /// the first call and kept: its one caller asks with the same `y` and `far` for a doorway each time.
     fn walls(&self, tree: &replica::tree::Tree, y: i64, far: i64) -> &[Solid] {
-        self.walls.get_or_init(|| {
-            let of = self.solids(tree).iter();
-            of.filter(|s| !s.loose && spans(s, y) && reaches(s, self.middle, far + body_half()))
-                .cloned()
-                .collect()
-        })
+        self.walls
+            .get_or_init(|| walls_near(self.solids(tree), self.middle, y, far))
     }
+}
+
+/// Of `solids`, the fixed boxes that stand between a step and a body's height above ground at height `y` and reach
+/// within `far` of `middle`, grown by half a body ([`Doorway::walls`]): at every point within `far` of `middle`, a
+/// wall among them holds it ([`within_solid`]) exactly when one among all of `solids` that is fixed and spans `y` does.
+fn walls_near(solids: &[Solid], middle: Vec3, y: i64, far: i64) -> Vec<Solid> {
+    let near = |s: &&Solid| !s.loose && spans(s, y) && reaches(s, middle, far + body_half());
+    solids.iter().filter(near).cloned().collect()
 }
 
 /// Whether solid `s`'s box, grown by `far` (and a millimetre for the rounding of a point between two others), holds
 /// the point `at` across x and z by its outermost corners: when it does not, no point within `far` of the solid is
 /// `at`, so [`within_solid`] is false for every point that near.
 fn reaches(s: &Solid, at: Vec3, far: i64) -> bool {
-    // A box with no area holds every point by [`within_solid`]'s sides test, so it is kept wherever it is.
-    if signed_area(s) == 0 {
-        return true;
-    }
     let far = far + 1_000;
     let (xs, zs) = (s.ring.map(|c| c[0]), s.ring.map(|c| c[1]));
     let within = |v: [i64; 4], p: i64| {
@@ -770,30 +770,8 @@ fn board_from(
     passage: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     let pitch = sim::spots::REACH_PITCH;
-    let grow = body_half();
-    // A step is tried only from a place within `board` of the slot, and each point of it lies between the two: only a
-    // solid that reaches that near the slot can lie across one (#8943: every solid of the floor was asked at every
-    // point of every step).
-    let near: Vec<&Solid> = near
-        .iter()
-        .filter(|s| spans(s, slot.y) && reaches(s, slot, board + grow))
-        .collect();
-    let own: Vec<&Solid> = own
-        .iter()
-        .filter(|s| reaches(s, slot, board + grow))
-        .collect();
-    let crossed = |p: Vec3| {
-        let n = (sim::spots::flat(p, slot) / BOARD_STEP).max(1);
-        (0..=n).all(|k| {
-            let at = Vec3::new(
-                p.x + (slot.x - p.x) * k / n,
-                p.y,
-                p.z + (slot.z - p.z) * k / n,
-            );
-            !near.iter().any(|s| within_solid(s, at, grow))
-                || own.iter().any(|s| within_solid(s, at, grow))
-        })
-    };
+    let (own, near) = board_solids((own, near), slot, board);
+    let crossed = |p: Vec3| step_clear(p, slot, (&own, &near));
     for ring in 1..=board / pitch {
         let n = 6_283 * ring / 1_000;
         let mut best: Option<(i64, Vec3)> = None;
@@ -827,12 +805,49 @@ fn board_from(
     None
 }
 
-/// Whether `at` (x and z, µm) lies within `grow` of the solid `s`'s box, its four corners in order round it.
+/// Of a floor's solids round a slot (`near`) and its thing's own (`own`), those that can lie across a boarding step
+/// from a place within `board` of `slot` ([`board_from`]). A step is tried only from such a place, and each point of it
+/// lies between the two: only a solid that reaches that near the slot can lie across one (#8943: every solid of the
+/// floor was asked at every point of every step). Of `near`, only those between a step and a body's height above the
+/// slot's ground count at all. [`step_clear`] gives the same answer from these as from all of them.
+fn board_solids<'s>(
+    (own, near): (&'s [Solid], &'s [Solid]),
+    slot: Vec3,
+    board: i64,
+) -> (Vec<&'s Solid>, Vec<&'s Solid>) {
+    let far = board + body_half();
+    let own = own.iter().filter(|s| reaches(s, slot, far)).collect();
+    let near = near
+        .iter()
+        .filter(|s| spans(s, slot.y) && reaches(s, slot, far));
+    (own, near.collect())
+}
+
+/// Whether the straight step from `p` onto `slot` crosses no solid of `near` but where one of `own` (the thing's own)
+/// is, each grown by half a standard body ([`board_from`]): tried every [`BOARD_STEP`] along it.
+fn step_clear(p: Vec3, slot: Vec3, (own, near): (&[&Solid], &[&Solid])) -> bool {
+    let grow = body_half();
+    let n = (sim::spots::flat(p, slot) / BOARD_STEP).max(1);
+    (0..=n).all(|k| {
+        let at = Vec3::new(
+            p.x + (slot.x - p.x) * k / n,
+            p.y,
+            p.z + (slot.z - p.z) * k / n,
+        );
+        !near.iter().any(|s| within_solid(s, at, grow))
+            || own.iter().any(|s| within_solid(s, at, grow))
+    })
+}
+
+/// Whether `at` (x and z, µm) lies within `grow` of the solid `s`'s box, its four corners in order round it. A box with
+/// no area (a line or a point: a kind's row may have a half size of 0) has no inside, so it holds only what is within
+/// `grow` of its own segment or point (#9060: the sides test alone held every point of its line, or every point).
 fn within_solid(s: &Solid, at: Vec3, grow: i64) -> bool {
     let p = [at.x, at.z];
-    let mut inside = true;
+    let area = signed_area(s);
+    let mut inside = area != 0;
     let mut gap = i64::MAX;
-    let turns = signed_area(s) < 0;
+    let turns = area < 0;
     for i in 0..4 {
         let (a, b) = (s.ring[i], s.ring[(i + 1) % 4]);
         let cross = i128::from(b[0] - a[0]) * i128::from(p[1] - a[1])
@@ -857,4 +872,227 @@ fn signed_area(s: &Solid) -> i128 {
             i128::from(a[0]) * i128::from(b[1]) - i128::from(b[0]) * i128::from(a[1])
         })
         .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    //! #9024: the solid prefilters #8943 put in front of the boarding step's test ([`board_solids`]) and the doorway's
+    //! wall test ([`walls_near`]) drop only solids that could not have held a point either test asks about. Each is
+    //! compared with the test as it stood before them, on seeded solids of every shape a solid's box can take: boxes
+    //! turned any way and wound either way, boxes sheared as a stretched thing's are, and boxes with no area (a line,
+    //! a point), which [`within_solid`] holds only near their own segment or point (#9060).
+    use super::*;
+
+    /// SplitMix64: the same cases on every run.
+    struct Mix(u64);
+
+    impl Mix {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        /// A whole number from `lo` to `hi`, both included.
+        fn int(&mut self, lo: i64, hi: i64) -> i64 {
+            let span = u64::try_from(hi - lo + 1).unwrap();
+            lo + i64::try_from(self.next() % span).unwrap()
+        }
+
+        /// A point within `far` of `at` across x and z, at `at`'s height: on the edge of that disc one time in two.
+        fn within(&mut self, at: Vec3, far: i64) -> Vec3 {
+            if self.int(0, 1) == 0 {
+                let q = Quat::from_yaw_mdeg(self.int(0, 359_999)).unwrap();
+                let off = q.rotate(Vec3::new(0, 0, far)).unwrap();
+                return Vec3::new(at.x + off.x, at.y, at.z + off.z);
+            }
+            loop {
+                let p = Vec3::new(at.x + self.int(-far, far), at.y, at.z + self.int(-far, far));
+                if sim::spots::flat(p, at) <= far {
+                    return p;
+                }
+            }
+        }
+
+        /// A solid round a point within `spread` of `at` across x and z, its sides up to twice `size` long: a box turned
+        /// any way (wound either way, sometimes no wider than a line), a sheared box, a line (two ways round) or a
+        /// point; its height span anywhere from 1 m below to 3 m above.
+        fn solid(&mut self, at: Vec3, spread: i64, size: i64) -> Solid {
+            const M: i64 = 1_000_000;
+            let c = [
+                at.x + self.int(-spread, spread),
+                at.z + self.int(-spread, spread),
+            ];
+            let mut u = [self.int(-size, size), self.int(-size, size)];
+            let v = match self.int(0, 4) {
+                0 => {
+                    let k = self.int(-2_000, 2_000);
+                    [-u[1] * k / 1_000, u[0] * k / 1_000]
+                }
+                1 => [self.int(-size, size), self.int(-size, size)],
+                2 => [0, 0],
+                3 => [-u[0], -u[1]],
+                _ => {
+                    u = [0, 0];
+                    [0, 0]
+                }
+            };
+            let corner = |a: i64, b: i64| [c[0] + a * u[0] + b * v[0], c[1] + a * u[1] + b * v[1]];
+            let (y0, y1) = (self.int(-M, 3 * M), self.int(-M, 3 * M));
+            Solid {
+                ring: [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)],
+                y0: y0.min(y1),
+                y1: y0.max(y1),
+                loose: self.int(0, 3) == 0,
+            }
+        }
+
+        /// Up to `most` of [`Mix::solid`].
+        fn solids(&mut self, most: i64, at: Vec3, spread: i64, size: i64) -> Vec<Solid> {
+            (0..self.int(0, most))
+                .map(|_| self.solid(at, spread, size))
+                .collect()
+        }
+    }
+
+    #[test]
+    fn i9024_the_solid_prefilters_change_no_boarding_or_doorway_answer() {
+        let mut mix = Mix(9024);
+        let grow = body_half();
+        // Boarding: a step from a place within the boarding reach onto the slot (`board_from`).
+        let (mut crossed, mut clear, mut dropped) = (0, 0, 0);
+        for case in 0..20_000 {
+            let slot = Vec3::new(
+                mix.int(-2_000_000, 2_000_000),
+                mix.int(-500_000, 1_000_000),
+                mix.int(-2_000_000, 2_000_000),
+            );
+            let board = mix.int(100_000, 3_000_000);
+            let spread = board + mix.int(0, 1_500_000);
+            let own = mix.solids(1, slot, spread, 1_000_000);
+            let near = mix.solids(2, slot, spread, 1_000_000);
+            let p = mix.within(slot, board);
+            // As it was before #8943: every solid of the floor, at every point of the step.
+            let n = (sim::spots::flat(p, slot) / BOARD_STEP).max(1);
+            let before = (0..=n).all(|k| {
+                let at = Vec3::new(
+                    p.x + (slot.x - p.x) * k / n,
+                    p.y,
+                    p.z + (slot.z - p.z) * k / n,
+                );
+                !near
+                    .iter()
+                    .filter(|s| spans(s, slot.y))
+                    .any(|s| within_solid(s, at, grow))
+                    || own.iter().any(|s| within_solid(s, at, grow))
+            });
+            let (kept_own, kept_near) = board_solids((&own, &near), slot, board);
+            let now = step_clear(p, slot, (&kept_own, &kept_near));
+            assert_eq!(
+                now, before,
+                "case {case}: the step from {p:?} onto {slot:?} (board {board}) past {near:?}, own {own:?}"
+            );
+            let spanning = near.iter().filter(|s| spans(s, slot.y)).count();
+            dropped += usize::from(kept_near.len() < spanning || kept_own.len() < own.len());
+            if before {
+                clear += 1;
+            } else {
+                crossed += 1;
+            }
+        }
+        assert!(
+            crossed > 2_000 && clear > 2_000 && dropped > 500,
+            "the cases try both answers and drop solids: {crossed} crossed, {clear} clear, {dropped} dropped some"
+        );
+        // A doorway's wall: where the straight way past a doorway meets its middle line, within a reach and half its
+        // width of its middle (`OwnSide::across`).
+        let (mut walled, mut open, mut dropped) = (0, 0, 0);
+        for case in 0..20_000 {
+            let middle = Vec3::new(
+                mix.int(-2_000_000, 2_000_000),
+                0,
+                mix.int(-2_000_000, 2_000_000),
+            );
+            let far = mix.int(300_000, 1_200_000) + skills::form_runner::REACH;
+            let y = mix.int(-500_000, 1_000_000);
+            let spread = far + mix.int(0, 3_000_000);
+            // Up to eight: a line no longer walls its whole line off (#9060), so fewer would wall too few cases.
+            let solids = mix.solids(8, middle, spread, 1_500_000);
+            let x = mix.within(Vec3::new(middle.x, y, middle.z), far);
+            let before = solids
+                .iter()
+                .any(|s| !s.loose && spans(s, y) && within_solid(s, x, grow));
+            let walls = walls_near(&solids, middle, y, far);
+            let now = walls.iter().any(|s| within_solid(s, x, grow));
+            assert_eq!(
+                now, before,
+                "case {case}: {x:?} within {far} of the doorway's middle {middle:?} among {solids:?}"
+            );
+            let fixed = solids.iter().filter(|s| !s.loose && spans(s, y)).count();
+            dropped += usize::from(walls.len() < fixed);
+            if before {
+                walled += 1;
+            } else {
+                open += 1;
+            }
+        }
+        assert!(
+            walled > 2_000 && open > 2_000 && dropped > 1_000,
+            "the cases try both answers and drop solids: {walled} walled, {open} open, {dropped} dropped some"
+        );
+    }
+    /// #9060: a box with no area (a kind's row with a half size of 0, as its reader turns it) holds what is within
+    /// half a body of its own segment or point, never the rest of its line or every point of the floor; and the
+    /// prefilter keeps it only for a test asked near it.
+    #[test]
+    fn i9060_a_box_with_no_area_holds_only_its_own_segment_or_point() {
+        use replica::encode::Value;
+        const M: i64 = 1_000_000;
+        let grow = body_half();
+        // A 2 m line along x (no depth) and a point, as field 12 rows read at the origin: `[cx, cz, hx, hz, yaw, y0,
+        // y1]`, mm.
+        let read = |hx: u64, hz: u64| {
+            let row = [0, 0, hx, hz, 0, 0, 2_000].map(Value::Uint).to_vec();
+            let fields = std::collections::BTreeMap::from([(
+                replica::kinds::solid::F_SOLIDS,
+                Value::Array(vec![Value::Array(row)]),
+            )]);
+            let [b] = <[_; 1]>::try_from(
+                replica::kinds::solid::now(&fields, Vec3::ZERO, Quat::IDENTITY).unwrap(),
+            )
+            .unwrap();
+            Solid {
+                ring: b.ring,
+                y0: b.y0,
+                y1: b.y1,
+                loose: false,
+            }
+        };
+        let (line, point) = (read(1_000, 0), read(0, 0));
+        assert_eq!(signed_area(&line), 0);
+        assert_eq!(signed_area(&point), 0);
+        let at = |x: i64, z: i64| Vec3::new(x, 0, z);
+        assert!(within_solid(&line, at(M / 2, 0), grow));
+        assert!(within_solid(&line, at(M / 2, grow), grow));
+        assert!(!within_solid(&line, at(M / 2, grow + 1_000), grow));
+        assert!(within_solid(&line, at(M + grow, 0), grow), "round its end");
+        assert!(
+            !within_solid(&line, at(10 * M, 0), grow),
+            "its line past its end"
+        );
+        assert!(
+            !within_solid(&line, at(-40 * M, 0), grow),
+            "its line past its other end"
+        );
+        assert!(within_solid(&point, at(0, grow), grow));
+        assert!(
+            !within_solid(&point, at(5 * M, -7 * M), grow),
+            "a point far off"
+        );
+        assert!(reaches(&line, at(M / 2, M), M));
+        assert!(!reaches(&line, at(10 * M, 0), M));
+        assert!(!reaches(&point, at(5 * M, -7 * M), M));
+    }
 }

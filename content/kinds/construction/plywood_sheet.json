@@ -20,15 +20,6 @@
    "audience": {
     "rule": "everyone"
    }
-  },
-  "member_stand_mm": {
-   "n": 62,
-   "type": "int",
-   "unit": "mm",
-   "default": 1264,
-   "audience": {
-    "rule": "everyone"
-   }
   }
  },
  "links": {
@@ -97,6 +88,9 @@
     0
    ]
   }
+ },
+ "crew": {
+  "carry_mm": [[-1264, 0, 0], [1264, 0, 0]]
  },
  "geometry": {
   "bounds_mm": [

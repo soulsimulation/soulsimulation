@@ -386,8 +386,13 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   act is due at its route's own deadline, and it is answered in progress once planned. A
   queue's head is not offered its freed seat while its sit would be refused for its way (the head before it just
   risen onto the stand point): it waits at the head of its line, legs held, logs `souls:order-waits` with that refusal
-  when the reason changes (its last reason, for its agent), and is offered the seat once the way is clear
-  (`Slots::way_refused`).
+  (its name as `souls:place-way-taken` or `souls:place-way-crossing`: before #9020 the bare name was refused by the
+  world, and the entry and its make-way were never written) when the reason changes (its last reason, for its agent), and is offered the seat once the way is clear
+  (`Slots::way_refused`). That entry and the head's `souls:order-take` are public and logged, so where the thing is a
+  closed container or in one they name it nowhere, by the make-way's rule: field 2 is left out of both, and the wait's
+  words begin with who is in the way (#9020). The order's own record (`souls:order`), which a restart reads the order
+  back from, names its thing in field 3 and in its intent (field 6). Where the thing is such a container, or is in one, the record is
+  for the queueing body alone, as an act's words are, and the world's log keeps it whole (#9055).
 - **A seat above standing reach is refused** `place-out-of-reach`. Its height alone is compared with the body's
   standing reach: 2.06 m for the standard 1.75 m body, scaled by the admitted build's height, unscaled for a hovering
   body (`sim::slots::standing_reach`, today's SEATDEF). The move's own reach is horizontal, to the seat's stand point.
@@ -470,7 +475,7 @@ world opened again starts a new run: each place is offered, as if somebody could
 sit, a lie or a walk at any rank, an order at its intake) are judged first, by the same rule, beyond the tick's
 lookups if need be, and what they cost is taken from what the tick has left. So an answer about a named thing never
 rests on an answer its place waits to have judged again. An intent that names no thing (a seat by kind, a bare act
-word) still picks among the places as they are marked, and so does what a view lists as offered. Those judged for intents are bounded too (#9009, `ASKED_LOOKS`, 32 lookups a tick, the calls of one tick together): a place asked for past that waits its turn and is neither offered nor refused on its old answer, but refused `place-judging` by name, with the next step to ask again in a moment, until it is judged. Places asked for are taken in their turns, so one asked tick after tick is never passed over; a queue for a thing whose place so waits is woken when it is judged, and is never ended `place-no-ground` on the old answer meanwhile. A
+word) still picks among the places as they are marked, and so does what a view lists as offered. Those judged for intents are bounded too (#9009, `ASKED_LOOKS`, 32 lookups a tick, the calls of one tick together): a place asked for past that waits its turn and is neither offered nor refused on its old answer, but refused `place-judging` by name, with the next step to ask again in a moment, until it is judged. Places asked for are taken in their turns, so one asked tick after tick is never passed over; a queue for a thing whose place so waits is woken when it is judged, and is never ended `place-no-ground` on the old answer meanwhile. The queue's own first place of a tick is judged whatever was asked for before it, a read again whole included (#9046), so places asked for tick after tick never hold the queue still. A
 place whose thing moves on a course is never looked at. A queue for a thing nobody can stand at any place of is refused `place-no-ground` at once,
 and one already in its line when the last place loses its ground ends so (`worldd::orders`), not left to wait.
 
@@ -619,8 +624,15 @@ this way is a new revision worn by its name; its earlier revision stays in the c
 `monster@1`), bytes unchanged, so a Soul wearing it keeps it. Medium (#6268) fits a body about 0.78 m wide through
 Eden's 900 mm doors and up its stairs (its cottages' from `core/cottage@5`, #8883: before it their landings and stair
 lines left room for a standard body only; a large body, 1,120 mm with its clearance, is told a 950 mm flight is too
-narrow): the twelve Little Martians up to 381 mm, Pip (384) and the ghost (315) each
-became a medium revision (`pip@2`, `ghost@1` and `<martian>@1` stay large). A kind made before Medium lists the four
+narrow. Its walk upstairs is answered `spot-none-free` with the route's words, #8950: "link <id>: link-too-narrow: the
+flight of stairs is 950 mm wide; a large body needs 1120 mm with its clearance; next: walk somewhere else, or wear a
+smaller body: wear dark-blue or wear pip"; #9040: only when its own route's refusal is a missing way, not a body off
+its ground or one lacking an ability; #9074: the step names up to three of the world's own presets whose class has
+its own way there (not only one that fits this flight: a later, narrower link or ground that ends short leaves it
+out), the largest class first, then by name, never an earlier revision `<preset>@<k>`, as many as the answer's 240
+bytes hold whole; where none has, it ends "walk somewhere else; no body this world has fits it", as it does in a
+served world with no catalogue, whose list is empty. A route's own refusal ends "or wear a smaller body"): the twelve Little Martians up to 381 mm, Pip (384) and the
+ghost (315) each became a medium revision (`pip@2`, `ghost@1` and `<martian>@1` stay large). A kind made before Medium lists the four
 older classes in its `size` enum and keeps those bytes; a body whose class Medium does not change keeps its kind.
 
 A Soul uses `wear <preset-or-hash>`. Successful native admission records field32's content hash; refused fit keeps
