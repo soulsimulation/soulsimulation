@@ -353,7 +353,10 @@ async fn i8861_what_is_in_a_closed_container_is_told_to_nobody_who_could_not_see
     // A body's own moves make an edit at it stale: each is planned on the world as it is now, and asked again then.
     let mut sequence = 3;
     for (op, what) in [
-        (link(1, "eden:keeper", body_of(&w, w.souls[0])), "the keeper"),
+        (
+            link(1, "eden:keeper", body_of(&w, w.souls[0])),
+            "the keeper",
+        ),
         (link(2, "eden:tag", first), "the link to the first mug"),
     ] {
         let got = loop {
