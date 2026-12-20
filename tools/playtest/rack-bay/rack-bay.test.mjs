@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { exportFacts } from '../arena/new-engine/world.mjs';
-import { AT, TEMPLATE, SPARE, spareFrame, stageBatch, templateFacts } from './rack-bay.mjs';
+import { AT, BEAM_FROM, HOLD_OUT, TEMPLATE, SPARE, buildAndTakeDown, buildTwoBays, runner, spareFrame, stageBatch, takeDownTwoBays, templateFacts } from './rack-bay.mjs';
 
 test('the template exports its yard in the construction kinds, frames in the stand, each named', () => {
   const dir = mkdtempSync(join(REPO_ROOT, '.local', 'rack-yard-'));
@@ -55,4 +55,38 @@ test('spareFrame keeps fractional metres and refreshes each participant before n
   assert.equal(creatorCalls.length, 2);
   assert.equal(result.seen[0].id, 'spare-copy');
   assert(soulCalls.some((c) => c[1] === 'part' && c[2] === 'put' && c[4] === '-1.775,17.625'));
+});
+
+// #8978: a crew's step is taken only clear of every other body (#8406), so a beam's carriers must pass the frames'
+// holders with two bodies' room. The holders stand HOLD_OUT beyond the frames' planes; the carriers stand along the
+// beam, `--from` its middle. On the beam's own places (no `--from`, 1.711 m out) or 1.45 m out they walked into a
+// holder and the crew stood until its walk ended `goal-unreachable`.
+const steps = async (play) => {
+  const said = [];
+  const seats = Object.fromEntries(['ada', 'bo', 'cy', 'di', 'ed', 'fy'].map((l) => [l, { cli: async (...words) => {
+    said.push(words);
+    return words[0] === 'carry' && words[1] === 'offer' ? { ok: true, crew: `crew-${said.length}` } : { ok: true };
+  } }]));
+  await play(runner(seats, () => {}, Date.now(), { go: () => '0' }), Object.fromEntries(Object.keys(seats).map((l) => [l, `${l}-body`])));
+  return said;
+};
+const beamGrips = (said, beams) => said.filter((w) => w[0] === 'carry' && w[1] === 'grip' && beams.includes(w[2]));
+
+test("a beam's carriers stand inside the frames' planes, two bodies' room from the frames' holders, in every beam grip", async () => {
+  const bay = JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/construction/rack_bay.json'), 'utf8'));
+  const plane = bay.slots.upright_b.at_mm[2] / 1000;        // a frame's plane from the bay's middle, along its beams (m)
+  const APART = 0.56;                                       // two standard bodies' centres at least (sizes.rs, `apart_mm`)
+  const most = plane + Number(HOLD_OUT) - APART;            // the furthest along the beam a carrier passes a holder clear
+  assert.ok(Number(BEAM_FROM) <= most, `${BEAM_FROM} m from the beam's middle is within ${APART} m of a frame's holder (at most ${most.toFixed(3)})`);
+  const one = await steps((r, bodies) => buildAndTakeDown(r, bodies, { bay: 'bay', stand: 'stand', fa: 'f1', fb: 'f2', beams: ['b1', 'b2'] }));
+  const ids = { bays: [1, 2].map((k) => ({ bay: `bay${k}`, fa: `f${k}a`, fb: `f${k}b`, beams: [1, 2, 3, 4].map((b) => `b${k}${b}`) })), tall: 'tall', stands: ['s1', 's2'] };
+  const homes = Object.fromEntries(ids.bays.flatMap((b) => b.beams.map((x) => [x, '0,0']))), stands = Object.fromEntries(ids.bays.flatMap((b) => [[b.fa, ['s1', 'frame_1']], [b.fb, ['s1', 'frame_2']]]));
+  const six = await steps(async (r, bodies) => { await buildTwoBays(r, bodies, ids); await takeDownTwoBays(r, bodies, ids, homes, stands); });
+  const grips = [...beamGrips(one, ['b1', 'b2']), ...beamGrips(six, ids.bays.flatMap((b) => b.beams))];
+  assert.equal(grips.length, 2 * 2 * 2 + 2 * 8 * 2, 'each beam is gripped by two, to go in and to come out');
+  for (const w of grips) {
+    const from = w.indexOf('--from');
+    assert.ok(from > 0, `${w.join(' ')}: names no --from, so the carrier stands at the beam's own place, beyond its end`);
+    assert.ok(Number(w[from + 1]) <= most, `${w.join(' ')}: within ${APART} m of a frame's holder`);
+  }
 });

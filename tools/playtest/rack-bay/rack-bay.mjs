@@ -85,17 +85,21 @@ const BEAM_SLOTS = ['beam_low_l', 'beam_high_l', 'beam_low_r', 'beam_high_r'];
  *  told by eye, with the stands, both rows of beams and the 6.1 m frame's carry in view. */
 export const CAMERA6 = { position: [9, 5.5, 39.5], target: [4, 0.8, 28.5], fov: 50 };
 const SIX = ['ada', 'bo', 'cy', 'di', 'ed', 'fy'];
-/** Where a beam's carriers stand from its middle (m): 0.35 m beyond its end grips, within `part take`'s 0.7 m of
- * their holds (#5067; 1.8 m and 2.2 m were 0.7 m and 1.1 m off and are refused `part.grip-out-of-reach`). */
-const BEAM_FROM = '1.45';
+/** Where a beam's carriers stand from its middle (m): 0.34 m inside its end grips, within `part take`'s 0.7 m of
+ * their holds (#5067; 1.8 m and 2.2 m were 0.7 m and 1.1 m off and are refused `part.grip-out-of-reach`). Inside the
+ * frames' planes (1.448 m from the bay's middle), so a beam's carriers pass between the frames' holders, who stand
+ * beyond them, with a body's room to each (#8978: a crew's step is taken only clear of every other body, #8406; beyond
+ * the beam's ends, at its own places or 1.45 m out, a carrier walked into a holder and the crew stood until its walk
+ * ended `goal-unreachable`). The engine's own rows stand their beam crews here (`two_bays.rs`, `BEAM_END`). */
+export const BEAM_FROM = '0.76';
 /** How far off a seated beam's line its carriers stand to take it out (m): at the bay's mouth, clear of the frames'
  * columns, which stand on that line. */
 const BEAM_OUT = '0.45';
 /** How far off a frame's line its holders stand in the take-down (m), clear of the beam carriers (souls#6998). */
-const HOLD_OUT = '0.5';
+export const HOLD_OUT = '0.5';
 /** How far from a frame's middle its holders stand while the beams go in (m): 0.4 m past its side grips, clear of the
  *  beam carriers there and within a hand's 0.7 m of the grip. */
-const HOLD_WIDE = '1.6';
+export const HOLD_WIDE = '1.6';
 
 /** The template's facts with its own rack yard, exported with the Mars map. Nothing is added. → the facts' path */
 export function templateFacts({ template = TEMPLATE, out }) {
@@ -293,7 +297,7 @@ export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, 
   const legs = (slot) => (slot === 'beam_low_r' ? round.east : []);
   const crewC = await crew('ada', 'bo');
   for (const [beam, slot] of [[beams[0], 'beam_low_l'], [beams[1], 'beam_low_r']]) {
-    await both(['ada', 'carry', 'grip', beam, 'back'], ['bo', 'carry', 'grip', beam, 'front']);
+    await both(['ada', 'carry', 'grip', beam, 'back', '--from', BEAM_FROM], ['bo', 'carry', 'grip', beam, 'front', '--from', BEAM_FROM]);
     await run('ada', 'part', 'take', crewC, beam);
     for (const p of legs(slot)) await carryTo(crewC, ['ada', 'bo'], p);
     await carryTo(crewC, ['ada', 'bo'], bay, slot);
