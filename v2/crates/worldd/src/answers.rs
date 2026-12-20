@@ -148,7 +148,7 @@ use replica::bodies::Family;
 use replica::edit::{self, Edit, Refused};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event as Named, Part, Refusal, Rest,
-    TimerRec, TransferRec,
+    TimerRec, Told, TransferRec,
 };
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Hash, Id, Minter, Purpose, Scope, Version};
@@ -418,7 +418,7 @@ pub enum Event {
     Worn(Box<(WearRequest, R<sim::mover::Body>)>),
     /// A set-down checked off the clock thread by the edit checker's thread (E4's caller, #3604), with the walkers'
     /// maps prepared from its part when it changes what walkers go round, or its refusal.
-    SetDown(Box<(Id, R<SetDownChecked>)>),
+    SetDown(Box<(Id, Result<SetDownChecked, Told>)>),
     /// A form's things made where its body stands, placed off the clock by the edit checker's thread (#6520), or its
     /// refusal: handed to the forms at the next tick (`Acts::made`).
     Made(Box<(acts::MakeKey, R<crate::setdown::CheckedMakes>)>),
@@ -1995,7 +1995,7 @@ struct Clock {
     edits: Option<EditQueue>,
     editing: bool,
     /// Set-downs checked since the last tick, committed (or refused) at the next (#3604).
-    set_down: Vec<(Id, R<SetDownChecked>)>,
+    set_down: Vec<(Id, Result<SetDownChecked, Told>)>,
     /// #8920: each set-down out at the checker, by intent: its body and the things its words named at the intake
     /// ([`crate::setdown::Ask::named`]), for the hiding rule asked at its commit whatever the checker answers.
     set_down_named: BTreeMap<Id, (Id, [Option<Id>; 2])>,
@@ -3205,6 +3205,7 @@ impl Clock {
             changed: Vec::new(),
             op: None,
             detail: None,
+            stand: None,
         }
     }
 
@@ -3218,6 +3219,30 @@ impl Clock {
             changed: Vec::new(),
             op: None,
             detail: replica::intents::answer_detail(&r.detail),
+            stand: None,
+        }
+    }
+
+    /// #8833: a refusal that may name a place to stand, answered to the Soul of `body`: the place as the answer's
+    /// field 9, a fact beside the words that say it, when that Soul may be told it ([`acts::Acts::tells_stand`]); else
+    /// neither the field nor the words' clause, only the words that name no place. Judged here, as it is answered, on
+    /// the tree as it is now, never kept from when the act began.
+    fn told(&self, actor: Actor, sequence: u64, body: Id, t: &Told) -> Answer {
+        let tree = self.replica.tree();
+        let Some(p) = &t.place else {
+            return self.refused(actor, sequence, &t.refusal);
+        };
+        let tell = self.forms.tells_stand(tree, p, body);
+        let words = if tell { &t.refusal.detail } else { &p.bare };
+        Answer::Refused {
+            actor,
+            sequence,
+            reason: name(t.refusal.name),
+            now: self.version(),
+            changed: Vec::new(),
+            op: None,
+            detail: replica::intents::answer_detail(words),
+            stand: tell.then_some(p.stand),
         }
     }
 
@@ -3231,6 +3256,7 @@ impl Clock {
             changed: Vec::new(),
             op: r.op.map(|o| o as u64),
             detail: replica::intents::answer_detail(&r.detail),
+            stand: None,
         }
     }
 
@@ -4361,7 +4387,7 @@ impl Clock {
         for (id, checked) in std::mem::take(&mut self.set_down) {
             let mut checked = checked;
             let asked = self.set_down_named.remove(&id);
-            let mut keep = |c: &mut R<SetDownChecked>| {
+            let mut keep = |c: &mut Result<SetDownChecked, Told>| {
                 if let Ok((_, Some(maps))) = c {
                     kept.push(std::mem::take(&mut maps.surfaces));
                 }
@@ -4370,7 +4396,7 @@ impl Clock {
                 keep(&mut checked);
                 continue;
             };
-            let (actor, sequence) = (o.actor, o.sequence);
+            let (actor, sequence, asker) = (o.actor, o.sequence, o.body);
             if expired(o.expiry, now) {
                 keep(&mut checked);
                 self.end(id, |c| c.refusal(actor, sequence, "intent.expired"));
@@ -4446,9 +4472,11 @@ impl Clock {
                     }),
                     _ => write(),
                 };
-                done.map_err(|r| Refusal {
-                    name: r.name,
-                    detail: r.detail,
+                done.map_err(|r| {
+                    Told::from(Refusal {
+                        name: r.name,
+                        detail: r.detail,
+                    })
                 })
             });
             match done {
@@ -4470,7 +4498,8 @@ impl Clock {
                         names: BTreeMap::new(),
                     });
                 }
-                Err(r) => self.end(id, |c| c.refused(actor, sequence, &r)),
+                // #8833: with the place to stand its refusal names, when it names one.
+                Err(t) => self.end(id, |c| c.told(actor, sequence, asker, &t)),
             }
         }
         if !kept.is_empty()
@@ -7998,11 +8027,15 @@ impl Clock {
                 None => self.start_listed(id, act, args, intent, tick, now),
             };
             match r {
-                Ok(sim::forms::Asked::Applied(_)) => self.form_ended(id, "done".into(), None, now),
+                Ok(sim::forms::Asked::Applied(_)) => {
+                    self.form_ended(id, "done".into(), None, None, now)
+                }
                 Ok(sim::forms::Asked::Started(run)) => self.form_started(id, run, now),
                 Ok(_) => {}
                 // A list whose last alternatives cannot start ends as the run before them would have (#8276).
-                Err(r) if again => self.form_ended(id, r.name.to_owned(), Some(r.detail), now),
+                Err(r) if again => {
+                    self.form_ended(id, r.name.to_owned(), Some(r.detail), None, now)
+                }
                 Err(r) => self.end(id, |c| c.refused(actor, sequence, &r)),
             }
         }
@@ -8062,7 +8095,7 @@ impl Clock {
             let r = match (self.engine.as_mut(), self.bodies.as_mut()) {
                 (Some(e), Some(b)) => {
                     e.controller_tick = Some(b.runner.tick);
-                    e.act(
+                    e.act_told(
                         self.replica.tree(),
                         &mut b.runner.controller,
                         &mut b.slots,
@@ -8071,10 +8104,10 @@ impl Clock {
                         now,
                     )
                 }
-                _ => Err(Refusal {
+                _ => Err(Told::from(Refusal {
                     name: "engine-acts-off",
                     detail: "the world has no rules or no bodies for them".into(),
-                }),
+                })),
             };
             // A fit can outlast the ordinary act deadline. Allow the final sample, checker
             // dispatch and commit ticks. run_started still caps this at the caller's expiry.
@@ -8090,7 +8123,8 @@ impl Clock {
                 // names where its front goes when its way comes back (0.135 R2).
                 Ok(()) if a.verb.deferred() || waits => {}
                 Ok(()) => self.engine_done.push(a.id),
-                Err(r) => self.end(a.id, |c| c.refused(actor, sequence, &r)),
+                // #8833: with the place to stand its refusal names, when it names one.
+                Err(t) => self.end(a.id, |c| c.told(actor, sequence, a.body, &t)),
             }
         }
         // The ways the lifts asked for go to the way thread, each outstanding until it comes back, so lockstep waits
@@ -8209,7 +8243,9 @@ impl Clock {
             if self.next_listed(id, &mut why, &mut how) {
                 continue;
             }
-            self.form_ended(id, how, why, now);
+            // #8833: no step of a form names its place as a fact yet (a hand move out of reach, a swing: the
+            // follow-up's); the answer is ready for the one that does.
+            self.form_ended(id, how, why, None, now);
         }
         // An act that waited on its body's posture step gets its run's deadline and progress answer as it starts.
         for (id, run) in self.forms.started_late() {
@@ -8540,9 +8576,18 @@ impl Clock {
     /// A form's run ended: an entry naming how (and for a walk that stalled, what blocked it: C21), then its intent's
     /// answer, a receipt when `done`, else a refusal with `why` as its words (what blocked the walk; a move out of
     /// reach: how far and the reach, #5019 follow-up), which only a blocked walk's entry carries too.
-    fn form_ended(&mut self, id: Id, how: String, why: Option<String>, now: Micros) {
+    /// #8833: `place` is the place to stand `why` names, when the step that refused named one: answered as
+    /// [`Clock::told`] answers an engine act's, the fact beside the words or neither.
+    fn form_ended(
+        &mut self,
+        id: Id,
+        how: String,
+        why: Option<String>,
+        place: Option<Box<replica::effects::Place>>,
+        now: Micros,
+    ) {
         let Some(o) = self.open.get(&id) else { return };
-        let (actor, sequence) = (o.actor, o.sequence);
+        let (actor, sequence, body) = (o.actor, o.sequence, o.body);
         let noted = match &why {
             Some(w) if how == acts::BLOCKED => format!("{how}: {w}"),
             _ => how.clone(),
@@ -8564,8 +8609,16 @@ impl Clock {
         } else {
             self.end(id, |c| {
                 let mut a = c.refusal(actor, sequence, &how);
-                if let Answer::Refused { detail, .. } = &mut a {
-                    *detail = why.as_deref().and_then(replica::intents::answer_detail);
+                if let Answer::Refused { detail, stand, .. } = &mut a {
+                    let tell = place
+                        .as_deref()
+                        .filter(|p| c.forms.tells_stand(c.replica.tree(), p, body));
+                    let words = match (&place, tell) {
+                        (Some(p), None) => Some(p.bare.as_str()),
+                        _ => why.as_deref(),
+                    };
+                    *detail = words.and_then(replica::intents::answer_detail);
+                    *stand = tell.map(|p| p.stand);
                 }
                 a
             });
@@ -12689,14 +12742,14 @@ fn edit_checker(
                         let copy = publisher.wait_for(needed, Duration::from_secs(1));
                         let ground = buildsafe::open_ground(&copy);
                         let checked = match &mut set_downs {
-                            _ if late || copy.version() < needed => Err(Refusal {
+                            _ if late || copy.version() < needed => Err(Told::from(Refusal {
                                 name: "edit.stale",
                                 detail: if late {
                                     "the bodies at the job's tick were not built in time".into()
                                 } else {
                                     "the published copy has not reached the map basis".into()
                                 },
-                            }),
+                            })),
                             Some((rules, mint)) => {
                                 let souls = buildsafe::souls(&copy, &kinds);
                                 let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
@@ -12706,10 +12759,10 @@ fn edit_checker(
                                     &a, &copy, &entries, t, rules, mint, &bodies, classes, souls,
                                 )
                             }
-                            None => Err(Refusal {
+                            None => Err(Told::from(Refusal {
                                 name: "setdown-off",
                                 detail: String::new(),
-                            }),
+                            })),
                         };
                         let checked = checked.and_then(|c| {
                             let maps = match (&snapshot.map, c.walk) {
