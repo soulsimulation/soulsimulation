@@ -796,7 +796,18 @@ fn watched_at_the_far_stop(
     target: Id,
     watch: Id,
 ) -> AtFarStop {
-    let run = lockstep_on(made(), bodies);
+    kinds_at_the_far_stop(made, verb, (target, watch), entries())
+}
+
+/// [`asked_at_the_far_stop`], reading what holds `watch` after (#8971: a thing a selector picks, not the act's own),
+/// in a world whose entries are `kinds`.
+fn kinds_at_the_far_stop(
+    made: impl Fn() -> Replica,
+    verb: &str,
+    (target, watch): (Id, Id),
+    kinds: Json,
+) -> AtFarStop {
+    let run = lockstep_kinds(made(), bodies, Mem::with(Vec::new()), kinds);
     let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
     assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
     let (done, ran) = std::sync::mpsc::channel();
@@ -963,5 +974,72 @@ fn i8971_a_rider_s_nearest_is_by_where_its_seat_is_now() {
         Some(w1()),
         "the can beside the far stop is in the hand"
     );
+    assert_eq!(seat, (Some(lift()), Some(1)), "still in its seat");
+}
+
+/// #8971: a closed locker that keeps what it holds from everyone (nobody owns it), and the can on its shelf.
+fn locker() -> Id {
+    id(8973)
+}
+fn can_in_the_locker() -> Id {
+    id(8974)
+}
+
+/// #8971: the test world with the locker 1.2 m east of the cabin seat at its low stop, a can on its shelf.
+fn locker_by_the_low_stop() -> Replica {
+    let mut all = built();
+    all.push(create(
+        locker(),
+        "test:locker",
+        ground(),
+        Vec3::new(lift_at().x + 1_200_000, 0, lift_at().z),
+    ));
+    let (on, mut can) = create(can_in_the_locker(), CAN, locker(), Vec3::ZERO);
+    if let Change::Create { pose, .. } = &mut can {
+        pose.frame.slot = Some(1);
+        pose.support = Support::Slot;
+    }
+    all.push((on, can));
+    world_of(zone_place(), all)
+}
+
+/// #8971: the test entries with the locker's.
+fn with_the_locker() -> Json {
+    let Json::Obj(mut kinds) = entries() else {
+        unreachable!("the entries")
+    };
+    kinds.push((
+        "test:locker".into(),
+        parse(
+            r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
+      "points": { "front": { "role": "stand", "at_mm": [0, 0, 900], "yaw_mdeg": 180000 } },
+      "slots": { "shelf": { "admits": "thing", "most": 1, "at_mm": [0, 1000, 0], "stand": "front" } },
+      "closed": { "audience": { "rule": "owner" }, "fields": [] },
+      "geometry": { "bounds_mm": [1600, 1800, 1000] } }"#,
+        )
+        .unwrap(),
+    ));
+    Json::Obj(kinds)
+}
+
+/// #8971 (R43's read): a rider at the far stop asks a hand-only take of a can kept from it in a closed locker by the
+/// low stop, about 4 m away. It is told nothing of where the can is: no distance, no next step that names a stop. The
+/// gate is intake's earlier check (#8878): a thing kept from the Soul in a closed container is answered
+/// `thing-missing`, before any reach, so the rider's words with their distance (`needs::hand_reach`) are never
+/// reached for it.
+#[test]
+fn i8971_a_rider_is_told_no_distance_to_a_thing_kept_in_a_closed_locker() {
+    let (answer, words, held, seat) = kinds_at_the_far_stop(
+        locker_by_the_low_stop,
+        "test:take_here",
+        (can_in_the_locker(), can_in_the_locker()),
+        with_the_locker(),
+    );
+    assert_eq!(answer, Err("thing-missing".to_owned()), "{words}");
+    assert!(
+        !words.contains(" mm") && !words.contains("rides in"),
+        "no distance told: {words}"
+    );
+    assert_eq!(held, Some(locker()), "still in the locker");
     assert_eq!(seat, (Some(lift()), Some(1)), "still in its seat");
 }

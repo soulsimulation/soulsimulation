@@ -2442,6 +2442,16 @@ fn lockstep_from(
     make: fn() -> Result<Bodies, replica::effects::Refusal>,
     store: Mem,
 ) -> Run {
+    lockstep_kinds(built, make, store, entries())
+}
+
+/// [`lockstep_from`] with the world's entries `kinds` (#8971: the test entries and one more).
+fn lockstep_kinds(
+    built: Replica,
+    make: fn() -> Result<Bodies, replica::effects::Refusal>,
+    store: Mem,
+    kinds: Json,
+) -> Run {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| make()));
@@ -2453,7 +2463,7 @@ fn lockstep_from(
         ],
     ));
     let rules = Rules {
-        kinds: entries().into(),
+        kinds: kinds.into(),
         moves: Json::Obj(Vec::new()),
     };
     let world = answers::start(built, rules, store.clone(), cfg).expect("the world starts");
