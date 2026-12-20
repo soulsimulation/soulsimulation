@@ -107,8 +107,8 @@
 //! at the same ticks writes the same log: how K12's replay is checked on the real loop. Within a tick, which copy a
 //! check reads follows from the tick alone (#8822): a first check reads the copy out as the tick began, pinned to it
 //! as it is sent; a re-check, and every job the edit checker is given, waits for the tick's own copy to be out.
-//! Timing could still choose in one place: a copy not out within `PUBLISHED_WAIT` (60 s, a publisher that refused a
-//! part) is waited for no longer, and what was held for it reads the newest there is.
+//! Timing could still choose in one place: a tick's copy stalled `PUBLISHED_WAIT` (60 s) or more is waited for no
+//! longer, and what was held for it reads the newest there is.
 //!
 //! **Measures** (O4, #2694, `crate::measures`): each act carries its stamps from the socket to its answer, each
 //! tick times the loop's own phases above ([`measures::PHASES`]), and every queue its oldest item; the answers thread
