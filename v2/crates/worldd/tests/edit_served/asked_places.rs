@@ -111,7 +111,11 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_before_i
                     name: 1 + n as u64,
                     kind: kind.clone(),
                     parent: Ref::Node(w.ground),
-                    at: on_ground(&w, cx - 6_000 + (k % 12) * 1_000, cz - 6_000 - (k / 12) * 1_500),
+                    at: on_ground(
+                        &w,
+                        cx - 6_000 + (k % 12) * 1_000,
+                        cz - 6_000 - (k / 12) * 1_500,
+                    ),
                     audience: Audience::Everyone,
                     fields: fields.clone(),
                 }
