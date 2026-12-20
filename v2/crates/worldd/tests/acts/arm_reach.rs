@@ -551,8 +551,20 @@ fn asked(
     tick: i64,
     to: i64,
 ) -> Option<(Result<Vec<u64>, String>, String)> {
+    asked_by(run, (w1(), sequence), verb, target, tick, to)
+}
+
+/// [`asked`], of Soul `soul`'s body.
+fn asked_by(
+    run: &Run,
+    (soul, sequence): (Id, u64),
+    verb: &str,
+    target: Id,
+    tick: i64,
+    to: i64,
+) -> Option<(Result<Vec<u64>, String>, String)> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let bytes = intent_bytes(w1(), sequence, verb, Some(target), BTreeMap::new());
+    let bytes = intent_bytes(soul, sequence, verb, Some(target), BTreeMap::new());
     run.world
         .events
         .send(answers::Event::ArrivalAt {
@@ -786,7 +798,28 @@ type AtFarStop = (
 /// #8917: a Soul seated in the lift's cabin, carried to its far stop (there from 12 s to 20 s), asks `verb` of
 /// `target`: the answer and its words, what holds the target after, and what the Soul is in.
 fn asked_at_the_far_stop(made: impl Fn() -> Replica, verb: &str, target: Id) -> AtFarStop {
-    let run = lockstep_on(made(), bodies);
+    watched_at_the_far_stop(made, verb, target, target)
+}
+
+/// [`asked_at_the_far_stop`], reading what holds `watch` after (#8971: a thing a selector picks, not the act's own).
+fn watched_at_the_far_stop(
+    made: impl Fn() -> Replica,
+    verb: &str,
+    target: Id,
+    watch: Id,
+) -> AtFarStop {
+    kinds_at_the_far_stop(made, verb, (target, watch), entries())
+}
+
+/// [`asked_at_the_far_stop`], reading what holds `watch` after (#8971: a thing a selector picks, not the act's own),
+/// in a world whose entries are `kinds`.
+fn kinds_at_the_far_stop(
+    made: impl Fn() -> Replica,
+    verb: &str,
+    (target, watch): (Id, Id),
+    kinds: Json,
+) -> AtFarStop {
+    let run = lockstep_kinds(made(), bodies, Mem::with(Vec::new()), kinds);
     let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
     assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
     let (done, ran) = std::sync::mpsc::channel();
@@ -798,7 +831,7 @@ fn asked_at_the_far_stop(made: impl Fn() -> Replica, verb: &str, target: Id) -> 
     let got = asked(&run, 2, verb, target, 260, 340);
     let r = run.replay_on(made());
     let tree = r.tree();
-    let held = tree.handle(target).and_then(|h| tree.node(h)?.parent());
+    let held = tree.handle(watch).and_then(|h| tree.node(h)?.parent());
     let seat = parent(&r, w1());
     println!(
         "#8917 rider at the far stop, {verb}: {got:?}; the target's parent {held:?}, the rider's {seat:?}"
@@ -872,5 +905,240 @@ fn i8917_a_rider_at_the_far_stop_presses_what_is_beside_it_only() {
              off, then ask again"
         ) && !words.contains("rise"),
         "the press by the low stop: {words}"
+    );
+}
+
+/// #8971: a hand-only take (`take_here`: its hand step made where the body is, no walk before it) from a rider at the
+/// lift's far stop is measured at intake from where its seat is now. A can 1.2 m beside the far stop is taken; on main
+/// intake measured from the low stop and refused it "walk to it first", a step a rider cannot take.
+#[test]
+fn i8971_a_rider_at_the_far_stop_takes_by_hand_a_can_beside_it() {
+    let (answer, words, held, seat) =
+        asked_at_the_far_stop(by_the_far_stop, "test:take_here", can_by_the_stop());
+    assert_eq!(answer, Ok(()), "{words}");
+    assert_eq!(held, Some(w1()), "in the hand");
+    assert_eq!(seat, (Some(lift()), Some(1)), "still in its seat");
+}
+
+/// #8971: and a can by the low stop, about 4 m away, is refused with a rider's words: how far it is from where the
+/// body rides, and wait for a stop or get off, never a walk or "from where the body stands". On main intake passed it
+/// (measured from the low stop) and the hand step refused it with a standing body's words.
+#[test]
+fn i8971_a_rider_at_the_far_stop_is_refused_by_hand_a_can_by_the_low_stop_with_rider_words() {
+    let (answer, words, held, seat) =
+        asked_at_the_far_stop(by_the_low_stop, "test:take_here", can_by_the_stop());
+    assert!(
+        matches!(
+            answer.as_ref().map_err(String::as_str),
+            Err("out_of_reach" | "out-of-reach")
+        ),
+        "{answer:?}: {words}"
+    );
+    told_from_the_ride(&words, 3_500..=4_300);
+    assert!(
+        !words.contains("walk") && !words.contains("stands"),
+        "{words}"
+    );
+    assert_eq!(held, Some(ground()), "not taken");
+    assert_eq!(seat, (Some(lift()), Some(1)), "still in its seat");
+}
+
+/// #8971: the test world with one can 1.2 m east of the cabin seat at the far stop ([`can_by_the_stop`]), another
+/// 1.2 m east of it at the low stop, and a third, the act's own ([`the_act_s_can`]), 1.6 m east of it at the far stop.
+fn cans_by_both_stops() -> Replica {
+    let mut all = built();
+    for (can, east, north) in [
+        (can_by_the_stop(), 1_200_000, 4_000_000),
+        (id(8971), 1_200_000, 0),
+        (the_act_s_can(), 1_600_000, 4_000_000),
+    ] {
+        all.push(create(
+            can,
+            CAN,
+            ground(),
+            Vec3::new(lift_at().x + east, 0, lift_at().z + north),
+        ));
+    }
+    world_of(zone_place(), all)
+}
+
+/// #8971: the can a `take_nearest` is asked of: a selector never picks the act's own thing.
+fn the_act_s_can() -> Id {
+    id(8972)
+}
+
+/// #8971: a selector anchored on the rider (`take_nearest`, asked of a third can: the nearest other can here) is
+/// measured from where its seat is now: at the far stop it picks the can beside the far stop, and the one by the low
+/// stop stays on the ground. On main the rider was at the low stop for the selector.
+#[test]
+fn i8971_a_rider_s_nearest_is_by_where_its_seat_is_now() {
+    let (answer, words, held, seat) = watched_at_the_far_stop(
+        cans_by_both_stops,
+        "test:take_nearest",
+        the_act_s_can(),
+        can_by_the_stop(),
+    );
+    assert_eq!(answer, Ok(()), "{words}");
+    // The can beside the far stop is in the hand; had the selector picked the one by the low stop, this one would
+    // still be on the ground.
+    assert_eq!(
+        held,
+        Some(w1()),
+        "the can beside the far stop is in the hand"
+    );
+    assert_eq!(seat, (Some(lift()), Some(1)), "still in its seat");
+}
+
+/// #8971: a closed locker that keeps what it holds from everyone (nobody owns it), and the can on its shelf.
+fn locker() -> Id {
+    id(8973)
+}
+fn can_in_the_locker() -> Id {
+    id(8974)
+}
+
+/// #8971: the test world with the locker 1.2 m east of the cabin seat at its low stop, a can on its shelf.
+fn locker_by_the_low_stop() -> Replica {
+    let mut all = built();
+    all.push(create(
+        locker(),
+        "test:locker",
+        ground(),
+        Vec3::new(lift_at().x + 1_200_000, 0, lift_at().z),
+    ));
+    let (on, mut can) = create(can_in_the_locker(), CAN, locker(), Vec3::ZERO);
+    if let Change::Create { pose, .. } = &mut can {
+        pose.frame.slot = Some(1);
+        pose.support = Support::Slot;
+    }
+    all.push((on, can));
+    world_of(zone_place(), all)
+}
+
+/// #8971: the test entries with the locker's.
+fn with_the_locker() -> Json {
+    let Json::Obj(mut kinds) = entries() else {
+        unreachable!("the entries")
+    };
+    kinds.push((
+        "test:locker".into(),
+        parse(
+            r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
+      "points": { "front": { "role": "stand", "at_mm": [0, 0, 900], "yaw_mdeg": 180000 } },
+      "slots": { "shelf": { "admits": "thing", "most": 1, "at_mm": [0, 1000, 0], "stand": "front" } },
+      "closed": { "audience": { "rule": "owner" }, "fields": [] },
+      "geometry": { "bounds_mm": [1600, 1800, 1000] } }"#,
+        )
+        .unwrap(),
+    ));
+    Json::Obj(kinds)
+}
+
+/// #8971 (R43's read): a rider at the far stop asks a hand-only take of a can kept from it in a closed locker by the
+/// low stop, about 4 m away. It is told nothing of where the can is: no distance, no next step that names a stop. The
+/// gate is intake's earlier check (#8878): a thing kept from the Soul in a closed container is answered
+/// `thing-missing`, before any reach, so the rider's words with their distance (`needs::hand_reach`) are never
+/// reached for it.
+#[test]
+fn i8971_a_rider_is_told_no_distance_to_a_thing_kept_in_a_closed_locker() {
+    let (answer, words, held, seat) = kinds_at_the_far_stop(
+        locker_by_the_low_stop,
+        "test:take_here",
+        (can_in_the_locker(), can_in_the_locker()),
+        with_the_locker(),
+    );
+    assert_eq!(answer, Err("thing-missing".to_owned()), "{words}");
+    assert!(
+        !words.contains(" mm") && !words.contains("rides in"),
+        "no distance told: {words}"
+    );
+    assert_eq!(held, Some(locker()), "still in the locker");
+    assert_eq!(seat, (Some(lift()), Some(1)), "still in its seat");
+}
+
+/// #8990: where the second walker stands, 1.2 m east of the lift's cabin seat at its far stop.
+fn by_the_far_stop_on_foot() -> Vec3 {
+    Vec3::new(lift_at().x + 1_200_000, 0, lift_at().z + 4_000_000)
+}
+
+/// #8990: the test world with the second walker standing by the far stop.
+fn second_by_the_far_stop() -> Replica {
+    let all: Vec<_> = built()
+        .into_iter()
+        .map(|(parent, c)| match c {
+            Change::Create { node, .. } if node == w2() => {
+                create(w2(), WALKER, ground(), by_the_far_stop_on_foot())
+            }
+            c => (parent, c),
+        })
+        .collect();
+    world_of(zone_place(), all)
+}
+
+/// #8990: the walkers' bodies, the second standing by the far stop.
+fn second_walker_by_the_far_stop() -> Result<Bodies, replica::effects::Refusal> {
+    let (town, ground) = town();
+    bodies_on(
+        town,
+        ground,
+        [(ground, at1()), (ground, by_the_far_stop_on_foot())],
+    )
+}
+
+/// #8990: the entries with a walker's `pick_up`: a take of the body made from where the one taking stands (`"from":
+/// "here"`: no walk first), so intake asks its reach before the act starts.
+fn with_a_pick_up() -> Json {
+    let Json::Obj(mut all) = entries() else {
+        unreachable!("the entries")
+    };
+    let pick_up = replica::rules::json::parse(
+        r#"{ "who": "anyone", "starts": "act", "steps": [{ "step": "take", "from": "here" }], "effects": [] }"#,
+    )
+    .unwrap();
+    for (kind, entry) in &mut all {
+        if kind.as_str() == WALKER
+            && let Json::Obj(fields) = entry
+            && let Some((_, Json::Obj(forms))) = fields.iter_mut().find(|(k, _)| k == "forms")
+        {
+            forms.push(("pick_up".into(), pick_up.clone()));
+        }
+    }
+    Json::Obj(all)
+}
+
+/// #8990: a target that is itself in a seat that runs is measured where its run has it, as the one asking is (#8971),
+/// at intake and at the run's hand step. The first walker rides the lift's cabin to its far stop; the second, standing
+/// 1.2 m from it there, picks it up. The take is done: the rider is in the second walker's hand. On main the rider was
+/// measured at its slot's still point, at the low stop 4 m off, and the take was refused `out-of-reach`.
+#[test]
+fn i8990_a_target_riding_a_seat_that_runs_is_measured_where_its_seat_is_now() {
+    let run = lockstep_kinds(
+        second_by_the_far_stop(),
+        second_walker_by_the_far_stop,
+        Mem::with(Vec::new()),
+        with_a_pick_up(),
+    );
+    let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
+    assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 255, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let before = parent(&run.replay_on(second_by_the_far_stop()), w1());
+    assert_eq!(before, (Some(lift()), Some(1)), "the rider is in the cabin");
+    let got = asked_by(&run, (w2(), 1), "test:pick_up", w1(), 260, 340);
+    let after = parent(&run.replay_on(second_by_the_far_stop()), w1());
+    run.stop();
+    println!(
+        "#8990 the second walker picks up the rider at the far stop: {got:?}; the rider then in {after:?}"
+    );
+    let (answer, words) = got.expect("the take ended within 4 s");
+    assert_eq!(answer.map(|_| ()), Ok(()), "{words}");
+    assert_eq!(
+        after,
+        (Some(w2()), Some(1)),
+        "the rider is in the second walker's hand"
     );
 }

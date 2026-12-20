@@ -12,7 +12,9 @@ use archive::{changes, script};
 /// each propose once the remove of a node a flight still open had left; it is now refused (`flight-open`) and another
 /// part taken, so their sums moved. #8907: history 5 is back; from main's engine it never finished, its walk up from a
 /// leave to the leaving node or under it looping. Its sum is the fixed engine's, with #8923's bundles; the four others
-/// did not move with the fix. The sums without bundles, which no change to the bundler moves, are pinned to main before
+/// did not move with the fix. #8977: history 5 moved again. It proposed a lone leave to the leaving node or under it,
+/// which the tree took and now refuses (`tree-cycle`), so another part is taken; the four others kept their sums.
+/// The sums without bundles, which no change to the bundler moves, are pinned to main before
 /// #8861 by [`random_histories_without_bundles_are_archived_as_main_did`].
 #[test]
 fn random_histories_are_archived_as_when_every_link_was_searched() {
@@ -38,7 +40,7 @@ const SUMS: [&str; 5] = [
     "2504fbf7e78c6bddb8e29b876ebfe029caaeebc7a6a59d755cacec860bebdb7c",
     "1bbba0ca2030d2ab629b5a819849ef8edc9910a49a09fc1126fcbc9779949fc1",
     "a4947891553b171811a68941cccf9a2bfaa14cab355b14869c85014038ee3338",
-    "2aa6b51e79a9d2adc5c95e64a6857818fdd9cb3c1162b8dfab9758e2dd3efdfc",
+    "624daf8b746d4c14a3bf1887b5f162debb46d591cbd4ff5a9ceb6bf5c7ae1680",
 ];
 
 /// #8908: histories in which some things are made for one audience, so that flights whose root is not public carry
@@ -50,6 +52,9 @@ const SUMS: [&str; 5] = [
 /// #8954: history 8 has one leave (entry 253) aimed at a thing in flight out of the closed kind, which the public's
 /// copy lacks; the bundles no longer tell that leave with the thing's id, so its sum moved (with #8923's format-3
 /// bundles). No other new rule of #8954 is met in these histories.
+/// #8977: seeds 2 and 6 moved again, as history 5 above: the lone leave to the leaving node or under it that each
+/// proposed is now refused. The history seed 2 now takes meets #8954's public copy, as its old one did not: seen
+/// before #8923, where `shown.rs` as before #8954 gave it another sum than main's.
 #[test]
 fn private_histories_are_archived_as_when_transfers_were_projected_whole() {
     let (mut sums, mut opaque) = (Vec::new(), 0);
@@ -70,10 +75,10 @@ fn private_histories_are_archived_as_when_transfers_were_projected_whole() {
 
 const PRIVATE_SUMS: [&str; 6] = [
     "cd5458830238bf7c7baf5126bdc1ad20b3763c35074406817e1bc9f0311abcfb",
-    "bbbb47a7cf6ab60892b044c9773ec1557c89eb472c85752c97da826b0d67035b",
+    "f55b737384a6fc82beca692e09a4ffbcbff7b4cd2cf9b0f1a76611c2469c60fe",
     "3b0daf6b770fa70685cc8ab917ab3161086fc95ad1009d418098f56fc029b954",
     "5aea1439d6e67d361ac2f22c1368fe144c1718216f09d7d526a427488f11d156",
-    "9da5fc5aaa6e5f99a82aa3a57635d09101cd81727313bc41ef2aca86de28c7b0",
+    "fd661854815df5a909bb03c608292fceda2a1f7c29837f974d311bf45a4ca91d",
     "19cda61118805d5aa788caa4ebbdc74d17044205596cfc6fdf354814658e1eee",
 ];
 

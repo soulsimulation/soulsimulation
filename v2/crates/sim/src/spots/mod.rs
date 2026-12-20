@@ -432,6 +432,15 @@ pub trait Ground {
     fn overflow_at(&self, _node: Id, _p: Vec3) -> Vec<(Id, Vec3)> {
         Vec::new()
     }
+    /// Whether a walk by a body standing at `from` (a node and the point in its frame, height included) to point `p`
+    /// of `node` ends on `node` (#8964). A point of the open ground is walked to on the level the walk's own rule picks
+    /// at that point of its plan (`walk::View::level_under`: of the open ground and the floors over it there, the one
+    /// nearest the walker's own level that its walk may reach), so from a deck a point on the ground under that deck
+    /// is walked to on the deck. A point of any other node is walked to on that node. Map lookups only, no route
+    /// search. A ground that cannot tell says `true`.
+    fn walk_ends_on(&self, _from: (Id, Vec3), _node: Id, _p: Vec3) -> bool {
+        true
+    }
     /// Where an asker at `p` on `node` leaves from: where it stands, else the nearest point of the walkable ground
     /// within the walk's own reach of it (a body pressed on an obstacle's edge, its centre a hair off the ground), as
     /// [`Ground::stand`] gives it; `None` when there is none. The default: [`Ground::stand`].
@@ -454,6 +463,10 @@ pub trait ClassGround {
     }
     fn overflow_at(&self, _size: Size, _node: Id, _p: Vec3) -> Vec<(Id, Vec3)> {
         Vec::new()
+    }
+    /// [`Ground::walk_ends_on`] for a body of class `size`.
+    fn walk_ends_on(&self, _size: Size, _from: (Id, Vec3), _node: Id, _p: Vec3) -> bool {
+        true
     }
     fn start(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         self.stand(size, node, p)
@@ -482,6 +495,9 @@ impl Ground for Selected<'_> {
     fn overflow_at(&self, node: Id, p: Vec3) -> Vec<(Id, Vec3)> {
         self.ground.overflow_at(self.size, node, p)
     }
+    fn walk_ends_on(&self, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
+        self.ground.walk_ends_on(self.size, from, node, p)
+    }
     fn start(&self, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         self.ground.start(self.size, node, p)
     }
@@ -509,6 +525,9 @@ impl ClassGround for Standard<'_> {
     }
     fn overflow_at(&self, _size: Size, node: Id, p: Vec3) -> Vec<(Id, Vec3)> {
         self.0.overflow_at(node, p)
+    }
+    fn walk_ends_on(&self, _size: Size, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
+        self.0.walk_ends_on(from, node, p)
     }
     fn start(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         (size == Size::Standard)

@@ -203,26 +203,22 @@ pub fn body_now(
     body_at(pose, within, on)
 }
 
-/// Whether a body in `frame` rides: its seat runs about its thing (a lift's cabin, a ride's seat), or a thing it is on
-/// moves on its own course (a boat), as the places' `Slots::moves` judges it from the tree (#8917). Only that thing's
-/// forms take such a body out: it does not rise.
+/// Whether a body in `frame` rides: its own seat runs about its thing (a lift's cabin, a ride's seat), or the thing its
+/// seat is of moves on its own course (a boat, a balloon), read from the tree. The one rule for who rides (#8971): the
+/// forms' `Held::Riding` (a take's rider words), a move's and a put's `NoStand::Riding` and intake's refusal all ask it.
+/// It asks what `Slots::rise` gates (#8990): the seat's own run (`stop_now`) and its own thing's course
+/// (`leavable`), nothing further up. A seat that stays still on a ride whose other seats run does not ride, and neither
+/// does a chair on a deck that moves: its body rises from it and stands on the deck, and a stop of the deck brings
+/// nothing on that deck nearer. Only what carries a rider takes it out: it does not rise.
 pub fn rides(tree: &replica::tree::Tree, frame: replica::pose::Frame) -> bool {
-    if crate::setdown::slot_course(tree, frame).is_some() {
-        return true;
-    }
-    let mut up = Some(frame.node);
-    while let Some(n) = up.and_then(|id| tree.node(tree.handle(id)?)) {
-        // A course that reads: one ended (#8926: a thing put down off a seat it rode on) carries nobody.
-        let course = n.fields().get(&replica::schedule::F_COURSE);
-        if course
+    // A course that reads: one ended (#8926: a thing put down off a seat it rode on) carries nobody.
+    crate::setdown::slot_course(tree, frame).is_some()
+        || tree
+            .handle(frame.node)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.fields().get(&replica::schedule::F_COURSE))
             .and_then(replica::schedule::course::Course::read)
             .is_some()
-        {
-            return true;
-        }
-        up = n.parent();
-    }
-    false
 }
 
 /// The point a move with no `at` and no `toward` reaches (C23, #3494): the body itself, always in reach (a wave, a
