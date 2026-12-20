@@ -1827,9 +1827,16 @@ fn a_body_on_the_goal_line_holds_the_crew_up_and_the_points_told_go_round_it_onc
     let held = c.at(0);
     let first = told_points(&got.why, crew);
     assert!(!first.is_empty(), "points aside: {got:?}");
-    // The body stands still halfway along the way on from the first point told to the goal.
+    // The body stands still on the way on from the first point told to the goal, four fifths of the way along.
     let p0 = first[0];
-    c.walk(2, Vec3::new((p0[0] + goal.x) / 2, 0, (p0[1] + goal.z) / 2));
+    c.walk(
+        2,
+        Vec3::new(
+            p0[0] + (goal.x - p0[0]) * 4 / 5,
+            0,
+            p0[1] + (goal.z - p0[1]) * 4 / 5,
+        ),
+    );
     let stood = c.at(2);
     println!("the body stands at {stood:?}");
     let mark = logged(&c.w).len();
@@ -1841,6 +1848,7 @@ fn a_body_on_the_goal_line_holds_the_crew_up_and_the_points_told_go_round_it_onc
         "held up again: {got:?}"
     );
     let again = told_points(&got.why, crew);
+    println!("told first {first:?}, again {again:?}");
     for p in &again {
         for q in first.iter().chain([&[held.x, held.z]]) {
             let d = distance(Vec3::new(p[0], 0, p[1]), Vec3::new(q[0], 0, q[1]));
