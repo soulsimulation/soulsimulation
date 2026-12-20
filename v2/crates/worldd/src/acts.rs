@@ -4164,10 +4164,10 @@ pub(crate) fn body_where(
             .node(tree.handle(pose.frame.node)?)
             .and_then(|n| entry_in(kinds, tree, &n));
         let points = |thing, slot| crate::edit_places::point_of(tree, kinds, thing, slot);
-        let seat = sim::reach::body_now(tree, pose, within.as_deref(), (&points, now), |n, p| {
+        let found = sim::reach::body_now(tree, pose, within.as_deref(), (&points, now), |n, p| {
             Some((n, carried(tree, Some(n), p)?))
         });
-        if let Some((_, at)) = seat {
+        if let Some((_, at)) = found {
             return Some(at);
         }
     }
