@@ -3465,17 +3465,29 @@ impl Engine {
                 // #9084: a kept leave's lay-down counts only the members whose hands are on the part: a helper that
                 // joined with its hands full is no holder, so the last holder lays the part down alone.
                 let kept_step = self.leave_waits.contains_key(&a.id);
+                // Where no member's hands are on it (a hold whose holds name nobody), every member present counts.
+                let alone = |members: &[replica::activity::Member], part: Id| {
+                    let here: Vec<Id> = members
+                        .iter()
+                        .map(|m| m.body)
+                        .filter(|b| c.body(*b).is_some())
+                        .collect();
+                    let on: Vec<Id> = here
+                        .iter()
+                        .copied()
+                        .filter(|b| holds_part(&tree, *b, part))
+                        .collect();
+                    match (kept_step, on.is_empty()) {
+                        (true, false) => on,
+                        _ => here,
+                    }
+                };
                 if a.verb == Verb::Unseat
                     && let Some(activity) = a.target
                     && let Some(members) = self.activities.members(activity)
                     && let Ok(part) = param_id(&a.params, 1, "take-needs-a-part")
-                    && let [m] = members
-                        .iter()
-                        .filter(|m| c.body(m.body).is_some())
-                        .filter(|m| !kept_step || holds_part(&tree, m.body, part))
-                        .collect::<Vec<_>>()
-                        .as_slice()
-                    && m.body == a.body
+                    && let [m] = alone(members, part).as_slice()
+                    && *m == a.body
                 {
                     return self.lay_down(
                         &mut tree,
