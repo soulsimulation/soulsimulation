@@ -216,14 +216,18 @@ impl Drop for Ended {
     }
 }
 
-/// The child of the kill test: writes big parts until it is killed, or until its parent is gone (#8902: a parent
-/// killed outright, as a cancelled run is, drops no [`Ended`]). Does nothing unless `V1_KILL_DIR` is set.
+/// The child of the kill test: writes big parts until it is killed, or until its parent, the test that named itself in
+/// `V1_KILL_PARENT`, is gone (#8902: a parent killed outright, as a cancelled run is, drops no [`Ended`]; named, not
+/// read at the child's start, since a parent may be gone before then). Does nothing unless `V1_KILL_DIR` is set.
 #[test]
 fn kill_child() {
     let Ok(root) = std::env::var("V1_KILL_DIR") else {
         return;
     };
-    let parent = std::os::unix::process::parent_id();
+    let parent: u32 = std::env::var("V1_KILL_PARENT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .expect("the parent's id");
     let h = header();
     let mut w = Writer::create(Path::new(&root), &h, &key(&h), (0, 0)).expect("a writer");
     let n = ids();
@@ -272,6 +276,7 @@ fn a_writer_killed_mid_write_leaves_no_broken_part() {
             Command::new(&exe)
                 .args(["view_out::tests::kill_child", "--exact", "--test-threads=1"])
                 .env("V1_KILL_DIR", &root)
+                .env("V1_KILL_PARENT", std::process::id().to_string())
                 .stdout(std::process::Stdio::null())
                 .spawn()
                 .expect("the child"),
