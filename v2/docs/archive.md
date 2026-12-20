@@ -35,8 +35,8 @@ This prevents a crash between object publication and head CAS from overwriting s
 Based public bundles use format 3 (#8923; format 2 carried whole-projection digests and is refused by name,
 `history-format`, and made again from the archive): format-1 fields 2–6 retain their header/start/length/live
 snapshot/view meaning, and field 7 carries an authorized observation chain. Its digests are
-`replica::stream::public::digest`: each keyed field's rows in 256 buckets by id, the digest the SHA-256 of field 1,
-field 7 and the bucket hashes, so the archiver hashes again only the buckets an effect changed. Its version-1 fields are: header hash (2), initial
+`replica::stream::public::digest`: each keyed field's rows in 256 buckets by id, each field hashed from its bucket
+hashes, the digest the SHA-256 of field 1, field 7 and the field hashes, so the archiver hashes again only the buckets an effect changed. Its version-1 fields are: header hash (2), initial
 public projection (3), physical record/effect-offset cursor (4), rows (5), terminal projection digest (6), terminal
 cursor (7), and original private-base digest (8). Each row binds the genuine physical cursor, effect sequence and
 world time, prior/result public digests, and the existing public projection delta. The producer validates each

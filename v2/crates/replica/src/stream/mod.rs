@@ -44,7 +44,7 @@
 //!    Public queries keep all six R1 shapes; unresolved frame paths refuse `frame-unavailable` without stopping
 //!    other queries. Node hashes keep their existing labeled public-node contract; observation digests are
 //!    separately over the authorized projection, never a private/global state hash: in a format-3 generation
-//!    (#8923) `public::digest`, the SHA-256 of field 1, field 7 and each keyed field's 256 bucket hashes by id; in a
+//!    (#8923) `public::digest`, the SHA-256 of field 1, field 7 and each keyed field's hash of its 256 buckets by id; in a
 //!    format-1 or format-2 one the SHA-256 of the projection's whole encoding, to that generation's end.
 //! 9. **One canonical producer, one observer.** Only after validating the WHOLE actual canonical source Part does
 //!    the producer attach field10 context beside the unchanged R3 public effects/events. Context is

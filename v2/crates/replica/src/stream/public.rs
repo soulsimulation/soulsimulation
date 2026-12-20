@@ -120,8 +120,8 @@ pub fn bucket(id: Id) -> usize {
 /// A projection's digest (#8923), whose cost follows the rows changed: each keyed field (2, 3, 4, 6, 8, 9, in that
 /// order) is split into [`BUCKETS`] buckets by id ([`bucket`]); a bucket's hash is the SHA-256 of its rows' encodings
 /// (`[id, value]`, each as it stands in the projection's encoding), one after another in the order the field lists
-/// them (id order); the digest is the SHA-256 of [`DIGEST_NAME`], field 1's encoding, field 7's, then the 1,536 bucket
-/// hashes. A producer that keeps its rows ([`Projection`]) hashes again only the buckets an effect changed; a reader
+/// them (id order); a field's hash is the SHA-256 of its 256 bucket hashes in bucket order; the digest is the SHA-256
+/// of [`DIGEST_NAME`], field 1's encoding, field 7's, then the six field hashes. A producer that keeps its rows ([`Projection`]) hashes again only the buckets an effect changed; a reader
 /// works it out from the whole state, as before. A projection without exactly the public fields has none.
 pub fn digest(v: &Value) -> R<Vec<u8>> {
     let m = map(v)?;
@@ -150,7 +150,16 @@ pub fn digest_in(format: Option<u64>, v: &Value) -> R<Vec<u8>> {
     }
 }
 
-/// The digest's top: [`DIGEST_NAME`], field 1's and field 7's encodings, then each bucket's hash, field by field.
+/// A keyed field's hash: SHA-256 of its buckets' hashes, in bucket order.
+fn field_hash(buckets: impl Iterator<Item = [u8; 32]>) -> [u8; 32] {
+    let mut h = Sha256::new();
+    for b in buckets {
+        h.update(&b);
+    }
+    h.finish()
+}
+
+/// The digest's top: [`DIGEST_NAME`], field 1's and field 7's encodings, then each keyed field's hash.
 fn digest_top(next: &[u8], time: &[u8], hashes: impl Iterator<Item = [u8; 32]>) -> Vec<u8> {
     let mut h = Sha256::new();
     h.update(DIGEST_NAME);
@@ -195,11 +204,11 @@ impl Buckets {
         Ok(())
     }
     fn finish(self, next: &[u8], time: &[u8]) -> Vec<u8> {
-        digest_top(
-            next,
-            time,
-            self.0.into_iter().map(|h| h.map_or(EMPTY, Sha256::finish)),
-        )
+        let mut buckets = self.0.into_iter().map(|h| h.map_or(EMPTY, Sha256::finish));
+        let fields: Vec<[u8; 32]> = (0..KEYED.len())
+            .map(|_| field_hash(buckets.by_ref().take(BUCKETS)))
+            .collect();
+        digest_top(next, time, fields.into_iter())
     }
 }
 fn pairs(v: &Value) -> R<BTreeMap<Id, Value>> {
@@ -1387,7 +1396,7 @@ impl Projection {
         digest_top(
             &crate::encode::head(0, self.next),
             &self.time,
-            KEYED.iter().flat_map(|k| self.rows[k].hashes()),
+            KEYED.iter().map(|k| self.rows[k].hash()),
         )
     }
 
@@ -1410,10 +1419,11 @@ impl Projection {
 }
 
 /// A keyed field's rows as a [`Projection`] keeps them (#8923): each row's encoding by id, in its [`bucket`], with
-/// each bucket's hash once worked out, forgotten when a row in it changes.
+/// each bucket's hash and the field's once worked out, forgotten when a row in it changes.
 struct Keyed {
     buckets: Vec<BTreeMap<Id, Vec<u8>>>,
     hashes: std::cell::RefCell<Vec<Option<[u8; 32]>>>,
+    field: std::cell::Cell<Option<[u8; 32]>>,
 }
 
 impl Keyed {
@@ -1421,6 +1431,7 @@ impl Keyed {
         Keyed {
             buckets: (0..BUCKETS).map(|_| BTreeMap::new()).collect(),
             hashes: std::cell::RefCell::new(vec![Some(EMPTY); BUCKETS]),
+            field: std::cell::Cell::new(None),
         }
     }
     fn get(&self, id: &Id) -> Option<&Vec<u8>> {
@@ -1442,6 +1453,7 @@ impl Keyed {
             return;
         }
         self.hashes.get_mut()[i] = None;
+        self.field.set(None);
     }
     fn keys(&self) -> impl Iterator<Item = &Id> {
         self.buckets.iter().flat_map(|b| b.keys())
@@ -1451,6 +1463,15 @@ impl Keyed {
         let mut all: Vec<_> = self.buckets.iter().flat_map(|b| b.iter()).collect();
         all.sort_unstable_by_key(|(id, _)| **id);
         all
+    }
+    /// The field's hash, worked out again where a row in it changed.
+    fn hash(&self) -> [u8; 32] {
+        if let Some(h) = self.field.get() {
+            return h;
+        }
+        let h = field_hash(self.hashes().into_iter());
+        self.field.set(Some(h));
+        h
     }
     /// Each bucket's hash, worked out again where a row in it changed.
     fn hashes(&self) -> Vec<[u8; 32]> {
