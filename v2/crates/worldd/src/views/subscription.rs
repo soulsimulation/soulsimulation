@@ -1029,11 +1029,7 @@ impl Hub {
             // The hidden bodies an entry is about (#7471): it is each one's entry too, so the body's own Soul is sent
             // one about what it holds wherever its actor stands.
             let mut hidden_bodies = Vec::new();
-            // Whether the entry is kept to its actor and the bodies it is about, as one at a thing in a closed
-            // container (#8861): then nobody else hears what it says.
-            let mut kept_inside = false;
             if let Some(about) = self.inside.apply_about(e) {
-                kept_inside = true;
                 // A thing hidden in a closed container (#3915): its entry goes to its actor alone, and a body hidden in
                 // one goes to its own Soul too (#7375), as its sync copy keeps it ([`crate::closed`]).
                 let mut actor: BTreeSet<Id> = match e.envelope.actor {
@@ -1121,13 +1117,6 @@ impl Hub {
                         self.in_circle_reach(speaker, s.hearers.intersection(&held).copied())
                     } else {
                         s.hearers
-                    };
-                    // Said from inside a closed container (#8861): its speaker alone hears it, and its own copy counts
-                    // nobody else and says nothing of the Soul it was said to.
-                    let (hearers, to) = if kept_inside {
-                        (BTreeSet::from([speaker]), None)
-                    } else {
-                        (hearers, to)
                     };
                     if !hearers.is_empty() {
                         let b = bytes_of(e.to_value())?;

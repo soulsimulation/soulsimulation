@@ -750,11 +750,6 @@ impl Inside {
             }
             _ => {}
         }
-        // An entry at a thing inside (an event said there, a timer of its own) is about it too, as the history's rule
-        // has it (#8861): it tells that something happened there, and to what.
-        if !hit {
-            hit = self.under(e.envelope.node, &mut about);
-        }
         hit.then_some(about)
     }
 
@@ -779,10 +774,6 @@ impl Inside {
             | Change::Set { node, .. }
             | Change::Rows { node, .. } => self.under(*node, about),
             Change::Motion(m) => self.under(m.node, about),
-            // A link with an end inside names that end (#8861).
-            Change::Link { ends, .. } => ends
-                .iter()
-                .fold(false, |hit, n| self.under(*n, about) | hit),
             _ => false,
         }
     }
