@@ -3124,6 +3124,38 @@ fn p4e_two_side_by_side_never_refuse_each_other_for_good() {
     assert_eq!(out[1].1.as_ref().expect_err("refused").name, "place-taken");
 }
 
+/// #8853 rule 2's fact: who is in the way of a sit and whether it moves, nothing more. A body standing still between
+/// the sitter and the seat is named with `false`; the same body with a velocity (a walk in progress), with `true`; with
+/// nobody there, or for a slot with no free place, none. [`Slots::way_of`] says the same of the nearest free slot.
+#[test]
+fn i8853_the_body_in_a_sits_way_is_named_with_whether_it_moves() {
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let mut w = world(chair());
+    let (sitter, chair) = (w.bodies[0], w.chair);
+    assert_eq!(w.slots.way_body(&w.c, sitter, chair, 1), None, "clear");
+    assert_eq!(w.slots.way_of(&w.c, sitter, chair), None, "clear");
+    let by = w.mint.mint().expect("id");
+    let placed = w.floors[&fixture(1)]
+        .place(by, frame, Vec3::new(-40_000, 0, 150_000), Quat::IDENTITY)
+        .expect("placed");
+    w.c.add(family(), placed).expect("added");
+    w.bodies.push(by);
+    assert_eq!(
+        w.slots.way_body(&w.c, sitter, chair, 1),
+        Some((by, false)),
+        "standing still in the way"
+    );
+    assert_eq!(w.slots.way_of(&w.c, sitter, chair), Some((by, false)));
+    // The one in the way is never asked about itself, and one behind the sitter is in nobody's way.
+    assert_eq!(w.slots.way_body(&w.c, by, chair, 1), None);
+    let r = sit_at(&mut w, 0, 0).expect_err("refused by the slots, as before");
+    assert_eq!(r.name, "place-way-taken", "{r}");
+    assert!(r.detail.contains(&show(by)), "{r}");
+}
+
 /// Main's decision (28 Nov): boarding a seat that moves with its cabin, at its stop, is never judged for the way:
 /// riders board together. A body standing between the first and the seat refuses an ordinary sit, not this one.
 #[test]

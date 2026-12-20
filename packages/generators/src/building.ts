@@ -7,7 +7,7 @@
 // draws the same layout via `buildingGen.layout`.
 import { n, s, b, segmentColliders, rectPoly } from './geom.ts';
 import type { Baked, BakedSlot, Generator, LocalOBB, Opening, Room, Slot, Surface, Vec2, Link } from './types.ts';
-import { autoPlan, explicitPlan, SLAB, FLOOR0 } from './building-plan.ts';
+import { autoPlan, explicitPlan, stairClearOf, SLAB, FLOOR0 } from './building-plan.ts';
 import { realize, architectureChecks, type Layout, type Checks } from './building-layout.ts';
 
 export const BUILDING_STYLES = ['cottage', 'townhouse', 'hall', 'barn', 'tower', 'pavilion', 'greenhouse', 'shed', 'shop', 'chapel'] as const;
@@ -86,6 +86,7 @@ export function buildingLayout(params: Record<string, unknown>, args: Record<str
   // #2434 (doorThings 2): every doorway takes a real door, so inside doorways are made as wide as an outside one
   if (args.doorThings === 2) plan.minDoorW = FITTED_MIN_W;
   if (Number(args.stairTurn) > 0) plan.stairTurn = Math.min(0.6, Number(args.stairTurn));
+  if (stairClearOf(args) > 0) plan.stairClear = stairClearOf(args);
   const L = realize(plan);
   // #2383 a door-fitted revision (make.args.doorThings): every ground-floor doorway is bare, and a real door thing set in
   // it (buildingDoorFits) is the door. A doorway narrower than FITTED_MIN_W is widened to it, so the door's frame stands
@@ -138,7 +139,7 @@ export function buildingPhysics(params: Record<string, unknown>, args: Record<st
       }
     }
   }
-  for (const rl of L.rails) colliders.push(...segmentColliders([R(rl.a), R(rl.b)], 0.06, rl.y0, rl.y1, [], 'rail'));
+  for (const rl of L.rails) colliders.push(...segmentColliders([R(rl.a), R(rl.b)], rl.thick ?? 0.06, rl.y0, rl.y1, [], 'rail'));
   for (const p of L.posts) colliders.push({ c: R(p.c), half: [p.r, p.r], yaw: L.yaw, y0: p.y0, y1: p.y1, tag: 'post' });
   // the lighthouse lamp (pedestal and lens, drawn by the mesh half) stands in the middle of the top floor
   if (L.args.lantern) { const y = fy(L.floors - 1); colliders.push({ c: [0, 0], half: [0.4, 0.4], yaw: L.yaw, y0: y, y1: y + 1.7, tag: 'lamp' }); }

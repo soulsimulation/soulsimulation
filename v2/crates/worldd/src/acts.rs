@@ -7249,10 +7249,30 @@ impl Acts {
 
     /// Runs that began to wait on a way out of a standing place since the last call (#7472), each with its intent and
     /// the reason, `way-out-blocked` and its words.
-    pub fn waits(&mut self) -> Vec<(Id, sim::forms::RunId, String)> {
+    pub fn waits(&mut self, tree: &Tree) -> Vec<(Id, sim::forms::RunId, &'static str, String)> {
+        // #8853: each body standing still in a sit's way is told once, by the world's own entry, as a stalled walk
+        // tells one (`souls:make-way`). Nobody learns of a body it may not see: with either kept from the other by
+        // the one hiding rule, no entry is written and the one who waits reads "somebody".
+        let mut words = BTreeMap::new();
+        for w in std::mem::take(&mut self.forms.in_way) {
+            let hidden =
+                self.hides_from(tree, w.by, w.waiter) || self.hides_from(tree, w.waiter, w.by);
+            if w.tell && !hidden {
+                self.forms.out.push(crate::unstick::in_way(&w));
+            }
+            let by = (!hidden).then_some(w.by);
+            words.insert(w.intent, crate::unstick::way_waits(w.thing, by));
+        }
         std::mem::take(&mut self.forms.waits)
             .into_iter()
-            .filter_map(|(run, r)| Some((*self.runs.get(&run)?, run, r.detail)))
+            .filter_map(|(run, r)| {
+                let id = *self.runs.get(&run)?;
+                let said = match words.remove(&id) {
+                    Some(said) if r.name == sim::forms::WAY_WAITS => said,
+                    _ => r.detail,
+                };
+                Some((id, run, r.name, said))
+            })
             .collect()
     }
 

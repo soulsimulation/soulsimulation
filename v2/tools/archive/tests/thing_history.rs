@@ -6,15 +6,21 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use archive::changes::Changes;
 use archive::script;
-use archive::{Archiver, fetch, rebuild_views_with_redactions};
+use archive::{
+    Archiver, fetch, rebuild_bundles_with_redactions, rebuild_views_with_redactions, seek,
+    stored_bundles,
+};
 use directoryd::directory::store::{Memory, Store, When};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Header, Part, Refusal, Rest,
-    TransferRec,
+    State, TransferRec,
 };
 use replica::encode::{Name, Value, encode};
 use replica::history::events::{ClosedKinds, EventIndex};
+use replica::history::public_snapshot;
+use replica::history::shown::Shown;
 use replica::ids::{Id, Scope};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::views::Redactions;
@@ -751,6 +757,139 @@ fn an_activity_that_starts_is_not_told_as_a_thing_made() {
     );
 }
 
+/// Whether `node` is in a closed container in `state`, walked here by hand.
+fn shut(state: &State, closed: &ClosedKinds, node: Id) -> bool {
+    let mut at = state.nodes[&node].parent;
+    while let Some(p) = at {
+        let n = &state.nodes[&p];
+        if closed.contains(replica::world_model::plain(n.kind.as_str())) {
+            return true;
+        }
+        at = n.parent;
+    }
+    false
+}
+
+/// #8861: the saved bundles of `log`, checked equal to those made again from its store, and each moment of them the
+/// world as it stood without what is in a closed container. Gives every bundle's bytes.
+fn bundled(log: &Log, closed: &ClosedKinds) -> Vec<Vec<u8>> {
+    let store = Memory::default();
+    let kind = log.kinds["souls:place"].clone();
+    let mut a = Archiver::open(&store, PREFIX, &log.header, log.ground, kind.clone())
+        .expect("opens")
+        .keeping(closed.clone());
+    for (n, p) in log.parts.iter().enumerate() {
+        a.push(n as u64, p.clone()).expect("archives");
+    }
+    a.flush().expect("flushes");
+    let fetched = fetch(&store, PREFIX).expect("fetched");
+    let stored = stored_bundles(&store, PREFIX, &fetched).expect("stored");
+    let again = rebuild_bundles_with_redactions(&fetched, Redactions::default(), closed.clone());
+    assert_eq!(stored, again.expect("made again"));
+    let mut world = State::start(log.ground, kind);
+    for p in &log.parts {
+        let part = Part::read(p).expect("a part");
+        for e in &part.effects {
+            world.apply_entry(&log.header, e).expect("applies");
+        }
+        let at = part.effects.last().expect("an entry").envelope.at;
+        let mut open = world.clone();
+        open.nodes.retain(|n, _| !shut(&world, closed, *n));
+        let inside = |n: &Id| world.nodes.contains_key(n) && shut(&world, closed, *n);
+        open.links.retain(|_, l| !l.ends.iter().any(inside));
+        let got = seek(&store, PREFIX, &log.header, at)
+            .expect("the moment")
+            .state;
+        let seen = |s: &State| public_snapshot(s, &Redactions::default());
+        assert_eq!(seen(&got), seen(&open), "the world at {} s", at / 1_000_000);
+    }
+    stored.iter().map(|b| b.bytes().to_vec()).collect()
+}
+
+fn names(bytes: &[u8], id: Id) -> bool {
+    let id = encode(&id.to_value()).expect("bytes");
+    bytes.windows(id.len()).any(|w| w == id)
+}
+
+/// #8861: a thing put in a closed container goes from the bundles where it lands, and is back, with what it holds,
+/// where it is taken out; what stays in there is in none, whatever is done at it, beside it or in one edit with it.
+#[test]
+fn a_saved_bundle_tells_nothing_of_what_is_in_a_closed_container() {
+    let mut l = Log::new();
+    let (ground, everyone, world) = (l.ground, Audience::Everyone, Actor::World);
+    let ada = Actor::Soul(soul(1));
+    let a = l.body(1);
+    let chest = l.make("souls:room", ground, everyone, world);
+    let ring = l.make("souls:cup", chest, everyone, world);
+    let bag = l.make("souls:cup", ground, everyone, world);
+    let coin = l.make("souls:cup", bag, everyone, world);
+    let tie = l.id();
+    let tied = Change::Link {
+        link: tie,
+        ty: name("souls:seen-with"),
+        ends: [bag, coin],
+        owner: End::First,
+        audience: everyone,
+    };
+    l.part(vec![entry(bag, ada, "souls:tied", vec![tied])]);
+    let set = |node| Change::Set {
+        node,
+        field: 7,
+        to: Value::Uint(3),
+        by: None,
+    };
+    for _ in 0..2 {
+        l.carry(bag, (a, Some(1)), ada, key(), vec![]);
+        l.carry(bag, (chest, None), ada, key(), vec![]);
+        // What is done at what is inside, what an edit makes in there and out here, and a link to it.
+        l.part(vec![entry(coin, ada, "souls:form-move", vec![])]);
+        l.part(vec![entry(ring, ada, "souls:effect", vec![set(ring)])]);
+        let (cup, hidden) = (l.id(), l.id());
+        let create = |node, parent: Id| Change::Create {
+            node,
+            kind: l.kinds["souls:cup"].clone(),
+            pose: pose(parent, None),
+            audience: everyone,
+            fields: BTreeMap::new(),
+        };
+        let both = vec![create(cup, ground), create(hidden, cup)];
+        l.part(vec![entry(ground, world, "souls:made-two", both)]);
+        l.carry(cup, (chest, None), world, None, vec![]);
+        let link = l.id();
+        let to_ring = Change::Link {
+            link,
+            ty: name("souls:reserves"),
+            ends: [a, ring],
+            owner: End::First,
+            audience: everyone,
+        };
+        l.part(vec![entry(a, ada, "souls:reached", vec![to_ring])]);
+        l.part(vec![entry(
+            a,
+            ada,
+            "souls:let-go",
+            vec![Change::Unlink { link }],
+        )]);
+        // Over a window's edge, so that a bundle starts with the bag in there.
+        l.at += 60_000_000;
+        l.part(vec![entry(chest, ada, "souls:opened", vec![set(chest)])]);
+        l.carry(bag, (a, Some(1)), ada, key(), vec![]);
+        l.carry(bag, (ground, None), ada, None, vec![]);
+        l.part(vec![entry(coin, ada, "souls:effect", vec![set(coin)])]);
+    }
+    // The chest itself goes elsewhere, with what is in it.
+    l.carry(chest, (a, Some(2)), ada, key(), vec![]);
+    l.carry(chest, (ground, None), ada, None, vec![]);
+
+    let told = bundled(&l, &closed());
+    assert!(told.len() > 2, "more than one window");
+    assert!(!told.iter().any(|b| names(b, ring)), "the ring is in one");
+    assert!(told.iter().any(|b| names(b, coin)), "the coin is in none");
+    // A world that closes nothing tells it all.
+    let open = bundled(&l, &ClosedKinds::default());
+    assert!(open.iter().all(|b| names(b, ring)));
+}
+
 /// #8870 (4): an event that explains one change in the open and one inside is told; one that explains only the change
 /// inside is not, whatever else its entry changes.
 #[test]
@@ -879,4 +1018,195 @@ fn a_remake_blanks_only_files_it_has_passed() {
         old,
         "not reached"
     );
+}
+
+fn reserves(link: Id, ends: [Id; 2]) -> Change {
+    Change::Link {
+        link,
+        ty: name("souls:reserves"),
+        ends,
+        owner: End::First,
+        audience: Audience::Everyone,
+    }
+}
+
+/// #8938 (3): a link a body in the open owns to a thing, made before the thing went into a closed container or while
+/// it was in there, is in the saved bundles again from where the thing is taken out, and ends there as any link.
+#[test]
+fn a_link_owned_in_the_open_is_in_the_bundles_again_when_its_end_comes_out() {
+    let mut l = Log::new();
+    let (ground, everyone, world) = (l.ground, Audience::Everyone, Actor::World);
+    let ada = Actor::Soul(soul(1));
+    let a = l.body(1);
+    let chest = l.make("souls:room", ground, everyone, world);
+    let mug = l.make("souls:cup", ground, everyone, world);
+    let (before, during) = (l.id(), l.id());
+    let reach = |link| entry(a, ada, "souls:reached", vec![reserves(link, [a, mug])]);
+    l.part(vec![reach(before)]);
+    l.carry(mug, (chest, None), ada, key(), vec![]);
+    l.part(vec![reach(during)]);
+    l.carry(mug, (ground, None), ada, None, vec![]);
+    // Over a window's edge, so that a bundle starts with both links.
+    l.at += 60_000_000;
+    let ends = vec![
+        Change::Unlink { link: before },
+        Change::Unlink { link: during },
+    ];
+    l.part(vec![entry(a, ada, "souls:let-go", ends)]);
+
+    let told = bundled(&l, &closed());
+    assert!(told.len() > 1, "more than one window");
+    let last = told.last().expect("a bundle");
+    assert!(names(last, before) && names(last, during));
+}
+
+/// #8938 (1): a mug the public saw leave for a bag, when the bag lands in a closed container before the mug does, and
+/// a coin it saw leave a bag that comes back to the bag in there: the bundler goes on, and tells neither inside.
+#[test]
+fn a_flight_whose_ends_went_into_a_closed_container_does_not_stop_the_bundler() {
+    let mut l = Log::new();
+    let (ground, everyone, world) = (l.ground, Audience::Everyone, Actor::World);
+    let ada = Actor::Soul(soul(1));
+    l.body(1);
+    let chest = l.make("souls:room", ground, everyone, world);
+    let (lineage, zone) = (l.header.lineage, l.header.zone);
+    let leave = |transfer, node, to: Id| {
+        let pose = pose(to, None);
+        Body::Transfer(TransferRec::Leave {
+            transfer,
+            node,
+            lineage,
+            zone,
+            pose,
+        })
+    };
+    let arrive = |transfer| {
+        let carried = Vec::new();
+        Body::Transfer(TransferRec::Arrive { transfer, carried })
+    };
+    let back = |transfer| {
+        let reason = name("souls:refused");
+        Body::Transfer(TransferRec::Return { transfer, reason })
+    };
+    for returns in [false, true] {
+        let bag = l.make("souls:cup", ground, everyone, world);
+        let thing = l.make(
+            "souls:cup",
+            if returns { bag } else { ground },
+            everyone,
+            world,
+        );
+        let (t, b) = (l.id(), l.id());
+        let (to, ends) = if returns {
+            (ground, back(t))
+        } else {
+            (bag, arrive(t))
+        };
+        l.part(vec![
+            (thing, ada, everyone, leave(t, thing, to), None),
+            (bag, ada, everyone, leave(b, bag, chest), None),
+            (chest, ada, everyone, arrive(b), None),
+            (bag, ada, everyone, ends, None),
+        ]);
+    }
+    assert!(!bundled(&l, &closed()).is_empty());
+}
+
+/// #8938 (2): an arrive from another zone that carries a closed container, a thing in it and that thing's link to the
+/// container does not stop the bundler, and no bundle holds the thing's id.
+#[test]
+fn a_carried_link_with_an_end_inside_does_not_stop_the_bundler() {
+    let mut l = Log::new();
+    let (ground, everyone, world) = (l.ground, Audience::Everyone, Actor::World);
+    let (chest, ring, link, transfer) = (l.id(), l.id(), l.id(), l.id());
+    let create = |node, kind: &str, parent: Id| Change::Create {
+        node,
+        kind: l.kinds[kind].clone(),
+        pose: pose(parent, None),
+        audience: everyone,
+        fields: BTreeMap::new(),
+    };
+    let carried = vec![
+        create(chest, "souls:room", ground),
+        create(ring, "souls:cup", chest),
+        reserves(link, [ring, chest]),
+    ];
+    let Body::Changes(carried) = changes(carried) else {
+        unreachable!()
+    };
+    let arrive = Body::Transfer(TransferRec::Arrive { transfer, carried });
+    l.part(vec![(ground, world, everyone, arrive, None)]);
+    let told = bundled(&l, &closed());
+    assert!(!told.iter().any(|b| names(b, ring)));
+}
+
+/// What the public's copy must be of `world`, flights or not (#8938): every node in the open as the world has it; no
+/// node that is inside; every link of a node in the open whose ends the copy has; no link the world lacks or with an
+/// end inside; no flight the world has ended.
+fn whole(world: &State, public: &State, closed: &ClosedKinds, at: &str) {
+    let flying = |n: &Id| world.in_flight.values().any(|f| f.nodes.contains_key(n));
+    let open = |n: &Id| world.nodes.contains_key(n) && !shut(world, closed, *n);
+    for (id, n) in world.nodes.iter().filter(|(id, _)| open(id)) {
+        assert_eq!(public.nodes.get(id), Some(n), "{at}: a node in the open");
+    }
+    for id in public.nodes.keys() {
+        assert!(open(id) || flying(id), "{at}: the copy has {id:?}");
+    }
+    for (id, l) in world.links.iter() {
+        let owner = l.ends[usize::from(l.owner == End::Second)];
+        let has =
+            |n: &Id| public.nodes.contains_key(n) || !(world.nodes.contains_key(n) || flying(n));
+        if open(&owner) && l.ends.iter().all(has) {
+            assert_eq!(public.links.get(id), Some(l), "{at}: a link in the open");
+        }
+    }
+    for (id, l) in public.links.iter() {
+        let carried = |f: &replica::effects::Flight| f.links.get(id) == Some(l);
+        let there = world.links.get(id) == Some(l) || world.in_flight.values().any(carried);
+        let inside = |n: &Id| world.nodes.contains_key(n) && !open(n);
+        assert!(
+            there && !l.ends.iter().any(inside),
+            "{at}: the copy has link {id:?}"
+        );
+    }
+    for t in public.in_flight.keys() {
+        assert!(
+            world.in_flight.contains_key(t),
+            "{at}: the copy has flight {t:?}"
+        );
+    }
+}
+
+/// #8938: random histories with a closed kind, links, returns and flights over the ends of parts, fed as the bundler
+/// feeds them: the public's copy refuses nothing it is told, and after each part is the world without what is inside.
+#[test]
+fn random_histories_never_stop_the_public_copy_nor_part_it_from_the_world() {
+    let runs = [1, 2, 3, 4].map(|s| (s, false));
+    for (seed, private) in runs.into_iter().chain([1, 4, 5, 8].map(|s| (s, true))) {
+        let w = script::world(2, 5, None);
+        let kinds = ["souls:body", "souls:cup", "souls:room"].map(|k| w.kinds[k].clone());
+        let mut tree = w.tree;
+        archive::changes::base(&w.header, &mut tree).expect("a base");
+        let (mut shown, mut public) = Shown::new(tree.to_state(), closed());
+        let mut history = Changes::new(seed, w.header.clone(), tree, kinds.to_vec());
+        if private {
+            history = history.private();
+        }
+        for n in 0..300 {
+            let at = format!("seed {seed}, private {private}, part {n}");
+            let part = Part::read(&history.next_part()).expect("a part");
+            for e in &part.effects {
+                let told = shown.follow(&w.header, e, &public).expect("followed");
+                for t in told.as_deref().unwrap_or(std::slice::from_ref(e)) {
+                    public.next = t.envelope.sequence;
+                    let taken = public.apply_entry(&w.header, t);
+                    taken.unwrap_or_else(|r| {
+                        panic!("{at}: the copy refuses, {}: {}", r.name, r.detail)
+                    });
+                }
+                public.next = e.envelope.sequence + 1;
+            }
+            whole(shown.world(), &public, &closed(), &at);
+        }
+    }
 }

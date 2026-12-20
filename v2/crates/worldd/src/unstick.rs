@@ -194,6 +194,36 @@ pub fn entry(r: &Record) -> Effect {
     }
 }
 
+/// #8853: the world's entry for a body standing still in the way of a sit that waits for it: the event a stalled walk
+/// writes for a still body (`souls:make-way`), on the one who waits: 1 the one who waits, 2 its intent, 3 the still
+/// body, 4 the thing whose place is waited for, 5 when the wait ends at the latest, world time µs.
+pub fn in_way(w: &sim::forms::InWay) -> Effect {
+    let mut e = entry(&Record {
+        at: w.at,
+        who: w.waiter,
+        order: w.intent,
+        rung: Rung::MakeWay { to: w.by },
+    });
+    if let Some(ev) = e.events.as_mut().and_then(|v| v.first_mut()) {
+        ev.fields.insert(4, w.thing.to_value());
+        ev.fields
+            .insert(5, Value::Uint(u64::try_from(w.until).unwrap_or(0)));
+    }
+    e
+}
+
+/// #8853: what the one who waits is told in its receipt: the thing, who stands in its way (`None`: one it may not
+/// see, or who may not see it, so "somebody", no id), and the bound.
+pub fn way_waits(thing: Id, by: Option<Id>) -> String {
+    format!(
+        "{}: {} stands in the way{}; your sit waits, at most {} s, and starts by itself once the way is clear",
+        replica::world_model::show(thing),
+        by.map_or_else(|| "somebody".to_owned(), replica::world_model::show),
+        if by.is_some() { " and is told so" } else { "" },
+        sim::forms::WAY_WAIT / 1_000_000
+    )
+}
+
 /// The world's entry for a still body stepped aside at `at` for walker `walker` (a form's walk, whose order the ladder
 /// does not keep): the same entry as the ladder's step aside, with the walker as its own order.
 pub fn stepped_aside(at: Micros, walker: Id, body: Id, node: Id, from: Vec3, to: Vec3) -> Effect {

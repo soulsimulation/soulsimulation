@@ -2781,6 +2781,8 @@ fn passage_word(kind: sim::links::Kind) -> &'static str {
 pub const ACT_DEADLINE: &str = "souls:act-deadline";
 /// A leave waits: every exit spot of the body's standing place is taken (#7472). Field 8 says what is in the way.
 pub const WAY_OUT_BLOCKED: &str = "souls:way-out-blocked";
+/// A sit waits: a body stands still in its way and is told so (#8853). Field 8 names it and says how long.
+pub const WAY_WAITS: &str = "souls:place-way-waits";
 
 /// A progress answer waiting for its tick's end: its act, to whom, its actor and sequence, µs left and µs expected.
 type Progress = (Id, Vec<Reply>, Actor, u64, Micros, Option<Micros>);
@@ -4353,7 +4355,19 @@ impl Clock {
                 self.end(id, |c| c.refusal(actor, sequence, name));
                 continue;
             }
+            // #8921: the hiding rule asked again at the commit, of what its words named: a thing shut away since its
+            // intake is answered as not there, as at intake, and the thing stays in the hand.
+            let hidden = checked
+                .as_ref()
+                .ok()
+                .and_then(|(c, _)| self.first_hidden(c.body, c.named, None));
             let done = checked.and_then(|(c, maps)| {
+                if let Some(gone) = hidden {
+                    return Err(Refusal {
+                        name: "thing-missing",
+                        detail: acts::gone_words(gone),
+                    });
+                }
                 crate::setdown::still_held(self.replica.tree(), &c)?;
                 crate::setdown::still_near(
                     self.replica.tree(),
@@ -5707,40 +5721,45 @@ impl Clock {
 
     /// #8901: the first thing `taken` names that is not in the world its body's Soul sees: one a closed container
     /// keeps from it by the one rule every act asks ([`acts::Acts::hides_from`]), or one not in the tree, so the two
-    /// are told alike. A set-down's place word's thing and the thing it faces (what it puts is in its own hand, never
-    /// hidden from it); a lift's, a take's or a goal's crew and load, and a goal's bay; the place an activity is
-    /// proposed or offered at. Leaving, declining and a crew's set-down are never asked: a Soul may always let go.
-    /// A put, an unseat, a raise, a lower, a join, an accept and a start are not asked here yet.
+    /// are told alike. A set-down's place word's thing and the thing it faces ([`crate::setdown::Ask::named`]; what it
+    /// puts is in its own hand, never hidden from it), and an engine act's ([`Clock::hidden_acted`]).
     fn hidden_named(&self, taken: &Taken) -> Option<Id> {
-        let tree = self.replica.tree();
-        let (body, given, aimed) = match taken {
-            Taken::SetDown(a) => {
-                let toward = match a.facing {
-                    replica::kinds::place::Facing::Toward(t) => Some(t),
-                    _ => None,
-                };
-                (a.body, [a.anchor, toward], None)
-            }
-            Taken::Engine(a) => match a.verb {
-                engine::Verb::Lift | engine::Verb::Take | engine::Verb::Goal => (
-                    a.body,
-                    [
-                        a.params
-                            .get(&1)
-                            .and_then(|v| replica::effects::read_id(v).ok()),
-                        // A goal's load (3), whose kind its slot is judged by.
-                        a.params
-                            .get(&3)
-                            .filter(|_| a.verb == engine::Verb::Goal)
-                            .and_then(|v| replica::effects::read_id(v).ok()),
-                    ],
-                    a.target,
-                ),
-                engine::Verb::Propose | engine::Verb::Offer => (a.body, [None, None], a.target),
-                _ => return None,
-            },
+        match taken {
+            Taken::SetDown(a) => self.first_hidden(a.body, a.named(), None),
+            Taken::Engine(a) => self.hidden_acted(a),
+            _ => None,
+        }
+    }
+
+    /// The first thing engine act `a` names that is not in the world its body's Soul sees ([`Clock::hidden_named`]):
+    /// a lift's, a take's or a goal's crew and load, and a goal's bay; the place an activity is proposed or offered at.
+    /// Leaving, declining and a crew's set-down are never asked: a Soul may always let go. A put, an unseat, a raise, a
+    /// lower, a join, an accept and a start are not asked here yet. Asked at intake and again each time the act runs
+    /// (#8921): a held act run again, a lift whose way came back.
+    fn hidden_acted(&self, a: &engine::Act) -> Option<Id> {
+        let (given, aimed) = match a.verb {
+            engine::Verb::Lift | engine::Verb::Take | engine::Verb::Goal => (
+                [
+                    a.params
+                        .get(&1)
+                        .and_then(|v| replica::effects::read_id(v).ok()),
+                    // A goal's load (3), whose kind its slot is judged by.
+                    a.params
+                        .get(&3)
+                        .filter(|_| a.verb == engine::Verb::Goal)
+                        .and_then(|v| replica::effects::read_id(v).ok()),
+                ],
+                a.target,
+            ),
+            engine::Verb::Propose | engine::Verb::Offer => ([None, None], a.target),
             _ => return None,
         };
+        self.first_hidden(a.body, given, aimed)
+    }
+
+    /// The first of `given`, then `aimed`, not in the tree or kept from the Soul of `body` in a closed container.
+    fn first_hidden(&self, body: Id, given: [Option<Id>; 2], aimed: Option<Id>) -> Option<Id> {
+        let tree = self.replica.tree();
         let gone = |t: &Id| tree.handle(*t).is_none() || self.forms.hides_from(tree, *t, body);
         given
             .into_iter()
@@ -6379,8 +6398,11 @@ impl Clock {
     /// where it is this tick (C3: a leave never takes a thing out of the world with the body). The body's place is the
     /// controller's, read by the one function that knows it, so one in a slot is at the slot's point and one on a rise
     /// at the rise's height (#8813); the tree's only when the controller has none in a frame the tree has. A slot
-    /// its thing lists no point for is at its entry's (#8827); in one whose point is not known, or that is under way
-    /// about its thing, the body counts as at the thing's middle. Never refused.
+    /// its thing lists no point for is at its entry's (#8827); in one whose point is not known, the body counts as at
+    /// the thing's middle. Never refused. What a rider leaves from a seat that runs about its thing is put at once at
+    /// the stand point of the stop where that seat's riders get off next, on its floor (#8849); with no such stop, at
+    /// the thing's middle on its floor. Never in the air where the seat is, high over the ground or anywhere its seat
+    /// will leave it hanging.
     fn held(&self, body: Id, now: Micros) -> Vec<(Id, Pose)> {
         let tree = self.replica.tree();
         let Some(h) = tree.handle(body) else {
@@ -6406,6 +6428,10 @@ impl Clock {
             .into_iter()
             .chain([(last, birth.position, birth.support)])
             .find_map(|(frame, p, support)| {
+                if sim::setdown::slot_course(tree, frame).is_some() {
+                    let off = sim::setdown::way_off(tree, frame, &points, now);
+                    return Some((frame.node, off.unwrap_or(Vec3::ZERO)));
+                }
                 let mut at = sim::setdown::body_on(tree, frame, p, &points, now).ok()?;
                 // On the surface below a body above it (a jump), not in the air.
                 if let Support::Surface { height, .. } = support {
@@ -7308,6 +7334,7 @@ impl Clock {
         self.follow_walks.ended(&ended);
         let orders = std::mem::take(&mut b.orders.log);
         let wind = std::mem::take(&mut b.wind_log);
+        let sit_waits = std::mem::take(&mut b.sit_waits);
         let mut deadlines = Vec::new();
         let mut made_way = Vec::new();
         for (id, walk) in &mut self.walks {
@@ -7343,6 +7370,16 @@ impl Clock {
         }
         if !wind.is_empty() {
             self.write_own(wind, "the wind-down");
+        }
+        // #8853: a bare sit that began to wait on a body standing still in its way: named once in its receipt, and
+        // due a tick after its wait's bound.
+        for (id, until, words) in sit_waits {
+            if !self.open.contains_key(&id) {
+                continue;
+            }
+            self.words_next = Some(words);
+            self.note(id, WAY_WAITS, None, now);
+            self.run_started(id, until.saturating_add(50_000), None, now);
         }
         for (speaker, said, at) in heard {
             let e = speech::entry(Clock::own(speaker, at), speaker, &said);
@@ -7935,6 +7972,20 @@ impl Clock {
                 continue;
             };
             let (actor, sequence) = (o.actor, o.sequence);
+            // #8921: the hiding rule asked again as the act runs: a held act run again, or a lift whose way came back,
+            // may name a thing shut away since its intake. It ends as not there, as at intake; nothing it names has
+            // moved, and the way it waited for is dropped.
+            if let Some(gone) = self.hidden_acted(&a) {
+                if let Some(e) = self.engine.as_mut() {
+                    e.way_late(a.id);
+                }
+                let r = Refusal {
+                    name: "thing-missing",
+                    detail: acts::gone_words(gone),
+                };
+                self.end(a.id, |c| c.refused(actor, sequence, &r));
+                continue;
+            }
             let r = match (self.engine.as_mut(), self.bodies.as_mut()) {
                 (Some(e), Some(b)) => {
                     e.controller_tick = Some(b.runner.tick);
@@ -8097,12 +8148,17 @@ impl Clock {
         // A leave whose every exit spot is taken is taken at once, never refused (#7472, #7973): its role let go, its
         // receipt names why its step out waits, with the words of what is in the way and what follows, and its act is
         // due a tick after that wait's bound (`sim::forms::WAY_OUT_WAIT`), or by its step out once a spot clears.
-        for (id, run, words) in self.forms.waits() {
+        for (id, run, why, words) in self.forms.waits(self.replica.tree()) {
             if !self.open.contains_key(&id) {
                 continue;
             }
             self.words_next = Some(words);
-            self.note(id, WAY_OUT_BLOCKED, None, now);
+            let event = if why == sim::forms::WAY_WAITS {
+                WAY_WAITS
+            } else {
+                WAY_OUT_BLOCKED
+            };
+            self.note(id, event, None, now);
             self.form_started(id, run, now);
         }
     }

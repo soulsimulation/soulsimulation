@@ -516,7 +516,7 @@ step showcase-plans bash -c 'npm install --no-save --no-package-lock --no-audit 
 step together-clear node --test tools/import-eden/export/together-clear.test.mjs
 # The exporter's things and slots against the entries the engine numbers them by, and the two operators' tools that read
 # Eden's things, on the same linked packages (#8840).
-step export-with node --test tools/import-eden/export/with.test.ts tools/ops/fountain-rim-seats.test.mjs tools/ops/tennis-court-gate.test.mjs
+step export-with node --test tools/import-eden/export/with.test.ts tools/import-eden/export/upstairs-pieces.test.ts tools/ops/fountain-rim-seats.test.mjs tools/ops/tennis-court-gate.test.mjs
 # The standing sweep's plan step (#8468): a showcase plan's place, move and remove applied to a template's facts.
 step standing-sweep-plans node --test tools/standing-sweep/plans.test.mjs
 }

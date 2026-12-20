@@ -400,6 +400,14 @@ pub struct Bodies {
     /// Its records since the world last took them, cause and actor the world; and the never-stuck ladder's (0.133 N1,
     /// [`crate::unstick`]), which the world writes the same way.
     pub wind_log: Vec<Effect>,
+    /// #8853: bare sits that wait on a body standing still in their way, by intent: when the wait ends at the latest,
+    /// and the body last named.
+    still_sit: BTreeMap<Id, (Micros, Id)>,
+    /// The bodies each such wait has told: each once per wait.
+    sit_told: BTreeMap<Id, BTreeSet<Id>>,
+    /// #8853: each such wait as it begins, or as the body in its way changes, for the answers to note in the act's
+    /// receipt: the intent, the wait's end, the words.
+    pub sit_waits: Vec<(Id, Micros, String)>,
     /// What a restart did with each body the log had where it may not stand (E11d, killed during a climb out), or
     /// could not place again where the log had it, by name: `climb-out` or `resume-nearest` (carried on along a clean
     /// way), `resume-seated` (back in the place it was climbing out of), `resume-seated-other` (that place taken:
@@ -730,6 +738,9 @@ impl Bodies {
                     .unwrap_or(wind_down::KNOBS),
             ),
             wind_log: Vec::new(),
+            still_sit: BTreeMap::new(),
+            sit_told: BTreeMap::new(),
+            sit_waits: Vec::new(),
             resumed: Vec::new(),
             on_holds: BTreeSet::new(),
             restarts: Vec::new(),
@@ -2068,6 +2079,8 @@ impl Bodies {
         if let Some(k) = self.waiting.iter().position(|w| w.body == body) {
             let w = self.waiting.remove(k);
             self.approach.remove(&w.id);
+            self.still_sit.remove(&w.id);
+            self.sit_told.remove(&w.id);
             self.ended.push((w.id, Err("claim-taken".into())));
         }
         if let Some(&(old, Live::Walk)) = self.live.get(&body) {
@@ -3011,6 +3024,66 @@ impl Bodies {
                 )
                 .pop()
                 .map_or_else(|| Err(refusal("place-unknown", thing)), |(_, r)| r);
+            // #8853: a wait on a still body that reached its bound ends by the refusal of before, whatever is in the
+            // way now.
+            let r = match r {
+                Err(e)
+                    if (e.name == sim::slots::WAY_CROSSING || e.name == "place-way-taken")
+                        && self.still_sit.get(&id).is_some_and(|(end, _)| now >= *end) =>
+                {
+                    Err(Refusal {
+                        name: "place-way-taken",
+                        detail: e.detail,
+                    })
+                }
+                // #8853: a body standing still in the way holds the sit as a crossing one does. It is told once, and
+                // so is the one who waits (again only when the body in the way changes); one clock.
+                Err(e) if e.name == "place-way-taken" => {
+                    let by = match slot {
+                        Some(s) => self.slots.way_body(&self.runner.controller, body, thing, s),
+                        None => self.slots.way_of(&self.runner.controller, body, thing),
+                    };
+                    if let Some((by, _)) = by {
+                        let begun = self.still_sit.get(&id).copied();
+                        let end =
+                            begun.map_or(now.saturating_add(sim::forms::WAY_WAIT), |(e, _)| e);
+                        if begun.is_none_or(|(_, old)| old != by) {
+                            let w = sim::forms::InWay {
+                                waiter: body,
+                                intent: id,
+                                by,
+                                thing,
+                                until: end,
+                                first: begun.is_none(),
+                                tell: self.sit_told.entry(id).or_default().insert(by),
+                                at: now,
+                            };
+                            // Nobody learns of a body it may not see (the closed kinds' one rule): with either kept
+                            // from the other, no entry is written and the one who waits reads "somebody".
+                            let hidden = self.closed.hides_from(&self.town.tree, by, body)
+                                || self.closed.hides_from(&self.town.tree, body, by);
+                            if w.tell && !hidden {
+                                self.wind_log.push(crate::unstick::in_way(&w));
+                            }
+                            self.sit_waits.push((
+                                id,
+                                end,
+                                crate::unstick::way_waits(thing, (!hidden).then_some(by)),
+                            ));
+                        }
+                        self.still_sit.insert(id, (end, by));
+                        self.waiting.push(Waiting {
+                            id,
+                            body,
+                            place: Some(thing),
+                            stance: Some(stance),
+                        });
+                        continue;
+                    }
+                    Err(e)
+                }
+                r => r,
+            };
             // P4e: a body moving across the sit's way holds it in place; it is asked again the next tick.
             if r.as_ref()
                 .is_err_and(|e| e.name == sim::slots::WAY_CROSSING)
@@ -3023,6 +3096,8 @@ impl Bodies {
                 });
                 continue;
             }
+            self.still_sit.remove(&id);
+            self.sit_told.remove(&id);
             // #7253: out of its place's reach where it stands, a bare sit or lie walks to the place's stand point
             // first, once, as a form's sit walks to its seat; it is asked again where that walk ends.
             if r.as_ref().is_err_and(|e| e.name == "out-of-reach")
@@ -3640,6 +3715,8 @@ impl Bodies {
     fn end_move(&mut self, id: Id, step_back: bool) -> Option<Cut> {
         self.waiting.retain(|w| w.id != id);
         self.approach.remove(&id);
+        self.still_sit.remove(&id);
+        self.sit_told.remove(&id);
         let (&body, &(_, live)) = self.live.iter().find(|(_, (i, _))| *i == id)?;
         if !matches!(live, Live::Walk) {
             return Some(Cut::Finishing);
