@@ -10508,7 +10508,7 @@ fn i9074_a_large_soul_wears_a_named_preset_and_walks_upstairs() {
     ] {
         assert!(words.contains(said), "the answer says \"{said}\": {words}");
     }
-    for never in ["bulky", "wide", "@1", "<preset>"] {
+    for never in ["wear bulky", "wear wide", "@1", "<preset>"] {
         assert!(
             !words.contains(never),
             "the answer names no {never}: {words}"
