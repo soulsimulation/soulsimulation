@@ -483,7 +483,9 @@ fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &s
                     println!("served: {l}");
                 }
                 // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.
+                // A stream that stops while the world goes on is always shown: a wait on it says nothing of why.
                 if l.starts_with("worldd: k18d-edit-stage ")
+                    || l.starts_with("worldd: the public stream stopped")
                     || std::env::var_os("SERVED_ECHO").is_some()
                 {
                     eprintln!("{l}");
