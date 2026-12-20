@@ -6149,7 +6149,7 @@ impl Engine {
                 sets.push((sim::activity::carry::F_LOAD, Value::Array(Vec::new())));
             }
             if let Err(r) = self.set_goal(tr, now, a, sets) {
-                eprintln!("worldd: the load of {} was not cleared: {r}", show(a));
+                eprintln!("worldd: the first hold of {} was not written: {r}", show(a));
             }
         }
         // #5665: a crew the world set its load down for says so until it holds anything again (a lift or a take), or
