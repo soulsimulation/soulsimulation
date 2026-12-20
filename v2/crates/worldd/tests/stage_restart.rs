@@ -993,7 +993,8 @@ fn i8926_two_things_left_on_one_seat_are_put_down_apart() {
             Some(v) => BTreeMap::from([(replica::kinds::solid::F_SOLIDS, v)]),
             None => BTreeMap::new(),
         };
-        let rings = replica::kinds::solid::now(&boxes, Vec3::ZERO, Quat::IDENTITY).expect("its boxes");
+        let rings =
+            replica::kinds::solid::now(&boxes, Vec3::ZERO, Quat::IDENTITY).expect("its boxes");
         let span = |k: usize| {
             let v = rings.iter().flat_map(|r| r.ring.iter().map(move |p| p[k]));
             v.clone().max().unwrap_or(0) - v.min().unwrap_or(0)
