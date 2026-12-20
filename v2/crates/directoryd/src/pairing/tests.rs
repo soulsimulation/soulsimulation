@@ -4508,6 +4508,8 @@ fn i9081_an_imported_resident_is_in_its_worlds_view_token_alone() {
     accounts.own(&a.account, &grant, None).unwrap();
     let (_, paired) = pair_in(&pairing, &a.account, "world-b");
     accounts.own(&a.account, &paired, None).unwrap();
+    // The store holds its file alone (`locking_mode = EXCLUSIVE`): the cutover's tables are written between two opens.
+    drop(accounts);
     {
         let db = rusqlite::Connection::open(&path).unwrap();
         db.execute_batch("CREATE TABLE imported_souls_v1(world TEXT,old_soul TEXT,soul TEXT); CREATE TABLE souls_v1(soul TEXT,account_id TEXT,name TEXT,description TEXT);").unwrap();
@@ -4522,6 +4524,7 @@ fn i9081_an_imported_resident_is_in_its_worlds_view_token_alone() {
         )
         .unwrap();
     }
+    let accounts = crate::accounts::store::Store::open(&path).unwrap();
     let app = Arc::new(App {
         store: accounts,
         verifier: None,
