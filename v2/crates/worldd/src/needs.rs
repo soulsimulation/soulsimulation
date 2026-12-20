@@ -1623,7 +1623,8 @@ mod tests {
         let scope = replica::ids::Scope([0x86; 16]);
         let id = |n| Id::new(scope, n).unwrap();
         let (actor, load, crate_) = (id(1), id(2), id(3));
-        let hand = |slot| sim::slots::hands::Hand {
+        use sim::slots::hands::Hand;
+        let hand = |slot| Hand {
             resource: replica::encode::Name::new(&format!("test:hand-{slot}")).unwrap(),
             slot,
         };
@@ -1632,7 +1633,9 @@ mod tests {
         let kinds = p(r#"{"test:plank": {"kind": "test:plank", "forms": {
             "spin": {"who": "holder", "starts": "act", "needs": [{"need": "hand", "free": true}], "steps": []}}}}"#);
         // Both hands on the load; one on the load and one free; a two-handed thing held, no load.
-        let rows: [(&[Option<Id>], &[sim::slots::hands::Hand], &[Id], [Value; 2]); 3] = [
+        // What the hands' slots hold, the hands free, the two-handed things held, and how the hands read.
+        type Row<'a> = (&'a [Option<Id>], &'a [Hand], &'a [Id], [Value; 2]);
+        let rows: [Row; 3] = [
             (&[None, None], &[], &[], [load_in_hand(), load_in_hand()]),
             (
                 &[None, None],
