@@ -729,7 +729,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   any walk, with the distance and what to bring nearer (#8799). An act on a thing inside a closed container the Soul
   may not see in, or one that names such a thing or a place of one, is refused `thing-missing` before anything is
   judged or walked, in the words a thing not in the world gets: the same near and far, with a way there or none, held
-  or not (#8878).
+  or not (#8878). A bare act word never tries, names or counts such a thing; a set-down (or a put that names a place)
+  by one, a crew's lift or take of one, and an activity proposed or offered at one get the same answer (#8901).
   Anywhere a point, slot or value is expected, `{"arg": <name>}` uses an argument. Two more types are a **choice from
   the form's own closed list**, `of`: `field` (two or more of this kind's state fields, of one type) and `value` (two
   or more values). A `set` or a `state` need may name a field argument as its `field`, and a value argument as its

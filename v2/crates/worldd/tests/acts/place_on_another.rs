@@ -1590,7 +1590,10 @@ fn shut_away_mid_walk() -> (Result<(), (String, String)>, Option<Id>) {
     );
     let ((put_by, put), (got_by, got)) = (put.expect("the put ends"), got.expect("the act ends"));
     put.expect("put on the locker's shelf");
-    assert!(put_by < got_by, "{verb}: shut away by tick {put_by}, before the act ended at {got_by}");
+    assert!(
+        put_by < got_by,
+        "{verb}: shut away by tick {put_by}, before the act ended at {got_by}"
+    );
     (got, on)
 }
 
@@ -1604,5 +1607,9 @@ fn i8901_a_thing_shut_away_mid_walk_ends_the_walk_with_a_true_reason() {
     assert_eq!(on, Some(id(150)), "the tag is in the locker");
     let (name, words) = got.expect_err("the thing is out of its sight");
     assert_eq!(name, "node-missing", "{words}");
-    assert_eq!(words, replica::world_model::show(tags()[1]), "no distance, no place");
+    assert_eq!(
+        words,
+        replica::world_model::show(tags()[1]),
+        "no distance, no place"
+    );
 }
