@@ -391,6 +391,7 @@ fn world() -> W {
         souls: souls.iter().copied().collect(),
         audiences: BTreeMap::new(),
         plain: Default::default(),
+        lends: Default::default(),
     };
     let mut tree = Tree::start(ground, n(PLACE));
     let mut cs = vec![

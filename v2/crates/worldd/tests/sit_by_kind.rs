@@ -173,6 +173,7 @@ fn tree_rules() -> TreeRules {
         souls: souls().into_iter().map(|s| s.0).collect(),
         audiences: BTreeMap::new(),
         plain: Default::default(),
+        lends: Default::default(),
     }
 }
 
