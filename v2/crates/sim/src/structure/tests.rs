@@ -178,6 +178,7 @@ fn rules(rack: &Rack, souls: &[Id]) -> Rules {
         kinds,
         souls: souls.iter().copied().collect(),
         audiences: BTreeMap::new(),
+        plain: Default::default(),
     }
 }
 

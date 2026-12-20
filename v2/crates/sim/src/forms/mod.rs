@@ -2713,6 +2713,12 @@ impl Forms {
         other_slots(w, &self.slots_of, body, entry, form, args)
     }
 
+    /// #8809: every kind loaded and what each slot takes ([`Forms::kinds`]): the one rule a put asks, before the walk
+    /// and in its run ([`amounts::place_takes`]).
+    pub fn rules(&self) -> &replica::tree::Rules {
+        &self.hand_rules
+    }
+
     /// The amount fields of every kind loaded ([`Forms::kinds`]), which a leave the world writes for a Soul reads
     /// ([`leave_links`], #8854).
     pub fn amounts(&self) -> &amounts::Limits {
@@ -2725,10 +2731,7 @@ impl Forms {
     pub fn kinds(&mut self, kinds: &replica::kinds::Kinds) {
         self.limits = amounts::limits(kinds);
         self.defs = amounts::defs(kinds);
-        self.hand_rules = replica::tree::Rules {
-            kinds: kinds.admits(),
-            ..Default::default()
-        };
+        self.hand_rules = replica::tree::Rules::of_kinds(kinds.admits());
         self.postures = kinds
             .admits()
             .keys()
@@ -2932,6 +2935,7 @@ impl Forms {
                 within_reach,
                 body_place,
                 kinds: &fr.kinds,
+                rules: &self.hand_rules,
             };
             // #6929: an activity over is told to each member at its own node, the effect's key on the first.
             if let form_runner::Effect::End { why, roles } = e {

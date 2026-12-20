@@ -7,6 +7,8 @@ use super::*;
 
 const BOARD: &str = "eden:collage_board";
 const PAPER: &str = "eden:collage_paper";
+/// Not a rack and not a table: a board whose cells take mosaic tiles alone (#8809).
+const MOSAIC: &str = "eden:mosaic_board";
 const PEGS: &str = "test:pegs";
 const SORTER: &str = "test:sorter";
 const TAG: &str = "test:tag";
@@ -148,6 +150,10 @@ fn with_these() -> Json {
         (
             PAPER,
             include_str!("../../../../../content/kinds/collage/collage_paper.json"),
+        ),
+        (
+            MOSAIC,
+            include_str!("../../../../../content/kinds/art/mosaic_board.json"),
         ),
     ] {
         all.push((kind.into(), parse(text).unwrap()));
@@ -1080,6 +1086,103 @@ fn i8799_a_thing_named_that_must_be_in_the_hand_is_refused_the_same_near_and_far
     }
 }
 
+/// #8809: a place named by the caller that does not take the thing. The tray's first place takes cups alone and its
+/// second takes tags. A held tag (light: no solids) named into the first is refused `child-not-admitted` and stays in
+/// the hand; named into the second it is put there, as before.
+#[test]
+fn i8809_a_named_place_that_does_not_take_a_light_thing_is_refused() {
+    let tray = id(161);
+    let tag = tags()[0];
+    for (slot, admitted) in [(1, false), (2, true)] {
+        let made = laid_out(
+            false,
+            &[],
+            vec![create(tray, TRAY, ground(), spot(-2_500_000, 6_000_000))],
+        );
+        let mut w = Laid::from(made, Mem::with(Vec::new()));
+        let got = take_then(
+            &mut w,
+            w1(),
+            tag,
+            "test:stow",
+            tray,
+            place("hook", tray, slot),
+        );
+        let at = parent(&w.now(), tag);
+        println!("#8809 place {slot}: {got:?}, the tag in {at:?}");
+        w.run.stop();
+        match admitted {
+            true => {
+                got.expect("the place that takes tags");
+                assert_eq!(at, (Some(tray), Some(2)));
+            }
+            false => {
+                let (name, words) = got.expect_err("the cups' place does not take a tag");
+                assert_eq!(name, "child-not-admitted", "{words}");
+                // Refused before the walk: the act's own words, naming the argument and the place.
+                assert!(words.starts_with("hook: cups of "), "{words}");
+                assert_eq!(at.0, Some(w1()), "still in the hand");
+            }
+        }
+    }
+}
+
+/// #8809, not a rack and not a table, with the shipped entries: two Souls each mount a held collage paper in the same
+/// tick, the first into a cell of a mosaic board (whose cells take mosaic tiles alone), the second into a patch of the
+/// collage board. The first is refused `child-not-admitted` before anybody walks, saying what the cell takes, and its
+/// paper stays in its hand; the second, the control, is mounted. The log reads back to the same world.
+#[test]
+fn i8809_paper_named_into_a_mosaic_cell_is_refused_and_another_souls_mount_that_tick_is_done() {
+    use replica::hash::state_hash;
+    let mosaic = id(150);
+    let made = laid_out(
+        false,
+        &[],
+        vec![create(mosaic, MOSAIC, ground(), spot(1_500_000, 0))],
+    );
+    let mut w = Laid::from(made, Mem::with(Vec::new()));
+    let [one, two] = papers();
+    for got in w.acts(
+        1,
+        200,
+        &[
+            (w1(), "test:take", one, none()),
+            (w2(), "test:take", two, none()),
+        ],
+    ) {
+        got.expect("taken");
+    }
+    let got = w.acts(
+        201,
+        1_000,
+        &[
+            (w1(), "eden:mount", one, place("patch", mosaic, 1)),
+            (w2(), "eden:mount", two, place("patch", board(), 5)),
+        ],
+    );
+    println!("#8809 a mosaic cell and a collage patch in one tick: {got:?}");
+    let r = w.now();
+    let (name, words) = got[0]
+        .clone()
+        .expect_err("a mosaic cell does not take paper");
+    assert_eq!(name, "child-not-admitted", "{words}");
+    assert!(
+        words.contains("does not take") && words.contains("it takes eden:mosaic_tile; next: "),
+        "{words}"
+    );
+    assert_eq!(parent(&r, one).0, Some(w1()), "the paper still in the hand");
+    got[1].clone().expect("the collage patch takes paper");
+    assert_eq!(parent(&r, two), (Some(board()), Some(5)));
+    let hash = state_hash(r.tree()).expect("a hash");
+    let Laid { run, made, .. } = w;
+    let store = run.store.clone();
+    run.stop();
+    let again = Laid::from(made, store);
+    let read = state_hash(again.now().tree()).expect("a hash");
+    again.run.stop();
+    assert_eq!(hash, read, "the log reads back to the same world");
+}
+
 /// The answer to an act on `thing` when it is not in the world the Soul sees: gone, never there, or in a closed
 /// container that keeps it from the Soul (#8878).
 fn gone(thing: Id) -> (String, String) {
@@ -1534,42 +1637,6 @@ fn i8901_a_hidden_thing_and_one_that_never_was_are_answered_alike() {
     }
 }
 
-impl Laid {
-    /// [`Laid::from`] with the closed containers known to the walks too, as `worldd serve` gives them (#8513): a walk
-    /// never goes to, measures to or turns to a thing in one its Soul does not see into.
-    fn closed_walks(made: Replica) -> Laid {
-        let closed = || {
-            let Json::Obj(all) = with_these() else {
-                unreachable!("the entries")
-            };
-            worldd::closed::Closed::of(&all)
-        };
-        let mut cfg = Config::new(LINEAGE, 1);
-        cfg.lockstep = true;
-        cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
-            walkers(town()).map(|mut b| {
-                b.closed = std::sync::Arc::new(closed());
-                b
-            })
-        }));
-        cfg.engine = Some((tree_rules(), Vec::new()));
-        cfg.closed = closed();
-        let rules = Rules {
-            kinds: with_these().into(),
-            moves: Json::Obj(Vec::new()),
-        };
-        let store = Mem::with(Vec::new());
-        let world =
-            answers::start(made.frozen(), rules, store.clone(), cfg).expect("the world starts");
-        let run = Run {
-            world,
-            store,
-            path: std::path::PathBuf::new(),
-        };
-        Laid { run, made, sent: 0 }
-    }
-}
-
 /// #8901, the third path: what the first walker is told, and where the tag ends, when it walks to the second walker's
 /// tag from 10 m off, and meanwhile the second walker picks the tag up and, through a sorting table beside it, puts it
 /// on the shelf of its own closed locker, which the first walker's Soul does not see into. The answer of the walk, and
@@ -1591,7 +1658,7 @@ fn shut_away_mid_walk() -> (Result<(), (String, String)>, Option<Id>) {
             },
         ),
     ];
-    let mut w = Laid::closed_walks(laid_out(false, &[], more));
+    let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
     w.one_at(
         (1, 400),
         w1(),

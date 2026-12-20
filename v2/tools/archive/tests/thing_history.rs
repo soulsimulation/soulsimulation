@@ -7,14 +7,18 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use archive::script;
-use archive::{Archiver, fetch, rebuild_views_with_redactions};
+use archive::{
+    Archiver, fetch, rebuild_bundles_with_redactions, rebuild_views_with_redactions, seek,
+    stored_bundles,
+};
 use directoryd::directory::store::{Memory, Store, When};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Header, Part, Refusal, Rest,
-    TransferRec,
+    State, TransferRec,
 };
 use replica::encode::{Name, Value, encode};
 use replica::history::events::{ClosedKinds, EventIndex};
+use replica::history::public_snapshot;
 use replica::ids::{Id, Scope};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::views::Redactions;
@@ -749,6 +753,139 @@ fn an_activity_that_starts_is_not_told_as_a_thing_made() {
             ("souls:made", cup, ada),
         ]
     );
+}
+
+/// Whether `node` is in a closed container in `state`, walked here by hand.
+fn shut(state: &State, closed: &ClosedKinds, node: Id) -> bool {
+    let mut at = state.nodes[&node].parent;
+    while let Some(p) = at {
+        let n = &state.nodes[&p];
+        if closed.contains(replica::world_model::plain(n.kind.as_str())) {
+            return true;
+        }
+        at = n.parent;
+    }
+    false
+}
+
+/// #8861: the saved bundles of `log`, checked equal to those made again from its store, and each moment of them the
+/// world as it stood without what is in a closed container. Gives every bundle's bytes.
+fn bundled(log: &Log, closed: &ClosedKinds) -> Vec<Vec<u8>> {
+    let store = Memory::default();
+    let kind = log.kinds["souls:place"].clone();
+    let mut a = Archiver::open(&store, PREFIX, &log.header, log.ground, kind.clone())
+        .expect("opens")
+        .keeping(closed.clone());
+    for (n, p) in log.parts.iter().enumerate() {
+        a.push(n as u64, p.clone()).expect("archives");
+    }
+    a.flush().expect("flushes");
+    let fetched = fetch(&store, PREFIX).expect("fetched");
+    let stored = stored_bundles(&store, PREFIX, &fetched).expect("stored");
+    let again = rebuild_bundles_with_redactions(&fetched, Redactions::default(), closed.clone());
+    assert_eq!(stored, again.expect("made again"));
+    let mut world = State::start(log.ground, kind);
+    for p in &log.parts {
+        let part = Part::read(p).expect("a part");
+        for e in &part.effects {
+            world.apply_entry(&log.header, e).expect("applies");
+        }
+        let at = part.effects.last().expect("an entry").envelope.at;
+        let mut open = world.clone();
+        open.nodes.retain(|n, _| !shut(&world, closed, *n));
+        let inside = |n: &Id| world.nodes.contains_key(n) && shut(&world, closed, *n);
+        open.links.retain(|_, l| !l.ends.iter().any(inside));
+        let got = seek(&store, PREFIX, &log.header, at)
+            .expect("the moment")
+            .state;
+        let seen = |s: &State| public_snapshot(s, &Redactions::default());
+        assert_eq!(seen(&got), seen(&open), "the world at {} s", at / 1_000_000);
+    }
+    stored.iter().map(|b| b.bytes().to_vec()).collect()
+}
+
+fn names(bytes: &[u8], id: Id) -> bool {
+    let id = encode(&id.to_value()).expect("bytes");
+    bytes.windows(id.len()).any(|w| w == id)
+}
+
+/// #8861: a thing put in a closed container goes from the bundles where it lands, and is back, with what it holds,
+/// where it is taken out; what stays in there is in none, whatever is done at it, beside it or in one edit with it.
+#[test]
+fn a_saved_bundle_tells_nothing_of_what_is_in_a_closed_container() {
+    let mut l = Log::new();
+    let (ground, everyone, world) = (l.ground, Audience::Everyone, Actor::World);
+    let ada = Actor::Soul(soul(1));
+    let a = l.body(1);
+    let chest = l.make("souls:room", ground, everyone, world);
+    let ring = l.make("souls:cup", chest, everyone, world);
+    let bag = l.make("souls:cup", ground, everyone, world);
+    let coin = l.make("souls:cup", bag, everyone, world);
+    let tie = l.id();
+    let tied = Change::Link {
+        link: tie,
+        ty: name("souls:seen-with"),
+        ends: [bag, coin],
+        owner: End::First,
+        audience: everyone,
+    };
+    l.part(vec![entry(bag, ada, "souls:tied", vec![tied])]);
+    let set = |node| Change::Set {
+        node,
+        field: 7,
+        to: Value::Uint(3),
+        by: None,
+    };
+    for _ in 0..2 {
+        l.carry(bag, (a, Some(1)), ada, key(), vec![]);
+        l.carry(bag, (chest, None), ada, key(), vec![]);
+        // What is done at what is inside, what an edit makes in there and out here, and a link to it.
+        l.part(vec![entry(coin, ada, "souls:form-move", vec![])]);
+        l.part(vec![entry(ring, ada, "souls:effect", vec![set(ring)])]);
+        let (cup, hidden) = (l.id(), l.id());
+        let create = |node, parent: Id| Change::Create {
+            node,
+            kind: l.kinds["souls:cup"].clone(),
+            pose: pose(parent, None),
+            audience: everyone,
+            fields: BTreeMap::new(),
+        };
+        let both = vec![create(cup, ground), create(hidden, cup)];
+        l.part(vec![entry(ground, world, "souls:made-two", both)]);
+        l.carry(cup, (chest, None), world, None, vec![]);
+        let link = l.id();
+        let to_ring = Change::Link {
+            link,
+            ty: name("souls:reserves"),
+            ends: [a, ring],
+            owner: End::First,
+            audience: everyone,
+        };
+        l.part(vec![entry(a, ada, "souls:reached", vec![to_ring])]);
+        l.part(vec![entry(
+            a,
+            ada,
+            "souls:let-go",
+            vec![Change::Unlink { link }],
+        )]);
+        // Over a window's edge, so that a bundle starts with the bag in there.
+        l.at += 60_000_000;
+        l.part(vec![entry(chest, ada, "souls:opened", vec![set(chest)])]);
+        l.carry(bag, (a, Some(1)), ada, key(), vec![]);
+        l.carry(bag, (ground, None), ada, None, vec![]);
+        l.part(vec![entry(coin, ada, "souls:effect", vec![set(coin)])]);
+    }
+    // The chest itself goes elsewhere, with what is in it.
+    l.carry(chest, (a, Some(2)), ada, key(), vec![]);
+    l.carry(chest, (ground, None), ada, None, vec![]);
+
+    let told = bundled(&l, &closed());
+    assert!(told.len() > 2, "more than one window");
+    assert!(!told.iter().any(|b| names(b, ring)), "the ring is in one");
+    assert!(told.iter().any(|b| names(b, coin)), "the coin is in none");
+    // A world that closes nothing tells it all.
+    let open = bundled(&l, &ClosedKinds::default());
+    assert!(open.iter().all(|b| names(b, ring)));
 }
 
 /// #8870 (4): an event that explains one change in the open and one inside is told; one that explains only the change

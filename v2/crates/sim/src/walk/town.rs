@@ -5070,10 +5070,12 @@ impl<'a> View<'a> {
     /// it), as the floor it is on and the point in that floor's frame. The point is carried onto the floor a body
     /// stands on; a `ring` (a footprint) and an `aim` are given on that floor itself. Then the places within reach,
     /// clear of passages at the aim or at the point before one at a doorway's mouth ([`View::stand_near_shape`]).
-    /// With a walker `from`, failing those, the point itself when the walker stands on that floor (its route search
-    /// then answers). With none (any walker): a place at a doorway's mouth ([`crate::spots::within_any`]), else the
-    /// point itself when this class's walk map holds it ([`View::on_map`]), so an `Err` holds for every walker of
-    /// the class, and an `Ok` is not a route (none is searched). `Err`: why there is no end, in a no-way's words.
+    /// With a walker `from`, failing those, the point itself when the walker stands on that floor and this class's
+    /// walk map holds it for the walker (its route search then answers; a point off the map was refused
+    /// `destination-gone`, though it is no place to stand, #8729). With none (any walker): a place at a doorway's
+    /// mouth ([`crate::spots::within_any`]), else the point itself when this class's walk map holds it
+    /// ([`View::on_map`]), so an `Err` holds for every walker of the class, and an `Ok` is not a route (none is
+    /// searched). `Err`: why there is no end, in a no-way's words.
     #[allow(clippy::too_many_arguments)]
     pub fn walk_end(
         &self,
@@ -5110,7 +5112,10 @@ impl<'a> View<'a> {
             None => near(at, true),
         };
         let to = match from {
-            Some(body) => to.or_else(|| (floor == node_of(body)).then_some(at)),
+            Some(body) => to.or_else(|| {
+                let held = self.map.spot_for(floor, at, self.wet(body).0).is_some();
+                (floor == node_of(body) && held).then_some(at)
+            }),
             None => to
                 .or_else(|| {
                     ring.is_none()

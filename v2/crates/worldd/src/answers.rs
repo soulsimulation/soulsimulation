@@ -1220,8 +1220,6 @@ pub struct Config {
     /// god's edit touches it, and its file written again (#7688).
     pub place_classes: Option<crate::place_classes::Served>,
     pub library_words: Arc<BTreeMap<Id, Vec<u8>>>,
-    /// The closed kinds of the world's entries: what one holds stays out of other Souls' sync answers (#3915).
-    pub closed: crate::closed::Closed,
     /// Called once at start with the log's durable mark; what it gives is handed each part record as it is appended
     /// (its number and bytes): a view tier's `offer`, so a stream writer follows the world (V1b).
     pub follow: Option<Follow>,
@@ -1556,7 +1554,6 @@ impl Config {
             no_reach: Arc::default(),
             place_classes: None,
             library_words: Arc::default(),
-            closed: Default::default(),
             follow: None,
             rate: None,
             engine: None,
@@ -1960,6 +1957,9 @@ struct Clock {
     /// #8794: the things whose places an edit registered since [`Clock::places_follow`] last ran, for it to judge
     /// where somebody can stand to take them.
     places_edited: BTreeSet<Id>,
+    /// #8871: the places still to be judged where somebody can stand at them, a bounded number of looks a tick
+    /// ([`crate::edit_places::judge_ground`]).
+    ground_due: crate::edit_places::GroundDue,
     bodies: Option<Bodies>,
     /// Move intents taken since the last tick, committed at the next (I4b).
     moving: Vec<(Id, Asked)>,
@@ -2022,8 +2022,9 @@ struct Clock {
     edited: Vec<(Id, Result<Checked, Refused>)>,
     /// The creator's edit history (G4, #3694): each committed edit's before-values, for undo and redo.
     history: sim::edit::undo::History,
-    /// The closed kinds, for what the creator is told of an edit kept for undo (#8862).
-    closed: crate::closed::Closed,
+    /// The closed kinds of the world's entries (#8919: read once, at the start, from the rules the world starts with):
+    /// what the creator is told of an edit kept for undo (#8862); the sync thread and the walks have the same.
+    closed: Arc<crate::closed::Closed>,
     /// The world's creator as the edit checker knows it: who may ask for the kept edits (#8862).
     creator: EditsOf,
     /// The build step each open edit is, when it is one.
@@ -4938,7 +4939,10 @@ impl Clock {
         }
         // #8726: a thing that moved while its places could not follow is read again once they can.
         let follow = !moved.is_empty() || !b.slots.to_read_again(&b.runner.controller).is_empty();
-        if !follow && !first && edited.is_empty() && !b.town.was_recut() {
+        self.ground_due
+            .at_tick(self.tick, crate::edit_places::GROUND_LOOKS);
+        let waiting = !self.ground_due.is_empty() && self.ground_due.left() > 0;
+        if !follow && !first && edited.is_empty() && !b.town.was_recut() && !waiting {
             return;
         }
         let tree = self.replica.tree();
@@ -4962,6 +4966,7 @@ impl Clock {
             &self.boot,
             &judged,
             first,
+            &mut self.ground_due,
         ));
         if again.is_empty() {
             return;
@@ -5364,8 +5369,14 @@ impl Clock {
                     // Kept for its undo after E6's write, so its inverse sets the weather's next change back too and
                     // the world node's hash it left is the one that write left (#5073 follow-up).
                     let closes = |t: &replica::tree::Tree, parent| self.closed.holds(t, parent);
-                    self.history
-                        .record_told(&before, &self.replica, &part, step, &closes);
+                    self.history.record_told(
+                        &before,
+                        &self.replica,
+                        &part,
+                        step,
+                        sim::edit::undo::When { at: now, actor },
+                        &closes,
+                    );
                     self.end(id, |k| Answer::Receipt {
                         actor,
                         sequence,
@@ -8004,8 +8015,15 @@ impl Clock {
                 let Err(r) = self.commit_free(group.clone()) else {
                     continue;
                 };
+                // #8867: a give refused here keeps its offer.
+                if let (Some(id), Some(e)) = (of, self.engine.as_mut()) {
+                    e.give_unwritten(id);
+                }
                 self.group_refused(of, group, &r, false, now);
             }
+        }
+        if let Some(e) = self.engine.as_mut() {
+            e.gives_written();
         }
         // #5374: the start's bay waits, each in a part of its own: a refusal takes nothing else with it.
         let waits = self
@@ -11551,7 +11569,9 @@ pub fn start<S: Storage + 'static>(
     // one complete cache: restored records, the pre-clock checkpoint's records, and this seal's incremental records.
     let first = world.seal()?;
     kept.keep(&first);
-    let closed = cfg.closed.clone();
+    // #8919: the closed kinds, read here from the world's entries and nowhere else: what one holds stays out of other
+    // Souls' sync answers (#3915), a walk never goes to it (#8513), and the creator is told of it as such (#8862).
+    let closed = Arc::new(crate::closed::Closed::of(kinds.obj().unwrap_or(&[])));
     let syncs = syncs::start(
         world.frozen(),
         kept,
@@ -11559,7 +11579,7 @@ pub fn start<S: Storage + 'static>(
         Arc::clone(&cfg.public_names),
         Arc::clone(&cfg.library_words),
         Arc::clone(&text),
-        std::mem::take(&mut cfg.closed),
+        crate::closed::Closed::clone(&closed),
         cfg.seal_clock.take(),
     )
     .map_err(io)?;
@@ -11641,6 +11661,7 @@ pub fn start<S: Storage + 'static>(
         places_followed: 0,
         carried_read: false,
         places_edited: BTreeSet::new(),
+        ground_due: Default::default(),
         bodies: None,
         moving: Vec::new(),
         walks: BTreeMap::new(),
@@ -11817,6 +11838,7 @@ pub fn start<S: Storage + 'static>(
             if let Some(made) = made {
                 match made {
                     Ok(mut b) => {
+                        b.closed = Arc::clone(&c.closed);
                         let at = body_start;
                         b.begin(at);
                         // A free-running clock waits at most a tenth of a tick for each planner batch (K18b); a

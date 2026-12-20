@@ -335,9 +335,9 @@ pub struct Bodies {
     /// #8513: each walk sent to a thing's own place, as the world had it when the walk was last sent: the node it was
     /// in and its point there. Read again when the walk ends; kept until then, however it ends.
     aimed: BTreeMap<Id, (Id, Vec3)>,
-    /// #8513: the closed kinds of the world's entries ([`crate::closed::Closed`]), set where the world is served: a
-    /// thing in a closed container is out of a walk's sight. None close until it is set.
-    pub closed: Arc<crate::closed::Closed>,
+    /// #8513: the closed kinds of the world's entries ([`crate::closed::Closed`]): a thing in a closed container is out
+    /// of a walk's sight. Set by `answers::start` from the world's entries (#8919), never by its caller.
+    pub(crate) closed: Arc<crate::closed::Closed>,
     /// #8513: each walk ended away from a thing whose place changed at every end of it ([`WALK_AGAIN`] sends), and
     /// how far from the thing the body stood then, mm (none in another frame), until its answer is written.
     pub thing_moved: BTreeMap<Id, Option<u64>>,

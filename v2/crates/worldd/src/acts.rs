@@ -694,19 +694,49 @@ fn put_there(f: &Json, key: &str, node: Id, all: &skills::form_runner::Args) -> 
     }
 }
 
-/// Whether the kinds slot `slot` of `on` admits leave `thing` out ([`replica::tree::Rules::refuses_in`], over the world's
-/// kinds as the walkers' town carries them): never for no thing, or in a world with no bodies. The write asks this rule
-/// only for a thing with solids, so a thing without would be put there.
+/// Whether slot `slot` of `on` would refuse `thing` at the put ([`sim::forms::amounts::place_takes`], over the rules the
+/// put itself asks, [`sim::forms::Forms::rules`]; #8809): by kind, or a thing with solids into fixed ground. So a place
+/// the world chooses is never one the put refuses. Never for no thing.
 fn refused_there(
     tree: &Tree,
-    bodies: Option<&Bodies>,
+    rules: &replica::tree::Rules,
     thing: Option<Id>,
     on: Id,
     slot: u64,
 ) -> bool {
-    bodies
-        .zip(thing)
-        .is_some_and(|(b, t)| b.town.doors.rules.refuses_in(tree, t, on, slot))
+    thing.is_some_and(|t| sim::forms::amounts::place_takes(tree, rules, t, on, slot).is_some())
+}
+
+/// #8809: a place the caller names for argument `key` that would refuse `thing` at the put, refused before any walk by
+/// the put's own question ([`refused_there`]), after [`other_refused`] so a place kept from the Soul is never described:
+/// `child-not-admitted` with what the slot takes, or `solid-into-slot`.
+fn named_refused(
+    tree: &Tree,
+    kinds: &Json,
+    rules: &replica::tree::Rules,
+    key: &str,
+    thing: Id,
+    on: Id,
+    slot: u64,
+) -> Option<Refusal> {
+    let show = replica::world_model::show;
+    let no = sim::forms::amounts::place_takes(tree, rules, thing, on, slot)?;
+    let rest = match no.name {
+        "child-not-admitted" => no
+            .detail
+            .split_once("; ")
+            .map_or(no.detail.as_str(), |(_, r)| r),
+        _ => return Some(refusal(no.name, format!("{key}: {}", no.detail))),
+    };
+    let place = slot_name(tree, kinds, on, slot).unwrap_or_else(|| format!("slot {slot}"));
+    Some(refusal(
+        no.name,
+        format!(
+            "{key}: {place} of {} does not take {}; {rest}",
+            show(on),
+            show(thing)
+        ),
+    ))
 }
 
 /// Where a left-out slot argument's places are ranked from, in the zone's frame: the act's node (`anchor` `this`),
@@ -5975,6 +6005,10 @@ impl Acts {
                         // before the needs read the slot: a body, a thing private to another, an undeclared slot.
                         if let Some(e) = other_refused(tree, &self.kinds, b, body, key, *on, *s) {
                             other = Some(e);
+                        } else if let Some(e) = put_there(f, key, *node, &all).and_then(|t| {
+                            named_refused(tree, &self.kinds, self.forms.rules(), key, t, *on, *s)
+                        }) {
+                            other = Some(e);
                         } else if let Some(e) = b
                             .slots
                             .ground_refused(body, *on, Some(*s))
@@ -6187,7 +6221,7 @@ impl Acts {
                         )
                     };
                     let refuses =
-                        |on: Id, s: u64| refused_there(tree, bodies.as_deref(), thing, on, s);
+                        |on: Id, s: u64| refused_there(tree, self.forms.rules(), thing, on, s);
                     let needs = if walks_to(f, key) {
                         put_needs(tree, &self.kinds, f, key, (*node, None), body, &all)
                     } else {
@@ -6311,6 +6345,22 @@ impl Acts {
                 }
                 continue;
             }
+            // #8809: a place the caller named, asked again now that the selectors have chosen the things, still before
+            // any walk: a thing a selector picked is judged as one the caller named ([`named_refused`]). Its other
+            // refusals were asked above.
+            if bodies.is_some()
+                && let Some(f) = entry.get("forms").and_then(|f| f.get(form))
+                && let Some(e) = all.iter().find_map(|(key, a)| match a {
+                    skills::form_runner::Arg::Slot(on, s) => put_there(f, key, *node, &all)
+                        .and_then(|t| {
+                            named_refused(tree, &self.kinds, self.forms.rules(), key, t, *on, *s)
+                        }),
+                    _ => None,
+                })
+            {
+                first.get_or_insert(e);
+                continue;
+            }
             // A thing's place the caller left out, which the form selects from this thing's free slots (a stand of a
             // rack, #7196), is the free one its selector ranks from the body; none free is refused by name, as a
             // body's seat is. After the things are chosen: a missing bicycle is told before its stand.
@@ -6325,7 +6375,7 @@ impl Acts {
                     }
                     let anchor = slot_anchor(tree, take, *node, body_at);
                     let thing = put_there(f, key, *node, &all);
-                    let refuses = |s: u64| refused_there(tree, bodies.as_deref(), thing, *node, s);
+                    let refuses = |s: u64| refused_there(tree, self.forms.rules(), thing, *node, s);
                     // The first place the put is sure from (#8799); with none, the first there is: told below.
                     let needs = if walks_to(f, key) {
                         put_needs(tree, &self.kinds, f, key, (*node, Some(*node)), body, &all)

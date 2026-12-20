@@ -222,6 +222,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
+      # The cargo legs fill a hosted runner's disk: the restored cargo cache (about 10 GB compressed) unpacks into
+      # v2/target, the build adds to it, and the cache save writes its archive to the same disk ("No space left on
+      # device", 20 Dec). Free the toolchains these jobs never use (.NET, Android, Haskell, CodeQL, Swift, Boost)
+      # first. GitHub-hosted only: a self-hosted runner's disk is not this job's to clear.
+      - name: Free disk on a hosted runner
+        if: runner.environment == 'github-hosted' && (matrix.kind == 'v2' || matrix.kind == 'decoder' || matrix.kind == 'ops-tools')
+        run: |
+          df -h /
+          start=$SECONDS
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+            /usr/share/swift /usr/local/share/boost
+          echo "freed in $((SECONDS - start)) s"
+          df -h /
       # pnpm's version comes from package.json `packageManager` (pnpm@10.27.0). The `v2` job (Rust only) skips the install,
       # but for the legs marked `pnpm` (the facts legs export with the workspace's packages, #6365).
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -323,6 +336,9 @@ jobs:
             sudo mount -t tmpfs -o "size=64m,mode=700,uid=$(id -u),gid=$(id -g)" tmpfs "$disks/$t"
           done
           echo "WORLDD_SMALL_DISKS=$disks" >> "$GITHUB_ENV"
+      - name: Disk before the checks
+        if: matrix.kind == 'v2' || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
+        run: df -h /
       - name: Run assigned checks
         env:
           CHECK_KIND: ${{ matrix.kind }}
@@ -510,8 +526,30 @@ jobs:
               ;;
             *) echo "unknown check kind: $CHECK_KIND"; exit 1 ;;
           esac
+      # What the checks left on the disk, failed or not, so a full disk can be read from the log.
+      - name: Disk after the checks
+        id: disk-after
+        if: always() && (matrix.kind == 'v2' || matrix.kind == 'decoder' || matrix.kind == 'ops-tools')
+        env:
+          SAVES: ${{ matrix.kind == 'v2' && matrix.leg == 'rust' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        run: |
+          df -h /
+          du -sh v2/target/* v2/target/debug/* 2>/dev/null || true
+          # A leg that saves drops cargo's incremental state first: a fresh checkout rebuilds the workspace's own
+          # crates whatever it says, and the next restore would carry it on into every leg.
+          if [ "$SAVES" = true ]; then rm -rf v2/target/debug/incremental; df -h /; fi
+          target=$(du -sm v2/target 2>/dev/null | cut -f1); free=$(df -m --output=avail / | tail -1)
+          echo "v2/target: ${target:-0} MB; free: $free MB"
+          # The save below writes its zstd archive to this disk before uploading it (on 20 Dec a 9.8 GB archive
+          # unpacked to a 46 GB target): leave it a quarter of the target and 2 GB besides.
+          if [ "$SAVES" = true ]; then
+            if [ "$free" -gt $(( ${target:-0} / 4 + 2048 )) ]; then echo "room=true" >> "$GITHUB_OUTPUT"
+            else echo "::warning::too little disk to save the cargo cache ($free MB free, v2/target $target MB)"; fi
+          fi
+      # Saved from main only, as the pnpm and media caches are: one entry is about 10 GB, the repository's whole cache
+      # budget, so an entry saved from a pull request (readable only by that pull request) evicts main's.
       - name: Save cargo cache
-        if: matrix.kind == 'v2' && matrix.leg == 'rust' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: matrix.kind == 'v2' && matrix.leg == 'rust' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' && steps.disk-after.outputs.room == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |

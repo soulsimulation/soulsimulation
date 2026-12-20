@@ -1,0 +1,547 @@
+//! #8886, served: a thing put `in` a place comes to rest on the place's own floor, and a reach between two floors
+//! counts their heights. N2's test world with two raised decks of storey 0 (one 1.6 m up by steps, one 0.4 m up)
+//! (a building's upper floor is #8898's), served by `worldd serve` from `worldd seed`; the places are named by the world's creator
+//! as the creator's client names them, under the open ground with the building and the storey (field 107). Two Souls
+//! act through the world's socket. Every reading is from the world's log and its answers. No mind runs.
+//!
+//! `cargo test -p worldd --test setdown put_on_a_floor -- --nocapture` from `v2/`; a module of the set-down tests, so
+//! it adds no test binary.
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use replica::edit::wire::{VERB as EDIT, parameters};
+use replica::edit::{Op, Ref, Spot};
+use replica::effects::{Actor, Body, Change, TransferRec};
+use replica::encode::{Name, Value, decode, encode, to_hex};
+use replica::ids::{Id, Scope, Version};
+use replica::intents::{Intent, Target};
+use replica::pose::{Quat, Support, Vec3};
+use replica::rules::json::{self, Value as Json};
+use replica::world_model::Audience;
+use worldd::answers::{self, JOIN};
+
+use crate::body_steps::{in_world, parts};
+use crate::world_child::SpawnWorld;
+
+/// A place's outline, and the building and storey it is in, as the creator's client writes them.
+const OUTLINE: u64 = 11;
+const PLACE_IN: u64 = 107;
+/// The decks' middles, mm: each 6 by 8 m, its steps along +z.
+const HIGH: [i64; 2] = [0, -8_000];
+const LOW: [i64; 2] = [16_000, -8_000];
+const HIGH_Y: i64 = 1_600;
+const LOW_Y: i64 = 400;
+/// Where the bowls lie, mm, one for each put, 0.6 m apart along x.
+const BOWLS: i64 = 14;
+const BOWLS_AT: [i64; 2] = [-4_000, 12_000];
+
+/// One end of the gateway's socket: who acts, the last sequence, and the world's lineage.
+struct Client(UnixStream, Actor, u64, Scope);
+
+fn int(v: i64) -> Value {
+    u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+}
+
+impl Client {
+    fn act(
+        &mut self,
+        verb: &str,
+        target: Option<Id>,
+        parameters: BTreeMap<u64, Value>,
+    ) -> Result<BTreeMap<u64, Value>, String> {
+        self.2 += 1;
+        let i = Intent {
+            actor: self.1,
+            verb: Name::new(verb).unwrap(),
+            target: target.map(Target::Node),
+            parameters,
+            sequence: self.2,
+            basis: Version {
+                lineage: self.3,
+                zone: Id::new(self.3, 0).unwrap(),
+                epoch: 1,
+                sequence: 0,
+            }
+            .to_value(),
+            expiry: answers::now() + 300_000_000,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        let bytes = encode(&i.to_value()).unwrap();
+        self.0
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        self.0.write_all(&bytes).unwrap();
+        let a = loop {
+            let mut len = [0u8; 4];
+            self.0.read_exact(&mut len).expect("an answer");
+            let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+            self.0.read_exact(&mut frame).unwrap();
+            let Value::Map(mut m) = decode(&frame).unwrap().value else {
+                panic!("a frame")
+            };
+            let Some(Value::Map(a)) = m.remove(&2) else {
+                panic!("an answer")
+            };
+            // Progress, before the act's own answer.
+            if a.get(&3) != Some(&Value::Uint(3)) {
+                break a;
+            }
+        };
+        match (a.get(&3), a.get(&4)) {
+            (Some(Value::Uint(1)), _) => Ok(a),
+            (Some(Value::Uint(2)), Some(Value::Text(t))) => {
+                let why = match a.get(&8) {
+                    Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                    _ => "no words".to_owned(),
+                };
+                Err(format!("{}: {why}", t.as_str()))
+            }
+            other => panic!("an answer: {other:?}"),
+        }
+    }
+
+    /// Walks to `at` (mm, the frame of floor or ground `node`).
+    fn walk(&mut self, node: Id, at: [i64; 3]) {
+        let to = Value::Array(at.iter().map(|v| int(v * 1_000)).collect());
+        let walked = self.act("eden:walk", Some(node), BTreeMap::from([(1, to)]));
+        walked.unwrap_or_else(|e| panic!("walk to {at:?}: {e}"));
+    }
+}
+
+/// A served world; ended when dropped.
+struct Served(Child);
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn serve(dir: &Path) -> Served {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_worldd"))
+        .args(["serve", "--dir"])
+        .arg(dir)
+        .stdout(Stdio::piped())
+        .spawn_world()
+        .unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let served = Served(child);
+    let mut line = String::new();
+    while out.read_line(&mut line).unwrap() > 0 && !line.contains("listening ") {
+        line.clear();
+    }
+    assert!(line.contains("listening "), "the world listens");
+    std::thread::spawn(move || for _ in out.lines().map_while(Result::ok) {});
+    served
+}
+
+fn connect(dir: &Path, actor: Actor, lineage: Scope) -> Client {
+    let s = UnixStream::connect(dir.join("gateway.sock")).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(300))).unwrap();
+    Client(s, actor, 0, lineage)
+}
+
+/// What the log says of `node` now: its parent and its point in the parent's frame, µm.
+fn placed(dir: &Path, node: Id) -> Option<(Id, Vec3)> {
+    let mut at = None;
+    for p in parts(dir) {
+        for e in p.effects {
+            match e.body {
+                Body::Changes(cs) => {
+                    for c in cs {
+                        match c.change {
+                            Change::Create { node: n, pose, .. }
+                            | Change::Reparent { node: n, pose, .. }
+                                if n == node =>
+                            {
+                                at = Some((pose.frame.node, pose.position));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Body::Transfer(TransferRec::Leave { node: n, pose, .. }) if n == node => {
+                    at = Some((pose.frame.node, pose.position));
+                }
+                _ => {}
+            }
+        }
+    }
+    at
+}
+
+/// The bodies the log creates, in the order their Souls joined.
+fn bodies(dir: &Path) -> Vec<Id> {
+    let mut out = Vec::new();
+    for p in parts(dir) {
+        for e in p.effects {
+            if let Body::Changes(cs) = e.body {
+                for c in cs {
+                    if let Change::Create { node, kind, .. } = c.change
+                        && kind.as_str().contains("body")
+                    {
+                        out.push(node);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A deck of storey 0 whose top is `y` mm up, with steps of 0.2 m down its +z side to the ground, as facts.
+fn deck(id: &str, [x, z]: [i64; 2], y: i64) -> Json {
+    let mut floors = vec![format!(
+        r#"{{"level":0,"y":{y},"polygon":[[-3000,-4000],[3000,-4000],[3000,4000],[-3000,4000]]}}"#
+    )];
+    for k in 1..y / 200 {
+        let (top, z0) = (y - 200 * k, 4_000 + 700 * (k - 1));
+        floors.push(format!(
+            r#"{{"level":0,"y":{top},"polygon":[[-1500,{z0}],[1500,{z0}],[1500,{z1}],[-1500,{z1}]]}}"#,
+            z1 = z0 + 700
+        ));
+    }
+    json::parse(&format!(
+        r#"{{"id":"{id}","def":"core-platform@1","ref":"core-platform@1","parent":null,"pose":[{x},0,{z},0],
+            "world":[{x},0,{z},0],"scale_ppm":1000000,"name":"{id}","solids":[],"floors":[{}]}}"#,
+        floors.join(",")
+    ))
+    .unwrap()
+}
+
+fn facts() -> String {
+    let mut f = json::parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
+    let Json::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    for (key, value) in top.iter_mut() {
+        match (key.as_str(), value) {
+            ("kinds", Json::Arr(a)) => a.extend(["platform", "bowl"].iter().zip(0u64..).map(|(k, n)| {
+                json::parse(&format!(
+                    r#"{{"ref":"core-{k}@1","hash":"{:064x}","name":"core:{k}","form":"point","layer":"solid","door":false,"mesh":false}}"#,
+                    0x8886_0000 + n
+                ))
+                .unwrap()
+            })),
+            ("things", Json::Arr(a)) => {
+                a.push(deck("high", HIGH, HIGH_Y));
+                a.push(deck("low", LOW, LOW_Y));
+                let [x, z] = BOWLS_AT;
+                a.extend((0..BOWLS).map(|n| {
+                    let x = x + 600 * n;
+                    json::parse(&format!(
+                        r#"{{"id":"bowl_{n}","def":"core-bowl@1","ref":"core-bowl@1","parent":null,"pose":[{x},0,{z},0],
+                            "world":[{x},0,{z},0],"scale_ppm":1000000,"name":"bowl_{n}","solids":[[0,0,80,80,0,0,60,0,0]]}}"#
+                    ))
+                    .unwrap()
+                }));
+                // Two crates, tall enough that each cuts the floor it stands on.
+                a.extend((0..2).map(|n| {
+                    let x = 5_000 + 1_000 * n;
+                    json::parse(&format!(
+                        r#"{{"id":"crate_{n}","def":"core-bowl@1","ref":"core-bowl@1","parent":null,"pose":[{x},0,{z},0],
+                            "world":[{x},0,{z},0],"scale_ppm":1000000,"name":"crate_{n}","solids":[[0,0,250,250,0,0,500,0,0]]}}"#
+                    ))
+                    .unwrap()
+                }));
+            }
+            _ => {}
+        }
+    }
+    f.to_json()
+}
+
+/// One served world, its creator and its two Souls.
+struct Run {
+    dir: PathBuf,
+    im: import_eden::Import,
+    god: Client,
+    souls: [(Client, Id); 2],
+    bowls: i64,
+    _served: Served,
+}
+
+/// What a put came to: where the thing is in the world's frame, mm, and what it is in or on; or the refusal.
+type Came = Result<(Id, [i64; 3]), String>;
+
+impl Run {
+    fn open(tag: &str) -> Run {
+        let text = facts();
+        let im = import_eden::load(&text).expect("the facts load");
+        let lineage = im.nodes["world"].scope();
+        let d = std::env::temp_dir().join(format!("put-floor-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("facts.json"), &text).unwrap();
+        let creator = Id::new(Scope([0xc0; 16]), 1).unwrap();
+        let dir = d.join("w");
+        let seeded = Command::new(env!("CARGO_BIN_EXE_worldd"))
+            .args(["seed", "--facts"])
+            .arg(d.join("facts.json"))
+            .arg("--dir")
+            .arg(&dir)
+            .arg("--entries")
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"))
+            .args(["--souls", "0", "--at", "0,14", "--creator"])
+            .arg(format!("{}-1", to_hex(&creator.scope().0)))
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&seeded.stderr);
+        assert!(seeded.status.success(), "seed: {said}");
+        let served = serve(&dir);
+        let soul = |n| {
+            let id = Id::new(Scope([0xc1; 16]), n).unwrap();
+            let mut s = connect(&dir, Actor::Soul(id), lineage);
+            s.act(JOIN, None, BTreeMap::new()).expect("born");
+            let body = *bodies(&dir).last().expect("its body");
+            (s, body)
+        };
+        Run {
+            souls: [soul(1), soul(2)],
+            god: connect(&dir, Actor::Creator(creator), lineage),
+            dir,
+            im,
+            bowls: 0,
+            _served: served,
+        }
+    }
+
+    fn id(&self, name: &str) -> Id {
+        self.im.nodes[name]
+    }
+
+    /// The creator names a place, 1.2 m square round `[x, z]` (mm, the world's frame), `within` a building's storey,
+    /// every storey of it, or none.
+    fn place(&mut self, [x, z]: [i64; 2], within: Option<(&str, Option<u64>)>) -> Id {
+        let ring = [(-600, -600), (600, -600), (600, 600), (-600, 600)];
+        let ring = ring.map(|(u, v)| Value::Array(vec![int(x + u), int(z + v)]));
+        let mut fields = BTreeMap::from([(OUTLINE, Value::Array(ring.to_vec()))]);
+        if let Some((of, level)) = within {
+            let mut v = vec![self.id(of).to_value()];
+            v.extend(level.map(Value::Uint));
+            fields.insert(PLACE_IN, Value::Array(v));
+        }
+        let t = &self.im.tree;
+        let kind = t.node(t.handle(self.id("ring.walkway")).unwrap()).unwrap();
+        let op = Op::Place {
+            name: 1,
+            kind: kind.kind().clone(),
+            parent: Ref::Node(self.id("ground")),
+            at: Spot {
+                slot: None,
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::None,
+            },
+            audience: Audience::Everyone,
+            fields,
+        };
+        let had = self.made();
+        self.god
+            .act(EDIT, None, parameters(&[op]))
+            .expect("the creator names a place");
+        let now = self.made();
+        *now.iter().find(|n| !had.contains(n)).expect("the place")
+    }
+
+    /// Every named place in the log.
+    fn made(&self) -> Vec<Id> {
+        let mut out = Vec::new();
+        for p in parts(&self.dir) {
+            for e in p.effects {
+                if let Body::Changes(cs) = e.body {
+                    for c in cs {
+                        if let Change::Create { node, fields, .. } = c.change
+                            && fields.contains_key(&OUTLINE)
+                        {
+                            out.push(node);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Soul `who` takes a bowl, stands at `at` (mm, the frame of `on`) and puts it by `word` of `anchor`.
+    fn put(&mut self, who: usize, from: (&str, [i64; 3]), word: &str, anchor: Id) -> Came {
+        let bowl = format!("bowl_{}", self.bowls);
+        self.bowls += 1;
+        self.put_named(who, &bowl, from, word, anchor)
+    }
+
+    /// [`Run::put`] of the thing named `name`.
+    fn put_named(
+        &mut self,
+        who: usize,
+        name: &str,
+        (on, at): (&str, [i64; 3]),
+        word: &str,
+        anchor: Id,
+    ) -> Came {
+        let bowl = self.id(name);
+        let on = self.id(on);
+        let (soul, body) = &mut self.souls[who];
+        let thing = Value::Array(vec![Value::Bytes(b"thing".to_vec()), bowl.to_value()]);
+        let took = soul.act(
+            "eden:pick_up",
+            Some(*body),
+            BTreeMap::from([(1, Value::Array(vec![thing]))]),
+        );
+        // A hand still full from an earlier refusal fails this row, not the run.
+        took.map_err(|e| format!("no bowl in hand: {e}"))?;
+        soul.walk(on, at);
+        let place = Value::Text(Name::new(&format!("place:{word}")).unwrap());
+        let words = BTreeMap::from([(1, place), (2, anchor.to_value())]);
+        let said = soul.act("hands:set-down", Some(bowl), words);
+        let (parent, p) = placed(&self.dir, bowl).expect("the bowl is in the log");
+        if let Err(why) = said {
+            assert_eq!(parent, *body, "refused, it stays in the hand");
+            // Then down where the Soul stands, so its hands are free for the next put.
+            let here = BTreeMap::from([(1, Value::Text(Name::new("place:here").unwrap()))]);
+            let freed = soul.act("hands:set-down", Some(bowl), here);
+            return Err(match freed {
+                Ok(_) => why,
+                Err(e) => format!("{why} (and set down here: {e})"),
+            });
+        }
+        let w = in_world(&self.im.tree, parent, p).expect("on a seeded node");
+        Ok((parent, [w.x / 1_000, w.y / 1_000, w.z / 1_000]))
+    }
+}
+
+/// One put: what it is, the place, which Soul, where it stands (a node and a point there, mm), and what it should come to.
+type Row = (&'static str, Id, usize, (&'static str, [i64; 3]), Want);
+
+/// What a put should come to.
+enum Want {
+    /// At rest on this node, its bottom this high, mm.
+    On(&'static str, i64),
+    /// Refused by this name.
+    Refused(&'static str),
+}
+
+#[test]
+fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
+    let mut r = Run::open("own");
+    // A building's floors (the upper floor and the room under it) are #8898's: in this world no set-down fits at a
+    // point inside the building on main either, `here` included, so those rows are left out until it is found.
+    let high = r.place([HIGH[0] + 2_300, HIGH[1]], Some(("high", Some(0))));
+    // On the high deck 0.7 m in from its stepped edge, the steps 0.5 m off: the Soul on the ground beside the steps.
+    let by_steps = r.place([HIGH[0] + 1_000, HIGH[1] + 3_300], Some(("high", Some(0))));
+    let low = r.place([LOW[0] + 2_300, LOW[1]], Some(("low", Some(0))));
+    let plain = r.place([0, 8_000], None);
+    // Field 107 on a labelled part of a thing (#6450), a node with no floors: put in as a plain place is.
+    let part = r.place([800, 8_000], Some(("bowl_13", None)));
+    let off = |m: [i64; 2]| [m[0] + 3_500, 0, m[1]];
+    use Want::{On, Refused};
+    let rows: [Row; 7] = [
+        (
+            "a deck 1.6 m up, storey 0; the Soul on it",
+            high,
+            0,
+            ("high/floor-0", [1_400, HIGH_Y, 0]),
+            On("high/floor-0", HIGH_Y),
+        ),
+        (
+            "the same; the Soul on the ground beside it",
+            high,
+            1,
+            ("ground", off(HIGH)),
+            Refused("out-of-reach"),
+        ),
+        (
+            "the same deck by its steps; the Soul on the ground beside the steps",
+            by_steps,
+            1,
+            ("ground", [HIGH[0] + 2_000, 0, HIGH[1] + 4_200]),
+            Refused("out-of-reach"),
+        ),
+        (
+            "a deck 0.4 m up, storey 0; the Soul on it",
+            low,
+            0,
+            ("low/floor-0", [1_400, LOW_Y, 0]),
+            On("low/floor-0", LOW_Y),
+        ),
+        (
+            "the same; the Soul on the ground beside it",
+            low,
+            1,
+            ("ground", off(LOW)),
+            On("low/floor-0", LOW_Y),
+        ),
+        (
+            "the open ground; the Soul on it",
+            plain,
+            0,
+            ("ground", [0, 0, 9_000]),
+            On("ground", 0),
+        ),
+        (
+            "a place named on a part of a thing; the Soul on the ground",
+            part,
+            0,
+            ("ground", [0, 0, 9_000]),
+            On("ground", 0),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (what, place, who, from, want) in rows {
+        let came = r.put(who, from, "in", place);
+        let named = |id: Id| {
+            let found = r.im.nodes.iter().find(|(_, n)| **n == id);
+            found.map_or("another node", |(k, _)| k.as_str()).to_owned()
+        };
+        let said = match &came {
+            Ok((on, at)) => format!("at rest on {} at {at:?} mm", named(*on)),
+            Err(why) => format!("refused {why}"),
+        };
+        println!("#8886 | {what} | {said} |");
+        let right = match (&want, &came) {
+            (On(node, y), Ok((on, at))) => *on == r.id(node) && (at[1] - y).abs() <= 5,
+            (Refused(name), Err(why)) => why.starts_with(name),
+            _ => false,
+        };
+        if !right {
+            wrong.push(format!("{what}: {said}"));
+        }
+    }
+    // Two crates put in one place on the deck: the first stands at the place's middle and cuts the deck there, and the
+    // second still goes onto the deck, beside it, not refused for want of a floor.
+    let one = r.place([HIGH[0] - 1_500, HIGH[1]], Some(("high", Some(0))));
+    let mut rested = Vec::new();
+    for name in ["crate_0", "crate_1"] {
+        let came = r.put_named(0, name, ("high/floor-0", [-500, HIGH_Y, 0]), "in", one);
+        println!("#8886 | two crates in one place on the deck: {name} | {came:?} |");
+        match came {
+            Ok((on, at)) if on == r.id("high/floor-0") && (at[1] - HIGH_Y).abs() <= 5 => {
+                rested.push(at);
+            }
+            other => wrong.push(format!("{name} in one place on the deck: {other:?}")),
+        }
+    }
+    // The first at the place's middle; the second on the deck beside it, clear of it (each 0.5 m across).
+    let middle = [HIGH[0] - 1_500, HIGH_Y, HIGH[1]];
+    match rested[..] {
+        [a, b]
+            if a == middle
+                && a[1] == b[1]
+                && (a[0] - b[0]).abs().max((a[2] - b[2]).abs()) >= 500 => {}
+        _ => wrong.push(format!(
+            "the crates at {rested:?}, the place's middle {middle:?}"
+        )),
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
+}

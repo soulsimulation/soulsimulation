@@ -434,3 +434,78 @@ fn b7c_planner_refused_approach_ends_no_way_and_others_walk_on() {
         "the walker walked on: {from:?} to {to:?}"
     );
 }
+
+/// #8871: a queue for a thing nobody can stand at to take (every place of it judged so, `Slots::set_ground`) waited for
+/// good: no place of it is offered until its thing, or what stands in the way, moves. Now a queue already in its line
+/// when its last place loses its ground ends `place-no-ground`, and one asked while none has ground is refused so at
+/// once, with the way out, as a place asked for by name is.
+#[test]
+fn i8871_a_queue_for_a_thing_nobody_can_stand_at_is_told_so() {
+    let (town, ground, chair) = town();
+    let at = |x: i64, z: i64, n: u64| {
+        town.surfaces[&ground]
+            .place(
+                id(n),
+                Frame {
+                    node: ground,
+                    slot: None,
+                },
+                Vec3::new(x, 0, z),
+                Quat::IDENTITY,
+            )
+            .unwrap()
+    };
+    let (first, second) = (at(22_900_000, 8_000_000, 1), at(23_900_000, 8_000_000, 2));
+    let mut b = Bodies::new(town, TICK).unwrap();
+    b.add_body(family(), first).unwrap();
+    b.add_body(family(), second).unwrap();
+    b.add_place(PlaceAt {
+        thing: chair,
+        place: Place {
+            slot: 1,
+            height: 470_000,
+            stand: [0, 600_000],
+        },
+        point: Vec3::new(21_900_000, 470_000, 4_620_000),
+        facing: Quat::IDENTITY,
+        floor: ground,
+        more: Vec::new(),
+        turns: Vec::new(),
+    })
+    .unwrap();
+    let mut now = 0;
+    worldd::orders::accept(&mut b, &queue(id(1), chair), id(1), id(101), now).unwrap();
+    assert!(b.orders.open(id(1)).is_some());
+    // The clock judges that nobody can stand at it now (something was set down before it).
+    assert!(b.slots.set_ground(chair, 1, false));
+    let ended = |b: &Bodies| {
+        b.orders.log.iter().find_map(|e| {
+            e.events
+                .iter()
+                .flatten()
+                .find_map(sim::orders::end_reason)
+                .map(str::to_owned)
+        })
+    };
+    tick(&mut b, &mut now);
+    // An order's end names its reason in the world's words.
+    let told = format!("souls:{}", sim::slots::PLACE_NO_GROUND);
+    assert_eq!(ended(&b), Some(told));
+    assert!(b.orders.open(id(1)).is_none(), "not left to wait");
+    assert!(takes(&b).is_empty());
+
+    let refused = worldd::orders::accept(&mut b, &queue(id(2), chair), id(2), id(102), now)
+        .expect_err("refused at once");
+    assert_eq!(refused.name, sim::slots::PLACE_NO_GROUND);
+    assert!(
+        refused.detail.contains("next: move the"),
+        "{}",
+        refused.detail
+    );
+    assert!(b.orders.open(id(2)).is_none());
+
+    // Somebody can stand there again: a queue is taken as before.
+    assert!(b.slots.set_ground(chair, 1, true));
+    worldd::orders::accept(&mut b, &queue(id(2), chair), id(2), id(103), now).unwrap();
+    assert!(b.orders.open(id(2)).is_some());
+}
