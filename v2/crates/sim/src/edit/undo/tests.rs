@@ -1280,6 +1280,9 @@ fn an_edit_that_changed_nothing_is_told_paged_past_and_trimmed() {
     const ROWS: u64 = 90;
     let mut w = W::new(KEPT_MOST);
     let (_, cr, key, _) = w.furnish(None);
+    // Kept from here on: the fixture's first edit is its first effect, sequence 0, and a `first` of 0 names no edit
+    // to page from.
+    w.history = History::with_limit(KEPT_MOST);
     let row = Value::Array(vec![
         Value::Uint(0),
         Value::Uint(0),
