@@ -1456,10 +1456,18 @@ fn crew_by_a_locker(owned: bool, private: bool) -> (Run, Client, Client, Id, Rep
 }
 
 /// One act by `c` and its answer: the refusal's name and words.
-fn asked(c: &mut Client, verb: &str, on: Id, args: BTreeMap<u64, Value>) -> Result<(), (String, String)> {
+fn asked(
+    c: &mut Client,
+    verb: &str,
+    on: Id,
+    args: BTreeMap<u64, Value>,
+) -> Result<(), (String, String)> {
     let got = c.act(verb, Some(on), args);
     let words = c.detail().unwrap_or_default();
-    println!("#8901 {verb} on {}: {got:?} {words}", replica::world_model::show(on));
+    println!(
+        "#8901 {verb} on {}: {got:?} {words}",
+        replica::world_model::show(on)
+    );
     got.map(|_| ()).map_err(|e| (e, words))
 }
 
@@ -1488,9 +1496,9 @@ fn i8901_a_lift_of_a_hidden_load_is_answered_as_not_there() {
 
 /// #8901: what a crew's engine acts name, a thing kept from the Soul in a closed container or an id that never was, is
 /// answered alike, in the words a thing not in the world gets: a lift's crew (a hidden plank is no crew either), a
-/// proposal's place, a goal's bay and its load. On main the hidden one was judged (`not-a-carry`, the goal's bay and
-/// load checks, whose refusals name a kind or what a place holds) while one that never was answered `activity-missing`,
-/// `place-missing` or `goal.load-unknown`: whether a thing is there, told by the answer's name.
+/// proposal's place, a goal's bay and its load. On main the hidden one was judged (`not-a-carry` and
+/// `child-not-admitted`, naming its kind; a goal's, `seating-off` in this world) while one that never was answered
+/// `activity-missing`, `place-missing` or `goal.load-unknown`: whether a thing is there, told by the answer's name.
 #[test]
 fn i8901_a_hidden_thing_and_one_that_never_was_are_answered_alike() {
     let (run, mut a, _b, carry, _) = crew_by_a_locker(false, false);
@@ -1503,9 +1511,10 @@ fn i8901_a_hidden_thing_and_one_that_never_was_are_answered_alike() {
         }
         g
     };
-    let mut both = |verb: &str, on: &dyn Fn(Id) -> Id, args: &dyn Fn(Id) -> BTreeMap<u64, Value>| {
-        [hidden, never].map(|t| (t, asked(&mut a, verb, on(t), args(t))))
-    };
+    let mut both =
+        |verb: &str, on: &dyn Fn(Id) -> Id, args: &dyn Fn(Id) -> BTreeMap<u64, Value>| {
+            [hidden, never].map(|t| (t, asked(&mut a, verb, on(t), args(t))))
+        };
     let all = [
         both("carry:lift", &|t| t, &|_| p(&[(1, vessel().to_value())])),
         both("activity:propose", &|t| t, &|_| kind()),
@@ -1515,7 +1524,12 @@ fn i8901_a_hidden_thing_and_one_that_never_was_are_answered_alike() {
     run.stop();
     for answers in all {
         for (t, got) in answers {
-            assert_eq!(got.err(), Some(gone(t)), "{}", replica::world_model::show(t));
+            assert_eq!(
+                got.err(),
+                Some(gone(t)),
+                "{}",
+                replica::world_model::show(t)
+            );
         }
     }
 }

@@ -5702,7 +5702,11 @@ impl Clock {
             _ => return None,
         };
         let gone = |t: &Id| tree.handle(*t).is_none() || self.forms.hides_from(tree, *t, body);
-        given.into_iter().flatten().find(gone).or(aimed.filter(gone))
+        given
+            .into_iter()
+            .flatten()
+            .find(gone)
+            .or(aimed.filter(gone))
     }
 
     fn body_of(&self, intent: &Intent) -> Result<Id, &'static str> {
