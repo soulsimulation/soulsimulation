@@ -300,3 +300,49 @@ async fn i8784_a_crew_upstairs_carries_and_sets_down_and_a_restart_sets_it_down_
     }
     drop(again);
 }
+
+/// Probe (#8784, not kept): the doorway walk on main, then each member's leave with a deadline; the world's own lines.
+#[tokio::test(flavor = "multi_thread")]
+async fn i8784_probe_leave_after_the_doorway() {
+    let d = scratch("i8784p");
+    let facts = floors_world(&d);
+    let socket = d.join("s");
+    let (dir, souls, served) = seed_and_serve(&d, &facts, (3, 30), &socket, 2);
+    served.line("listening ", 180);
+    let im = import_eden::load(&facts).unwrap();
+    let (ground, floor, beam) = (
+        im.nodes["ground"],
+        im.nodes["hall/floor-0"],
+        im.nodes["door-beam"],
+    );
+    let lineage = im.nodes["world"].scope();
+    let (url, tokens) = gateway(&socket, &souls).await;
+    let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
+    let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
+    let at = beam_mm("door-beam");
+    let carry = gather_on(&mut a, &mut b, &dir, ground, ground, at).await.unwrap();
+    a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
+        .await
+        .expect("lifted");
+    let walked = a
+        .act_told_at("eden:walk", floor, point(Vec3::new(0, 0, -10 * M)))
+        .await;
+    println!("PROBE walk: {walked:?}; broke {:?}", broke(&dir));
+    for (n, s) in [(1, &mut a), (2, &mut b)] {
+        s.send("activity:leave", carry, BTreeMap::new()).await;
+        let r = tokio::time::timeout(Duration::from_secs(40), s.answer()).await;
+        println!("PROBE leave {n}: {r:?}; broke {:?}", broke(&dir));
+    }
+    let evs: Vec<String> = effects(&dir)
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .map(|ev| ev.name.as_str().to_owned())
+        .filter(|n| n.contains("carry") || n.contains("set-down") || n.contains("left") || n.contains("waiting"))
+        .collect();
+    println!("PROBE events: {evs:?}");
+    while let Ok(l) = served.lines.try_recv() {
+        if l.contains("worldd:") {
+            println!("PROBE world: {l}");
+        }
+    }
+}
