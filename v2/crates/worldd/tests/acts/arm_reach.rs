@@ -1085,13 +1085,14 @@ fn second_walker_by_the_far_stop() -> Result<Bodies, replica::effects::Refusal> 
     )
 }
 
-/// #8990: the entries with a walker's `touch`: a hand step on the body, done where the one asking stands.
-fn with_a_touch() -> Json {
+/// #8990: the entries with a walker's `pick_up`: a take of the body made from where the one taking stands (`"from":
+/// "here"`: no walk first), so intake asks its reach before the act starts.
+fn with_a_pick_up() -> Json {
     let Json::Obj(mut all) = entries() else {
         unreachable!("the entries")
     };
-    let touch = replica::rules::json::parse(
-        r#"{ "who": "anyone", "starts": "act", "steps": [{ "step": "take" }], "effects": [] }"#,
+    let pick_up = replica::rules::json::parse(
+        r#"{ "who": "anyone", "starts": "act", "steps": [{ "step": "take", "from": "here" }], "effects": [] }"#,
     )
     .unwrap();
     for (kind, entry) in &mut all {
@@ -1099,23 +1100,23 @@ fn with_a_touch() -> Json {
             && let Json::Obj(fields) = entry
             && let Some((_, Json::Obj(forms))) = fields.iter_mut().find(|(k, _)| k == "forms")
         {
-            forms.push(("touch".into(), touch.clone()));
+            forms.push(("pick_up".into(), pick_up.clone()));
         }
     }
     Json::Obj(all)
 }
 
-/// #8990: a target that is itself in a seat that runs is measured at intake where its run has it, as the one asking
-/// is (#8971). The first walker rides the lift's cabin to its far stop; the second, standing beside the far stop,
-/// touches it there (a hand step where it stands). The touch is done. On main intake measured the rider at its slot's
-/// still point, at the low stop 4 m off, and refused the touch `out_of_reach`, telling the second walker to walk to it.
+/// #8990: a target that is itself in a seat that runs is measured where its run has it, as the one asking is (#8971),
+/// at intake and at the run's hand step. The first walker rides the lift's cabin to its far stop; the second, standing
+/// 1.2 m from it there, picks it up. The take is done: the rider is in the second walker's hand. On main the rider was
+/// measured at its slot's still point, at the low stop 4 m off, and the take was refused `out-of-reach`.
 #[test]
 fn i8990_a_target_riding_a_seat_that_runs_is_measured_where_its_seat_is_now() {
     let run = lockstep_kinds(
         second_by_the_far_stop(),
         second_walker_by_the_far_stop,
         Mem::with(Vec::new()),
-        with_a_touch(),
+        with_a_pick_up(),
     );
     let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
     assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
@@ -1125,18 +1126,19 @@ fn i8990_a_target_riding_a_seat_that_runs_is_measured_where_its_seat_is_now() {
         .send(answers::Event::RunTo { tick: 255, done })
         .unwrap();
     ran.recv().unwrap();
-    let got = asked_by(&run, (w2(), 1), "test:touch", w1(), 260, 340);
-    let r = run.replay_on(second_by_the_far_stop());
-    let seat = parent(&r, w1());
+    let before = parent(&run.replay_on(second_by_the_far_stop()), w1());
+    assert_eq!(before, (Some(lift()), Some(1)), "the rider is in the cabin");
+    let got = asked_by(&run, (w2(), 1), "test:pick_up", w1(), 260, 340);
+    let after = parent(&run.replay_on(second_by_the_far_stop()), w1());
     run.stop();
     println!(
-        "#8990 the second walker touches the rider at the far stop: {got:?}; the rider in {seat:?}"
+        "#8990 the second walker picks up the rider at the far stop: {got:?}; the rider then in {after:?}"
     );
-    assert_eq!(
-        seat,
-        (Some(lift()), Some(1)),
-        "the rider is still in the cabin"
-    );
-    let (answer, words) = got.expect("the touch ended within 4 s");
+    let (answer, words) = got.expect("the take ended within 4 s");
     assert_eq!(answer.map(|_| ()), Ok(()), "{words}");
+    assert_eq!(
+        after,
+        (Some(w2()), Some(1)),
+        "the rider is in the second walker's hand"
+    );
 }
