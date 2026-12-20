@@ -1,7 +1,8 @@
 //! #8920: what an engine act names, for the one hiding rule (`crate::closed::Closed::hides_from`, asked by the clock at
 //! intake and each time the act runs). A thing named that is kept from the asker's Soul in a closed container, or is
-//! not in the world, ends the act as a thing not in the world. Letting go is never asked: a leave, a decline, a crew's
-//! set-down, and what a member's own crew holds (the part a lone holder unseats to lay it down, the part a crew lowers).
+//! not in the world, ends the act as a thing not in the world. Letting go is never asked of one who has a part in it:
+//! a member's leave, set-down or turn, a decline by one who was asked, steering by one aboard, and what a member's own
+//! crew holds (the part a lone holder unseats to lay it down, the part a crew lowers). Anyone else is asked (#8969).
 
 use super::{Act, Verb};
 use replica::effects::read_id;
@@ -12,8 +13,9 @@ impl Act {
     /// The things this act names that the hiding rule is asked of: those its parameters give, in order, then the node
     /// it is aimed at. `held` is what the act's crew holds when its asker is a member of it (`Engine::held_by_crew_of`),
     /// `None` for anyone else: a member is never asked about what its own crew holds, nor, to lay it down (a lower, an
-    /// unseat), about its own crew.
-    pub(crate) fn named(&self, held: Option<&[Id]>) -> (Vec<Id>, Option<Id>) {
+    /// unseat), about its own crew. `free`: the asker has a part in what the act is aimed at (a member, one asked, one
+    /// aboard), so an act that lets go of it names nothing.
+    pub(crate) fn named(&self, held: Option<&[Id]>, free: bool) -> (Vec<Id>, Option<Id>) {
         let id = |k: u64| self.params.get(&k).and_then(|v| read_id(v).ok());
         let ids = |k: u64| match self.params.get(&k) {
             Some(Value::Array(v)) => v.iter().filter_map(|x| read_id(x).ok()).collect(),
@@ -43,13 +45,14 @@ impl Act {
                 id(1).into_iter().filter(|t| !own(t)).collect(),
                 self.target.filter(|_| held.is_none()),
             ),
+            // Letting go, and steering: asked only of one with no part in it (#8969).
             Verb::Decline
             | Verb::Leave
             | Verb::SetDown
             | Verb::Steer
             | Verb::Land
             | Verb::Stop
-            | Verb::Turn => (Vec::new(), None),
+            | Verb::Turn => (Vec::new(), self.target.filter(|_| !free)),
         };
         (given, aimed)
     }
@@ -76,13 +79,23 @@ mod tests {
         }
     }
 
-    /// Letting go names nothing: a leave, a decline, a crew's set-down, whatever they aim at.
+    /// Letting go names nothing for one who has a part in what it is aimed at: a leave, a decline, a crew's set-down
+    /// and turn, steering. (#8969) Anyone else names what the act is aimed at, and nothing its parameters give.
     #[test]
-    fn i8920_letting_go_is_never_asked() {
-        for verb in [Verb::Leave, Verb::Decline, Verb::SetDown] {
+    fn i8969_letting_go_is_asked_only_of_one_with_no_part_in_it() {
+        for verb in [
+            Verb::Leave,
+            Verb::Decline,
+            Verb::SetDown,
+            Verb::Turn,
+            Verb::Steer,
+            Verb::Land,
+            Verb::Stop,
+        ] {
             let a = act(verb, &[(1, id(20).to_value())]);
-            assert_eq!(a.named(None), (Vec::new(), None), "{verb:?}");
-            assert_eq!(a.named(Some(&[])), (Vec::new(), None), "{verb:?}");
+            assert_eq!(a.named(None, true), (Vec::new(), None), "{verb:?}");
+            assert_eq!(a.named(Some(&[]), true), (Vec::new(), None), "{verb:?}");
+            assert_eq!(a.named(None, false), (Vec::new(), Some(id(10))), "{verb:?}");
         }
     }
 
@@ -94,12 +107,16 @@ mod tests {
         let part = id(20);
         for verb in [Verb::Unseat, Verb::Lower] {
             let a = act(verb, &[(1, part.to_value())]);
-            assert_eq!(a.named(Some(&[part])), (Vec::new(), None), "{verb:?}");
-            assert_eq!(a.named(Some(&[id(21)])), (vec![part], None), "{verb:?}");
-            assert_eq!(a.named(None), (vec![part], Some(id(10))), "{verb:?}");
+            assert_eq!(a.named(Some(&[part]), true), (Vec::new(), None), "{verb:?}");
+            assert_eq!(
+                a.named(Some(&[id(21)]), true),
+                (vec![part], None),
+                "{verb:?}"
+            );
+            assert_eq!(a.named(None, false), (vec![part], Some(id(10))), "{verb:?}");
             // With no part named it lowers what the crew holds.
             assert_eq!(
-                act(verb, &[]).named(Some(&[part])),
+                act(verb, &[]).named(Some(&[part]), true),
                 (Vec::new(), None),
                 "{verb:?}"
             );
@@ -116,13 +133,19 @@ mod tests {
             Verb::Put,
             &[(1, bay.to_value()), (2, Value::Uint(1)), (4, joins)],
         );
-        assert_eq!(put.named(Some(&[load])), (vec![bay, a, b], Some(id(10))));
-        assert_eq!(put.named(None), (vec![bay, a, b, load], Some(id(10))));
+        assert_eq!(
+            put.named(Some(&[load]), true),
+            (vec![bay, a, b], Some(id(10)))
+        );
+        assert_eq!(
+            put.named(None, false),
+            (vec![bay, a, b, load], Some(id(10)))
+        );
         let raise = act(Verb::Raise, &[(1, load.to_value())]);
-        assert_eq!(raise.named(Some(&[])), (vec![load], Some(id(10))));
-        assert_eq!(raise.named(Some(&[load])), (Vec::new(), Some(id(10))));
+        assert_eq!(raise.named(Some(&[]), true), (vec![load], Some(id(10))));
+        assert_eq!(raise.named(Some(&[load]), true), (Vec::new(), Some(id(10))));
         for verb in [Verb::Join, Verb::Accept, Verb::Start] {
-            let named = act(verb, &[(1, id(40).to_value())]).named(None);
+            let named = act(verb, &[(1, id(40).to_value())]).named(None, false);
             assert_eq!(named, (Vec::new(), Some(id(10))), "{verb:?}");
         }
     }
@@ -133,12 +156,19 @@ mod tests {
         let (x, y) = (id(50), id(51));
         for verb in [Verb::Lift, Verb::Take] {
             let a = act(verb, &[(1, x.to_value()), (3, y.to_value())]);
-            assert_eq!(a.named(Some(&[x])), (vec![x], Some(id(10))), "{verb:?}");
+            assert_eq!(
+                a.named(Some(&[x]), true),
+                (vec![x], Some(id(10))),
+                "{verb:?}"
+            );
         }
         let goal = act(Verb::Goal, &[(1, x.to_value()), (3, y.to_value())]);
-        assert_eq!(goal.named(None), (vec![x, y], Some(id(10))));
+        assert_eq!(goal.named(None, false), (vec![x, y], Some(id(10))));
         for verb in [Verb::Propose, Verb::Offer] {
-            assert_eq!(act(verb, &[]).named(None), (Vec::new(), Some(id(10))));
+            assert_eq!(
+                act(verb, &[]).named(None, false),
+                (Vec::new(), Some(id(10)))
+            );
         }
     }
 }

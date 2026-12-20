@@ -1518,6 +1518,13 @@ impl Tree {
                 // A leave is not a remove (T2 rule 8, T1 rule 5): the links the subtree owns go with it, and a link
                 // a staying node owns stays, indexed at both ends.
                 let nodes = self.subtree(slot);
+                // #8955: no nested flight to another zone. The old parent of an open flight stays in this zone: a
+                // leave to another zone that would carry it is refused, or that zone could hold it while its child's
+                // flight, which only it can end, stays open, and neither flight could ever end.
+                if (*lineage, *zone) != (header.lineage, header.zone) && !self.in_flight.is_empty()
+                {
+                    self.no_flight_from(&nodes, None)?;
+                }
                 let mut carried = Vec::new();
                 for s in &nodes {
                     let ids: Vec<Id> = self.nodes[*s as usize]
@@ -1792,7 +1799,8 @@ impl Tree {
 
     /// #8942: a remove or a settle takes `gone` out of this zone for good, so it is refused (`flight-open`) while one of
     /// them is the node a flight still open here left (`but` aside): that flight's settle or return is its entry, and
-    /// with its writer gone the flight could never end, nor its root be read back from a checkpoint.
+    /// with its writer gone the flight could never end, nor its root be read back from a checkpoint. A leave to
+    /// another zone is refused the same way (#8955).
     fn no_flight_from(&self, gone: &[u32], but: Option<Id>) -> R<()> {
         let gone: HashSet<u32> = gone.iter().copied().collect();
         for (id, f) in &self.in_flight {

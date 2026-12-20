@@ -1746,7 +1746,8 @@ impl State {
     }
 
     /// #8942: a remove or a settle takes nodes out of this zone for good, so it is refused (`flight-open`) while one of
-    /// them is the node a flight still open here left (`but` aside): that flight's settle or return is its entry.
+    /// them is the node a flight still open here left (`but` aside): that flight's settle or return is its entry. A
+    /// leave to another zone is refused the same way (#8955).
     fn no_flight_from(&self, gone: impl Fn(Id) -> bool, but: Option<Id>) -> R<()> {
         for (id, f) in &self.in_flight {
             let from = f
@@ -1820,6 +1821,10 @@ impl State {
                     return refuse("id-duplicate", show(id));
                 }
                 let gone = self.subtree(*node)?;
+                // #8955: no nested flight to another zone, as the tree's: an open flight's old parent stays here.
+                if (*lineage, *zone) != (header.lineage, header.zone) {
+                    self.no_flight_from(|n| gone.contains(&n), None)?;
+                }
                 let nodes = gone
                     .iter()
                     .filter_map(|n| self.nodes.remove(n).map(|s| (*n, s)))

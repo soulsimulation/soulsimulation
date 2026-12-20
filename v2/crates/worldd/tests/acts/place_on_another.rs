@@ -2328,3 +2328,138 @@ fn i8920_a_load_shut_away_before_its_prepared_lift_is_written_is_not_lifted() {
         "the plank was shut away between the lift's intake and its commit in {in_window} runs"
     );
 }
+
+/// #8969: the verbs that let go of an activity, an offer or a carrier, asked by a Soul that has no part in it (no
+/// member, not asked, not aboard). An activity and an offer in a closed locker, made there by its owner, are kept from
+/// such a Soul: its leave, its crew set-down and turn, its steering and its decline are answered exactly as for an id
+/// that never was, a thing not in the world. On main each reached the engine, which said `not-a-member`,
+/// `not-a-carrier ... moves on no course` or `not-asked` of the hidden one and `activity-missing`, the bare id or
+/// `offer-missing` of the other. One with a part in it lets go as before: the owner, a member, leaves its crew, and
+/// the body the offer asks declines it. An activity in the open still answers a stranger by the engine's own rules.
+#[test]
+fn i8969_letting_go_by_one_with_no_part_answers_a_hidden_thing_as_one_that_never_was() {
+    let (locker, third) = (id(150), id(180));
+    let far = Vec3::new(at2().x, 0, at2().z - 4_000_000);
+    let mut changes = built();
+    changes.extend([
+        create(third, WALKER, ground(), far),
+        create(
+            locker,
+            LOCKER,
+            ground(),
+            Vec3::new(at2().x, 0, at2().z + 1_500_000),
+        ),
+        (
+            locker,
+            Change::Link {
+                link: id(151),
+                ty: Name::new(replica::audience::OWNS).unwrap(),
+                ends: [w2(), locker],
+                owner: replica::world_model::End::Second,
+                audience: Audience::Everyone,
+            },
+        ),
+    ]);
+    let made = world_of(zone_place(), changes);
+    let mut rules = tree_rules();
+    rules.souls.insert(third);
+    let kind = rules.kinds.get_mut(&fullname(LOCKER)).expect("the locker");
+    kind.children.extend([PAIR.to_owned(), CARRY.to_owned()]);
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let (town, ground) = town();
+        let on = |who: Id, p: Vec3| {
+            let frame = Frame {
+                node: ground,
+                slot: None,
+            };
+            town.surfaces[&ground].place(who, frame, p, Quat::IDENTITY)
+        };
+        let placed = [on(w1(), at1())?, on(w2(), at2())?, on(third, far)?];
+        let mut b = Bodies::new(town, 50_000)?;
+        for p in placed {
+            b.add_body(humanoid(), p)?;
+        }
+        Ok(b)
+    }));
+    cfg.engine = Some((
+        rules,
+        vec![
+            activity(PAIR, ["test:first", "test:second"]),
+            activity(CARRY, ["test:front", "test:back"]),
+        ],
+    ));
+    let (run, mut a, mut b) = serve_world(
+        "i8969-no-part",
+        made.frozen(),
+        with_these(),
+        cfg,
+        Mem::with(Vec::new()),
+    );
+    let of = |k: &str| (1, Value::Text(name(&fullname(k))));
+    let role = |r: &str| p(&[(1, Value::Text(name(r)))]);
+    let offer_to = |who: Id| {
+        p(&[
+            of(PAIR),
+            (2, Value::Text(name("test:first"))),
+            (3, Value::Array(vec![who.to_value()])),
+        ])
+    };
+    let proposed = b
+        .act("activity:propose", Some(locker), p(&[of(CARRY)]))
+        .expect("the owner proposes at its locker");
+    let carry = run.created(&proposed, CARRY);
+    asked(&mut b, "activity:join", carry, role("test:back")).expect("the owner joins its own");
+    let offered = b
+        .act("activity:offer", Some(locker), offer_to(third))
+        .expect("the owner offers at its locker, to the third");
+    let offer = run.created(&offered, PAIR);
+    let now = run.replay_on(made.frozen());
+    assert_eq!(parent(&now, carry).0, Some(locker));
+    assert_eq!(parent(&now, offer).0, Some(locker));
+    let never = id(999);
+    let to = point(Vec3::new(at1().x + 1_000_000, 0, at1().z));
+    let mut got = Vec::new();
+    for t in [carry, offer, never] {
+        for (verb, args) in [
+            ("activity:leave", BTreeMap::new()),
+            ("carry:set-down", BTreeMap::new()),
+            ("carry:turn", BTreeMap::new()),
+            ("carrier:steer", to.clone()),
+            ("carrier:land", BTreeMap::new()),
+            ("carrier:stop", BTreeMap::new()),
+            ("activity:decline", BTreeMap::new()),
+        ] {
+            let answer = asked(&mut a, verb, t, args);
+            println!("#8969 {verb} {}: {answer:?}", replica::world_model::show(t));
+            got.push((verb, t, answer));
+        }
+    }
+    // One with a part in it lets go: the body an offer asks declines it, and a member leaves its crew.
+    let mine = b
+        .act("activity:offer", Some(locker), offer_to(w1()))
+        .expect("the owner offers to the first");
+    let mine = run.created(&mine, PAIR);
+    let declined = asked(&mut a, "activity:decline", mine, BTreeMap::new());
+    let left = asked(&mut b, "activity:leave", carry, BTreeMap::new());
+    // In the open, a stranger is answered by the engine's own rules.
+    let open = b
+        .act("activity:propose", Some(ground()), p(&[of(CARRY)]))
+        .expect("proposed in the open");
+    let open = run.created(&open, CARRY);
+    let stranger = asked(&mut a, "carry:set-down", open, BTreeMap::new());
+    run.stop();
+    println!("#8969 asked declines {declined:?}; member leaves {left:?}; in the open {stranger:?}");
+    for (verb, t, answer) in got {
+        assert_eq!(
+            answer.err(),
+            Some(gone(t)),
+            "{verb} {}",
+            replica::world_model::show(t)
+        );
+    }
+    assert_eq!(declined, Ok(()), "one who was asked declines");
+    assert_eq!(left, Ok(()), "a member leaves");
+    let (name, _) = stranger.expect_err("no member of it");
+    assert_ne!(name, "thing-missing", "seen, so told why");
+}

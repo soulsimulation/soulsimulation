@@ -38,6 +38,11 @@ fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
 /// The bundle and day-index format this build writes and reads.
 pub const FORMAT: u64 = 1;
 
+/// The format of a bundle that carries an observation chain (field 7), whose digests are
+/// [`crate::stream::public::digest`]'s bucketed ones (#8923). Format 2 carried the whole-projection SHA-256 of before
+/// #8923: such a bundle is refused by name (`history-format`) and is rebuilt from the archive objects.
+pub const OBSERVED_FORMAT: u64 = 3;
+
 /// The longest window a bundle covers, µs (five minutes); the shortest is one minute.
 pub const WINDOW_MOST: i64 = 300_000_000;
 pub const WINDOW_LEAST: i64 = 60_000_000;
@@ -177,7 +182,7 @@ impl Bundle {
         let mut bundle = Self::new(header, start, length, snapshot, view)?;
         bundle.observation = Some(observation.clone());
         bundle.stored = enc(&Value::Map(BTreeMap::from([
-            (1, Value::Uint(2)),
+            (1, Value::Uint(OBSERVED_FORMAT)),
             (2, Value::Bytes(bundle.header.clone())),
             (3, int(start)),
             (4, int(length)),
@@ -217,7 +222,14 @@ impl Bundle {
                 .map_or_else(|| refuse("history-bad", format!("a bundle lacks {k}")), Ok)
         };
         let format = take(1)?;
-        if format != Value::Uint(FORMAT) && format != Value::Uint(2) {
+        if format == Value::Uint(2) {
+            return refuse(
+                "history-format",
+                "a bundle of format 2, whose observation digests are the whole-projection ones of before #8923: \
+                 rebuild it from the archive objects",
+            );
+        }
+        if format != Value::Uint(FORMAT) && format != Value::Uint(OBSERVED_FORMAT) {
             return refuse("history-format", "a bundle of another format");
         }
         let Value::Bytes(header) = take(2)? else {
@@ -236,7 +248,7 @@ impl Bundle {
             length,
             snapshot: take(5)?,
             view: take(6)?,
-            observation: if format == Value::Uint(2) {
+            observation: if format == Value::Uint(OBSERVED_FORMAT) {
                 Some(take(7)?)
             } else {
                 None
@@ -342,5 +354,50 @@ pub fn snapshot_nodes(snapshot: &Value) -> R<Vec<Id>> {
             _ => refuse("history-bad", "a snapshot lacks its nodes"),
         },
         _ => refuse("history-bad", "a snapshot is a map"),
+    }
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+
+    /// A bundle with an observation chain is written in format 3 and read back; one of format 2 (whole-projection
+    /// digests, before #8923) is refused by name, saying it is to be made again from the archive.
+    #[test]
+    fn an_observed_bundle_of_format_2_is_refused_by_name() {
+        let observed = Bundle::new_based(
+            vec![1; 32],
+            0,
+            WINDOW_LEAST,
+            Value::Map(BTreeMap::new()),
+            Value::Map(BTreeMap::new()),
+            Value::Map(BTreeMap::from([(1, Value::Uint(1))])),
+        )
+        .unwrap();
+        let read = Bundle::read(observed.bytes()).unwrap();
+        assert_eq!(read, observed);
+        let Ok(Value::Map(mut m)) = decode(observed.bytes()).map(|d| d.value) else {
+            unreachable!("a bundle is a map")
+        };
+        assert_eq!(m.get(&1), Some(&Value::Uint(OBSERVED_FORMAT)));
+        m.insert(1, Value::Uint(2));
+        let old = enc(&Value::Map(m)).unwrap();
+        let e = Bundle::read(&old).unwrap_err();
+        assert_eq!(e.name, "history-format");
+        assert!(
+            e.detail.contains("format 2") && e.detail.contains("rebuild"),
+            "{}",
+            e.detail
+        );
+        // A plain bundle (no observation, no digest) keeps its format.
+        let plain = Bundle::new(
+            vec![1; 32],
+            0,
+            WINDOW_LEAST,
+            Value::Map(BTreeMap::new()),
+            Value::Map(BTreeMap::new()),
+        )
+        .unwrap();
+        assert!(Bundle::read(plain.bytes()).unwrap().observation.is_none());
     }
 }

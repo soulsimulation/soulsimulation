@@ -3335,7 +3335,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         // viewer starts again from its baseline, as a new viewer does.
         // A baseline in another format has no hand-off either: a viewer re-installs, and a page that cannot read the
         // new format reloads there instead of crossing into parts it cannot read (stream-bytes-t3).
-        let digest_same = player.hash()? == handoff.3;
+        // The new state in the old generation's digest (#8923: a generation of another format has another digest).
+        let digest_same = player.hash_in(self.baseline_id().1)? == handoff.3;
         if !digest_same && !switch {
             return Err(fault("stream-rollover", "baseline digest differs"));
         }
@@ -3404,7 +3405,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         tests::BASELINE_STARTS.set(tests::BASELINE_STARTS.get() + 1);
         let player = PublicPlayer::start(self.header.stored(), &baseline)?;
         let crosses = self.baseline_id().1 == replica::stream::public::baseline_format(&baseline)
-            && player.hash()? == handoff.3;
+            && player.hash_in(self.baseline_id().1)? == handoff.3;
         self.hides = true;
         let seed_hash = {
             let seed =
@@ -4832,7 +4833,8 @@ impl<S: ObjectStore> PublicWriter<S> {
             Some(d) => (None, self.player.digest_with(d)?),
             None => {
                 let a = self.shown(self.canonical.tree())?;
-                let h = digest(&a)?;
+                // In the generation's own digest (#8923).
+                let h = replica::stream::public::digest_in(self.baseline_id().1, &a)?;
                 (Some(a), h)
             }
         };
