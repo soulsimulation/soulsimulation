@@ -749,14 +749,14 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
             )),
         }
         // #8833: and as a fact, in a frame that moves: the ride itself and the stop's stand point in the ride's own
-        // axes, to ask again from.
+        // axes, to ask again from, and marked as no walk target: its seat carries it there.
         let fact = STAND.with(std::cell::Cell::get);
         println!("#8833 {name}: field 9 {fact:?}");
         let there = [stand[0] * 1000, stand[1] * 1000, stand[2] * 1000];
         match fact {
-            Some(s) if s.on == *ride && s.at == there && s.again => {}
+            Some(s) if s.on == *ride && s.at == there && s.again && s.carried => {}
             other => faults.push(format!(
-                "{name}: field 9 {other:?}, not {there:?} on its ride"
+                "{name}: field 9 {other:?}, not {there:?} on its ride, carried there"
             )),
         }
         if last_put(&dir, *bowl) != held {

@@ -617,19 +617,23 @@ fn i8833_a_refusals_place_to_stand_is_field_9_and_without_one_the_bytes_are_as_b
         on: node,
         at: [1_250_000, 0, -14_000_000],
         again: true,
+        carried: false,
     };
     let frames = format!("{}\n{}\n", frame(None), frame(Some(told)));
     println!("#8833 frames:\n{frames}");
     assert_eq!(frames, include_str!("../fixtures/intents/stand.txt"));
-    for (at, again) in [
-        ([1_250_000, 0, -14_000_000], true),
-        ([-3, 1_600_000, 0], false),
-        ([-1, -1, -1], false),
+    for (at, again, carried) in [
+        ([1_250_000, 0, -14_000_000], true, false),
+        ([-3, 1_600_000, 0], false, false),
+        ([-1, -1, -1], false, false),
+        // A rider's: its seat carries it there, so it is no walk target (4), and it asks again (3).
+        ([0, 0, -4_700_000], true, true),
     ] {
         let stand = Stand {
             on: node,
             at,
             again,
+            carried,
         };
         let Value::Map(m) = refused(words.clone(), Some(stand)).to_value() else {
             panic!("a map")
@@ -639,6 +643,8 @@ fn i8833_a_refusals_place_to_stand_is_field_9_and_without_one_the_bytes_are_as_b
             panic!("a map")
         };
         assert_eq!(nine.contains_key(&3), again, "3 only to ask again");
+        assert_eq!(nine.contains_key(&4), carried, "4 only when carried there");
+        assert_eq!(nine.len(), 2 + usize::from(again) + usize::from(carried));
         // The same answer but for field 9.
         let mut rest = m.clone();
         rest.remove(&9);
@@ -650,6 +656,7 @@ fn i8833_a_refusals_place_to_stand_is_field_9_and_without_one_the_bytes_are_as_b
         on: node,
         at: [1_250_999, 1_600_000, -14_000_000],
         again: true,
+        carried: false,
     };
     assert_eq!(stand.clause(true), "stand at (1250, -14000) mm");
     assert_eq!(stand.clause(true), stand_words(stand.at, None));

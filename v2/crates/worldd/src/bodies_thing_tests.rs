@@ -685,6 +685,7 @@ fn a_place_to_stand_in_a_closed_container_is_told_only_to_a_soul_that_sees_in() 
             on,
             at: [1_000_000, 0, 2_000_000],
             again: true,
+            carried: false,
         },
         about,
         bare: String::new(),

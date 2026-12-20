@@ -504,12 +504,16 @@ pub fn answer_detail(text: &str) -> Option<String> {
 /// be asked again from there. As `{1: node, 2: [x, y, z], 3: 1}`, 3 left out when standing there is the whole step.
 /// The node says the storey and the building by being that node, and a point in a moving frame stays true while the
 /// thing moves. The height is the point's own: a node's pieces at one point on the plan are told apart by it. It is
-/// followed by the walk intent that exists: a walk whose target is the node and whose point is this one.
+/// followed by the walk intent that exists: a walk whose target is the node and whose point is this one, unless it is
+/// `carried`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stand {
     pub on: Id,
     pub at: [i64; 3],
     pub again: bool,
+    /// Not a walk target (field 4): the asker is in a seat that runs and the seat carries it there. It waits for the
+    /// stop, then asks again; a walk to this node and point is not the step.
+    pub carried: bool,
 }
 
 impl Stand {
@@ -520,6 +524,9 @@ impl Stand {
         ];
         if self.again {
             m.push((3, Value::Uint(1)));
+        }
+        if self.carried {
+            m.push((4, Value::Uint(1)));
         }
         map(m)
     }
@@ -536,6 +543,7 @@ impl Stand {
             on,
             at: p.try_into().ok()?,
             again: m.get(&3) == Some(&Value::Uint(1)),
+            carried: m.get(&4) == Some(&Value::Uint(1)),
         })
     }
 

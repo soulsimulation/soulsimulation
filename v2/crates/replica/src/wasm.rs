@@ -191,8 +191,8 @@ pub fn wire_frame(frame: &[u8]) -> Result<String, JsError> {
 }
 
 /// A refusal's place to stand (#8833, the answer's field 9, [`crate::intents::Stand`]) in an answer frame, as a line:
-/// `<node id> <x> <y> <z> <1 or 0>`, the point in the node's own frame, µm, and 1 when the refused act is to be asked
-/// again from there. Empty for a frame that has none: any other answer, and every refusal of a world older than the
+/// `<node id> <x> <y> <z> <1 or 0> <1 or 0>`, the point in the node's own frame, µm, 1 when the refused act is to be
+/// asked again from there, and 1 when it is no walk target (the asker's seat carries it there). Empty for a frame that has none: any other answer, and every refusal of a world older than the
 /// field. Read beside [`wire_frame`], whose line is the same with the field and without it.
 #[wasm_bindgen(js_name = wireStand)]
 pub fn wire_stand(frame: &[u8]) -> Result<String, JsError> {
@@ -207,7 +207,12 @@ pub fn wire_stand(frame: &[u8]) -> Result<String, JsError> {
     };
     Ok(stand.map_or_else(String::new, |s| {
         let [x, y, z] = s.at;
-        format!("{} {x} {y} {z} {}", id_text(s.on), u8::from(s.again))
+        format!(
+            "{} {x} {y} {z} {} {}",
+            id_text(s.on),
+            u8::from(s.again),
+            u8::from(s.carried)
+        )
     }))
 }
 

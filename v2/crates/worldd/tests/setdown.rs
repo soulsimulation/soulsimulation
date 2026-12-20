@@ -1054,7 +1054,11 @@ fn stand_fact(what: &str) -> replica::intents::Stand {
         .with(std::cell::Cell::get)
         .unwrap_or_else(|| panic!("{what}: a place to stand as a fact"));
     let words = REFUSED.with(|r| r.borrow().clone());
-    assert_eq!((s.on, s.again), (ground(), true), "{what}");
+    assert_eq!(
+        (s.on, s.again, s.carried),
+        (ground(), true, false),
+        "{what}: a walk target"
+    );
     assert!(
         words.ends_with(&format!("; next: {}, then ask again", s.clause(true))),
         "{what}: the words say the fact's own point: {words}"
@@ -2506,9 +2510,9 @@ mod makes {
                     assert!(why.contains(&off), "{why}");
                     let f = fact.unwrap_or_else(|| panic!("stop {i}: a place as a fact: {why}"));
                     assert_eq!(
-                        (f.on, f.at[0], f.at[2], f.again),
-                        (id(22), -2_000_000, 2_400_000, true),
-                        "stop {i}"
+                        (f.on, f.at[0], f.at[2], f.again, f.carried),
+                        (id(22), -2_000_000, 2_400_000, true, true),
+                        "stop {i}: on the wheel, and no walk target"
                     );
                     // Followed: a rider does not walk, its seat carries it there; asked again at a stop where
                     // riders get off, the same set-down is done (the other arm of this match).
@@ -2522,8 +2526,8 @@ mod makes {
         // #8833: under way too, the fact is the same place on the wheel.
         let f = t.place.as_ref().expect("a place as a fact").stand;
         assert_eq!(
-            (f.on, f.at[0], f.at[2], f.again),
-            (id(22), -2_000_000, 2_400_000, true)
+            (f.on, f.at[0], f.at[2], f.again, f.carried),
+            (id(22), -2_000_000, 2_400_000, true, true)
         );
         let r = t.words_only();
         assert_eq!(r.name, "setdown.frame", "{}", r.detail);

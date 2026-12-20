@@ -220,7 +220,7 @@ async fn e202_two_take_a_lying_frame_and_a_lying_12_ft_frame_from_off_their_ends
             let far = [at(front + M), at(back - M)];
             let carry = crew_at(&mut souls, &dir, ground, &bodies, &[0, 1], &far).await;
             let take = BTreeMap::from([(1, frame.to_value())]);
-            let got = souls[0].act_told("part:take", carry, take.clone()).await;
+            let got = souls[0].act_told_at("part:take", carry, take.clone()).await;
             said(&served);
             println!("{what}, taken from 1 m beyond its places: {got:?}");
             let (name, detail, stand) = got.expect_err("out of reach");
@@ -233,7 +233,7 @@ async fn e202_two_take_a_lying_frame_and_a_lying_12_ft_frame_from_off_their_ends
             } else {
                 assert_eq!(stand, None, "the front asked, the back is named: {detail}");
                 let (_, again, stand) = souls[1]
-                    .act_told("part:take", carry, take)
+                    .act_told_at("part:take", carry, take)
                     .await
                     .expect_err("out of reach, asked by the back");
                 assert_eq!(again, detail, "one refusal, whoever asks");

@@ -558,7 +558,8 @@ pub fn check(
 
 /// #8833: `r`, the refusal of a set-down asked by a rider of a seat that runs about its thing while it may not act from
 /// its place (`e4::in_thing`), with where it gets off next (`e4::way_off`) as a fact beside the words that say it: the
-/// thing it rides and the stand point in that thing's own axes, true wherever the thing is, to ask again from. The
+/// thing it rides and the stand point in that thing's own axes, true wherever the thing is, to ask again from, and
+/// marked as no walk target (`Stand::carried`): its seat carries it there. The
 /// words are `r`'s own. Any other refusal is `r` alone.
 fn way_off_told(
     tree: &Tree,
@@ -589,6 +590,7 @@ fn way_off_told(
                 on: ride,
                 at: [p.x, p.y, p.z],
                 again: true,
+                carried: true,
             },
             about: Some(ride),
             bare,
@@ -614,6 +616,7 @@ fn far_told(n: e4::NoPlan, open: Id) -> Told {
                     on: node,
                     at: [p.x, p.y, p.z],
                     again: true,
+                    carried: false,
                 },
                 node == open,
             ),
@@ -987,6 +990,7 @@ fn near_on(tree: &Tree, c: &Checked, on: Id, from: Vec3) -> Result<(), Told> {
                     on: node,
                     at: [p.x, p.y, p.z],
                     again: true,
+                    carried: false,
                 },
                 c.open,
             ),

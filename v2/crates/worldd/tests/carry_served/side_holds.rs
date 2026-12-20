@@ -346,7 +346,7 @@ async fn side_holds_a_carrier_out_of_reach_is_told_where_to_stand_as_a_fact_and_
     // Asked by each before anybody moves: one refusal, naming one carrier. That one's answer carries the fact.
     let mut first = Vec::new();
     for k in 0..2 {
-        let got = y.souls[k].act_told("carry:lift", carry, lift.clone()).await;
+        let got = y.souls[k].act_told_at("carry:lift", carry, lift.clone()).await;
         first.push(got.expect_err("out of reach"));
     }
     assert_eq!(first[0].1, first[1].1, "one refusal, whoever asks");
@@ -358,7 +358,7 @@ async fn side_holds_a_carrier_out_of_reach_is_told_where_to_stand_as_a_fact_and_
     let (mut walked, mut done) = (Vec::new(), false);
     'rounds: for round in 0..4 {
         for k in 0..2 {
-            let got = y.souls[k].act_told("carry:lift", carry, lift.clone()).await;
+            let got = y.souls[k].act_told_at("carry:lift", carry, lift.clone()).await;
             let Err((name, why, stand)) = got else {
                 done = true;
                 break 'rounds;

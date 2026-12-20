@@ -1937,6 +1937,7 @@ fn grip_told(
         on: ground,
         at: [o.to[0], y, o.to[1]],
         again: true,
+        carried: false,
     };
     let open = asker.is_none_or(|(_, open)| open == ground);
     let told = Told::at(
@@ -1950,6 +1951,8 @@ fn grip_told(
     if asker.is_some_and(|(body, _)| body == who) {
         told
     } else {
+        // The words alone, as before, with no hiding check: safe only because a grip is measured only on a load that
+        // is a child of the floor its carriers stand on (the lift refuses any other first, naming no place).
         Told::from(told.refusal)
     }
 }
@@ -11141,6 +11144,25 @@ mod joint_tests {
         slots.release_body(body);
         let why = lift(&e, &c, &slots, front);
         assert_ne!(why.name, sim::slots::THING_IN_USE, "free");
+        // #8833: a load that is not a child of the floor its carriers stand on (in a container, on another floor) is
+        // refused before any grip is measured, with no place in its words or beside them. That is what lets a carrier
+        // the refusal does not name be answered a grip's words with no hiding check ([`grip_told`]).
+        let ends = ((front, at(-37_000_000)), (back, at(-35_000_000)));
+        let asker = Some((front, ground));
+        let t = e
+            .lift_check(&c, &town.tree, &slots, back, ends, &[], 2, thing, asker)
+            .map(|_| ())
+            .expect_err("not on that floor");
+        assert_eq!(t.place, None);
+        assert_eq!(t.refusal.name, "carry-grip-out-of-reach");
+        assert!(
+            t.refusal
+                .detail
+                .ends_with("is not on the floor its carriers stand on"),
+            "{}",
+            t.refusal.detail
+        );
+        assert!(!t.refusal.detail.contains("stand at"), "{}", t.refusal.detail);
     }
 
     /// An engine with no kinds.

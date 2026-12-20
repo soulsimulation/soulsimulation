@@ -441,7 +441,7 @@ step stand-frames node --input-type=module -e '
   r.initSync({ module: readFileSync("target/wasm-load/pkg/replica_bg.wasm") });
   const [bare, told] = readFileSync("crates/replica/fixtures/intents/stand.txt", "utf8").trim().split("\n").map((h) => Uint8Array.from(Buffer.from(h, "hex")));
   const lines = [r.wireFrame(bare), r.wireFrame(told)], stands = [r.wireStand(bare), r.wireStand(told)];
-  const want = `${"5a".repeat(16)}-7 1250000 0 -14000000 1`;
+  const want = `${"5a".repeat(16)}-7 1250000 0 -14000000 1 0`;
   console.log(`stand-frames: WASM in Node ${process.version}: ${lines[0]} | ${JSON.stringify(stands)}`);
   if (lines[0] !== lines[1] || !lines[0].startsWith("answer 9 ") || stands[0] !== "" || stands[1] !== want) process.exit(1);'
 # #8471: editCheck on a copy synced again between checks (a record replaced, a definition's entry arriving late, a node
