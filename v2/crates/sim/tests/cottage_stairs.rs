@@ -3,7 +3,8 @@
 //! body stops and why: the refusal, and for a refused flight each end's distance, along the flight, to the first point a
 //! body of that size may stand on, with the solids that cut its ground there (mm, the cottage's frame).
 //!
-//! Fails on main (#8883): no medium body has a way up. Set aside from the daily facts run until #8883 is fixed.
+//! Small, standard and medium have a way up and down every flight; a large body, 1,120 mm across with its clearance, is
+//! told each 950 mm flight is too narrow. On `core/cottage@4` no medium body had a way up (#8883).
 //! `cargo test -p sim --release --test cottage_stairs -- --ignored --nocapture`, with Eden's exported facts file;
 //! `PLAN_AT=<x>,<z>` (a cottage's place, mm) prints where the size stands round that cottage's stair head.
 
@@ -445,7 +446,7 @@ fn climbs(text: &str, room: bool, size: Size) -> Climbs {
 }
 
 #[test]
-#[ignore = "fails: #8883, a medium body has no way up any Eden cottage; needs Eden's exported facts file"]
+#[ignore = "needs Eden's exported facts file"]
 fn i8883_each_size_up_and_down_every_eden_cottage_flight() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -486,6 +487,10 @@ fn i8883_each_size_up_and_down_every_eden_cottage_flight() {
             let fits = 2 * (size.radius_mm() + MARGIN) <= fl.width;
             if *size <= Size::Medium && fits && res.is_err() {
                 wrong.push(format!("{size:?} room={room} {what}"));
+            }
+            // A size wider than the flight is told so, with both widths.
+            if !fits && !matches!(res, Err(e) if e.contains("link-too-narrow")) {
+                wrong.push(format!("{size:?} room={room} {what}: not told it is too narrow"));
             }
         }
     }
