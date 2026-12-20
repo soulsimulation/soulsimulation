@@ -680,9 +680,11 @@ fn w3c_actual_fork_base_physical_inputs_restart_store_only_and_rolling_seek() {
         assert!(store.put(&key, b"changed", When::Absent).is_err());
         assert_eq!(store.get(&key).unwrap().unwrap().bytes, bytes);
     }
+    // #8923 moved this alone: observed bundles are format 3 with bucketed digests (with the old digest and
+    // format the old sum comes back).
     assert_eq!(
         m20_store_sum_but_the_ten_cups(&store),
-        "eb5d948a717977871ec00985ece534d6a4e2de2a28b220b285a02736a5669be7",
+        "b8b802e59f6a721d00e2b5df48b2b94bcb097d256045e2a1ee6c51a9e03cf5bc",
         "M20: the bytes the whole-world bundler wrote"
     );
 }
@@ -1033,10 +1035,11 @@ fn w3c_carried_public_state_return_settle_arrive_duplicate_and_private_frontier_
     );
     let bundles = stored_bundles(&store, PREFIX, &f).unwrap();
     assert_eq!(bundles, rebuild_bundles(&f, Default::default()).unwrap());
-    // #8939: the reopen removes the bundles the last run left that its remake did not write again.
+    // #8939 and #8923 moved this: the reopen removes the bundles the last run left that its remake did not write
+    // again, and observed bundles are format 3 with bucketed digests.
     assert_eq!(
         m20_store_sum(&store),
-        "816da2a8d122bad13ef2b0bbadc385d0acb03136f8be759055a0f1fd3bc39e8b",
+        "6460b8d013f78399e7a67d57a6f9ade8ed44964803f181221923f8e51282619d",
         "M20: the bytes the whole-world bundler wrote"
     );
     for (at, state) in truth {
@@ -1637,10 +1640,11 @@ fn w3c_existing_text_store_redactions_refresh_publication_and_store_only_rebuild
     reopened.flush().unwrap();
     drop(reopened);
     assert_eq!(stored_bundles(&store, PREFIX, &fetched).unwrap(), fresh);
-    // #8939: the closed reopen removes the bundle the refresh replaced, which no index names.
+    // #8939 and #8923 moved this: the closed reopen removes the bundle the refresh replaced, which no index names,
+    // and observed bundles are format 3 with bucketed digests.
     assert_eq!(
         m20_store_sum_but_the_ten_cups(&store),
-        "b8a9b061cbf4feab01fd77d9db559a302e1cf963112458489338e2f053c87655",
+        "9f8bf05f3e14c7c4ea0584f8b9ce7d37b479ef99582d83f08aa9780beb272226",
         "M20: the bytes the whole-world bundler wrote"
     );
     // #8939: the old bundles gone are exactly those no index names now; one still there has its bytes.
@@ -2271,15 +2275,16 @@ fn m20_a_fork_history_bundles_byte_identical_to_the_whole_world_bundler() {
     for b in rebuild_bundles(&f, Default::default()).unwrap() {
         again.extend(b.bytes());
     }
-    // #8939: the reopen removes the bundles the last run left that its remake did not write again.
+    // #8939 and #8923 moved the store's sum: the reopen removes the bundles the last run left that its remake did not
+    // write again, and observed bundles are format 3 with bucketed digests. #8923 alone moved the bundles made again.
     assert_eq!(
         (
             m20_store_sum_but_the_ten_cups(&store),
             to_hex(&replica::ids::sha256(&again))
         ),
         (
-            "af9fcd25706eb373ed9263347c336cff97cacbf85dafb1fa14a06160edaae2a7".to_owned(),
-            "60ece502a22c46faa18d0b32ba154768bb9fbedfec74410032964b0c717098c9".to_owned()
+            "24a4653a0caf54450f797dc8db4cf7d18896e2b2c1be403eff703affd48e8a43".to_owned(),
+            "06912c4d02f9e16d8b73e67cb784ebe67b4b916470918e72dfd59a411fa21e2d".to_owned()
         ),
         "the store and the bundles made again, as the whole-world bundler wrote them"
     );

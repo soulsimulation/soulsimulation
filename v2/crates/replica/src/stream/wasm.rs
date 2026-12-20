@@ -179,11 +179,13 @@ impl WasmPlayer {
         }
     }
 
-    /// Exact public projection digest, including unresolved references, for an explicit legacy handoff.
+    /// Exact public projection digest, including unresolved references, for an explicit legacy handoff: a public
+    /// copy's in its generation's format; a legacy copy's, which has no format, the whole-projection one it always
+    /// had (#8923).
     #[wasm_bindgen(js_name = publicHash)]
     pub fn public_hash(&self) -> Result<String, JsError> {
         let hash = match &self.0 {
-            Copy::Legacy(p) => super::public::digest(
+            Copy::Legacy(p) => super::public::whole_digest(
                 &super::public::project(p.replica().header(), &p.replica().tree().to_state())
                     .map_err(js)?,
             ),

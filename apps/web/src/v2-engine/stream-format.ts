@@ -5,8 +5,9 @@
 // cannot read raises that number; one that only adds what an older page ignores keeps it, and open pages run on.
 
 /** The baseline formats this bundle reads. A page released ahead of a new format lists both. Format 2 (2 Dec 2026):
- *  the generation's parts carry their context packed, which a page of format 1 cannot read, so it reloads. */
-export const STREAM_FORMATS: readonly number[] = [1, 2];
+ *  the generation's parts carry their context packed, which a page of format 1 cannot read, so it reloads. Format 3
+ *  (#8923): the projection's digest is bucketed by id, which an older page's replica cannot work out, so it reloads. */
+export const STREAM_FORMATS: readonly number[] = [1, 2, 3];
 /** How long the notice shows before the reload, and the least time between two reloads for one format (a page whose
  *  new bundle is not served yet tries again a minute later, never in a loop). #8808: each reload for one format that did
  *  not help doubles that time, up to RELOAD_AGAIN_MAX_MS. */
