@@ -386,8 +386,11 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   act is due at its route's own deadline, and it is answered in progress once planned. A
   queue's head is not offered its freed seat while its sit would be refused for its way (the head before it just
   risen onto the stand point): it waits at the head of its line, legs held, logs `souls:order-waits` with that refusal
-  when the reason changes (its last reason, for its agent), and is offered the seat once the way is clear
-  (`Slots::way_refused`).
+  (its name as `souls:place-way-taken` or `souls:place-way-crossing`: before #9020 the bare name was refused by the
+  world, and the entry and its make-way were never written) when the reason changes (its last reason, for its agent), and is offered the seat once the way is clear
+  (`Slots::way_refused`). That entry and the head's `souls:order-take` are public and logged, so where the thing is a
+  closed container or in one they name it nowhere, by the make-way's rule: field 2 is left out of both, and the wait's
+  words begin with who is in the way (#9020).
 - **A seat above standing reach is refused** `place-out-of-reach`. Its height alone is compared with the body's
   standing reach: 2.06 m for the standard 1.75 m body, scaled by the admitted build's height, unscaled for a hovering
   body (`sim::slots::standing_reach`, today's SEATDEF). The move's own reach is horizontal, to the seat's stand point.
@@ -619,12 +622,15 @@ this way is a new revision worn by its name; its earlier revision stays in the c
 `monster@1`), bytes unchanged, so a Soul wearing it keeps it. Medium (#6268) fits a body about 0.78 m wide through
 Eden's 900 mm doors and up its stairs (its cottages' from `core/cottage@5`, #8883: before it their landings and stair
 lines left room for a standard body only; a large body, 1,120 mm with its clearance, is told a 950 mm flight is too
-narrow. Its walk upstairs is answered `spot-none-free` with the route's words, #8950: "it cannot be reached by this
-body: link <id>: link-too-narrow: the flight of stairs is 950 mm wide; a large body is 1000 mm wide, 1120 mm with its
-clearance; next: no way there fits a large body, so walk somewhere else, or wear a smaller body: wear <preset> of a
-smaller class"; #9040: only when its own route's refusal is a missing way, not a body off its ground or one
-lacking an ability): the twelve Little Martians up to 381 mm, Pip (384) and the ghost (315) each
-became a medium revision (`pip@2`, `ghost@1` and `<martian>@1` stay large). A kind made before Medium lists the four
+narrow. Its walk upstairs is answered `spot-none-free` with the route's words, #8950: "link <id>: link-too-narrow: the
+flight of stairs is 950 mm wide; a large body needs 1120 mm with its clearance; next: walk somewhere else, or wear a
+smaller body: wear dark-blue or wear pip"; #9040: only when its own route's refusal is a missing way, not a body off
+its ground or one lacking an ability; #9074: the step names up to three of the world's own presets whose class has
+its own way there (not only one that fits this flight: a later, narrower link or ground that ends short leaves it
+out), the largest class first, then by name, never an earlier revision `<preset>@<k>`, as many as the answer's 240
+bytes hold whole; where none has, it ends "walk somewhere else; no body this world has fits it", as it does in a
+served world with no catalogue, whose list is empty. A route's own refusal ends "or wear a smaller body"): the twelve Little Martians up to 381 mm, Pip (384) and the
+ghost (315) each became a medium revision (`pip@2`, `ghost@1` and `<martian>@1` stay large). A kind made before Medium lists the four
 older classes in its `size` enum and keeps those bytes; a body whose class Medium does not change keeps its kind.
 
 A Soul uses `wear <preset-or-hash>`. Successful native admission records field32's content hash; refused fit keeps

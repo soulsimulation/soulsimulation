@@ -354,6 +354,7 @@ fn tree_rules() -> TreeRules {
         souls: (1..=CREW_SOULS).map(soul).collect(),
         audiences: BTreeMap::new(),
         plain: Default::default(),
+        lends: Default::default(),
     }
 }
 

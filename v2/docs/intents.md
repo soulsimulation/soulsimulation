@@ -187,7 +187,9 @@ the load is set down. Its parameter 3 names the crew's load while the crew holds
 written in the same entry to field 149, `[load]`, and set to `[]` with the goal or once the crew holds anything;
 answered `thing-missing` for a thing not in the world (or kept from the Soul in a closed container) and `goal.load-not-the-crews` when the crew holds or was
 opened on another. The crew's load is the part it holds, else the part or load it was opened on, else field 149; with
-none known, only a filled slot is refused.
+none known, only a filled slot is refused. Field 163 says whether the crew has held anything since its goal was
+named (#8910): `[]` when the goal is named with empty hands, `[1]` from its first hold, so a restart after its load is
+set down ends its goal as it would have, and one before it first holds keeps it.
 After a restart sets a crew's load down (#5665), its node's field 151 is `[load, why]` until the crew holds anything
 again or its own lift, take, put or set-down runs: a walk that still names the crew is refused, never walked as its
 Soul's own, `in-a-crew` while the load goes down and `crew.load-set-down` once it is down, each saying the load was set

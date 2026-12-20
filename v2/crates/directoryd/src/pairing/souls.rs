@@ -603,6 +603,25 @@ impl Pairing {
         .map(|r| r.unwrap_or(false))
     }
 
+    /// #9071: which of `grants` are retired Souls', in one read. The account's grants are never deleted, so a view
+    /// token leaves these out: one that named every Soul an account ever had outgrew the gateway's sign-in frame.
+    pub fn retired_among<'a>(
+        &self,
+        grants: impl IntoIterator<Item = &'a str>,
+    ) -> Result<std::collections::BTreeSet<String>, &'static str> {
+        let db = self.db.lock().expect("the store");
+        let mut q = store(db.prepare_cached(
+            "SELECT 1 FROM soul_profiles_v1 WHERE grant_text = ?1 AND retired_at IS NOT NULL",
+        ))?;
+        let mut retired = std::collections::BTreeSet::new();
+        for g in grants {
+            if is_soul_grant(g) && store(q.exists(params![g]))? {
+                retired.insert(g.to_owned());
+            }
+        }
+        Ok(retired)
+    }
+
     /// The Souls `account` holds and has not retired, each with its device, world, profile and picture, in grant
     /// order: one read of this store.
     pub fn mine(&self, account: &str) -> Result<Vec<Mine>, &'static str> {

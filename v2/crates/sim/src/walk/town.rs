@@ -4117,14 +4117,14 @@ impl ClassGround for ClassGrounds<'_> {
 }
 
 impl Grounds<'_> {
-    /// Whether a body of class `size` standing at `p` (µm, `node`'s frame) would be in a doorway or on a stair: within
-    /// [`CLEAR`] of a link's end or of its width along its line, as a walker is kept (A3: no standing place narrows a
-    /// doorway or a stair for others; #5254).
     /// `body`'s abilities, as its own walk has them ([`View`]'s `wet`): a walker's where the town keeps none.
     fn has(&self, body: Id) -> Mask {
         self.water.map_or(super::water::WALKER, |w| w.has(body))
     }
 
+    /// Whether a body of class `size` standing at `p` (µm, `node`'s frame) would be in a doorway or on a stair: within
+    /// [`CLEAR`] of a link's end or of its width along its line, as a walker is kept (A3: no standing place narrows a
+    /// doorway or a stair for others; #5254).
     fn passage_within(&self, node: Id, p: Vec3, _size: Size) -> bool {
         passage_named(
             self.buildings,

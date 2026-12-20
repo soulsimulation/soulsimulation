@@ -1,7 +1,8 @@
 // The same requests in the same rooms, with and without a small addition to the library (#8645). One scripted Soul,
 // no mind: for each request it walks to the request's room, looks, asks `find` in the request's words, and goes down
 // the answer in its order: it asks each thing named for the act the request wants (the act walks there itself; one
-// refused as out of reach is asked again after a walk to the thing), until one is accepted. Each start has its own Soul.
+// refused as out of reach is asked again after a walk to the thing; one refused with a `try` that is an act is asked
+// that act once, as an agent takes a refusal's first suggestion, #8884), until one is accepted. Each start has its own Soul.
 // It never reads which kind is the right one; `kind` in requests.json is only compared with the answer afterwards.
 // So it measures what the world and the client offer and accept, not how a mind would choose.
 //
@@ -14,7 +15,8 @@
 //
 // A row: `shown` (the things find listed), `more` (those it left out), `rank` (the place in the list of the first thing
 // of the request's kind, null: not listed), `accepted` (the first act taken: its kind and place in the list),
-// `completed`, `asks` (acts sent), `errors` (refusals before it, by code), `bytes` (every answer read, with `lookBytes`
+// `completed`, `asks` (acts sent), `errors` (refusals before it, by code), `tries` (each refusal's `try` followed: the act
+// asked, the act the try named, and whether that is the same thing's), `byTry` (the accepted act was a refusal's `try`), `bytes` (every answer read, with `lookBytes`
 // and `findBytes` of them), `ms` (request to the act's end), `findMs`, `actMs`.
 import { readFileSync } from 'node:fs';
 import { isMain } from '../../lib/is-main.mjs';
@@ -32,33 +34,51 @@ async function putBack(seat, undo, id, { finish, heldIds }) {
   for (const held of heldIds(look.holding)) await seat.cli('set-down', held, 'here');
 }
 
+/** A refusal's `try` when it is one act on a thing (`<form>:<id>`), as an agent would send it; else null. */
+export const tryAct = (a, tryOf) => { const t = String(tryOf(a) ?? '').replace(/^act\s+/, ''); return /^[a-z][a-z0-9_]*:[0-9a-f]{32}-\d+$/.test(t) ? t : null; };
+
 /** One request made by `seat`. → its row */
 export async function ask(seat, q, sweep) {
-  const { finish, judge } = sweep;
+  const { finish, judge, tryOf } = sweep;
   const arrive = judge(await finish(seat, await seat.cli('act', `walk:${q.start.join(',')}`, '--wait')));
   const row = { id: q.id, group: q.group, words: q.find, act: q.act, kind: q.kind, ...(arrive.result === 'done' ? {} : { notAtStart: arrive.code ?? arrive.why }) };
-  let bytes = 0, accepted = null, completed = false, asks = 0, actMs = null, id = null;
+  let bytes = 0, accepted = null, completed = false, asks = 0, actMs = null, id = null, undo = q.undo;
+  const tries = [];
   const errors = {}, t0 = Date.now();
   const cli = async (...words) => { const a = await seat.cli(...words); bytes += size(a); return a; };
   const look = await cli('look'), lookBytes = bytes, tf = Date.now();
   const answer = await cli('find', ...q.find.split(' ')), findMs = Date.now() - tf, findBytes = bytes - lookBytes;
   const found = (answer.found ?? []).filter((f) => f.id);
   for (const [i, f] of found.slice(0, TRIED_MOST).entries()) {
-    const t = Date.now(), tryIt = async () => { asks++; return judge(await finish(seat, await cli('act', `${q.act}:${f.id}`, '--wait'))); };
-    let v = await tryIt();
+    let last = null;
+    const t = Date.now(), tryIt = async (act = `${q.act}:${f.id}`) => { asks++; last = await finish(seat, await cli('act', act, '--wait')); return judge(last); };
+    let v = await tryIt(), byTry = null;
     if (/^out.of.reach$/.test(v.code ?? '')) {
       errors[v.code] = (errors[v.code] ?? 0) + 1;
       await finish(seat, await cli('act', `walk:${f.id}`, '--wait'));
       v = await tryIt();
     }
-    if (v.result === 'done') { accepted = { place: i + 1, kind: plain(f.kind), name: f.name }; completed = true; actMs = Date.now() - t; id = f.id; break; }
+    // #8884: refused with a `try` that is one act, that act once: the first suggestion, as an agent takes it
+    const next = v.result === 'done' || !tryOf ? null : tryAct(last, tryOf);
+    if (next) {
+      const code = v.code ?? v.why; errors[code] = (errors[code] ?? 0) + 1;
+      tries.push({ asked: `${q.act}:${f.id}`, try: next, own: next.endsWith(`:${f.id}`) });
+      byTry = next;
+      v = await tryIt(next);
+    }
+    if (v.result === 'done') {
+      // an act a `try` named is not the request's own, so its `undo` is not known: the thing is left as the try left it
+      if (byTry) undo = null;
+      accepted = { place: i + 1, kind: plain(f.kind), name: f.name, ...(byTry ? { act: byTry.split(':')[0], own: byTry.endsWith(`:${f.id}`) } : {}) };
+      completed = true; actMs = Date.now() - t; id = f.id; break;
+    }
     const code = v.code ?? v.why; errors[code] = (errors[code] ?? 0) + 1;
   }
   const ms = Date.now() - t0;
-  await putBack(seat, q.undo, id, sweep);
+  await putBack(seat, undo, id, sweep);
   const rank = found.findIndex((f) => plain(f.kind) === q.kind);
   return { ...row, shown: found.length, more: answer.more ?? 0, tied: answer.tied ?? 0, kinds: found.map((f) => plain(f.kind)), names: found.map((f) => f.name), rank: rank < 0 ? null : rank + 1,
-    accepted, completed, asks, errors, bytes, lookBytes, findBytes, ms, findMs, actMs };
+    accepted, completed, asks, errors, tries, byTry: !!accepted?.act, bytes, lookBytes, findBytes, ms, findMs, actMs };
 }
 
 /** The places requests start from: one Soul each, the same in both arms. */
@@ -100,7 +120,7 @@ export function compare(before, after) {
 /** One arm's line for one group, over all its repeats. */
 export function totals(runs, group) {
   const rows = runs.flatMap((r) => r.rows).filter((r) => r.group === group);
-  return { tries: rows.length, completed: rows.filter((r) => r.completed).length, first: rows.filter((r) => r.completed && r.asks === 1).length, own: rows.filter((r) => r.accepted?.kind === r.kind).length,
+  return { tries: rows.length, completed: rows.filter((r) => r.completed).length, first: rows.filter((r) => r.completed && r.asks === 1).length, byTry: rows.filter((r) => r.byTry).length, own: rows.filter((r) => r.accepted?.kind === r.kind).length,
     shown: median(rows.map((r) => r.shown)), all: median(rows.map((r) => r.shown + r.more)), findBytes: median(rows.map((r) => r.findBytes)), bytes: median(rows.map((r) => r.bytes)), refused: sum(rows.flatMap((r) => Object.values(r.errors))),
     findMs: median(rows.map((r) => r.findMs)), actMs: median(rows.map((r) => r.actMs)), ms: median(rows.map((r) => r.ms)) };
 }
@@ -108,9 +128,9 @@ export function totals(runs, group) {
 /** The comparison as tables for the issue. */
 export function markdown(before, after) {
   const took = (c) => (!c ? '' : c.completed ? `${c.accepted.kind} (${c.accepted.place})` : 'none'), errs = (c) => (c ? Object.entries(c.errors).map(([k, n]) => `${k} ×${n}`).join(', ') : '');
-  const line = (name, t) => `| ${name} | ${t.completed}/${t.tries} | ${t.first} | ${t.own} | ${t.shown} of ${t.all} | ${t.findBytes} | ${t.bytes} | ${t.refused} | ${t.findMs} | ${t.actMs} | ${t.ms} |`;
+  const line = (name, t) => `| ${name} | ${t.completed}/${t.tries} | ${t.first} | ${t.byTry} | ${t.own} | ${t.shown} of ${t.all} | ${t.findBytes} | ${t.bytes} | ${t.refused} | ${t.findMs} | ${t.actMs} | ${t.ms} |`;
   const groups = ['old', 'control', 'new'].flatMap((g) => [['before', before], ['after', after]].map(([arm, runs]) => [`${g}, ${arm}`, totals(runs, g)])).filter(([, t]) => t.tries);
-  return ['| cases | completed | at the first act | on the kind meant | shown of all found (median) | bytes of find | bytes of all answers | refusals | find ms | act ms | whole ms |', '|---|---|---|---|---|---|---|---|---|---|---|', ...groups.map(([n, t]) => line(n, t)), '',
+  return ['| cases | completed | at the first act | by a refusal\'s try | on the kind meant | shown of all found (median) | bytes of find | bytes of all answers | refusals | find ms | act ms | whole ms |', '|---|---|---|---|---|---|---|---|---|---|---|---|', ...groups.map(([n, t]) => line(n, t)), '',
     '| case | words | found before → after | place of the kind meant | first accepted before | first accepted after | refusals before → after | |', '|---|---|---|---|---|---|---|---|',
     ...compare(before, after).map((c) => `| ${c.id} | ${c.words} | ${c.before?.shown ?? ''} → ${c.after?.shown ?? ''} | ${c.before?.rank ?? ''} → ${c.after?.rank ?? ''} | ${took(c.before)} | ${took(c.after)} | ${errs(c.before)} → ${errs(c.after)} | ${[c.changed && 'changed', c.unsteady && 'unsteady'].filter(Boolean).join(', ')} |`)].join('\n');
 }

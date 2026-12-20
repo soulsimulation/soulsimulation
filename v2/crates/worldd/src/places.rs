@@ -395,10 +395,6 @@ fn walls_near(solids: &[Solid], middle: Vec3, y: i64, far: i64) -> Vec<Solid> {
 /// the point `at` across x and z by its outermost corners: when it does not, no point within `far` of the solid is
 /// `at`, so [`within_solid`] is false for every point that near.
 fn reaches(s: &Solid, at: Vec3, far: i64) -> bool {
-    // A box with no area holds every point by [`within_solid`]'s sides test, so it is kept wherever it is.
-    if signed_area(s) == 0 {
-        return true;
-    }
     let far = far + 1_000;
     let (xs, zs) = (s.ring.map(|c| c[0]), s.ring.map(|c| c[1]));
     let within = |v: [i64; 4], p: i64| {
@@ -843,12 +839,15 @@ fn step_clear(p: Vec3, slot: Vec3, (own, near): (&[&Solid], &[&Solid])) -> bool 
     })
 }
 
-/// Whether `at` (x and z, µm) lies within `grow` of the solid `s`'s box, its four corners in order round it.
+/// Whether `at` (x and z, µm) lies within `grow` of the solid `s`'s box, its four corners in order round it. A box with
+/// no area (a line or a point: a kind's row may have a half size of 0) has no inside, so it holds only what is within
+/// `grow` of its own segment or point (#9060: the sides test alone held every point of its line, or every point).
 fn within_solid(s: &Solid, at: Vec3, grow: i64) -> bool {
     let p = [at.x, at.z];
-    let mut inside = true;
+    let area = signed_area(s);
+    let mut inside = area != 0;
     let mut gap = i64::MAX;
-    let turns = signed_area(s) < 0;
+    let turns = area < 0;
     for i in 0..4 {
         let (a, b) = (s.ring[i], s.ring[(i + 1) % 4]);
         let cross = i128::from(b[0] - a[0]) * i128::from(p[1] - a[1])
@@ -881,7 +880,7 @@ mod tests {
     //! wall test ([`walls_near`]) drop only solids that could not have held a point either test asks about. Each is
     //! compared with the test as it stood before them, on seeded solids of every shape a solid's box can take: boxes
     //! turned any way and wound either way, boxes sheared as a stretched thing's are, and boxes with no area (a line,
-    //! a point), which [`within_solid`] holds every point of their line in.
+    //! a point), which [`within_solid`] holds only near their own segment or point (#9060).
     use super::*;
 
     /// SplitMix64: the same cases on every run.
@@ -1019,7 +1018,8 @@ mod tests {
             let far = mix.int(300_000, 1_200_000) + skills::form_runner::REACH;
             let y = mix.int(-500_000, 1_000_000);
             let spread = far + mix.int(0, 3_000_000);
-            let solids = mix.solids(4, middle, spread, 1_500_000);
+            // Up to eight: a line no longer walls its whole line off (#9060), so fewer would wall too few cases.
+            let solids = mix.solids(8, middle, spread, 1_500_000);
             let x = mix.within(Vec3::new(middle.x, y, middle.z), far);
             let before = solids
                 .iter()
@@ -1042,5 +1042,57 @@ mod tests {
             walled > 2_000 && open > 2_000 && dropped > 1_000,
             "the cases try both answers and drop solids: {walled} walled, {open} open, {dropped} dropped some"
         );
+    }
+    /// #9060: a box with no area (a kind's row with a half size of 0, as its reader turns it) holds what is within
+    /// half a body of its own segment or point, never the rest of its line or every point of the floor; and the
+    /// prefilter keeps it only for a test asked near it.
+    #[test]
+    fn i9060_a_box_with_no_area_holds_only_its_own_segment_or_point() {
+        use replica::encode::Value;
+        const M: i64 = 1_000_000;
+        let grow = body_half();
+        // A 2 m line along x (no depth) and a point, as field 12 rows read at the origin: `[cx, cz, hx, hz, yaw, y0,
+        // y1]`, mm.
+        let read = |hx: u64, hz: u64| {
+            let row = [0, 0, hx, hz, 0, 0, 2_000].map(Value::Uint).to_vec();
+            let fields = std::collections::BTreeMap::from([(
+                replica::kinds::solid::F_SOLIDS,
+                Value::Array(vec![Value::Array(row)]),
+            )]);
+            let [b] = <[_; 1]>::try_from(
+                replica::kinds::solid::now(&fields, Vec3::ZERO, Quat::IDENTITY).unwrap(),
+            )
+            .unwrap();
+            Solid {
+                ring: b.ring,
+                y0: b.y0,
+                y1: b.y1,
+                loose: false,
+            }
+        };
+        let (line, point) = (read(1_000, 0), read(0, 0));
+        assert_eq!(signed_area(&line), 0);
+        assert_eq!(signed_area(&point), 0);
+        let at = |x: i64, z: i64| Vec3::new(x, 0, z);
+        assert!(within_solid(&line, at(M / 2, 0), grow));
+        assert!(within_solid(&line, at(M / 2, grow), grow));
+        assert!(!within_solid(&line, at(M / 2, grow + 1_000), grow));
+        assert!(within_solid(&line, at(M + grow, 0), grow), "round its end");
+        assert!(
+            !within_solid(&line, at(10 * M, 0), grow),
+            "its line past its end"
+        );
+        assert!(
+            !within_solid(&line, at(-40 * M, 0), grow),
+            "its line past its other end"
+        );
+        assert!(within_solid(&point, at(0, grow), grow));
+        assert!(
+            !within_solid(&point, at(5 * M, -7 * M), grow),
+            "a point far off"
+        );
+        assert!(reaches(&line, at(M / 2, M), M));
+        assert!(!reaches(&line, at(10 * M, 0), M));
+        assert!(!reaches(&point, at(5 * M, -7 * M), M));
     }
 }

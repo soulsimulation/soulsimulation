@@ -613,8 +613,12 @@ fn far_told(n: e4::NoPlan, open: Id) -> Told {
         e4::NoPlan::Refused(r) => return r.into(),
         e4::NoPlan::Far(f) => f,
     };
-    // #8992: a place on a level the body's walk does not end on is reached by getting down first.
-    let (before, bare) = if f.down {
+    // #8992: a place on a level the body's walk does not end on is reached by getting down first; #9014: where no walk
+    // from where it stands reaches that level, that is said plainly, with no step to take.
+    if f.next == e4::Next::NoWayDown {
+        return refusal("out-of-reach", format!("{}; {}", f.words, e4::NO_WAY_DOWN)).into();
+    }
+    let (before, bare) = if f.next == e4::Next::GetDown {
         (format!("{}; next: {}", f.words, e4::GET_DOWN), e4::WALK_OFF)
     } else {
         (format!("{}; next: ", f.words), e4::WALK_NEARER)
