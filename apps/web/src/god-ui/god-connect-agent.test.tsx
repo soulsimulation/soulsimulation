@@ -111,3 +111,14 @@ test('#7517: after a reload, until the inbox has said, God Mode is checking: nev
   assert.equal(gatewayState(false, null, null), 'not-paired');
   assert.equal(gatewayState(true, { connected: false }, null), 'connecting');
 });
+
+test('#9073: while the page\'s box socket is down, God Mode says the world is unavailable, never that the agent is not connected', () => {
+  const down = { connected: false, unavailable: true as const };
+  assert.equal(gatewayState(false, down, GRANT, true), 'world-unavailable');
+  assert.equal(gatewayState(true, down, GRANT, false), 'world-unavailable');
+  assert.deepEqual(godAgentState(false, down, false, 0, true), { live: 'unknown', words: 'world unavailable' });
+  const html = renderToStaticMarkup(<Connect url={GUIDE} grant={GRANT} state="world-unavailable" />);
+  assert.match(html, /data-gateway-state="world-unavailable"[^>]*>World unavailable</);
+  assert.match(html, /data-world-unavailable="1"/);
+  assert.doesNotMatch(html, /Not connected/);
+});
