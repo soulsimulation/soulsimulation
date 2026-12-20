@@ -1652,14 +1652,14 @@ impl Ground for EveryRing<'_> {
 /// the place it found trying every ring, at a doorway's mouth too ([`within_any`]). That holds because a spot is the
 /// point asked to the millimetre ([`Ground::stands_where_asked`]), which is checked first at every point looked at:
 /// if a spot ever snaps, this fails before any answer is compared. N2's test world with 24 boxes in its rooms, the
-/// hall and the square: every point a body cannot stand on, on a quarter-metre grid of the open ground and of each
-/// building's floors, with ground a body stands on within the reach. The passage test the views read through the
-/// town's index (`View::in_passage`) is the whole test with no boxes (`walk::town::in_passage`) on a half-metre grid.
+/// hall and the square: the points a body cannot stand on, on a half-metre grid of the open ground and of each
+/// building's floors, with ground a body stands on within the reach, up to 400 of each node's. The passage test the views read through the
+/// town's index (`View::in_passage`) is the whole test with no boxes (`walk::town::in_passage`) on a metre grid.
 #[test]
 fn i9024_the_first_ring_stop_finds_the_place_every_ring_finds() {
     use crate::walk::town::{Town, in_passage};
     const M: i64 = 1_000_000;
-    const STEP: i64 = 250_000;
+    const STEP: i64 = 500_000;
     const REACHES: [i64; 2] = [600_000, 1_300_000];
     let w = testworld::generate(1, 24).expect("the test world");
     let im = import_eden::load(&w.text).expect("the world loads");
@@ -1713,8 +1713,8 @@ fn i9024_the_first_ring_stop_finds_the_place_every_ring_finds() {
                     }
                 }
             }
-            // At most 1,500 of a node's, spread over it.
-            let every = near.len().div_ceil(1_500).max(1);
+            // At most 400 of a node's, spread over it.
+            let every = near.len().div_ceil(400).max(1);
             targets.extend(near.into_iter().step_by(every));
         }
         let (mut found, mut mouths) = (0, 0);

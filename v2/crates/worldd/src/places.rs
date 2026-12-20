@@ -821,7 +821,9 @@ fn board_solids<'s>(
 ) -> (Vec<&'s Solid>, Vec<&'s Solid>) {
     let far = board + body_half();
     let own = own.iter().filter(|s| reaches(s, slot, far)).collect();
-    let near = near.iter().filter(|s| spans(s, slot.y) && reaches(s, slot, far));
+    let near = near
+        .iter()
+        .filter(|s| spans(s, slot.y) && reaches(s, slot, far));
     (own, near.collect())
 }
 
@@ -908,11 +910,7 @@ mod tests {
                 return Vec3::new(at.x + off.x, at.y, at.z + off.z);
             }
             loop {
-                let p = Vec3::new(
-                    at.x + self.int(-far, far),
-                    at.y,
-                    at.z + self.int(-far, far),
-                );
+                let p = Vec3::new(at.x + self.int(-far, far), at.y, at.z + self.int(-far, far));
                 if sim::spots::flat(p, at) <= far {
                     return p;
                 }
@@ -954,7 +952,7 @@ mod tests {
     }
 
     #[test]
-    fn i9024_the_boarding_and_doorway_checks_answer_the_same_with_and_without_the_solid_prefilter() {
+    fn i9024_the_solid_prefilters_change_no_boarding_or_doorway_answer() {
         let mut mix = Mix(9024);
         let grow = body_half();
         // Boarding: a step from a place within the boarding reach onto the slot (`board_from`).
@@ -1004,7 +1002,11 @@ mod tests {
         // width of its middle (`OwnSide::across`).
         let (mut walled, mut open, mut dropped) = (0, 0, 0);
         for case in 0..20_000 {
-            let middle = Vec3::new(mix.int(-2_000_000, 2_000_000), 0, mix.int(-2_000_000, 2_000_000));
+            let middle = Vec3::new(
+                mix.int(-2_000_000, 2_000_000),
+                0,
+                mix.int(-2_000_000, 2_000_000),
+            );
             let far = mix.int(300_000, 1_200_000) + skills::form_runner::REACH;
             let y = mix.int(-500_000, 1_000_000);
             let solids = mix.solids(6);
