@@ -594,7 +594,7 @@ async fn i9081_a_worlds_view_sign_in_fits_the_frame_and_every_message_is_held_to
 /// sign-in with another key beside the token, a 5 KB text on a view socket, and a 5 KB renewal whose token is refused
 /// are each closed 1009 by name, never read on.
 #[tokio::test]
-async fn i9071_nothing_but_a_view_sign_in_passes_the_frame() {
+async fn i9071_every_message_over_the_frame_is_closed_by_name_a_view_sign_in_too() {
     const KEY: [u8; 32] = [0x5a; 32];
     let (gw, url) = start("view-sign-in-only", Tokens::default()).await;
     let _ = gw.view_key.set(ViewKey::new(KEY));

@@ -4487,3 +4487,126 @@ fn i9081_a_view_token_holds_its_worlds_grants_and_fits_the_frame_at_any_account_
     );
     assert_eq!((status, got["refused"].as_str()), (400, Some("world")));
 }
+
+/// #9081 (its read): a resident the cutover brought over has its world only in the accounts store
+/// (`imported_souls_v1`), no pairing row: its grant is in that world's view token, and no other world's.
+#[test]
+fn i9081_an_imported_resident_is_in_its_worlds_view_token_alone() {
+    use crate::accounts::serve::{App, now, run};
+    use crate::accounts::start::TEST_ISSUER;
+    use crate::accounts::view::ViewKey;
+    use serde_json::json;
+    use std::sync::Arc;
+    let (pairing, tokens) = store();
+    let path = tokens.with_file_name("accounts.sqlite");
+    let accounts = crate::accounts::store::Store::open(&path).unwrap();
+    let a = accounts.sign_in(TEST_ISSUER, "first", now()).unwrap();
+    let (resident, grant) = (
+        format!("{}:0", "04".repeat(16)),
+        format!("soul-{}-0", "04".repeat(16)),
+    );
+    accounts.own(&a.account, &grant, None).unwrap();
+    let (_, paired) = pair_in(&pairing, &a.account, "world-b");
+    accounts.own(&a.account, &paired, None).unwrap();
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE imported_souls_v1(world TEXT,old_soul TEXT,soul TEXT); CREATE TABLE souls_v1(soul TEXT,account_id TEXT,name TEXT,description TEXT);").unwrap();
+        db.execute(
+            "INSERT INTO imported_souls_v1 VALUES('world-a','s_old',?1)",
+            params![resident],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO souls_v1 VALUES(?1,?2,'Resident','')",
+            params![resident, a.account],
+        )
+        .unwrap();
+    }
+    let app = Arc::new(App {
+        store: accounts,
+        verifier: None,
+        test_sign_in: true,
+        view_key: Some(ViewKey::new(&[1; 32])),
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || run(listener, app));
+    let owned = |world: &str| -> Vec<String> {
+        let (status, got) = served(
+            &addr,
+            "/v1/account/view-token",
+            None,
+            &json!({"name": "first", "world": world}),
+        );
+        assert_eq!(status, 200, "{got}");
+        got["owned"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["grant"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        owned("world-a"),
+        [grant.clone()],
+        "the resident, in its world"
+    );
+    assert_eq!(
+        owned("world-b"),
+        [paired.clone()],
+        "the paired Soul alone, in its world"
+    );
+}
+
+/// #9081 (its read): an account may hold more Souls than one world's view token holds within the gateway's frame only
+/// with `DIRECTORYD_SOULS_PER_ACCOUNT` raised; the directory then warns at its start, naming both numbers, and limits
+/// nothing. The count is the token's own: that many Souls and a creator grant sign in within the frame, one more does not.
+#[test]
+fn i9081_a_soul_limit_past_one_worlds_token_is_warned_of_and_limits_nothing() {
+    use crate::accounts::view::{ViewKey, grant_text, souls_in_a_frame};
+    use replica::encode::{Name, Value, encode};
+    use replica::ids::{Id, Scope};
+    let frame = replica::intent_decode::LIMITS.frame_bytes as usize;
+    let fits = souls_in_a_frame(frame);
+    let key = ViewKey::new(&[1; 32]);
+    let sign_in = |n: usize| {
+        let mut grants: Vec<String> = (0..n)
+            .map(|_| grant_text("soul", Id::new(Scope(random::<16>()), 0).unwrap()))
+            .collect();
+        grants.push(grant_text(
+            "creator",
+            Id::new(Scope(random::<16>()), 0).unwrap(),
+        ));
+        let token = key.mint(&grants, 1_900_000_000);
+        encode(&Value::Map(
+            [(1, Value::Text(Name::new(&token).unwrap()))].into(),
+        ))
+        .unwrap()
+        .len()
+    };
+    assert!(
+        sign_in(fits) <= frame,
+        "{fits} Souls: {} bytes",
+        sign_in(fits)
+    );
+    assert!(
+        sign_in(fits + 1) > frame,
+        "{} Souls: {} bytes",
+        fits + 1,
+        sign_in(fits + 1)
+    );
+    let (mut p, _) = store();
+    assert_eq!(p.view_token_warning(), None, "the default, {}", p.soul_cap);
+    p.soul_cap = fits + 1;
+    let warned = p.view_token_warning().expect("a warning");
+    assert!(
+        warned.contains(&format!("is {}", fits + 1))
+            && warned.contains(&format!("holds {fits} Souls")),
+        "{warned}"
+    );
+}

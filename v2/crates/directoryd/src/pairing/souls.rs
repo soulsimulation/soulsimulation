@@ -606,12 +606,14 @@ impl Pairing {
     /// Which of `grants` are Souls' that a view token for `world` leaves out, under one hold of the store: a retired
     /// Soul's (#9071: the account's grants are never deleted, so a token that named every Soul an account ever had
     /// outgrew the gateway's sign-in frame), and with a world, a Soul's that is paired for other worlds only (#9081: a
-    /// token for every world grew with the account). A Soul whose world was never said (its request named none) is in
-    /// every world's token: the directory cannot tell which world has it.
+    /// token for every world grew with the account). `imported` gives the worlds a resident was brought over to by the
+    /// cutover (`imported_souls_v1`, in the accounts store), which has no pairing row here. A Soul whose world was never
+    /// said (its request named none, and no import) is in every world's token: the directory cannot tell which has it.
     pub fn left_out_of_view<'a>(
         &self,
         grants: impl IntoIterator<Item = &'a str>,
         world: Option<&str>,
+        imported: &std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     ) -> Result<std::collections::BTreeSet<String>, &'static str> {
         let db = self.db.lock().expect("the store");
         let mut retired = store(db.prepare_cached(
@@ -628,7 +630,11 @@ impl Pairing {
                 Some(w) => {
                     let mut theirs =
                         store(worlds.query_map(params![g], |r| r.get::<_, String>(0)))?;
-                    let (mut any, mut here) = (false, false);
+                    let brought = imported.get(g);
+                    let (mut any, mut here) = (
+                        brought.is_some_and(|b| !b.is_empty()),
+                        brought.is_some_and(|b| b.contains(w)),
+                    );
                     for t in theirs.by_ref() {
                         any = true;
                         here |= store(t)? == w;

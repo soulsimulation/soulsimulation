@@ -1113,17 +1113,41 @@ fn route(req: &Request, app: &App) -> (u16, Value, String) {
     // #9071: a retired Soul's grant stays on the account for good; it leaves the token, which otherwise grew with every
     // Soul the account ever had until the gateway refused its sign-in frame (1009) and every card said World unavailable.
     // #9081: so does a Soul of another world, when the page names its own.
-    let owned = match &app.pairing {
-        Some(p) => {
-            match p.left_out_of_view(owned.iter().map(|(g, _)| g.as_str()), world.as_deref()) {
-                Ok(left) => owned
-                    .into_iter()
-                    .filter(|(g, _)| !left.contains(g))
-                    .collect(),
-                Err(_) => return refuse(500, "store"),
+    // A resident the cutover brought over is in its world's token by its import's world (`imported_souls_v1`).
+    let mut imported =
+        std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
+    if world.is_some() {
+        match app.store.imported_souls(&a.account) {
+            Ok(rows) => {
+                for (grant, w, ..) in rows {
+                    imported.entry(grant).or_default().insert(w);
+                }
             }
+            Err(_) => return refuse(500, "store"),
         }
-        None => owned,
+    }
+    let owned = match &app.pairing {
+        Some(p) => match p.left_out_of_view(
+            owned.iter().map(|(g, _)| g.as_str()),
+            world.as_deref(),
+            &imported,
+        ) {
+            Ok(left) => owned
+                .into_iter()
+                .filter(|(g, _)| !left.contains(g))
+                .collect(),
+            Err(_) => return refuse(500, "store"),
+        },
+        None => owned
+            .into_iter()
+            .filter(|(g, _)| {
+                world.as_deref().is_none_or(|w| {
+                    imported
+                        .get(g)
+                        .is_none_or(|b| b.is_empty() || b.contains(w))
+                })
+            })
+            .collect(),
     };
     // Signed in and owning nothing yet is a normal state (a new person, or one whose Souls stayed behind): no token,
     // and no error for the page to show or retry on.
