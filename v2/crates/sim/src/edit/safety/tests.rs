@@ -849,6 +849,16 @@ fn i8844_a_box_over_a_body_in_a_place_its_thing_lists_no_point_for_is_refused() 
             .collect::<Vec<_>>(),
         vec![(IN_USE, sitter.soul, Some((stage, Use::In)))]
     );
+    // Named where she sits, never at the stage's origin: its floor, the point there and the place.
+    assert_eq!(
+        (v[0].node, v[0].at, v[0].slot, v[0].place_unknown),
+        (g, place, Some(2), false)
+    );
+    let said = v[0].text();
+    assert!(
+        said.contains("place 2, at node") && said.contains("(-2.00, -10.00) m"),
+        "{said}"
+    );
     // Over the stage's origin, 3 m from her: no business of hers.
     let c = crate_at(&mut w, at);
     assert_eq!(
@@ -865,6 +875,12 @@ fn i8844_a_box_over_a_body_in_a_place_its_thing_lists_no_point_for_is_refused() 
     assert_eq!(
         v.iter().map(|u| (u.name, u.thing)).collect::<Vec<_>>(),
         vec![(IN_USE, Some((stage, Use::In)))]
+    );
+    assert!(v[0].place_unknown, "{v:?}");
+    assert!(
+        v[0].text().contains("place 2, where it sits not known"),
+        "{}",
+        v[0].text()
     );
     let c = crate_at(&mut w, Vec3::new(at.x + 25 * M, 0, at.z));
     assert_eq!(w.check(creator(), vec![c], &[unknown]).1, vec![]);

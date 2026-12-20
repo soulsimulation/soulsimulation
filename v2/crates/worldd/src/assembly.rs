@@ -1310,9 +1310,9 @@ struct Other {
 /// carriers can stand at different ones. A moving one is where its last sample has carried it since. One that lies, or
 /// is in a slot (seated, lying or riding), reaches its whole height and its radius from its node, whichever way it lies
 /// and wherever along it its node is; any other its radius. A seated one is where [`sim::setdown::body_on`] has it
-/// (#8844: its slot's point from the thing or, where the thing lists none, from its entry). None when a body cannot be
-/// placed (no point for its slot, or a thing it is on away on its own course) or the controller has none such: no new
-/// point is taken then, never a guess.
+/// (#8844: its slot's point from the thing or, where the thing lists none, from its entry); one on a thing away on its
+/// own course (a balloon aloft) is far from any put and left out. None when a body cannot be placed (no point for its
+/// slot) or the controller has none such: no new point is taken then, never a guess.
 fn others(
     tree: &Tree,
     ground: Id,
@@ -1341,8 +1341,10 @@ fn others(
                     node: thing,
                     slot: n.slot(),
                 };
+                // On a thing away on its own course (a balloon aloft): nowhere near the put, never where the tree
+                // placed the thing; left out, so one rider stops no crew.
                 if sim::setdown::carried_away(tree, frame, now) {
-                    return None;
+                    continue;
                 }
                 let points = |t: Id, k: u64| (around.points)(tree, t, k);
                 let local =
@@ -6515,6 +6517,9 @@ mod tests {
         /// A holder's slot (a seat), and one whose point the holder does not state, so nothing says where it is.
         Slot,
         SeatOfNoPoint,
+        /// #8844 review: the same, the holder on its own course and away from where the tree placed it (a balloon
+        /// aloft): where its rider is is nowhere near the put.
+        Aloft,
     }
 
     #[test]
@@ -6790,10 +6795,26 @@ mod tests {
             let point = Value::Array(vec![Value::Array(row.map(int).to_vec())]);
             let fields = match rests {
                 Rests::Slot => BTreeMap::from([(sim::ground::scene::F_SLOTS, point)]),
+                Rests::Aloft => {
+                    use replica::schedule::course::{Course, Shape, Station};
+                    // Between two stations far from where it was placed, under way from the start.
+                    let station = |x| Station {
+                        at: Vec3::new(x, 0, 0),
+                        dwell: 10_000_000,
+                    };
+                    let course = Course {
+                        stations: vec![station(-500_000_000), station(-400_000_000)],
+                        shape: Shape::ThereAndBack,
+                        speed: 1_000_000,
+                        t0: 0,
+                        within: 1_000_000_000,
+                    };
+                    BTreeMap::from([(replica::schedule::F_COURSE, course.to_value())])
+                }
                 _ => BTreeMap::new(),
             };
             let (slot, support) = match rests {
-                Rests::Slot | Rests::SeatOfNoPoint => (Some(7), Support::Slot),
+                Rests::Slot | Rests::SeatOfNoPoint | Rests::Aloft => (Some(7), Support::Slot),
                 _ => (
                     None,
                     Support::Surface {
@@ -7927,6 +7948,33 @@ mod tests {
             at(room - 1),
             room,
             "a place whose entry gives its point",
+        );
+    }
+
+    /// #8844 review: a body on a thing away on its own course (a balloon aloft) is left out of the bodies round a put:
+    /// placed where the tree has the thing, right by the crew, it would hold up the step; read as not known, every step
+    /// of every crew on its ground. It stops neither: the put takes the plain step, as with nobody there.
+    #[test]
+    fn i8844_a_rider_aloft_stops_no_crew() {
+        let (span, feet, _) = STUCK;
+        let line = [1_000_000, 0];
+        let at = Vec3 {
+            y: 450_000,
+            ..beyond(2_310_000 - 1, 0)
+        };
+        let mut w = PutWorld::resting(sim::ground::scene::GROUND, at, line, Rests::Aloft);
+        let walks = w.put(span, feet).expect("a rider aloft is in nobody's way");
+        let mut clear = PutWorld::resting(
+            sim::ground::scene::GROUND,
+            Vec3::new(900_000_000, 0, 900_000_000),
+            line,
+            Rests::Ground,
+        );
+        let plain = clear.put(span, feet).expect("nobody near");
+        assert_eq!(
+            w.ends(feet, &walks),
+            clear.ends(feet, &plain),
+            "the plain step"
         );
     }
 

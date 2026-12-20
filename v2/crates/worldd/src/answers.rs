@@ -12172,8 +12172,6 @@ pub fn start<S: Storage + 'static>(
     // #7353: the checker's thread judges a load's landing off the clock before it goes down.
     let judges = edits.is_some();
     let defined_seen = definition_basis(world.tree());
-    // #8844: where the entries put a seated body, for the walkers' host
-    let seat_entries = Arc::clone(&engine_entries);
     let build = move || Clock {
         #[cfg(any(test, debug_assertions))]
         form_committed: cfg.form_committed.take(),
@@ -12391,12 +12389,9 @@ pub fn start<S: Storage + 'static>(
                 match made {
                     Ok(mut b) => {
                         b.closed = Arc::clone(&c.closed);
-                        // #8844: a body seated in a place its thing lists no point for is where the entries put it
-                        let entries = Arc::clone(&seat_entries);
-                        b.runner.slot_points =
-                            Some(Arc::new(move |t: &replica::tree::Tree, thing, slot| {
-                                crate::edit_places::point_of(t, &entries, thing, slot)
-                            }));
+                        // #8844: a body seated in a place its thing lists no point for is where the engine's entries
+                        // put it, as they are at each tick: a kind a creator re-places is read at once.
+                        b.runner.slot_points = c.engine.as_ref().map(Engine::slot_points);
                         let at = body_start;
                         b.begin(at);
                         // A free-running clock waits at most a tenth of a tick for each planner batch (K18b); a
@@ -18608,6 +18603,7 @@ mod commit_verdict_tests {
             at: who[0].pose.position,
             thing: None,
             slot: None,
+            place_unknown: false,
         }];
         assert!(
             !set_down_on_the_clock(&in_the_way),

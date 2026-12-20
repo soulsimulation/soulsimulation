@@ -1417,8 +1417,12 @@ pub struct Unsafe {
     pub node: Id,
     pub at: Vec3,
     pub thing: Option<(Id, Use)>,
-    /// The slot of `thing` the body is held in, when the refusal is about that place's way out (#8000).
+    /// The slot of `thing` the body is held in, when the refusal is about that place's way out (#8000), or about what
+    /// fills that place (#8844: `node` and `at` are then where the place is, on its floor).
     pub slot: Option<u64>,
+    /// #8844: where the body sits in `thing` is not known (its slot has no point anywhere): the refusal says so, and
+    /// `node` and `at` are only its pose.
+    pub place_unknown: bool,
 }
 
 /// Micrometres as metres to the centimetre.
@@ -1441,11 +1445,16 @@ impl Unsafe {
         match (self.name, self.thing) {
             (IN_USE, Some((t, how))) => {
                 let t = show(t);
-                let (how, place) = match how {
+                let (how, place) = match (how, self.slot) {
+                    // #8844: where it sits, and in which place, or that where it sits is not known.
+                    (Use::In, Some(n)) if self.place_unknown => {
+                        ("is in", format!(", place {n}, where it sits not known"))
+                    }
+                    (Use::In, Some(n)) => ("is in", format!(", place {n}, at {place}")),
                     // Its pose is in the thing's frame: the thing is the place.
-                    Use::In => ("is in", String::new()),
-                    Use::On => ("rests on", format!(", on {place}")),
-                    Use::Holds => ("holds", format!(", on {place}")),
+                    (Use::In, None) => ("is in", String::new()),
+                    (Use::On, _) => ("rests on", format!(", on {place}")),
+                    (Use::Holds, _) => ("holds", format!(", on {place}")),
                 };
                 format!(
                     "Soul {soul} {how} {t}{place}; fix: leave {t} as it is until the Soul is done with it, or edit \

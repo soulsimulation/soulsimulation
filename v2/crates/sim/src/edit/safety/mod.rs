@@ -763,14 +763,7 @@ fn filled_near(
             }
         }
     }
-    // Each floor's frame, for a seat on it however far its thing's origin is (a few floors; read off the clock thread).
-    for &(patch, _) in places.values() {
-        frames.entry(patch).or_insert_with(|| {
-            before
-                .handle(patch)
-                .and_then(|h| xform_to(before, h, gb).ok())
-        });
-    }
+    // `frames` holds every floor a thing stands on: each place's patch was read above, near the boxes or not.
     let unlisted = Unlisted {
         new,
         listed,
@@ -930,6 +923,7 @@ impl Guard {
                 at,
                 thing,
                 slot: None,
+                place_unknown: false,
             })
         };
         if frame.slot.is_some() && self.touched.contains(&frame.node) {
@@ -963,6 +957,7 @@ impl Guard {
                         at: r.here.point,
                         thing: Some((frame.node, Use::In)),
                         slot: Some(slot),
+                        place_unknown: false,
                     });
                 }
             } else if let Some(&(patch, p)) = s.places.get(&frame.node)
@@ -978,6 +973,7 @@ impl Guard {
                         at: p,
                         thing: None,
                         slot: None,
+                        place_unknown: false,
                     });
                 }
             }
@@ -986,22 +982,41 @@ impl Guard {
                 return fail(IN_USE, Some((frame.node, Use::In)));
             }
             // #8844: where the world's seats hold it, however far its thing's origin: in use when a new box meets it
-            // there. Held by no seat, in a slot its thing lists no point for, on a thing near a new box: where it is is
-            // not known, and it is in use too, never passed over.
+            // there, named with that place (its floor and point there, its slot). Held by no seat, in a slot its thing
+            // lists no point for, on a thing near a new box: where it is is not known, and it is in use too, saying
+            // so; never passed over.
             let u = &s.unlisted;
             let here = w
                 .rise
                 .as_ref()
                 .map(|r| &r.here)
                 .filter(|h| h.thing == frame.node);
-            let at = here.and_then(|h| u.frames.get(&h.floor)?.as_ref()?.point(h.point).ok());
-            let unknown = || {
-                u.listed
-                    .get(&frame.node)
-                    .is_some_and(|l| !l.contains(&slot))
+            let on = here.and_then(|h| {
+                let p = u.frames.get(&h.floor)?.as_ref()?.point(h.point).ok()?;
+                Some((h, p))
+            });
+            let in_use = |node, at, place_unknown| {
+                Some(Unsafe {
+                    name: IN_USE,
+                    soul: w.soul,
+                    node,
+                    at,
+                    thing: Some((frame.node, Use::In)),
+                    slot: Some(slot),
+                    place_unknown,
+                })
             };
-            if at.map_or_else(unknown, |p| meets(&u.new, p)) {
-                return fail(IN_USE, Some((frame.node, Use::In)));
+            match on {
+                Some((h, p)) if meets(&u.new, p) => return in_use(h.floor, h.point, false),
+                Some(_) => {}
+                None if u
+                    .listed
+                    .get(&frame.node)
+                    .is_some_and(|l| !l.contains(&slot)) =>
+                {
+                    return in_use(frame.node, at, true);
+                }
+                None => {}
             }
             return None;
         }

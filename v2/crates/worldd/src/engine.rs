@@ -764,6 +764,11 @@ pub struct Engine {
     /// The world's entries by kind ([`Engine::with_loads`]): a seat's slots, which a touch reaches a seated body at.
     /// The world's one shared library (M13, #5512).
     entries: Arc<Json>,
+    /// #8844 review: the same entries behind one handle that every reader of a seated body's place shares
+    /// ([`Engine::slot_points`]). It is set again with them, so the walkers' follower guard and a give read a kind a
+    /// creator re-places at once, and a restart's activities read them as the built ones did. Written and read on the
+    /// clock thread only.
+    seat_entries: Arc<std::sync::RwLock<Arc<Json>>>,
     /// Each lifted carry whose front has walked (`v2/docs/moving-group.md` rule 3): its front, which leads, the
     /// front's latest walk, and the turn that walk takes the crew through, if any. While the carry lasts its other
     /// carriers keep their places from the front, by follow orders `crate::answers` keeps ([`Engine::carry_follows`]).
@@ -2079,17 +2084,27 @@ impl Engine {
         self
     }
 
+    /// #8844: a slot's point as the world's entries give it whenever it is asked ([`crate::edit_places::point_of`]),
+    /// for a body seated in a place its thing lists no point for: what a give, and the walkers' follower guard, read it
+    /// by. It reads the engine's entries as they are then (`seat_entries`), never a copy of them as they were.
+    pub fn slot_points(&self) -> Arc<sim::setdown::SlotPoints> {
+        let handle = Arc::clone(&self.seat_entries);
+        Arc::new(move |t: &Tree, thing, slot| {
+            let entries = Arc::clone(&handle.read().unwrap_or_else(|e| e.into_inner()));
+            crate::edit_places::point_of(t, &entries, thing, slot)
+        })
+    }
+
     fn update_loads(&mut self, entries: &Arc<Json>, stated: Stated) {
         let rules = [&mut self.rules, &mut self.activities.rules];
         for (rules, filled) in rules.into_iter().zip(self.held_filled.iter_mut()) {
             held_in_hands(&mut rules.kinds, entries, filled);
         }
         self.entries = Arc::clone(entries);
-        // #8844: a give reaches a taker seated where the entries put it
-        let given = Arc::clone(entries);
-        self.activities.slot_points = Some(Arc::new(move |t: &Tree, thing, slot| {
-            crate::edit_places::point_of(t, &given, thing, slot)
-        }));
+        // #8844: every reader of a seated body's place reads these entries from now on.
+        *self.seat_entries.write().unwrap_or_else(|e| e.into_inner()) = Arc::clone(entries);
+        // A give reaches a taker seated where the entries put it.
+        self.activities.slot_points = Some(self.slot_points());
         self.held_boxes = crate::assembly::held_box_kinds(entries);
         self.closed = crate::assembly::closed_kinds(entries);
         self.loads = stated.loads;
@@ -2373,6 +2388,7 @@ impl Engine {
             waiting: BTreeMap::new(),
             found: BTreeMap::new(),
             entries: Arc::new(Json::Null),
+            seat_entries: Arc::new(std::sync::RwLock::new(Arc::new(Json::Null))),
             led: BTreeMap::new(),
             broke: BTreeMap::new(),
             broke_said: BTreeMap::new(),
@@ -2764,6 +2780,8 @@ impl Engine {
         if let Some(e) = &self.joining {
             self.activities.structure = sim::structure::Structure::from_entries(e);
         }
+        // #8844 review: the restored activities give to a seated taker as the built ones did.
+        self.activities.slot_points = Some(self.slot_points());
         self.steered = crate::carrier::restore(live, slots)?;
         // 0.135 C3: a carry is not stored, so a load still riding its carry is set down at the first tick.
         for a in self.activities.ids() {
@@ -12011,6 +12029,77 @@ mod body_in_the_way {
         let e = e.with_loads(&Arc::new(entries));
         assert!(e.asm.is_none(), "no assembly");
         assert_eq!(e.closed, BTreeSet::from(["test:crate".to_owned()]));
+    }
+
+    /// #8844 review: the place a stage gives a body in its spot is read from the engine's entries as they are when it is
+    /// asked. A creator re-places the kind (the spot 1 m further along): the handle the walkers' follower guard was given
+    /// at the start reads the new place, with no restart. And a restart's activities, which a give reads the seated
+    /// taker's place by, read it too (before, a restart left them none, so every give to such a taker was refused).
+    #[test]
+    fn i8844_a_seated_bodys_place_is_read_from_the_entries_as_they_are_now() {
+        use replica::rules::json::{Value as J, parse};
+        let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
+        let rules = Rules {
+            kinds: BTreeMap::new(),
+            souls: BTreeSet::new(),
+            audiences: BTreeMap::new(),
+            plain: Default::default(),
+        };
+        let mut f = parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
+        let J::Obj(top) = &mut f else { panic!("facts") };
+        for (key, value) in top.iter_mut() {
+            match (key.as_str(), value) {
+                ("kinds", J::Arr(a)) => a.push(
+                    parse(&format!(
+                        r#"{{"ref":"core-stage@1","hash":"{:064x}","name":"core:stage","form":"point","layer":"solid","door":false,"mesh":false,"slots":2}}"#,
+                        0x8844
+                    ))
+                    .unwrap(),
+                ),
+                ("things", J::Arr(a)) => a.push(
+                    parse(r#"{"id":"stage","def":"core-stage@1","ref":"core-stage@1","parent":null,"pose":[0,0,-6000,0],"world":[0,0,-6000,0],"scale_ppm":1000000,"name":"stage"}"#)
+                        .unwrap(),
+                ),
+                _ => {}
+            }
+        }
+        let im = import_eden::load(&f.to_json()).expect("the world loads");
+        let (tree, stage) = (im.tree, im.nodes["stage"]);
+        let entry = |x: i64| {
+            parse(&format!(
+                r#"{{"eden:stage": {{"format": "souls-entry/1", "kind": "eden:stage", "owner": "thing",
+                    "points": {{"steps": {{"role": "stand", "at_mm": [0, 0, 3300], "yaw_mdeg": 180000}}}},
+                    "slots": {{"spot_1": {{"admits": "body", "most": 1, "at_mm": [{x}, 940, 1800], "stand": "steps"}}}}}}}}"#
+            ))
+            .unwrap()
+        };
+        let mut e = Engine::new(
+            Header::read(&fixture).unwrap(),
+            rules,
+            Vec::new(),
+            Scope([8; 16]),
+        )
+        .with_loads(&Arc::new(entry(-3_150)));
+        let guard = e.slot_points();
+        let at = |points: &sim::setdown::SlotPoints| points(&tree, stage, 1).map(|g| g.at.x);
+        assert_eq!(at(&*guard), Some(-3_150_000), "where the entry puts it");
+        // Re-placed, as a creator's definition does: the guard's handle reads the new place at once.
+        let moved = Arc::new(entry(-2_150));
+        e.update_loads(&moved, Stated::for_tree(&moved, &tree));
+        assert_eq!(
+            at(&*guard),
+            Some(-2_150_000),
+            "the new place, with no restart"
+        );
+        // Restarted: the activities a give reads still have it.
+        e.restore(&tree, &mut Controller::new(), &mut Slots::new())
+            .expect("restored");
+        let give = e
+            .activities
+            .slot_points
+            .clone()
+            .expect("a restart's activities read the entries");
+        assert_eq!(at(&*give), Some(-2_150_000), "a give after a restart");
     }
 
     /// #8998: the points aside a held crew is told are only those whose carriers' way passes clear of every other body:
