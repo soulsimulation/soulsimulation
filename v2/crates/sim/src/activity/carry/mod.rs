@@ -1971,30 +1971,34 @@ pub const LIFT_ADVICE_MARGIN: i64 = crate::spots::ARRIVED;
 
 /// Where the back and the front carrier of `load` stand on the plan (µm) to lift it from where it lies, its carry's
 /// node at `from`, when that is worth saying (#8961: carriers off its line bring it between them, onto what is beside
-/// it): at [`Load::places`] along it, each where a standard body stands clear of `fixed` (the octagon within its disc,
-/// in a walking body's heights: no post or wall where it would stand), and the load lifted from there, grown by
+/// it): at [`Load::places`] along it, each where a standing body keeps its ground clear of `fixed` (the octagon
+/// within [`END_CLEAR`]'s disc, in a walking body's heights: no post or wall where it would stand), and the load lifted from there, grown by
 /// [`LIFT_ADVICE_MARGIN`], meeting nothing. None otherwise. Only the boxes are read, not the ground under the places.
 fn lift_advice(fixed: &Fixed, load: &Load, from: (Vec3, Quat), floor: i64) -> R<Option<[Xz; 2]>> {
     let Some([back, front]) = lift_stations(load, from)? else {
         return Ok(None);
     };
-    // A standard body's disc there, as the octagon within it: a square and the same square turned an eighth.
-    let r = crate::ground::HUMAN_RADIUS * 1000;
-    let s = r * 707 / 1000;
-    let body = |p: Xz| -> [Quad; 2] {
+    // The ground a standing body keeps from a box ([`END_CLEAR`]: a standard body's radius and the walk's margin), as
+    // the regular octagon within that disc, its corners on it at 22.5° and every 45° after: as three quads, a middle
+    // band and a cap either side of it. Nearer than its sides (0.92 of the disc) there is no box, so none within a
+    // body's own radius either.
+    let (c, n) = (END_CLEAR * 924 / 1000, END_CLEAR * 383 / 1000);
+    let body = |p: Xz| -> [Quad; 3] {
+        let v = [
+            [c, n],
+            [n, c],
+            [-n, c],
+            [-c, n],
+            [-c, -n],
+            [-n, -c],
+            [n, -c],
+            [c, -n],
+        ]
+        .map(|d| [p[0] + d[0], p[1] + d[1]]);
         [
-            [
-                [p[0] - s, p[1] - s],
-                [p[0] + s, p[1] - s],
-                [p[0] + s, p[1] + s],
-                [p[0] - s, p[1] + s],
-            ],
-            [
-                [p[0] + r, p[1]],
-                [p[0], p[1] + r],
-                [p[0] - r, p[1]],
-                [p[0], p[1] - r],
-            ],
+            [v[0], v[1], v[2], v[3]],
+            [v[0], v[3], v[4], v[7]],
+            [v[4], v[5], v[6], v[7]],
         ]
     };
     if [back, front]

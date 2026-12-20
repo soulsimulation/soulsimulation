@@ -380,7 +380,7 @@ fn beside(
         })
         .max()
         .unwrap();
-    let l = load.half_length + 100_000;
+    let l = load.half_length;
     let part = [
         [-l, w + near],
         [l, w + near],
@@ -435,8 +435,9 @@ fn a_lift_onto_what_is_beside_it_names_where_to_lift_it_from() {
     }
 }
 
-/// #8961 (review): a place where a body cannot stand (a post there) is never named; the next is to clear the way.
-/// Fails on fe4e77f294, which named the place the post stands on.
+/// #8961 (review): a place where a body cannot stand (a post there, or a box off an axis nearer than the 0.34 m a
+/// standing body keeps) is never named; the next is to clear the way. Fails on fe4e77f294, which named the place the
+/// post stands on, and on 76e0c646c2, which named the place the box is beside.
 #[test]
 fn a_lift_advises_no_place_a_body_cannot_stand_on() {
     let generic = Load::of(&held_at_its_sides([2400, 80, 60], 40)).expect("a load");
@@ -455,6 +456,18 @@ fn a_lift_advises_no_place_a_body_cannot_stand_on() {
         assert!(
             why.detail.ends_with("; next: clear what is in its way"),
             "{}",
+            why.detail
+        );
+        // A box whose corner is 250 mm from the place at 22.5° off an axis: within the ground a standing body keeps
+        // (0.34 m), where two squares, one turned an eighth, leave a notch (they reach 0.765 of their radius there).
+        let k = [250_000 * 924 / 1000, 250_000 * 383 / 1000];
+        let c = [front[0] + k[0], front[1] + k[1]];
+        let notch = rect(c[0], c[1], c[0] + 200_000, c[1] + 200_000);
+        let (from, to, fixed) = beside(&load, lay, 200_000, [0, 3 * M], vec![notch]);
+        let why = lift_way(&fixed, &load, from, to, 0).expect_err("refused");
+        assert!(
+            why.detail.ends_with("; next: clear what is in its way"),
+            "a box in a notch: {}",
             why.detail
         );
     }
