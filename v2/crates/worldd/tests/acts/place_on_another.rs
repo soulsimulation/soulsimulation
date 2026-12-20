@@ -1386,80 +1386,138 @@ fn i8901_a_set_down_onto_a_hidden_thing_is_answered_as_not_there() {
     assert_eq!(down(false, false, never).0.err(), Some(gone(never)));
 }
 
+/// The first walker's crew with the second (a carry proposed on the ground, both joined, started) in N2's test world,
+/// with the plank in a closed locker owned by both walkers' Souls when `owned`, and kept private to the second walker
+/// when `private`: the world, its walkers' clients, the crew, and the world as built.
+fn crew_by_a_locker(owned: bool, private: bool) -> (Run, Client, Client, Id, Replica) {
+    let locker = id(150);
+    let mut changes: Vec<_> = built()
+        .into_iter()
+        .filter(|(_, c)| !matches!(c, Change::Create { node, .. } if *node == plank()))
+        .collect();
+    changes.push(create(
+        locker,
+        LOCKER,
+        ground(),
+        Vec3::new(at2().x + 1_350_000, 0, at2().z),
+    ));
+    let mut plank_in = inside(plank(), PLANK, locker, 1);
+    if let Change::Create { fields, .. } = &mut plank_in.1
+        && private
+    {
+        fields.insert(replica::who_may::F_OWNER, w2().to_value());
+        fields.insert(replica::who_may::F_ACCESS, Value::Uint(2));
+    }
+    changes.push(plank_in);
+    if owned {
+        for (who, link) in [(w1(), id(151)), (w2(), id(152))] {
+            changes.push((
+                locker,
+                Change::Link {
+                    link,
+                    ty: Name::new(replica::audience::OWNS).unwrap(),
+                    ends: [who, locker],
+                    owner: replica::world_model::End::Second,
+                    audience: Audience::Everyone,
+                },
+            ));
+        }
+    }
+    let made = world_of(zone_place(), changes);
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
+    cfg.engine = Some((
+        tree_rules(),
+        vec![activity(CARRY, ["test:front", "test:back"])],
+    ));
+    let (run, mut a, mut b) = serve_world(
+        &format!("i8901-crew-{owned}-{private}"),
+        made.frozen(),
+        with_these(),
+        cfg,
+        Mem::with(Vec::new()),
+    );
+    let proposed = a
+        .act(
+            "activity:propose",
+            Some(ground()),
+            p(&[(1, Value::Text(name(&fullname(CARRY))))]),
+        )
+        .expect("proposed");
+    let carry = run.created(&proposed, CARRY);
+    let role = |r: &str| p(&[(1, Value::Text(name(r)))]);
+    a.act("activity:join", Some(carry), role("test:front"))
+        .expect("the front joins");
+    b.act("activity:join", Some(carry), role("test:back"))
+        .expect("the back joins");
+    a.act("activity:start", Some(carry), BTreeMap::new())
+        .expect("started");
+    (run, a, b, carry, made)
+}
+
+/// One act by `c` and its answer: the refusal's name and words.
+fn asked(c: &mut Client, verb: &str, on: Id, args: BTreeMap<u64, Value>) -> Result<(), (String, String)> {
+    let got = c.act(verb, Some(on), args);
+    let words = c.detail().unwrap_or_default();
+    println!("#8901 {verb} on {}: {got:?} {words}", replica::world_model::show(on));
+    got.map(|_| ()).map_err(|e| (e, words))
+}
+
 /// #8901, the second path's engine verbs: a crew's `carry:lift` of a plank kept from its Souls in a closed locker is
-/// answered as a thing not in the world, and the plank stays where it is. On main the crew lifted it out of the locker.
-/// The locker's owner's crew is never so answered.
+/// answered as a thing not in the world, and the plank stays where it is; so is one kept private to another as well,
+/// not `object.private`, which would say it is there. On main the lift was judged on the plank
+/// (`carry-grip-out-of-reach`, "not on the floor its carriers stand on"), and the private one answered
+/// `object.private`. The locker's owners' crew is never so answered.
 #[test]
 fn i8901_a_lift_of_a_hidden_load_is_answered_as_not_there() {
-    let lift = |owned: bool| {
-        let locker = id(150);
-        let mut changes: Vec<_> = built()
-            .into_iter()
-            .filter(|(_, c)| !matches!(c, Change::Create { node, .. } if *node == plank()))
-            .collect();
-        changes.push(create(
-            locker,
-            LOCKER,
-            ground(),
-            Vec3::new(at2().x + 1_350_000, 0, at2().z),
-        ));
-        changes.push(inside(plank(), PLANK, locker, 1));
-        if owned {
-            for who in [w1(), w2()] {
-                changes.push((
-                    locker,
-                    Change::Link {
-                        link: if who == w1() { id(151) } else { id(152) },
-                        ty: Name::new(replica::audience::OWNS).unwrap(),
-                        ends: [who, locker],
-                        owner: replica::world_model::End::Second,
-                        audience: Audience::Everyone,
-                    },
-                ));
-            }
-        }
-        let made = world_of(zone_place(), changes);
-        let mut cfg = Config::new(LINEAGE, 1);
-        cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
-        cfg.engine = Some((
-            tree_rules(),
-            vec![activity(CARRY, ["test:front", "test:back"])],
-        ));
-        let (run, mut a, mut b) = serve_world(
-            &format!("i8901-lift-{owned}"),
-            made.frozen(),
-            with_these(),
-            cfg,
-            Mem::with(Vec::new()),
-        );
-        let proposed = a
-            .act(
-                "activity:propose",
-                Some(ground()),
-                p(&[(1, Value::Text(name(&fullname(CARRY))))]),
-            )
-            .expect("proposed");
-        let carry = run.created(&proposed, CARRY);
-        let role = |r: &str| p(&[(1, Value::Text(name(r)))]);
-        a.act("activity:join", Some(carry), role("test:front"))
-            .expect("the front joins");
-        b.act("activity:join", Some(carry), role("test:back"))
-            .expect("the back joins");
-        a.act("activity:start", Some(carry), BTreeMap::new())
-            .expect("started");
-        let got = a.act("carry:lift", Some(carry), p(&[(1, plank().to_value())]));
-        let words = a.detail();
+    let lift = |owned: bool, private: bool| {
+        let (run, mut a, _b, carry, made) = crew_by_a_locker(owned, private);
+        let got = asked(&mut a, "carry:lift", carry, p(&[(1, plank().to_value())]));
         let on = parent(&run.replay_on(made), plank()).0;
         run.stop();
-        println!("#8901 lift a plank in a locker, owned {owned}: {got:?} {words:?}, on {on:?}");
-        (got, words, on)
+        (got, on)
     };
-    let (got, words, on) = lift(false);
-    assert_eq!(got, Err("thing-missing".to_owned()));
-    assert_eq!(words, Some(gone(plank()).1));
+    let (got, on) = lift(false, false);
+    assert_eq!(got.err(), Some(gone(plank())));
     assert_eq!(on, Some(id(150)), "it stays in the locker");
-    let (got, _, _) = lift(true);
-    assert_ne!(got, Err("thing-missing".to_owned()), "the owners' crew");
+    let (got, _) = lift(false, true);
+    assert_eq!(got.err(), Some(gone(plank())), "private and hidden");
+    let (got, _) = lift(true, false);
+    assert_ne!(got.err(), Some(gone(plank())), "the owners' crew");
+}
+
+/// #8901: what a crew's engine acts name, a thing kept from the Soul in a closed container or an id that never was, is
+/// answered alike, in the words a thing not in the world gets: a lift's crew (a hidden plank is no crew either), a
+/// proposal's place, a goal's bay and its load. On main the hidden one was judged (`not-a-carry`, the goal's bay and
+/// load checks, whose refusals name a kind or what a place holds) while one that never was answered `activity-missing`,
+/// `place-missing` or `goal.load-unknown`: whether a thing is there, told by the answer's name.
+#[test]
+fn i8901_a_hidden_thing_and_one_that_never_was_are_answered_alike() {
+    let (run, mut a, _b, carry, _) = crew_by_a_locker(false, false);
+    let (hidden, never) = (plank(), id(999));
+    let kind = || p(&[(1, Value::Text(name(&fullname(CARRY))))]);
+    let goal = |bay: Id, load: Option<Id>| {
+        let mut g = BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(1))]);
+        if let Some(l) = load {
+            g.insert(3, l.to_value());
+        }
+        g
+    };
+    let mut both = |verb: &str, on: &dyn Fn(Id) -> Id, args: &dyn Fn(Id) -> BTreeMap<u64, Value>| {
+        [hidden, never].map(|t| (t, asked(&mut a, verb, on(t), args(t))))
+    };
+    let all = [
+        both("carry:lift", &|t| t, &|_| p(&[(1, vessel().to_value())])),
+        both("activity:propose", &|t| t, &|_| kind()),
+        both("carry:goal", &|_| carry, &|t| goal(t, None)),
+        both("carry:goal", &|_| carry, &|t| goal(ground(), Some(t))),
+    ];
+    run.stop();
+    for answers in all {
+        for (t, got) in answers {
+            assert_eq!(got.err(), Some(gone(t)), "{}", replica::world_model::show(t));
+        }
+    }
 }
 
 impl Laid {
