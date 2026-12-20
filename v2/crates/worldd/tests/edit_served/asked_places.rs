@@ -1,5 +1,5 @@
 //! #9009: a place asked for is answered on its true ground right after the ground by it changed, in a served world,
-//! while it still waits its turn to be judged (#8933's rule, there checked at the judging level only).
+//! before its turn to be judged again comes (#8933's rule, there checked at the judging level only).
 //!
 //! A chair (the seat world's fixture chair, with the library's entries) and a narrow alcove a creator builds, open to
 //! the front only. A Soul asks to sit on the chair by name:
@@ -7,8 +7,9 @@
 //!   moves of other chairs out on the square, whose places are due before the alcove chair's (16 lookups a tick). The
 //!   sit is refused `place-no-ground`, not let through on the chair's old answer. (A creator's edit may not put a crate
 //!   over a free place's stand point: `edit.free-place-blocked`.)
-//! - **The stale no:** the creator removes the crate, with the same 24 moves before it. The sit is accepted and done,
-//!   not refused on the old answer.
+//! - **The stale no:** the creator removes the crate, with the same 24 moves before it. The sit is never refused
+//!   `place-no-ground` on the old answer, and is accepted once the place classes' listing (judged off the clock, a
+//!   moment later) is back.
 use super::*;
 
 /// One block of the alcove, `name` in its batch: a box `half` (mm, x and z) round (x, z) mm on the open ground.
@@ -60,7 +61,7 @@ fn sit(w: &Seeded, chair: Id, sequence: u64, version: u64) -> Vec<u8> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_while_it_waits_its_turn() {
+async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_before_its_turn() {
     let (text, chair) = seat_world();
     let im = import_eden::load(&text).unwrap();
     let chair = im.nodes[chair];
@@ -164,13 +165,17 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_while_it
     .await;
     println!("#9009: the crate removed: {freed:?}");
     assert_eq!(freed.kind, 1, "{freed:?}");
-    // PROBE: asked again while the edit thread's judging of place classes may lag.
+    // Its ground is judged at once; the edit thread's judging of place classes (#7688, off the clock: a free-running
+    // clock never waits for it) comes back a moment later, and until then the chair stays listed as one no class can
+    // take (`no-place-to-stand`, #7681). So the Soul asks again, as that refusal's listing says, and is never refused
+    // on the chair's old ground.
     let mut sat = send_ended(&mut soul, sit(&w, chair, 2, freed.version)).await;
     println!("#9009: a sit on the freed chair: {sat:?}");
-    for n in 0..20_u64 {
+    for n in 0..40_u64 {
         if sat.kind == 1 {
             break;
         }
+        assert_eq!(sat.reason, worldd::no_reach::NO_PLACE, "only the place classes' listing lags: {sat:?}");
         tokio::time::sleep(Duration::from_millis(250)).await;
         sat = send_ended(&mut soul, sit(&w, chair, 3 + n, freed.version)).await;
         println!("#9009: asked again {n}: {} {}", sat.kind, sat.reason);
