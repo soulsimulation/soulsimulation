@@ -2851,6 +2851,24 @@ impl Again {
     /// #8939: removes the copy of `key`, deleted from the store, from the export directory: none there is no refusal;
     /// a symlink or a directory is not followed or removed.
     fn unplace(&self, key: &str) -> Result<(), Refusal> {
+        let fail = |detail: &str| Refusal {
+            name: "history-export",
+            detail: detail.into(),
+        };
+        // The export directory, then each directory of the key, as [`Again::place`] walks them: none a symlink.
+        let parts: Vec<_> = key.split('/').collect();
+        let mut dir = self.public.clone();
+        for at in 0..parts.len() {
+            if at > 0 {
+                dir.push(parts[at - 1]);
+            }
+            match std::fs::symlink_metadata(&dir) {
+                Ok(m) if m.is_dir() && !m.file_type().is_symlink() => {}
+                Ok(_) => return Err(fail("directory symlink or type mismatch")),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(_) => return Err(fail("cannot inspect export directory")),
+            }
+        }
         let path = self.public_path(key);
         match std::fs::symlink_metadata(&path) {
             Ok(m) if m.is_file() && !m.file_type().is_symlink() => std::fs::remove_file(&path)
@@ -2868,6 +2886,38 @@ impl Again {
                 detail: "cannot inspect export file".into(),
             }),
         }
+    }
+    /// #8939: the key of each bundle copy in the export directory (`bundles/<day>/<name>`, not the day indexes),
+    /// following no symlink; none when it cannot be read.
+    fn exported_bundles(&self) -> Vec<String> {
+        let real_dir = |p: &std::path::Path| {
+            std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+        };
+        let names = |p: &std::path::Path| -> Vec<String> {
+            std::fs::read_dir(p)
+                .map(|d| {
+                    d.flatten()
+                        .filter_map(|e| e.file_name().into_string().ok())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let bundles = self.public.join("bundles");
+        if !real_dir(&self.public) || !real_dir(&bundles) {
+            return Vec::new();
+        }
+        let mut keys = Vec::new();
+        for day in names(&bundles) {
+            if !real_dir(&bundles.join(&day)) {
+                continue;
+            }
+            for name in names(&bundles.join(&day)) {
+                if name != "index" {
+                    keys.push(format!("bundles/{day}/{name}"));
+                }
+            }
+        }
+        keys
     }
     /// Writes the checked `bytes` of `key` into the export directory: no symlink followed, an immutable copy never
     /// changed. A refusal here is the mirror's alone; the store holds the key.
@@ -2936,6 +2986,15 @@ impl Again {
             if history_public_key(key) && listed.binary_search(key).is_err() {
                 let removed = self.unplace(key);
                 self.settled(key, self.pending.newest(key), removed);
+            }
+        }
+        // With no complete list, any bundle's copy whose key the store no longer holds.
+        if before.is_none() {
+            for key in self.exported_bundles() {
+                if history_public_key(&key) && listed.binary_search(&key).is_err() {
+                    let removed = self.unplace(&key);
+                    self.settled(&key, self.pending.newest(&key), removed);
+                }
             }
         }
         for key in listed {
@@ -7615,6 +7674,30 @@ mod tests {
             );
             assert_eq!(again.pending.before(), Some(Default::default()));
         }
+        // A bundle's copy whose key the store no longer holds, found by a start whose pending list is not complete
+        // (here, none), goes; a day index stays.
+        let under = Under {
+            store: bucket.clone(),
+            prefix: "w0/".into(),
+        };
+        let public = dir.join("history-0");
+        let stray = "bundles/00000000/00000000000060000000";
+        std::fs::create_dir_all(public.join("bundles/00000000")).unwrap();
+        std::fs::write(public.join(stray), b"old").unwrap();
+        std::fs::write(public.join("bundles/00000000/index"), b"day").unwrap();
+        let _ = std::fs::remove_file(dir.join("history-0.pending"));
+        let again = Again::new(under, public.clone(), header.stored().to_vec());
+        again.restore_public().unwrap();
+        assert!(!public.join(stray).exists(), "the stray copy is gone");
+        assert!(public.join("bundles/00000000/index").exists());
+        // A copy is never removed through a symlinked directory.
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("00000000")).unwrap();
+        std::fs::write(elsewhere.join("00000000/00000000000060000000"), b"kept").unwrap();
+        std::fs::remove_dir_all(public.join("bundles")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, public.join("bundles")).unwrap();
+        assert!(again.unplace(stray).is_err(), "refused through a symlink");
+        assert!(elsewhere.join("00000000/00000000000060000000").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1819,11 +1819,11 @@ impl<S: Store> Archiver<S> {
         self.shelf.flush()?;
         self.bundler = bundler;
         self.indexer = indexer;
-        // The remake has finished every window it has: one it did not write is stale, whatever its start.
-        if reached.is_some() {
-            self.shelf.drop_stale(Some(i64::MAX))?;
-        }
-        Ok(())
+        // The remake has finished every window up to the last part it fed: one there it did not write is stale. The parts
+        // after it (the log's tail, past the last closed object, which a restart feeds again) have not been fed yet:
+        // their windows stay, listed, until the feed passes them (`publish_open`, `flush`).
+        self.reached = self.reached.max(reached);
+        self.shelf.drop_stale(self.reached)
     }
     /// A start whose log is cut (#6761): the log feeds parts from `from`, the cut's note, and the public history (the
     /// bundles and the event index) is first brought there from this epoch's closed objects, parts `..from`, one
@@ -1934,7 +1934,10 @@ impl<S: Store> Archiver<S> {
         let part = Part::read(bytes)?;
         if self.reached.is_none() && n > 0 {
             self.stale.clear();
-            self.shelf.stale.clear();
+            // A fork's remake is its open's and this feed's together: its stale bundles stay listed.
+            if self.based.is_none() {
+                self.shelf.stale.clear();
+            }
         }
         let at = part.effects.iter().map(|e| e.envelope.at).max();
         self.reached = self.reached.max(at).or(Some(i64::MIN));

@@ -1412,6 +1412,121 @@ fn i8939_a_forks_remake_keeps_no_old_bundle_of_what_went_inside() {
     assert_eq!(stored, again.unwrap());
 }
 
+/// #8939 (review): a fork stopped without its last object closed, as a served stop or a crash leaves it, keeps every
+/// window past its last closed object through its next open, until the log's tail fed again passes it; then the
+/// history is whole and no bundle is left that no index names.
+#[test]
+fn i8939_a_forks_open_keeps_the_windows_its_closed_objects_do_not_reach() {
+    use replica::effects::{Body, Change, ChangeRec};
+    use replica::history::DayIndex;
+    use replica::views::Redactions;
+    use replica::world_model::Audience;
+    let (_scratch, mut fork, base) = w3c_fork("tail");
+    let h = fork.header.clone();
+    let cup_kind = h
+        .kinds
+        .iter()
+        .find(|k| k.as_str().starts_with("souls:cup@"))
+        .expect("a cup")
+        .clone();
+    let mut raws = vec![fork.head.clone()];
+    // A cup made in the open each minute: a window each.
+    for minute in 1..=8 {
+        let node = fork.minter.mint().unwrap();
+        let change = Change::Create {
+            node,
+            kind: cup_kind.clone(),
+            pose: script::world::pose(h.zone, None, 0),
+            audience: Audience::Everyone,
+            fields: Default::default(),
+        };
+        let body = Body::Changes(vec![ChangeRec {
+            change,
+            rest: Default::default(),
+        }]);
+        raws.push(w3c_fork_effect(
+            &mut fork,
+            minute * 60_000_000,
+            h.zone,
+            Audience::Everyone,
+            body,
+        ));
+    }
+    let store = Memory::default();
+    let open = || {
+        Archiver::open_based_with_redactions(
+            &store,
+            PREFIX,
+            &base,
+            Redactions::default(),
+            Default::default(),
+        )
+        .unwrap()
+    };
+    let named = || -> Vec<String> {
+        let mut keys: Vec<String> = (store
+            .list(&format!("{PREFIX}bundles/"))
+            .unwrap()
+            .into_iter())
+        .filter(|k| k.ends_with("/index"))
+        .flat_map(|k| {
+            let ix = DayIndex::read(&store.get(&k).unwrap().unwrap().bytes).unwrap();
+            ix.bundles.into_iter().map(|(_, key, _)| key)
+        })
+        .collect();
+        keys.sort();
+        keys
+    };
+    let objects = || -> Vec<String> {
+        (store
+            .list(&format!("{PREFIX}bundles/"))
+            .unwrap()
+            .into_iter())
+        .filter(|k| !k.ends_with("/index"))
+        .collect()
+    };
+    let mut a = open();
+    // The first four records each close an object; the rest stay in the open one.
+    a.packer.set_target(1);
+    for (n, raw) in raws.iter().enumerate().take(4) {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    a.packer.set_target(1 << 30);
+    for (n, raw) in raws.iter().enumerate().skip(4) {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    // Published as a running world does, then stopped with its open object not closed.
+    a.publish_open().unwrap();
+    a.shelf.flush().unwrap();
+    drop(a);
+    let before = named();
+    assert!(before.len() >= 8, "a window a minute: {before:?}");
+
+    let mut a = open();
+    let resumed = a.durable_cursor();
+    assert!(
+        resumed < raws.len() as u64 - 3,
+        "the tail is not in a closed object"
+    );
+    let after = named();
+    let there = objects();
+    for key in &before {
+        assert!(after.contains(key), "{key} is still named after the open");
+        assert!(there.contains(key), "{key} is still there after the open");
+    }
+    // The tail fed again, then closed: every window named, and no bundle that none names.
+    for (n, raw) in raws.iter().enumerate().skip(resumed as usize) {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    a.flush().unwrap();
+    let mut there = objects();
+    there.sort();
+    assert_eq!(named(), there);
+    let f = fetch(&store, PREFIX).unwrap();
+    let stored = stored_bundles(&store, PREFIX, &f).unwrap();
+    assert_eq!(stored, rebuild_bundles(&f, Default::default()).unwrap());
+}
+
 fn contains_value(value: &replica::encode::Value, needle: &replica::encode::Value) -> bool {
     use replica::encode::Value;
     value == needle
@@ -1526,6 +1641,16 @@ fn w3c_existing_text_store_redactions_refresh_publication_and_store_only_rebuild
         "b8a9b061cbf4feab01fd77d9db559a302e1cf963112458489338e2f053c87655",
         "M20: the bytes the whole-world bundler wrote"
     );
+    // #8939: the old bundles gone are exactly those no index names now; one still there has its bytes.
+    let named: Vec<String> = store
+        .keys()
+        .into_iter()
+        .filter(|k| k.contains("bundles/") && k.ends_with("/index"))
+        .flat_map(|k| {
+            let ix = replica::history::DayIndex::read(&store.get(&k).unwrap().unwrap().bytes);
+            ix.unwrap().bundles.into_iter().map(|(_, key, _)| key)
+        })
+        .collect();
     for bundle in old {
         let key = format!(
             "{PREFIX}bundles/{:08}/{:020}-{}",
@@ -1533,8 +1658,13 @@ fn w3c_existing_text_store_redactions_refresh_publication_and_store_only_rebuild
             bundle.start,
             to_hex(&bundle.hash())
         );
-        // #8939: one the reopen's remake did not write again is gone; one still there has its bytes.
-        if let Some(object) = store.get(&key).unwrap() {
+        let object = store.get(&key).unwrap();
+        assert_eq!(
+            object.is_some(),
+            named.contains(&key),
+            "{key}: there if and only if named"
+        );
+        if let Some(object) = object {
             assert_eq!(
                 archive::bundle_body(&object.bytes).unwrap(),
                 bundle.bytes(),
