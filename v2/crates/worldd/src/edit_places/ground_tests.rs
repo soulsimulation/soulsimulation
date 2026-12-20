@@ -581,6 +581,7 @@ fn pen() -> World {
         kinds,
         ids,
         due: GroundDue::default(),
+        asked: BTreeSet::new(),
         tick: 0,
     }
 }
@@ -808,6 +809,7 @@ fn eden_judging_cost_a_tick() {
         kinds,
         ids,
         due: GroundDue::default(),
+        asked: BTreeSet::new(),
         tick: 0,
     };
     let every: Vec<PlaceAt> = w.slots.every_place().cloned().collect();

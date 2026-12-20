@@ -2812,7 +2812,16 @@ impl Bodies {
                 }
             };
             if let Verdict::No(n) = move_check::check(&ask, &self.seen(world, a.body, &ask)) {
-                out.push((id, Err(refusal(n, ask.target().unwrap_or(a.body)))));
+                // #8933: a sit or a lie on a thing with no free place because nobody can stand at it is said so
+                // (#8794), not told the place is taken.
+                let ground = match &ask {
+                    Ask::Sit { thing } | Ask::Lie { thing } if n == "place-taken" => {
+                        self.slots.ground_refused(a.body, *thing, None)
+                    }
+                    _ => None,
+                };
+                let why = ground.unwrap_or_else(|| refusal(n, ask.target().unwrap_or(a.body)));
+                out.push((id, Err(why)));
                 continue;
             }
             self.took.insert(id, (rank, ask.target()));
