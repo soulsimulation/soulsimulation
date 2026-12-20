@@ -140,9 +140,18 @@ the log (K4), the in-memory tree (K2), applying and querying at speed (R1) and v
       rule 6. A transfer id arrives once: a second arrive changes nothing.
     - settle `{1: 3, 2: transfer}`: the other zone's arrive is durable; the subtree is gone from here.
     - return `{1: 4, 2: transfer, 3: reason}`: that arrive was refused, for the named reason; the subtree is back
-      where it stood. Settle and return are the entries of the node the subtree left, so that node stays while the
-      flight is open: its remove, a remove of an ancestor and the settle of a flight that carries it are refused
-      (`flight-open`, #8942). Ending the flight instead would drop a subtree whose fate elsewhere is not yet known.
+      where it stood. Settle and return are the entries of the node the subtree left, so that node stays in this
+      zone, in reach of its writer, while the flight is open: its remove, a remove of an ancestor, the settle of a
+      flight that carries it (#8942) and a leave to another zone of it or of an ancestor (#8955) are refused
+      (`flight-open`). Ending the flight instead would drop a subtree whose fate elsewhere is not yet known.
+    - **No flight to another zone carries an open flight's old parent.** Were a body to leave for another zone while
+      a cup that left it is still in flight, that zone could hold the body while only the body can end the cup's
+      flight, and neither flight could end. So the body's leave waits for the cup's flight to end. A leave inside the
+      zone may carry an old parent: its arrive, in the next tick, is this zone's own to write. While it flies the old
+      parent writes nothing (`node-missing`), so the flight it must end waits for that arrive.
+    - Flights may nest deeper than a tree does: an old parent may move and leave again inside its zone. A
+      checkpoint is refused (`checkpoint-record`) only when a flight's old parent is missing or the old parents of its
+      flights come back to themselves.
     - An id held in flight, a node's or a link's, is not fresh (`id-duplicate`): the return brings it back.
 15. **A pending timer is state, written by a timer record** (body 11), never only by an event: set `{1: 1, 2: timer,
     3: due, 4: name}` (due at a world time in T5's microseconds; the name says what it is for) and clear `{1: 2,

@@ -38,17 +38,19 @@
 //! 8. **Checkpoint public observations** (#3639, [`public::PublicPlayer`]). The old constructor and fields retain
 //!    their meanings. An explicit pointer field8 is a 32-byte SHA-256 baseline/generation id. Its immutable files
 //!    are `g/<hex>/baseline`, `baseline.text`, and numbered parts/text. A baseline is
-//!    `{1: format (1 or 2, rule 9), 2: exact header hash, 3: authorized projection, 4: physical source cursor}`. The projection retains
+//!    `{1: format (1, 2 or 3, rule 9), 2: exact header hash, 3: authorized projection, 4: physical source cursor}`. The projection retains
 //!    exact root kind/fields, live nodes/links, public flight context, public timers/time and opaque public flying
 //!    nodes/owned links; it never includes the global arrived ledger or private ancestors. Opaque references are not nodes.
 //!    Public queries keep all six R1 shapes; unresolved frame paths refuse `frame-unavailable` without stopping
 //!    other queries. Node hashes keep their existing labeled public-node contract; observation digests are
-//!    separately SHA-256 over the authorized projection, never a private/global state hash.
+//!    separately over the authorized projection, never a private/global state hash: in a format-3 generation
+//!    (#8923) `public::digest`, the SHA-256 of field 1, field 7 and each keyed field's hash of its 256 buckets by id; in a
+//!    format-1 or format-2 one the SHA-256 of the projection's whole encoding, to that generation's end.
 //! 9. **One canonical producer, one observer.** Only after validating the WHOLE actual canonical source Part does
 //!    the producer attach field10 context beside the unchanged R3 public effects/events. Context is
 //!    `{1: 1, 2: baseline digest, 3: prior projection digest, 4: result digest, 5: projection delta,
 //!    6: complete physical cursor, 7: [[actual duplicate-Arrive sequence, visible transfer], ...],
-//!    8: [[authorized changed node, version], ...]}`. In a generation whose baseline is format 2 (2 Dec 2026) field10
+//!    8: [[authorized changed node, version], ...]}`. In a generation whose baseline is format 2 (2 Dec 2026) or 3 field10
 //!    holds `{1: 2, 2: that context, lz-packed}` instead (about 60% of a busy world's part bytes were the plain
 //!    context); a format-1 generation keeps it plain, and a page that reads only format 1 reloads at a format-2
 //!    baseline, so it never meets a packed one. Deltas replace scalar/time fields and upsert/remove id rows
