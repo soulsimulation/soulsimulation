@@ -594,22 +594,26 @@ fn i8833_a_refusals_place_to_stand_is_field_9_and_without_one_the_bytes_are_as_b
     use replica::ids::{Id, Scope};
     use replica::intents::{Answer, DETAIL_MOST, Stand, answer_detail, stand_words};
     let node = Id::new(Scope([0x5a; 16]), 7).unwrap();
-    let refused = |detail: Option<String>, stand| Answer::Refused {
+    let refused_by = |reason: &str, detail: Option<String>, stand| Answer::Refused {
         actor: Actor::Soul(Id::new(Scope([0x11; 16]), 3).unwrap()),
         sequence: 9,
-        reason: replica::encode::Name::new("out-of-reach").unwrap(),
+        reason: replica::encode::Name::new(reason).unwrap(),
         now: Value::Uint(4),
         changed: Vec::new(),
         op: None,
         detail,
         stand,
     };
+    let refused = |detail, stand| refused_by("out-of-reach", detail, stand);
     let words = answer_detail("12500 mm to where it would be put down, reach 1500 mm");
     let bare = encode(&refused(words.clone(), None).to_value()).unwrap();
-    // The two frames `{1: version, 2: answer}` of fixtures/intents/stand.txt: the first is the refusal as main
-    // framed it before the field, the second the same with a place. The kit reads both (ci.sh `stand-frames`).
-    let frame = |stand| {
-        let answer = refused(words.clone(), stand).to_value();
+    // The frames `{1: version, 2: answer}` of fixtures/intents/stand.txt: the first is the refusal as main framed it
+    // before the field, the second the same with a place. The kit reads both (ci.sh `stand-frames`). The third and
+    // fourth are a rider's (#8988): a real `setdown.frame`, its words and its fact as the world gave them to a Soul in
+    // a big wheel's gondola under way (worldd's `setdown` test `i8827_a_rider_sets_a_thing_down_only_at_the_stops_
+    // where_one_gets_off`), the fact once with key 4 alone (carried there) and once, as it was, with keys 3 and 4.
+    let frame = |reason: &str, words: &Option<String>, stand| {
+        let answer = refused_by(reason, words.clone(), stand).to_value();
         let f = Value::Map([(1, Value::Uint(4)), (2, answer)].into());
         to_hex(&encode(&f).unwrap())
     };
@@ -619,9 +623,58 @@ fn i8833_a_refusals_place_to_stand_is_field_9_and_without_one_the_bytes_are_as_b
         again: true,
         carried: false,
     };
-    let frames = format!("{}\n{}\n", frame(None), frame(Some(told)));
+    let wheel = Id::new(Scope([0x7d; 16]), 22).unwrap();
+    let rider_words = answer_detail(
+        "7d:22 is under way with you on it; next: get off at its next stop, by (-41000, 36400) mm, then ask again",
+    );
+    let carried = |again| Stand {
+        on: wheel,
+        at: [-2_000_000, 0, 2_400_000],
+        again,
+        carried: true,
+    };
+    let stands = [None, Some(told), Some(carried(false)), Some(carried(true))];
+    let frames: String = stands
+        .iter()
+        .enumerate()
+        .map(|(i, s)| match i {
+            0 | 1 => frame("out-of-reach", &words, *s),
+            _ => frame("setdown.frame", &rider_words, *s),
+        } + "\n")
+        .collect();
     println!("#8833 frames:\n{frames}");
-    assert_eq!(frames, include_str!("../fixtures/intents/stand.txt"));
+    let fixture = include_str!("../fixtures/intents/stand.txt");
+    assert_eq!(frames, fixture);
+    // Read back from the fixture's own bytes: each line's field 9, its keys, and the words beside it.
+    let lines: Vec<&str> = fixture.lines().collect();
+    assert_eq!(lines.len(), stands.len());
+    for (line, want) in lines.iter().zip(stands) {
+        let bytes = replica::encode::from_hex(line).unwrap();
+        let Value::Map(f) = decode(&bytes).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(a)) = f.get(&2) else {
+            panic!("an answer")
+        };
+        assert_eq!(a.get(&9).and_then(Stand::from_value), want, "{line}");
+        let Some(Value::Map(nine)) = a.get(&9) else {
+            assert!(want.is_none());
+            continue;
+        };
+        let keys: Vec<u64> = nine.keys().copied().collect();
+        let want = want.unwrap();
+        let mut expect = vec![1, 2];
+        expect.extend(want.again.then_some(3));
+        expect.extend(want.carried.then_some(4));
+        assert_eq!(keys, expect, "{line}");
+        if want.carried {
+            let (Some(Value::Text(name)), Some(Value::Bytes(said))) = (a.get(&4), a.get(&8)) else {
+                panic!("a refusal's name and words: {a:?}")
+            };
+            assert_eq!(name.as_str(), "setdown.frame");
+            assert!(String::from_utf8_lossy(said).contains("get off at its next stop"));
+        }
+    }
     for (at, again, carried) in [
         ([1_250_000, 0, -14_000_000], true, false),
         ([-3, 1_600_000, 0], false, false),
