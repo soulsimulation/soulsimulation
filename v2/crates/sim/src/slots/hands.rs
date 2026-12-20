@@ -8,9 +8,11 @@
 //!   does the transfer: T1's leave and arrive under one transfer id, written in one part, so that at every position
 //!   of the log the thing has exactly one parent. A move cancelled before contact transfers nothing. A transfer is
 //!   written for any parent and slot ([`transfer`]), not only a hand: E4's setting down uses the same one.
-//! - **What a thing occupies.** Its kind says how many hands it takes, one or two (`replica::world_model::Kind::hands`,
-//!   section 18). A two-handed thing is a child of one hand's slot, and the other hand counts as full while it is held
-//!   ([`free_hands`]). A thing whose kind says neither is not taken (`thing-not-carried`).
+//! - **What a thing occupies.** The entry it goes by says how many hands it takes, one or two
+//!   (`replica::world_model::Kind::hands`, section 18): the entry it borrows (field 27), else its own kind's, read per
+//!   node by `Rules::hands_of` (#8935), so rules whose kinds go by other hashes than the world's (a form's, read from
+//!   the entries) still find it. A two-handed thing is a child of one hand's slot, and the other hand counts as full
+//!   while it is held ([`free_hands`]). A thing whose entry says neither is not taken (`thing-not-carried`).
 //! - **Refusals by name.** A body with no hands asking to take: `take-needs-hands`, before any claim, so it never gets
 //!   an imaginary grip (`docs/design/custom-bodies.md`). Not enough free hands: `hands-full`, also for a hand on a
 //!   crew's load ([`on_load`]) and for a carrier whose grip takes more than it has free ([`free_for_grip`], #8800). A
@@ -95,7 +97,9 @@ pub fn in_slot(tree: &Tree, parent: Id, slot: u64) -> Option<Id> {
         .map(|n| n.id())
 }
 
-/// The hands a thing of kind `kind` (full name) occupies when held: 1 or 2, or none when it is not held in a hand.
+/// The hands a thing of kind `kind` (full name) occupies when held: 1 or 2, or none when it is not held in a hand. A
+/// thing in the tree is asked by node, [`Rules::hands_of`] (#8935): by the entry it goes by, a borrowed one included;
+/// this is for a kind with no node yet (one an entry makes).
 pub fn occupies(rules: &Rules, kind: &str) -> Option<u8> {
     rules.kinds.get(kind).and_then(|k| k.hands)
 }
@@ -106,8 +110,7 @@ pub fn occupies(rules: &Rules, kind: &str) -> Option<u8> {
 /// [`free_of`] where it reads what a hand holds from elsewhere.
 pub fn free_hands(tree: &Tree, rules: &Rules, body: Id, all: &[Hand]) -> Vec<Hand> {
     let fills = |t: Id| {
-        let kind = tree.handle(t).and_then(|x| tree.node(x));
-        if kind.is_some_and(|n| occupies(rules, n.kind().as_str()) == Some(2)) {
+        if rules.hands_of(tree, t) == Some(2) {
             2
         } else {
             1
@@ -270,10 +273,7 @@ pub fn still_off_load(c: &Controller, tree: &Tree, rules: &Rules, effects: &[Eff
         let takes = |thing: Id, made: Option<&str>| {
             let hands = match made {
                 Some(kind) => occupies(rules, kind),
-                None => tree
-                    .handle(thing)
-                    .and_then(|h| tree.node(h))
-                    .and_then(|n| occupies(rules, n.kind().as_str())),
+                None => rules.hands_of(tree, thing),
             };
             usize::from(hands.unwrap_or(1).max(1))
         };
@@ -572,8 +572,8 @@ impl Holding {
         if all.is_empty() {
             return refuse("take-needs-hands", format!("{} has no hands", show(body)));
         }
-        let (kind, ..) = node_of(cx.tree, thing, None)?;
-        let Some(need) = occupies(&cx.log.rules, kind.as_str()) else {
+        node_of(cx.tree, thing, None)?;
+        let Some(need) = cx.log.rules.hands_of(cx.tree, thing) else {
             return refuse(
                 "thing-not-carried",
                 format!("{} is not held in a hand", show(thing)),

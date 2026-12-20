@@ -239,6 +239,19 @@ impl Rules {
         }
     }
 
+    /// The hands `node` takes when held (section 18): 1 or 2, or none when it is not held in a hand. Read from the entry
+    /// it goes by, per node (#8935): the one it borrows (field 27, [`Rules::borrowed`]), else its own kind, by full name
+    /// or, where these rules index plain names ([`Rules::of_kinds`]), the one kind of its plain name. So a borrowed
+    /// two-handed thing fills two hands here as it does where its record is read, and rules built from the entries,
+    /// whose kinds go by other hashes than the world's, still say how a world's thing is held.
+    pub fn hands_of(&self, tree: &Tree, node: Id) -> Option<u8> {
+        if let Some(k) = self.borrowed(tree, node) {
+            return k.hands;
+        }
+        let n = tree.node(tree.handle(node)?)?;
+        self.kinds.get(self.named(n.kind().as_str()))?.hands
+    }
+
     /// #8809: [`Rules::takes_in`] asked of a part before it is written, on `tree` as it stands, as the write's last
     /// check: every create, reparent or leave of `effects` that puts a node into a slot is taken there by kind, or the
     /// first that is not is refused `child-not-admitted`. A node staying in the node and slot it is in (start-up spaces
