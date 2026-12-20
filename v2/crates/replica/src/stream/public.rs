@@ -4658,7 +4658,7 @@ mod aloft_rows_tests {
                 .map_or(Audience::Everyone, |n| n.audience)
         };
         let mark = Id::new(Scope([0x5a; 16]), 1).unwrap();
-        let (node, aud, body) = match r.below(17) {
+        let (node, aud, body) = match r.below(20) {
             0..=2 => {
                 let parent = r.pick(&live).unwrap();
                 let a = audience(r);
@@ -4811,7 +4811,7 @@ mod aloft_rows_tests {
                 };
                 (parent, a, Body::Transfer(arrive))
             }
-            7 if !flying.is_empty() => {
+            7 | 17..=19 if !flying.is_empty() => {
                 let t = r.pick(&flying).unwrap();
                 let f = &state.in_flight[&t];
                 let root = f.nodes[&f.root].audience;
@@ -4964,6 +4964,14 @@ mod aloft_rows_tests {
                 }
             } else if sort != "other" {
                 *told_alone.entry("whole").or_default() += 1;
+                let by = match sort {
+                    "leave" => "whole: leave",
+                    "arrive" => "whole: arrive",
+                    "settle" => "whole: settle",
+                    "remove" => "whole: remove",
+                    _ => "whole: other",
+                };
+                *told_alone.entry(by).or_default() += 1;
             }
             let opaque = |v: &Value| !arr(&map(v).unwrap()[&8]).unwrap().is_empty();
             if opaque(&after) {

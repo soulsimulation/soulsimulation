@@ -317,14 +317,24 @@ impl Changes {
                 vec![(self.root, changes(vec![create, of]), None)]
             }
             1 | 2 => {
-                let parent = if self.below(3) == 0 {
+                let mut parent = if self.below(3) == 0 {
                     self.node()
                 } else {
                     self.root
                 };
-                let audience = if self.private && self.below(3) == 0 {
+                let audience = if !self.private {
+                    Audience::Everyone
+                } else if self.below(3) == 0 {
                     private()
                 } else {
+                    // A public thing in a private one, now and then: a flight of the private one holds it.
+                    let hidden: Vec<Id> = (self.things.iter())
+                        .filter(|t| self.audience(**t) != Audience::Everyone)
+                        .copied()
+                        .collect();
+                    if !hidden.is_empty() && self.below(2) == 0 {
+                        parent = self.pick(&hidden);
+                    }
                     Audience::Everyone
                 };
                 let (_, create) = self.create_for(parent, audience);
