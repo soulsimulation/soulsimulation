@@ -2853,12 +2853,11 @@ impl Again {
     fn unplace(&self, key: &str) -> Result<(), Refusal> {
         let path = self.public_path(key);
         match std::fs::symlink_metadata(&path) {
-            Ok(m) if m.is_file() && !m.file_type().is_symlink() => {
-                std::fs::remove_file(&path).map_err(|_| Refusal {
+            Ok(m) if m.is_file() && !m.file_type().is_symlink() => std::fs::remove_file(&path)
+                .map_err(|_| Refusal {
                     name: "history-export",
                     detail: "cannot remove a deleted key's copy".into(),
-                })
-            }
+                }),
             Ok(_) => Err(Refusal {
                 name: "history-export",
                 detail: "file symlink or type mismatch".into(),
@@ -3020,7 +3019,10 @@ impl Copier {
         let mut w = self.lock();
         pending.failed(key);
         w.held += bytes.map_or(0, <[u8]>::len) as u64;
-        match w.bytes.insert(key.to_owned(), (write, bytes.map(<[u8]>::to_vec))) {
+        match w
+            .bytes
+            .insert(key.to_owned(), (write, bytes.map(<[u8]>::to_vec)))
+        {
             Some((_, old)) => w.held -= old.as_ref().map_or(0, Vec::len) as u64,
             None => w.order.push_back(key.to_owned()),
         }
@@ -7607,7 +7609,10 @@ mod tests {
             again.delete(&key).unwrap();
             settled(false);
             assert!(under.get(&key).unwrap().is_none(), "gone from the store");
-            assert!(!public.join(&key).exists(), "and its copy, copying {copying}");
+            assert!(
+                !public.join(&key).exists(),
+                "and its copy, copying {copying}"
+            );
             assert_eq!(again.pending.before(), Some(Default::default()));
         }
         let _ = std::fs::remove_dir_all(&dir);

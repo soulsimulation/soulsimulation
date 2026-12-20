@@ -1077,14 +1077,23 @@ fn a_remade_history_keeps_no_old_bundle_of_what_went_inside() {
     };
     let day_1 = format!("{PREFIX}bundles/00000001/");
     let old = naming(&store);
-    assert!(old.len() >= 3, "the old rule told the cup in each window: {old:?}");
     assert!(
-        day_rows(&store).iter().any(|(ix, _)| ix.starts_with(&day_1)),
+        old.len() >= 3,
+        "the old rule told the cup in each window: {old:?}"
+    );
+    assert!(
+        day_rows(&store)
+            .iter()
+            .any(|(ix, _)| ix.starts_with(&day_1)),
         "and day 1 had a row"
     );
 
     started(&store, &l, closed());
-    assert_eq!(naming(&store), Vec::<String>::new(), "no bundle left tells the cup");
+    assert_eq!(
+        naming(&store),
+        Vec::<String>::new(),
+        "no bundle left tells the cup"
+    );
     let objects: Vec<String> = bundle_objects(&store).into_iter().map(|(k, _)| k).collect();
     let rows = day_rows(&store);
     assert!(

@@ -1383,17 +1383,27 @@ fn i8939_a_forks_remake_keeps_no_old_bundle_of_what_went_inside() {
     };
     run(ClosedKinds::default());
     let told = telling(ring);
-    assert!(!told.is_empty() && !telling(coin).is_empty(), "the old rule told both");
+    assert!(
+        !told.is_empty() && !telling(coin).is_empty(),
+        "the old rule told both"
+    );
     assert!(told.iter().all(|k| named().contains(k)), "and named them");
 
     run(closed.clone());
-    assert_eq!(telling(ring), Vec::<String>::new(), "no bundle tells the ring");
+    assert_eq!(
+        telling(ring),
+        Vec::<String>::new(),
+        "no bundle tells the ring"
+    );
     assert_eq!(telling(coin), Vec::<String>::new(), "nor the coin");
     let mut there: Vec<String> = objects().into_iter().map(|(k, _)| k).collect();
     let mut rows = named();
     there.sort();
     rows.sort();
-    assert_eq!(rows, there, "each row names a bundle there, and each bundle there is named");
+    assert_eq!(
+        rows, there,
+        "each row names a bundle there, and each bundle there is named"
+    );
     assert!(!telling(mug).is_empty(), "the mug outside is told");
     let f = fetch(&store, PREFIX).unwrap();
     let stored = stored_bundles(&store, PREFIX, &f).unwrap();

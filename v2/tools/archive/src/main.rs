@@ -68,8 +68,8 @@ fn record(dir: &Path, closed: ClosedKinds) -> R<()> {
     let (mut w, queue) = logged(10, 90);
     let (root, kind) = root_of(&w);
     let (mut log, _) = Log::open(FileStore::open(&dir.join("log"))?, 1)?;
-    let mut a = Archiver::open(Shared(Arc::new(store()?)), PREFIX, &w.header, root, kind)?
-        .keeping(closed);
+    let mut a =
+        Archiver::open(Shared(Arc::new(store()?)), PREFIX, &w.header, root, kind)?.keeping(closed);
     a.packer.set_target(1 << 20);
     let (tx, archiver) = a.spawn();
     let mut handed = 0u64;
