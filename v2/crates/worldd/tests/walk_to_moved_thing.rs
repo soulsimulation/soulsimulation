@@ -871,11 +871,9 @@ fn everybodys(r: &Run) -> Vec<replica::effects::Effect> {
         .collect()
 }
 
-/// #8812: the Soul a closed container shows its contents to walks to a thing in it. No entry that another Soul is sent
-/// names the thing or says how far from it the walk ended; that other Soul's own walk to it is refused as one to a
-/// node that is not there. The same Soul's walk to a thing in the open names it and its distance, as ever.
-#[test]
-fn i8812_a_walk_to_a_hidden_thing_tells_nobody_else_of_it() {
+/// [`world`] with a crate on the square, a closed container shown to those who open it, holding a cup and `more`
+/// things (their facts).
+fn with_crate(more: &[&str]) -> String {
     let mut f = json::parse(&world()).unwrap();
     let Json::Obj(top) = &mut f else {
         panic!("facts")
@@ -905,11 +903,98 @@ fn i8812_a_walk_to_a_hidden_thing_tells_nobody_else_of_it() {
                     )
                     .unwrap(),
                 );
+                a.extend(more.iter().map(|t| json::parse(t).unwrap()));
             }
             _ => {}
         }
     }
-    let mut r = Run::of("hidden", &f.to_json(), "0,26");
+    f.to_json()
+}
+
+/// How many walks of `body` the log has begun.
+fn walks_begun(r: &Run, body: Id) -> usize {
+    parts(&r.dir)
+        .into_iter()
+        .flat_map(|p| p.effects)
+        .flat_map(|e| e.events.into_iter().flatten())
+        .filter(|n| n.name.as_str() == answers::MOVE_STARTED)
+        .filter(|n| n.fields.get(&1).and_then(|v| read_id(v).ok()) == Some(body))
+        .count()
+}
+
+/// #8878, from #8882: a chair in a closed crate. A body sat on it would name the seat to everybody by its pose, so the
+/// sit is refused before anything starts: to the Soul that opened the crate, which is told why, and to another, as a
+/// chair not in the world. Neither walks, and neither answer says where the chair is.
+#[test]
+fn i8878_a_seat_hidden_in_a_crate_is_never_sat_on() {
+    let chair = r#"{"id": "hidden-chair", "def": "core-chair@1", "ref": "core-chair@1", "parent": "crate",
+        "pose": [0, 100, 0, 0], "scale_ppm": 1000000, "name": "hidden-chair"}"#;
+    let mut r = Run::of("hidden-seat", &with_crate(&[chair]), "0,26");
+    let (crate_, chair) = (r.id("crate"), r.id("hidden-chair"));
+    r.a.done("eden:open", crate_, BTreeMap::new());
+    let (me, other) = (r.me, r.other);
+    let before = (walks_begun(&r, me), walks_begun(&r, other));
+    let opened = r.a.act("eden:sit", Some(chair), BTreeMap::new());
+    let not = r.b.act("eden:sit", Some(chair), BTreeMap::new());
+    println!("#8878 sit on a hidden chair: the opener {opened:?}, another {not:?}");
+    for (who, got, name) in [
+        ("the opener", &opened, "place-out-of-sight"),
+        ("another", &not, "thing-missing"),
+    ] {
+        let why = got.as_ref().expect_err(who);
+        assert!(why.starts_with(name), "{who}: {why}");
+        assert!(!why.contains(" mm"), "{who}: {why}");
+    }
+    assert_eq!(
+        (walks_begun(&r, me), walks_begun(&r, other)),
+        before,
+        "nobody walks"
+    );
+}
+
+/// #8878: a Soul hidden in a closed wardrobe, which shuts out every opener, still acts on what it holds: its own copy
+/// has the thing, so it is never answered as one not in the world.
+#[test]
+fn i8878_a_soul_hidden_in_a_wardrobe_still_has_what_it_holds() {
+    let wardrobe = r#"{"id": "wardrobe", "def": "core-wardrobe@1", "ref": "core-wardrobe@1", "parent": null,
+        "pose": [-8000, 0, 30000, 0], "world": [-8000, 0, 30000, 0], "scale_ppm": 1000000, "name": "wardrobe",
+        "solids": [[0, 0, 575, 318, 0, 0, 1975, 0, 0]]}"#;
+    let mut text = json::parse(&with_crate(&[wardrobe])).unwrap();
+    let Json::Obj(top) = &mut text else {
+        panic!("facts")
+    };
+    for (k, v) in top.iter_mut() {
+        if let ("kinds", Json::Arr(a)) = (k.as_str(), v) {
+            a.push(
+                json::parse(&format!(
+                    r#"{{"ref": "core-wardrobe@1", "hash": "{}", "name": "core:wardrobe", "form": "point"}}"#,
+                    replica::encode::to_hex(&replica::ids::sha256(b"souls/testworld/core-wardrobe@1"))
+                ))
+                .unwrap(),
+            );
+        }
+    }
+    let mut r = Run::of("hidden-holder", &text.to_json(), "0,26");
+    let (wardrobe, cup) = (r.id("wardrobe"), r.id("cup"));
+    r.a.done("eden:walk", cup, BTreeMap::new());
+    r.a.done("eden:take", cup, BTreeMap::new());
+    assert_eq!(placed(&r.dir, cup).0, r.me, "in the hand");
+    r.a.done("eden:open", wardrobe, BTreeMap::new());
+    r.a.done("eden:hide_in", wardrobe, BTreeMap::new());
+    let sip = r.a.act("eden:sip", Some(cup), BTreeMap::new());
+    println!("#8878 hidden in the wardrobe, a sip of its own cup: {sip:?}");
+    assert!(
+        !sip.as_ref().is_err_and(|e| e.starts_with("thing-missing")),
+        "its own cup is in its copy: {sip:?}"
+    );
+}
+
+/// #8812: the Soul a closed container shows its contents to walks to a thing in it. No entry that another Soul is sent
+/// names the thing or says how far from it the walk ended; that other Soul's own walk to it is refused as one to a
+/// node that is not there. The same Soul's walk to a thing in the open names it and its distance, as ever.
+#[test]
+fn i8812_a_walk_to_a_hidden_thing_tells_nobody_else_of_it() {
+    let mut r = Run::of("hidden", &with_crate(&[]), "0,26");
     let (crate_, inside, ground) = (r.id("crate"), r.id("inside"), r.id("ground"));
     r.a.done("eden:open", crate_, BTreeMap::new());
     r.a.done("eden:walk", ground, ground_point(2_000, 24_000));

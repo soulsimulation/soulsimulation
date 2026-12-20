@@ -341,7 +341,7 @@ pub fn leave_links(
                 in_use,
             )
             .unwrap_or_default(),
-            Bound::RemoveHeld { kind, moved } if no_pass.is_none() => view
+            Bound::RemoveHeld { kind, moved, .. } if no_pass.is_none() => view
                 .held_by(body)
                 .into_iter()
                 .filter(|t| {

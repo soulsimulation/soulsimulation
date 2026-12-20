@@ -86,10 +86,9 @@ const CLEAR: [&str; 6] = [
     "[1000, 392, 50, 50, 0, 1000, 3500]",
     // A kerb across the line whose top is 220 mm over the feet where the body first reaches it (1348 mm).
     "[1000, 0, 20, 600, 0, 1000, 1348]",
-    // A kerb the body walks out over the top of is stepped onto, as a flight's own body is climbed: the feet pass
-    // over it 204 mm up and, within the body's reach along the line (340 mm, 68 mm of rise), stand a step below
-    // its top. The rule's stated limit: a top 490 mm over the lower floor, 286 over the feet that pass over it.
-    "[1000, 0, 20, 600, 0, 1000, 1490]",
+    // A kerb the body walks out over the top of is stepped onto, as a flight's own body is climbed: where the
+    // centre leaves it the feet are 204 mm up, a step below its top, 424 mm over the lower floor.
+    "[1000, 0, 20, 600, 0, 1000, 1424]",
     "[1000, 0, 200, 600, 0, 3108, 3200], [1000, 392, 50, 50, 0, 1000, 3500], \
      [1000, -392, 50, 50, 0, 1000, 3500], [1000, 0, 20, 600, 0, 1000, 1348]",
 ];
@@ -107,8 +106,10 @@ const NO_ROOM: [(&str, &str); 5] = [
     ("a post beside it", "[1000, 388, 50, 50, 0, 1000, 3500]"),
     // 750 mm high across the line.
     ("a table across it", "[1000, 0, 100, 600, 0, 1000, 1950]"),
-    // A kerb 4 mm higher: its top still stands more than a step over the feet when the body has left it behind.
-    ("a kerb too high", "[1000, 0, 20, 600, 0, 1000, 1494]"),
+    // A kerb 4 mm higher: its top stands more than a step over the feet all the way over it. The feet come within
+    // a step of it 20 mm further on, inside the body's reach, but the line climbs 8 mm over the kerb and leaves
+    // 224 undone (#8893; until then a kerb up to 490 mm over the lower floor was walked through).
+    ("a kerb too high", "[1000, 0, 20, 600, 0, 1000, 1428]"),
 ];
 
 #[test]

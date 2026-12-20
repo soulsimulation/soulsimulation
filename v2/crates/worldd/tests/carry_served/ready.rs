@@ -145,7 +145,7 @@ async fn ready_n(dir: &Path, crew: Id, n: usize, secs: u64) -> Vec<(Value, Strin
 /// Two Souls make a crew on the open ground for the yard's easternmost beam (its front at its place, its back 2 m
 /// south of its own). The crew's opener names its goal:
 /// - a frame's slot with the beam as its load: refused `child-not-admitted`, nothing written (T3b.3);
-/// - a beam's slot with a load not in the world: refused `goal.load-unknown`;
+/// - a beam's slot with a load not in the world: refused `thing-missing`, as a hidden one is (#8901);
 /// - a beam's slot with the beam: `F_GOAL` and `F_LOAD` set in one entry (T3b.1).
 ///
 /// One member only: not ready. Two, the back out of its grip's reach: not ready. The back at its place: ready, once,
@@ -216,7 +216,7 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
         .await;
     assert_eq!(
         got,
-        Err("goal.load-unknown".to_owned()),
+        Err("thing-missing".to_owned()),
         "a load not in the world"
     );
     assert_eq!(
