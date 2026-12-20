@@ -1948,14 +1948,20 @@ impl Slots {
 
     /// #9009: `thing`'s place in `slot` was asked for while it waits to be judged again (`judging` true), or has been
     /// judged (false). While it waits so it is not offered, and asked for by name it is refused [`PLACE_JUDGING`]:
-    /// whether somebody can stand at it is not yet known.
-    pub fn set_judging(&mut self, thing: Id, slot: u64, judging: bool) {
+    /// whether somebody can stand at it is not yet known. A place of a thing on a course is never so (its ground is
+    /// not judged), nor one no longer held. Returns whether that changed; a change is a seat change
+    /// ([`Slots::changes`]), so a queue for the thing is woken when it is judged.
+    pub fn set_judging(&mut self, thing: Id, slot: u64, judging: bool) -> bool {
         let key = (thing, slot);
-        if judging && self.places.contains_key(&key) {
-            self.judging.insert(key);
+        let changed = if judging && !self.moves(thing) && self.places.contains_key(&key) {
+            self.judging.insert(key)
         } else {
-            self.judging.remove(&key);
+            self.judging.remove(&key)
+        };
+        if changed {
+            self.changed.push(thing);
         }
+        changed
     }
 
     /// #9009: whether `thing`'s place in `slot` waits to be judged again, asked for ([`Slots::set_judging`]).

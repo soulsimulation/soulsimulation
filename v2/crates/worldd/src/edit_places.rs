@@ -415,16 +415,20 @@ impl GroundDue {
         of.map(|(k, _)| *k).collect()
     }
 
-    /// #8933: takes out the first place of one of `things` that waits and is not in `but`, whatever its turn.
+    /// #8933: takes out the place of one of `things` that waits and is not in `but` whose turn is first, before the
+    /// turns of places not asked for. #9009: by turn, not by thing, so one asked for tick after tick past the tick's
+    /// share is judged in its turn among them, never passed over for things that come back.
     fn take_of(
         &mut self,
         things: &BTreeSet<Id>,
         but: &BTreeSet<(Id, u64)>,
     ) -> Option<((Id, u64), Due)> {
-        let key = things.iter().find_map(|t| {
-            let mut of = self.due.range((*t, 0)..=(*t, u64::MAX));
-            of.find(|(k, _)| !but.contains(k)).map(|(k, _)| *k)
-        })?;
+        let (_, key) = things
+            .iter()
+            .flat_map(|t| self.due.range((*t, 0)..=(*t, u64::MAX)))
+            .filter(|(k, _)| !but.contains(*k))
+            .map(|(k, (turn, _))| (*turn, *k))
+            .min()?;
         let (turn, why) = self.due.remove(&key)?;
         self.order.remove(&turn);
         Some((key, why))
@@ -544,8 +548,7 @@ pub fn judge_ground(
     // #9009: what is asked for past the tick's share waits its turn, refused by name until judged.
     for t in asked {
         for (thing, slot) in w.due.waiting_of(*t) {
-            if !w.slots.judging(thing, slot) {
-                w.slots.set_judging(thing, slot, true);
+            if w.slots.set_judging(thing, slot, true) {
                 w.out.insert(thing);
             }
         }

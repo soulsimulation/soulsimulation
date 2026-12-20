@@ -1,8 +1,9 @@
 //! #9009: a place asked for is answered on its true ground right after the ground by it changed, in a served world,
 //! before its turn to be judged again comes (#8933's rule, there checked at the judging level only).
 //!
-//! A chair (the seat world's fixture chair, with the library's entries) and a narrow alcove a creator builds, open to
-//! the front only. A Soul asks to sit on the chair by name:
+//! A chair (of the seat world's fixture chair's kind, with the library's entries, made after 24 others so its places'
+//! turns come last) and a narrow alcove a creator builds, open to the front only. A Soul asks to sit on the chair by
+//! name:
 //! - **The stale yes:** the creator moves the chair into an alcove with a crate in its opening, in one batch with 24
 //!   moves of other chairs out on the square, whose places are due before the alcove chair's (16 lookups a tick). The
 //!   sit is refused `place-no-ground`, not let through on the chair's old answer. (A creator's edit may not put a crate
@@ -62,12 +63,12 @@ fn sit(w: &Seeded, chair: Id, sequence: u64, version: u64) -> Vec<u8> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_before_its_turn() {
-    let (text, chair) = seat_world();
+    let (text, fixture) = seat_world();
     let im = import_eden::load(&text).unwrap();
-    let chair = im.nodes[chair];
-    let source = im.tree.node(im.tree.handle(chair).unwrap()).unwrap();
+    let fixture = im.nodes[fixture];
+    let source = im.tree.node(im.tree.handle(fixture).unwrap()).unwrap();
     let (kind, fields) = (source.kind().clone(), source.fields().clone());
-    // The fixture chair, mm, its back to -z.
+    // Where the fixture chair stands, mm, its back to -z.
     let (cx, cz) = (25_000, 25_000);
     let d = scratch("i9009-asked");
     let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -120,6 +121,21 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_before_i
         others.extend((1..=8).map(|n| placed.names[&n]));
         version = placed.version;
     }
+    // The chair the Soul asks for, made last: a batch puts its things' places in their turns by id, so its are behind
+    // all 24 others'.
+    let one = vec![Op::Place {
+        name: 1,
+        kind: kind.clone(),
+        parent: Ref::Node(w.ground),
+        at: on_ground(&w, ax, cz + 6_000),
+        audience: Audience::Everyone,
+        fields: fields.clone(),
+    }];
+    let (made, _) = send(&mut creator, edit_batch_intent(&w, actor, 5, version, one)).await;
+    assert_eq!(made.kind, 1, "the chair asked for commits: {made:?}");
+    let chair = made.names[&1];
+    assert!(others.iter().all(|o| *o < chair), "made after the others");
+    version = made.version;
     // The chairs out on the square moved 100 mm, so their places are due again before the alcove chair's; then `last`.
     let moved = |dx: i64, last: Op| {
         let mut ops: Vec<Op> = others
@@ -144,7 +160,7 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_before_i
     };
     let (shut, _) = send(
         &mut creator,
-        edit_batch_intent(&w, actor, 5, version, moved(100, into)),
+        edit_batch_intent(&w, actor, 6, version, moved(100, into)),
     )
     .await;
     println!("#9009: the chair into the alcove: {shut:?}");
@@ -160,7 +176,7 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_before_i
     };
     let (freed, _) = send(
         &mut creator,
-        edit_batch_intent(&w, actor, 6, shut.version, moved(0, out)),
+        edit_batch_intent(&w, actor, 7, shut.version, moved(0, out)),
     )
     .await;
     println!("#9009: the crate removed: {freed:?}");
@@ -175,7 +191,11 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_before_i
         if sat.kind == 1 {
             break;
         }
-        assert_eq!(sat.reason, worldd::no_reach::NO_PLACE, "only the place classes' listing lags: {sat:?}");
+        assert_eq!(
+            sat.reason,
+            worldd::no_reach::NO_PLACE,
+            "only the place classes' listing lags: {sat:?}"
+        );
         tokio::time::sleep(Duration::from_millis(250)).await;
         sat = send_ended(&mut soul, sit(&w, chair, 3 + n, freed.version)).await;
         println!("#9009: asked again {n}: {} {}", sat.kind, sat.reason);

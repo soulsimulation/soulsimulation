@@ -1081,6 +1081,7 @@ fn a_burst_of_places_asked_for_is_judged_a_share_a_tick_and_the_rest_told_to_ask
     }
     let sizes = replica::kinds::sizes::Size::ALL.len() as u32;
     let none = BTreeSet::new();
+    let mut was_marked: BTreeSet<(Id, u64)> = BTreeSet::new();
     let mut ticks = 0;
     loop {
         w.asked = asked.clone();
@@ -1104,6 +1105,13 @@ fn a_burst_of_places_asked_for_is_judged_a_share_a_tick_and_the_rest_told_to_ask
             assert_eq!(why.name, PLACE_JUDGING);
             assert!(why.detail.contains("next: ask again"), "{}", why.detail);
         }
+        // A mark set or lifted is a seat change: a queue for its thing is woken when it is judged.
+        let now: BTreeSet<(Id, u64)> = marked.iter().map(|k| **k).collect();
+        let woken: BTreeSet<Id> = w.slots.changes().into_iter().collect();
+        for (t, _) in now.symmetric_difference(&was_marked) {
+            assert!(woken.contains(t), "tick {ticks}: a mark changed, its thing woken");
+        }
+        was_marked = now;
         if waiting.is_empty() {
             assert!(marked.is_empty(), "none told to ask again once judged");
             break;
