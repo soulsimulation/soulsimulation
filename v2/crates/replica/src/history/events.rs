@@ -18,6 +18,7 @@
 //!    days). `{1: format, 2: span (1 a day, 2 a year), 3: day or year, 4: [kind, ...], 5: [[slot, kind number,
 //!    count], ...]}`, rows in order of slot, then kind number. A day's timeline is drawn from its counts alone.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -199,17 +200,22 @@ impl Unseen {
                 .collect();
             let events = e.events.as_deref().unwrap_or_default();
             let at = !events.is_empty() && places.withheld(e.envelope.node);
+            // An event of changes names the nodes of those it explains, looked up by number: a part of many changes and
+            // many events costs what it holds, not its square (#8870). Any other names every node the entry touches.
             let unsaid = |ev: &Event| {
-                let named = touched
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| {
-                        // Each look, and the event's list of changes searched for it.
-                        #[cfg(test)]
-                        LOOKS.with(|l| l.set(l.get() + 1 + ev.changes.len() as u64));
-                        !matches!(e.body, Body::Changes(_)) || ev.changes.contains(&(*i as u64))
-                    })
-                    .filter_map(|(_, n)| *n);
+                let named: Box<dyn Iterator<Item = &Option<Id>>> = match e.body {
+                    Body::Changes(_) => Box::new(
+                        ev.changes
+                            .iter()
+                            .filter_map(|i| touched.get(usize::try_from(*i).ok()?)),
+                    ),
+                    _ => Box::new(touched.iter()),
+                };
+                let named = named.filter_map(|n| {
+                    #[cfg(test)]
+                    LOOKS.with(|l| l.set(l.get() + 1));
+                    *n
+                });
                 silent(at, named.map(|n| nodes.contains(&n)))
             };
             let events = (0..events.len()).filter(|i| unsaid(&events[*i])).collect();
@@ -246,6 +252,11 @@ pub(super) struct Places<'a> {
     moved: BTreeMap<Id, Place>,
     /// Each transfer the part began: the node it moves, and where that was.
     flights: BTreeMap<Id, (Id, Option<Place>)>,
+    /// One answer per container for the entry being judged, forgotten when the next is followed (#8870): whether it,
+    /// or a thing it is in, is not everyone's or closes ([`Places::withheld`]), and whether it or a thing it is in
+    /// closes ([`Places::inside`]). So many things in one container ask its way up once.
+    hidden: RefCell<BTreeMap<Id, bool>>,
+    shut: RefCell<BTreeMap<Id, bool>>,
 }
 
 impl<'a> Places<'a> {
@@ -255,6 +266,8 @@ impl<'a> Places<'a> {
             closed,
             moved: BTreeMap::new(),
             flights: BTreeMap::new(),
+            hidden: RefCell::default(),
+            shut: RefCell::default(),
         }
     }
 
@@ -275,6 +288,8 @@ impl<'a> Places<'a> {
 
     /// Follows what an entry makes or moves. What it removes stays where it was, for that entry to be judged.
     pub(super) fn follow(&mut self, body: &Body) {
+        self.hidden.get_mut().clear();
+        self.shut.get_mut().clear();
         match body {
             Body::Changes(changes) => changes.iter().for_each(|c| self.make(&c.change)),
             Body::Transfer(TransferRec::Leave {
@@ -375,18 +390,46 @@ impl<'a> Places<'a> {
     /// inside a closed container. A walk up that comes back to a node it passed (a damaged record, as two things each
     /// made inside the other) is in no place the public knows of: withheld (#8907).
     fn withheld(&self, node: Id) -> bool {
-        let mut seen = BTreeSet::new();
-        let mut at = Some(node);
-        while let Some(id) = at {
+        let Some(p) = self.at(node) else {
+            return true;
+        };
+        !p.public
+            || p.parent
+                .is_some_and(|c| self.up(c, &self.hidden, true, |p| !p.public || p.closes))
+    }
+
+    /// Whether `from` or a thing it is in `stops` the walk up, by the answers `memo` keeps of each container and
+    /// keeping one for each it passes: a node not in the world answers `missing`, and a walk that comes back to a node
+    /// it passed (a damaged record) answers that it stops (#8907).
+    fn up(
+        &self,
+        from: Id,
+        memo: &RefCell<BTreeMap<Id, bool>>,
+        missing: bool,
+        stops: fn(&Place) -> bool,
+    ) -> bool {
+        let mut memo = memo.borrow_mut();
+        let (mut passed, mut path) = (BTreeSet::new(), Vec::new());
+        let mut at = Some(from);
+        let answer = loop {
+            let Some(id) = at else { break false };
+            if let Some(a) = memo.get(&id) {
+                break *a;
+            }
+            if !passed.insert(id) {
+                break true;
+            }
+            path.push(id);
             let Some(p) = self.at(id) else {
-                return true;
+                break missing;
             };
-            if !seen.insert(id) || !p.public || (id != node && p.closes) {
-                return true;
+            if stops(&p) {
+                break true;
             }
             at = p.parent;
-        }
-        false
+        };
+        memo.extend(path.into_iter().map(|id| (id, answer)));
+        answer
     }
 
     /// Whether `to` is `node` or a node under it. A walk up ends at a node it passed (#8907).
@@ -413,18 +456,8 @@ impl<'a> Places<'a> {
     /// The half of [`Places::withheld`] that asks of closed containers alone: whether `node` is inside one. A walk up
     /// that comes back to a node it passed answers that it is, as [`Places::withheld`] does (#8907).
     pub(super) fn inside(&self, node: Id) -> bool {
-        let mut seen = BTreeSet::from([node]);
-        let mut at = self.at(node).and_then(|p| p.parent);
-        while let Some(id) = at {
-            let Some(p) = self.at(id) else {
-                return false;
-            };
-            if !seen.insert(id) || p.closes {
-                return true;
-            }
-            at = p.parent;
-        }
-        false
+        let parent = self.at(node).and_then(|p| p.parent);
+        parent.is_some_and(|c| self.up(c, &self.shut, false, |p| p.closes))
     }
 
     /// Whether what is put into `node` is inside a closed container.
