@@ -2014,6 +2014,8 @@ fn i4575_two_souls_asking_for_a_place_at_once_are_given_different_places() {
     run.stop();
 }
 
+#[path = "acts/arm_reach.rs"]
+mod arm_reach;
 #[path = "acts/attend.rs"]
 mod attend;
 #[path = "acts/borrowed.rs"]
@@ -2283,7 +2285,14 @@ fn w10_a_bare_take_walks_to_its_thing_then_takes_it_in_reach() {
     );
     assert!(!near.expect("within reach: taken").is_empty());
     assert_eq!(parent(&r, near_can()).0, Some(w1()), "in the body's hand");
-    assert_eq!(at(&r, w1()), before, "taken where the body stands");
+    // #8860: 1.5 m is beyond its arm (a grip 305 mm up is reached from 864 mm across the ground): it steps closer.
+    let near_gap = (i128::from(at(&r, w1()).x - at1().x).pow(2)
+        + i128::from(at(&r, w1()).z - (at1().z - 1_500_000)).pow(2))
+    .isqrt();
+    assert!(
+        near_gap <= 864_000,
+        "taken from within its arm: {near_gap} µm"
+    );
     let can = at(&r, beyond_can());
     let beyond = a.act("test:take", Some(beyond_can()), none());
     let r = run.replay();

@@ -428,6 +428,21 @@ fn in_hand<G: Geometry>(geometry: &G, body: Id, thing: Id) -> Option<Result<(), 
     })
 }
 
+/// #8860: how `body` is held in a place of a thing now, as a run or a stage of one begins: the world measures its
+/// arm by it while it is still there ([`replica::host::Held`]). One lookup of the body's place.
+fn held_as<G, R>(w: &World<'_, G, R>, body: Id) -> replica::host::Held {
+    use replica::host::Held;
+    w.places
+        .as_ref()
+        .map_or_else(Held::default, |p| match p.slots.held_by(body) {
+            Some(s) if p.slots.moves(s) => Held::Riding,
+            Some(_) if p.slots.stance(body) == Some(crate::controller::Stance::Stand) => {
+                Held::Standing
+            }
+            _ => Held::Seated,
+        })
+}
+
 /// #8300: the fields a run's effects set, by number, and the values they set them to.
 pub fn sets_of(effects: &[form_runner::Effect]) -> Vec<(u64, replica::encode::Value)> {
     effects
@@ -2092,15 +2107,38 @@ impl Forms {
                 .held_by(body)
                 .filter(|s| *s != node && !p.slots.moves(*s))
         });
+        // #8860: a take of the form's own thing is made from the seat only where a seated body's arm reaches it (it
+        // neither crouches nor stands up there); a lying body always rises for it. Where the world does not measure
+        // the arm (a thing kept from the Soul in a closed container among them), as before.
+        let takes = effects.iter().any(|e| {
+            matches!(
+                e,
+                form_runner::Effect::Take {
+                    what: form_runner::Of::This
+                }
+            )
+        });
+        let held = held_as(w, body);
+        let lies = || {
+            w.places.as_ref().and_then(|p| p.slots.stance(body))
+                == Some(crate::controller::Stance::Lie)
+        };
+        let in_hand = || {
+            let arm = takes
+                .then(|| w.geometry.hand_reach(body, node, None, held))
+                .flatten();
+            match arm {
+                Some(r) => r.reaches(0) && !lies(),
+                None => w.geometry.within_reach(body, node) == Some(true),
+            }
+        };
         let rises_elsewhere = node != body
             && !in_its_slot
             && held_in.is_some()
             && !steps.iter().any(|s| matches!(s, Step::Rise))
             && steps.iter().enumerate().any(|(k, s)| match s {
                 Step::WalkTo { approach, .. } => {
-                    !(*approach
-                        && matches!(steps.get(k + 1), Some(Step::Hand))
-                        && w.geometry.within_reach(body, node) == Some(true))
+                    !(*approach && matches!(steps.get(k + 1), Some(Step::Hand)) && in_hand())
                 }
                 _ => false,
             });
@@ -2425,6 +2463,7 @@ impl Forms {
         let mut runner = Runner::new(steps, node, limits);
         runner.makes(here);
         runner.puts(&effects);
+        runner.held(held);
         let kinds = amounts::kinds_named(w.tree, node, &effects);
         self.runs.insert(
             run,
@@ -3696,6 +3735,8 @@ impl Forms {
         let next = &long.stages.list[at + 1];
         fr.runner = Runner::new(next.steps.clone(), fr.node, long.limits);
         fr.runner.puts(&next.effects);
+        // The body may have taken or left a place in the stage before: measured as it is held now (#8860).
+        fr.runner.held(held_as(w, fr.body));
         self.wake(w, run, Woke::Start, now);
     }
 

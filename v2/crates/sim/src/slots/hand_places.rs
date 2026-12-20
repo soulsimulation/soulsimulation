@@ -151,6 +151,46 @@ pub fn from_shoulder(at: Vec3, place: Vec3, build: Build) -> i64 {
     }
 }
 
+/// How far a hand of a body of build `build` reaches from its shoulder, µm: [`ARM`] for the standard body.
+pub fn arm(build: Build) -> i64 {
+    scaled(build, ARM)
+}
+
+/// How high above its seat's point a seated standard body's shoulder is when it sits upright, µm (#8860).
+pub const SHOULDER_SEATED_HIGH: i64 = 600_000;
+
+/// How low above its seat's point a seated standard body's shoulder comes when it bends forward, µm (#8860): a
+/// seated body neither crouches nor stands up to reach.
+pub const SHOULDER_SEATED_LOW: i64 = 350_000;
+
+/// [`from_shoulder`] for a body seated at `sat` (#8860): its shoulder stays over its seat's point, between bent
+/// forward and upright ([`SHOULDER_SEATED_LOW`], [`SHOULDER_SEATED_HIGH`]), each scaled by the build's height.
+pub fn from_seated_shoulder(sat: Vec3, place: Vec3, build: Build) -> i64 {
+    let (lo, hi) = (
+        sat.y + scaled(build, SHOULDER_SEATED_LOW),
+        sat.y + scaled(build, SHOULDER_SEATED_HIGH),
+    );
+    with_height(
+        flat([sat.x, sat.z], [place.x, place.z]),
+        (place.y - hi).max(lo - place.y).max(0),
+    )
+}
+
+/// From how far across the floor, at the most, a standing body of build `build` gets a hand to a hold `up` µm above
+/// its feet (#8860): the distance at which [`from_shoulder`] is its arm ([`arm`]). `None` when no distance does:
+/// the hold is above its standing reach, or further under its feet than its arm is long.
+pub fn across(up: i64, build: Build) -> Option<i64> {
+    if up > super::standing_reach(build) {
+        return None;
+    }
+    let (lo, hi) = (scaled(build, SHOULDER_LOW), scaled(build, SHOULDER_HIGH));
+    let (arm, v) = (
+        i128::from(arm(build)),
+        i128::from((up - hi).max(lo - up).max(0)),
+    );
+    (v <= arm).then(|| i64::try_from((arm * arm - v * v).isqrt()).unwrap_or(i64::MAX))
+}
+
 /// Whether a hand of a body of build `build` reaches place `place` (µm in the thing's frame) of slot `slot` of
 /// `thing`, whose entry is `entry`, from some point the body works from there ([`work_points`]): else
 /// `place-out-of-reach`, naming the place, the nearest such point and how far the place is from the shoulder there.
@@ -617,5 +657,40 @@ mod tests {
                 .as_deref(),
             Some("front_1")
         );
+    }
+
+    /// #8860: from how far across the floor each of three builds gets a hand to a hold, by its height: the floor
+    /// (crouched), a low deck, a table, a high shelf; and never above its standing reach. A seated body reaches
+    /// less far down than a standing one that may crouch.
+    #[test]
+    fn i8860_an_arm_reaches_across_the_floor_by_the_holds_height_and_the_build() {
+        let build = |height_mm| Build {
+            height_mm,
+            ..crate::slots::STANDARD_BUILD
+        };
+        let (std, small, least) = (build(1_750), build(1_500), build(1_400));
+        assert_eq!(across(0, std), Some(642_261));
+        assert_eq!(across(400_000, std), Some(901_387));
+        assert_eq!(across(795_000, std), Some(950_000));
+        assert_eq!(across(1_600_000, std), Some(938_083));
+        assert_eq!(across(crate::slots::standing_reach(std) + 1, std), None);
+        assert_eq!(arm(small), 814_285);
+        assert!((549_000..=551_000).contains(&across(0, small).unwrap()));
+        assert!((513_000..=515_000).contains(&across(0, least).unwrap()));
+        for b in [std, small, least] {
+            for up in [0, 400_000, 795_000, 1_600_000] {
+                let far = across(up, b).unwrap();
+                let hold = |x| Vec3::new(x, up, 0);
+                assert!(from_shoulder(Vec3::ZERO, hold(far), b) <= arm(b));
+                assert!(from_shoulder(Vec3::ZERO, hold(far + 2_000), b) > arm(b));
+            }
+        }
+        // Seated 0.45 m up, a thing on the floor 0.6 m off is out of the seated arm and within the standing one's.
+        let sat = Vec3::new(0, 450_000, 0);
+        let low = Vec3::new(600_000, 0, 0);
+        assert!(from_seated_shoulder(sat, low, std) > arm(std));
+        assert!(from_shoulder(Vec3::ZERO, low, std) <= arm(std));
+        // A thing on a table beside it, 0.6 m off and 0.8 m up, is taken seated.
+        assert!(from_seated_shoulder(sat, Vec3::new(600_000, 800_000, 0), std) <= arm(std));
     }
 }
