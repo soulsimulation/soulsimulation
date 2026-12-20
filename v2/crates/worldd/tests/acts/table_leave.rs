@@ -218,7 +218,7 @@ impl Game {
             private_top,
             fields,
             [start_of(0), start_of(1), start_of(2)],
-            None,
+            Shut::Open,
         )
     }
 
