@@ -164,10 +164,13 @@ fn digest_top(next: &[u8], time: &[u8], hashes: impl Iterator<Item = [u8; 32]>) 
 
 /// The buckets of a projection's keyed fields, each taking its rows' encodings in order: how a whole state's
 /// [`digest`] is worked out.
-struct Buckets(Vec<Option<Sha256>>);
+struct Buckets(Vec<Option<Sha256>>, Vec<u8>);
 impl Buckets {
     fn new() -> Buckets {
-        Buckets((0..KEYED.len() * BUCKETS).map(|_| None).collect())
+        Buckets(
+            (0..KEYED.len() * BUCKETS).map(|_| None).collect(),
+            Vec::new(),
+        )
     }
     /// The row of id `id` encoded as `b`, in the keyed field at `slot` of [`KEYED`].
     fn row(&mut self, slot: usize, id: Id, b: &[u8]) {
@@ -177,10 +180,18 @@ impl Buckets {
     }
     /// Each row of the keyed field `v`, at `slot`.
     fn rows(&mut self, slot: usize, v: &Value) -> R<()> {
+        let mut buf = std::mem::take(&mut self.1);
         for row in arr(v)? {
             let (id, _) = id_value(row)?;
-            self.row(slot, id, &encoded(row)?);
+            buf.clear();
+            // Two containers down, as a row stands in the projection.
+            crate::encode::encode_into(&mut buf, row, 2).map_err(|e| Refusal {
+                name: "encoding",
+                detail: e.to_string(),
+            })?;
+            self.row(slot, id, &buf);
         }
+        self.1 = buf;
         Ok(())
     }
     fn finish(self, next: &[u8], time: &[u8]) -> Vec<u8> {
