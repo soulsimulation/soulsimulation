@@ -356,6 +356,13 @@ fn standing(copy: &Replica, entries: &Json, body: Id, pose: Option<Pose>, at: Mi
         }
         _ => true,
     };
+    eprintln!(
+        "DIAG standing: controller {:?} tree {:?} course {:?} point {:?}",
+        pose.map(|p| (p.frame, p.position, p.support)),
+        had().map(|p| (p.frame, p.position)),
+        pose.or_else(had).map(|p| e4::slot_course(&tree, p.frame).is_some()),
+        pose.or_else(had).and_then(|p| slot_point(&tree, tree.handle(p.frame.node)?, p.frame.slot?)),
+    );
     let pose = match pose.or_else(had) {
         Some(p) if !listed(p.frame) => Some(Pose {
             frame: Frame {

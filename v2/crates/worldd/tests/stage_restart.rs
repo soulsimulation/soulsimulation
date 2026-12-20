@@ -922,10 +922,7 @@ fn i8906_a_rider_is_where_its_ride_has_it_after_a_restart_mid_ride() {
         let held = last_put(&dir, bowl);
         let down = soul.act_said("hands:set-down", Some(bowl), here());
         println!("#8906 {name} after the restart, at {}: {down:?}", now());
-        let words = format!(
-            "get off at its next stop, by ({}, {}) mm",
-            by[0], by[1]
-        );
+        let words = format!("get off at its next stop, by ({}, {}) mm", by[0], by[1]);
         match down {
             Err((refusal, said)) if refusal == "setdown.frame" && said.contains(&words) => {}
             other => faults.push(format!(
@@ -974,11 +971,15 @@ fn i8906_a_rider_is_where_its_ride_has_it_after_a_restart_mid_ride() {
     let slot = wheel_seat.1.expect("in a gondola");
     let (course, turns) = &runs["big_wheel"][&slot];
     let aloft = |at: i64, room: i64| {
-        turns.stopped(at).ok().flatten().is_some_and(|s| {
-            s.left >= room * S && course.stations[s.station].at.y > 3_000_000
-        })
+        turns
+            .stopped(at)
+            .ok()
+            .flatten()
+            .is_some_and(|s| s.left >= room * S && course.stations[s.station].at.y > 3_000_000)
     };
-    until("the wheel's stop with the gondola aloft", &|at| aloft(at, 60));
+    until("the wheel's stop with the gondola aloft", &|at| {
+        aloft(at, 60)
+    });
     drop(served);
     let served = serve(&dir);
     let mut wheel_soul = connect(&dir, 1, wheel_soul.2, lineage);
