@@ -10,8 +10,8 @@
 //!   sit is refused `place-no-ground`, not let through on the chair's old answer. (A creator's edit may not put a crate
 //!   over a free place's stand point: `edit.free-place-blocked`.)
 //! - **The stale no:** the creator removes the crate, with 24 such moves along the wall before it. The sit is never refused
-//!   `place-no-ground` on the old answer, and is accepted once the place classes' listing (judged off the clock, a
-//!   moment later) is back.
+//!   on the old answer, neither `place-no-ground` nor the place classes' `no-place-to-stand` (#9046): while those are
+//!   judged again off the clock it is told `place-judging`, to ask again, and then it is accepted.
 use super::*;
 
 /// One block of the alcove, `name` in its batch: a box `half` (mm, x and z) round (x, z) mm on the open ground.
@@ -192,9 +192,9 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_before_i
     println!("#9009: the crate removed: {freed:?}");
     assert_eq!(freed.kind, 1, "{freed:?}");
     // Its ground is judged at once; the edit thread's judging of place classes (#7688, off the clock: a free-running
-    // clock never waits for it) comes back a moment later, and until then the chair stays listed as one no class can
-    // take (`no-place-to-stand`, #7681). So the Soul asks again, as that refusal's listing says, and is never refused
-    // on the chair's old ground.
+    // clock never waits for it) comes back a moment later. Until then the chair's listing as one no class can take
+    // (`no-place-to-stand`, #7681) may be stale, and the sit is told so (#9046: `place-judging`). The Soul asks again,
+    // as that refusal says, and is never refused on the chair's old answer.
     let mut sat = send_ended(&mut soul, sit(&w, chair, 2, freed.version)).await;
     println!("#9009: a sit on the freed chair: {sat:?}");
     for n in 0..40_u64 {
@@ -203,9 +203,10 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_before_i
         }
         assert_eq!(
             sat.reason,
-            worldd::no_reach::NO_PLACE,
-            "only the place classes' listing lags: {sat:?}"
+            sim::slots::PLACE_JUDGING,
+            "told to ask again while its place classes are judged, never refused on its old answer: {sat:?}"
         );
+        assert!(sat.detail.contains("next: ask again"), "{sat:?}");
         tokio::time::sleep(Duration::from_millis(250)).await;
         sat = send_ended(&mut soul, sit(&w, chair, 3 + n, freed.version)).await;
         println!("#9009: asked again {n}: {} {}", sat.kind, sat.reason);
