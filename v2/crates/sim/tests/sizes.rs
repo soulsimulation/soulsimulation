@@ -471,6 +471,10 @@ fn i9040_only_a_missing_way_is_answered_with_a_narrower_link() {
         "no-route",
         "link 7: link-too-narrow: the flight of stairs is 950 mm wide"
     )));
+    assert!(no_way(&r(
+        sim::walk::town::TOP_TOO_HIGH,
+        "the top of 8 is 2900 mm over the ground there"
+    )));
     assert!(!no_way(&r("no-route", "link 7: link-needs-climb")));
     assert!(!no_way(&r("no-route", "link 7: link-needs-swim")));
     assert!(!no_way(&r("off-ground", "8")));

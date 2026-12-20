@@ -110,10 +110,13 @@ const LACKS: [(Mask, &str); 4] = [
     (SWIM, "link-needs-swim"),
 ];
 
-/// #9040: whether a route's refusal `e` is a missing way, not a body's lack: `no-route`, naming no ability the body
-/// lacks (`link-needs-*`). Only such a refusal is answered with a narrower link on another class's way.
+/// #9040: whether a route's refusal `e` is a missing way, not a body off its ground or lacking an ability: `no-route`
+/// naming no ability the body lacks (`link-needs-*`), or the raised top a `no-route` is said as when the way's end is
+/// high over the ground (`crate::walk::town::TOP_TOO_HIGH`: a building's upper floor no way fits). Only such a
+/// refusal is answered with a narrower link on another class's way.
 pub fn no_way(e: &Refusal) -> bool {
-    e.name == "no-route" && !LACKS.iter().any(|(_, why)| e.detail.contains(why))
+    (e.name == "no-route" || e.name == crate::walk::town::TOP_TOO_HIGH)
+        && !LACKS.iter().any(|(_, why)| e.detail.contains(why))
 }
 
 /// What a link's move needs of a body (a shut door needs hands besides).
