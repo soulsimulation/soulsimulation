@@ -52,8 +52,12 @@ impl Crew {
                 return Ok(None);
             };
             let point = |p: &Json| -> Option<[i64; 3]> {
+                let mm = |v: &Json| match v {
+                    Json::Int(n) => i64::try_from(*n).ok(),
+                    _ => None,
+                };
                 match p.arr()? {
-                    [Json::Int(x), Json::Int(y), Json::Int(z)] => Some([*x, *y, *z]),
+                    [x, y, z] => Some([mm(x)?, mm(y)?, mm(z)?]),
                     _ => None,
                 }
             };
@@ -71,7 +75,7 @@ impl Crew {
         };
         let put_off_mm = match c.get("put_off_mm") {
             None => None,
-            Some(Json::Int(n)) if *n > 0 => Some(*n),
+            Some(Json::Int(n)) if *n > 0 && i64::try_from(*n).is_ok() => i64::try_from(*n).ok(),
             Some(_) => return Err("crew.put_off_mm: whole millimetres above zero".into()),
         };
         let crew = Crew {
