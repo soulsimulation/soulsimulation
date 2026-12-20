@@ -361,7 +361,7 @@ fn a_creators_seat_by_a_door_between_two_rooms_is_taken_from_its_own_side() {
                 Vec::new(),
                 None,
             );
-            edit.passages(&town.view(), &buildings, ground, reach)
+            edit.passages(&town.view(), reach)
                 .unwrap_or_else(|r| panic!("accepted: {}: {}", r.name, r.detail));
             let mut slots = Slots::new();
             edit.install(&mut slots, &BTreeMap::new(), Some(&mut town))
