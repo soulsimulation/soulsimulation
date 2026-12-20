@@ -10626,7 +10626,7 @@ mod held_in_hands_tests {
         };
         let (plank, mug) = (named(&kinds, "test:plank"), named(&kinds, "test:mug"));
         let mut filled = BTreeSet::new();
-        for (how, plank) in [
+        for (how, want) in [
             ("two_hands", Some(2)),
             ("one_hand", Some(1)),
             ("", None),
@@ -10637,7 +10637,7 @@ mod held_in_hands_tests {
                 "#8935 entry {how:?}: the plank takes {:?}",
                 kinds[&plank].hands
             );
-            assert_eq!(kinds[&plank].hands, plank, "the plank's entry says {how:?}");
+            assert_eq!(kinds[&plank].hands, want, "the plank's entry says {how:?}");
             assert_eq!(
                 kinds[&mug].hands,
                 Some(1),
