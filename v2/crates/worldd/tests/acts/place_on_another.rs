@@ -2138,7 +2138,7 @@ fn lift_with_the_load_shut_away_at(
 type Took = Option<(i64, Result<(), (String, String)>)>;
 
 /// [`lift_with_the_load_shut_away_at`], with the first walker, a carrier of the crew, asking to take the vessel at tick
-/// `take`, 21 or later (before the lift when the same tick): its plank takes both its hands, so once the vessel is in one of them
+/// `take`, from tick 13 (after the crew's start): its plank takes both its hands, so once the vessel is in one of them
 /// the lift is refused `hands-full` (#8800).
 #[allow(clippy::type_complexity)]
 fn lift_shut_away_and_take(
@@ -2278,13 +2278,21 @@ fn lift_shut_away_and_take(
         ended(j).expect("answered").0.expect("joined");
     }
     let started = send(&mut w, 13, w1(), "activity:start", carry, BTreeMap::new());
-    run_to(&mut w, 20);
+    let taking = take.map(|t| send(&mut w, t, w1(), "test:take", vessel(), none()));
+    let mut took = None;
+    for tick in 13..=20 {
+        run_to(&mut w, tick);
+        if took.is_none()
+            && let Some((a, words)) = taking.as_ref().and_then(&ended)
+        {
+            took = Some((tick, a.map(|_| ()).map_err(|e| (e, words))));
+        }
+    }
     ended(&started).expect("answered").0.expect("started");
     let load = p(&[(1, plank().to_value())]);
-    let taking = take.map(|t| send(&mut w, t, w1(), "test:take", vessel(), none()));
     let lift = send(&mut w, 21, w1(), "carry:lift", carry, load);
     let shut = send(&mut w, 21 + after, w3(), "test:shut_away", plank(), none());
-    let (mut lifted, mut shut_at, mut took) = (None, None, None);
+    let (mut lifted, mut shut_at) = (None, None);
     for tick in 21..=140 {
         run_to(&mut w, tick);
         for (rx, at) in [
@@ -2629,7 +2637,7 @@ fn i8991_a_prepared_lift_with_full_hands_and_a_hidden_load_answers_the_hidden_lo
     let (alone, ..) = lift_with_the_load_shut_away_at(300);
     let (written, answer) = alone.expect("the lift is answered");
     answer.expect("lifted");
-    let take = (21..written)
+    let take = (13..=21)
         .find(|&t| {
             let (lifted, .., took) = lift_shut_away_and_take(300, Some(t));
             println!("#8991 take at {t}: lift {lifted:?}, take {took:?}");
