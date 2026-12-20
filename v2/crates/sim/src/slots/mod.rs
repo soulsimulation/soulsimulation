@@ -1112,14 +1112,17 @@ pub const STEP_OFF_MIN: i64 = 50_000;
 /// ([`step_off_time`]).
 pub const STEP_OFF: Micros = 600_000;
 
-/// How long a rise's step off its seat takes over `len` µm, from its contact (#6823): [`STEP_OFF`], or as long as a walk
-/// ([`crate::gaits::WALK`]) takes over it when that is longer. A seat whose stand point is metres from it (a boat's
-/// seat and the bank it is boarded from, a punt's and its plank) is stepped off at walking pace, never slid there in
-/// [`STEP_OFF`] (4.5 m in 0.6 s was 7.5 m/s, faster than any gait).
+/// How long a rise's step off its seat takes over `len` µm, from its contact (#6823): [`STEP_OFF`], or longer where the
+/// step is long, so that no tick moves the body faster than a walk ([`crate::gaits::WALK`]). The step is an eased glide
+/// ([`crate::controller::Glide`], `3u² − 2u³`), at its fastest 1.5 times its mean, so it takes `3 × len ÷ (2 × walk)`, as
+/// [`climb_glide`] and [`holds::up_time`] are timed (#9030: timed at a walk's mean, a step off clear of the place, 860 mm
+/// and more since #8853, peaked at 2.1 m/s). A seat whose stand point is metres from it (a boat's seat and the bank it is
+/// boarded from, a punt's and its plank) is stepped off at walking pace, never slid there in [`STEP_OFF`] (4.5 m in 0.6 s
+/// was 7.5 m/s, faster than any gait).
 pub fn step_off_time(len: i64) -> Micros {
     let speed = crate::gaits::WALK.speed.unsigned_abs().max(1);
-    let walked = u128::from(len.unsigned_abs()) * 1_000_000;
-    let walked = walked.div_ceil(u128::from(speed));
+    let walked = 3 * u128::from(len.unsigned_abs()) * 1_000_000;
+    let walked = walked.div_ceil(2 * u128::from(speed));
     STEP_OFF.max(Micros::try_from(walked).unwrap_or(Micros::MAX))
 }
 
