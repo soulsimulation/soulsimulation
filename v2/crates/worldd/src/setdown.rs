@@ -197,6 +197,8 @@ pub struct Checked {
     /// The reach it was chosen within, and the thing's outline in `parent`'s frame ([`still_near`]).
     pub reach: e4::Reach,
     pub outline: Vec<sim::activity::carry::Quad>,
+    /// The height of the floor or ground it goes onto, in `parent`'s frame (`e4::SetDown::rest`).
+    pub rest: Option<i64>,
     /// Where the body stood when it was chosen, on the open ground's plan: where a body that walked away since is sent
     /// back to. None for one that sat or lay.
     pub stood: Option<Vec3>,
@@ -525,6 +527,7 @@ pub fn check(
         souls,
         reach,
         outline: planned.outline,
+        rest: planned.rest,
         stood: stands
             .then(|| {
                 let (floor, ground) = (tree.handle(frame.node)?, tree.handle(town.ground)?);
@@ -859,16 +862,22 @@ pub fn still_near(
         None => placed(tree, c.body)?,
     };
     let points = |thing, slot| point_of(tree, entries, thing, slot);
-    near(
+    near_on(
         tree,
         c,
+        frame.node,
         e4::body_in_root(tree, frame, position, &points, at)?,
     )
 }
 
-/// [`still_near`] for a body at root point `from`.
+/// [`still_near`] for a body at root point `from`, on the floor the tree has it on.
 pub fn near(tree: &Tree, c: &Checked, from: Vec3) -> R<()> {
-    let far = e4::gap(tree, c.parent, &c.outline, from)?;
+    near_on(tree, c, c.body, from)
+}
+
+/// [`near`] for a body in node `on` (its floor is read from it, `e4::floor_under`).
+fn near_on(tree: &Tree, c: &Checked, on: Id, from: Vec3) -> R<()> {
+    let far = e4::gap(tree, c.parent, &c.outline, c.rest, on, from)?;
     if far <= c.reach.um {
         return Ok(());
     }
