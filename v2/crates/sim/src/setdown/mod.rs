@@ -1207,9 +1207,29 @@ const SPARE: i64 = skills::route::AT_GOAL;
 /// plan (#8833: a place on a deck is not said by the plan alone). Tried round the place from the side the
 /// body is on, each by the choice itself made from there, so it is never a guess; a point a walk from where the body
 /// stands would end on another level is skipped ([`Ground::walk_ends_on`], #8964: from a deck, the ground under it).
-/// `None` when none of them does. The
-/// ground at hand is a standard body's, so a body of another size is named none: it might not stand there.
-fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option<(Id, Vec3, Vec3)> {
+/// [`Sent::Nowhere`] when none of them does. When every point near enough was skipped so (the place lies deep under
+/// the deck the body stands on), the next step is to get down first ([`Sent::Down`], #8992), with the nearest point
+/// to the place that a walk from where the body stands does end on, when there is one ([`get_down`]). The ground at
+/// hand is a standard body's, so a body of another size is named none: it might not stand there.
+fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Sent {
+    walk_to_or_down(w, a, r, c, held).unwrap_or(Sent::Nowhere)
+}
+
+/// Where a body out of reach of a place is sent next (#8798, #8992): each a node, the point in its frame and the point
+/// on the open ground's plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sent {
+    /// A point from which the same words choose the place again, within reach.
+    To((Id, Vec3, Vec3)),
+    /// The place is on a level a walk from where the body stands does not end on (the ground under the deck it is
+    /// on): it gets down first, at the point given when one is found.
+    Down(Option<(Id, Vec3, Vec3)>),
+    /// None found.
+    Nowhere,
+}
+
+/// [`walk_to`]; `None` for [`Sent::Nowhere`].
+fn walk_to_or_down(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option<Sent> {
     if r.size != Size::Standard {
         return None;
     }
@@ -1238,6 +1258,18 @@ fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option
     let side = Vec3::new(unit(side[0]), 0, unit(side[1]));
     let most = r.um - SPARE;
     let mut tried = 0;
+    // Points skipped only because a walk there from where the body stands ends on another level (#8992).
+    let mut elsewhere = 0;
+    let here = |b: &Vec3| crate::reach::flat([b.x, b.z], [r.from.x, r.from.z]) < 1_000;
+    let crowded = |root: Vec3| {
+        a.bodies.iter().any(|(b, size)| {
+            !here(b)
+                && crate::reach::flat([b.x, b.z], [root.x, root.z]) < r.size.apart_mm(*size) * 1000
+        })
+    };
+    let ends_off = |g: &dyn Ground, local: Vec3| {
+        level_from.is_some_and(|f| !g.walk_ends_on(a.body, f, node, local))
+    };
     for turn in [0, 30, 330, 60, 300, 90, 270, 120, 240, 150, 210, 180] {
         let d = yaw(turn * 1000).ok()?.rotate(side).ok()?;
         for part in [60, 90, 35] {
@@ -1259,20 +1291,17 @@ fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option
                 continue;
             };
             let Ok(root) = fx.point(local) else { continue };
-            let here = |b: &Vec3| crate::reach::flat([b.x, b.z], [r.from.x, r.from.z]) < 1_000;
-            let crowded = a.bodies.iter().any(|(b, size)| {
-                !here(b)
-                    && crate::reach::flat([b.x, b.z], [root.x, root.z])
-                        < r.size.apart_mm(*size) * 1000
-            });
-            if crowded
+            if crowded(root)
                 || c.gap(w.tree, node, root).ok()? > most
                 || w.ground.passage(node, local)
                 || from.is_some_and(|(n, p)| !w.ground.may_reach(n, p, node, local))
-                // #8964: a point a walk from where the body stands would take to another level (the ground under the
-                // deck it is on: the walk stays on the deck) is not one it reaches by walking there.
-                || level_from.is_some_and(|f| !w.ground.walk_ends_on(f, node, local))
             {
+                continue;
+            }
+            // #8964: a point a walk from where the body stands would take to another level (the ground under the
+            // deck it is on: the walk stays on the deck) is not one it reaches by walking there.
+            if ends_off(&*w.ground, local) {
+                elsewhere += 1;
                 continue;
             }
             // The choice made from there, with the body standing there: the same place, or the next point.
@@ -1298,11 +1327,46 @@ fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option
                 ) < PITCH / 2
                 && again.gap(w.tree, node, root).ok()? <= most
             {
-                return Some((node, local, plan));
+                return Some(Sent::To((node, local, plan)));
             }
             tried += 1;
             if tried == 12 {
                 return None;
+            }
+        }
+    }
+    // #8992: every point near enough is walked to on the level the body stands on, none on the place's own: it gets
+    // down first, at the nearest point to the place that a walk from where it stands does end on, if one is near.
+    if elsewhere == 0 || tried > 0 {
+        return None;
+    }
+    let near = get_down(at, side, |p| {
+        let (local, plan) = into(&fx, p).ok().and_then(|p| w.ground.stand(node, p))?;
+        let root = fx.point(local).ok()?;
+        (!crowded(root)
+            && !w.ground.passage(node, local)
+            && from.is_none_or(|(n, q)| w.ground.may_reach(n, q, node, local))
+            && !ends_off(&*w.ground, local))
+        .then_some((node, local, plan))
+    });
+    Some(Sent::Down(near))
+}
+
+/// How far from a place a point to get down at is looked for (#8992), µm, and the step between the rings tried.
+const DOWN_MOST: i64 = 12_000_000;
+const DOWN_STEP: i64 = 500_000;
+
+/// The nearest point to `at` (µm, the root's frame) that `fits` takes, tried ring by ring out from it to
+/// [`DOWN_MOST`], each ring round from `side` (a unit µm direction on the plan): the first it takes.
+fn get_down<T>(at: Vec3, side: Vec3, mut fits: impl FnMut(Vec3) -> Option<T>) -> Option<T> {
+    for ring in 1..=DOWN_MOST / DOWN_STEP {
+        let out = ring * DOWN_STEP;
+        for turn in [0, 30, 330, 60, 300, 90, 270, 120, 240, 150, 210, 180] {
+            let d = yaw(turn * 1000).ok()?.rotate(side).ok()?;
+            let k = |v: i64| i64::try_from(i128::from(v) * i128::from(out) / 1_000_000).ok();
+            let p = Vec3::new(at.x + k(d.x)?, at.y, at.z + k(d.z)?);
+            if let Some(t) = fits(p) {
+                return Some(t);
             }
         }
     }
@@ -1755,7 +1819,16 @@ pub struct Far {
     pub words: String,
     pub stand: Option<(Id, Vec3, Vec3)>,
     pub about: Id,
+    /// The place is on a level a walk from where the body stands does not end on (the ground under the deck it is
+    /// on, #8992): the next step is to get down first, at `stand` when one was found.
+    pub down: bool,
 }
+
+/// What a place out of reach says before its next step when the body gets down first (#8992).
+pub const GET_DOWN: &str = "get down first: ";
+
+/// What it says for a body to get down first when no point to stand at is named.
+pub const WALK_OFF: &str = "walk off the level you stand on, then ask again";
 
 /// What a place out of reach says when no point to stand at is named.
 pub const WALK_NEARER: &str = "walk nearer to that place, then ask again";
@@ -1771,17 +1844,21 @@ impl NoPlan {
     pub fn said(self) -> Refusal {
         match self {
             NoPlan::Refused(r) => r,
-            NoPlan::Far(f) => Refusal {
-                name: "out-of-reach",
-                detail: match f.stand {
-                    Some((_, _, p)) => format!(
-                        "{}; next: {}, then ask again",
-                        f.words,
-                        replica::intents::stand_words([p.x, 0, p.z], None)
-                    ),
-                    None => format!("{}; next: {WALK_NEARER}", f.words),
-                },
-            },
+            NoPlan::Far(f) => {
+                let down = if f.down { GET_DOWN } else { "" };
+                Refusal {
+                    name: "out-of-reach",
+                    detail: match (f.stand, f.down) {
+                        (Some((_, _, p)), _) => format!(
+                            "{}; next: {down}{}, then ask again",
+                            f.words,
+                            replica::intents::stand_words([p.x, 0, p.z], None)
+                        ),
+                        (None, true) => format!("{}; next: {down}{WALK_OFF}", f.words),
+                        (None, false) => format!("{}; next: {WALK_NEARER}", f.words),
+                    },
+                }
+            }
         }
     }
 }
@@ -1840,14 +1917,20 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
     if let Some(r) = &a.reach {
         let far = choice.gap(tree, a.body, r.from)?;
         if far > r.um {
+            let (stand, down) = match walk_to(w, a, r, &choice, &what) {
+                Sent::To(s) => (Some(s), false),
+                Sent::Down(s) => (s, true),
+                Sent::Nowhere => (None, false),
+            };
             return Err(NoPlan::Far(Box::new(Far {
                 words: format!(
                     "{} mm to where it would be put down, reach {} mm",
                     mm(far),
                     r.um / 1000
                 ),
-                stand: walk_to(w, a, r, &choice, &what),
+                stand,
                 about: choice.chosen.parent,
+                down,
             })));
         }
     }

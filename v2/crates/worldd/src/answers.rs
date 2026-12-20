@@ -1960,6 +1960,9 @@ struct Clock {
     /// #8871: the places still to be judged where somebody can stand at them, a bounded number of looks a tick
     /// ([`crate::edit_places::judge_ground`]).
     ground_due: crate::edit_places::GroundDue,
+    /// #8933: the things an order taken at intake names, whose places are judged before it is answered
+    /// ([`Clock::places_follow`]); those of the tick's forms and moves are read from what waits to start.
+    ground_asked: BTreeSet<Id>,
     bodies: Option<Bodies>,
     /// Move intents taken since the last tick, committed at the next (I4b).
     moving: Vec<(Id, Asked)>,
@@ -3881,6 +3884,12 @@ impl Clock {
                 }
                 _ => false,
             };
+            // #8933: an order is answered here, so the places of the thing it names are judged now if they wait.
+            // Not at the world's first tick, before its places are first read: they are then judged later that tick.
+            if let (Some(Target::Node(t)), true) = (&intent.target, self.carried_read) {
+                self.ground_asked.insert(*t);
+                self.places_follow();
+            }
             let result = self
                 .body_of(&intent)
                 .map_err(|name| Refusal {
@@ -5030,7 +5039,27 @@ impl Clock {
     ///
     /// #8794: and a place nobody can stand at to take it is no longer offered, and is again once somebody can: those of
     /// the things moved or edited, and those by ground a commit cut again ([`crate::edit_places::judge_ground`]).
+    ///
+    /// #8933: a place of a thing that an intent starting this tick names is judged before the intent reads it, whatever
+    /// its turn: the things the waiting forms and moves name, at every rank, and those of an order at its intake.
     fn places_follow(&mut self) {
+        let mut asked = std::mem::take(&mut self.ground_asked);
+        for (id, act, ..) in &self.forming {
+            asked.extend(act.candidates.iter().map(|c| c.this));
+            if let Some((ranks, _)) = self.by_kind.get(id) {
+                asked.extend(ranks.iter().filter_map(|r| match r {
+                    Rank::Named(t, _) => Some(*t),
+                    _ => None,
+                }));
+            }
+        }
+        for (_, m) in &self.moving {
+            asked.extend(
+                std::iter::once(&m.ask)
+                    .chain(&m.fallbacks)
+                    .filter_map(|a| a.target()),
+            );
+        }
         let from = std::mem::replace(&mut self.places_followed, self.parts.len());
         let Some(b) = self.bodies.as_mut() else {
             return;
@@ -5062,7 +5091,8 @@ impl Clock {
         let follow = !moved.is_empty() || !b.slots.to_read_again(&b.runner.controller).is_empty();
         self.ground_due
             .at_tick(self.tick, crate::edit_places::GROUND_LOOKS);
-        let waiting = !self.ground_due.is_empty() && self.ground_due.left() > 0;
+        let waiting = (!self.ground_due.is_empty() && self.ground_due.left() > 0)
+            || asked.iter().any(|t| self.ground_due.waits(*t));
         if !follow && !first && edited.is_empty() && !b.town.was_recut() && !waiting {
             return;
         }
@@ -5087,6 +5117,7 @@ impl Clock {
             &self.boot,
             &judged,
             first,
+            &asked,
             &mut self.ground_due,
         ));
         if again.is_empty() {
@@ -8264,7 +8295,7 @@ impl Clock {
         self.parts_out(assembled, now);
         // The run's start/reservation must be published before its transfer is prepared.
         self.hold_solids(held, now);
-        for (id, mut how, mut why) in self.forms.ended() {
+        for (id, mut how, mut why) in self.forms.ended(self.replica.tree()) {
             self.role_parts.2.ended(id, how == "done", now);
             if self.next_listed(id, &mut why, &mut how) {
                 continue;
@@ -11885,6 +11916,7 @@ pub fn start<S: Storage + 'static>(
         carried_read: false,
         places_edited: BTreeSet::new(),
         ground_due: Default::default(),
+        ground_asked: BTreeSet::new(),
         bodies: None,
         moving: Vec::new(),
         walks: BTreeMap::new(),

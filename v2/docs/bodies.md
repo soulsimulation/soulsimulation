@@ -362,10 +362,17 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   next. The one who waits is told once in its receipt (`souls:place-way-waits`; field 8 names the thing and the body
   and says the sit starts by itself), and again only when the body in the way changes. Each body the wait names is
   told once by `souls:make-way`, written on the one who waits: 1 who waits, 2 its intent, 3 the still body, 4 the
-  thing, 5 until (world time, µs). The world moves nobody. At the bound the request is refused `place-way-taken`,
+  thing, 5 until (world time, µs), 6 the place the line runs to (#8941: `{1: floor, 2: [x, y, z] µm in its frame}`,
+  a place to stand's value without `again`; left out when that floor or the thing is a closed container or in
+  one, `Closed::holds`, and field 4 too when the thing is), so its Soul steps off
+  that line. The world moves nobody. At the bound the request is refused `place-way-taken`,
   naming the body then in the way. A queue's head keeps its own wait (`souls:order-waits`), and the still body is
-  told by the same `souls:make-way` (fields 1 to 4). With either body kept from the other by a closed kind's rule no
-  `souls:make-way` is written and the words say "somebody". A restart resumes no wait. One moving across that line (a
+  told by the same `souls:make-way` (fields 1 to 4). With either body kept from the other by a closed kind's rule (read
+  in the world's tree as it is now) no `souls:make-way` is written, and the words say "somebody", those of the
+  `place-way-taken` at the bound too. A form whose sit so waits holds its thing while it waits; another's form refused
+  for it (`thing-reserved`) is told for how long at most, in plain seconds ("is held by <holder> for at most N s more,
+  while its sit waits on a body in its way; next: ask again then, or once it is free").
+  A restart resumes no wait. One moving across that line (a
   glide or a carry in progress, or any velocity: a walk) holds the request in place the same way, unanswered
   (`slots::WAY_CROSSING`, `place-way-crossing`, asked again each tick by the gateway's sits and a form's sit step, and
   ended `left` if the Soul leaves meanwhile), until the line is clear; if it stops in the way it is standing still, and
@@ -457,7 +464,12 @@ came (`edit_places::GroundDue`) and are judged a few a tick, the rest in the nex
 last answer, and none is judged by a weaker rule. A place keeps its turn however often it is put in again, and one put
 at the front with its thing's read again is never read again from there, so each is answered within the ticks its turn
 takes. A run from the same start, fed the same inputs at the same ticks, judges the same places at the same ticks. A
-world opened again starts a new run: each place is offered, as if somebody could stand at it, until its turn comes. A
+world opened again starts a new run: each place is offered, as if somebody could stand at it, until its turn comes.
+**A place asked for does not wait** (#8933): the places of a thing that an intent starting this tick names (a form, a
+sit, a lie or a walk at any rank, an order at its intake) are judged first, by the same rule, beyond the tick's
+lookups if need be, and what they cost is taken from what the tick has left. So an answer about a named thing never
+rests on an answer its place waits to have judged again. An intent that names no thing (a seat by kind, a bare act
+word) still picks among the places as they are marked, and so does what a view lists as offered. A
 place whose thing moves on a course is never looked at. A queue for a thing nobody can stand at any place of is refused `place-no-ground` at once,
 and one already in its line when the last place loses its ground ends so (`worldd::orders`), not left to wait.
 

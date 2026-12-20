@@ -2457,6 +2457,24 @@ impl Slots {
         way_taken(c, at, spot, body)
     }
 
+    /// The point a sit into slot `slot` of `thing` goes to, where [`way_taken`]'s line from the one who sits ends (#8941):
+    /// the floor the seat is reached from, and the free place's point in that floor's frame, µm. A Soul told it stands in
+    /// that line steps off the line to this point, not to the thing's middle. None when the slot has no free place.
+    pub fn way_to(&self, thing: Id, slot: u64) -> Option<(Id, Vec3)> {
+        let key = (thing, slot);
+        let at = self.places.get(&key)?;
+        let spot = self.free_spot(key)?;
+        let d = at.facing.rotate(at.spot(spot)).ok()?;
+        Some((
+            at.floor,
+            Vec3::new(
+                at.point.x.saturating_add(d.x),
+                at.point.y.saturating_add(d.y),
+                at.point.z.saturating_add(d.z),
+            ),
+        ))
+    }
+
     /// [`Slots::free`], skipping each slot `taken` says is taken (#4575: every place of it reserved by other runs).
     pub fn free_unless(
         &self,
