@@ -187,6 +187,13 @@ pub trait Where: Ground {
     fn way_still(&self, _c: &Controller, _body: Id, _thing: Id) -> Option<Id> {
         None
     }
+    /// What the make-way for [`Where::way_still`]'s body may name of `body`'s way into `thing` (#8995), as a waiting
+    /// sit's does: whether the thing (field 4), and the place its line runs to (field 6: the floor it is reached from
+    /// and the point in that floor's frame, µm), each only where the world's hiding rule lets anyone read it. By
+    /// default the thing, and no place.
+    fn way_named(&self, _c: &Controller, _body: Id, _thing: Id) -> (bool, Option<(Id, Vec3)>) {
+        (true, None)
+    }
 }
 
 /// A queue's head taking its slot by the act its order names: the world commits it (B3).
@@ -1015,21 +1022,32 @@ impl Orders {
                     );
                     // #8853: a body standing still in the head's way is told so, by the event a stalled walk and a
                     // waiting sit tell one by, on the one who waits: 1 the head, 2 its order, 3 the still body, 4 the
-                    // thing. The head's wait is its order's, unchanged.
+                    // thing, 5 until (its order's expiry: the head waits at most that long), 6 the place its line
+                    // runs to (#8995). 4 and 6 only where the world's hiding rule lets anyone read them
+                    // ([`Where::way_named`]). The head's wait is its order's, unchanged.
                     if let Some(by) = w.way_still(c, head, slot)
                         && self.open.get_mut(&head).is_some_and(|o| o.told.insert(by))
                     {
-                        self.write(
-                            &order,
-                            now,
-                            MAKE_WAY,
-                            vec![
-                                (1, head.to_value()),
-                                (2, order.intent.to_value()),
-                                (3, by.to_value()),
-                                (4, slot.to_value()),
-                            ],
-                        );
+                        let (thing, to) = w.way_named(c, head, slot);
+                        let mut fields = vec![
+                            (1, head.to_value()),
+                            (2, order.intent.to_value()),
+                            (3, by.to_value()),
+                        ];
+                        if thing {
+                            fields.push((4, slot.to_value()));
+                        }
+                        fields.push((5, Value::Uint(u64::try_from(order.expires).unwrap_or(0))));
+                        if let Some((on, p)) = to {
+                            let stand = replica::intents::Stand {
+                                on,
+                                at: [p.x, p.y, p.z],
+                                again: false,
+                                carried: false,
+                            };
+                            fields.push((6, stand.to_value()));
+                        }
+                        self.write(&order, now, MAKE_WAY, fields);
                     }
                 }
                 if let Some(o) = self.open.get_mut(&head) {
