@@ -88,6 +88,29 @@ test('#6485: an unlink of the actor\'s may pass its link on ({"to": {"next": <ro
   const e5 = copy(table); e5.forms.play_card.effects[j].to = {next: 'player'}; refused(e5, `forms.play_card.effects.${j}.to`, '');
 });
 
+test('#8854: a transfer may come out of what the actor holds of a kind ({"held": <kind>}), into this thing', () => {
+  const table = load('content/kinds/games/card_table.json');
+  const i = table.forms.leave.effects.findIndex(e => e.change === 'transfer');
+  assert.deepEqual(table.forms.leave.effects[i].from, {held: 'eden:table_hand'});
+  const p = `forms.leave.effects.${i}`, with_ = (to) => { const e = copy(table); Object.assign(e.forms.leave.effects[i], to); return e; };
+  refused(with_({from: {held: 'table hand'}}), `${p}.from.held`, 'a kind');
+  refused(with_({from: {held: 'eden:table_hand', most: 1}}), `${p}.from.most`, '');
+  refused(with_({into_field: 'pile'}), `${p}.into`, 'same field');
+  refused(with_({amount: 0}), `${p}.amount`, 'above zero');
+  // #8880: room and enough count what is held as the transfer moves it; after_moves does not
+  for (const need of ['room', 'enough']) {
+    const counts = copy(table); counts.forms.leave.needs = [{need}];
+    assert.deepEqual(F.validateEntry(counts).filter(e => e.path === `${p}.from`), [], need);
+  }
+  const counted = copy(table); counted.forms.leave.needs = [{need: 'sum', fields: ['cards', 'pile'], at_most: 56, after_moves: true}]; refused(counted, `${p}.from`, 'does not count');
+  // a form that is no leave says it needs one held, so that holding none is refused in words
+  const give = copy(table);
+  give.forms.give_back = {who: {link: 'player'}, starts: 'act', needs: [], steps: [], effects: [{change: 'transfer', field: 'cards', from: {held: 'eden:table_hand'}, into: 'this', amount: 1, event: 'gave_a_card_back'}]};
+  refused(give, 'forms.give_back.effects.0.from', '"need": "hand"');
+  give.forms.give_back.needs = [{need: 'hand', holds: 'eden:table_hand'}];
+  assert.deepEqual(F.validateEntry(give), []);
+});
+
 test('#7028: a pass on (unlink with to: {next: <role>}) after the role\'s own unlink is refused: it would find no next holder', () => {
   for (const path of ['content/kinds/games/card_table.json', 'packages/form-rules/cases/kinds/test/story_circle.json']) {
     const entry = load(path);
@@ -387,4 +410,30 @@ test('#8300: a moving part turns as its looks draw it, and a point names a part 
   refused(tipped, 'geometry.parts.door.axis', 'vertical');
   const loose = copy(door); loose.points.handle.part = 'lid';
   refused(loose, 'points.handle.part', 'geometry.parts declares');
+});
+
+test('#8880: a hand need may ask that no hand holds a kind (holds_none), alone and naming a kind', () => {
+  const table = load('content/kinds/games/card_table.json');
+  assert.deepEqual(F.validateEntry(table), []);
+  const p = 'forms.sit_in.needs.4';
+  const bad = (n, path, word) => { const t = copy(table); t.forms.sit_in.needs[4] = n; refused(t, path, word); };
+  bad({need: 'hand', holds_none: 'table hand'}, `${p}.holds_none`, 'a kind');
+  bad({need: 'hand', holds_none: 'eden:table_hand', free: true}, p, 'exactly one');
+});
+
+test('#9006: where a load\'s crew stands sits beside its meaning: its hash keeps, and a malformed one is named', () => {
+  const beam = load('content/kinds/construction/rack_beam.json'), frame = load('content/kinds/construction/rack_upright.json');
+  for (const e of [beam, frame]) assert.deepEqual(F.validateEntry(e), [], e.kind);
+  const bare = copy(beam); delete bare.crew;
+  assert.equal(F.hashKinds([beam]).get(beam.kind).ref, F.hashKinds([bare]).get(beam.kind).ref, 'the same kind');
+  const bad = (crew, path, word) => { const b = copy(beam); b.crew = crew; refused(b, path, word); };
+  bad([], 'crew', 'an object');
+  bad({}, 'crew', 'at least one');
+  bad({stop_mm: 450}, 'crew.stop_mm', 'unknown key');
+  bad({put_off_mm: 0}, 'crew.put_off_mm', 'from 1 to 1000000');
+  // #9070: every number within a kind's bounds' limit, as the Rust check has it.
+  bad({put_off_mm: 1000001}, 'crew.put_off_mm', 'from 1 to 1000000');
+  bad({carry_mm: [[0, 0, -1000001], [0, 0, 760]]}, 'crew.carry_mm', 'from -1000000 to 1000000');
+  bad({carry_mm: [[0, 0, 760]]}, 'crew.carry_mm', 'two different places');
+  bad({hold_mm: [[0, 0, 500], [0, 0, 500]]}, 'crew.hold_mm', 'two different places');
 });

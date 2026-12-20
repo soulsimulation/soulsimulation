@@ -320,13 +320,23 @@ or repeats a file. The old engine's Soul Action test legs were retired in #2839.
 `tools/soul-trace`, `tools/world-launcher/soul`, `content`, `packages/form-rules`) and by every full-scope run, and a failure blocks through
 `ci-ok`.
 
-**Engine v2 (`v2/`).** Seven parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
-on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that file and `v2/Cargo.lock` (every leg
-restores it; `v2-rust` saves it on a miss); they skip the pnpm install. `v2-rust` runs format, Clippy, the small checks
+**Every test file runs in some job** (#8840). `.github/scripts/tool-tests.test.mjs`, in the `repo` job, reads the commands
+of the jobs and fails with the name of each `*.test.*` file that none of them runs. `soul-tools` also runs the tests in
+the tools' folders that need no Rust, media, ffmpeg or browser (`TOOL_DIRS` in `.github/scripts/tool-tests.mjs`), and
+`mars-engine` those beside the renderer's sources. The few too slow for a pull request (`SLOW`) run daily, in `packages`.
+What only a person starts is listed by name with its reason (`BY_HAND` in `.github/scripts/tests-not-run.mjs`).
+
+**Engine v2 (`v2/`).** Eight parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
+on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that file and `v2/Cargo.lock` (every cargo build in `ci.yml` keeps line numbers only,
+`CARGO_PROFILE_DEV_DEBUG=line-tables-only`, which the key's `lt` names, so the target and the cache stay small, #8947; every leg
+restores it; `v2-rust` saves it on main, on a miss: an entry saved from a pull request would evict main's); they skip the pnpm install. `v2-rust` runs format, Clippy, the small checks
 and every package's tests but sim's and worldd's; `v2-sim` and `v2-worldd` run those two packages' tests, all but
 worldd's `tests/edit_served.rs`, which runs on its own as `v2-worldd-edit` (about 23 minutes on 29 Nov: in one job
 worldd's tests came within minutes of the 45-minute limit), and worldd's long test files (`v2/tools/ci.sh`
-`WORLDD_LONG`, about 16 minutes on 7 Dec), which run as `v2-worldd-long` (#6793). The tests that fill a disk are
+`WORLDD_LONG`, about 16 minutes on 7 Dec), which run as `v2-worldd-long` (#6793), and its slow ones (`WORLDD_SLOW`,
+about 19 minutes on 20 Dec: with them `v2-worldd` took 42 to 44 of its 45 minutes), which run as `v2-worldd-slow`
+(#8947). A new test file runs in `v2-worldd`; one that takes minutes there moves to a list by its time in that job's
+log. The tests that fill a disk are
 `#[ignore = "needs a small file system …"]`, so a plain `cargo test` counts them as ignored, never as passed; `v2-worldd`
 runs them by that reason, each on a 64 MiB file system `ci.yml` mounts for it, and fails if one is missing or any of
 them did not run (#8759). A test over about 5 minutes is

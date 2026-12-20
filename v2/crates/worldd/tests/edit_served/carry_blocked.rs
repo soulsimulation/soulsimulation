@@ -12,6 +12,7 @@ fn points(detail: &str, crew: Id) -> Vec<Vec3> {
         .split_once(&key)
         .unwrap_or_else(|| panic!("a point to carry to: {detail}"));
     let rest = rest.split(", then on").next().unwrap();
+    let rest = rest.split(" (").next().unwrap();
     let m = |t: &str| (t.trim().parse::<f64>().unwrap() * 1e6).round() as i64;
     rest.split(" or ")
         .map(|p| {

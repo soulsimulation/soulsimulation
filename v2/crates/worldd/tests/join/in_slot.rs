@@ -231,6 +231,8 @@ fn tree_rules() -> TreeRules {
         ]),
         souls: (1..=4).map(soul).collect(),
         audiences: BTreeMap::new(),
+        plain: Default::default(),
+        lends: Default::default(),
     }
 }
 

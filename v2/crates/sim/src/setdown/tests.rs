@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use import_eden::Import;
-use replica::effects::{Body, Cause, Change, Header, Part, Refusal, TransferRec, schema_hash};
+use replica::effects::{
+    Body, Cause, Change, ChangeRec, Header, Part, Refusal, Rest, TransferRec, schema_hash,
+};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Minter, Purpose, Scope};
 use replica::kinds::Kinds;
@@ -23,7 +25,9 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{Audience, parse_kinds, plain, show};
 
-use super::{Ask, Chosen, SetDown, What, World, judge, judge_on, part, plan, rest_on, root_of};
+use super::{
+    Ask, Chosen, Reach, SetDown, What, World, judge, judge_on, part, plan, rest_on, root_of,
+};
 use crate::edit::safety::{Known, Who};
 use crate::ground::scene::Scene;
 use crate::ground::{HUMAN_RADIUS, OpenGround};
@@ -88,6 +92,8 @@ struct Eden {
     sizes: BTreeMap<Id, Size>,
     /// The planner as it was before #6320: every body kept clear by the standard class's radius.
     cleared_as_standard: bool,
+    /// Whether a set-down is judged by its body's reach (#8798); the checks of where a thing fits are not.
+    reach: bool,
     spare: Vec<Id>,
     /// The tree as imported, and every part committed since.
     start: Tree,
@@ -185,6 +191,7 @@ fn eden_of(text: &str) -> Eden {
         souls: BTreeMap::new(),
         sizes: BTreeMap::new(),
         cleared_as_standard: false,
+        reach: false,
         spare,
         start,
         log: Vec::new(),
@@ -313,6 +320,18 @@ impl Eden {
         surface: Id,
         fields: BTreeMap<u64, Value>,
     ) -> Id {
+        self.create_turned(kind, parent, (position, Quat::IDENTITY), surface, fields)
+    }
+
+    /// A new thing as [`Eden::create_with`] makes it, at `position` turned by `orientation`.
+    fn create_turned(
+        &mut self,
+        kind: Name,
+        parent: Id,
+        (position, orientation): (Vec3, Quat),
+        surface: Id,
+        fields: BTreeMap<u64, Value>,
+    ) -> Id {
         let body = self.mint.mint().unwrap();
         let e = (
             parent,
@@ -327,7 +346,7 @@ impl Eden {
                             slot: None,
                         },
                         position,
-                        orientation: Quat::IDENTITY,
+                        orientation,
                         support: Support::Surface { surface, height: 0 },
                     },
                     audience: Audience::Everyone,
@@ -396,6 +415,26 @@ impl Eden {
         (whos, at)
     }
 
+    /// How far `body` reaches, when set-downs are judged by it (#8798): the world's 1.5 m and its class's more.
+    fn reach_of(&self, body: Id) -> Option<Reach> {
+        if !self.reach {
+            return None;
+        }
+        let t = &self.town.tree;
+        let n = t.node(t.handle(body)?)?;
+        let frame = Frame {
+            node: n.parent()?,
+            slot: n.slot(),
+        };
+        let size = self.sizes.get(&body).copied().unwrap_or(Size::Standard);
+        Some(Reach {
+            from: super::body_in_root(t, frame, n.place()?.position, &|_, _| None, 0)
+                .expect("where it is"),
+            um: NEAR + size.reach_more_mm() * 1000,
+            size,
+        })
+    }
+
     /// Plans a set-down by `body`'s Soul, as one part.
     fn plan(
         &mut self,
@@ -416,6 +455,7 @@ impl Eden {
             anchor,
             facing,
             bodies: &at,
+            reach: self.reach_of(body),
         };
         let (kinds, by_plain) = (&self.kinds, &self.by_plain);
         let outline = |k: &Name| outline(kinds, by_plain, k);
@@ -427,6 +467,7 @@ impl Eden {
                 tree,
                 rules: &rules,
                 ground: g,
+                sized: None,
                 outlines: &outline,
                 header: &hd,
                 mint,
@@ -1106,6 +1147,468 @@ fn two_things_made_here_on_one_tree_take_two_places() {
     }
 }
 
+/// #8827: a body in a slot its thing lists no point for is where the entry's point puts it; with none there either, its
+/// place is not known and it is told to stand up first, never taken to be at the thing's origin.
+#[test]
+fn i8827_a_body_in_a_slot_with_no_point_is_placed_by_the_entry_or_refused_in_words() {
+    let e = built();
+    let frame = Frame {
+        node: e.ground,
+        slot: Some(3),
+    };
+    let t = &e.town.tree;
+    let off = Vec3::new(10, 0, 20);
+    let given = super::body_in_root(
+        t,
+        frame,
+        off,
+        &|_, n| {
+            (n == 3).then_some(super::Given {
+                at: Vec3::new(1_000, 500, 2_000),
+                stand: Vec3::ZERO,
+            })
+        },
+        0,
+    );
+    let free = Frame {
+        slot: None,
+        ..frame
+    };
+    let there = super::body_in_root(t, free, Vec3::new(1_010, 500, 2_020), &|_, _| None, 0);
+    assert_eq!(given.expect("the entry's"), there.expect("on the ground"));
+    let r = super::body_in_root(t, frame, off, &|_, _| None, 0).expect_err("no point anywhere");
+    assert_eq!(r.name, "setdown.frame");
+    assert!(
+        r.detail.contains("stand up, then ask again"),
+        "{}",
+        r.detail
+    );
+}
+
+/// #8990: who rides ([`crate::reach::rides`]) is what a rise from the seat waits for (`Slots::rise`: the seat's own
+/// run, and its own thing's course, `Slots::leavable`). A ride whose first seat runs and whose second stays still: the
+/// first rides, the second does not. A boat on its own course: its seat rides, and a rise from it waits for its stop
+/// (`boarding-frame-away` while it is away). A chair standing on that boat's deck: its body does not ride, as a rise
+/// from the chair is not held for the boat's stop (a stop brings nothing on that deck nearer). On main the chair rode,
+/// by its ancestor's course, and its body was told to wait for a stop it could rise without.
+#[test]
+fn i8990_who_rides_is_what_a_rise_from_the_seat_waits_for() {
+    use crate::reach::rides;
+    use replica::schedule::course::{Course, Shape, Station};
+    use replica::schedule::{F_COURSE, F_SEAT_COURSES};
+    const S: Micros = 1_000_000;
+    let mut e = built();
+    // Across and back between two stations 5 m apart at 1 m/s, standing 10 s at each.
+    let course = Course {
+        stations: vec![
+            Station {
+                at: Vec3::ZERO,
+                dwell: 10 * S,
+            },
+            Station {
+                at: Vec3::new(5_000_000, 0, 0),
+                dwell: 10 * S,
+            },
+        ],
+        shape: Shape::ThereAndBack,
+        speed: 1_000_000,
+        t0: 0,
+        within: 1_000 * S,
+    };
+    let (ground, holder) = (e.ground, e.holder.clone());
+    let level = Quat::IDENTITY;
+    let runs = BTreeMap::from([(
+        F_SEAT_COURSES,
+        Value::Map(BTreeMap::from([(1, course.to_value())])),
+    )]);
+    let ride = e.create_turned(holder.clone(), ground, (Vec3::ZERO, level), ground, runs);
+    let on_course = BTreeMap::from([(F_COURSE, course.to_value())]);
+    let at = Vec3::new(20_000_000, 0, 0);
+    let boat = e.create_turned(holder.clone(), ground, (at, level), ground, on_course);
+    // The chair stands in a place of the boat (moved into it as a thing is taken into one).
+    let chair = e.create(holder, ground, Vec3::new(21_000_000, 0, 0), ground);
+    e.take(boat, chair);
+    assert_eq!(
+        e.town
+            .tree
+            .node(e.town.tree.handle(chair).unwrap())
+            .unwrap()
+            .parent(),
+        Some(boat)
+    );
+    let t = &e.town.tree;
+    let place = |node, slot| Frame {
+        node,
+        slot: Some(slot),
+    };
+    assert!(rides(t, place(ride, 1)), "a place that runs rides");
+    assert!(
+        !rides(t, place(ride, 2)),
+        "a still place on a ride whose other places run does not"
+    );
+    assert!(
+        rides(t, place(boat, 1)),
+        "a place of a boat on its course rides"
+    );
+    assert!(
+        !rides(t, place(chair, 1)),
+        "a chair on the boat's deck does not ride"
+    );
+    // The rise's own gate on the seat's thing: the boat's stop, never the chair's.
+    let mut slots = crate::slots::Slots::new();
+    slots
+        .moving(boat, &course, course.stations[0].at)
+        .expect("its course loads");
+    let away = 15 * S;
+    let r = slots.leavable(boat, away).expect_err("the boat is away");
+    assert_eq!(r.name, "boarding-frame-away", "{}", r.detail);
+    slots
+        .leavable(chair, away)
+        .expect("a rise from the chair is not held");
+    slots.leavable(boat, 5 * S).expect("at its stop");
+}
+
+/// #8926: what rides on a seat with nobody holding it is found again from the tree (after a restart): a thing in a ride
+/// on one of its seats' runs, or on a run of the same stops laid again from another time; not one whose course ended
+/// (put down), nor one on a run that is none of that ride's. And whoever asks first reads it: a leave in the first tick
+/// after a restart adds what it leaves to what rode on from before (before, it began an empty list, and what rode on
+/// was never put down).
+#[test]
+fn i8926_what_rides_on_a_seat_is_found_again_from_the_tree_whoever_asks_first() {
+    use replica::schedule::course::{Course, Shape, Station};
+    use replica::schedule::{F_COURSE, F_SEAT_COURSES};
+    const S: Micros = 1_000_000;
+    let mut e = built();
+    let run = |x: i64, t0| {
+        let c = Course {
+            stations: vec![
+                Station {
+                    at: Vec3::new(x, 500_000, 0),
+                    dwell: 10 * S,
+                },
+                Station {
+                    at: Vec3::new(x, 500_000, 20_000_000),
+                    dwell: 10 * S,
+                },
+            ],
+            shape: Shape::ThereAndBack,
+            speed: 1_000_000,
+            t0,
+            within: 1_000 * S,
+        };
+        c.load().expect("it loads");
+        c.to_value()
+    };
+    let runs = Value::Map(BTreeMap::from([
+        (1, run(1_000_000, 0)),
+        (2, run(-1_000_000, 0)),
+    ]));
+    let (ground, holder) = (e.ground, e.holder.clone());
+    // The ride: the ground itself given seat runs (the test's kinds hold things only in their places, and what is left
+    // on a seat is the ride's child, as a leave writes it).
+    let ride = ground;
+    let set = (
+        ride,
+        Audience::Everyone,
+        Body::Changes(vec![ChangeRec {
+            change: Change::Set {
+                node: ride,
+                field: F_SEAT_COURSES,
+                to: runs,
+                by: None,
+            },
+            rest: Rest::new(),
+        }]),
+    );
+    let p = e.world_part(vec![set]);
+    e.commit(p);
+    let place = Vec3::new(10_000_000, 0, 20_000_000);
+    let on = |course| BTreeMap::from([(F_COURSE, course)]);
+    let first = e.create_with(
+        holder.clone(),
+        ride,
+        Vec3::ZERO,
+        ride,
+        on(run(1_000_000, 0)),
+    );
+    // Seat 2's run laid again from another time: the same stops.
+    let again = e.create_with(
+        holder.clone(),
+        ride,
+        Vec3::ZERO,
+        ride,
+        on(run(-1_000_000, 7 * S)),
+    );
+    let ended = e.create_with(
+        holder.clone(),
+        ride,
+        Vec3::ZERO,
+        ride,
+        on(Value::Map(BTreeMap::new())),
+    );
+    let other = e.create_with(
+        holder.clone(),
+        ride,
+        Vec3::ZERO,
+        ride,
+        on(run(5_000_000, 0)),
+    );
+    // In a place (a slot), on a run: held there, not left on a seat.
+    let off = e.create_with(holder.clone(), ground, place, ground, BTreeMap::new());
+    let held = e.create_with(holder, ground, place, ground, on(run(1_000_000, 0)));
+    e.take(off, held);
+    let t = &e.town.tree;
+    let found = super::riding(t);
+    println!("#8926 riding: {found:?}");
+    assert_eq!(
+        found,
+        BTreeMap::from([(first, (ride, 1)), (again, (ride, 2))]),
+        "not {ended:?} (ended), {other:?} (none of its runs), {held:?} (in a place)"
+    );
+    // A leave asks first: it adds to what rode on.
+    let mut kept = None;
+    super::aboard(&mut kept, t).insert(other, (ride, 1, 0));
+    let kept = kept.expect("read");
+    assert_eq!(
+        kept.keys().copied().collect::<Vec<_>>(),
+        {
+            let mut k = vec![first, again, other];
+            k.sort();
+            k
+        },
+        "what rode on from before stays aboard"
+    );
+}
+
+/// #8849: a seat that runs about its thing, as a world writes its run (`replica::schedule::F_SEAT_COURSES`): across and
+/// back between two stations 20 m apart at 1 m/s, standing 10 s at each (a cable car's), and round a ring of three, one
+/// station 3 m up (a big wheel's top). The thing stands 10 m east and 20 m south of the open ground's origin, turned a
+/// quarter round. The places are worked out by hand: a quarter turn takes the thing's (x, y, z) to (z, y, -x).
+#[test]
+fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_next_stop() {
+    use replica::schedule::F_SEAT_COURSES;
+    use replica::schedule::course::{Course, Shape, Station};
+    const S: Micros = 1_000_000;
+    let mut e = built();
+    let at = |x, y, z| Station {
+        at: Vec3::new(x, y, z),
+        dwell: 10 * S,
+    };
+    let run = |shape, stations| {
+        let c = Course {
+            stations,
+            shape,
+            speed: 1_000_000,
+            t0: 0,
+            within: 1_000 * S,
+        };
+        c.load().expect("it loads");
+        c.to_value()
+    };
+    let across = run(
+        Shape::ThereAndBack,
+        vec![
+            at(1_000_000, 500_000, 0),
+            at(1_000_000, 500_000, 20_000_000),
+        ],
+    );
+    // Its second station is 3 m up: round a ring a rider gets off where the seat is in reach of its stand point.
+    let ring = run(
+        Shape::Loop,
+        vec![
+            at(-4_000_000, 500_000, 0),
+            at(-4_000_000, 3_500_000, 3_000_000),
+            at(-4_000_000, 500_000, 6_000_000),
+        ],
+    );
+    // A ring all aloft: no stop where a rider gets off.
+    let high = run(
+        Shape::Loop,
+        vec![
+            at(0, 3_500_000, 0),
+            at(0, 3_500_000, 3_000_000),
+            at(0, 3_500_000, 6_000_000),
+        ],
+    );
+    // #8926: across and back by three stops 20 m apart, the last on ground 5 m higher (a mountain's).
+    let three = run(
+        Shape::ThereAndBack,
+        vec![
+            at(3_000_000, 500_000, 0),
+            at(3_000_000, 500_000, 20_000_000),
+            at(3_000_000, 5_500_000, 40_000_000),
+        ],
+    );
+    // A run that cannot be read.
+    let unread = Value::Uint(7);
+    let fields = BTreeMap::from([(
+        F_SEAT_COURSES,
+        Value::Map(BTreeMap::from([
+            (1, across),
+            (2, ring),
+            (3, high),
+            (4, unread),
+            (6, three),
+        ])),
+    )]);
+    let (ground, holder) = (e.ground, e.holder.clone());
+    let turn = Quat::from_yaw_mdeg(90_000).unwrap();
+    let place = Vec3::new(10_000_000, 0, 20_000_000);
+    let ride = e.create_turned(holder, ground, (place, turn), ground, fields);
+    let t = &e.town.tree;
+    // The entry's points: each seat's declared point (its first station's) and its own stand point beside it.
+    let points = |_, slot| match slot {
+        1 => Some(super::Given {
+            at: Vec3::new(1_000_000, 500_000, 0),
+            stand: Vec3::new(2_000_000, 0, 0),
+        }),
+        2 => Some(super::Given {
+            at: Vec3::new(-4_000_000, 500_000, 0),
+            stand: Vec3::new(-5_000_000, 0, 0),
+        }),
+        3 | 4 => Some(super::Given {
+            at: Vec3::new(0, 3_500_000, 0),
+            stand: Vec3::new(-1_000_000, 0, 0),
+        }),
+        6 => Some(super::Given {
+            at: Vec3::new(3_000_000, 500_000, 0),
+            stand: Vec3::new(4_000_000, 0, 0),
+        }),
+        _ => None,
+    };
+    let in_slot = |slot| Frame {
+        node: ride,
+        slot: Some(slot),
+    };
+    // On the open ground, as a free body there is: `place` and the turned point (z, y, -x).
+    let free = |x: i64, y: i64, z: i64| {
+        let p = Vec3::new(place.x + z, y, place.z - x);
+        super::body_in_root(
+            t,
+            Frame {
+                node: ground,
+                slot: None,
+            },
+            p,
+            &|_, _| None,
+            0,
+        )
+        .expect("on the ground")
+    };
+    let near = |a: Vec3, b: Vec3| {
+        (a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 1 && (a.z - b.z).abs() <= 1
+    };
+    // Across: at 20 s halfway to the far station; at 35 s standing there; at 50 s halfway back.
+    for (when, z, way_z, moving) in [
+        (20, 10_000_000, 20_000_000, true),
+        (35, 20_000_000, 20_000_000, false),
+        (50, 10_000_000, 0, true),
+    ] {
+        let now = when * S;
+        let p = super::body_in_root(t, in_slot(1), Vec3::ZERO, &points, now).expect("where it is");
+        let want = free(1_000_000, 500_000, z);
+        println!("#8849 across at {when} s: {p:?}, by hand {want:?}");
+        assert!(near(p, want), "at {when} s: {p:?}, not {want:?}");
+        // It gets off next by the far stop's stand point, then by its own.
+        let off = super::way_off(t, in_slot(1), &points, now).expect("a way off");
+        assert_eq!(off, Vec3::new(2_000_000, 0, way_z), "at {when} s");
+        let r = super::in_thing(t, in_slot(1), Vec3::ZERO, &points, now);
+        assert_eq!(r.is_err(), moving, "at {when} s: {r:?}");
+        if let Err(r) = r {
+            let by = free(2_000_000, 0, way_z);
+            let words = format!(
+                "get off at its next stop, by ({}, {}) mm",
+                by.x / 1000,
+                by.z / 1000
+            );
+            println!("#8849 across at {when} s: {}", r.detail);
+            assert!(r.detail.contains(&words), "{}: {words}", r.detail);
+        }
+    }
+    // Round the ring: at 20 s it stands at its top (reached in 4.24 s from its first stop, left 10 s later), where
+    // nobody gets off; a rider gets off next at its third stop, in reach, by the seat's own stand point.
+    let now = 20 * S;
+    let p = super::body_in_root(t, in_slot(2), Vec3::ZERO, &points, now).expect("where it is");
+    let want = free(-4_000_000, 3_500_000, 3_000_000);
+    println!("#8849 ring at its top: {p:?}, by hand {want:?}");
+    assert!(near(p, want), "{p:?}, not {want:?}");
+    assert!(!super::rests(t, in_slot(2), &points, now), "aloft");
+    let off = super::way_off(t, in_slot(2), &points, now).expect("a way off");
+    assert_eq!(off, Vec3::new(-5_000_000, 0, 0));
+    // At its first stop it rests where a rider gets off.
+    assert!(super::rests(t, in_slot(2), &points, 5 * S));
+    // A ring with no stop in reach: its rider is where its run has it, may not act, and has no way off to be told.
+    assert!(super::way_off(t, in_slot(3), &points, now).is_none());
+    assert!(!super::rests(t, in_slot(3), &points, now));
+    let p = super::body_in_root(t, in_slot(3), Vec3::ZERO, &points, now).expect("where it is");
+    assert!(near(p, free(0, 3_500_000, 3_000_000)), "{p:?}");
+    // A run that cannot be read: the seat where the thing places it, where nobody gets off (as before #8849).
+    let p =
+        super::body_in_root(t, in_slot(4), Vec3::ZERO, &points, now).expect("where it is placed");
+    assert!(near(p, free(0, 3_500_000, 0)), "{p:?}");
+    assert!(!super::rests(t, in_slot(4), &points, now));
+    assert!(super::way_off(t, in_slot(4), &points, now).is_none());
+    // #8926: what a rider leaves on a seat. Under way to a stop riders get off at, it stays on the seat, where the
+    // run has it (the thing's own axes); standing at such a stop too, until the world puts it down there.
+    for (when, z) in [(20, 10_000_000), (35, 20_000_000), (50, 10_000_000)] {
+        let left = super::left_on(t, in_slot(1), &points, when * S).expect("a slot that runs");
+        println!("#8926 across at {when} s: left {left:?}");
+        assert_eq!(
+            left,
+            (Vec3::new(1_000_000, 500_000, z), true),
+            "at {when} s"
+        );
+    }
+    let (p, rides) = super::left_on(t, in_slot(2), &points, 20 * S).expect("a slot that runs");
+    assert!(
+        rides && near(p, Vec3::new(-4_000_000, 3_500_000, 3_000_000)),
+        "{p:?}"
+    );
+    // A seat with no way off (no stop in reach; a run that cannot be read) carries it nowhere: it is left at the
+    // seat's own stand point, never at the thing's origin (main: `Vec3::ZERO`, the thing's middle).
+    for slot in [3, 4] {
+        let left = super::left_on(t, in_slot(slot), &points, 20 * S).expect("a slot with a run");
+        println!("#8926 slot {slot}, no way off: left {left:?}");
+        assert_eq!(left, (Vec3::new(-1_000_000, 0, 0), false), "slot {slot}");
+    }
+    // #8926, pinned (right on main too): three stops across and back. Under way, a rider gets off next at the stop
+    // ahead, on the way out and on the way back down alike; the stop on the rise is at the rise's height, and the last
+    // way down ends at its own stop. (20 s to each next stop at 1 m/s, but 20.6 s up and down the rise; 10 s at each.)
+    for (when, y, z) in [
+        (20, 0, 20_000_000),
+        (50, 5_000_000, 40_000_000),
+        (65, 5_000_000, 40_000_000),
+        (80, 0, 20_000_000),
+        (97, 0, 20_000_000),
+        (115, 0, 0),
+    ] {
+        let off = super::way_off(t, in_slot(6), &points, when * S).expect("a way off");
+        println!("#8926 three stops at {when} s: off at {off:?}");
+        assert_eq!(off, Vec3::new(4_000_000, y, z), "at {when} s");
+        let left = super::left_on(t, in_slot(6), &points, when * S).expect("a slot that runs");
+        assert!(left.1, "at {when} s it rides on: {left:?}");
+    }
+    let r = super::in_thing(t, in_slot(6), Vec3::ZERO, &points, 80 * S).expect_err("under way");
+    let by = free(4_000_000, 0, 20_000_000);
+    let words = format!("by ({}, {}) mm", by.x / 1000, by.z / 1000);
+    println!("#8926 three stops, the way down: {}", r.detail);
+    assert!(r.detail.contains(&words), "{}: {words}", r.detail);
+    // A slot that does not run: nothing of this.
+    assert!(super::left_on(t, in_slot(5), &points, 20 * S).is_none());
+    // A body in no slot of the same thing is where it is, run or no run.
+    let me = super::body_in_root(
+        t,
+        Frame {
+            node: ride,
+            slot: None,
+        },
+        Vec3::new(1, 2, 3),
+        &points,
+        20 * S,
+    );
+    assert!(near(me.expect("where it is"), free(1, 2, 3)));
+}
+
 /// #6493: one turned thing anywhere in the world whose boxes cannot be read (a field-12 row of three numbers) never
 /// stops another Soul's set-down elsewhere. The reader leaves it out, as it leaves out a level box's unreadable row;
 /// before, every set-down refused `setdown.frame` while it stood.
@@ -1521,4 +2024,572 @@ fn a_place_is_not_taken_where_the_thing_would_rest_in_a_box_under_its_footprint(
     );
     let low = [top, b(-600, -600, 600, 600, 1000, 1030)];
     assert!(!taken(&low, 0, 0), "under a board lower than it is tall");
+}
+
+/// The world's reach of a standard body for a put, µm (`worldd`'s `acts::reach_um`).
+const NEAR: i64 = 1_500_000;
+
+/// Open ground west of the test world's square, by its entry.
+fn lawn() -> Vec3 {
+    Vec3::new(-39_000_000, 0, 30_000_000)
+}
+
+/// A free point of the open ground about 15 m from `p`.
+fn far_from(e: &Eden, p: Vec3) -> Vec3 {
+    [(0, 15), (15, 0), (0, -15), (-15, 0)]
+        .into_iter()
+        .map(|(x, z)| Vec3::new(p.x + x * 1_000_000, 0, p.z + z * 1_000_000))
+        .find(|p| e.town.map.spot(e.ground, *p).is_some())
+        .expect("open ground 15 m away")
+}
+
+/// The point a refusal names to stand at, µm on the plan.
+fn named_point(r: &Refusal) -> [i64; 2] {
+    let at = r
+        .detail
+        .split("stand at (")
+        .nth(1)
+        .and_then(|w| w.split(')').next());
+    let at = at.unwrap_or_else(|| panic!("a point to walk to: {}", r.detail));
+    let v: Vec<i64> = at
+        .split(", ")
+        .map(|n| n.parse::<i64>().expect("whole mm") * 1000)
+        .collect();
+    [v[0], v[1]]
+}
+
+/// #8798: every word that names a place, asked from 15 m away, is refused `out-of-reach`; from the point the refusal
+/// names the same words choose the same place, within reach, and the thing is put down. For a carry weight by and on a
+/// table, for one in the middle of a room asked from outside it, and for a hopscotch made beside the table.
+#[test]
+fn i8798_a_place_past_the_reach_is_refused_and_names_a_point_it_is_reached_from() {
+    let room = {
+        let e = built();
+        let t = &e.town.tree;
+        let mut found = None;
+        let mut stack = vec![t.root()];
+        while let Some(h) = stack.pop() {
+            let n = t.node(h).unwrap();
+            if n.fields().contains_key(&crate::ground::scene::F_OUTLINE)
+                && super::admits_things(&e.town.doors.rules, t, h)
+                && n.id() != e.ground
+            {
+                found.get_or_insert(n.id());
+            }
+            stack.extend(t.children(h).unwrap_or(&[]).iter().copied());
+        }
+        found.expect("a room")
+    };
+    let words = [
+        (Word::NextTo, false, false),
+        (Word::Against, false, false),
+        (Word::InFrontOf, false, false),
+        (Word::Behind, false, false),
+        (Word::In, false, false),
+        (Word::On, false, false),
+        (Word::NextTo, false, true),
+        (Word::In, true, false),
+        (Word::Middle, true, false),
+    ];
+    for (word, in_room, made) in words {
+        let mut e = built();
+        let case = format!("{} (room {in_room}, made {made})", word.name());
+        let (near, table) = tiered(&mut e, lawn(), &[LOW_TOP], 760);
+        let anchor = if in_room { room } else { table };
+        let start = if in_room {
+            lawn()
+        } else {
+            far_from(&e, e.pos(table))
+        };
+        let far = if in_room { near } else { e.on_ground(start) };
+        let hop = What::Make(e.names[1].clone());
+        let w = e.weight_for(far);
+        let what = if made { hop.clone() } else { What::Held(w) };
+        let ask = |e: &mut Eden, b: Id, what: &What| {
+            e.plan(b, what.clone(), word, Some(anchor), Facing::AsItWas)
+        };
+        // Where it goes when nothing asks how far the body is, as on main.
+        let (as_before, _) = ask(&mut e, far, &what).expect("a place");
+        let jump = {
+            let p = e.pos(as_before.chosen.parent);
+            let at = as_before.chosen.pose.position.plus(p).unwrap();
+            flat(at, start)
+        };
+        assert!(jump > 3_000_000, "{case}: far from the body, {jump}");
+        e.reach = true;
+        let r = ask(&mut e, far, &what).expect_err("too far");
+        println!("{case}: {}: {}", r.name, r.detail);
+        assert_eq!(r.name, "out-of-reach", "{case}");
+        let [x, z] = named_point(&r);
+        // Another Soul at the point named, on the floor the thing goes to, asks the same.
+        let c = as_before.chosen;
+        let floor = match word {
+            Word::On => e.ground,
+            _ => c.parent,
+        };
+        let fx = root_of(&e.town.tree, floor).unwrap();
+        let at = super::into(&fx, Vec3::new(x, fx.pos.y, z)).unwrap();
+        let there = e.body(
+            floor,
+            Vec3::new(at.x, 0, at.z),
+            if word == Word::On { floor } else { c.surface },
+        );
+        let what = if made {
+            hop
+        } else {
+            What::Held(e.weight_for(there))
+        };
+        let (sd, _) = ask(&mut e, there, &what)
+            .unwrap_or_else(|r| panic!("{case} from there: {}: {}", r.name, r.detail));
+        assert_eq!(sd.chosen.parent, c.parent, "{case}: the same parent");
+        assert!(
+            flat(sd.chosen.pose.position, c.pose.position) < super::PITCH / 2,
+            "{case}: the same place: {:?}, {:?}",
+            sd.chosen.pose.position,
+            c.pose.position
+        );
+        e.set_down(there, what, word, Some(anchor), Facing::AsItWas)
+            .unwrap_or_else(|r| panic!("{case} put down: {}: {}", r.name, r.detail));
+    }
+}
+
+/// #8798: each size class puts a weight on a post with room for one place just inside its own reach (the world's and
+/// its class's more, from its middle to the weight's nearest edge), and is refused 10 mm past it. The post's height
+/// changes nothing: its top is 2.1 m up.
+#[test]
+fn i8798_each_size_reaches_as_far_as_its_own_class() {
+    for size in Size::ALL {
+        let mut e = built();
+        e.reach = true;
+        let (_, post) = tiered(&mut e, lawn(), &[[0, 0, 200, 130, 0, 0, 2_100]], 2_100);
+        let edge = NEAR + size.reach_more_mm() * 1000 + 190_000;
+        let p = e.pos(post);
+        for (off, done) in [(-10_000, true), (10_000, false)] {
+            let body = e.on_ground(Vec3::new(p.x - edge - off, 0, p.z));
+            e.sizes.insert(body, size);
+            let w = e.weight_for(body);
+            let r = e.plan(body, What::Held(w), Word::On, Some(post), Facing::AsItWas);
+            assert_eq!(r.is_ok(), done, "{size:?}, {off} um past its reach");
+            if let Err(r) = r {
+                assert_eq!(r.name, "out-of-reach", "{size:?}: {}", r.detail);
+            }
+        }
+    }
+}
+
+/// #8798: a point is named only to a body known to stand there. The way to a post runs 500 mm beside a wall: a standard
+/// body is sent along it, and a giant, whose own ground ends further from the wall, is told to walk nearer.
+#[test]
+fn i8798_a_giant_is_not_sent_to_a_point_beside_a_wall() {
+    for size in [Size::Standard, Size::Giant] {
+        let mut e = built();
+        e.reach = true;
+        let (_, post) = tiered(&mut e, lawn(), &[[0, 0, 200, 130, 0, 0, 800]], 800);
+        let p = e.pos(post);
+        let (kind, g) = (e.names[3].clone(), e.ground);
+        let wall = [0u64, 0, 4_000, 100, 0, 0, 2_500].map(Value::Uint).to_vec();
+        let wall = BTreeMap::from([(
+            crate::ground::scene::F_SOLIDS,
+            Value::Array(vec![Value::Array(wall)]),
+        )]);
+        e.create_with(kind, g, Vec3::new(p.x, 0, p.z - 600_000), g, wall);
+        let body = e.on_ground(Vec3::new(p.x - 9_000_000, 0, p.z));
+        e.sizes.insert(body, size);
+        let w = e.weight_for(body);
+        let r = e
+            .plan(body, What::Held(w), Word::On, Some(post), Facing::AsItWas)
+            .expect_err("9 m off");
+        println!("{size:?}: {}: {}", r.name, r.detail);
+        assert_eq!(r.name, "out-of-reach");
+        if size == Size::Standard {
+            let [_, z] = named_point(&r);
+            let gap = z - (p.z - 500_000);
+            let giant = Size::Giant.radius_mm() * 1000;
+            assert!(
+                gap < giant,
+                "a giant does not fit there: {gap} um of {giant}"
+            );
+        } else {
+            assert!(!r.detail.contains("stand at"), "{}", r.detail);
+            assert!(r.detail.contains("next: walk nearer"), "{}", r.detail);
+        }
+    }
+}
+
+/// #8798: the distance to a thing's outline: to its nearest edge, 0 in it, and to the point itself for a thing that
+/// gives no outline (a lamp with neither boxes nor a kind's footprint), never 0 because a point has no inside.
+#[test]
+fn i8798_a_thing_with_no_outline_is_measured_as_a_point() {
+    let point = [[0, 0]; 4];
+    assert_eq!(super::to_outline([3_000, 4_000], &point), 5_000);
+    assert_eq!(super::to_outline([0, 0], &point), 0);
+    let line = [[-10, 0], [10, 0], [10, 0], [-10, 0]];
+    assert_eq!(super::to_outline([25, 0], &line), 15, "past its end");
+    assert_eq!(super::to_outline([5, 0], &line), 0, "on it");
+    let square = [[-10, -10], [10, -10], [10, 10], [-10, 10]];
+    assert_eq!(super::to_outline([0, 0], &square), 0);
+    assert_eq!(super::to_outline([30, 0], &square), 20);
+}
+
+/// #8798: a body that sits or lies reaches from its place, not from the origin of what it sits in: its seat is 4 m from
+/// that origin, with a table 1.2 m before it and another 5 m off.
+#[test]
+fn i8798_a_seated_body_reaches_from_its_seat() {
+    let mut e = built();
+    e.reach = true;
+    let (_, near) = tiered(&mut e, lawn(), &[LOW_TOP], 760);
+    let p = e.pos(near);
+    let sitting_at = Vec3::new(p.x - 1_200_000, 0, p.z);
+    let g = e.ground;
+    let slots = Value::Array(vec![Value::Array(
+        [1, 4_000, 450, 0, 0, 9].map(Value::Uint).to_vec(),
+    )]);
+    let bench = e.create_with(
+        e.holder.clone(),
+        g,
+        Vec3::new(sitting_at.x - 4_000_000, 0, sitting_at.z),
+        g,
+        BTreeMap::from([(crate::ground::scene::F_SLOTS, slots)]),
+    );
+    let sitter = e.on_ground(Vec3::new(sitting_at.x, 0, sitting_at.z - 2_000_000));
+    e.take(bench, sitter);
+    let w = e.weight_for(sitter);
+    e.plan(sitter, What::Held(w), Word::On, Some(near), Facing::AsItWas)
+        .unwrap_or_else(|r| panic!("on the table in front: {}: {}", r.name, r.detail));
+    let (_, across) = tiered(
+        &mut e,
+        Vec3::new(sitting_at.x - 3_000_000, 0, sitting_at.z + 5_000_000),
+        &[LOW_TOP],
+        760,
+    );
+    let r = e
+        .plan(
+            sitter,
+            What::Held(w),
+            Word::On,
+            Some(across),
+            Facing::AsItWas,
+        )
+        .expect_err("across the room");
+    assert_eq!(r.name, "out-of-reach", "{}", r.detail);
+
+    // The same lying there: on its back, 100 mm above the seat's point.
+    let frame = Frame {
+        node: bench,
+        slot: Some(1),
+    };
+    let t = &e.town.tree;
+    let place = t.node(t.handle(sitter).unwrap()).unwrap().place().unwrap();
+    let support = place.support;
+    let [c, _, s, _] = Quat::from_yaw_mdeg(90_000).unwrap().parts();
+    let pose = Pose {
+        frame,
+        position: Vec3::new(0, 100_000, 0),
+        orientation: Quat::new(c, s, 0, 0).unwrap(),
+        support,
+    };
+    let part = e.world_part(vec![(
+        sitter,
+        Audience::Everyone,
+        Body::Changes(vec![ChangeRec {
+            change: Change::Reparent {
+                node: sitter,
+                from: frame,
+                pose,
+            },
+            rest: Rest::new(),
+        }]),
+    )]);
+    e.commit(part);
+    e.plan(sitter, What::Held(w), Word::On, Some(near), Facing::AsItWas)
+        .unwrap_or_else(|r| panic!("lying, on the table: {}: {}", r.name, r.detail));
+    let r = e
+        .plan(
+            sitter,
+            What::Held(w),
+            Word::On,
+            Some(across),
+            Facing::AsItWas,
+        )
+        .expect_err("lying, across the room");
+    assert_eq!(r.name, "out-of-reach", "{}", r.detail);
+}
+
+/// #8798: height is no part of the distance. A weight is put on the floor of an open box 600 mm deep by a body beside
+/// it, over its side.
+#[test]
+fn i8798_a_thing_is_put_into_a_deep_box_within_reach() {
+    let mut e = built();
+    e.reach = true;
+    let rows = [
+        [500, 500, 500, 500, 0, 0, 50],
+        [0, 500, 20, 500, 0, 50, 650],
+        [1_000, 500, 20, 500, 0, 50, 650],
+        [500, 0, 500, 20, 0, 50, 650],
+        [500, 1_000, 500, 20, 0, 50, 650],
+    ];
+    let (_, deep) = tiered(&mut e, lawn(), &rows, 50);
+    let p = e.pos(deep);
+    let body = e.on_ground(Vec3::new(p.x + 500_000, 0, p.z - 600_000));
+    let w = e.weight_for(body);
+    let (sd, _) = e
+        .plan(body, What::Held(w), Word::On, Some(deep), Facing::AsItWas)
+        .unwrap_or_else(|r| panic!("into the box: {}: {}", r.name, r.detail));
+    let at = e
+        .pos(sd.chosen.parent)
+        .plus(sd.chosen.pose.position)
+        .unwrap();
+    assert_eq!(at.y, p.y + 50_000, "on its floor");
+    let inside = |v: i64| (20_000..980_000).contains(&v);
+    assert!(inside(at.x - p.x) && inside(at.z - p.z), "{at:?}");
+}
+
+/// #8798: on a table longer than the reach, asked from its end, the place within reach nearest its middle is taken; one
+/// whose middle is within reach takes the place it took before the reach was asked. `here` never goes past the reach: with the ground covered 2 m round the body there is no room, though
+/// there is further off.
+#[test]
+fn i8798_on_and_here_take_only_places_within_reach() {
+    let mut e = built();
+    e.reach = true;
+    let (_, long) = tiered(&mut e, lawn(), &[[0, 0, 600, 3_000, 0, 0, 760]], 760);
+    let p = e.pos(long);
+    let end = e.on_ground(Vec3::new(p.x, 0, p.z - 3_400_000));
+    let w = e.weight_for(end);
+    let (sd, _) = e
+        .plan(end, What::Held(w), Word::On, Some(long), Facing::AsItWas)
+        .unwrap_or_else(|r| panic!("from its end: {}: {}", r.name, r.detail));
+    let at = e
+        .pos(sd.chosen.parent)
+        .plus(sd.chosen.pose.position)
+        .unwrap();
+    let d = flat(at, e.pos(end));
+    // To the weight's middle, whose corner is at most 225 mm nearer.
+    assert!(d <= NEAR + 225_000, "within reach of its end: {d}");
+    assert!(
+        d > NEAR,
+        "the nearest to the middle of those within it: {d}"
+    );
+
+    // Within reach of the middle, from the far side of a wide table: the middle, as before.
+    let mut e = built();
+    let (_, wide) = tiered(&mut e, lawn(), &[LOW_TOP], 760);
+    let p = e.pos(wide);
+    let side = e.on_ground(Vec3::new(p.x, 0, p.z - 1_300_000));
+    let w = e.weight_for(side);
+    let on = |e: &mut Eden| {
+        e.plan(side, What::Held(w), Word::On, Some(wide), Facing::AsItWas)
+            .unwrap_or_else(|r| panic!("from its side: {}: {}", r.name, r.detail))
+            .0
+            .chosen
+    };
+    let before = on(&mut e);
+    e.reach = true;
+    assert_eq!(on(&mut e), before, "the place it took before");
+
+    let mut e = built();
+    let spot = far_from(&e, lawn());
+    let body = e.on_ground(spot);
+    let w = e.weight_for(body);
+    let sheet = [0u64, 0, 2_000, 2_000, 0, 0, 10].map(Value::Uint).to_vec();
+    let (kind, g) = (e.names[3].clone(), e.ground);
+    let fields = BTreeMap::from([(
+        crate::ground::scene::F_SOLIDS,
+        Value::Array(vec![Value::Array(sheet)]),
+    )]);
+    e.create_with(kind, g, spot, g, fields);
+    let here = |e: &mut Eden| e.plan(body, What::Held(w), Word::Here, None, Facing::AsItWas);
+    here(&mut e).expect("further off there is room");
+    e.reach = true;
+    let r = here(&mut e).expect_err("none within reach");
+    assert_eq!(r.name, "setdown.no-room", "{}", r.detail);
+}
+
+/// #8898: a box turned on the plan meets what its own outline meets, not all its bounds square to the axes cover. A
+/// wall 16 m long and 0.2 m thick turned 33 degrees (the test world's building's): its bounds are about 13.4 m by
+/// 8.8 m, so a thing 3 m off the wall's middle on its side lies within them. It meets a thing on the wall, and none 3 m
+/// off it, either side. On main every footprint was its bounds, and the rooms beside such a wall had no room.
+#[test]
+fn i8898_a_turned_box_meets_what_its_outline_meets() {
+    let wall = super::Xform {
+        pos: Vec3::ZERO,
+        rot: Quat::from_yaw_mdeg(33_000).unwrap(),
+    };
+    let half = [8_000_000, 100_000];
+    let (lo, hi) = super::bounds(&wall, half).unwrap();
+    let foot = super::Foot {
+        lo,
+        hi,
+        y0: 0,
+        y1: 3_000_000,
+        base: 0,
+        ring: super::corners(&wall, half).ok(),
+    };
+    let square = super::Foot { ring: None, ..foot };
+    // A thing 0.3 m across at a point of the plan, its bounds.
+    let at = |p: Vec3| {
+        (
+            [p.x - 150_000, p.z - 150_000],
+            [p.x + 150_000, p.z + 150_000],
+        )
+    };
+    let off = |z: i64| wall.point(Vec3::new(0, 0, z)).unwrap();
+    // #9034: each row says whether the thing lies within the wall's bounds square to the axes. The rows off the wall
+    // that do are the ones the outline test is for: their bounds alone would meet it. Past its end the bounds already
+    // leave the thing out (they hug the wall's end), so that row checks the outline agrees.
+    let along = |x: i64, z: i64| wall.point(Vec3::new(x, 0, z)).unwrap();
+    for (what, p, meets, within) in [
+        ("on the wall", off(0), true, true),
+        ("3 m off it on one side", off(3_000_000), false, true),
+        ("3 m off it on the other", off(-3_000_000), false, true),
+        (
+            "2 m off it, halfway to its end",
+            along(4_000_000, 2_000_000),
+            false,
+            true,
+        ),
+        (
+            "2 m off it the other way, halfway to its end",
+            along(4_000_000, -2_000_000),
+            false,
+            true,
+        ),
+        ("by its end, past it", along(8_400_000, 0), false, false),
+    ] {
+        let (a, b) = at(p);
+        assert_eq!(
+            a[0] > lo[0] && b[0] < hi[0] && a[1] > lo[1] && b[1] < hi[1],
+            within,
+            "{what}: within the bounds"
+        );
+        assert_eq!(foot.meets(a, b), meets, "{what}");
+    }
+    let (a, b) = at(off(3_000_000));
+    assert!(
+        square.meets(a, b),
+        "its bounds alone cover a point 3 m off it"
+    );
+    // A footprint of no size (a thing with no outline) meets the wall it lies in, and none off it.
+    let (on, beside) = (off(0), off(3_000_000));
+    assert!(
+        foot.meets([on.x, on.z], [on.x, on.z]),
+        "a point on the wall"
+    );
+    assert!(
+        !foot.meets([beside.x, beside.z], [beside.x, beside.z]),
+        "a point 3 m off it"
+    );
+}
+
+/// #9014: a place on a level no walk from where the body stands reaches (a deck with no way down) is said plainly, with
+/// no step it cannot take: not "get down first" and not "walk off the level". One with a way down but no point near
+/// the place to get down at says to get down first, walking off the level the body stands on.
+#[test]
+fn i9014_no_way_down_is_said_plainly() {
+    let far = |next| {
+        super::NoPlan::Far(Box::new(super::Far {
+            words: "3030 mm to where it would be put down, reach 1500 mm".into(),
+            stand: None,
+            about: Id::new(Scope([0x91; 16]), 1).unwrap(),
+            next,
+        }))
+        .said()
+    };
+    let said = far(super::Next::NoWayDown);
+    assert_eq!(said.name, "out-of-reach");
+    assert_eq!(
+        said.detail,
+        format!(
+            "3030 mm to where it would be put down, reach 1500 mm; {}",
+            super::NO_WAY_DOWN
+        )
+    );
+    assert!(
+        !said.detail.contains("get down") && !said.detail.contains("walk off"),
+        "{}",
+        said.detail
+    );
+    assert_eq!(
+        far(super::Next::GetDown).detail,
+        format!(
+            "3030 mm to where it would be put down, reach 1500 mm; next: {}{}",
+            super::GET_DOWN,
+            super::WALK_OFF
+        )
+    );
+}
+
+/// #9014: N2's test world with a deck 2.4 m up and no steps, 6 m by 8 m round the lawn ([`lawn`]): no walk from its top
+/// reaches the ground.
+fn built_with_a_deck_with_no_way_down() -> Eden {
+    use replica::rules::json::Value as Json;
+    let mut f = parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
+    let Json::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let [x, z] = [lawn().x / 1000, lawn().z / 1000];
+    for (key, value) in top.iter_mut() {
+        match (key.as_str(), value) {
+            ("kinds", Json::Arr(a)) => a.push(
+                parse(&format!(
+                    r#"{{"ref":"core-platform@1","hash":"{:064x}","name":"core:platform","form":"point","layer":"solid","door":false,"mesh":false}}"#,
+                    0x9014_0000_u64
+                ))
+                .unwrap(),
+            ),
+            ("things", Json::Arr(a)) => a.push(
+                parse(&format!(
+                    r#"{{"id":"isle","def":"core-platform@1","ref":"core-platform@1","parent":null,"pose":[{x},0,{z},0],
+                        "world":[{x},0,{z},0],"scale_ppm":1000000,"name":"isle","solids":[],
+                        "floors":[{{"level":0,"y":2400,"polygon":[[-3000,-4000],[3000,-4000],[3000,4000],[-3000,4000]]}}]}}"#
+                ))
+                .unwrap(),
+            ),
+            _ => {}
+        }
+    }
+    eden_of(&f.to_json())
+}
+
+/// #9014: a put on a post on the open ground under the middle of a deck with no way down, asked from the deck 2.5 m off
+/// the post, 0.5 m in from its edge. No walk from the deck reaches any point near the post, so the answer says there is no way down, plainly:
+/// not "get down first", not "walk nearer" (a step that never comes nearer, as main said) and no point to stand at.
+#[test]
+fn i9014_from_a_deck_with_no_way_down_that_is_said_plainly() {
+    let mut e = built_with_a_deck_with_no_way_down();
+    e.reach = true;
+    let isle = e.nodes["isle/floor-0"];
+    let (g, kind) = (e.ground, e.names[3].clone());
+    let fields = BTreeMap::from([
+        (
+            crate::ground::scene::F_SOLIDS,
+            Value::Array(vec![Value::Array(
+                [0u64, 0, 200, 130, 0, 0, 300].map(Value::Uint).to_vec(),
+            )]),
+        ),
+        (
+            crate::ground::scene::F_SLOTS,
+            Value::Array(vec![Value::Array(
+                [1u64, 0, 300, 0, 0, 9].map(Value::Uint).to_vec(),
+            )]),
+        ),
+    ]);
+    let post = e.create_with(kind, g, lawn(), g, fields);
+    let body = e.body(isle, Vec3::new(2_500_000, 2_400_000, 0), isle);
+    assert_eq!(
+        replica::select::standing(&e.town.tree, body).map(|s| s.0),
+        Ok(isle),
+        "it stands on the deck"
+    );
+    let w = e.weight_for(body);
+    let r = e
+        .plan(body, What::Held(w), Word::On, Some(post), Facing::AsItWas)
+        .expect_err("out of reach from the deck");
+    println!("#9014 on a deck with no way down: {}: {}", r.name, r.detail);
+    assert_eq!(r.name, "out-of-reach", "{}", r.detail);
+    assert!(
+        r.detail.ends_with(&format!("; {}", super::NO_WAY_DOWN)),
+        "no way down, said plainly: {}",
+        r.detail
+    );
+    assert!(!r.detail.contains("next:"), "no step to take: {}", r.detail);
 }

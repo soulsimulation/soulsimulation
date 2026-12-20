@@ -250,6 +250,7 @@ fn setdown_with(
         tree,
         rules: &rules,
         ground: &mut flat,
+        sized: None,
         outlines: &outline,
         header: &h,
         mint: &mut mint,
@@ -262,6 +263,7 @@ fn setdown_with(
         anchor: Some(id(3)),
         facing,
         bodies,
+        reach: None,
     };
     sim::setdown::plan(&mut world, &ask, 2)
 }

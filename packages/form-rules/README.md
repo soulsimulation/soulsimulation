@@ -88,7 +88,7 @@ there, compared as squares in big integers; reach to another thing is read in th
 form walks to, met when the thing is in the actor's place, since the walk is taken as done; else `"of": {"arg": "tap"}`
 names the point of another thing given as a form argument, placed by that node's `at_mm` in the input, with no
 rotation, the fix a `walk_to` its `stand` point, SA-F2; else, an unknown pose, `unknown`), `hand` (`free: true`, `empty: true` (every hand holds nothing, else
-`hand_not_empty` with how many hold something) or `holds: <kind>`), `held_by_actor` (this thing, or a `thing` argument), `moves` (a `thing` argument moves `by` `carry`
+`hand_not_empty` with how many hold something), `holds: <kind>` or `holds_none: <kind>` (no hand holds that kind, by its name without the revision, else `holding_kind`; a held thing of no known kind is refused `no_such_kind`; the fix is first a form ready now that needs the kind held and makes the act's links and places, then one that removes what is held of the kind, then `put`, #8880)), `held_by_actor` (this thing, or a `thing` argument), `moves` (a `thing` argument moves `by` `carry`
 or `push`, read from its kind's `motion.how`: `moves_by`, `motion_unsaid`, `needs_souls`, or `no_free_hand` when
 carrying takes more hands), `not_in_hand` (no node's hand
 in the state holds this thing, else `in_hand` with the holder and hand; the fix is `put` only when the actor holds it),
@@ -160,7 +160,7 @@ layers of Engine v2's contract T6:
 
 - `changes`, generic changes any viewer can apply without the kinds: `set` (`node`, `field`, its number `n`, `to`,
   and for an amount the signed `by`), `link` / `unlink` (`node`, `link`, `n`, `end`), `reparent` (`node`, `to`),
-  `create` (`node`, `kind`, `to`, and `fields`, by name, when the entry sets the made thing's fields) and `remove` (`node`, with everything it holds; a `remove` of `{"held": <kind>}` is one such change for each thing of that kind in the actor's hands, and none when it holds none, #8219). A place `to` is a slot
+  `create` (`node`, `kind`, `to`, and `fields`, by name, when the entry sets the made thing's fields) and `remove` (`node`, with everything it holds; a `remove` of `{"held": <kind>}` is one such change for each thing of that kind in the actor's hands, holding none, a leave has no change and any other form is refused `not_holding_kind`, #8219, #8880). A `transfer` from `{"held": <kind>}` is one `set` for each such thing that gives some, in order of their ids, and one for this thing; holding none, a leave has no change and any other form is refused `not_holding_kind`; a `remove` of that kind in the same form keeps each thing that still holds some of the field (#8854). A place `to` is a slot
   `{node, slot}`, a hand `{node, hand}`, or loose in a node `{node}`.
 - `events`, one per effect the entry declares, in order: its name, the node, and the indexes of its changes. The name
   is `namespace:name`: the declaring kind's namespace before the plain name its entry writes (`poured` in an

@@ -428,10 +428,27 @@ impl World {
         slot: &str,
         to: &[Id],
     ) -> Result<(), (String, String)> {
+        let slot = Some(self.s.slots[slot]);
+        self.place(part, kind, slot, to)
+    }
+
+    /// #8809: `part` made on the site in no place of its own, joined to `to`: a part that rests on others where the
+    /// site names no place that takes its kind (a mat on a sheet).
+    pub(super) fn rest(&mut self, part: Id, kind: &str, to: &[Id]) -> Result<(), (String, String)> {
+        self.place(part, kind, None, to)
+    }
+
+    fn place(
+        &mut self,
+        part: Id,
+        kind: &str,
+        slot: Option<u64>,
+        to: &[Id],
+    ) -> Result<(), (String, String)> {
         let mut changes = vec![Change::Create {
             node: part,
             kind: n(&self.s.full[kind]),
-            pose: pose(self.site, Some(self.s.slots[slot])),
+            pose: pose(self.site, slot),
             audience: Audience::Everyone,
             fields: BTreeMap::new(),
         }];

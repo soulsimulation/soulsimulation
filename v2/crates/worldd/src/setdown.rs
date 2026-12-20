@@ -13,34 +13,41 @@
 //! - **At the tick** ([`still_held`] and the guard's judge): the thing is still in the same hand of the same body
 //!   and its new parent still stands; the bodies as they stand now are judged by the kept guard (lookups only).
 //!   Then the entries are written as one part under the intent: one receipt.
+//! - **Within reach** (#8798): the place is chosen within the reach a form's own put has (`acts::reach_um`, the body's
+//!   size included), from where the body is to the thing's outline there, and asked again at the tick against where the
+//!   body is then ([`still_near`]): one that walked away meanwhile is refused `out-of-reach`, the thing in its hand.
+//!   What the world itself sets down (a leave's, a retire's, a crew's) never comes through here.
 //!
 //! - **Things made at a body's feet** ([`check_makes`], #6575): the same check for a form's `create` into `here`. Each
 //!   kind is planned as E4's make (`What::Make`, `here`, as it was), in the order asked, on a copy of the tree that
 //!   already holds the pieces before it, so no two take one spot; one G2 guard is kept for them all. All or none.
-//!   Flat things only for now: a kind walkers go round needs the walkers' maps a set-down prepares.
+//!   Flat things only for now: a kind walkers go round needs the walkers' maps a set-down prepares. Each is within the
+//!   same reach, less how far the body may have moved by the tick that writes them (`acts::judge_made`).
 //!
 //! Not here: walking to the spot (a move's), the form that asks for a make (#6520), a thing's lifetime (F10).
 
 use replica::apply::Replica;
-use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Refusal, Rest};
+use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Refusal, Rest, Told};
 use std::collections::BTreeMap;
 
 use replica::encode::{Name, Value};
 use replica::ids::{Id, Minter};
-use replica::intents::{Intent, Target};
+use replica::intents::{Intent, Stand, Target};
 use replica::kinds::Kinds;
 use replica::kinds::place::{Facing, Outlines, Word};
 use replica::kinds::sizes::Size;
-use replica::pose::{Frame, Pose, Vec3};
+use replica::pose::{Frame, Pose, Support, Vec3};
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
 use replica::tree::{Rules, Tree};
 use replica::world_model::show;
 use sim::edit::safety::{self, Guard, Known, Who};
-use sim::ground::scene::xform_to;
+use sim::ground::scene::{slot_point, xform_to};
 use sim::setdown::{self as e4, What};
 use sim::slots::hands::Entry;
 use sim::walk::town::Town;
+
+use crate::edit_places::point_of;
 
 type R<T> = Result<T, Refusal>;
 
@@ -65,9 +72,13 @@ fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
 /// Both physical contact and the new walk cut matter: a body just outside the load but inside its cut would be
 /// left off legal ground and could move on restart. The cut uses the existing map clearance, while contact uses
 /// the body's admitted radius and full height, including feet below the map's step-over band. Lying and slotted
-/// bodies use the same conservative horizontal reach (radius plus admitted height) as `assembly::others`.
+/// bodies use the same conservative horizontal reach (radius plus admitted height) as `assembly::others`. One held
+/// where its thing lists no point is at the point the thing's entry gives (`entries`, the world's, by kind), at world
+/// time `now` (#8827); one in a seat that runs about its thing where its run has it at `now`, and one on a thing away on
+/// its own course is in nobody's way (#8849).
 pub fn landing_blockers(
     tree: &Tree,
+    (entries, now): (&Json, Micros),
     controller: &sim::controller::Controller,
     ground: Id,
     outline: &[[i64; 2]; 4],
@@ -102,11 +113,19 @@ pub fn landing_blockers(
         let from = tree
             .handle(body.pose.frame.node)
             .ok_or_else(|| bad(format!("no frame for {}", show(id))))?;
-        let slot = match body.pose.frame.slot {
-            Some(slot) => scene::slot_point(tree, from, slot)
-                .ok_or_else(|| bad(format!("no slot for {}", show(id))))?,
-            None => Vec3::ZERO,
-        };
+        // A rider on a thing away on its own course is not where the tree has it, and not in the way of a landing.
+        if e4::carried_away(tree, body.pose.frame, now) {
+            continue;
+        }
+        // Its slot's point, where its run has it now for a seat that runs about its thing (#8849).
+        let slot = e4::body_on(
+            tree,
+            body.pose.frame,
+            Vec3::ZERO,
+            &|thing, slot| point_of(tree, entries, thing, slot),
+            now,
+        )
+        .map_err(|r| bad(format!("no slot for {}: {r}", show(id))))?;
         let in_frame = body
             .pose
             .position
@@ -161,6 +180,23 @@ pub struct Ask {
     /// The replica's version at its arrival: it is planned on a copy at least this new.
     pub planned: u64,
     pub at: Micros,
+    /// The world time the clock had got to as it was taken (#8906): the start of the newest tick due, later than `at`
+    /// when the world runs behind its clock (a restart running the ticks it owes, each at its own past start). What
+    /// moves by a formula of world time (a seat on its run, a thing on its course) is read at this time, where the
+    /// clock, and so every page, has it: never where it was at the owed tick.
+    pub clock: Micros,
+}
+
+impl Ask {
+    /// The things its words name: the place word's thing and the thing it faces. What it puts is in its own hand, never
+    /// hidden from it. The hiding rule is asked of these at intake and again at the commit (#8901, #8921).
+    pub fn named(&self) -> [Option<Id>; 2] {
+        let toward = match self.facing {
+            Facing::Toward(t) => Some(t),
+            _ => None,
+        };
+        [self.anchor, toward]
+    }
 }
 
 /// A set-down checked off the clock: the hand it is taken from, its entries, the parent it goes to, whether it asks
@@ -175,15 +211,29 @@ pub struct Checked {
     pub walk: bool,
     pub guard: Guard,
     pub souls: Vec<Who>,
+    /// The reach it was chosen within, and the thing's outline in `parent`'s frame ([`still_near`]).
+    pub reach: e4::Reach,
+    pub outline: Vec<sim::activity::carry::Quad>,
+    /// The height of the floor or ground it goes onto, in `parent`'s frame (`e4::SetDown::rest`).
+    pub rest: Option<i64>,
+    /// Where the body stood when it was chosen (#8833: the node it stood on and the point in that node's frame, so the
+    /// words and the fact come from one place): where a body that walked away since is sent back to. None for one that
+    /// sat or lay.
+    pub stood: Option<(Id, Vec3)>,
+    /// Whether that node is the open ground, where the words give the plan alone.
+    pub open: bool,
+    /// What its words named ([`Ask::named`]), asked the hiding rule again at the commit (#8921).
+    pub named: [Option<Id>; 2],
 }
 
-/// The ask of intent `id` driving `body`: its thing, words and facing, or the reason it is not one.
+/// The ask of intent `id` driving `body`: its thing, words and facing, or the reason it is not one. `at`: the tick's
+/// start it is taken at, and how far the clock had got by then ([`Ask::clock`]).
 pub fn read(
     intent: &Intent,
     id: Id,
     body: Id,
     planned: u64,
-    at: Micros,
+    (at, clock): (Micros, Micros),
 ) -> Result<Ask, &'static str> {
     let Some(Target::Node(thing)) = intent.target else {
         return Err("setdown.no-thing");
@@ -224,6 +274,7 @@ pub fn read(
         facing,
         planned,
         at,
+        clock,
     })
 }
 
@@ -288,9 +339,51 @@ pub fn of_form(
     })())
 }
 
-/// The copy's tree with `body` stood at `pose`, where the controller has it.
-fn standing(copy: &Replica, body: Id, pose: Option<Pose>, at: Micros) -> R<Tree> {
+/// The copy's tree with `body` at `pose`, where the controller has it, or where the tree has it with none. A body held
+/// in a slot its thing lists no point for, or one that moves about its thing, is put at the point it is at now
+/// ([`e4::in_thing`], #8827), in the thing's own axes: every reader of this tree then finds it, and what it holds, where it is.
+fn standing(copy: &Replica, entries: &Json, body: Id, pose: Option<Pose>, at: Micros) -> R<Tree> {
     let mut tree = copy.tree().frozen();
+    let had = || {
+        let n = tree.node(tree.handle(body)?)?;
+        let (node, place) = (n.parent()?, n.place()?);
+        Some(Pose {
+            frame: Frame {
+                node,
+                slot: n.slot(),
+            },
+            position: place.position,
+            orientation: place.orientation,
+            support: place.support,
+        })
+    };
+    let listed = |f: Frame| match (f.slot, tree.handle(f.node)) {
+        (Some(slot), Some(h)) => {
+            slot_point(&tree, h, slot).is_some() && e4::slot_course(&tree, f).is_none()
+        }
+        _ => true,
+    };
+    let pose = match pose.or_else(had) {
+        Some(p) if !listed(p.frame) => Some(Pose {
+            frame: Frame {
+                node: p.frame.node,
+                slot: None,
+            },
+            position: e4::in_thing(
+                &tree,
+                p.frame,
+                p.position,
+                &|thing, slot| point_of(&tree, entries, thing, slot),
+                at,
+            )?,
+            support: Support::Surface {
+                surface: p.frame.node,
+                height: 0,
+            },
+            ..p
+        }),
+        _ => pose,
+    };
     let Some(pose) = pose else { return Ok(tree) };
     let n = tree
         .handle(body)
@@ -327,15 +420,35 @@ fn standing(copy: &Replica, body: Id, pose: Option<Pose>, at: Micros) -> R<Tree>
     Ok(tree)
 }
 
-/// Every Soul's body where it stands, in the root's frame, with its size class: no place is chosen within its own
-/// class's clearance of one, as that class's ground is cut round the thing (#6320).
-fn stood(tree: &Tree, bodies: &[Who], classes: &BTreeMap<Id, Size>) -> Vec<(Vec3, Size)> {
-    let root = tree.root();
+/// Every Soul's body where it is, in the root's frame, with its size class: no place is chosen within its own class's
+/// clearance of one, as that class's ground is cut round the thing (#6320). One held in a slot is at the slot's point,
+/// as [`e4::body_in_root`] has it (#8827); where neither its thing nor the thing's entry (`entries`) gives one, the
+/// thing's own place is kept clear for it. One in a seat that runs about its thing is where its run has it at world
+/// time `at` (#8849); one on a thing away on its own course is left out: it is not where the tree has it.
+pub(crate) fn stood(
+    tree: &Tree,
+    entries: &Json,
+    bodies: &[Who],
+    classes: &BTreeMap<Id, Size>,
+    at: Micros,
+) -> Vec<(Vec3, Size)> {
+    let points = |thing, slot| point_of(tree, entries, thing, slot);
     bodies
         .iter()
         .filter_map(|w| {
-            let h = tree.handle(w.pose.frame.node)?;
-            let at = xform_to(tree, h, root).ok()?.point(w.pose.position).ok()?;
+            let Pose {
+                frame, position, ..
+            } = w.pose;
+            let bare = Frame {
+                slot: None,
+                ..frame
+            };
+            if e4::carried_away(tree, frame, at) {
+                return None;
+            }
+            let at = e4::body_in_root(tree, frame, position, &points, at)
+                .or_else(|_| e4::body_in_root(tree, bare, position, &points, at))
+                .ok()?;
             Some((at, classes.get(&w.body).copied().unwrap_or(Size::Standard)))
         })
         .collect()
@@ -343,25 +456,30 @@ fn stood(tree: &Tree, bodies: &[Who], classes: &BTreeMap<Id, Size>) -> Vec<(Vec3
 
 /// Checks `a` off the clock thread on `copy` and the checker's `town` (its open ground's), with `bodies` the Souls'
 /// bodies as G2 judges them (the controller's where it holds them), `classes` each body's size class where it is not
-/// the standard (the clock's snapshot), and `souls` the copy's.
+/// the standard (the clock's snapshot), and `souls` the copy's. `entries` are the world's, by kind.
 #[allow(clippy::too_many_arguments)]
 pub fn check(
     a: &Ask,
     copy: &Replica,
+    entries: &Json,
     town: Option<&mut Town>,
     rules: &Rules,
     mint: &mut Minter,
     bodies: &[Who],
     classes: &BTreeMap<Id, Size>,
     souls: Vec<Who>,
-) -> R<Checked> {
+) -> Result<Checked, Told> {
     let town = town.ok_or_else(|| refusal("setdown.no-ground", "the zone has no open ground"))?;
-    let tree = standing(
-        copy,
-        a.body,
-        bodies.iter().find(|w| w.body == a.body).map(|w| w.pose),
-        a.at,
-    )?;
+    let pose = bodies.iter().find(|w| w.body == a.body).map(|w| w.pose);
+    // Whether it stands: a seat it was in is no point to send it back to (#8827).
+    let stands = match pose {
+        Some(p) => p.frame.slot.is_none(),
+        None => placed(copy.tree(), a.body)?.0.slot.is_none(),
+    };
+    // #8833: a rider refused while what it rides is under way is told where it gets off next as a fact too.
+    let tree = standing(copy, entries, a.body, pose, a.clock)
+        .map_err(|r| way_off_told(copy.tree(), entries, a.body, pose, a.clock, r))?;
+    let open = town.ground;
     let hand = tree
         .handle(a.thing)
         .and_then(|h| tree.node(h))
@@ -373,7 +491,14 @@ pub fn check(
                 format!("{} holds no {}", show(a.body), show(a.thing)),
             )
         })?;
-    let standing = stood(&tree, bodies, classes);
+    let standing = stood(&tree, entries, bodies, classes, a.clock);
+    let (frame, position) = placed(&tree, a.body)?;
+    let reach = reach_from(
+        &tree,
+        (frame, position),
+        classes.get(&a.body).copied(),
+        a.clock,
+    )?;
     let ask = e4::Ask {
         soul: a.soul,
         body: a.body,
@@ -382,20 +507,25 @@ pub fn check(
         anchor: a.anchor,
         facing: a.facing,
         bodies: &standing,
+        reach: Some(reach),
     };
     let header = copy.header();
     let none = |_: &Name| None;
-    let planned = town.with_ground(|_, ground| {
+    // #8843: a body of another class out of reach is sent to a point on its own class's ground.
+    let planned = town.with_grounds(reach.size, |_, ground, sized| {
         let mut w = e4::World {
             tree: &tree,
             rules,
             ground,
+            sized,
             outlines: &none,
             header,
             mint,
         };
-        e4::plan(&mut w, &ask, a.at)
-    })?;
+        e4::plan_told(&mut w, &ask, a.at)
+    });
+    // #8833: a place out of reach, with where to stand for it as a fact beside the words.
+    let planned = planned.map_err(|n| far_told(n, open))?;
     // Judged as the body's: G2's bodies name their Soul by its body (`crate::buildsafe`), so the holder's own thing is
     // not counted in use by it.
     let part = e4::part(
@@ -415,7 +545,7 @@ pub fn check(
         .map_err(|e| refusal("setdown.unsafe-check", e))?;
     // A set-down makes no joint: no pair is set aside as joined.
     if let Some(o) = safety::refused(&found, |_| false) {
-        return Err(refusal(safety::OVERLAPS, o.text()));
+        return Err(refusal(safety::OVERLAPS, o.text()).into());
     }
     Ok(Checked {
         thing: a.thing,
@@ -426,6 +556,123 @@ pub fn check(
         walk: planned.walk,
         guard,
         souls,
+        reach,
+        outline: planned.outline,
+        rest: planned.rest,
+        stood: stands.then_some((frame.node, position)),
+        open: frame.node == open,
+        named: a.named(),
+    })
+}
+
+/// #8833: `r`, the refusal of a set-down asked by a rider of a seat that runs about its thing while it may not act from
+/// its place (`e4::in_thing`), with where it gets off next (`e4::way_off`) as a fact beside the words that say it: the
+/// thing it rides and the stand point in that thing's own axes, true wherever the thing is, to ask again from, and
+/// marked as no walk target (`Stand::carried`): its seat carries it there. The
+/// words are `r`'s own. Any other refusal is `r` alone.
+fn way_off_told(
+    tree: &Tree,
+    entries: &Json,
+    body: Id,
+    pose: Option<Pose>,
+    at: Micros,
+    r: Refusal,
+) -> Told {
+    let points = |thing, slot| point_of(tree, entries, thing, slot);
+    let frame = pose
+        .map(|p| p.frame)
+        .or_else(|| placed(tree, body).ok().map(|p| p.0));
+    let off = frame
+        .filter(|f| r.name == "setdown.frame" && !e4::rests(tree, *f, &points, at))
+        .and_then(|f| Some((f.node, e4::way_off(tree, f, &points, at)?)));
+    let Some((ride, p)) = off else {
+        return r.into();
+    };
+    let bare = format!(
+        "{} is under way with you on it; next: get off at its next stop, then ask again",
+        show(ride)
+    );
+    Told {
+        refusal: r,
+        place: Some(Box::new(replica::effects::Place {
+            stand: Stand {
+                on: ride,
+                at: [p.x, p.y, p.z],
+                again: true,
+                carried: true,
+            },
+            about: Some(ride),
+            bare,
+        })),
+    }
+}
+
+/// #8833: why [`check`] planned nothing, as its asker is answered it: a place out of reach names where to stand for it
+/// in the words and as a fact, the node and the point in its frame; `open` is the open ground, where the words give
+/// the plan alone.
+fn far_told(n: e4::NoPlan, open: Id) -> Told {
+    let f = match n {
+        e4::NoPlan::Refused(r) => return r.into(),
+        e4::NoPlan::Far(f) => f,
+    };
+    // #8992: a place on a level the body's walk does not end on is reached by getting down first; #9014: where no walk
+    // from where it stands reaches that level, that is said plainly, with no step to take.
+    if f.next == e4::Next::NoWayDown {
+        return refusal("out-of-reach", format!("{}; {}", f.words, e4::NO_WAY_DOWN)).into();
+    }
+    let (before, bare) = if f.next == e4::Next::GetDown {
+        (format!("{}; next: {}", f.words, e4::GET_DOWN), e4::WALK_OFF)
+    } else {
+        (format!("{}; next: ", f.words), e4::WALK_NEARER)
+    };
+    match f.stand {
+        Some((node, p, _)) => Told::at(
+            "out-of-reach",
+            &before,
+            (
+                Stand {
+                    on: node,
+                    at: [p.x, p.y, p.z],
+                    again: true,
+                    carried: false,
+                },
+                node == open,
+            ),
+            ", then ask again",
+            bare,
+            Some(f.about),
+        ),
+        None => refusal("out-of-reach", format!("{before}{bare}")).into(),
+    }
+}
+
+/// Where the tree has `body`: its frame and its position there.
+fn placed(tree: &Tree, body: Id) -> R<(Frame, Vec3)> {
+    tree.handle(body)
+        .and_then(|h| tree.node(h))
+        .and_then(|n| {
+            let frame = Frame {
+                node: n.parent()?,
+                slot: n.slot(),
+            };
+            Some((frame, n.place()?.position))
+        })
+        .ok_or_else(|| refusal("intent.no-body", show(body)))
+}
+
+/// The reach of a body of class `size` (the standard when `None`) at a place of `tree` at world time `at`: a form's
+/// own ([`crate::acts`]).
+fn reach_from(
+    tree: &Tree,
+    (frame, position): (Frame, Vec3),
+    size: Option<Size>,
+    at: Micros,
+) -> R<e4::Reach> {
+    let size = size.unwrap_or(Size::Standard);
+    Ok(e4::Reach {
+        from: e4::body_in_root(tree, frame, position, &|_, _| None, at)?,
+        um: crate::acts::reach_um(size.reach_more_mm() * 1000),
+        size,
     })
 }
 
@@ -442,6 +689,8 @@ pub struct MakeAsk {
     /// The replica's version at its arrival: it is planned on a copy at least this new.
     pub planned: u64,
     pub at: Micros,
+    /// As [`Ask::clock`].
+    pub clock: Micros,
 }
 
 /// One thing a make writes: its id (minted off the clock: the one committed), its kind, its parent, its pose there
@@ -499,6 +748,7 @@ fn flat_outlines(kinds: &Kinds, kind: &Name) -> R<Outlines> {
 pub fn check_makes(
     a: &MakeAsk,
     copy: &Replica,
+    entries: &Json,
     town: Option<&mut Town>,
     rules: &Rules,
     kinds: &Kinds,
@@ -539,8 +789,16 @@ pub fn check_makes(
         .find(|w| w.body == a.body)
         .map(|w| w.pose)
         .or(a.pose);
-    let before = standing(copy, a.body, pose, a.at)?;
-    let standing = stood(&before, bodies, classes);
+    let before = standing(copy, entries, a.body, pose, a.clock)?;
+    let standing = stood(&before, entries, bodies, classes, a.clock);
+    let mut reach = reach_from(
+        &before,
+        placed(&before, a.body)?,
+        classes.get(&a.body).copied(),
+        a.clock,
+    )?;
+    // The tick that writes them takes a body this far off the pose they were planned from (`acts::judge_made`).
+    reach.um -= skills::route::AT_GOAL;
     let header = copy.header();
     // Only the kinds asked give outlines here, so a thing already made of one (with no boxes) is met by its footprint.
     let outline = |k: &Name| outlines.get(k).copied();
@@ -556,12 +814,14 @@ pub fn check_makes(
                 anchor: None,
                 facing: Facing::AsItWas,
                 bodies: &standing,
+                reach: Some(reach),
             };
             let planned = {
                 let mut w = e4::World {
                     tree: &tree,
                     rules,
                     ground: &mut *ground,
+                    sized: None,
                     outlines: &outline,
                     header,
                     mint: &mut *mint,
@@ -692,4 +952,73 @@ pub fn still_held(tree: &Tree, c: &Checked) -> R<()> {
         return Err(refusal("setdown.gone", show(c.parent)));
     }
     Ok(())
+}
+
+/// The commit's second look at the reach (#8798), by lookups: the body where `bodies` has it now (where the tree has
+/// it, in a world with none) is still within the reach its set-down was chosen within, of the place where its parent has
+/// it now. Either may have moved. Past it: `out-of-reach`, with how far it is, and where the body stood when the place
+/// was chosen if the body is the one that moved. `entries` are the world's, by kind, as [`check`] had them, and `at`
+/// the world's time.
+pub fn still_near(
+    tree: &Tree,
+    entries: &Json,
+    bodies: Option<&crate::bodies::Bodies>,
+    c: &Checked,
+    at: Micros,
+) -> Result<(), Told> {
+    let now = bodies
+        .and_then(|b| b.runner.controller.body(c.body))
+        .map(|b| (b.pose.frame, b.pose.position));
+    let (frame, position) = match now {
+        Some(p) => p,
+        None => placed(tree, c.body)?,
+    };
+    let points = |thing, slot| point_of(tree, entries, thing, slot);
+    near_on(
+        tree,
+        c,
+        frame.node,
+        e4::resting_in_root(tree, frame, position, &points, at)?,
+    )
+}
+
+/// [`still_near`] for a body at root point `from`, on the floor the tree has it on.
+pub fn near(tree: &Tree, c: &Checked, from: Vec3) -> Result<(), Told> {
+    near_on(tree, c, c.body, from)
+}
+
+/// [`near`] for a body in node `on` (its floor is read from it, `e4::floor_under`).
+fn near_on(tree: &Tree, c: &Checked, on: Id, from: Vec3) -> Result<(), Told> {
+    let far = e4::gap(tree, c.parent, &c.outline, c.rest, on, from)?;
+    if far <= c.reach.um {
+        return Ok(());
+    }
+    let before = format!(
+        "{} is now {} mm from where it would be put down, reach {} mm; next: ",
+        show(c.body),
+        e4::mm(far),
+        c.reach.um / 1000
+    );
+    let words = |next: &str| Told::from(refusal("out-of-reach", format!("{before}{next}")));
+    Err(match c.stood {
+        _ if from == c.reach.from => words("ask again"),
+        // #8833: the place it stood, a fact beside the words.
+        Some((node, p)) => Told::at(
+            "out-of-reach",
+            &before,
+            (
+                Stand {
+                    on: node,
+                    at: [p.x, p.y, p.z],
+                    again: true,
+                    carried: false,
+                },
+                c.open,
+            ),
+            ", then ask again",
+            e4::WALK_NEARER,
+            Some(c.parent),
+        ),
+        None => words(e4::WALK_NEARER),
+    })
 }

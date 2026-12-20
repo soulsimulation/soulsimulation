@@ -21,6 +21,7 @@ use replica::intents::{Answer, Hello, PROTOCOL, answer_hello};
 
 use crate::Gateway;
 use crate::floor;
+use crate::mailbox;
 use crate::receipts::{Outcome, Who};
 use crate::resume::Cursor;
 use crate::times;
@@ -75,9 +76,13 @@ pub const PATH: &str = "/v2/ws";
 /// tungstenite's read buffer per socket. Its default is 128 KiB; one benchmark's peak went from 106 to 908 MB between
 /// two releases (tungstenite-rs#480), so it is set small and measured (the idle-socket memory in I1's table).
 const READ_BUFFER: usize = 4096;
-/// The largest message a client may send: an intent's frame limit, from the limits file (I2, #2689). A sign-in is far
-/// smaller. tungstenite refuses a longer frame from its header's length, before reading or reserving its payload.
+/// The largest message a client may send but a sign-in: an intent's frame limit, from the limits file (I2, #2689).
 const MESSAGE_MOST: usize = LIMITS.frame_bytes as usize;
+/// #9071: the largest sign-in, and the socket's limit for any message. A view token names every grant its account
+/// holds (about 44 bytes each), so a sign-in is sized for one, not for an intent: at 4 KiB, an account of about 90
+/// grants had its view sign-in closed 1009 and its pages said the world was unavailable. Every other message is still
+/// held to [`MESSAGE_MOST`], closed 1009 by name once read ([`too_big`]); one over this is refused from its length.
+const SIGN_IN_MOST: usize = 32 << 10;
 /// The largest message the gateway may send: a frame from the world (a sync answer: one room's record lists each
 /// child's hash, 36 bytes each), with the client's own request number in place of the gateway's and the WebSocket
 /// header. tungstenite refuses to send a message over its write buffer's limit and the socket ends (1006 at the
@@ -86,8 +91,8 @@ const MESSAGE_MOST: usize = LIMITS.frame_bytes as usize;
 const SEND_MOST: usize = FRAME_MOST + 64;
 /// How long a socket has to send its first frame and to sign in.
 const SIGN_IN_WITHIN: Duration = Duration::from_secs(10);
-/// The close of a socket that sent a message over [`MESSAGE_MOST`] (O8, #2805): 1009, Message Too Big, refused from
-/// its header's length, unread.
+/// The close of a socket that sent a message over [`MESSAGE_MOST`] (O8, #2805): 1009, Message Too Big. One over
+/// [`SIGN_IN_MOST`] is refused from its header's length, unread; one between the two, once read (#9071).
 pub const TOO_BIG: u16 = 1009;
 pub const MESSAGE_TOO_BIG: &str = "message.too-big";
 /// The close of a socket that sent a frame the WebSocket protocol cannot read (O8): 1002, Protocol Error.
@@ -163,8 +168,8 @@ async fn upgrade(
         .read_buffer_size(READ_BUFFER)
         .write_buffer_size(0)
         .max_write_buffer_size(SEND_MOST)
-        .max_message_size(MESSAGE_MOST)
-        .max_frame_size(MESSAGE_MOST)
+        .max_message_size(SIGN_IN_MOST)
+        .max_frame_size(SIGN_IN_MOST)
         .on_upgrade(move |socket| async move {
             serve(
                 gw,
@@ -215,6 +220,7 @@ pub fn refused(actor: Actor, sequence: u64, reason: &str, now: Value) -> Vec<u8>
         changed: Vec::new(),
         op: None,
         detail: None,
+        stand: None,
     })
 }
 
@@ -237,6 +243,7 @@ fn refuse(
         changed: Vec::new(),
         op: None,
         detail: None,
+        stand: None,
     };
     let Some(at) = Cursor::from_value(&now) else {
         return Some(own_answer(answer));
@@ -253,9 +260,13 @@ fn refuse(
 }
 
 /// The next binary message, or `None` if the socket ends or sends anything else first.
-async fn next_binary(socket: &mut WebSocket) -> Option<Vec<u8>> {
+async fn next_binary(socket: &mut WebSocket, most: usize) -> Option<Vec<u8>> {
     loop {
         match socket.recv().await? {
+            Ok(Message::Binary(b)) if b.len() > most => {
+                too_big(socket).await;
+                return None;
+            }
             Ok(Message::Binary(b)) => return Some(b.to_vec()),
             Ok(Message::Ping(_) | Message::Pong(_)) => {}
             Err(e) => {
@@ -280,6 +291,29 @@ async fn unreadable(socket: &mut WebSocket, e: &axum::Error) {
     let close = CloseFrame {
         code,
         reason: reason.into(),
+    };
+    let _ = tokio::time::timeout(VIEW_BEHIND_GRACE, socket.send(Message::Close(Some(close)))).await;
+}
+
+/// #9071: whether a sign-in holds only a sign-in's keys (1 the token, 2 the cursor, 3 how many it has seen).
+fn sign_in_only(bytes: &[u8]) -> bool {
+    matches!(decode(bytes).map(|d| d.value), Ok(Value::Map(m)) if m.keys().all(|k| (1..=3).contains(k)))
+}
+
+/// #9071: whether a received message is over its limit: `binary` for a binary one, `text` for a text one.
+fn over(incoming: &Option<Result<Message, axum::Error>>, binary: usize, text: usize) -> bool {
+    match incoming {
+        Some(Ok(Message::Binary(b))) => b.len() > binary,
+        Some(Ok(Message::Text(t))) => t.len() > text,
+        _ => false,
+    }
+}
+
+/// #9071: a message over its limit that the socket's own limit ([`SIGN_IN_MOST`]) let through: closed as one over it is.
+async fn too_big(socket: &mut WebSocket) {
+    let close = CloseFrame {
+        code: TOO_BIG,
+        reason: MESSAGE_TOO_BIG.into(),
     };
     let _ = tokio::time::timeout(VIEW_BEHIND_GRACE, socket.send(Message::Close(Some(close)))).await;
 }
@@ -392,7 +426,8 @@ async fn serve(
     too_old: bool,
 ) {
     // 1. The first frame each way (T10 rule 12): the client's, then the gateway's for its world.
-    let Ok(Some(first)) = tokio::time::timeout(SIGN_IN_WITHIN, next_binary(&mut socket)).await
+    let Ok(Some(first)) =
+        tokio::time::timeout(SIGN_IN_WITHIN, next_binary(&mut socket, MESSAGE_MOST)).await
     else {
         return;
     };
@@ -428,7 +463,19 @@ async fn serve(
     // 2. Sign-in, after the first frame, never in it.
     let (token, (cursor, seen)) = match header_token {
         Some(t) => (Some(t), header_from),
-        None => match tokio::time::timeout(SIGN_IN_WITHIN, next_binary(&mut socket)).await {
+        None => match tokio::time::timeout(SIGN_IN_WITHIN, next_binary(&mut socket, SIGN_IN_MOST))
+            .await
+        {
+            // #9071: a sign-in over an intent's frame is a page's view token alone, sized for its grants; any other is
+            // closed as too big
+            Ok(Some(bytes))
+                if bytes.len() > MESSAGE_MOST
+                    && !(sign_in_only(&bytes)
+                        && matches!(read_sign_in(&bytes).0, Some(Presented::View(_)))) =>
+            {
+                too_big(&mut socket).await;
+                return;
+            }
             Ok(Some(bytes)) => read_sign_in(&bytes),
             _ => return,
         },
@@ -528,6 +575,10 @@ async fn serve(
             }
             incoming = socket.recv() => {
                 let received = times::stamp();
+                if over(&incoming, MESSAGE_MOST, MESSAGE_MOST) {
+                    too_big(&mut socket).await;
+                    break;
+                }
                 let bytes = match incoming {
                     Some(Ok(Message::Binary(b))) => b.to_vec(),
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
@@ -755,6 +806,11 @@ async fn serve_view(gw: Arc<Gateway>, mut socket: WebSocket, presented: ViewToke
         let left = Duration::from_millis((view.expires * 1000).saturating_sub(crate::unix_ms()));
         tokio::select! {
             incoming = socket.recv() => {
+                // #9071: a renewal is a sign-in, sized for its token; anything else is held to an intent's frame.
+                if over(&incoming, SIGN_IN_MOST, MESSAGE_MOST) {
+                    too_big(&mut socket).await;
+                    break;
+                }
                 let bytes = match incoming {
                     Some(Ok(Message::Binary(b))) => b.to_vec(),
                     Some(Ok(Message::Pong(p))) => {
@@ -775,8 +831,15 @@ async fn serve_view(gw: Arc<Gateway>, mut socket: WebSocket, presented: ViewToke
                     }
                     _ => break,
                 };
+                // #9071: a message over an intent's frame is a renewal or nothing: one that is not a view token this
+                // gateway accepts, or carries anything but a sign-in's keys, is closed as too big, never read further
+                let big = bytes.len() > MESSAGE_MOST;
+                if big && !(sign_in_only(&bytes) && matches!(read_sign_in(&bytes).0, Some(Presented::View(t)) if check(&t).and_then(&local).is_some())) {
+                    too_big(&mut socket).await;
+                    break;
+                }
                 if !allowed(&view,&authority) { send_view(&mut socket,&probe,&mut behind,refuse.clone()).await;break; }
-                if let Some(request) = views::request(&bytes) {
+                if !big && let Some(request) = views::request(&bytes) {
                     if let Some((n, _)) = sub.take() {
                         gw.views.end(n);
                     }
@@ -939,7 +1002,7 @@ fn take_intent(
         return refuse(gw, grant, actor, intent.sequence, reason).map(|a| (a, true));
     }
     let left = intent.expiry.saturating_sub(unix_us());
-    let (sequence, verb) = (intent.sequence, intent.verb.clone());
+    let (sequence, told) = (intent.sequence, mailbox::told_as(&intent));
     // #5006: on a creator's grant, which several sockets hold, this intent's answers go to this socket; a sequence
     // another of them sent, out or lately answered, is refused here, on this socket, and never sent. #4978: on a
     // Soul's, one sent after another socket took the grant, or under a sequence another intent went under.
@@ -961,7 +1024,7 @@ fn take_intent(
     {
         Sent::Sent => {
             // W10: told to the owner while a message given to this agent is open.
-            gw.sent_intent(&grant.key(), session, sequence, verb.as_str());
+            gw.sent_intent(&grant.key(), session, sequence, told);
             None
         }
         Sent::Restarting => {
@@ -989,6 +1052,7 @@ fn take_intent(
                 changed: Vec::new(),
                 op: None,
                 detail: Some(SLOW_DOWN_WORDS.to_owned()),
+                stand: None,
             });
             Some((answer, false))
         }

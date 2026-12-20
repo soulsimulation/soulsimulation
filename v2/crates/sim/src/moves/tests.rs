@@ -1080,6 +1080,17 @@ fn i8530_a_move_out_of_reach_with_no_place_to_stand_says_why() {
         "{}",
         r.detail
     );
+    // #8917: a body a moving thing carries is never told to rise.
+    let r = refusal(Some(NoStand::Riding));
+    assert_eq!(r.name, "out-of-reach");
+    assert!(
+        r.detail.ends_with(
+            "; measured from the place the body rides in; next: wait for a stop where it is within reach, or get \
+             off, then ask again"
+        ) && !r.detail.contains("rise"),
+        "{}",
+        r.detail
+    );
     let r = refusal(Some(NoStand::NotJoined));
     assert_eq!(r.name, "out-of-reach");
     assert!(

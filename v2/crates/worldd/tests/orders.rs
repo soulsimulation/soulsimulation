@@ -216,6 +216,8 @@ fn obstructed_queue(heads: usize) {
         turns: Vec::new(),
     })
     .unwrap();
+    // #8995: where the chair's free place is, the place a head's line runs to.
+    let place = b.slots.way_to(chair, 1).expect("the chair's free place");
     let mut now = 0;
     for who in [id(1), id(2), id(3)] {
         worldd::orders::accept(
@@ -285,6 +287,68 @@ fn obstructed_queue(heads: usize) {
                 },
             );
         }
+    }
+    // #8853: wherever a head's wait was for a body standing still (`place-way-taken`), that body was told so by
+    // `souls:make-way` in the same tick, on the head: 1 the head, 2 its order, 3 the still body, 4 the chair, and
+    // (#8995) 5 until, its order's expiry, and 6 the place its line runs to, so its Soul steps off that line.
+    let still: Vec<_> = b
+        .orders
+        .log
+        .iter()
+        .filter(|e| {
+            e.events.iter().flatten().any(|v| {
+                v.name.as_str() == sim::orders::WAITS
+                    && v.fields.get(&3)
+                        == Some(&replica::encode::Value::Text(
+                            replica::encode::Name::new("souls:place-way-taken").unwrap(),
+                        ))
+            })
+        })
+        .map(|e| (e.envelope.node, e.envelope.at))
+        .collect();
+    let told: Vec<_> = b
+        .orders
+        .log
+        .iter()
+        .filter_map(|e| {
+            let v = e
+                .events
+                .iter()
+                .flatten()
+                .find(|v| v.name.as_str() == sim::orders::MAKE_WAY)?;
+            Some((e.envelope.node, e.envelope.at, v.fields.clone()))
+        })
+        .collect();
+    eprintln!("#8853 heads {heads}: waits on a still body {still:?}; told {told:?}");
+    assert_eq!(
+        still,
+        told.iter().map(|(n, at, _)| (*n, *at)).collect::<Vec<_>>(),
+        "each wait on a still body tells it, and nothing else does"
+    );
+    for (head, _, f) in &told {
+        assert_eq!(f.get(&1), Some(&head.to_value()), "1: the head");
+        assert_eq!(f.get(&4), Some(&chair.to_value()), "4: the thing");
+        let by = f.get(&3).expect("3: the still body");
+        assert_ne!(by, &head.to_value());
+        assert!(f.contains_key(&2), "2: its order");
+        assert_eq!(
+            f.get(&5),
+            Some(&replica::encode::Value::Uint(180_000_000)),
+            "5: until, the order's expiry"
+        );
+        let stand = replica::intents::Stand {
+            on: place.0,
+            at: [place.1.x, place.1.y, place.1.z],
+            again: false,
+            carried: false,
+        };
+        assert_eq!(f.get(&6), Some(&stand.to_value()), "6: the place");
+    }
+    if heads == 3 {
+        assert!(
+            !told.is_empty(),
+            "a head waited on a still body and told it"
+        );
     }
     if heads == 3 {
         let waits = logged(&b, sim::orders::WAITS);
@@ -390,4 +454,79 @@ fn b7c_planner_refused_approach_ends_no_way_and_others_walk_on() {
         from.x - to.x > 1_000_000,
         "the walker walked on: {from:?} to {to:?}"
     );
+}
+
+/// #8871: a queue for a thing nobody can stand at to take (every place of it judged so, `Slots::set_ground`) waited for
+/// good: no place of it is offered until its thing, or what stands in the way, moves. Now a queue already in its line
+/// when its last place loses its ground ends `place-no-ground`, and one asked while none has ground is refused so at
+/// once, with the way out, as a place asked for by name is.
+#[test]
+fn i8871_a_queue_for_a_thing_nobody_can_stand_at_is_told_so() {
+    let (town, ground, chair) = town();
+    let at = |x: i64, z: i64, n: u64| {
+        town.surfaces[&ground]
+            .place(
+                id(n),
+                Frame {
+                    node: ground,
+                    slot: None,
+                },
+                Vec3::new(x, 0, z),
+                Quat::IDENTITY,
+            )
+            .unwrap()
+    };
+    let (first, second) = (at(22_900_000, 8_000_000, 1), at(23_900_000, 8_000_000, 2));
+    let mut b = Bodies::new(town, TICK).unwrap();
+    b.add_body(family(), first).unwrap();
+    b.add_body(family(), second).unwrap();
+    b.add_place(PlaceAt {
+        thing: chair,
+        place: Place {
+            slot: 1,
+            height: 470_000,
+            stand: [0, 600_000],
+        },
+        point: Vec3::new(21_900_000, 470_000, 4_620_000),
+        facing: Quat::IDENTITY,
+        floor: ground,
+        more: Vec::new(),
+        turns: Vec::new(),
+    })
+    .unwrap();
+    let mut now = 0;
+    worldd::orders::accept(&mut b, &queue(id(1), chair), id(1), id(101), now).unwrap();
+    assert!(b.orders.open(id(1)).is_some());
+    // The clock judges that nobody can stand at it now (something was set down before it).
+    assert!(b.slots.set_ground(chair, 1, false));
+    let ended = |b: &Bodies| {
+        b.orders.log.iter().find_map(|e| {
+            e.events
+                .iter()
+                .flatten()
+                .find_map(sim::orders::end_reason)
+                .map(str::to_owned)
+        })
+    };
+    tick(&mut b, &mut now);
+    // An order's end names its reason in the world's words.
+    let told = format!("souls:{}", sim::slots::PLACE_NO_GROUND);
+    assert_eq!(ended(&b), Some(told));
+    assert!(b.orders.open(id(1)).is_none(), "not left to wait");
+    assert!(takes(&b).is_empty());
+
+    let refused = worldd::orders::accept(&mut b, &queue(id(2), chair), id(2), id(102), now)
+        .expect_err("refused at once");
+    assert_eq!(refused.name, sim::slots::PLACE_NO_GROUND);
+    assert!(
+        refused.detail.contains("next: move the"),
+        "{}",
+        refused.detail
+    );
+    assert!(b.orders.open(id(2)).is_none());
+
+    // Somebody can stand there again: a queue is taken as before.
+    assert!(b.slots.set_ground(chair, 1, true));
+    worldd::orders::accept(&mut b, &queue(id(2), chair), id(2), id(103), now).unwrap();
+    assert!(b.orders.open(id(2)).is_some());
 }

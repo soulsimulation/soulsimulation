@@ -126,6 +126,12 @@ export function outsideProfile(v: unknown, at = '', depth = 0): { at: string; re
   return null;
 }
 
+/** The roles form `form` takes the actor out of: an unlink of the actor's own from a role's link. A leave is out of exactly one. */
+export const rolesLeft = (entry: Entry, form: string): string[] => {
+  const roles = (entry as { roles?: unknown }).roles;
+  return ((has(entry.forms, form) ? entry.forms![form].effects : null) ?? []).filter((e) => e && e.change === 'unlink' && (e.from ?? 'actor') === 'actor' && has(roles, e.link ?? '')).map((e) => e.link!);
+};
+
 /** What `input.act` does, or why it is not done. The rules are asked as the world (every field seen). */
 export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: number[] }): Done | Refused | Verdict | Unknown {
   const refuse = (effect: number, reason: string, detail: Record<string, unknown> = {}): Refused => ({ verdict: 'no', reason, effect, detail });
@@ -239,6 +245,35 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
       const to = stored(def, arg(e.to, args));
       out.push({ change: 'set', node: self, field: field, n: def.n, ...(to === undefined ? {} : { to }) });
       }
+    } else if (e.change === 'transfer' && has(e.from, 'held')) {
+      // #8854: out of what the actor holds of a kind, into this thing: every one of that kind in its hands counts as one
+      // amount, drawn in order of their ids. Holding none (or more than there is room for) is refused, but never in a
+      // leave (`rolesLeft`): that moves what it can, so it stays always accepted.
+      const kind = (e.from as { held?: unknown }).held, field = typeof e.field === 'string' ? e.field : '';
+      const amount = (node: string) => {
+        const k = work[node]?.kind, d = k && has(kinds, k) && has(kinds[k].state, field) ? kinds[k].state![field] : undefined;
+        const v = d && (has(work[node].fields, field) ? work[node].fields![field] : d.default);
+        return d?.type === 'int' && Number.isSafeInteger(v) ? { node, def: d, has: v as number } : null;
+      };
+      const into = e.into === 'this' && !has(e, 'into_field') ? amount(self) : null, asked = arg(e.amount, args);
+      if (typeof kind !== 'string' || !into || !(asked === 'room' || (Number.isSafeInteger(asked) && (asked as number) >= 0))) return refuse(i, 'bad_input', { what: 'malformed_transfer' });
+      const plain = (k: unknown) => (typeof k === 'string' ? k.split('@')[0] : null);
+      const ids = Object.values(work[actor].hands ?? {}).filter((id): id is string => typeof id === 'string' && has(work, id) && plain(work[id].kind) === plain(kind));
+      const held = [...new Set(ids)].sort().map(amount).filter((x) => x !== null && x.def.unit === into.def.unit) as NonNullable<ReturnType<typeof amount>>[];
+      const leaves = rolesLeft(entry, act.form).length === 1;
+      if (!held.length && !leaves) return refuse(i, 'not_holding_kind', { kind });
+      const room = into.def.max === undefined ? Infinity : Math.max(0, into.def.max - into.has);
+      const above = (h: (typeof held)[number]) => Math.max(0, h.has - (h.def.min ?? 0));
+      let moved = Math.min(asked === 'room' ? room : (asked as number), held.reduce((n, h) => n + above(h), 0));
+      if (moved > room && !leaves) return refuse(i, 'no_room', { node: self, field, room, amount: moved });
+      moved = Math.min(moved, room);
+      let left = moved;
+      for (const h of held) {
+        const n = Math.min(left, above(h));
+        if (n) out.push({ change: 'set', node: h.node, field, n: h.def.n, to: h.has - n, by: 0 - n });
+        left -= n;
+      }
+      if (moved) out.push({ change: 'set', node: self, field, n: into.def.n, to: into.has + moved, by: moved });
     } else if (e.change === 'transfer') {
       const m = measure(kinds, work, self, args, e, state.now_us);
       if ('bad' in m) return refuse(i, 'bad_input', { what: m.bad, ...m.detail });
@@ -328,15 +363,24 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
         if (!inOwn(e)) out.push({ change: 'reparent', node, to });
       }
     } else if (e.change === 'remove' && has(e.what, 'held')) {
-      // #8219: what the actor holds of a kind, every one in its hands; holding none changes nothing and is never refused
-      // (as an unlink of the actor's own link it does not hold), so a leave that lays a held thing down stays accepted.
+      // #8219: what the actor holds of a kind, every one in its hands. Holding none is refused (#8880), as a transfer
+      // out of what is held, but never in a leave (`rolesLeft`): there it changes nothing, so a leave stays accepted.
       const kind = (e.what as { held?: unknown }).held;
       if (typeof kind !== 'string') return refuse(i, 'bad_input', { what: 'malformed_subject' });
       const plain = (k: unknown) => (typeof k === 'string' ? k.split('@')[0] : null);
       const hands = work[actor].hands ?? {};
+      const any = Object.values(hands).some((id) => typeof id === 'string' && has(work, id) && plain(work[id].kind) === plain(kind));
+      if (!any && rolesLeft(entry, act.form).length !== 1) return refuse(i, 'not_holding_kind', { kind });
+      // #8854: a thing that still holds some of an amount this form moves out of what is held is kept: what did not fit
+      // is never removed with it.
+      const moved = (has(entry.forms, act.form) ? entry.forms![act.form].effects ?? [] : []).filter((x) => x && x.change === 'transfer' && has(x.from, 'held') && plain((x.from as { held?: unknown }).held) === plain(kind)).map((x) => x.field);
+      const holds = (id: string) => moved.some((f) => {
+        const k = work[id].kind, d = typeof f === 'string' && k && has(kinds, k) && has(kinds[k].state, f) ? kinds[k].state![f] : undefined;
+        return d?.type === 'int' && ((has(work[id].fields, f as string) ? work[id].fields![f as string] : d.default) as number) > (d.min ?? 0);
+      });
       for (const hand of sorted(hands)) {
         const id = hands[hand];
-        if (typeof id === 'string' && has(work, id) && plain(work[id].kind) === plain(kind)) out.push({ change: 'remove', node: id });
+        if (typeof id === 'string' && has(work, id) && plain(work[id].kind) === plain(kind) && !holds(id)) out.push({ change: 'remove', node: id });
       }
     } else if (e.change === 'remove') {
       const node = subject(e.what);

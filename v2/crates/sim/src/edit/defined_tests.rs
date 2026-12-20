@@ -706,6 +706,7 @@ fn a_form_cannot_put_a_creators_solid_thing_into_a_slot_with_a_point() {
             within_reach: &|_| None,
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
         };
         cx.entries(
             minter,
@@ -720,6 +721,122 @@ fn a_form_cannot_put_a_creators_solid_thing_into_a_slot_with_a_point() {
     println!("put the birdbath into the bay's pointed slot: {no:?}");
     assert_eq!(no.name, "solid-into-slot", "{}", no.detail);
     put(carried, &mut minter).expect("into a slot with no point, it is carried");
+}
+
+/// #8809: a put judged in the form's own run, with no act before it (a crew's, a timer's or an activity's form never
+/// passes the act's check before the walk): a slot whose kinds do not take the thing refuses that run alone
+/// `child-not-admitted`, saying what the slot takes, and the thing stays where it was. Into the slot that takes it, the
+/// same put goes through (the control).
+#[test]
+fn i8809_a_put_into_a_slot_that_does_not_take_the_thing_is_refused_in_the_run() {
+    use crate::forms::amounts::{Cx, View};
+    use skills::form_runner::{Effect as Bound, Of};
+    let mut w = W::new();
+    let (_, birdbath) = w.define(1, BIRDBATH).expect("a birdbath");
+    let jar = BIRDBATH.replace("gene:birdbath", "gene:jar");
+    w.define(2, &jar).expect("a jar");
+    let bay = r#"{"format":"souls-entry/1","kind":"gene:bay","owner":"thing",
+  "slots":{"bay":{"kinds":["gene:birdbath"],"at_mm":[0,0,600]},"shelf":{"kinds":["gene:jar"],"at_mm":[0,0,300]}}}"#;
+    let (_, bay) = w
+        .define(3, bay)
+        .expect("a bay with a place for a birdbath and one for a jar");
+    let room = w.room;
+    let names = w
+        .edit(vec![
+            place(1, &full(&bay), Ref::Node(room), BTreeMap::new()),
+            place(2, &full(&birdbath), Ref::Node(room), BTreeMap::new()),
+        ])
+        .expect("placed");
+    let (on, thing) = (names[&1], names[&2]);
+    let limits = crate::forms::amounts::Limits::default();
+    let mut minter = Minter::new(Scope([0x3b; 16]));
+    let mut put = |slot: u64| {
+        let cx = Cx {
+            view: View {
+                tree: w.live.tree(),
+                out: &[],
+            },
+            limits: &limits,
+            defs: &Default::default(),
+            header: Some(&w.header),
+            body: room,
+            soul: room,
+            hands: &[],
+            controller: &crate::controller::Controller::new(),
+            node: on,
+            reserved: &[],
+            used: &[],
+            now: 0,
+            stocks: &crate::forms::Stocks::new(),
+            timed: &Default::default(),
+            within_reach: &|_| None,
+            body_place: &|_, _| false,
+            kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
+        };
+        cx.entries(
+            &mut minter,
+            &Bound::Put {
+                what: Of::Node(thing),
+                slot,
+                on: None,
+            },
+        )
+    };
+    let no = put(2).expect_err("the shelf takes jars");
+    println!("the birdbath put on the jars' shelf: {no:?}");
+    assert_eq!(no.name, "child-not-admitted", "{}", no.detail);
+    assert!(
+        no.detail
+            .contains("it takes gene:jar; next: name a place that takes it"),
+        "{}",
+        no.detail
+    );
+    put(1).expect("into the bay, which takes birdbaths");
+}
+
+/// #8809: the question a place the world chooses is asked before the walk ([`crate::forms::amounts::place_takes`]) is the
+/// put's own: a creator's thing with solids is refused `solid-into-slot` by the bay's slot with a point and taken by the
+/// same slot of a bay with none, so a choice between the two passes over the first, as the put would refuse it. A thing
+/// of a kind the slot does not list is refused `child-not-admitted` by both.
+#[test]
+fn i8809_the_choice_asks_the_puts_own_question() {
+    use crate::forms::amounts::{NO_RULES, place_takes};
+    let mut w = W::new();
+    let (_, birdbath) = w.define(1, BIRDBATH).expect("a birdbath");
+    let jar = BIRDBATH.replace("gene:birdbath", "gene:jar");
+    let (_, jar) = w.define(2, &jar).expect("a jar");
+    let bay = r#"{"format":"souls-entry/1","kind":"gene:bay","owner":"thing",
+  "slots":{"bay":{"kinds":["gene:birdbath"],"at_mm":[0,0,600]}}}"#;
+    let (_, bay) = w.define(3, bay).expect("a bay");
+    let room = w.room;
+    let point = Value::Array(vec![Value::Array(
+        [1u64, 0, 0, 600].map(Value::Uint).to_vec(),
+    )]);
+    let names = w
+        .edit(vec![
+            place(
+                1,
+                &full(&bay),
+                Ref::Node(room),
+                BTreeMap::from([(13, point)]),
+            ),
+            place(2, &full(&bay), Ref::Node(room), BTreeMap::new()),
+            place(3, &full(&birdbath), Ref::Node(room), BTreeMap::new()),
+            place(4, &full(&jar), Ref::Node(room), BTreeMap::new()),
+        ])
+        .expect("placed");
+    let (fixed, plain, thing, other) = (names[&1], names[&2], names[&3], names[&4]);
+    let tree = w.live.tree();
+    let ask = |t, on| place_takes(tree, &NO_RULES, t, on, 1).map(|r| r.name);
+    assert_eq!(
+        ask(thing, fixed),
+        Some("solid-into-slot"),
+        "the pointed slot"
+    );
+    assert_eq!(ask(thing, plain), None, "the plain slot takes it");
+    assert_eq!(ask(other, fixed), Some("child-not-admitted"));
+    assert_eq!(ask(other, plain), Some("child-not-admitted"));
 }
 
 /// #5983: whether a thing of a creator's kind can be carried is read from the kind's own record at each cut, never
@@ -954,6 +1071,7 @@ fn a_form_makes_a_creators_kind_with_its_timed_field_set_at_the_make() {
         within_reach: &|_| None,
         body_place: &|_, _| false,
         kinds: &BTreeMap::new(),
+        rules: &crate::forms::amounts::NO_RULES,
     }
     .entries(
         &mut Minter::new(Scope([0x63; 16])),
@@ -1069,6 +1187,7 @@ fn a_soul_puts_two_things_on_one_line_and_they_hang_apart() {
             within_reach: &|_| None,
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
         };
         cx.entries(
             minter,
@@ -1206,6 +1325,7 @@ fn a_slot_with_no_places_holds_its_rows_most() {
             within_reach: &|_| None,
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
         };
         cx.entries(
             minter,
@@ -1223,7 +1343,12 @@ fn a_slot_with_no_places_holds_its_rows_most() {
     }
     let no = put(names[&5], 1, &written(&out), &mut minter).expect_err("a fourth");
     assert_eq!(no.name, "slot-occupied", "{}", no.detail);
-    assert!(no.detail.ends_with("(most 3)"), "{}", no.detail);
+    assert!(
+        no.detail
+            .contains("(most 3); next: choose a free place, or wait"),
+        "{}",
+        no.detail
+    );
     // A slot whose row says nothing of how many holds one.
     let one = put(names[&5], 2, &[], &mut minter).expect("the first in slot 2");
     let no = put(names[&6], 2, &written(&one), &mut minter).expect_err("a second in slot 2");
@@ -1316,6 +1441,7 @@ fn a_body_place_of_several_takes_no_thing_before_commit() {
             within_reach: &|_| None,
             body_place,
             kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
         }
         .entries(
             minter,
@@ -1375,6 +1501,7 @@ fn a_thing_made_into_a_slot_of_places_stands_at_a_free_place() {
             within_reach: &|_| None,
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
         }
         .entries(
             minter,

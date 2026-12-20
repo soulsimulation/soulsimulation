@@ -218,6 +218,8 @@ fn tree_rules() -> TreeRules {
         ]),
         souls: BTreeSet::new(),
         audiences: BTreeMap::new(),
+        plain: Default::default(),
+        lends: Default::default(),
     }
 }
 

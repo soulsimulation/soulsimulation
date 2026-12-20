@@ -31,6 +31,8 @@ export class WorldLightPeople {
   setSpeaking(_ids: ReadonlySet<string>) {}
   setNativeCarry(_contacts:Record<string,unknown>) {}
   setViewer(_v: unknown) {}
+  heldAgain() {} // (these bodies hold nothing in view)
+  followHands() {}
   bodyObject(_id: string): THREE.Object3D | null { return null; }
   obstructionRoots(): readonly THREE.Object3D[] { return []; }
   pickingRoots(): readonly THREE.Object3D[] { return []; }

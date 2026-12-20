@@ -18,7 +18,7 @@ export const FORMAT = 'souls-entry/1';
  *  meaning and are covered by its hash; sections 20 and up sit beside it under their own hash (contract T3, #2640).
  *  Section 10 is Engine v2 T3's table of referenced kinds, written by the encoder, never in a file; 12 is `reactions`. */
 export const SECTIONS = Object.freeze({format: 0, kind: 1, owner: 2, state: 3, links: 4, points: 5, slots: 6, geometry: 7, forms: 8, closed: 9, children: 11, vehicle: 13, ride: 14, stock: 15, areas: 16, roles: 17, motion: 18, loose: 19,
-  looks: 20, text: 21, card: 22, howtos: 23, building: 24, ground: 25});
+  looks: 20, text: 21, card: 22, howtos: 23, building: 24, ground: 25, crew: 26});
 export const BESIDE_FROM = 20;
 /** The key naming the short file an entry is written from (#6478): no section, never hashed. */
 export const FROM = 'from';
@@ -310,6 +310,7 @@ export function validateEntry(entry) {
   for (const [key, v] of Object.entries(text)) if (typeof v !== 'string' || !IDENT.test(key)) err(`text.${key}`, 'text is a table of name to words');
   if (entry.looks !== undefined && !isObj(entry.looks)) err('looks', 'an object (its table is SA-D1a\'s)');
   if (entry.card !== undefined) card(entry.card, text, points, slots, err);
+  crew(entry, err);
   for (const [name, h] of Object.entries(section(entry, 'howtos', err))) {
     const p = `howtos.${name}`;
     if (!isObj(h)) { err(p, 'a how-to is an object'); continue; }
@@ -365,6 +366,28 @@ function scan(v, path, err) {
     if (TICK.test(k)) err(p, 'nothing is counted in ticks; durations are microseconds, rates per second');
     scan(x, p, err);
   }
+}
+
+/** Where a load's crew stands (#9006, section 26, beside the meaning; replica::kinds::crew): its two carriers'
+ *  places (`carry_mm`, back then front) and its two holders' (`hold_mm`, left then right), each [x, y, z] whole mm in
+ *  its own frame, and how far outside a place's line its crew stops to put it in (`put_off_mm`). */
+export const CREW_KEYS = ['carry_mm', 'put_off_mm', 'hold_mm'];
+/** The most any crew number may be from zero, mm: a kind's bounds' limit (replica::kinds::defined::BOUNDS_MOST_MM). The
+ *  Rust check takes the same range and gives the same words (#9070). */
+export const CREW_MOST_MM = 1_000_000;
+function crew(entry, err) {
+  const c = entry.crew;
+  if (c === undefined) return;
+  if (!isObj(c)) { err('crew', 'an object of carry_mm, put_off_mm and hold_mm'); return; }
+  only(c, CREW_KEYS, 'crew', err);
+  if (!CREW_KEYS.some((k) => c[k] !== undefined)) err('crew', 'says at least one of carry_mm, put_off_mm and hold_mm');
+  const mm = (n) => isInt(n) && Math.abs(n) <= CREW_MOST_MM;
+  const isPt = (q) => Array.isArray(q) && q.length === 3 && q.every(mm);
+  for (const k of ['carry_mm', 'hold_mm']) {
+    const v = c[k];
+    if (v !== undefined && !(Array.isArray(v) && v.length === 2 && v.every(isPt) && v[0].join() !== v[1].join())) err(`crew.${k}`, `two different places, each [x, y, z] in whole millimetres from -${CREW_MOST_MM} to ${CREW_MOST_MM}`);
+  }
+  if (c.put_off_mm !== undefined && !(mm(c.put_off_mm) && c.put_off_mm > 0)) err('crew.put_off_mm', `whole millimetres from 1 to ${CREW_MOST_MM}`);
 }
 
 function section(entry, key, err) {
@@ -1277,11 +1300,13 @@ function form(f, path, ctx, err) {
       if (!MOVED_BY.includes(n.by)) err(`${p}.by`, `how the form moves it, one of ${MOVED_BY.join(', ')}`);
     }
     else if (n.need === 'hand') {
-      only(n, ['need', 'free', 'empty', 'holds'], p, err);
-      const which = ['free', 'empty', 'holds'].filter(k => k in n);
-      if (which.length !== 1) err(p, 'exactly one of free (one hand free), empty (every hand empty), holds');
+      only(n, ['need', 'free', 'empty', 'holds', 'holds_none'], p, err);
+      const which = ['free', 'empty', 'holds', 'holds_none'].filter(k => k in n);
+      if (which.length !== 1) err(p, 'exactly one of free (one hand free), empty (every hand empty), holds, holds_none (no hand holds that kind)');
       else if ('free' in n) { if (n.free !== true) err(`${p}.free`, 'true (a hand that must hold something is "holds")'); }
       else if ('empty' in n) { if (n.empty !== true) err(`${p}.empty`, 'true: every hand holds nothing'); }
+      // #8880: no hand holds a thing of that kind, whatever its revision
+      else if ('holds_none' in n) { if (!(typeof n.holds_none === 'string' && KIND.test(n.holds_none))) err(`${p}.holds_none`, 'a kind, "namespace:name": no hand may hold one'); }
       else if (!(typeof n.holds === 'string' && KIND.test(n.holds))) err(`${p}.holds`, 'a kind, "namespace:name"');
     } else if (n.need === 'sum') {
       // The sum of int fields of this kind, one unit, `at_least` and/or `at_most` a whole number; with `after_moves`,
@@ -1410,7 +1435,21 @@ function form(f, path, ctx, err) {
     else if (e.change === 'transfer') {
       only(e, ['change', 'field', 'from', 'into', 'into_field', 'amount', 'event'], p, err);
       if (ctx.state[e.field]?.type !== 'int') err(`${p}.field`, 'names an int state field of this kind; both ends move that field');
-      for (const k of ['from', 'into']) { if (isArg(e[k])) arg(e[k], `${p}.${k}`, ['thing']); else if (e[k] !== 'this') err(`${p}.${k}`, '"this", or a thing argument'); }
+      // #8854: `{"held": <kind>}`, out of what the actor holds of a kind, into this thing. A leave (a form that takes the
+      // actor out of one role) holding none moves nothing; any other form says it needs one held, so that holding none
+      // is refused in words before anything is done.
+      const held = isObj(e.from) && 'held' in e.from;
+      if (held) {
+        only(e.from, ['held'], `${p}.from`, err);
+        if (!(typeof e.from.held === 'string' && KIND.test(e.from.held))) err(`${p}.from.held`, 'a kind, "namespace:name": the amount comes out of what the actor holds of it');
+        if (e.into !== 'this' || 'into_field' in e) err(`${p}.into`, '"this", the same field: an amount out of what the actor holds lands on this thing');
+        const leaves = f.effects.filter(x => isObj(x) && x.change === 'unlink' && x.from === 'actor' && x.link in ctx.roles).length === 1;
+        const needs = Array.isArray(f.needs) ? f.needs : [];
+        if (!leaves && !needs.some(n => isObj(n) && n.need === 'hand' && n.holds === e.from.held)) err(`${p}.from`, `a form that is no leave needs {"need": "hand", "holds": "${e.from.held}"}, so that holding none is refused with a reason`);
+        // #8880: room and enough count what the actor holds of the kind as the transfer moves it; after_moves does not
+        if (needs.some(n => isObj(n) && n.after_moves === true)) err(`${p}.from`, 'after_moves does not count what the actor holds of a kind: take the thing as an argument ("in": "held") to need it');
+      }
+      for (const k of held ? ['into'] : ['from', 'into']) { if (isArg(e[k])) arg(e[k], `${p}.${k}`, ['thing']); else if (e[k] !== 'this') err(`${p}.${k}`, '"this", or a thing argument'); }
       // `into_field`: between two fields of this one thing (a portion moved from a stock into a well), one unit.
       const lands = 'into_field' in e ? e.into_field : e.field;
       if ('into_field' in e) {

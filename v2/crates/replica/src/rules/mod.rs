@@ -11,7 +11,7 @@
 //! | `state` | a field (or a `field` argument) `is` / is `not` a value (or a `value` argument), or lies in `at_least`..`at_most` (a `timed` field at `state.now_us`); with `of`, a field of the thing an argument names; with `link`, of the place this thing is linked to | `field_differs`, `not_linked` |
 //! | `slot_free` | a slot (of this thing, or `{node, slot}` of another) has fewer occupants than its `most`, or is the one the actor sits or lies in, held in the posture the form asks (the body's `posture`, else the slot's) | `slot_taken` |
 //! | `within_reach` | a point is within the reach of the move the form's step makes there, as squares in `i128`; a thing the form walks to first is reached when it is in the actor's place | `out_of_reach` |
-//! | `hand` | the actor has a free hand (`free: true`), every hand empty (`empty: true`) or a hand holding a kind (`holds`) | `no_free_hand`, `hand_not_empty`, `not_holding_kind` |
+//! | `hand` | the actor has a free hand (`free: true`), every hand empty (`empty: true`), a hand holding a kind (`holds`) or no hand holding a kind, by its name without the revision (`holds_none`, #8880) | `no_free_hand`, `hand_not_empty`, `not_holding_kind`, `holding_kind` |
 //! | `held_by_actor` | this thing (or the `thing` argument) is in one of the actor's hands | `not_held` |
 //! | `not_in_hand` | this thing is in no one's hand | `in_hand` |
 //! | `moves` | the `thing` argument's kind moves `by` carry (that many free hands) or push (one Soul) | `motion_unsaid`, `moves_by`, `needs_souls`, `no_free_hand` |
@@ -66,13 +66,14 @@ pub const NEEDS: [&str; 14] = [
 ];
 
 /// The closed list of reasons a verdict of `no` names (`link_full` comes from working out effects, not a need).
-pub const REASONS: [&str; 18] = [
+pub const REASONS: [&str; 19] = [
     "field_differs",
     "slot_taken",
     "out_of_reach",
     "no_free_hand",
     "hand_not_empty",
     "not_holding_kind",
+    "holding_kind",
     "not_held",
     "in_hand",
     "not_linked",
@@ -1232,7 +1233,7 @@ impl<'a> Rules<'a> {
                 Some("state") => self.state_need(n, i, this, entry, form),
                 Some("slot_free") => self.slot_free(n, i),
                 Some("within_reach") => self.within_reach(n, i, entry, form),
-                Some("hand") => self.hand(n, i),
+                Some("hand") => self.hand(n, i, entry, form),
                 Some("held_by_actor") => self.held_by_actor(n, i),
                 Some("not_in_hand") => self.not_in_hand(i),
                 Some("moves") => self.moves(n, i),
@@ -1370,6 +1371,39 @@ impl<'a> Rules<'a> {
             })
     }
 
+    /// #8880: whether the actor holds what form `f`'s `hand` needs of a kind (`holds` by the name as written,
+    /// `holds_none` without the revision). A form that joins only one who holds a thing is no way in for one who holds
+    /// none. Nothing is read.
+    fn hands_ready(&self, f: &Value) -> bool {
+        let actor = self.node(self.state.get("actor"));
+        let held: Vec<Option<&str>> = match actor.and_then(|a| a.get("hands")) {
+            Some(Value::Obj(e)) => e.iter().map(|(_, v)| v).collect::<Vec<_>>(),
+            Some(Value::Arr(a)) => a.iter().collect(),
+            _ => Vec::new(),
+        }
+        .into_iter()
+        .filter_map(Value::str)
+        .map(|id| has(has(self.nodes(), id), "kind").and_then(Value::str))
+        .collect();
+        let plain = |k: &str| k.split('@').next().unwrap_or(k).to_owned();
+        f.get("needs")
+            .and_then(Value::arr)
+            .unwrap_or(&[])
+            .iter()
+            .all(|m| {
+                if m.get("need").and_then(Value::str) != Some("hand") {
+                    return true;
+                }
+                if let Some(kind) = m.get("holds").and_then(Value::str) {
+                    return held.contains(&Some(kind));
+                }
+                if let Some(kind) = m.get("holds_none").and_then(Value::str) {
+                    return !held.iter().flatten().any(|k| plain(k) == plain(kind));
+                }
+                true
+            })
+    }
+
     /// The form the actor starts to do form `name` (#8183): the form itself when anyone or its holder may start it, or
     /// the actor is an end of the link its `who` names; when the actor is not, a form of this thing that anyone may
     /// start and that makes the actor an end of that link (join a side, then score), while the link has room. `None`:
@@ -1437,6 +1471,7 @@ impl<'a> Rules<'a> {
                 && j.get("who").and_then(Value::str) == Some("anyone")
                 && j.get("starts").and_then(Value::str) == Some("act")
                 && self.fix_ready(entry, j)
+                && self.hands_ready(j)
                 && effects(j).iter().any(|e| {
                     link_change(e, "link") && e.get("from").and_then(Value::str) == Some("actor")
                 })
@@ -1727,6 +1762,41 @@ impl<'a> Rules<'a> {
         let asked = has(forms, &current);
         let role = asked.and_then(who_link);
         let keeps_role = role.is_none() || asked.is_some_and(|f| !loses_role(f, role));
+        // #8934: a form that needs held a kind this act needs held by nobody is no fix to one who holds none, when no
+        // thing of that kind lies loose anywhere in the state: there is none to pick up and start it with (a card
+        // table's give_back, to one who holds no table hand, with none lying about). With one loose, take it, then the
+        // form is the way (d4); to one who holds it (this act refused `holding_kind`), it is too. The loose lists are
+        // scanned for the fix only, not the verdict, so they are not added to what was read.
+        let plain = |k: &str| k.split('@').next().unwrap_or(k).to_owned();
+        let hand_kinds = |f: Option<&Value>, key: &str| -> Vec<String> {
+            f.and_then(|f| f.get("needs"))
+                .and_then(Value::arr)
+                .unwrap_or(&[])
+                .iter()
+                .filter(|m| m.get("need").and_then(Value::str) == Some("hand"))
+                .filter_map(|m| m.get(key).and_then(Value::str).map(plain))
+                .collect()
+        };
+        let nodes = self.nodes();
+        let loose: Vec<String> = nodes
+            .and_then(Value::obj)
+            .unwrap_or(&[])
+            .iter()
+            .flat_map(|(_, n)| n.get("loose").and_then(Value::arr).unwrap_or(&[]))
+            .filter_map(|id| {
+                let id = id.str()?;
+                has(has(nodes, id), "kind").and_then(Value::str).map(plain)
+            })
+            .collect();
+        let held_by_none: Vec<String> = hand_kinds(asked, "holds_none")
+            .into_iter()
+            .filter(|k| !loose.contains(k))
+            .collect();
+        let barred = |f: &Value| {
+            hand_kinds(Some(f), "holds")
+                .iter()
+                .any(|k| held_by_none.contains(k))
+        };
         let mut first = Value::Null;
         let mut instead = Value::Null;
         for name in sorted(forms) {
@@ -1734,6 +1804,7 @@ impl<'a> Rules<'a> {
             if name == current
                 || f.get("starts").and_then(Value::str) != Some("act")
                 || !self.fix_ready(entry, f)
+                || (barred(f) && !self.hands_ready(f))
                 || !f
                     .get("effects")
                     .and_then(Value::arr)
@@ -2529,6 +2600,133 @@ impl<'a> Rules<'a> {
         Outcome::No(self.no("out_of_reach", i, detail, fix))
     }
 
+    /// #8880: no hand holds a thing of kind `holds_none`, compared by the kind's name without its revision (as the
+    /// effects that take a held thing compare). A held thing whose kind is not known is refused, never passed. The fix,
+    /// in order: a form ready now that needs the kind held and makes every link and change of place this act makes (it
+    /// does the act with the thing held; it stands in for this act, so what it undoes of this act's needs is not held
+    /// against it); then a ready form that removes what is held of the kind; then `put`.
+    fn holds_none(
+        &mut self,
+        n: &Value,
+        i: i128,
+        hands: &[(String, Value)],
+        entry: &Value,
+        form: &Value,
+    ) -> Outcome {
+        let Some(kind) = n.get("holds_none").and_then(Value::str) else {
+            return Outcome::No(self.bad(i, "malformed_need", vec![]));
+        };
+        if ["free", "empty", "holds"]
+            .iter()
+            .any(|k| n.get(k).is_some())
+        {
+            return Outcome::No(self.bad(i, "malformed_need", vec![]));
+        }
+        let plain = |k: &str| k.split('@').next().unwrap_or(k).to_owned();
+        for (_, v) in hands {
+            let Some(id) = v.str() else { continue };
+            let Some(held) = has(has(self.nodes(), id), "kind").and_then(Value::str) else {
+                return Outcome::No(self.bad(
+                    i,
+                    "no_such_kind",
+                    vec![("node".into(), Value::s(id))],
+                ));
+            };
+            if plain(held) != plain(kind) {
+                continue;
+            }
+            let holds_it = |f: &Value| {
+                f.get("needs")
+                    .and_then(Value::arr)
+                    .unwrap_or(&[])
+                    .iter()
+                    .any(|m| {
+                        m.get("need").and_then(Value::str) == Some("hand")
+                            && m.get("holds")
+                                .and_then(Value::str)
+                                .is_some_and(|h| plain(h) == plain(kind))
+                    })
+            };
+            let same = |a: &Value, b: &Value| {
+                let (Some(x), Some(y)) = (a.obj(), b.obj()) else {
+                    return false;
+                };
+                x.iter()
+                    .chain(y)
+                    .all(|(k, _)| k == "event" || a.get(k) == b.get(k))
+            };
+            let moves: Vec<&Value> = effects_of(form)
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e.get("change").and_then(Value::str),
+                        Some("link" | "unlink" | "reparent")
+                    )
+                })
+                .collect();
+            let forms = entry.get("forms");
+            let current = js_text(self.act.get("form"));
+            let mut instead = Value::Null;
+            for name in if moves.is_empty() {
+                Vec::new()
+            } else {
+                sorted(forms)
+            } {
+                let Some(f) = has(forms, name) else { continue };
+                if name == current
+                    || f.get("starts").and_then(Value::str) != Some("act")
+                    || !self.fix_ready(entry, f)
+                    || !self.hands_ready(f)
+                    || !holds_it(f)
+                    || !moves
+                        .iter()
+                        .all(|a| effects_of(f).iter().any(|b| same(a, b)))
+                    || self.start_by(entry, name, f, false) != Some(name)
+                {
+                    continue;
+                }
+                let takes = f.get("takes").filter(|t| t.obj().is_some());
+                let needed: Vec<Value> = sorted(takes)
+                    .into_iter()
+                    .filter(|k| has(has(takes, k), "select").is_none())
+                    .map(Value::s)
+                    .collect();
+                if needed.is_empty() {
+                    instead = Value::object([("form", Value::s(name))]);
+                    break;
+                }
+                if instead == Value::Null {
+                    instead =
+                        Value::object([("form", Value::s(name)), ("takes", Value::Arr(needed))]);
+                }
+            }
+            let fix = if instead != Value::Null {
+                instead
+            } else {
+                let removes = self.form_fix(
+                    entry,
+                    |e, f, _| {
+                        self.hands_ready(f)
+                            && e.get("change").and_then(Value::str) == Some("remove")
+                            && e.get("what")
+                                .and_then(|w| w.get("held"))
+                                .and_then(Value::str)
+                                .is_some_and(|h| plain(h) == plain(kind))
+                    },
+                    false,
+                );
+                if removes == Value::Null {
+                    Value::object([("step", Value::s("put"))])
+                } else {
+                    removes
+                }
+            };
+            let detail = vec![("kind".into(), Value::s(kind))];
+            return Outcome::No(self.no("holding_kind", i, detail, fix));
+        }
+        Outcome::Ok
+    }
+
     /// The actor's hands, each read; `Err` names what is wrong. The one list an asker states, so it is capped.
     fn hands(&mut self) -> Result<Vec<(String, Value)>, &'static str> {
         let actor = self.node(self.state.get("actor"));
@@ -2555,11 +2753,14 @@ impl<'a> Rules<'a> {
         Ok(hands)
     }
 
-    fn hand(&mut self, n: &Value, i: i128) -> Outcome {
+    fn hand(&mut self, n: &Value, i: i128, entry: &Value, form: &Value) -> Outcome {
         let hands = match self.hands() {
             Ok(h) => h,
             Err(what) => return Outcome::No(self.bad(i, what, vec![])),
         };
+        if n.get("holds_none").is_some() {
+            return self.holds_none(n, i, &hands, entry, form);
+        }
         if n.get("free") == Some(&Value::Bool(true)) {
             if hands.iter().any(|(_, v)| matches!(v, Value::Null)) {
                 return Outcome::Ok;
@@ -2926,6 +3127,12 @@ impl<'a> Rules<'a> {
         }
         let this_id = self.this_id();
         for e in effects {
+            if e.get("from").and_then(|f| f.get("held")).is_some() {
+                match self.held_moves(i, e, enough) {
+                    Some(out) => return out,
+                    None => continue,
+                }
+            }
             let m = match measure(
                 self.kinds,
                 self.nodes(),
@@ -2977,6 +3184,146 @@ impl<'a> Rules<'a> {
             }
         }
         Outcome::Ok
+    }
+
+    /// #8880: a transfer out of what the actor holds of a kind into this thing (`"from": {"held": <kind>}`), measured
+    /// as the effect moves it: every thing of that kind in its hands with the field, in the target's unit, counts as one
+    /// amount above its least. `room` refuses a move that would not fit whole, so nothing is moved in part. `None`: met.
+    fn held_moves(&mut self, i: i128, e: &Value, enough: bool) -> Option<Outcome> {
+        let kind = e
+            .get("from")
+            .and_then(|f| f.get("held"))
+            .and_then(Value::str);
+        let field = e.get("field").and_then(Value::str).unwrap_or("").to_owned();
+        let Some(kind) = kind.filter(|_| {
+            e.get("into").and_then(Value::str) == Some("this") && e.get("into_field").is_none()
+        }) else {
+            return Some(Outcome::No(self.bad(i, "malformed_transfer", vec![])));
+        };
+        let this_id = self.this_id();
+        let at = |r: &Self| {
+            vec![
+                ("node".into(), Value::s(&r.this_id())),
+                ("field".into(), Value::s(&field)),
+            ]
+        };
+        let this = self.node(self.act.get("this"));
+        let entry = self.entry_of(this);
+        let into_def = has(has(entry, "state"), &field)
+            .filter(|d| d.get("type").and_then(Value::str) == Some("int"));
+        let Some(into_def) = into_def else {
+            return Some(Outcome::No(self.bad(i, "no_such_field", at(self))));
+        };
+        if !self.sees(audience_of(entry, &field, Some(into_def))) {
+            return Some(Outcome::Unknown(
+                self.unknown(i, &this_id, "field", &field, false),
+            ));
+        }
+        let there =
+            whole(has(this.and_then(|t| t.get("fields")), &field).or(into_def.get("default")));
+        let Some(there) = there.filter(|v| *v >= 0) else {
+            return Some(Outcome::No(self.bad(i, "not_whole_number", at(self))));
+        };
+        let mut room = None;
+        if let Some(max) = into_def.get("max") {
+            match whole(Some(max)) {
+                Some(m) if m >= there => room = Some(m - there),
+                _ => return Some(Outcome::No(self.bad(i, "over_capacity", at(self)))),
+            }
+        }
+        let plain = |k: &str| k.split('@').next().unwrap_or(k).to_owned();
+        let actor = self.node(self.state.get("actor"));
+        let mut ids: Vec<String> = match actor.and_then(|a| a.get("hands")) {
+            Some(Value::Obj(h)) => h.iter().map(|(_, v)| v).collect::<Vec<_>>(),
+            Some(Value::Arr(h)) => h.iter().collect(),
+            _ => Vec::new(),
+        }
+        .into_iter()
+        .filter_map(Value::str)
+        .filter(|id| {
+            has(has(self.nodes(), id), "kind")
+                .and_then(Value::str)
+                .is_some_and(|k| plain(k) == plain(kind))
+        })
+        .map(str::to_owned)
+        .collect();
+        ids.sort();
+        ids.dedup();
+        let mut total: i128 = 0;
+        for id in &ids {
+            let node = has(self.nodes(), id);
+            let held_entry = self.entry_of(node);
+            let Some(def) = has(has(held_entry, "state"), &field).filter(|d| {
+                d.get("type").and_then(Value::str) == Some("int")
+                    && d.get("unit") == into_def.get("unit")
+            }) else {
+                continue;
+            };
+            let Some(v) =
+                whole(has(node.and_then(|n| n.get("fields")), &field).or(def.get("default")))
+            else {
+                continue;
+            };
+            if !self.sees(audience_of(held_entry, &field, Some(def))) {
+                return Some(Outcome::Unknown(
+                    self.unknown(i, id, "field", &field, false),
+                ));
+            }
+            self.push(
+                format!("{id}/field/{}", js_text(def.get("n"))),
+                Value::Int(v),
+            );
+            let least = whole(def.get("min")).unwrap_or(0);
+            total = total.saturating_add((v - least).max(0));
+        }
+        self.push(
+            format!("{this_id}/field/{}", js_text(into_def.get("n"))),
+            Value::Int(there),
+        );
+        let amount = e.get("amount");
+        let asked = if amount.and_then(Value::str) == Some("room") {
+            match room {
+                Some(r) => Some(r),
+                None => return Some(Outcome::No(self.bad(i, "no_capacity", at(self)))),
+            }
+        } else if let Some(a @ Value::Obj(_)) = amount
+            && a.get("arg").is_some()
+        {
+            whole(has(self.args(), &js_text(a.get("arg"))))
+        } else {
+            whole(amount)
+        };
+        let Some(asked) = asked.filter(|a| *a >= 0) else {
+            let shown = amount.cloned().unwrap_or(Value::Null);
+            return Some(Outcome::No(self.bad(
+                i,
+                "not_whole_number",
+                vec![("amount".into(), shown)],
+            )));
+        };
+        let moved = asked.min(total);
+        if !enough
+            && let Some(room) = room
+            && moved > room
+        {
+            let detail = vec![
+                ("node".into(), Value::s(&this_id)),
+                ("field".into(), Value::s(&field)),
+                ("room".into(), Value::Int(room)),
+                ("amount".into(), Value::Int(moved)),
+            ];
+            return Some(Outcome::No(self.no("no_room", i, detail, Value::Null)));
+        }
+        if enough && moved < asked {
+            let detail = vec![
+                ("node".into(), Value::s(&js_text(self.state.get("actor")))),
+                ("field".into(), Value::s(&field)),
+                ("has".into(), Value::Int(moved)),
+                ("amount".into(), Value::Int(asked)),
+            ];
+            return Some(Outcome::No(self.no("not_enough", i, detail, Value::Null)));
+        }
+        None
     }
 
     /// The `fields` list of a `sum` or `any` need, when it names two or more.

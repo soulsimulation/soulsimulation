@@ -761,6 +761,16 @@ fn courses_cached(
     Ok((out, false))
 }
 
+/// #8928, #8951: the line a world prints once at start for `rules` (`which`: the entries' kinds its writes are asked
+/// by, or the loaded kinds its commits are checked by): each plain name two or more of them hold. In the entries'
+/// kinds no plain-name lookup finds a kind by such a name (the index leaves it out); in the loaded kinds, the pins a
+/// resumed world or a fork keeps, the entry a thing borrows by it is still found, as the rules were built
+/// ([`replica::tree::Rules::lends`], #9029, #9050). None when every plain name has one kind.
+fn shared_line(which: &str, rules: &replica::tree::Rules) -> Option<String> {
+    let shared = rules.shared();
+    (!shared.is_empty()).then(|| format!("{which} sharing a plain name: [{}]", shared.join(", ")))
+}
+
 fn build(facts: &str, entries: &[(String, Json)]) -> R<Built> {
     build_stocked(facts, entries, None, true)
 }
@@ -923,7 +933,10 @@ fn build_from(
         false => Vec::new(),
     };
     let carried = im.tree.carried_kinds().clone();
-    let rules = im.rules;
+    let mut rules = im.rules;
+    // #9050: the entry a thing borrows is the one these kinds, read from the entries as the world's writes read them,
+    // hold by its plain name, whatever pins `adopt` or a fork's kept revisions add to them later.
+    rules.lend_as_built();
     Ok(Built {
         header,
         part,
@@ -2764,10 +2777,13 @@ impl Again {
             let Some((write, bytes)) = w.bytes.remove(&key) else {
                 continue;
             };
-            w.held -= bytes.len() as u64;
+            w.held -= bytes.as_ref().map_or(0, Vec::len) as u64;
             measures::HISTORY_COPIES.waiting(w.order.len() as u64, w.held);
             drop(w);
-            let placed = self.place(&key, &bytes);
+            let placed = match &bytes {
+                Some(bytes) => self.place(&key, bytes),
+                None => self.unplace(&key),
+            };
             w = c.lock();
             self.settled(&key, write, placed);
         }
@@ -2845,6 +2861,77 @@ impl Again {
             path
         }
     }
+    /// #8939: removes the copy of `key`, deleted from the store, from the export directory: none there is no refusal;
+    /// a symlink or a directory is not followed or removed.
+    fn unplace(&self, key: &str) -> Result<(), Refusal> {
+        let fail = |detail: &str| Refusal {
+            name: "history-export",
+            detail: detail.into(),
+        };
+        // The export directory, then each directory of the key, as [`Again::place`] walks them: none a symlink.
+        let parts: Vec<_> = key.split('/').collect();
+        let mut dir = self.public.clone();
+        for at in 0..parts.len() {
+            if at > 0 {
+                dir.push(parts[at - 1]);
+            }
+            match std::fs::symlink_metadata(&dir) {
+                Ok(m) if m.is_dir() && !m.file_type().is_symlink() => {}
+                Ok(_) => return Err(fail("directory symlink or type mismatch")),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(_) => return Err(fail("cannot inspect export directory")),
+            }
+        }
+        let path = self.public_path(key);
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_file() && !m.file_type().is_symlink() => std::fs::remove_file(&path)
+                .map_err(|_| Refusal {
+                    name: "history-export",
+                    detail: "cannot remove a deleted key's copy".into(),
+                }),
+            Ok(_) => Err(Refusal {
+                name: "history-export",
+                detail: "file symlink or type mismatch".into(),
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(Refusal {
+                name: "history-export",
+                detail: "cannot inspect export file".into(),
+            }),
+        }
+    }
+    /// #8939: the key of each bundle copy in the export directory (`bundles/<day>/<name>`, not the day indexes),
+    /// following no symlink; none when it cannot be read.
+    fn exported_bundles(&self) -> Vec<String> {
+        let real_dir = |p: &std::path::Path| {
+            std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+        };
+        let names = |p: &std::path::Path| -> Vec<String> {
+            std::fs::read_dir(p)
+                .map(|d| {
+                    d.flatten()
+                        .filter_map(|e| e.file_name().into_string().ok())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let bundles = self.public.join("bundles");
+        if !real_dir(&self.public) || !real_dir(&bundles) {
+            return Vec::new();
+        }
+        let mut keys = Vec::new();
+        for day in names(&bundles) {
+            if !real_dir(&bundles.join(&day)) {
+                continue;
+            }
+            for name in names(&bundles.join(&day)) {
+                if name != "index" {
+                    keys.push(format!("bundles/{day}/{name}"));
+                }
+            }
+        }
+        keys
+    }
     /// Writes the checked `bytes` of `key` into the export directory: no symlink followed, an immutable copy never
     /// changed. A refusal here is the mirror's alone; the store holds the key.
     fn place(&self, key: &str, bytes: &[u8]) -> Result<(), Refusal> {
@@ -2906,7 +2993,24 @@ impl Again {
     /// pending list, then its hand of each key on, is safe only where no other thread writes that list.
     fn restore_public(&self) -> Result<(), Refusal> {
         let before = self.pending.before();
-        for key in self.store.list("")? {
+        let listed = self.store.list("")?;
+        // #8939: a key the last run deleted from the store before its copy went.
+        for key in before.iter().flatten() {
+            if history_public_key(key) && listed.binary_search(key).is_err() {
+                let removed = self.unplace(key);
+                self.settled(key, self.pending.newest(key), removed);
+            }
+        }
+        // With no complete list, any bundle's copy whose key the store no longer holds.
+        if before.is_none() {
+            for key in self.exported_bundles() {
+                if history_public_key(&key) && listed.binary_search(&key).is_err() {
+                    let removed = self.unplace(&key);
+                    self.settled(&key, self.pending.newest(&key), removed);
+                }
+            }
+        }
+        for key in listed {
             if !history_public_key(&key) {
                 continue;
             }
@@ -2920,7 +3024,19 @@ impl Again {
                 name: "history-export",
                 detail: "public object disappeared".into(),
             })?;
-            self.mirrored(&key, &object.bytes, self.pending.newest(&key))?;
+            match self.mirrored(&key, &object.bytes, self.pending.newest(&key)) {
+                // #8923: a bundle of an older format (a fork's observed bundles of format 2, kept under their hash
+                // keys) is not placed and ends nothing: its copy is skipped, with one line; the archive's remake, not
+                // a start, removes it.
+                Err(e) if e.name == "history-format" && key.starts_with("bundles/") => {
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "worldd: the public history skips {key}, a bundle of an older format: {}",
+                        e.detail
+                    );
+                }
+                placed => placed?,
+            }
         }
         self.pending.restored();
         Ok(())
@@ -2937,7 +3053,7 @@ impl Again {
             return Err(e);
         }
         if let Some(c) = &self.copier {
-            c.hand(key, write, bytes, &self.pending);
+            c.hand(key, write, Some(bytes), &self.pending);
             return Ok(());
         }
         let placed = self.place(key, bytes);
@@ -2973,7 +3089,8 @@ struct Copier {
 #[derive(Default)]
 struct Copies {
     order: std::collections::VecDeque<String>,
-    bytes: std::collections::BTreeMap<String, (u64, Vec<u8>)>,
+    /// `None`: the key was deleted from the store, and its copy goes (#8939).
+    bytes: std::collections::BTreeMap<String, (u64, Option<Vec<u8>>)>,
     held: u64,
 }
 impl Copier {
@@ -2982,12 +3099,15 @@ impl Copier {
     }
     /// `key`'s copy of `bytes`, its write `write` ([`Pending::begin`]), handed to the thread; the key stays pending
     /// until the copy of its newest write is placed ([`Pending::placed`]).
-    fn hand(&self, key: &str, write: u64, bytes: &[u8], pending: &Pending) {
+    fn hand(&self, key: &str, write: u64, bytes: Option<&[u8]>, pending: &Pending) {
         let mut w = self.lock();
         pending.failed(key);
-        w.held += bytes.len() as u64;
-        match w.bytes.insert(key.to_owned(), (write, bytes.to_vec())) {
-            Some((_, old)) => w.held -= old.len() as u64,
+        w.held += bytes.map_or(0, <[u8]>::len) as u64;
+        match w
+            .bytes
+            .insert(key.to_owned(), (write, bytes.map(<[u8]>::to_vec)))
+        {
+            Some((_, old)) => w.held -= old.as_ref().map_or(0, Vec::len) as u64,
             None => w.order.push_back(key.to_owned()),
         }
         measures::HISTORY_COPIES.waiting(w.order.len() as u64, w.held);
@@ -3111,6 +3231,27 @@ impl Store for Again {
         }
         self.mirrored(key, bytes, write)?;
         Ok(result)
+    }
+    /// #8939: a public key deleted from the store (a bundle a remake no longer has) is taken from the export directory
+    /// too, listed as pending as a write is until its copy is gone.
+    fn delete(&self, key: &str) -> Result<(), Refusal> {
+        let public = history_public_key(key);
+        let write = if public { self.pending.begin(key) } else { 0 };
+        self.answered(|| self.store.delete(key)).inspect_err(|_| {
+            if public {
+                self.pending.failed(key);
+            }
+        })?;
+        if !public {
+            return Ok(());
+        }
+        if let Some(c) = &self.copier {
+            c.hand(key, write, None, &self.pending);
+            return Ok(());
+        }
+        let removed = self.unplace(key);
+        self.settled(key, write, removed);
+        Ok(())
     }
 }
 
@@ -3582,7 +3723,9 @@ fn archiving(
     }
     std::thread::spawn(move || {
         // The open is the world's start too: its reads are patient (#1960), and tried again until answered (R17).
-        let a = until_answered("the archive", &measures::ARCHIVE, || patiently(&mut open))?;
+        // A refused open is named in health.json too: the archiver is stopped, not still starting.
+        let a = until_answered("the archive", &measures::ARCHIVE, || patiently(&mut open))
+            .inspect_err(|e| measures::ARCHIVE.stopped(&refusal(e.clone())))?;
         // Once open, each of its calls is tried until the store answers it: the archiver never stops on a store out
         // of reach, and parts wait in `rx` meanwhile, in order. Any other refusal still ends it, named in health.json.
         persistently(waits, || archive_parts(a, &mut feed, &text, &closed, &last))
@@ -3899,6 +4042,8 @@ struct SourceContext<'a> {
     parts_from: u64,
     checkpoint: Option<&'a [u8]>,
     text: Arc<sim::text::Store>,
+    /// The kinds whose contents the public history's event index says nothing of (#8801).
+    closed: replica::history::events::ClosedKinds,
 }
 
 /// Claims the world in the store `spec` names ([`supervisor::bucket::Bucket`]) and starts its shipper and archiver,
@@ -3916,6 +4061,7 @@ fn off_machine(
         parts_from,
         checkpoint,
         text,
+        closed: closed_kinds,
     } = source;
     let (first, end) = (log.first, log.end);
     let (world, generation) = placed(name, dir)?;
@@ -4075,8 +4221,13 @@ fn off_machine(
         let claimed = Arc::clone(&claimed);
         let open = move || {
             held(&claimed);
-            let mut a =
-                Archiver::open_based_with_redactions(again.clone(), "", &base, words.redactions())?;
+            let mut a = Archiver::open_based_with_redactions(
+                again.clone(),
+                "",
+                &base,
+                words.redactions(),
+                closed_kinds.clone(),
+            )?;
             archive_bridge(&store, &mut a, &header, first)?;
             if a.source_base() != base.record {
                 return Err(Refusal {
@@ -4119,7 +4270,8 @@ fn off_machine(
             held(&claimed);
             let opened = (|| -> Result<Archiver<Again>, Refusal> {
                 again.put("header", header.stored(), When::Absent)?;
-                let a = Archiver::open(again.clone(), "", &header, zone, kind.clone())?;
+                let a = Archiver::open(again.clone(), "", &header, zone, kind.clone())?
+                    .keeping(closed_kinds.clone());
                 again.restore_public()?;
                 Ok(a)
             })();
@@ -4207,7 +4359,7 @@ fn creator(spec: &str, built: &Built) -> R<Arc<Creator>> {
         Err(e) => return Err(refusal(e)),
     };
     let creator = Arc::new(Creator::with_reader(
-        first,
+        (!waiting).then_some(first),
         Arc::new(move || admission().ok().flatten()),
     ));
     let say = |c: Option<Id>| c.map_or_else(|| "none".to_owned(), principal_text);
@@ -4627,6 +4779,12 @@ fn serve(args: &[String]) -> R<()> {
         );
     }
     built.activities.extend(made);
+    // #8951: the same of the kinds the world loaded, which its commits are checked by: they hold a kind under each
+    // pin the world keeps. The entry a thing borrows by a name two pins share is the one the rules lent as they were
+    // built, before those pins were added (#9050), so the commit lends its places as the write does.
+    if let Some(line) = shared_line("loaded kinds", &built.rules) {
+        println!("{line}");
+    }
     town.doors.rules.clone_from(&built.rules);
     planner.doors.rules.clone_from(&built.rules);
     let base_record = resumed.as_ref().map_or(0, |(_, r)| *r);
@@ -4810,6 +4968,11 @@ fn serve(args: &[String]) -> R<()> {
         standing.join(", "),
         bearing.join(", ")
     );
+    // #8928: a plain name two of the entries' kinds hold is not found by it, so a write into a slot pinned under
+    // another hash by one of them is not judged by kind: said once, as the rules are built.
+    if let Some(line) = shared_line("kinds", joined.takes()) {
+        println!("{line}");
+    }
     let bucket = arg(args, "--store")
         .cloned()
         .or_else(|| std::env::var("WORLDD_STORE").ok())
@@ -4860,6 +5023,7 @@ fn serve(args: &[String]) -> R<()> {
                     parts_from,
                     checkpoint: checkpoint.as_deref(),
                     text: Arc::clone(&text),
+                    closed: closed_kinds.names(),
                 },
             )?)
         }
@@ -4891,7 +5055,6 @@ fn serve(args: &[String]) -> R<()> {
     cfg.public_names = Arc::clone(&built.public_names);
     cfg.stocks = Arc::clone(&built.stock.stocks);
     cfg.library_words = Arc::clone(&built.stock.words);
-    cfg.closed = closed_kinds.clone();
     let every = arg(args, "--checkpoint-every").map_or(Ok(EVERY), |n| {
         n.parse::<u64>().map_err(|_| "--checkpoint-every <bytes>")
     })?;
@@ -7480,6 +7643,93 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #8939: a public key the archiver deletes from the store (a bundle a remake no longer has) leaves the export
+    /// directory too, placed on the copier's thread or not, and is pending no more once it has.
+    #[test]
+    fn a_deleted_public_key_leaves_the_export_directory() {
+        use replica::history::events::{EventIndex, events_key};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("deleted-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let index = EventIndex {
+            day: 20781,
+            hour: None,
+            split: Vec::new(),
+            rows: Vec::new(),
+        }
+        .to_bytes()
+        .unwrap();
+        for (n, copying) in [false, true].into_iter().enumerate() {
+            let under = Under {
+                store: bucket.clone(),
+                prefix: format!("w{n}/"),
+            };
+            let public = dir.join(format!("history-{n}"));
+            let mut again = Again::new(under.clone(), public.clone(), header.stored().to_vec());
+            if copying {
+                again = again.copying();
+            }
+            again.put("header", header.stored(), When::Absent).unwrap();
+            again.restore_public().unwrap();
+            let key = events_key(20781, None);
+            again.put(&key, &index, When::Absent).unwrap();
+            let settled = |there: bool| {
+                let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                while (public.join(&key).exists() != there
+                    || again.pending.before() != Some(Default::default()))
+                    && std::time::Instant::now() < end
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            };
+            settled(true);
+            assert!(public.join(&key).exists(), "placed, copying {copying}");
+            again.delete(&key).unwrap();
+            settled(false);
+            assert!(under.get(&key).unwrap().is_none(), "gone from the store");
+            assert!(
+                !public.join(&key).exists(),
+                "and its copy, copying {copying}"
+            );
+            assert_eq!(again.pending.before(), Some(Default::default()));
+        }
+        // A bundle's copy whose key the store no longer holds, found by a start whose pending list is not complete
+        // (here, none), goes; a day index stays.
+        let under = Under {
+            store: bucket.clone(),
+            prefix: "w0/".into(),
+        };
+        let public = dir.join("history-0");
+        let stray = "bundles/00000000/00000000000060000000";
+        std::fs::create_dir_all(public.join("bundles/00000000")).unwrap();
+        std::fs::write(public.join(stray), b"old").unwrap();
+        std::fs::write(public.join("bundles/00000000/index"), b"day").unwrap();
+        let _ = std::fs::remove_file(dir.join("history-0.pending"));
+        let again = Again::new(under, public.clone(), header.stored().to_vec());
+        again.restore_public().unwrap();
+        assert!(!public.join(stray).exists(), "the stray copy is gone");
+        assert!(public.join("bundles/00000000/index").exists());
+        // A copy is never removed through a symlinked directory.
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("00000000")).unwrap();
+        std::fs::write(elsewhere.join("00000000/00000000000060000000"), b"kept").unwrap();
+        std::fs::remove_dir_all(public.join("bundles")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, public.join("bundles")).unwrap();
+        assert!(again.unplace(stray).is_err(), "refused through a symlink");
+        assert!(elsewhere.join("00000000/00000000000060000000").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// #5485: a start copies from the store only what the last run left pending and what the export directory lacks,
     /// and its directory is then what a start that copies every key makes of the same store: after a kill between a
     /// store write and its copy too. A key neither pending nor missing is not read.
@@ -7666,6 +7916,109 @@ mod tests {
         let due = again();
         due.restore_public().unwrap();
         assert_eq!(listed(), (0, Vec::new()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #8923: a fork's store keeps the observed bundles of format 2 (before the bucketed digest) under their hash
+    /// keys. A start that reads one (a whole copy, or a key missing from the export directory) skips it: the bundle is
+    /// not placed and stays in the store, and the archiver's open goes on, as do its writes.
+    #[test]
+    fn a_start_skips_a_bundle_of_an_older_format() {
+        use replica::history::events::{EventIndex, events_key};
+        use replica::history::{Bundle, WINDOW_LEAST};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("older-bundle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let under = || Under {
+            store: bucket.clone(),
+            prefix: "w/".into(),
+        };
+        let public = dir.join("history");
+        let again = || Again::new(under(), public.clone(), header.stored().to_vec());
+        // A run's keys: the header and an events index, written through the archiver.
+        let run = again();
+        run.put("header", header.stored(), When::Absent).unwrap();
+        let index = |day: i64| {
+            EventIndex {
+                day,
+                hour: None,
+                split: Vec::new(),
+                rows: Vec::new(),
+            }
+            .to_bytes()
+            .unwrap()
+        };
+        run.put(&events_key(20781, None), &index(20781), When::Absent)
+            .unwrap();
+        drop(run);
+        // A bundle of format 2 in the store, as an older worldd stored it: deflate (one stored block) of its bytes.
+        let snapshot = Value::Map([(1, Value::Array(vec![])), (2, Value::Array(vec![]))].into());
+        let now = Bundle::new(
+            header.hash().to_bytes(),
+            59_500_000,
+            WINDOW_LEAST,
+            snapshot,
+            Value::Map(Default::default()),
+        )
+        .unwrap();
+        let Value::Map(mut fields) = decode(now.bytes()).unwrap().value else {
+            panic!("a bundle is a map")
+        };
+        fields.insert(1, Value::Uint(2));
+        fields.insert(7, Value::Map(Default::default()));
+        let body = encode(&Value::Map(fields)).unwrap();
+        assert_eq!(Bundle::read(&body).unwrap_err().name, "history-format");
+        let n = u16::try_from(body.len()).unwrap();
+        let stored: Vec<u8> = [
+            vec![1],
+            n.to_le_bytes().to_vec(),
+            (!n).to_le_bytes().to_vec(),
+            body.clone(),
+        ]
+        .concat();
+        assert_eq!(archive::bundle_body(&stored).unwrap(), body);
+        let old = format!(
+            "bundles/00000000/{:020}-{}",
+            now.start,
+            to_hex(&sha256(&body))
+        );
+        under().put(&old, &stored, When::Absent).unwrap();
+        // A whole copy (no list yet: a fresh export directory) skips it and places the rest.
+        let start = again();
+        start.restore_public().unwrap();
+        assert!(!public.join(&old).exists());
+        assert_eq!(
+            std::fs::read(public.join(events_key(20781, None))).unwrap(),
+            index(20781)
+        );
+        assert_eq!(
+            std::fs::read(public.join("header")).unwrap(),
+            header.stored()
+        );
+        // The archiver goes on: a later write is stored and placed.
+        start
+            .put(&events_key(20782, None), &index(20782), When::Absent)
+            .unwrap();
+        assert_eq!(
+            std::fs::read(public.join(events_key(20782, None))).unwrap(),
+            index(20782)
+        );
+        drop(start);
+        // A start whose list is complete reads the key again (missing from the directory) and skips it again; the
+        // store still holds it: a start deletes nothing.
+        again().restore_public().unwrap();
+        assert!(!public.join(&old).exists());
+        assert_eq!(under().get(&old).unwrap().unwrap().bytes, stored);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -8714,6 +9067,437 @@ mod header_tests {
         assert_eq!(copy[&theirs], copy[&ours], "the copy knows the world's pin");
     }
 
+    /// #9029: a world resumed after the definition of an entry its things borrow changed (a tray's, borrowed by a
+    /// shelf of no places of its own). [`adopt`] serves the world's pin with this build's definition and keeps this
+    /// build's pin, so the rules a commit is judged by hold the tray under two pins, equal. A tag made into the shelf's
+    /// borrowed tags' place commits, as the write takes it; before, the commit found two kinds for the borrowed name,
+    /// none borrowed, and refused it `child-not-admitted`. The jars' place still refuses the tag (the control).
+    #[test]
+    fn i9029_a_resumed_worlds_changed_entry_keeps_the_places_a_thing_borrows_at_the_commit() {
+        use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Envelope, Part, Rest};
+        use replica::pose::{Pose, Quat, Support};
+        let facts = testworld::generate(1, 0).expect("test world").text;
+        let front = r#""points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
+            "geometry": { "bounds_mm": [1000, 900, 400] }"#;
+        let entry = |kind: &str, rest: &str| {
+            (
+                kind.to_owned(),
+                json::parse(&format!(
+                    r#"{{ "format": "souls-entry/1", "kind": "{kind}", "owner": "thing", {front}{rest} }}"#
+                ))
+                .expect("an entry"),
+            )
+        };
+        let entries = [
+            entry(
+                "trial:tray",
+                r#", "slots": {
+                "jars": { "admits": "thing", "kinds": ["trial:jar"], "most": 1, "at_mm": [300, 800, 0],
+                  "stand": "front" },
+                "tags": { "admits": "thing", "kinds": ["trial:tag"], "most": 1, "at_mm": [-300, 800, 0],
+                  "stand": "front" } }"#,
+            ),
+            entry("trial:shelf", ""),
+            entry("trial:tag", ""),
+        ];
+        let mut b = build(&facts, &entries).expect("builds");
+        let pinned = |b: &Built, p: &str| {
+            b.header
+                .kinds
+                .iter()
+                .map(|k| k.as_str().to_owned())
+                .find(|k| plain(k) == p)
+                .unwrap_or_else(|| panic!("{p} pinned"))
+        };
+        let (ours, shelf, tag) = (
+            pinned(&b, "trial:tray"),
+            pinned(&b, "trial:shelf"),
+            pinned(&b, "trial:tag"),
+        );
+        let slot_of = |taken: &str| {
+            *b.rules.kinds[&ours]
+                .slots
+                .iter()
+                .find(|(_, l)| l.contains(taken))
+                .unwrap_or_else(|| panic!("a place for {taken}"))
+                .0
+        };
+        let (jars, tags) = (slot_of("trial:jar"), slot_of("trial:tag"));
+        // The world was seeded when the tray's entry read otherwise: its header pins the tray at another revision.
+        let theirs = pin("trial:tray", 9);
+        let world = kinds_of(&b.header, |k| {
+            for n in k.iter_mut().filter(|n| **n == ours) {
+                *n = theirs.clone();
+            }
+        });
+        adopt(&mut b, world.clone(), &owners_of(&[(&theirs, "thing")]));
+        assert_eq!(
+            b.rules.kinds[&theirs], b.rules.kinds[&ours],
+            "the tray's two pins, one definition"
+        );
+        let ground = b
+            .rules
+            .kinds
+            .iter()
+            .find(|(k, r)| {
+                r.owner == "place"
+                    && r.children.contains("thing")
+                    && world.kinds.iter().any(|w| w.as_str() == k.as_str())
+            })
+            .map(|(k, _)| k.clone())
+            .expect("a ground that takes things");
+        let root = world.zone;
+        let id = |n: u64| Id::new(Scope([0x6c; 16]), n).unwrap();
+        let pose = |node: Id, slot: Option<u64>| Pose {
+            frame: Frame { node, slot },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: if slot.is_some() {
+                Support::Slot
+            } else {
+                Support::None
+            },
+        };
+        let create =
+            |node: Id, kind: &str, at: Pose, fields: BTreeMap<u64, Value>| Change::Create {
+                node,
+                kind: Name::new(kind).unwrap(),
+                pose: at,
+                audience: Audience::Everyone,
+                fields,
+            };
+        let commit = |tree: &mut replica::tree::Tree, on: Id, changes: Vec<Change>| {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: on,
+                },
+                body: Body::Changes(
+                    changes
+                        .into_iter()
+                        .map(|change| ChangeRec {
+                            change,
+                            rest: Rest::new(),
+                        })
+                        .collect(),
+                ),
+                events: None,
+                rest: Rest::new(),
+            };
+            let part = Part::read(
+                &encode(&Value::Map(
+                    [
+                        (1, Value::Bytes(world.hash().to_bytes())),
+                        (2, Value::Array(vec![effect.to_value()])),
+                    ]
+                    .into(),
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+            tree.commit(&world, &part, &b.rules)
+        };
+        let mut tree = replica::tree::Tree::start(root, Name::new(&ground).unwrap());
+        // The shelf borrows the tray's entry by its plain name (field 27), as an imported map row does.
+        let borrows = BTreeMap::from([(27, Value::Text(Name::new("trial:tray").unwrap()))]);
+        commit(
+            &mut tree,
+            root,
+            vec![create(id(1), &shelf, pose(root, None), borrows)],
+        )
+        .expect("the shelf");
+        // #9050: God Mode's check (`edit::check`, by the world's loaded kinds, as `serve` gives them) takes a tag into
+        // the shelf's borrowed tags' place as the commit does, and refuses one into its jars' place.
+        let god_mode = |tree: &replica::tree::Tree, slot: u64| {
+            let creator = Id::new(Scope([0xc0; 16]), 1).unwrap();
+            let copy = replica::apply::Replica::restored(world.clone(), tree.frozen(), 1);
+            let edit = replica::edit::Edit {
+                intent: Id::new(Scope([0x11; 16]), 1).unwrap(),
+                actor: Actor::Creator(creator),
+                planned: copy.version(),
+                ops: vec![replica::edit::Op::Place {
+                    name: 1,
+                    kind: Name::new(&tag).unwrap(),
+                    parent: replica::edit::Ref::Node(id(1)),
+                    at: replica::edit::Spot {
+                        slot: Some(slot),
+                        position: Vec3::ZERO,
+                        orientation: Quat::IDENTITY,
+                        support: Support::Slot,
+                    },
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                }],
+                claim: None,
+            };
+            let world = replica::edit::World {
+                creator,
+                kinds: b.rules.kinds.clone(),
+            };
+            replica::edit::check(edit, &copy, &world).map(|_| ())
+        };
+        assert_eq!(
+            god_mode(&tree, tags),
+            Ok(()),
+            "God Mode puts a tag into the borrowed tags' place"
+        );
+        let refused = god_mode(&tree, jars).expect_err("the jars' place");
+        assert_eq!(refused.name, "edit.child-not-admitted", "{refused:?}");
+        assert_eq!(
+            commit(
+                &mut tree,
+                id(1),
+                vec![create(
+                    id(2),
+                    &tag,
+                    pose(id(1), Some(tags)),
+                    BTreeMap::new()
+                )]
+            ),
+            Ok(()),
+            "a tag into the shelf's borrowed tags' place"
+        );
+        let refused = commit(
+            &mut tree,
+            id(1),
+            vec![create(
+                id(3),
+                &tag,
+                pose(id(1), Some(jars)),
+                BTreeMap::new(),
+            )],
+        )
+        .expect_err("the jars' place");
+        assert_eq!(refused.name, "child-not-admitted", "{refused:?}");
+    }
+
+    /// #9050: a fork whose borrowed entry (a tray's, borrowed by a shelf of no places of its own) this build reads
+    /// otherwise. [`kept_revisions`] serves the fork's pin from its kept kinds text, the old reading (its tags' place
+    /// takes jars), beside this build's pin, this build's reading: two definitions of one plain name. The world's
+    /// writes judge the shelf's borrowed places by this build's reading (the entries), so its commit does too
+    /// ([`replica::tree::Rules::lends`], fixed as the rules are built): a tag made into the borrowed tags' place
+    /// commits, where before the commit found two definitions, none borrowed, and refused it `child-not-admitted`. The
+    /// jars' place still refuses the tag (the control).
+    #[test]
+    fn i9050_a_forks_kept_reading_of_a_borrowed_entry_lends_its_places_as_the_write_reads_them() {
+        use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Envelope, Part, Rest};
+        use replica::pose::{Pose, Quat, Support};
+        let facts = testworld::generate(1, 0).expect("test world").text;
+        let front = r#""points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
+            "geometry": { "bounds_mm": [1000, 900, 400] }"#;
+        let entry = |kind: &str, rest: &str| {
+            (
+                kind.to_owned(),
+                json::parse(&format!(
+                    r#"{{ "format": "souls-entry/1", "kind": "{kind}", "owner": "thing", {front}{rest} }}"#
+                ))
+                .expect("an entry"),
+            )
+        };
+        let entries = [
+            entry(
+                "trial:tray",
+                r#", "slots": {
+                "jars": { "admits": "thing", "kinds": ["trial:jar"], "most": 1, "at_mm": [300, 800, 0],
+                  "stand": "front" },
+                "tags": { "admits": "thing", "kinds": ["trial:tag"], "most": 1, "at_mm": [-300, 800, 0],
+                  "stand": "front" } }"#,
+            ),
+            entry("trial:shelf", ""),
+            entry("trial:tag", ""),
+            entry("trial:jar", ""),
+        ];
+        let mut b = build(&facts, &entries).expect("builds");
+        let pinned = |b: &Built, p: &str| {
+            b.header
+                .kinds
+                .iter()
+                .map(|k| k.as_str().to_owned())
+                .find(|k| plain(k) == p)
+                .unwrap_or_else(|| panic!("{p} pinned"))
+        };
+        let (ours, shelf, tag, jar) = (
+            pinned(&b, "trial:tray"),
+            pinned(&b, "trial:shelf"),
+            pinned(&b, "trial:tag"),
+            pinned(&b, "trial:jar"),
+        );
+        // The write's rules: the world's entries, read as this build reads them (`build_stocked`'s `joined`).
+        let write = sim::structure::Structure::from_entries(&json::Value::Obj(entries.to_vec()));
+        let slot_of = |taken: &str| {
+            *b.rules.kinds[&ours]
+                .slots
+                .iter()
+                .find(|(_, l)| l.contains(taken))
+                .unwrap_or_else(|| panic!("a place for {taken}"))
+                .0
+        };
+        let (jars, tags) = (slot_of("trial:jar"), slot_of("trial:tag"));
+        // The fork was made when this build's code read the tray's unchanged entry otherwise: its kinds text keeps that
+        // reading, whose tags' place takes jars, not tags, and its header pins the tray by that reading's revision.
+        let line = b
+            .kinds_text
+            .lines()
+            .find(|l| {
+                parse_kinds(l)
+                    .ok()
+                    .and_then(|k| k.into_keys().next())
+                    .is_some_and(|n| n == ours)
+            })
+            .expect("the tray's line")
+            .replace(&tag, "trial:jar")
+            .replace("\"trial:tag\"", "\"trial:jar\"");
+        let theirs = parse_kinds(&line)
+            .expect("the kept line reads")
+            .into_keys()
+            .next()
+            .expect("its kind");
+        assert_ne!(theirs, ours, "another revision");
+        let world = kinds_of(&b.header, |k| {
+            for n in k.iter_mut().filter(|n| **n == ours) {
+                *n = theirs.clone();
+            }
+        });
+        let taken = kept_revisions(&format!("{line}\n"), &world, &mut b);
+        assert_eq!(taken.len(), 1, "the fork's tray is kept: {line}");
+        assert_ne!(
+            b.rules.kinds[&theirs], b.rules.kinds[&ours],
+            "the tray's two pins, two definitions"
+        );
+        assert!(
+            !b.rules.kinds[&theirs].slots[&tags]
+                .iter()
+                .any(|k| plain(k) == "trial:tag"),
+            "the kept reading's tags' place takes no tag: {line}"
+        );
+        let ground = b
+            .rules
+            .kinds
+            .iter()
+            .find(|(k, r)| {
+                r.owner == "place"
+                    && r.children.contains("thing")
+                    && world.kinds.iter().any(|w| w.as_str() == k.as_str())
+            })
+            .map(|(k, _)| k.clone())
+            .expect("a ground that takes things");
+        let root = world.zone;
+        let id = |n: u64| Id::new(Scope([0x6c; 16]), n).unwrap();
+        let pose = |node: Id, slot: Option<u64>| Pose {
+            frame: Frame { node, slot },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: if slot.is_some() {
+                Support::Slot
+            } else {
+                Support::None
+            },
+        };
+        let create =
+            |node: Id, kind: &str, at: Pose, fields: BTreeMap<u64, Value>| Change::Create {
+                node,
+                kind: Name::new(kind).unwrap(),
+                pose: at,
+                audience: Audience::Everyone,
+                fields,
+            };
+        let commit = |tree: &mut replica::tree::Tree, on: Id, changes: Vec<Change>| {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: on,
+                },
+                body: Body::Changes(
+                    changes
+                        .into_iter()
+                        .map(|change| ChangeRec {
+                            change,
+                            rest: Rest::new(),
+                        })
+                        .collect(),
+                ),
+                events: None,
+                rest: Rest::new(),
+            };
+            let part = Part::read(
+                &encode(&Value::Map(
+                    [
+                        (1, Value::Bytes(world.hash().to_bytes())),
+                        (2, Value::Array(vec![effect.to_value()])),
+                    ]
+                    .into(),
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+            // The write's own last check on the same part, then the commit's.
+            let written = write.admits(tree, &part.effects);
+            let committed = tree.commit(&world, &part, &b.rules);
+            assert_eq!(
+                written.as_ref().map_err(|e| e.name),
+                committed.as_ref().map_err(|e| e.name),
+                "the write and the commit agree"
+            );
+            committed
+        };
+        let mut tree = replica::tree::Tree::start(root, Name::new(&ground).unwrap());
+        // The shelf borrows the tray's entry by its plain name (field 27), as an imported map row does.
+        let borrows = BTreeMap::from([(27, Value::Text(Name::new("trial:tray").unwrap()))]);
+        commit(
+            &mut tree,
+            root,
+            vec![create(id(1), &shelf, pose(root, None), borrows)],
+        )
+        .expect("the shelf");
+        assert_eq!(
+            commit(
+                &mut tree,
+                id(1),
+                vec![create(
+                    id(2),
+                    &tag,
+                    pose(id(1), Some(tags)),
+                    BTreeMap::new()
+                )]
+            ),
+            Ok(()),
+            "a tag into the shelf's borrowed tags' place, as the write takes it"
+        );
+        let refused = commit(
+            &mut tree,
+            id(1),
+            vec![create(
+                id(3),
+                &tag,
+                pose(id(1), Some(jars)),
+                BTreeMap::new(),
+            )],
+        )
+        .expect_err("the jars' place");
+        assert_eq!(refused.name, "child-not-admitted", "{refused:?}");
+        // A jar into the tags' place tells the two readings apart: the kept one takes it, the write's does not.
+        let refused = commit(
+            &mut tree,
+            id(1),
+            vec![create(
+                id(4),
+                &jar,
+                pose(id(1), Some(tags)),
+                BTreeMap::new(),
+            )],
+        )
+        .expect_err("a jar into the tags' place, as the write reads it");
+        assert_eq!(refused.name, "child-not-admitted", "{refused:?}");
+    }
+
     #[test]
     fn a_changed_activity_is_made_and_offered_by_the_worlds_pin() {
         let mut b = built();
@@ -8957,6 +9741,104 @@ mod header_tests {
             std::fs::write(d.join(KEPT_KINDS), &b.kinds_text).unwrap();
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #8951: the start's line names a plain name two of the rules' kinds hold, for the entries' kinds and the loaded
+    /// kinds alike, and says nothing of rules where each plain name has one kind.
+    #[test]
+    fn i8951_the_start_names_shared_plain_names_of_either_rule_set() {
+        let kinds = parse_kinds("{1: \"t:tray\", 2: \"thing\"}\n{1: \"t:tag\", 2: \"thing\"}")
+            .expect("kinds");
+        let mut loaded = replica::tree::Rules {
+            kinds: kinds.clone(),
+            ..Default::default()
+        };
+        assert_eq!(shared_line("loaded kinds", &loaded), None);
+        let tray = kinds
+            .iter()
+            .find(|(n, _)| plain(n) == "t:tray")
+            .expect("the tray")
+            .1
+            .clone();
+        loaded.kinds.insert("t:tray@other".to_owned(), tray);
+        assert_eq!(
+            shared_line("loaded kinds", &loaded).as_deref(),
+            Some("loaded kinds sharing a plain name: [t:tray]")
+        );
+        assert_eq!(
+            shared_line("kinds", &replica::tree::Rules::of_kinds(loaded.kinds)).as_deref(),
+            Some("kinds sharing a plain name: [t:tray]")
+        );
+    }
+
+    /// #8951: on the Mars template's real facts, with the repository's entries, the kinds a world loads hold one kind
+    /// alone of the plain name each thing borrows (field 27, a Mars planter's Eden entry): a commit finds the borrowed
+    /// entry's places as the write does. Each borrowed name and its count of things is printed. Needs the facts file
+    /// `tests/mars.rs` names (`MARS_FACTS` names another): `cargo test --release -p worldd --bin worldd i8951_a_mars
+    /// -- --ignored --nocapture` from `v2/`.
+    #[test]
+    #[ignore = "needs the Mars template's facts file (see tests/mars.rs)"]
+    fn i8951_a_mars_worlds_loaded_kinds_hold_each_borrowed_entrys_kind() {
+        let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+        let path = std::env::var("MARS_FACTS")
+            .unwrap_or_else(|_| format!("{root}/.local/import-eden/mars-two.facts.json"));
+        let facts = std::fs::read_to_string(&path).expect("the Mars facts file");
+        let mut found = Vec::new();
+        entries(Path::new(&format!("{root}/content/kinds")), &mut found).expect("entries");
+        let built = build(&facts, &found).expect("builds");
+        let part = replica::effects::Part::read(&built.part).expect("the import's part");
+        let mut borrowed: BTreeMap<String, usize> = BTreeMap::new();
+        for e in &part.effects {
+            if let replica::effects::Body::Changes(cs) = &e.body {
+                for c in cs {
+                    if let replica::effects::Change::Create { fields, .. } = &c.change
+                        && let Some(Value::Text(entry)) = fields.get(&27)
+                    {
+                        *borrowed.entry(entry.as_str().to_owned()).or_default() += 1;
+                    }
+                }
+            }
+        }
+        assert!(!borrowed.is_empty(), "no thing on Mars borrows an entry");
+        let held = |name: &str| {
+            built
+                .rules
+                .kinds
+                .keys()
+                .filter(|k| plain(k) == plain(name))
+                .count()
+        };
+        let things: usize = borrowed.values().sum();
+        println!(
+            "{things} things borrow {} entries: {}",
+            borrowed.len(),
+            borrowed
+                .iter()
+                .map(|(n, c)| format!("{n} x{c} ({} loaded)", held(n)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let not_one: Vec<String> = borrowed
+            .keys()
+            .filter(|n| held(n) != 1)
+            .map(|n| format!("{n}: {} loaded kinds", held(n)))
+            .collect();
+        assert!(
+            not_one.is_empty(),
+            "borrowed entries not held by one loaded kind: {not_one:?}"
+        );
+        // A plain name two loaded kinds share (on Mars today, `eden:window`) finds nothing a thing borrows: said at
+        // start, and no borrowed entry may be one of them.
+        println!("{:?}", shared_line("loaded kinds", &built.rules));
+        let shared = built.rules.shared();
+        let borrowed_shared: Vec<&String> = borrowed
+            .keys()
+            .filter(|n| shared.contains(&plain(n)))
+            .collect();
+        assert!(
+            borrowed_shared.is_empty(),
+            "borrowed entries whose plain name two loaded kinds share: {borrowed_shared:?}"
+        );
     }
 
     /// The refusal's name, if any, of a world holding a root of kind `root`, a thing of kind `parent` under it, and a
@@ -9417,6 +10299,16 @@ mod s10c_lockstep {
 
     impl Lock {
         fn start(facts: &str, entries: &[(String, Json)], creator: Id) -> Lock {
+            Lock::start_with(facts, entries, creator, |_| {})
+        }
+
+        /// [`Lock::start`] with its config as `more` leaves it.
+        fn start_with(
+            facts: &str,
+            entries: &[(String, Json)],
+            creator: Id,
+            more: impl FnOnce(&mut Config),
+        ) -> Lock {
             let mut kinds = entries.to_vec();
             let built = build(facts, &kinds).unwrap();
             replica::kinds::entry::family_forms(&mut kinds, plain(&built.body_kind));
@@ -9458,6 +10350,7 @@ mod s10c_lockstep {
             cfg.built_bodies = Some(Box::new(move |placed: &Placed, builds| {
                 bodies(town, planner, ground, entry, placed, places, runs, builds)
             }));
+            more(&mut cfg);
             let world = answers::start(initial.frozen(), rules, store.clone(), cfg).unwrap();
             Lock {
                 world,
@@ -9826,6 +10719,113 @@ mod s10c_lockstep {
         let b = run(&facts, &entries, &slots);
         println!("S10c: logs of {} and {} bytes", a.len(), b.len());
         assert_eq!(sha256(&a), sha256(&b), "the same inputs write the same log");
+    }
+
+    /// The place classes file of one of #8788's worlds, by its creator.
+    #[cfg(debug_assertions)]
+    fn judged_file(creator: Id) -> std::path::PathBuf {
+        let (pid, n) = (std::process::id(), creator.counter());
+        std::env::temp_dir().join(format!("i8788-{pid}-{n}.json"))
+    }
+
+    /// #8788's world: the lockstep yard with the place classes served (a fact that judges no class: what is tested is
+    /// when it is answered), `judged` called on the edit checker's thread before each answer.
+    #[cfg(debug_assertions)]
+    fn judging(creator: Id, judged: impl Fn() + Send + 'static) -> Lock {
+        let (facts, entries, _) = yard();
+        Lock::start_with(&facts, &entries, creator, |cfg| {
+            cfg.place_classes = Some(worldd::place_classes::Served {
+                fact: worldd::place_classes::PlaceClasses::default(),
+                path: judged_file(creator),
+                kinds: Vec::new(),
+                dirty: false,
+            });
+            cfg.test_places_judged(judged);
+        })
+    }
+
+    /// The creator's place of an upright on the yard's open ground, `x` µm along it.
+    #[cfg(debug_assertions)]
+    fn place_upright(w: &mut Lock, creator: Id, x: i64) -> Receiver<Vec<u8>> {
+        let (g, planned) = (w.built.ground, w.replay().version());
+        let kinds = &w.built.rules.kinds;
+        let upright = kinds.keys().find(|k| k.starts_with("mars:rack_upright@"));
+        let op = Op::Place {
+            name: 1,
+            kind: Name::new(upright.unwrap()).unwrap(),
+            parent: Ref::Node(g),
+            at: Spot {
+                slot: None,
+                position: Vec3::new(x, 0, -30_000_000),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: g,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let who = (Actor::Creator(creator), creator);
+        w.send(who, VERB, None, parameters(&[op]), planned)
+    }
+
+    /// #8788: a lockstep clock waits for the place classes judged again after an edit, as for every job off it. The
+    /// checker is held between judging and answering: the clock does not report its ticks run until it is let go.
+    /// Before, the job was not counted: the ticks ran with the answer out, which was then taken at whatever tick the
+    /// threads' speed gave, a different one in each run.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn i8788_a_lockstep_tick_waits_for_the_place_classes_judged_again() {
+        let long = std::time::Duration::from_secs(120);
+        let creator = Id::new(Scope([0x5c; 16]), 8788).unwrap();
+        let (held, judged) = channel();
+        let (go, release) = channel::<()>();
+        let mut w = judging(creator, move || {
+            let _ = held.send(());
+            let _ = release.recv();
+        });
+        let edit = place_upright(&mut w, creator, 50_000_000);
+        let (done, ran) = channel();
+        w.tick += 20;
+        let run = answers::Event::RunTo { tick: w.tick, done };
+        w.world.events.send(run).unwrap();
+        judged.recv_timeout(long).expect("the edit's places judged");
+        let early = ran.recv_timeout(std::time::Duration::from_secs(1)).is_ok();
+        // Let go, now and for good.
+        drop(go);
+        assert!(!early, "the ticks ran with the judging still out");
+        ran.recv_timeout(long)
+            .expect("the ticks run once it is back");
+        assert_eq!(read(&edit.recv_timeout(long).unwrap()).kind, 1);
+        w.bytes();
+        let _ = std::fs::remove_file(judged_file(creator));
+    }
+
+    /// #8788: a checker's thread that panics with a job counted does not hold a lockstep clock for ever: what it had
+    /// is written off, the ticks run, and the next edit is refused by name.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn i8788_a_checker_that_ends_with_a_job_holds_no_lockstep_tick() {
+        let long = std::time::Duration::from_secs(120);
+        let creator = Id::new(Scope([0x5c; 16]), 8789).unwrap();
+        let mut w = judging(creator, || panic!("a test's panic in the edit checker"));
+        let first = place_upright(&mut w, creator, 50_000_000);
+        let run = |w: &mut Lock| {
+            let (done, ran) = channel();
+            w.tick += 20;
+            let run = answers::Event::RunTo { tick: w.tick, done };
+            w.world.events.send(run).unwrap();
+            ran.recv_timeout(long).expect("the ticks run");
+        };
+        run(&mut w);
+        assert_eq!(read(&first.recv_timeout(long).unwrap()).kind, 1);
+        let next = place_upright(&mut w, creator, 54_000_000);
+        run(&mut w);
+        let got = read(&next.recv_timeout(long).unwrap());
+        assert_eq!((got.kind, got.reason.as_str()), (2, "edit.no-checker"));
+        w.bytes();
+        let _ = std::fs::remove_file(judged_file(creator));
     }
 
     /// N2's test world built as `serve` builds it, with its building's floor and that floor's door end: the shape of

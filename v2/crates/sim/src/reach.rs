@@ -184,6 +184,43 @@ pub fn body_at(
     }
 }
 
+/// [`body_at`] in a world whose tree is `tree`, at world time `at`: a body in a slot is where
+/// [`crate::setdown::body_on`] has it, the one place a body in a slot is (its slot's point now; in a seat that runs about
+/// its thing, a lift's cabin, where its run has it, not where its seat started: #8917), carried by `on`. Where that
+/// cannot tell (no point for its slot), and for any other body, as [`body_at`] has it.
+pub fn body_now(
+    tree: &replica::tree::Tree,
+    pose: &Pose,
+    within: Option<&Json>,
+    (points, at): (&crate::setdown::Points, replica::time::Micros),
+    on: impl Fn(Id, Vec3) -> Option<(Id, Vec3)>,
+) -> Option<(Id, Vec3)> {
+    if pose.support == Support::Slot
+        && let Ok(p) = crate::setdown::body_on(tree, pose.frame, pose.position, points, at)
+    {
+        return on(pose.frame.node, p);
+    }
+    body_at(pose, within, on)
+}
+
+/// Whether a body in `frame` rides: its own seat runs about its thing (a lift's cabin, a ride's seat), or the thing its
+/// seat is of moves on its own course (a boat, a balloon), read from the tree. The one rule for who rides (#8971): the
+/// forms' `Held::Riding` (a take's rider words), a move's and a put's `NoStand::Riding` and intake's refusal all ask it.
+/// It asks what `Slots::rise` gates (#8990): the seat's own run (`stop_now`) and its own thing's course
+/// (`leavable`), nothing further up. A seat that stays still on a ride whose other seats run does not ride, and neither
+/// does a chair on a deck that moves: its body rises from it and stands on the deck, and a stop of the deck brings
+/// nothing on that deck nearer. Only what carries a rider takes it out: it does not rise.
+pub fn rides(tree: &replica::tree::Tree, frame: replica::pose::Frame) -> bool {
+    // A course that reads: one ended (#8926: a thing put down off a seat it rode on) carries nobody.
+    crate::setdown::slot_course(tree, frame).is_some()
+        || tree
+            .handle(frame.node)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.fields().get(&replica::schedule::F_COURSE))
+            .and_then(replica::schedule::course::Course::read)
+            .is_some()
+}
+
 /// The point a move with no `at` and no `toward` reaches (C23, #3494): the body itself, always in reach (a wave, a
 /// stretch, a bow where it stands). The binder's own (#5873: a move there is made where the body stands).
 pub use skills::form_runner::AT_SELF;

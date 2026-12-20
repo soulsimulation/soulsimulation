@@ -11,7 +11,7 @@ const baseline = (format: number, extra: [number, unknown][] = []) =>
   encode(new Map<number, unknown>([[1, format], [2, new Uint8Array(32)], [3, new Map([[1, 9]])], [4, 7], ...extra]));
 
 test('a baseline names its format in its first bytes, whole or as a ranged head', () => {
-  assert.deepEqual(STREAM_FORMATS, [1, 2]);
+  assert.deepEqual(STREAM_FORMATS, [1, 2, 3]);
   for (const f of [1, 2, 23, 24, 255, 256, 4000]) {
     assert.equal(formatOf(baseline(f)), f);
     assert.equal(formatOf(baseline(f).slice(0, 16)), f);
@@ -25,7 +25,8 @@ test('a compatible stream is read: the same format, or the same with a field thi
   assert.equal(unreadFormat(baseline(1)), null);
   assert.equal(unreadFormat(baseline(1, [[5, 3]])), null);
   assert.equal(unreadFormat(baseline(2)), null, 'packed contexts (2 Dec 2026)');
-  assert.equal(unreadFormat(baseline(3)), 3);
+  assert.equal(unreadFormat(baseline(3)), null, 'bucketed digests (#8923)');
+  assert.equal(unreadFormat(baseline(4)), 4);
   assert.equal(unreadFormat(baseline(0)), 0, 'one older than this page reads is not read either');
 });
 
@@ -37,7 +38,10 @@ test('the page reloads after its notice, at most once a minute for one format, n
   assert.equal(at(1_000), true);
   assert.equal(at(1_000 + RELOAD_AGAIN_MS - 1), false, 'the new bundle is not served yet: no loop');
   assert.equal(at(1_000 + RELOAD_AGAIN_MS), true, 'a minute later, it tries again');
-  assert.deepEqual(reloads, [1_000, 1_000 + RELOAD_AGAIN_MS]);
+  // #8808: and each reload that did not help doubles the wait
+  assert.equal(at(1_000 + 3 * RELOAD_AGAIN_MS - 1), false);
+  assert.equal(at(1_000 + 3 * RELOAD_AGAIN_MS), true);
+  assert.deepEqual(reloads, [1_000, 1_000 + RELOAD_AGAIN_MS, 1_000 + 3 * RELOAD_AGAIN_MS]);
   assert.equal(reloadForFormat(3, { store: s, now: 1_000 + RELOAD_AGAIN_MS, reload: () => reloads.push(-1), later: (f) => f() }), true, 'another format');
   const broken = { getItem: () => { throw new Error('denied'); }, setItem: () => {} };
   assert.equal(reloadForFormat(2, { store: broken, reload: () => assert.fail('reloaded'), later: (f) => f() }), false);
