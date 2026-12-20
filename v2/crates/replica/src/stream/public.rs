@@ -4212,22 +4212,28 @@ mod deferred_effect_tests {
     /// #9027: a baseline whose node rows are out of id order, which no writer makes but `validate` takes, is played
     /// whole, as the projection reader plays it, never updated in place by a binary search over rows out of order: its
     /// parts play to the same state and digest as from the same rows in order, and once a part played whole has put
-    /// the rows back in id order, the next one plays in place.
+    /// the rows back in id order, the next one plays in place. The last two rows are swapped, so the search still
+    /// finds each moving body's row and an in-place plan is made, which the digest then refuses (#8967).
     #[test]
     fn i9027_a_baseline_out_of_id_order_is_played_whole_then_in_place() {
-        let reversed = |v: &mut Value| {
+        let swapped = |v: &mut Value| {
             let Value::Map(m) = v else { panic!("a state") };
             let Some(Value::Array(rows)) = m.get_mut(&2) else {
                 panic!("node rows")
             };
-            rows.reverse();
+            let n = rows.len();
+            rows.swap(n - 2, n - 1);
         };
         let (header, base, parts) = fixture(5, 3, 3);
-        let (_, out_of_order, unordered_parts) = fixture_edited(FORMAT, 5, 3, 3, &reversed);
+        let (_, out_of_order, unordered_parts) = fixture_edited(FORMAT, 5, 3, 3, &swapped);
         let mut ordered = PublicPlayer::start(header.stored(), &base).unwrap();
         let mut player = PublicPlayer::start(header.stored(), &out_of_order).unwrap();
         assert!(!player.ordered && ordered.ordered);
-        assert_ne!(player.digest(), ordered.digest(), "rows out of order: a digest of their own");
+        assert_ne!(
+            player.digest(),
+            ordered.digest(),
+            "rows out of order: a digest of their own"
+        );
         let mut next = PublicPlayer::start(header.stored(), &base).unwrap();
         next.play(&parts[0]).unwrap();
         let moved = arr(field(map(next.state()).unwrap(), 2).unwrap())
