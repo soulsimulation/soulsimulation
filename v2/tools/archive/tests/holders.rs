@@ -31,3 +31,24 @@ const SUMS: [&str; 4] = [
     "3d77b67d32f1d1b624102fd59e35e470d79347aa97c1394f223b7bdecfee28ea",
     "9d1aed216ea543fc4550ac73e00c2804d263172278c33ed7fcdeee966a34324d",
 ];
+
+/// #8908: histories in which some things are made for one audience, so that flights whose root is not public carry
+/// public nodes and links (the projection's opaque fields), archive as main did before transfers and removes were told
+/// row by row. The sums are of main at cb58678d74.
+#[test]
+fn private_histories_are_archived_as_when_transfers_were_projected_whole() {
+    let (mut sums, mut opaque) = (Vec::new(), 0);
+    for seed in 1..=3 {
+        let w = script::world(2, 5, None);
+        let kinds = ["souls:body", "souls:cup", "souls:room"].map(|k| w.kinds[k].clone());
+        let made =
+            changes::archived_private(seed, &w.header, w.tree, kinds.to_vec(), 300).unwrap();
+        println!("private seed {seed}: {} opaque {}", made.sum, made.opaque);
+        opaque += made.opaque;
+        sums.push(made.sum);
+    }
+    assert!(opaque > 0, "a flight whose root is not public holds a public node");
+    assert_eq!(sums, PRIVATE_SUMS);
+}
+
+const PRIVATE_SUMS: [&str; 3] = ["?", "?", "?"];

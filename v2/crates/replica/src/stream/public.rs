@@ -797,6 +797,19 @@ pub fn touched(e: &crate::effects::Effect, before: &State) -> Option<Touched> {
                 }
                 TransferRec::Arrive { .. } if before.arrived.contains(&id) => {}
                 TransferRec::Arrive { carried, .. } => match before.in_flight.get(&id) {
+                    // Another flight hanging from this one's nodes: the arrival may lengthen its frame chain, which
+                    // only the whole projection checks.
+                    Some(f)
+                        if before.in_flight.iter().any(|(o, g)| {
+                            *o != id
+                                && g.nodes
+                                    .get(&g.root)
+                                    .and_then(|r| r.parent)
+                                    .is_some_and(|p| f.nodes.contains_key(&p))
+                        }) =>
+                    {
+                        return None;
+                    }
                     Some(f) => t.flight(id, f),
                     None => {
                         for c in carried {
@@ -1076,15 +1089,14 @@ impl Projection {
                     if flight_node_shown(n) && !chain_ends(state, n.parent) {
                         return None;
                     }
-                    match f.nodes.get(&f.root) {
-                        Some(r) if !flight_node_shown(r) && flight_node_shown(n) => {
-                            validate_node(header, &self.defined, *id, n).ok()?;
-                            let v = crate::audience::scrub(n.to_value(), redactions);
-                            let read = NodeState::read(&v).ok()?;
-                            validate_node(header, &self.defined, *id, &read).ok()?;
-                            Some(row_bytes(pair(*id, v)).ok()?)
-                        }
-                        _ => None,
+                    if !f.nodes.get(&f.root).is_some_and(flight_node_shown) && flight_node_shown(n) {
+                        validate_node(header, &self.defined, *id, n).ok()?;
+                        let v = crate::audience::scrub(n.to_value(), redactions);
+                        let read = NodeState::read(&v).ok()?;
+                        validate_node(header, &self.defined, *id, &read).ok()?;
+                        Some(row_bytes(pair(*id, v)).ok()?)
+                    } else {
+                        None
                     }
                 }
                 None => None,
@@ -4645,7 +4657,7 @@ mod aloft_rows_tests {
                 .map_or(Audience::Everyone, |n| n.audience)
         };
         let mark = Id::new(Scope([0x5a; 16]), 1).unwrap();
-        let (node, aud, body) = match r.below(12) {
+        let (node, aud, body) = match r.below(17) {
             0..=2 => {
                 let parent = r.pick(&live).unwrap();
                 let a = audience(r);
@@ -4717,6 +4729,80 @@ mod aloft_rows_tests {
                     Body::Changes(vec![rec(Change::Remove { node })]),
                 )
             }
+            12 => {
+                // A public definition of a kind at the root.
+                let make = Change::Create {
+                    node: id(),
+                    kind: Name::new(&crate::kinds::defined::kind().0).unwrap(),
+                    pose: pose(state.root, None),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::from([(1, Value::Text(DEFINED.into()))]),
+                };
+                (state.root, Audience::Everyone, Body::Changes(vec![rec(make)]))
+            }
+            13 => {
+                // A thing of the defined kind: refused while no definition stands at the root.
+                let parent = r.pick(&live).unwrap();
+                let a = audience(r);
+                let make = Change::Create {
+                    node: id(),
+                    kind: Name::new(DEFINED).unwrap(),
+                    pose: pose(parent, None),
+                    audience: a,
+                    fields: BTreeMap::new(),
+                };
+                (parent, a, Body::Changes(vec![rec(make)]))
+            }
+            14 => {
+                // Two changes, the second taking out what the first wrote at.
+                let x = r.pick(&live).unwrap();
+                let first = if r.below(2) == 0 {
+                    Change::Create {
+                        node: id(),
+                        kind: kind.clone(),
+                        pose: pose(x, None),
+                        audience: of(&x),
+                        fields: BTreeMap::new(),
+                    }
+                } else {
+                    Change::Link {
+                        link: id(),
+                        ty: Name::new("souls:member").unwrap(),
+                        ends: [x, r.pick(&live).unwrap()],
+                        owner: End::First,
+                        audience: of(&x),
+                    }
+                };
+                let gone = Change::Remove { node: x };
+                (x, of(&x), Body::Changes(vec![rec(first), rec(gone)]))
+            }
+            15 => {
+                // An arrival from another zone, carrying its subtree as a create and a link.
+                let parent = r.pick(&live).unwrap();
+                let a = audience(r);
+                let made = id();
+                let carried = vec![
+                    rec(Change::Create {
+                        node: made,
+                        kind: kind.clone(),
+                        pose: pose(parent, None),
+                        audience: a,
+                        fields: BTreeMap::new(),
+                    }),
+                    rec(Change::Link {
+                        link: id(),
+                        ty: Name::new("souls:member").unwrap(),
+                        ends: [made, r.pick(&live).unwrap()],
+                        owner: End::First,
+                        audience: a,
+                    }),
+                ];
+                let arrive = TransferRec::Arrive {
+                    transfer: id(),
+                    carried,
+                };
+                (parent, a, Body::Transfer(arrive))
+            }
             7 if !flying.is_empty() => {
                 let t = r.pick(&flying).unwrap();
                 let f = &state.in_flight[&t];
@@ -4745,11 +4831,17 @@ mod aloft_rows_tests {
             _ => {
                 let node = r.pick(&live).unwrap();
                 let to = r.pick(&live).unwrap();
+                // Now and then to another zone, so that it only settles here.
+                let zone = if r.below(5) == 0 {
+                    Id::new(Scope([0x7e; 16]), 1).unwrap()
+                } else {
+                    header.zone
+                };
                 let leave = TransferRec::Leave {
                     transfer: id(),
                     node,
                     lineage: header.lineage,
-                    zone: header.zone,
+                    zone,
                     pose: pose(to, (r.below(2) == 0).then_some(1)),
                 };
                 (node, of(&node), Body::Transfer(leave))
@@ -4757,6 +4849,9 @@ mod aloft_rows_tests {
         };
         effect(state, node, aud, body)
     }
+
+    /// The kind a history's definitions name.
+    const DEFINED: &str = "test:made@1";
 
     fn rec(change: Change) -> ChangeRec {
         ChangeRec {
@@ -4791,7 +4886,12 @@ mod aloft_rows_tests {
             .find(|k| k.as_str().starts_with("souls:place@"))
             .unwrap();
         let kind = header.kinds.iter().find(|k| *k != root).unwrap().clone();
-        let whole = |s: &State| project(&header, s).map(|v| redactions.scrub(v));
+        // As the archiver works it out: projected, scrubbed, then checked again.
+        let whole = |s: &State| {
+            let v = redactions.scrub(project(&header, s)?);
+            validate_projection(&header, &v)?;
+            Ok::<_, Refusal>(v)
+        };
         let mut state = State::start(header.zone, root.clone());
         let mut before = whole(&state).unwrap();
         let mut p = Projection::new(&header, &state, before.clone()).unwrap();
@@ -4809,18 +4909,50 @@ mod aloft_rows_tests {
                     told.is_none(),
                     "seed {seed}: told alone where the whole refuses"
                 );
-                break;
+                // A producer stops at the refusal; the history goes on without the effect.
+                *told_alone.entry("refused").or_default() += 1;
+                continue;
+            };
+            let private = |a: Audience| a != Audience::Everyone;
+            let flight = match &e.body {
+                Body::Transfer(r) => state.in_flight.get(&r.transfer()),
+                _ => None,
             };
             let sort = match &e.body {
                 Body::Transfer(TransferRec::Leave { .. }) => "leave",
+                Body::Transfer(TransferRec::Arrive { carried, .. }) if !carried.is_empty() => {
+                    "carried arrive"
+                }
                 Body::Transfer(TransferRec::Arrive { .. }) => "arrive",
                 Body::Transfer(TransferRec::Return { .. }) => "return",
                 Body::Transfer(TransferRec::Settle { .. }) => "settle",
+                Body::Changes(cs) if cs.len() == 2 => match cs[0].change {
+                    Change::Create { .. } => "create, remove",
+                    _ => "link, remove",
+                },
                 Body::Changes(cs) if matches!(cs[0].change, Change::Remove { .. }) => "remove",
                 _ => "other",
             };
             if told.is_some() {
                 *told_alone.entry(sort).or_default() += 1;
+                let f = flight.filter(|_| matches!(sort, "arrive" | "settle"));
+                if let Some(f) = f {
+                    if sort == "arrive" && f.nodes.get(&f.root).is_some_and(|n| private(n.audience)) {
+                        *told_alone.entry("arrive, private root").or_default() += 1;
+                    }
+                    let under = state.nodes.get(&f.pose.frame.node);
+                    if sort == "arrive" && under.is_some_and(|n| private(n.audience)) {
+                        *told_alone.entry("arrive under private").or_default() += 1;
+                    }
+                    let reached = |l: &LinkState| {
+                        l.ends
+                            .iter()
+                            .any(|i| f.nodes.get(i).is_some_and(|n| private(n.audience)))
+                    };
+                    if sort == "settle" && state.links.values().any(reached) {
+                        *told_alone.entry("settle, private end").or_default() += 1;
+                    }
+                }
             } else if sort != "other" {
                 *told_alone.entry("whole").or_default() += 1;
             }
@@ -4859,6 +4991,65 @@ mod aloft_rows_tests {
         told_alone
     }
 
+    /// An arrival that hangs another flight deeper (#8908's read): a chain n1..n32 and m1..m14 under the root; n20
+    /// leaves (flight B), then n2 with n3..n19 leaves for m14 (flight A) and arrives there. B's chain, through n19, is
+    /// now too deep for a public projection: the whole refuses, and the rows are never told alone.
+    #[test]
+    fn an_arrival_that_lengthens_another_flight_s_chain_is_not_told_alone() {
+        let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let root_kind = header
+            .kinds
+            .iter()
+            .find(|k| k.as_str().starts_with("souls:place@"))
+            .unwrap();
+        let kind = header.kinds.iter().find(|k| *k != root_kind).unwrap().clone();
+        let id = |c: char, k: u64| Id::new(Scope([c as u8; 16]), k).unwrap();
+        let mut state = State::start(header.zone, root_kind.clone());
+        let apply = |state: &mut State, node: Id, body: Body| {
+            let e = effect(state, node, Audience::Everyone, body);
+            let before = state.clone();
+            state.apply_entry(&header, &e).unwrap();
+            (e, before)
+        };
+        for (c, n) in [('n', 32), ('m', 14)] {
+            let mut parent = header.zone;
+            for k in 1..=n {
+                let make = Change::Create {
+                    node: id(c, k),
+                    kind: kind.clone(),
+                    pose: pose(parent, None),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                };
+                apply(&mut state, parent, Body::Changes(vec![rec(make)]));
+                parent = id(c, k);
+            }
+        }
+        let leave = |transfer: Id, node: Id, to: Id| {
+            Body::Transfer(TransferRec::Leave {
+                transfer,
+                node,
+                lineage: header.lineage,
+                zone: header.zone,
+                pose: pose(to, None),
+            })
+        };
+        let (b, a) = (id('t', 1), id('t', 2));
+        apply(&mut state, id('n', 20), leave(b, id('n', 20), header.zone));
+        apply(&mut state, id('n', 2), leave(a, id('n', 2), id('m', 14)));
+        let p = Projection::new(&header, &state, project(&header, &state).unwrap()).unwrap();
+        let arrive = Body::Transfer(TransferRec::Arrive {
+            transfer: a,
+            carried: Vec::new(),
+        });
+        let (e, before) = apply(&mut state, id('m', 14), arrive);
+        let refused = project(&header, &state).unwrap_err();
+        assert_eq!(refused.detail, "public frame depth");
+        let redactions = Redactions::default();
+        let told = touched(&e, &before).and_then(|t| p.rows(&header, &state, &redactions, &t));
+        assert!(told.is_none(), "told alone where the whole refuses");
+    }
+
     fn all_told(redactions: &Redactions) {
         let mut sum: BTreeMap<&str, usize> = BTreeMap::new();
         for seed in 1..=12 {
@@ -4867,7 +5058,21 @@ mod aloft_rows_tests {
             }
         }
         println!("{sum:?}");
-        for sort in ["leave", "arrive", "return", "settle", "remove", "opaque"] {
+        for sort in [
+            "leave",
+            "arrive",
+            "return",
+            "settle",
+            "remove",
+            "opaque",
+            "whole",
+            "carried arrive",
+            "create, remove",
+            "link, remove",
+            "arrive, private root",
+            "arrive under private",
+            "settle, private end",
+        ] {
             assert!(sum.get(sort).is_some_and(|n| *n > 0), "{sort}: {sum:?}");
         }
     }
