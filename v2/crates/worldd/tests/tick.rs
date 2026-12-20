@@ -446,6 +446,16 @@ fn a2_a3_ten_minutes_replayed_and_a_kill_restarted() {
     k.stop();
 }
 
+/// The record of the newest checkpoint written whole in `dir` (`ckpt-<record>`; one being written is `.tmp`), 0 for none.
+fn newest_checkpoint(dir: &std::path::Path) -> u64 {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.strip_prefix("ckpt-")?.parse().ok())
+        .max()
+        .unwrap_or(0)
+}
+
 /// K18c (#3176) A1 and A2: a world with checkpoints walks a body to the chair and sits it, then writes more; stopped
 /// and started again on the same log and checkpoints, it starts from the newest checkpoint and reads only the log after
 /// it, with the last logged state; the seated body is in its seat again, held: another's sit is refused `seat-taken`
@@ -476,6 +486,16 @@ fn k18c_a1_a2_restart_from_the_newest_checkpoint_seated_stays_seated() {
         vec![(walker, chair())],
         "seated before the stop"
     );
+    // #9101: the checkpoint the log's bytes made due is handed to its writer at a tick's start once the log is on the
+    // disk up to its record (#5739); in lockstep the clock runs ahead of the log's sync, so on a loaded machine none
+    // past the start was on the disk at the stop. The world runs on a tick at a time until one past its start is.
+    let mut t = end.tick;
+    while newest_checkpoint(&dir) == 0 {
+        assert!(t < end.tick + 60_000, "a checkpoint past the start is written");
+        t += 1;
+        run_to(&w, t);
+        std::thread::sleep(Duration::from_millis(1));
+    }
     w.stop();
     // More log after the newest checkpoint, wherever the log's sync let it fall: the same log run on with no
     // checkpoints taken (a full replay, the seat restored), a switch_off logged.
