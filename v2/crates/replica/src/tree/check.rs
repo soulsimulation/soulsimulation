@@ -1121,7 +1121,8 @@ mod admission_tests {
         let with = |second: Kind| {
             let mut kinds = loaded.kinds.clone();
             kinds.insert(pinned.clone(), tray.clone());
-            kinds.insert("t:tray@resumed".to_owned(), second);
+            // The world's pin of the tray, at another revision than the one it loaded under.
+            kinds.insert(format!("t:tray@1220{}", "9".repeat(64)), second);
             Rules {
                 kinds,
                 ..loaded.clone()
