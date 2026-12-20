@@ -1,6 +1,8 @@
 //! #8950: a large Soul in an Eden cottage asks to walk upstairs. Each flight of a cottage's stair is 950 mm wide and a
 //! large body needs 1,120 mm with its clearance (#8883), so no way there fits it. Its own walk's answer, as the world
-//! gives it, says so plainly: the flight's width and the body's, and a next step. A standard body asked the same walk
+//! gives it, says so plainly: the flight's width and the body's, and a next step. Before, it was refused
+//! `spot-none-free` with "no place to stand within 7 m of it can be reached on foot", which never named the stair.
+//! A standard body asked the same walk
 //! from the same place arrives upstairs (the control: the way is there, only too narrow for a large body).
 //!
 //! In process, on Eden's real facts through the world's bodies ([`worldd::bodies::Bodies`], what `worldd serve`
@@ -156,7 +158,11 @@ fn walk_up(text: &str, size: Size, down: Id, from: Vec3, up: Id, to: Vec3) -> Re
         now += TICK;
         let _ = b.start(Vec::new());
         if let Some((_, r)) = b.step(now).into_iter().find(|(i, _)| *i == walk) {
-            return r;
+            // The answer's words, as the world's answer reads them for a walk refused a place (`Bodies::no_spot`).
+            return r.map_err(|name| match b.no_spot.get(&walk) {
+                Some(said) => format!("{}: {}", said.name, said.detail),
+                None => name,
+            });
         }
     }
     Err("no answer within 60 s".to_owned())
@@ -203,6 +209,7 @@ fn i8950_a_large_soul_asking_to_go_upstairs_in_a_cottage_is_told_why_and_what_ne
     standard.expect("a standard body walks up the same stair");
     let e = large.expect_err("a large body is told it cannot go up");
     for words in [
+        "spot-none-free: it cannot be reached by this body",
         "link-too-narrow",
         "the flight of stairs is 950 mm wide",
         "a large body is 1000 mm wide, 1120 mm with its clearance",

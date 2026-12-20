@@ -2598,6 +2598,19 @@ impl Bodies {
                 let to = self.goal(world, body, t, point).ok()?;
                 let from = self.pose(body)?;
                 let view = self.town.view_for(body).ok()?;
+                // #8950: a way there too narrow for this body (a cottage's stair for a large one) is said as the route
+                // refuses it: the link, both widths and a next step. One route search, on this refused walk only.
+                let narrow = self.runner.controller.body(body).and_then(|b| {
+                    view.plan(b, to.node, to.point())
+                        .err()
+                        .filter(|r| r.name == "no-route" && r.detail.contains("link-too-narrow"))
+                });
+                if let Some(r) = narrow {
+                    return Some(Refusal {
+                        name: "spot-none-free",
+                        detail: format!("it cannot be reached by this body: {}", r.detail),
+                    });
+                }
                 (
                     "spot-none-free",
                     view.why_none_free(from, (to.node, to.point())),
