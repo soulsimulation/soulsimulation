@@ -5807,6 +5807,18 @@ impl Clock {
                 .and_then(|e| e.held_by_crew_of(tree, crew, a.body))
         });
         let (given, aimed) = a.named(held.as_deref());
+        // The engine's own answer comes first for an activity or an offer it knows that has no node: an open offer
+        // without one, or one ended with its withdrawn kind (`kind-withdrawn`, a fact its Soul needs). One with a node
+        // is asked the hiding rule first, and an id nothing knows is a thing not in the world.
+        let joins = matches!(
+            a.verb,
+            engine::Verb::Join | engine::Verb::Accept | engine::Verb::Start
+        );
+        let aimed = aimed.filter(|t| {
+            !(joins
+                && tree.handle(*t).is_none()
+                && self.engine.as_ref().is_some_and(|e| e.knows_activity(*t)))
+        });
         self.first_hidden(a.body, given, aimed)
     }
 

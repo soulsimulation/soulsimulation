@@ -8333,6 +8333,13 @@ impl Engine {
         )
     }
 
+    /// #8920: whether `id` is an activity or an offer the engine knows though it has no node in the world: an open
+    /// offer without a node of its own, or one ended with its withdrawn kind. A join, a start or an accept of one is
+    /// answered by the engine's own rules (`kind-withdrawn`), never as a thing that is not there.
+    pub fn knows_activity(&self, id: Id) -> bool {
+        self.activities.knows(id)
+    }
+
     /// #8920: the load a prepared lift or take moves into its crew's slot, for the hiding rule asked again just before
     /// its commit. `None` for every other step: a landing, a seating, a part laid down, and a raise's or a lowering's
     /// own commits let go of a load or keep holding it.
