@@ -797,9 +797,11 @@ fn asked_at_the_far_stop(
     ran.recv().unwrap();
     let got = asked(&run, 2, verb, target, 260, 340);
     let r = run.replay_on(made());
-    let (held, seat) = (parent(&r, can_by_the_stop()).0, parent(&r, w1()));
+    let tree = r.tree();
+    let held = tree.handle(target).and_then(|h| tree.node(h)?.parent());
+    let seat = parent(&r, w1());
     println!(
-        "#8917 rider at the far stop, {verb}: {got:?}; the can's parent {held:?}, the rider's {seat:?}"
+        "#8917 rider at the far stop, {verb}: {got:?}; the target's parent {held:?}, the rider's {seat:?}"
     );
     run.stop();
     let (answer, words) = got.expect("the act ended within 4 s");
