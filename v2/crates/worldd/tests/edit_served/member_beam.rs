@@ -184,16 +184,17 @@ fn one_part(tag: &str, shade: bool) -> (Yard, Id, Id, Id, Id, u64) {
     let (on, at, center) = where_is(&y.w, stock);
     assert_eq!((on, at), (Some(y.w.ground), None));
     assert_eq!(center, y.at(-4_000, 0));
-    let offsets = if shade {
-        let entry = json::parse(include_str!(
-            "../../../../../content/kinds/carpentry/timber_rail.json"
-        ))
-        .unwrap();
-        let [back, front] = sim::activity::carry::Load::of(&entry).unwrap().places();
-        [[0, front], [0, back]]
+    // #9070: where the part's entry stands its crew (`crew`), as the world's build reads it: its carriers as far along
+    // it as `carry_mm` says, `put_off_mm` off its line on opposite sides (the front on its left, -x here), so a test
+    // fails if the build stands them anywhere else.
+    let crew = entry_crew(if shade {
+        "carpentry/timber_rail.json"
     } else {
-        [[-450_000, 850_000], [450_000, -850_000]]
-    };
+        "construction/deck_beam.json"
+    });
+    let [back, front] = crew.carry_mm.expect("its carriers' places");
+    let off = crew.put_off_mm.expect("its stop off a place's line") * 1_000;
+    let offsets = [[-off, front[2] * 1_000], [off, back[2] * 1_000]];
     for ((m, i), [dx, dz]) in members.members.iter().zip([0, 5]).zip(offsets) {
         assert_eq!(m.soul, y.hands[i].soul);
         assert_eq!(y.hands[i].sequence, 1);

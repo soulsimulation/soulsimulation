@@ -15,11 +15,11 @@ const sites = [
 // The laid frame's whole-mm post boxes extend an extra half-mm on either side.
 const fixtures = [
   ['construction/rack_upright_12ft', [3658, 1220], [[1860, 0], [-1860, 0]]],
-  ['construction/deck_beam', [51, 2743], [[-450, 850], [450, -850]]],
+  ['construction/deck_beam', [51, 2743], [[-450, 760], [450, -760]]],
   ['construction/two_by_four', [1829, 38], [[1082, 0], [-1082, 0]]],
   ['construction/plywood_sheet', [1829, 1219], [[1264, 0], [-1264, 0]]],
   ['carpentry/timber_bent', [1800, 100], [[1250, 0], [-1250, 0]]],
-  ['carpentry/timber_rail', [100, 3100], [[0, 1890], [0, -1890]]],
+  ['carpentry/timber_rail', [100, 3100], [[-450, 963], [450, -963]]],
   ['carpentry/shade_cloth', [1900, 2800], [[0, 1740], [0, -1740], [-1400, -700], [1400, -250]]],
 ];
 const parts = new Map(fixtures.map(([path, size, stations]) => {
@@ -161,17 +161,18 @@ test('deterministic named refusal emits no partial stock', () => {
 });
 
 test('authored station fields must be well-formed even when the kind uses default stations', () => {
-  for (const [field, value] of [
-    ['member_stand_mm', null],
-    ['member_across_mm', []],
-    ['member_across_mm', { type: 'int', unit: 'metres', default: 1 }],
-    ['member_raise_foot_mm', { type: 'int', unit: 'mm', default: 0.5 }],
-    ['member_stand_mm', { type: 'int', unit: 'mm', default: 0 }],
+  // #9070: where a crew stands is the entry's `crew` section; the raise's foot stays a state field.
+  for (const [field, set] of [
+    ['crew', (e) => { e.crew = []; }],
+    ['crew.carry_mm', (e) => { e.crew = { carry_mm: [[0, 0, 760]] }; }],
+    ['crew.hold_mm', (e) => { e.crew = { hold_mm: [[0, 0, 0.5], [1, 0, 0]] }; }],
+    ['crew.put_off_mm', (e) => { e.crew = { put_off_mm: 0 }; }],
+    ['member_raise_foot_mm', (e) => { e.state.member_raise_foot_mm = { type: 'int', unit: 'mm', default: 0.5 }; }],
   ]) {
     const opts = options();
     const kind = 'mars:timber_bent';
     const entry = structuredClone(opts.kindEntries.get(kind));
-    entry.state[field] = value;
+    set(entry);
     opts.kindEntries.set(kind, entry);
     const result = layoutStock(shade, [0, 0, 0], opts);
     assert.equal(result.category, 'unsupported', field);
@@ -201,8 +202,8 @@ test('all pickup stations keep the standard body diameter in two dimensions', ()
   const layout = (span, across, crew) => {
     const opts = options();
     const entry = structuredClone(opts.kindEntries.get(kind));
-    entry.state.member_stand_mm = { type: 'int', unit: 'mm', default: span };
-    entry.state.member_across_mm = { type: 'int', unit: 'mm', default: across };
+    // Its carriers `span` along it either side of its middle, the front `across` to its left, the back as far right.
+    entry.crew = { carry_mm: [[-across, 0, -span], [across, 0, span]] };
     entry.state.carry_crew.default = crew;
     opts.kindEntries.set(kind, entry);
     return layoutStock(plan, [0, 0, 0], opts);

@@ -199,14 +199,20 @@ impl Build {
     }
 }
 
-fn reach(b: Build, half_width: i64) {
+/// `entry`: the frame's entry under `content/kinds`, when it says where its holders stand.
+fn reach(b: Build, half_width: i64, entry: Option<&str>) {
     let w = &b.w;
     let (parent, slot, at) = where_is(w, b.part);
     assert_eq!((parent, slot), (Some(w.ground), None));
     let before = b.joins.map(|(body, _)| body_at(w, body));
     let child = at_child(w, b.activity, 12);
     b.check_walks();
-    let span = half_width + sim::activity::carry::grips::HOLD_STAND;
+    // #9070: a frame whose entry says where its holders stand (`crew.hold_mm`) is held from there, as a Soul's client
+    // stands them; any other HOLD_STAND beyond its edge, in its plane.
+    let (span, out) = match entry.and_then(|e| entry_crew(e).hold_mm) {
+        Some([_, right]) => (right[0] * 1_000, right[2] * 1_000),
+        None => (half_width + sim::activity::carry::grips::HOLD_STAND, 0),
+    };
     let stations = b
         .joins
         .map(|(body, _)| *step_points(w, body).last().expect("published destination"));
@@ -215,7 +221,7 @@ fn reach(b: Build, half_width: i64) {
         let goal = stations[i];
         assert_eq!(
             ((goal.x - at.x).abs(), goal.z),
-            (span, at.z),
+            (span, at.z + out),
             "beside a post"
         );
         assert!(flat(before[i], goal) > M, "starts off its station");
@@ -231,12 +237,16 @@ fn reach(b: Build, half_width: i64) {
 
 #[test]
 fn member_frame() {
-    reach(joined("ms-frame", false, false), 609_500);
+    reach(
+        joined("ms-frame", false, false),
+        609_500,
+        Some("construction/rack_upright.json"),
+    );
 }
 
 #[test]
 fn shade_bent_started_and_walked_to_under_the_joins() {
-    reach(joined("ms-bent", true, false), 900_000);
+    reach(joined("ms-bent", true, false), 900_000, None);
 }
 
 #[test]
@@ -473,16 +483,18 @@ fn a_leave_and_rejoin_in_one_tick_replace_the_old_walk() {
     assert_eq!(walks, vec![prior, cause]);
 }
 
+/// #9070: each shipped part a build carries says where its crew stands in one place, its entry's `crew` (the retired
+/// `member_stand_mm` and `member_across_mm` as `carry_mm` and `put_off_mm`), and its kind no longer has those fields.
 #[test]
-fn shipped_part_revisions_declare_public_station_distances() {
-    use replica::rules::json::{Value as Json, parse};
+fn shipped_parts_say_where_their_crews_stand_in_their_crew_section() {
+    use replica::rules::json::parse;
     use worldd::engine::Stated;
-    for (file, d) in [
-        ("deck_beam", 850),
-        ("plywood_sheet", 1264),
-        ("rack_upright_12ft", 1860),
-        ("stair_flight", 1595),
-        ("two_by_four", 1082),
+    for (file, along, off) in [
+        ("deck_beam", 760, Some(450)),
+        ("plywood_sheet", 1264, None),
+        ("rack_upright_12ft", 1860, None),
+        ("stair_flight", 1595, None),
+        ("two_by_four", 1082, None),
     ] {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../content/kinds/construction");
@@ -492,26 +504,31 @@ fn shipped_part_revisions_declare_public_station_distances() {
         let mut kinds = replica::kinds::Kinds::default();
         let names = kinds.load(&[(file, text.as_str())]);
         assert!(kinds.refused().is_empty(), "{:?}", kinds.refused());
-        let full = &names[0];
-        let kind = kinds.get(full.as_str()).unwrap();
-        let k = entry.get("kind").and_then(Json::str).unwrap().to_owned();
-        let entries = Json::Obj(vec![(k.clone(), entry)]);
-        let stated = Stated::read(&entries);
-        assert!(stated.unread().is_empty());
-        let check = |n, name, value| {
-            let f = &kind.state[&n];
-            assert_eq!(f.name.as_str(), name);
-            assert_eq!(f.default, Value::Uint(value));
-            assert_eq!(f.audience.as_str(), "everyone");
-            assert_eq!(f.unit.as_ref().unwrap().as_str(), "mm");
-        };
-        check(62, "member_stand_mm", d);
+        let kind = kinds.get(names[0].as_str()).unwrap();
+        let k = entry
+            .get("kind")
+            .and_then(json::Value::str)
+            .unwrap()
+            .to_owned();
+        let entries = json::Value::Obj(vec![(k, entry)]);
+        assert!(Stated::read(&entries).unread().is_empty());
+        let names: Vec<_> = kind.state.values().map(|f| f.name.as_str()).collect();
+        assert!(
+            !names.contains(&"member_stand_mm") && !names.contains(&"member_across_mm"),
+            "{file}: {names:?}"
+        );
         if file == "rack_upright_12ft" {
-            check(63, "member_raise_foot_mm", 60);
+            let f = &kind.state[&63];
+            assert_eq!(f.name.as_str(), "member_raise_foot_mm");
+            assert_eq!(f.default, Value::Uint(60));
         }
-        if file == "deck_beam" {
-            check(64, "member_across_mm", 450);
-        }
+        let crew = entry_crew(&format!("construction/{file}.json"));
+        assert_eq!(
+            crew.carry_mm,
+            Some([[0, 0, -along], [0, 0, along]]),
+            "{file}"
+        );
+        assert_eq!(crew.put_off_mm, off, "{file}");
     }
 }
 

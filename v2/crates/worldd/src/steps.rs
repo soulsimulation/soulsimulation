@@ -1467,12 +1467,6 @@ fn station_distance(entry: Option<&Json>, field: &str) -> R<Option<i64>> {
         .ok()
         .and_then(|n| n.checked_mul(1000))
         .ok_or_else(bad)?;
-    if field == "member_stand_mm" && d <= 0 {
-        return Err(refusal(
-            "member.stance-invalid",
-            "member_stand_mm must be positive",
-        ));
-    }
     Ok(Some(d))
 }
 
@@ -1571,7 +1565,22 @@ fn working_side(
         .or(preferred)
 }
 
-/// End stations follow the lying load's own axis. Standing carriers approach the existing grips.
+/// What a load's entry says of where its crew stands (its `crew` section, #9006): none when it says nothing, refused
+/// `member.stance-invalid` when it does not read. The world's build stands its crews there, as a Soul's client does
+/// (#9070: one source).
+fn crew_of(entry: Option<&Json>) -> R<Option<replica::kinds::crew::Crew>> {
+    entry
+        .map(replica::kinds::crew::Crew::read)
+        .transpose()
+        .map(Option::flatten)
+        .map_err(|e| refusal("member.stance-invalid", e))
+}
+
+/// End stations follow the lying load's own axis: where its entry's `crew.carry_mm` stands its back and front carriers
+/// along it (`z`), each `crew.put_off_mm` off its line (else the place's own `x`), on opposite sides unless one side of
+/// the place it goes into is open ([`open_side`]); with no `carry_mm`, [`Load::places`] on its line. The build keeps a
+/// carry's places from its take to its seating, so its carriers stand off the line as they will at the place (#9070).
+/// Standing carriers approach the existing grips: a holder where `crew.hold_mm` says, else [`grips::stance_for`].
 fn stations(
     load: &Load,
     grips: &[Grip],
@@ -1586,8 +1595,8 @@ fn stations(
     }
     let entry = entries.get(plain(kind.as_str()));
     station_distance(entry, "member_raise_foot_mm")?;
-    let span = station_distance(entry, "member_stand_mm")?;
-    let across = station_distance(entry, "member_across_mm")?.unwrap_or(0);
+    let crew = crew_of(entry)?;
+    let um = |mm: i64| mm.checked_mul(1000).ok_or_else(invalid_station);
     let world = |p| {
         turn.rotate(p)
             .and_then(|v| origin.plus(v))
@@ -1600,17 +1609,32 @@ fn stations(
         .collect();
     if let Some(axis) = load.lies_along(turn)? {
         let center = world(load.middle)?;
-        let [back, front] = span.map_or_else(|| load.places(), |n| [-n, n]);
-        let side =
-            if bodies.len() == 2 && across != 0 && across.unsigned_abs() <= load.half_length as u64
-            {
-                same_side(across, [back, front])
-            } else {
-                None
-            };
+        let off = crew
+            .as_ref()
+            .and_then(|c| c.put_off_mm)
+            .map(um)
+            .transpose()?;
+        let ([back, front], [back_x, front_x]) = match crew.as_ref().and_then(|c| c.carry_mm) {
+            Some([b, f]) => ([um(b[2])?, um(f[2])?], [um(b[0])?, um(f[0])?]),
+            None => (load.places(), [0, 0]),
+        };
+        let (front_x, back_x) = match off {
+            Some(off) => (off, -off),
+            None => (front_x, back_x),
+        };
+        let across = front_x;
+        let side = if bodies.len() == 2
+            && across != 0
+            && back_x == -across
+            && across.unsigned_abs() <= load.half_length as u64
+        {
+            same_side(across, [back, front])
+        } else {
+            None
+        };
         return [
-            [front, side.unwrap_or(across)],
-            [back, side.unwrap_or(-across)],
+            [front, side.unwrap_or(front_x)],
+            [back, side.unwrap_or(back_x)],
         ]
         .into_iter()
         .chain(sides.iter().map(|(_, p)| *p))
@@ -1639,7 +1663,7 @@ fn stations(
         .enumerate()
         .map(|(i, &(body, size))| {
             if i < 2 {
-                let (point, _) = grips::stance_for(&ends[i], size).ok_or_else(|| {
+                let beyond = || {
                     refusal(
                         "part.grip-out-of-reach",
                         format!(
@@ -1647,7 +1671,24 @@ fn stations(
                             show(body)
                         ),
                     )
-                })?;
+                };
+                // #9070: where the entry stands its holders, the one at its - end at `hold_mm`'s left, the other at its
+                // right, as far out of its plane as it says; a larger body as much farther along as it reaches more
+                // (as `grips::stance_for` keeps its gap to the edge), within a grip's reach of its hands.
+                if let Some([left, right]) = crew.as_ref().and_then(|c| c.hold_mm) {
+                    let hand = ends[i].hands[0];
+                    let p = if hand.x < 0 { left } else { right };
+                    let out = um(p[0])?
+                        .checked_add(p[0].signum() * size.reach_more_mm() * 1000)
+                        .ok_or_else(invalid_station)?;
+                    let point = Vec3::new(out, 0, um(p[2])?);
+                    let off = sim::spots::flat(point, Vec3::new(hand.x, 0, hand.z));
+                    if off > sim::activity::carry::GRIP_REACH {
+                        return Err(beyond());
+                    }
+                    return world(point);
+                }
+                let (point, _) = grips::stance_for(&ends[i], size).ok_or_else(beyond)?;
                 return world(point);
             }
             let p = holds
@@ -1802,18 +1843,129 @@ mod station_tests {
                 |_, _| None,
             )
         };
+        // #9070: as far along it as its entry's `crew.carry_mm` says, `crew.put_off_mm` off its line, the front on
+        // its left (-x, its length along +z).
+        let crew = replica::kinds::crew::Crew::read(&entries.get(&k).unwrap().clone())
+            .unwrap()
+            .unwrap();
+        let [back, front] = crew.carry_mm.unwrap();
+        let off = crew.put_off_mm.unwrap() * 1_000;
         let points = positions(Vec3::ZERO).unwrap();
         assert_eq!(
             points,
             [
-                Vec3::new(-450_000, 0, 850_000),
-                Vec3::new(450_000, 0, -850_000)
+                Vec3::new(-off, 0, front[2] * 1_000),
+                Vec3::new(off, 0, back[2] * 1_000)
+            ]
+        );
+        assert_eq!(
+            points,
+            [
+                Vec3::new(-450_000, 0, 760_000),
+                Vec3::new(450_000, 0, -760_000)
             ]
         );
         assert_eq!(
             positions(Vec3::new(0, 0, i64::MAX)).unwrap_err().name,
             "member.stance-invalid"
         );
+    }
+
+    /// #9070: the build stands a crew where the part's entry says (`crew`), one source for a Soul's client and the
+    /// world: a standing frame's holders at `hold_mm`, refused when that is beyond a grip's reach of their hands; a
+    /// lying part's carriers at `carry_mm`, `put_off_mm` off its line; with no section, its own places on its line; a
+    /// section that does not read refused `member.stance-invalid`.
+    #[test]
+    fn i9070_stations_stand_a_crew_where_the_entry_says() {
+        let at = |file: &str, edit: &dyn Fn(&mut Json)| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../content/kinds")
+                .join(file);
+            let bytes = std::fs::read_to_string(path).unwrap();
+            let mut entry = parse(&bytes).unwrap();
+            edit(&mut entry);
+            let k = entry.get("kind").and_then(Json::str).unwrap().to_owned();
+            let text = replica::kinds::entry::entry_to_kind(&bytes).unwrap();
+            let mut kinds = replica::kinds::Kinds::default();
+            let full = kinds.load(&[(&k, &text)])[0].clone();
+            let entries = Json::Obj(vec![(k.clone(), entry)]);
+            let stated = Stated::read(&entries);
+            let bodies = [1, 2].map(|n| Id::new(Scope([7; 16]), n).unwrap());
+            // A frame stands as its entry has it (unturned: its plane its x and y); a lying part lies along +z.
+            stations(
+                &stated.loads[&k],
+                &stated.grips[&k],
+                (Vec3::ZERO, Quat::IDENTITY),
+                &entries,
+                &full,
+                &bodies.map(|id| (id, replica::kinds::sizes::Size::Standard)),
+                |_, _| None,
+            )
+        };
+        let crew = |e: &mut Json, v: &str| {
+            if let Json::Obj(o) = e {
+                o.retain(|(k, _)| k != "crew");
+                o.push(("crew".into(), parse(v).unwrap()));
+            }
+        };
+        let frame = "construction/rack_upright.json";
+        let mut sides: Vec<_> = at(frame, &|_| {})
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.x, p.z))
+            .collect();
+        sides.sort();
+        assert_eq!(
+            sides,
+            [(-960_000, 0), (960_000, 0)],
+            "the frame's holders at hold_mm"
+        );
+        let held = at(frame, &|e| {
+            crew(e, r#"{"hold_mm": [[-1200, 0, 300], [1200, 0, 300]]}"#)
+        })
+        .unwrap();
+        assert!(
+            held.iter()
+                .all(|p| p.x.abs() == 1_200_000 && p.z == 300_000),
+            "{held:?}"
+        );
+        // The rack-bay playtest's old holders' places, 1.6 m out and 0.5 m off the frame: 1.1 m from the hands at its edge.
+        let beyond = at(frame, &|e| {
+            crew(e, r#"{"hold_mm": [[-1600, 0, 500], [1600, 0, 500]]}"#)
+        });
+        assert_eq!(beyond.unwrap_err().name, "part.grip-out-of-reach");
+        let rail = "carpentry/timber_rail.json";
+        assert_eq!(
+            at(rail, &|_| {}).unwrap(),
+            [
+                Vec3::new(-450_000, 0, 963_000),
+                Vec3::new(450_000, 0, -963_000)
+            ],
+            "the rail's carriers at carry_mm, put_off_mm off its line"
+        );
+        let own = at(rail, &|e| {
+            if let Json::Obj(o) = e {
+                o.retain(|(k, _)| k != "crew");
+            }
+        })
+        .unwrap();
+        let entry = parse(
+            &std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../../content/kinds")
+                    .join(rail),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let [back, front] = Load::of(&entry).unwrap().places();
+        assert_eq!(
+            own,
+            [Vec3::new(0, 0, front), Vec3::new(0, 0, back)],
+            "no crew: its own places"
+        );
+        let bad = at(rail, &|e| crew(e, r#"{"put_off_mm": 0}"#));
+        assert_eq!(bad.unwrap_err().name, "member.stance-invalid");
     }
 
     #[test]
@@ -1924,11 +2076,8 @@ mod station_tests {
 
     #[test]
     fn absent_defaults_and_invalid_stations_are_distinct() {
-        for key in [
-            "member_stand_mm",
-            "member_across_mm",
-            "member_raise_foot_mm",
-        ] {
+        // #9070: where a crew stands is the entry's `crew` ([`crew_of`]); the raise's foot is the one such field left.
+        for key in ["member_raise_foot_mm"] {
             assert_eq!(station_distance(None, key), Ok(None));
             let distance = |field: &str| {
                 let entry = Json::object([("state", Json::object([(key, parse(field).unwrap())]))]);
@@ -1946,12 +2095,7 @@ mod station_tests {
                 assert!(r.detail.contains(key));
             }
             let negative = distance(r#"{"type":"int","unit":"mm","default":-5}"#);
-            if key == "member_stand_mm" {
-                assert!(negative.is_err());
-                assert!(distance(r#"{"type":"int","unit":"mm","default":0}"#).is_err());
-            } else {
-                assert_eq!(negative, Ok(Some(-5000)));
-            }
+            assert_eq!(negative, Ok(Some(-5000)));
         }
         assert!(check_delta(Vec3::new(i64::MIN, 0, i64::MIN), Vec3::ZERO).is_err());
         assert!(check_delta(Vec3::ZERO, Vec3::new(i64::MIN, 0, 0)).is_err());

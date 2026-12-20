@@ -96,7 +96,8 @@ impl Physical {
                 .collect::<Vec<_>>()
         };
         let state = |e: &Json, k: &str| e.get("state").and_then(|s| s.get(k)).cloned();
-        ["geometry", "points", "slots", "children", "motion"]
+        // #9070: where a load's crew stands (`crew`) is where the build stands it, so a change to it is physical.
+        ["geometry", "points", "slots", "children", "motion", "crew"]
             .iter()
             .all(|k| a.get(k) == b.get(k))
             && links(a) == links(b)
@@ -107,8 +108,6 @@ impl Physical {
                 "brace_levels",
                 "symmetry",
                 "member_steps",
-                "member_stand_mm",
-                "member_across_mm",
                 "member_raise_foot_mm",
             ]
             .iter()
