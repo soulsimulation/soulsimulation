@@ -12014,6 +12014,21 @@ mod body_in_the_way {
         let middle = [-span / 2, 1_500_000];
         assert!(!sweep_clear(from, ([0, 2 * m], [-span, 2 * m]), &[middle]));
         assert!(sweep_clear(from, ([0, -2 * m], [-span, -2 * m]), &[middle]));
+        // Through clear_aside, with no goal: a body 0.6 m north of the load's middle, clear of both carriers' ways, is
+        // in the load's own sweep north, so no point north is told.
+        let swept = clear_aside(
+            &fixed,
+            (&load, &[]),
+            from,
+            [1, 0],
+            (Vec3::ZERO, &bodies, &[[-span / 2, 600_000]]),
+            None,
+            &[],
+        );
+        assert!(
+            !swept.is_empty() && swept.iter().all(|p| p[1] <= 0),
+            "not north through the body under the load: {swept:?}"
+        );
         // Told once: what was told, and where it was held, are not told again.
         let first = aside(&[], &[]);
         assert!(!first.is_empty(), "points: {first:?}");
