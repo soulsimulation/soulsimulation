@@ -1960,6 +1960,9 @@ struct Clock {
     /// #8794: the things whose places an edit registered since [`Clock::places_follow`] last ran, for it to judge
     /// where somebody can stand to take them.
     places_edited: BTreeSet<Id>,
+    /// #8871: the places still to be judged where somebody can stand at them, a bounded number of looks a tick
+    /// ([`crate::edit_places::judge_ground`]).
+    ground_due: crate::edit_places::GroundDue,
     bodies: Option<Bodies>,
     /// Move intents taken since the last tick, committed at the next (I4b).
     moving: Vec<(Id, Asked)>,
@@ -4936,7 +4939,10 @@ impl Clock {
         }
         // #8726: a thing that moved while its places could not follow is read again once they can.
         let follow = !moved.is_empty() || !b.slots.to_read_again(&b.runner.controller).is_empty();
-        if !follow && !first && edited.is_empty() && !b.town.was_recut() {
+        self.ground_due
+            .at_tick(self.tick, crate::edit_places::GROUND_LOOKS);
+        let waiting = !self.ground_due.is_empty() && self.ground_due.left() > 0;
+        if !follow && !first && edited.is_empty() && !b.town.was_recut() && !waiting {
             return;
         }
         let tree = self.replica.tree();
@@ -4960,6 +4966,7 @@ impl Clock {
             &self.boot,
             &judged,
             first,
+            &mut self.ground_due,
         ));
         if again.is_empty() {
             return;
@@ -11636,6 +11643,7 @@ pub fn start<S: Storage + 'static>(
         places_followed: 0,
         carried_read: false,
         places_edited: BTreeSet::new(),
+        ground_due: Default::default(),
         bodies: None,
         moving: Vec::new(),
         walks: BTreeMap::new(),
