@@ -124,6 +124,33 @@ pub fn accept_with_arrival(
     now: Micros,
     exact: bool,
 ) -> R<()> {
+    accept_seen(b, source, body, id, now, exact, false)
+}
+
+/// A Soul's own order as it arrives (#8920): `hidden`, its target is kept from its Soul in a closed container by the
+/// one rule every act asks ([`crate::acts::Acts::hides_from`]). A queue for such a thing, or a follow of such a body,
+/// is answered as one for a target not in the world, by the same checks in the same order, before anything of the
+/// target is read: not its places, nor whether anybody can stand at them.
+pub fn accept_asked(
+    b: &mut Bodies,
+    source: &Intent,
+    body: Id,
+    id: Id,
+    now: Micros,
+    hidden: bool,
+) -> R<()> {
+    accept_seen(b, source, body, id, now, false, hidden)
+}
+
+fn accept_seen(
+    b: &mut Bodies,
+    source: &Intent,
+    body: Id,
+    id: Id,
+    now: Micros,
+    exact: bool,
+    hidden: bool,
+) -> R<()> {
     let mut intent = source.clone();
     intent.body = Some(body);
     if intent.verb.as_str() == "souls:queue"
@@ -134,6 +161,23 @@ pub fn accept_with_arrival(
             name: "order-queue-act",
             detail: "a slot's sit or lie".into(),
         });
+    }
+    if hidden && matches!(intent.kind(), Ok(replica::intents::Kind::Order)) {
+        let order = sim::orders::read(&intent, id, now)?;
+        if b.runner.controller.body(order.body).is_none() {
+            return Err(Refusal {
+                name: "body-unknown",
+                detail: replica::world_model::show(order.body),
+            });
+        }
+        if let sim::orders::What::Follow { leader: gone, .. }
+        | sim::orders::What::Queue { slot: gone, .. } = order.what
+        {
+            return Err(Refusal {
+                name: "order-target-gone",
+                detail: replica::world_model::show(gone),
+            });
+        }
     }
     // #8871: a queue for a thing nobody can stand at to take is refused at once, with the way out, not left to wait.
     if intent.verb.as_str() == "souls:queue"

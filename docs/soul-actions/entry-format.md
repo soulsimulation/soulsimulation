@@ -737,7 +737,13 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   by one, a crew's lift, take or goal naming one, and an activity proposed or offered at one get the same answer, as
   does an id that never was (#8901). The same rule is asked again when such an act commits: a set-down, a held crew
   act run again or a lift whose way came back, naming a thing shut away since it was asked, ends `thing-missing`, with
-  nothing moved and what is in hand kept (#8921).
+  nothing moved and what is in hand kept (#8921). So are the rest (#8920): hiding is asked before whose a thing is, so
+  a private thing the Soul may not see is `thing-missing`, never `object.private`; a join, a start and an accept of an
+  activity or offer in such a container, a crew's put, raise, lower and unseat naming such a part or place, a prepared
+  lift or take whose load was shut away before it was written, and a set-down whose check refused it, get that answer
+  too. A sit by kind never binds, names or counts a seat on such a thing, and a queue for one is `order-target-gone`, as
+  for an id not in the world. Letting go is never asked: a leave, a decline, a cancel, a crew's set-down, and a
+  holder's lower or unseat of the part its crew holds.
   Anywhere a point, slot or value is expected, `{"arg": <name>}` uses an argument. Two more types are a **choice from
   the form's own closed list**, `of`: `field` (two or more of this kind's state fields, of one type) and `value` (two
   or more values). A `set` or a `state` need may name a field argument as its `field`, and a value argument as its
