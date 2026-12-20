@@ -2775,7 +2775,7 @@ fn sit_at_the_first_tick(make: fn() -> Result<Bodies, replica::effects::Refusal>
 
 /// #8933, the stale yes: at a start every place is offered until its turn to be judged comes. A chair where nobody can
 /// stand, its turn some ticks in, is asked for at the first tick. Its place is judged then, before the sit reads it:
-/// the sit is refused `place-no-ground` at once, with the way out. Before, the sit was accepted on the old answer.
+/// the sit is refused `place-no-ground` at once. Before, the sit was accepted on the old answer.
 #[test]
 fn i8933_a_seat_nobody_can_stand_at_is_refused_at_a_start_before_its_turn_comes() {
     fn make() -> Result<Bodies, replica::effects::Refusal> {
@@ -2790,10 +2790,10 @@ fn i8933_a_seat_nobody_can_stand_at_is_refused_at_a_start_before_its_turn_comes(
     );
     let seen = sit_at_the_first_tick(make);
     println!("#8933: a sit at the first tick on a seat nobody can stand at: {seen:?}");
-    assert_eq!(seen.len(), 1, "one answer, at once: {seen:?}");
-    assert!(
-        seen[0].starts_with(sim::slots::PLACE_NO_GROUND) && seen[0].contains("next: "),
-        "{seen:?}"
+    assert_eq!(
+        seen,
+        [sim::slots::PLACE_NO_GROUND],
+        "one answer, at once, by name"
     );
 }
 
