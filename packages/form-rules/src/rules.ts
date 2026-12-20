@@ -561,12 +561,21 @@ export function decide(input: Input): Verdict {
   // form that undoes another need of this act comes after every other fix, or is none (`standing`). A form that needs no argument
   // (one the world does not choose by a `select`) comes first, then name order; a fix that needs arguments names them in
   // `takes` (#5980: switch_off, not show, which needs words).
+  // #8934: a form that needs held a kind this act needs held by nobody is no fix to one who holds none, when no thing of
+  // that kind lies loose anywhere in the state: there is none to pick up and start it with (a card table's give_back,
+  // to one who holds no table hand, with none lying about). With one loose, take it, then the form is the way (d4); to
+  // one who holds it (this act refused `holding_kind`), it is too. The loose lists are scanned for the fix only, not
+  // the verdict, so they are not added to what was read.
+  const plainKind = (k: unknown) => (typeof k === 'string' ? k.split('@')[0] : null);
+  const looseKinds = new Set(Object.values(nodes).flatMap((n) => (Array.isArray(n?.loose) ? n.loose : [])).map((id) => plainKind(has(nodes, id) ? nodes[id]?.kind : undefined)));
+  const heldByNone = (form?.needs ?? []).filter((m) => m.need === 'hand' && typeof m.holds_none === 'string').map((m) => plainKind(m.holds_none)).filter((k) => !looseKinds.has(k));
+  const holdsBarred = (f: Form): boolean => (f.needs ?? []).some((m) => m.need === 'hand' && typeof m.holds === 'string' && heldByNone.includes(plainKind(m.holds)));
   const formFix = (meets: (e: Effect, f: Form, k: number) => boolean, anyone = false): Fix | null => {
     let first: Fix | null = null;
     let instead: Fix | null = null;
     for (const name of sorted(entry.forms)) {
       const f = entry.forms![name];
-      if (name === act.form || f.starts !== 'act' || !fixReady(f) || !(f.effects ?? []).some((e, k) => meets(e, f, k))) continue;
+      if (name === act.form || f.starts !== 'act' || !fixReady(f) || (holdsBarred(f) && !handsReady(f)) || !(f.effects ?? []).some((e, k) => meets(e, f, k))) continue;
       if ((losesRole(f) && !losesRole(form)) || takesFromOthers(f)) continue;
       const stands = standing(f, anyone);
       if (stands === 'never') continue;

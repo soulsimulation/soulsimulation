@@ -70,7 +70,7 @@ use replica::world_model::{Audience, show};
 use crate::activity::carry::{Quad, yaw_toward};
 use crate::edit::safety::{self, Who};
 use crate::ground::cut_round;
-use crate::ground::scene::{F_OUTLINE, F_SOLIDS, Terrain, Xform, xform_to};
+use crate::ground::scene::{F_OUTLINE, F_SOLIDS, F_SURFACES, Terrain, Xform, xform_to};
 use crate::slots::hands::Entry;
 use crate::spots::Ground;
 
@@ -627,13 +627,18 @@ fn holds(tree: &Tree, h: Handle, p: Vec3) -> bool {
             _ => None,
         })
         .collect();
+    in_ring(&ring, [q.x, q.z])
+}
+
+/// Whether plan point `q` lies inside `ring` (even-odd).
+fn in_ring(ring: &[[i64; 2]], q: [i64; 2]) -> bool {
     let mut inside = false;
     for i in 0..ring.len() {
         let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-        if (a[1] > q.z) != (b[1] > q.z) {
-            let t = i128::from(b[0] - a[0]) * i128::from(q.z - a[1]);
+        if (a[1] > q[1]) != (b[1] > q[1]) {
+            let t = i128::from(b[0] - a[0]) * i128::from(q[1] - a[1]);
             let x = i128::from(a[0]) + t / i128::from(b[1] - a[1]);
-            if i128::from(q.x) < x {
+            if i128::from(q[0]) < x {
                 inside = !inside;
             }
         }
@@ -732,7 +737,7 @@ impl Me {
 
 /// Where the words put the spot: the node whose frame it stands in and the point there (µm), as E2 resolves it, or
 /// where the body stands.
-fn spot_of(w: &World, a: &Ask, me: &Me) -> R<(Id, Vec3)> {
+fn spot_of(w: &World, a: &Ask, me: &Me) -> R<(Id, Vec3, bool)> {
     let anchor = || {
         a.anchor.ok_or_else(|| Refusal {
             name: "setdown.no-anchor",
@@ -740,7 +745,7 @@ fn spot_of(w: &World, a: &Ask, me: &Me) -> R<(Id, Vec3)> {
         })
     };
     let spot = match a.word {
-        Word::Here => return me.standing(w, a),
+        Word::Here => return me.standing(w, a).map(|(n, p)| (n, p, false)),
         Word::NextTo | Word::Against => Spot::By {
             node: anchor()?,
             toward: Anchor::Me,
@@ -761,11 +766,11 @@ fn spot_of(w: &World, a: &Ask, me: &Me) -> R<(Id, Vec3)> {
     };
     let r = select::resolve(w.tree, &spot, me.position(w, a), &|_, _| false)?;
     if let (Word::In | Word::Middle, Some(place)) = (a.word, a.anchor)
-        && let Some(on) = floor_of(w, a, me, place, (r.frame, r.local))?
+        && let Some((floor, at)) = floor_of(w, a, me, place, (r.frame, r.local))?
     {
-        return Ok(on);
+        return Ok((floor, at, true));
     }
-    Ok((r.frame, r.local))
+    Ok((r.frame, r.local, false))
 }
 
 /// The building a place is in and, when it gives one, its storey: `[building, storey?]`, as the creator's client
@@ -776,10 +781,13 @@ pub const F_PLACE_IN: u64 = 107;
 /// ([`F_PLACE_IN`], #8886): of that building's floors ([`crate::links::F_LEVEL`]; only the storey it names, when it
 /// names one), those with ground a body may stand on, clear of doorways and stairs, within the search's own reach of
 /// the middle (the points of [`rings`] that [`on_ground`] tries, nearest first, so a thing already at the middle,
-/// which cuts the floor there, does not hide it). Of them the one whose first such point is on the nearest ring, and
-/// of those the one whose ground there is nearest the asker's own height: a floor at the middle is never passed over
-/// for another floor beside it. That floor and the middle in its frame at that height, so a thing put in the place
-/// rests on the place's own floor and never on the ground under or beside it. `None` for a place that names no
+/// which cuts the floor there, does not hide it). Of them, first those with a surface under the middle (#9034: stacked
+/// floors), the one whose surface there is nearest the asker's own height, the lower on a tie, so a thing already at
+/// the middle of the asker's floor does not send the next to the floor over or under it; else the one whose first such
+/// point is on the nearest ring, and of those the one whose ground there is nearest the asker's height: a floor at the
+/// middle is never passed over for another floor beside it. That floor and the middle in its frame at that height (the
+/// surface's own, under the middle), so a thing put in the place rests on the place's own floor and never on the
+/// ground under or beside it. `None` for a place that names no
 /// building: it lies on the ground it stands in, as before. A building with no such floor there is refused
 /// `setdown.no-room`. Cost: map lookups only, per floor until one point stands, at most the rings' points (about
 /// 2,900) for a floor with none; on every choice of a put `in` such a place, which [`walk_to`] makes up to 12 times
@@ -808,7 +816,7 @@ fn floor_of(
     let storey = within.get(1).and_then(level);
     let middle = root_of(tree, frame)?.point(local).map_err(err)?;
     let own = me.root(w, a)?.y;
-    let mut best: Option<((u16, i64), Id, Vec3)> = None;
+    let mut best: Option<(FloorKey, Id, Vec3)> = None;
     // Its floors: a floor with no storey is storey 0, as the links read it (`crate::links`). A node with none (a
     // labelled part of a thing, which the creator's client also names in field 107, #6450) is no building: its place
     // lies on the ground it stands in, as before.
@@ -845,7 +853,9 @@ fn floor_of(
             }
         }
         let Some((ring, y)) = found else { continue };
-        let key = (ring, (y - own).abs());
+        let under = surface_under(tree, &f, middle)?;
+        let (ring, y) = under.map_or((ring, y), |u| (0, u));
+        let key = (under.is_none(), ring, (y - own).abs(), y);
         if best.is_none_or(|(k, ..)| key < k) {
             best = Some((key, f.id(), into(&x, Vec3::new(middle.x, y, middle.z))?));
         }
@@ -863,6 +873,37 @@ fn floor_of(
             ),
         ),
     }
+}
+
+/// #9034: how [`floor_of`] ranks a floor, least first: no surface under the middle, the ring of its first standing
+/// point (0 with a surface there), how far its height lies from the asker's, and its height.
+type FloorKey = (bool, u16, i64, i64);
+
+/// #9034: the height (root µm) of floor `floor`'s surface under root point `middle` on the plan (N1's
+/// [`F_SURFACES`], in the frame of the floor's thing), the highest if several; none when no surface lies under it.
+fn surface_under(tree: &Tree, floor: &replica::tree::NodeRef, middle: Vec3) -> R<Option<i64>> {
+    let (Some(v), Some(thing)) = (floor.fields().get(&F_SURFACES), floor.parent()) else {
+        return Ok(None);
+    };
+    let x = root_of(tree, thing)?;
+    let q = into(&x, middle)?;
+    let mut top = None;
+    for sfc in rows(v) {
+        let [y, ring] = rows(sfc) else { continue };
+        let Some(y) = um(y) else { continue };
+        let ring: Vec<[i64; 2]> = rows(ring)
+            .iter()
+            .filter_map(|r| match rows(r) {
+                [a, b, ..] => Some([um(a)?, um(b)?]),
+                _ => None,
+            })
+            .collect();
+        if in_ring(&ring, [q.x, q.z]) {
+            let at = x.point(Vec3::new(q.x, y, q.z)).map_err(err)?.y;
+            top = Some(top.map_or(at, |t: i64| t.max(at)));
+        }
+    }
+    Ok(top)
 }
 
 /// Whether a node of kind `kind` is a building's floor.
@@ -1550,7 +1591,7 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
     } = held;
     let (thing, now) = (*thing, *now);
     let within = a.reach.filter(|_| a.word == Word::Here);
-    let (node, local) = spot_of(w, a, me)?;
+    let (node, local, level) = spot_of(w, a, me)?;
     let fx = root_of(w.tree, node)?;
     let target = fx.point(local).map_err(err)?;
     let q = turn(w, a, o, target, now)?;
@@ -1587,7 +1628,15 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
     )
     .ok()
     .flatten();
-    for (ring, k, off) in rings(PITCH, RINGS)? {
+    // #9034: in a place on a floor, first the points at the place's own height (its floor's surface under its middle),
+    // so a thing does not land on a step's tread beside it; then any.
+    let passes: &[bool] = if level { &[true, false] } else { &[false] };
+    for (same, (ring, k, off)) in passes.iter().flat_map(|s| {
+        rings(PITCH, RINGS)
+            .into_iter()
+            .flatten()
+            .map(move |r| (*s, r))
+    }) {
         let p = Vec3::new(target.x + off[0], target.y, target.z + off[1]);
         let Some((at, _)) = w.ground.stand(node, into(&fx, p)?) else {
             continue;
@@ -1602,6 +1651,9 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
             at.y = y;
         }
         let floor = fx.point(at).map_err(err)?;
+        if same && (floor.y - target.y).abs() > LEVEL_SLACK {
+            continue;
+        }
         let mut p = floor;
         let (lo, hi) = match &chosen {
             Some(b) => {
@@ -1657,6 +1709,9 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
         },
     )
 }
+
+/// #9034: how far a point's ground may lie off a place's own height and still count as at it (µm): less than a step.
+const LEVEL_SLACK: i64 = 20_000;
 
 /// Whether a thing whose footprint is the box `lo`..`hi` (root µm) leaves a body of class `size` standing at `b` on
 /// its class's ground (#6320). The map step cuts each class's ground round the thing by that class's radius, the cut's

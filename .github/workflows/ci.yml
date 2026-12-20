@@ -419,6 +419,11 @@ jobs:
               # this leg's share of tools/world-launcher/*.test.mjs, soul/*.test.mjs and deploy/caddy/*.test.mjs (test-legs.mjs)
               list=$(node .github/scripts/test-legs.mjs launcher "$TEST_LEG"); mapfile -t files <<< "$list"
               echo "launcher leg $TEST_LEG: ${#files[@]} files"
+              # Playwright's full Chromium, not the headless shell: deploy/release-probe.test.mjs launches it, and runs on
+              # this leg since every test file runs in some job (#8845; #9030).
+              if printf '%s\n' "${files[@]}" | grep -q 'deploy/release-probe.test.mjs'; then
+                pnpm --filter @souls/web exec playwright install chromium
+              fi
               node --test --test-concurrency=1 "${files[@]}"
               ;;
             launcher-fast)

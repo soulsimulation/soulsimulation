@@ -2432,19 +2432,32 @@ fn i8898_a_turned_box_meets_what_its_outline_meets() {
         )
     };
     let off = |z: i64| wall.point(Vec3::new(0, 0, z)).unwrap();
-    for (what, p, meets) in [
-        ("on the wall", off(0), true),
-        ("3 m off it on one side", off(3_000_000), false),
-        ("3 m off it on the other", off(-3_000_000), false),
+    // #9034: each row says whether the thing lies within the wall's bounds square to the axes. The rows off the wall
+    // that do are the ones the outline test is for: their bounds alone would meet it. Past its end the bounds already
+    // leave the thing out (they hug the wall's end), so that row checks the outline agrees.
+    let along = |x: i64, z: i64| wall.point(Vec3::new(x, 0, z)).unwrap();
+    for (what, p, meets, within) in [
+        ("on the wall", off(0), true, true),
+        ("3 m off it on one side", off(3_000_000), false, true),
+        ("3 m off it on the other", off(-3_000_000), false, true),
         (
-            "by its end, past it",
-            wall.point(Vec3::new(8_400_000, 0, 0)).unwrap(),
+            "2 m off it, halfway to its end",
+            along(4_000_000, 2_000_000),
             false,
+            true,
         ),
+        (
+            "2 m off it the other way, halfway to its end",
+            along(4_000_000, -2_000_000),
+            false,
+            true,
+        ),
+        ("by its end, past it", along(8_400_000, 0), false, false),
     ] {
         let (a, b) = at(p);
-        assert!(
-            a[0] > lo[0] && b[0] < hi[0] && a[1] > lo[1] && b[1] < hi[1] || !meets,
+        assert_eq!(
+            a[0] > lo[0] && b[0] < hi[0] && a[1] > lo[1] && b[1] < hi[1],
+            within,
             "{what}: within the bounds"
         );
         assert_eq!(foot.meets(a, b), meets, "{what}");
