@@ -5659,7 +5659,10 @@ mod bucketed_digest_tests {
                 "two rows in different buckets swapped",
             )];
             if let Some(j) = together {
-                cases.push((with(&v, k, |rows| rows.swap(0, j)), "two rows in one bucket swapped"));
+                cases.push((
+                    with(&v, k, |rows| rows.swap(0, j)),
+                    "two rows in one bucket swapped",
+                ));
             }
             cases.push((
                 with(&v, k, |rows| {
@@ -5671,7 +5674,10 @@ mod bucketed_digest_tests {
             for (w, what) in cases {
                 for (path, got) in [("whole", digest(&w)), ("streamed", streamed(&w))] {
                     let refusal = got.expect_err(&format!("field {k}, {what}, {path}: no digest"));
-                    assert_eq!(refusal.detail, "keyed rows out of id order", "field {k}, {what}, {path}");
+                    assert_eq!(
+                        refusal.detail, "keyed rows out of id order",
+                        "field {k}, {what}, {path}"
+                    );
                 }
             }
         }
