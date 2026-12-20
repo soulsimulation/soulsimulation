@@ -706,7 +706,8 @@ fn i8898_set_down_here_in_a_turned_building_lands_where_the_soul_stands() {
     for (k, (what, on, at)) in rows.into_iter().enumerate() {
         let bowl = r.id(&format!("bowl_{k}"));
         let node = r.id(on);
-        let (soul, body) = &mut r.souls[0];
+        // The two Souls in turn, so a hand a refusal left full never stops the next row.
+        let (soul, body) = &mut r.souls[k % 2];
         let body = *body;
         let thing = Value::Array(vec![Value::Bytes(b"thing".to_vec()), bowl.to_value()]);
         soul.act(
