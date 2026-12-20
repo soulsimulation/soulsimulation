@@ -327,6 +327,9 @@ pub struct GroundDue {
     spent: u32,
     /// #9009: the lookups this tick's asked places made, against [`ASKED_LOOKS`].
     asked: u32,
+    /// #9046: whether the tick's turn of the queue has judged a place: its first is judged whatever the places asked
+    /// for spent before it (a read again whole included), so the queue moves on every tick that has lookups.
+    turned: bool,
 }
 
 /// Why a place is due.
@@ -439,7 +442,8 @@ impl GroundDue {
     /// same tick share what is left.
     pub fn at_tick(&mut self, tick: i64, looks: u32) {
         if self.tick != Some(tick) {
-            (self.tick, self.looks, self.spent, self.asked) = (Some(tick), looks, 0, 0);
+            (self.tick, self.looks, self.spent, self.asked, self.turned) =
+                (Some(tick), looks, 0, 0, false);
         }
     }
 
@@ -554,7 +558,9 @@ pub fn judge_ground(
             }
         }
     }
-    while *w.spent < w.due.looks {
+    // #9046: the queue's first place of the tick is judged whatever was asked for before it, when the tick has
+    // lookups at all: one asked for every tick never holds the queue still.
+    while *w.spent < w.due.looks || (w.due.looks > 0 && !w.due.turned) {
         let Some((key, why)) = w.due.next() else {
             break;
         };
@@ -562,7 +568,8 @@ pub fn judge_ground(
         if why.cut_after {
             w.due.add(key, true, false);
         }
-        if !w.judge(key, why, true) {
+        let first = !std::mem::replace(&mut w.due.turned, true);
+        if !w.judge(key, why, !first) {
             break;
         }
     }
@@ -585,8 +592,9 @@ struct Judging<'a> {
 }
 
 impl Judging<'_> {
-    /// Judges one place, due for `why`. With `bounded`, a read again whole that the tick cannot pay for is put back
-    /// at the front for the next tick, and this is `false`: the tick judges no more.
+    /// Judges one place, due for `why`. With `bounded` (not the first of the tick's turn of the queue, #9046), a read
+    /// again whole that the tick cannot pay for is put back at the front for the next tick, and this is `false`: the
+    /// tick judges no more.
     fn judge(&mut self, (thing, slot): (Id, u64), why: Due, bounded: bool) -> bool {
         use crate::places::{Ground, ground_looked};
         let before = *self.spent;
@@ -617,8 +625,9 @@ impl Judging<'_> {
             let all: Vec<u64> = self.slots.places_of(thing).map(|p| p.place.slot).collect();
             let places = u32::try_from(all.len()).unwrap_or(u32::MAX);
             let cost = READ_AGAIN_LOOKS.saturating_add(places);
-            // What the tick cannot pay for begins the next one, unless it is the tick's first.
-            if bounded && before > 0 && before.saturating_add(cost) > self.due.looks {
+            // What the tick cannot pay for begins the next one, unless it is the first of the tick's turn of the queue
+            // (#9046: whatever places asked for spent before it).
+            if bounded && before.saturating_add(cost) > self.due.looks {
                 let why = Due {
                     cut_after: false,
                     ..why
