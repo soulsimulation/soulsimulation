@@ -1342,13 +1342,16 @@ fn others(
                     slot: n.slot(),
                 };
                 // On a thing away on its own course (a balloon aloft): nowhere near the put, never where the tree
-                // placed the thing; left out, so one rider stops no crew.
+                // placed the thing. Or in a place neither the thing nor its entry gives a point for (#9097): where
+                // it is not known. Either is left out, so one such body stops no crew.
                 if sim::setdown::carried_away(tree, frame, now) {
                     continue;
                 }
                 let points = |t: Id, k: u64| (around.points)(tree, t, k);
-                let local =
-                    sim::setdown::body_on(tree, frame, place.position, &points, now).ok()?;
+                let Ok(local) = sim::setdown::body_on(tree, frame, place.position, &points, now)
+                else {
+                    continue;
+                };
                 xform_to(tree, tree.handle(thing)?, g)
                     .ok()?
                     .point(local)
@@ -7904,17 +7907,35 @@ mod tests {
         }
     }
 
-    /// #5612: a body nothing says the place of (in a slot whose point its holder does not state) stops every step,
-    /// however far off its holder is. In the same slot with its point stated, it stops nobody from there.
+    /// #9097: a body nothing says the place of (in a slot whose point neither its holder nor its entry states) is left
+    /// out of the bodies round a put, as the follower guard leaves it out: where it is is not known, so it is in
+    /// nobody's way. Before, one such body stopped every step of every crew on its ground (#5612 read it so), however
+    /// far off its holder. Right by the crew, the put takes the plain step, as with nobody there.
     #[test]
-    fn a_body_that_cannot_be_placed_stops_every_step_however_far_off() {
+    fn i9097_a_body_that_cannot_be_placed_stops_no_step() {
         let (span, feet, _) = STUCK;
         let line = [1_000_000, 0];
-        let at = Vec3::new(900_000_000, 0, 900_000_000);
-        let world = |rests| PutWorld::resting(sim::ground::scene::GROUND, at, line, rests);
-        let put = world(Rests::Slot).put(span, feet);
-        put.expect("placed, it is in nobody's way");
-        refused_as_before(&mut world(Rests::SeatOfNoPoint), "a body with no place");
+        let far = Vec3::new(900_000_000, 0, 900_000_000);
+        let world = |at, rests| PutWorld::resting(sim::ground::scene::GROUND, at, line, rests);
+        let plain = world(far, Rests::Ground);
+        let mut clear = plain;
+        let ends = {
+            let walks = clear.put(span, feet).expect("nobody near");
+            clear.ends(feet, &walks)
+        };
+        for at in [
+            far,
+            Vec3 {
+                y: 450_000,
+                ..beyond(2_310_000 - 1, 0)
+            },
+        ] {
+            let mut w = world(at, Rests::SeatOfNoPoint);
+            let walks = w
+                .put(span, feet)
+                .unwrap_or_else(|r| panic!("a body with no place, at {at:?}, stops nobody: {r:?}"));
+            assert_eq!(w.ends(feet, &walks), ends, "the plain step, at {at:?}");
+        }
     }
 
     /// #8844: a body seated in a place its thing lists no point for, whose entry gives one (a stage's, a bench's: the

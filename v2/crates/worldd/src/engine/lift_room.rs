@@ -28,7 +28,7 @@ pub(super) fn bodies_clear(
         .ok_or_else(|| refusal("carry-pose", "the load's rise cannot be read"))?;
     let still = |b: Id| Some([*c.body(b)?; 2]);
     for id in c.ids() {
-        let clear = carry_room::body_path(tree, ground, c, &still, id)
+        let clear = carry_room::body_path(tree, ground, c, &still, id, None)
             .is_some_and(|path| sweep.clear(path));
         if !clear {
             return Err(blocked(id));

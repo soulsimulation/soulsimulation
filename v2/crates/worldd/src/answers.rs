@@ -18516,6 +18516,7 @@ mod commit_verdict_tests {
                 has: sim::routes::HANDS,
                 crossing: None,
                 rise: None,
+                held_at: None,
             })
             .collect();
         let maps = PartMaps {

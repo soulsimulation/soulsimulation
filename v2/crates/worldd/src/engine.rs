@@ -421,6 +421,8 @@ pub struct CarryJoint<'a> {
     e: &'a mut Engine,
     live: &'a Tree,
     loads: BTreeMap<Id, (Id, Option<carry_room::Sweep>)>,
+    /// #9097: where each place a body is held in is, read once a tick of the controller, when a crew is first admitted.
+    seats: Option<carry_room::Seats>,
 }
 
 impl sim::controller::Joint for CarryJoint<'_> {
@@ -554,6 +556,11 @@ impl sim::controller::Joint for CarryJoint<'_> {
         controller: &Controller,
         path: &dyn Fn(Id) -> Option<[sim::mover::Body; 2]>,
     ) -> bool {
+        if self.seats.is_none() {
+            let points = self.e.slot_points();
+            self.seats = Some(carry_room::seats(self.live, controller, Some(&*points), at));
+        }
+        let seats = self.seats.as_ref().expect("read above");
         let e = &mut *self.e;
         if let Some((load, ..)) = e.set_held.get(&key)
             && let Some(asm) = e.asm.as_mut()
@@ -635,6 +642,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
             ends,
             sample.as_ref().and_then(|r| r.as_ref().ok()),
             (&e.loads, &e.grips),
+            seats,
         ) {
             carry.hold_lift(at);
             return false;
@@ -5124,6 +5132,7 @@ impl Engine {
             e: self,
             live,
             loads: BTreeMap::new(),
+            seats: None,
         }
     }
 
@@ -5589,6 +5598,7 @@ impl Engine {
             // outlives its carry (set down, then taking another part). A step into it stops the carry, its load set
             // down where its last sample had it.
             let unread = self.read_fixed(tr, versions);
+            let seats = carry_room::seats(tr, c, Some(&*self.slot_points()), now);
             let mut blocked = Vec::new();
             for (activity, ends, f, k) in step {
                 // #6300: why a tick of the controller held its crew where it stood, if one did: it stops from there.
@@ -5632,6 +5642,7 @@ impl Engine {
                                         ends,
                                         Some(&s),
                                         (&self.loads, &self.grips),
+                                        &seats,
                                     )
                                 }) =>
                         {

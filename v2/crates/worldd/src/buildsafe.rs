@@ -930,6 +930,7 @@ pub fn souls(copy: &Replica, kinds: &BTreeMap<String, Kind>) -> Vec<Who> {
             has: sim::walk::water::WALKER,
             crossing: None,
             rise: None,
+            held_at: None,
         });
     }
     out
@@ -1474,15 +1475,20 @@ impl TownCopy {
         self.built.as_mut().and_then(|(_, _, t)| t.as_mut())
     }
 }
-/// #8844: where a Soul's body is, as a node and a point in its frame: its pose's place; in a slot, the slot's point its
-/// thing lists, else where the world's seats hold it ([`Who::rise`]: its seat's point as the thing's entry gives it, on
-/// its floor). None when neither says: BUILDSAFE ([`sim::edit::safety`]) refuses a box near such a body, so it is never
-/// passed over.
+/// #8844: where a Soul's body is, as a node and a point in its frame: its pose's place; in a slot, where
+/// [`sim::setdown::body_on`] has it on its floor (#9097, [`Who::held_at`]: a seat that runs round its thing where its run
+/// has it, a place its thing lists no point for where its entry puts it), else the slot's point its thing lists, else
+/// where the world's seats hold it ([`Who::rise`]). None when none says (one read off the tree in a place nothing gives
+/// a point for, or one whose thing is away on its own course): BUILDSAFE ([`sim::edit::safety`]) refuses a box near the
+/// first, so it is never passed over.
 pub fn body_at(tree: &replica::tree::Tree, w: &Who) -> Option<(Id, Vec3)> {
     let frame = w.pose.frame;
     let Some(slot) = frame.slot else {
         return Some((frame.node, w.pose.position));
     };
+    if let Some(at) = w.held_at {
+        return Some(at);
+    }
     if let Some(p) = tree
         .handle(frame.node)
         .and_then(|h| sim::ground::scene::slot_point(tree, h, slot))
@@ -1491,6 +1497,28 @@ pub fn body_at(tree: &replica::tree::Tree, w: &Who) -> Option<(Id, Vec3)> {
     }
     let here = &w.rise.as_ref()?.here;
     (here.thing == frame.node).then_some((here.floor, here.point))
+}
+
+/// #9097: where a body in a place sits or lies, its thing's floor and the point there, as [`sim::setdown::body_on`]
+/// reads it with the thing's entry (`points`: the runner's [`sim::host::Runner::slot_points`]) at world time `now`. None
+/// for a body in no place, on a thing away on its own course, or in a place nothing gives a point for.
+fn held_at(
+    town: &sim::walk::town::Town,
+    points: Option<&sim::setdown::SlotPoints>,
+    now: replica::time::Micros,
+    pose: Pose,
+) -> Option<(Id, Vec3)> {
+    let frame = pose.frame;
+    frame.slot?;
+    let tree = &town.tree;
+    if sim::setdown::carried_away(tree, frame, now) {
+        return None;
+    }
+    let given = |thing: Id, slot: u64| points.and_then(|f| f(tree, thing, slot));
+    let local = sim::setdown::body_on(tree, frame, pose.position, &given, now).ok()?;
+    let (floor, point, _) =
+        crate::edit_places::on_floor(tree, Some(town.ground), frame.node, local)?;
+    Some((floor, point))
 }
 
 /// Clock thread: each body the controller holds, as G2 judges it: where it stands, sits or lies, the link it is being
@@ -1519,6 +1547,7 @@ pub fn moving(bodies: &Bodies) -> Vec<Who> {
                     bodies.slots.rise_of(b.id, build, at, &mut around)
                 })
                 .map(Arc::new),
+            held_at: held_at(town, runner.slot_points.as_deref(), runner.now, b.pose),
         };
         out.push(who.clone());
         let Some((node, [x, z])) = runner
@@ -1545,6 +1574,7 @@ pub fn moving(bodies: &Bodies) -> Vec<Who> {
             },
             crossing: None,
             rise: None,
+            held_at: None,
             ..who
         });
     }
@@ -1559,6 +1589,88 @@ pub fn judged(tree: Vec<Who>, moving: &[Who]) -> Vec<Who> {
         .filter(|w| !held.contains(&w.body))
         .chain(moving.iter().cloned())
         .collect()
+}
+
+#[cfg(test)]
+mod i9097_held_at_tests {
+    use super::*;
+    use replica::rules::json::{Value as J, parse};
+
+    /// #9097: the hand-off says where a body in a place its thing lists no point for sits: where its thing's entry puts
+    /// the place (a stage turned a quarter, its place 3 m along it), on the open ground; nowhere when nothing gives the
+    /// place, or while the thing is away on its own course. BUILDSAFE judges it there (`Who::held_at`).
+    #[test]
+    fn i9097_the_hand_off_says_where_a_body_in_a_place_sits() {
+        let mut f = parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
+        let J::Obj(top) = &mut f else { panic!("facts") };
+        for (key, value) in top.iter_mut() {
+            match (key.as_str(), value) {
+                ("kinds", J::Arr(a)) => a.push(
+                    parse(&format!(
+                        r#"{{"ref":"core-stage@1","hash":"{:064x}","name":"core:stage","form":"point","layer":"solid","door":false,"mesh":false,"slots":2}}"#,
+                        0x9097
+                    ))
+                    .unwrap(),
+                ),
+                ("things", J::Arr(a)) => {
+                    for (id, x, course) in [("stage", -5_000, ""), ("raft", 5_000, r#","course":{"stations":[[300000000,0,0,10000000],[400000000,0,0,10000000]],"shape":2,"speed":1000000,"t0":0,"within":1000000000}"#)] {
+                        a.push(
+                            parse(&format!(
+                                r#"{{"id":"{id}","def":"core-stage@1","ref":"core-stage@1","parent":null,"pose":[{x},0,-10000,90000],"world":[{x},0,-10000,90000],"scale_ppm":1000000,"name":"{id}"{course}}}"#
+                            ))
+                            .unwrap(),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        let im = import_eden::load(&f.to_json()).expect("the world loads");
+        let (stage, raft, ground) = (im.nodes["stage"], im.nodes["raft"], im.nodes["ground"]);
+        let town = sim::walk::town::Town::new(
+            im.tree,
+            ground,
+            sim::links::Doors::new(
+                import_eden::header(im.nodes["world"], &im.rules).unwrap(),
+                im.rules.clone(),
+                0,
+            ),
+        )
+        .expect("the town");
+        let seated = |thing| Pose {
+            frame: Frame {
+                node: thing,
+                slot: Some(1),
+            },
+            position: Vec3::ZERO,
+            orientation: replica::pose::Quat::IDENTITY,
+            support: Support::Slot,
+        };
+        // The entry's place: 3 m along the stage's x, which the quarter turn lays along the ground's -z.
+        let points: Box<sim::setdown::SlotPoints> = Box::new(|_: &replica::tree::Tree, _, slot| {
+            (slot == 1).then_some(sim::setdown::Given {
+                at: Vec3::new(3_000_000, 0, 0),
+                stand: Vec3::new(3_000_000, 0, 900_000),
+            })
+        });
+        let (x, z) = (-5_000_000, -10_000_000);
+        let at = held_at(&town, Some(&*points), 50_000_000, seated(stage)).expect("placed");
+        assert_eq!(at.0, ground, "on the open ground");
+        assert!(
+            (at.1.x - x).abs() <= 1 && (at.1.z - (z - 3_000_000)).abs() <= 1,
+            "3 m along the stage, not at its origin: {at:?}"
+        );
+        assert_eq!(
+            held_at(&town, None, 50_000_000, seated(stage)),
+            None,
+            "nothing gives it"
+        );
+        assert_eq!(
+            held_at(&town, Some(&*points), 50_000_000, seated(raft)),
+            None,
+            "its thing away on its course"
+        );
+    }
 }
 
 #[cfg(test)]

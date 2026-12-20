@@ -20,19 +20,48 @@ pub(super) struct Path {
     length: i64,
 }
 
+/// #9097: each place a body in the controller is held in (its thing and slot), with that place's point in its thing's
+/// frame now, as [`sim::setdown::body_on`] reads it: the point its thing lists, else its entry's (`points`); for a seat
+/// that runs round its thing, where its run has it. None when that is not known (nothing gives it, or its thing is away
+/// on its own course). Read once per tick, not once per body per crew.
+pub(super) type Seats = std::collections::BTreeMap<(Id, u64), Option<Vec3>>;
+
+/// [`Seats`] for the bodies `c` holds, at world time `now`.
+pub(super) fn seats(
+    tree: &Tree,
+    c: &Controller,
+    points: Option<&sim::setdown::SlotPoints>,
+    now: i64,
+) -> Seats {
+    let given = |thing: Id, slot: u64| points.and_then(|f| f(tree, thing, slot));
+    let mut out = Seats::new();
+    for id in c.ids() {
+        let Some(frame) = c.body(id).map(|b| b.pose.frame) else {
+            continue;
+        };
+        let Some(slot) = frame.slot else { continue };
+        out.entry((frame.node, slot)).or_insert_with(|| {
+            if sim::setdown::carried_away(tree, frame, now) {
+                return None;
+            }
+            sim::setdown::body_on(tree, frame, Vec3::ZERO, &given, now).ok()
+        });
+    }
+    out
+}
+
 /// A body's root already includes its support offset. Use the actual slot and frame, including
-/// for a seated worker or one on an adjoining floor whose local coordinates are unrelated.
-fn point(tree: &Tree, ground: Id, m: Body) -> Option<Vec3> {
+/// for a seated worker or one on an adjoining floor whose local coordinates are unrelated. A body in a place is where
+/// `seats` has that place (#9097), else at the point its thing lists.
+fn point(tree: &Tree, ground: Id, m: Body, seats: Option<&Seats>) -> Option<Vec3> {
     let frame = m.pose.frame;
     let mut p = m.pose.position;
     if let Some(slot) = frame.slot {
-        p = p
-            .plus(sim::ground::scene::slot_point(
-                tree,
-                tree.handle(frame.node)?,
-                slot,
-            )?)
-            .ok()?;
+        let at = match seats.and_then(|s| s.get(&(frame.node, slot))) {
+            Some(known) => (*known)?,
+            None => sim::ground::scene::slot_point(tree, tree.handle(frame.node)?, slot)?,
+        };
+        p = p.plus(at).ok()?;
     }
     if frame.node == ground {
         Some(p)
@@ -234,12 +263,13 @@ impl Sweep {
                 Some([*c.body(id)?; 2])
             }
         };
-        let Some(walker) = body_path(tree, ground, c, &path, me) else {
+        let Some(walker) = body_path(tree, ground, c, &path, me, None) else {
             return false;
         };
         (self.clear(walker) || self.opens(walker))
             && crew.all(|id| {
-                body_path(tree, ground, c, &path, id).is_some_and(|other| apart(walker, other))
+                body_path(tree, ground, c, &path, id, None)
+                    .is_some_and(|other| apart(walker, other))
             })
     }
 
@@ -279,7 +309,7 @@ pub(super) fn avoids(
         loads.iter().all(|(&other, (ground, load))| {
             key == other
                 || load.as_ref().is_some_and(|sweep| {
-                    body_path(tree, *ground, controller, path, id)
+                    body_path(tree, *ground, controller, path, id, None)
                         .is_some_and(|body| sweep.clear(body))
                 })
         })
@@ -292,6 +322,7 @@ pub(super) fn body_path(
     controller: &Controller,
     path: &dyn Fn(Id) -> Option<[Body; 2]>,
     id: Id,
+    seats: Option<&Seats>,
 ) -> Option<Path> {
     let [from, to] = path(id)?;
     let build = controller.build(id)?;
@@ -300,7 +331,10 @@ pub(super) fn body_path(
         || to.pose.frame.slot.is_some()
         || controller.input(id)?.stance == sim::controller::Stance::Lie;
     Some(Path {
-        feet: [point(tree, ground, from)?, point(tree, ground, to)?],
+        feet: [
+            point(tree, ground, from, seats)?,
+            point(tree, ground, to, seats)?,
+        ],
         size: build.size,
         height,
         length: if long { height } else { 0 },
@@ -461,8 +495,9 @@ pub(super) fn clear(
     ends: [Id; 2],
     sample: Option<&[Sample; 2]>,
     entries: Entries<'_>,
+    seats: &Seats,
 ) -> bool {
-    let body = |id| body_path(tree, carry.ground, controller, path, id);
+    let body = |id| body_path(tree, carry.ground, controller, path, id, Some(seats));
     let mut crew = Vec::new();
     for id in ends.into_iter().chain(carry.sides.iter().map(|s| s.0)) {
         let Some(p) = body(id) else { return false };
@@ -478,7 +513,7 @@ pub(super) fn clear(
             let stance = |id| {
                 let at = |mut m: Body| {
                     m.pose.position = super::feet(&m)?;
-                    point(tree, carry.ground, m)
+                    point(tree, carry.ground, m, Some(seats))
                 };
                 let [a, b] = path(id)?;
                 Some((
@@ -497,7 +532,21 @@ pub(super) fn clear(
         if crew.iter().any(|(who, _)| *who == id) {
             continue;
         }
-        let Some(other) = body(id) else { return false };
+        // #9097: one whose place is not known (its thing away on its own course, a place nothing gives a point for) is
+        // left out, as the follower guard and a put leave it out: one such body never holds every crew in the world.
+        let Some(other) = body(id) else {
+            let unknown = controller.body(id).and_then(|b| {
+                Some(
+                    seats
+                        .get(&(b.pose.frame.node, b.pose.frame.slot?))?
+                        .is_none(),
+                )
+            });
+            if unknown == Some(true) {
+                continue;
+            }
+            return false;
+        };
         if crew.iter().any(|(_, p)| !apart(*p, other))
             || load.as_ref().is_some_and(|s| !s.clear(other))
         {

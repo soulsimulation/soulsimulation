@@ -82,7 +82,7 @@ impl<'a> Fit<'a> {
                 format!("{} needs room to pass", show(id)),
             )
         };
-        let body = |id| body_path(tree, s.ground, c, path, id);
+        let body = |id| body_path(tree, s.ground, c, path, id, None);
         let sweep = sweep(tree, key, s, load, samples).ok_or_else(|| blocked(s.part))?;
         let ids = s.workers();
         let mut crew = Vec::new();

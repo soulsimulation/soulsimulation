@@ -50,12 +50,12 @@ fn body_clear(
     path: &dyn Fn(Id) -> Option<[Body; 2]>,
     id: Id,
 ) -> bool {
-    let Some(p) = carry_room::body_path(tree, ground, c, path, id) else {
+    let Some(p) = carry_room::body_path(tree, ground, c, path, id, None) else {
         return false;
     };
     c.ids().all(|b| {
         b == id
-            || carry_room::body_path(tree, ground, c, path, b)
+            || carry_room::body_path(tree, ground, c, path, b, None)
                 .is_some_and(|q| carry_room::apart(p, q))
     })
 }
