@@ -1581,12 +1581,6 @@ fn ref_text(r: Ref) -> String {
 
 type Why = (&'static str, String);
 
-/// Checks a batch (the JSON [`wire_edit`] takes) on the copy alone, asking the world nothing (G7, #2796): the
-/// structure checks of `edit::check`, by its refusal names, with the world's kinds text (empty: the kinds are not
-/// known here, and only the nodes are checked). Answers JSON `{"ok": true, "kinds": bool}` or `{"ok": false, "code":
-/// "edit.<name>", "op": <place in the batch or null>, "detail": ".."}`. Not here: whether a node changed since the
-/// planned version (the world's `edit.stale`) and the safety rule (G2), which need the world's stamps and bodies:
-/// the world answers those for a check-only edit ([`wire_edit_check`], #8271).
 /// A field's text, if it is text (#9050: field 27, the entry a thing borrows).
 fn text_of(v: Option<&Value>) -> Option<String> {
     match v {
@@ -1595,6 +1589,12 @@ fn text_of(v: Option<&Value>) -> Option<String> {
     }
 }
 
+/// Checks a batch (the JSON [`wire_edit`] takes) on the copy alone, asking the world nothing (G7, #2796): the
+/// structure checks of `edit::check`, by its refusal names, with the world's kinds text (empty: the kinds are not
+/// known here, and only the nodes are checked). Answers JSON `{"ok": true, "kinds": bool}` or `{"ok": false, "code":
+/// "edit.<name>", "op": <place in the batch or null>, "detail": ".."}`. Not here: whether a node changed since the
+/// planned version (the world's `edit.stale`) and the safety rule (G2), which need the world's stamps and bodies:
+/// the world answers those for a check-only edit ([`wire_edit_check`], #8271).
 #[wasm_bindgen(js_name = editCheck)]
 pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
     let no = |op: Option<usize>, code: &str, detail: &str| {
