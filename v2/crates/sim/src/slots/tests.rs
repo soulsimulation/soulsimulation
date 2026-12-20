@@ -969,6 +969,63 @@ fn i9035_a_sit_from_beyond_its_stand_point_glides_on_at_a_walk_at_its_fastest() 
     assert_eq!((last.x, last.z), (0, 0), "at its place");
 }
 
+/// #9035: a move over to a place 1.7 m off takes a walk's time over the step and 1.5 times it, in whole ticks, so its
+/// contact is a tick's: before, 1.82 s, between ticks.
+#[test]
+fn i9035_a_long_move_over_lasts_whole_ticks() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let places = {
+        let mut second = chair();
+        second.slot = 2;
+        let at = |place: Place, x: i64, z: i64| PlaceAt {
+            thing: w.chair,
+            point: Vec3::new(x, place.height, z),
+            place,
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more: Vec::new(),
+            turns: Vec::new(),
+        };
+        vec![at(chair(), 0, 0), at(second, -1_200_000, -1_200_000)]
+    };
+    w.slots.replace(w.chair, places).expect("the places");
+    let b = w.bodies[0];
+    w.sit(&[0], &sit)[0].1.clone().expect("sat");
+    w.run(i64::MAX);
+    let geo = w.geo();
+    let over = Request {
+        body: b,
+        thing: w.chair,
+        slot: Some(2),
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    let at = 2_000_000;
+    let n = *w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[over],
+        at,
+    )[0]
+    .1
+    .as_ref()
+    .expect("moves over");
+    let far = (2 * 1_200_000i128 * 1_200_000).isqrt() as i64;
+    let took = super::step_off_time(far);
+    assert_ne!(took % super::TICK, 0, "a step that is not whole ticks");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    assert_eq!(
+        contact,
+        at + (took + super::TICK - 1) / super::TICK * super::TICK,
+        "its contact on a tick after {took} µs"
+    );
+}
+
 fn steps_off(mut w: World) {
     let (sit, rise) = (mv("souls:sit"), mv("souls:rise"));
     let b = *w.bodies.iter().min().expect("bodies");

@@ -1138,6 +1138,11 @@ pub fn step_off_time(len: i64) -> Micros {
     STEP_OFF.max(walk_glide_time(len))
 }
 
+/// `t` rounded up to whole ticks, as a move's phase is timed so that its contact is a tick's (#9035).
+fn whole_ticks(t: Micros) -> Micros {
+    (t.saturating_add(TICK - 1) / TICK).saturating_mul(TICK)
+}
+
 /// How long an eased glide over `len` µm takes so that at its fastest, 1.5 times its mean, it moves at a walk
 /// ([`crate::gaits::WALK`]): `3 × len ÷ (2 × walk)`.
 fn walk_glide_time(len: i64) -> Micros {
@@ -2855,9 +2860,7 @@ impl Slots {
                 b.pose.position,
                 Vec3::new(at.point.x + d.x, 0, at.point.z + d.z),
             );
-            (b.pose.frame.node == at.floor && len >= STEP_OFF_MIN).then(|| {
-                (walk_glide_time(len).saturating_add(TICK - 1) / TICK).saturating_mul(TICK)
-            })
+            (b.pose.frame.node == at.floor && len >= STEP_OFF_MIN).then(|| whole_ticks(walk_glide_time(len)))
         };
         let paced = climb
             .as_ref()
@@ -4008,8 +4011,9 @@ impl Slots {
             .facing
             .unrotate(there.minus(left.point).map_err(offset)?)
             .map_err(offset)?;
-        // A step of metres is walked (#6823): the start-up lasts at least that long.
-        let least = step_off_time(far);
+        // A step of metres is walked (#6823): the start-up lasts at least that long, in whole ticks, so its contact is
+        // a tick's (#9035).
+        let least = whole_ticks(step_off_time(far));
         let paced =
             r.mv.phases
                 .first()
