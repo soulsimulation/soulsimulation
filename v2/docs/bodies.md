@@ -619,7 +619,8 @@ this way is a new revision worn by its name; its earlier revision stays in the c
 `monster@1`), bytes unchanged, so a Soul wearing it keeps it. Medium (#6268) fits a body about 0.78 m wide through
 Eden's 900 mm doors and up its stairs (its cottages' from `core/cottage@5`, #8883: before it their landings and stair
 lines left room for a standard body only; a large body, 1,120 mm with its clearance, is told a 950 mm flight is too
-narrow): the twelve Little Martians up to 381 mm, Pip (384) and the ghost (315) each
+narrow, in its walk's answer: "the flight of stairs is 950 mm wide; a large body is 1000 mm wide, 1120 mm with its
+clearance; next: no way there fits a large body, so walk somewhere else, or wear a smaller body", #8950): the twelve Little Martians up to 381 mm, Pip (384) and the ghost (315) each
 became a medium revision (`pip@2`, `ghost@1` and `<martian>@1` stay large). A kind made before Medium lists the four
 older classes in its `size` enum and keeps those bytes; a body whose class Medium does not change keeps its kind.
 

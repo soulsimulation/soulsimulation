@@ -2646,11 +2646,16 @@ impl Map {
         let door = link
             .door
             .map_or(String::new(), |d| format!(" (door {})", show(d)));
+        // #8950: one flight of stairs, said as one ("the flight of stairs is", never "the stairs is").
+        let what = match link.kind {
+            crate::links::Kind::Stairs => "flight of stairs".to_owned(),
+            k => format!("{k:?}").to_lowercase(),
+        };
+        let size = self.size.name();
         format!(
-            ": the {}{door} is {} mm wide; a {} body is {} mm wide, {} mm with its clearance",
-            format!("{:?}", link.kind).to_lowercase(),
+            ": the {what}{door} is {} mm wide; a {size} body is {} mm wide, {} mm with its clearance; next: no way \
+             there fits a {size} body, so walk somewhere else, or wear a smaller body",
             link.width / 1000,
-            self.size.name(),
             2 * r,
             2 * (r + MARGIN)
         )
