@@ -926,27 +926,25 @@ impl Projection {
         };
         let mut after = before.duplicate();
         after.install(maps, part).map_err(|r| bad(r.detail))?;
-        let buildings = after.buildings.clone();
-        let ground = after.ground;
-        self.passages(&after.view(), &buildings, ground, reach)
+        self.passages(&after.view(), reach)
     }
 
     /// A passage may displace a declared stand point. First apply the same adjustment as installation, then ask
     /// the movement rule for a legal endpoint within reach of that final stand. Seat admission measures actor to
-    /// stand across x/z, never actor to seat center; long declared stand offsets have no special exemption.
+    /// stand across x/z, never actor to seat center; long declared stand offsets have no special exemption. The
+    /// buildings and their passages are read through `view`, never copied (#9024, as `places::stand_clear`).
     pub fn passages(
         &mut self,
         view: &sim::walk::town::View<'_>,
-        buildings: &[sim::links::Building],
-        ground: Id,
         reach: i64,
     ) -> Result<(), Refused> {
+        let ground = view.ground();
         for (thing, places, ..) in &mut self.0 {
             for (p, _) in places {
                 let Ok(s) = p.stand() else { continue };
                 let floor_y = p.point.y - p.place.height;
                 let at = Vec3::new(s.x, floor_y, s.z);
-                if !sim::walk::town::in_passage(buildings, &[], ground, p.floor, at) {
+                if !view.in_passage(p.floor, at) {
                     continue;
                 }
                 let mut installed = p.clone();
@@ -1252,7 +1250,7 @@ mod tests {
         );
         // A valid shifted stand is admitted even when its center is beyond this tiny reach.
         let mut near = placed(inside);
-        near.passages(&view, &buildings, ground, 1).unwrap();
+        near.passages(&view, 1).unwrap();
         let installed = near.0[0].1[0].0.stand().unwrap();
         assert_ne!(installed, inside);
         assert!(!passage(installed));
@@ -1261,10 +1259,10 @@ mod tests {
         let mut far = placed(inside);
         far.0[0].1[0].0.point.x -= 5_000_000;
         far.0[0].1[0].0.place.stand[0] += 5_000_000;
-        far.passages(&view, &buildings, ground, reach).unwrap();
+        far.passages(&view, reach).unwrap();
         assert!(!passage(far.0[0].1[0].0.stand().unwrap()));
         placed(clear)
-            .passages(&view, &buildings, ground, 1)
+            .passages(&view, 1)
             .expect("a place clear of every doorway is kept");
     }
 
@@ -1609,7 +1607,7 @@ mod tests {
                 p.0[0].1[0].0.floor = floor;
                 p.0[0].1[0].0.point = Vec3::new(at.x - 10_000_000, at.y, at.z);
                 p.0[0].1[0].0.place.stand = [10_000_000, 0];
-                if let Err(r) = p.passages(&view, &buildings, ground, reach) {
+                if let Err(r) = p.passages(&view, reach) {
                     refused = Some(r);
                     break 'scan;
                 }
