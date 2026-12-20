@@ -217,7 +217,11 @@ impl W {
         let reads = planned.checked.reads.iter().map(|(_, id)| *id);
         let was = Before::of(self.live.tree(), reads);
         let c = sim::edit::commit(&mut self.live, &mut self.ids, &planned, &[], 7).expect("done");
-        self.history.record(&was, &self.live, &c.part, None);
+        let when = sim::edit::undo::When {
+            at: 7,
+            actor: planned.checked.edit.actor,
+        };
+        self.history.record(&was, &self.live, &c.part, None, when);
         self.install(maps, c.part);
         (cuts, [as_planned, as_prepared])
     }

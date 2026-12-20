@@ -5362,8 +5362,14 @@ impl Clock {
                     // Kept for its undo after E6's write, so its inverse sets the weather's next change back too and
                     // the world node's hash it left is the one that write left (#5073 follow-up).
                     let closes = |t: &replica::tree::Tree, parent| self.closed.holds(t, parent);
-                    self.history
-                        .record_told(&before, &self.replica, &part, step, &closes);
+                    self.history.record_told(
+                        &before,
+                        &self.replica,
+                        &part,
+                        step,
+                        sim::edit::undo::When { at: now, actor },
+                        &closes,
+                    );
                     self.end(id, |k| Answer::Receipt {
                         actor,
                         sequence,
