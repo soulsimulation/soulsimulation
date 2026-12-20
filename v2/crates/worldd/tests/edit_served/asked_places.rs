@@ -1,0 +1,154 @@
+//! #9009: a place asked for is answered on its true ground right after the ground by it changed, in a served world,
+//! while it still waits its turn to be judged (#8933's rule, there checked at the judging level only).
+//!
+//! A chair (the seat world's fixture chair, with the library's entries) stands in a narrow alcove a creator builds round
+//! it, open to the front only. A Soul asks to sit on it by name:
+//! - **The stale yes:** the creator moves a crate into the alcove's opening, in one batch with 24 moves of other chairs
+//!   out on the square, whose places are due before the alcove chair's (16 lookups a tick). The sit is refused
+//!   `place-no-ground`, not let through on the chair's old answer.
+//! - **The stale no:** the creator removes the crate, with the same 24 moves before it. The sit is accepted and done,
+//!   not refused on the old answer.
+use super::*;
+
+/// One block of the alcove, `name` in its batch: a box `half` (mm, x and z) round (x, z) mm on the open ground.
+fn block(w: &Seeded, name: u64, (x, z): (i64, i64), (hx, hz): (i64, i64)) -> Op {
+    let solid = Value::Array(
+        [0, 0, hx, hz, 0, 0, 2_000, 5, 0]
+            .iter()
+            .map(|&v| int(v))
+            .collect(),
+    );
+    Op::Place {
+        name,
+        kind: w.wall.clone(),
+        parent: Ref::Node(w.ground),
+        at: on_ground(w, x, z),
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(import_eden::F_SOLIDS, Value::Array(vec![solid]))]),
+    }
+}
+
+fn on_ground(w: &Seeded, x: i64, z: i64) -> Spot {
+    Spot {
+        slot: None,
+        position: Vec3::new(x * 1000, 0, z * 1000),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: w.ground,
+            height: 0,
+        },
+    }
+}
+
+fn sit(w: &Seeded, chair: Id, sequence: u64, version: u64) -> Vec<u8> {
+    let i = Intent {
+        actor: Actor::Soul(w.souls[0]),
+        verb: Name::new("eden:sit").unwrap(),
+        target: Some(Target::Node(chair)),
+        parameters: BTreeMap::new(),
+        sequence,
+        basis: basis(w.root.scope(), version),
+        expiry: i64::MAX,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    encode(&i.to_value()).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_while_it_waits_its_turn() {
+    let (text, chair) = seat_world();
+    let im = import_eden::load(&text).unwrap();
+    let chair = im.nodes[chair];
+    let source = im.tree.node(im.tree.handle(chair).unwrap()).unwrap();
+    let (kind, fields) = (source.kind().clone(), source.fields().clone());
+    // The fixture chair, mm, its back to -z.
+    let (cx, cz) = (25_000, 25_000);
+    let d = scratch("i9009-asked");
+    let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let w = seed_entries(&d, &text, 1, (cx / 1000 + 6, cz / 1000 - 4), Some(&entries));
+    let (c, actor) = creator(0xd9);
+    static_creator(&w, c);
+    let socket = d.join("s");
+    let served = serve_with(&w, &socket, None);
+    served.line("listening ", 120);
+    let (url, tokens) = gateway(&socket, &[actor, Actor::Soul(w.souls[0])]).await;
+    let mut creator = sign_in(&url, &tokens[0]).await;
+    let mut soul = sign_in(&url, &tokens[1]).await;
+
+    // The alcove, 800 mm wide inside (the chair 440 mm), open to +z; the crate out on the square; 24 chairs in two rows behind it.
+    let mut ops = vec![
+        block(&w, 1, (cx, cz - 1_850), (2_000, 1_500)),
+        block(&w, 2, (cx - 1_400, cz + 1_660), (1_000, 2_000)),
+        block(&w, 3, (cx + 1_400, cz + 1_660), (1_000, 2_000)),
+        block(&w, 4, (cx, cz + 7_000), (380, 900)),
+    ];
+    for k in 0..24_i64 {
+        let at = on_ground(&w, cx - 6_000 + (k % 12) * 1_000, cz - 6_000 - (k / 12) * 1_500);
+        ops.push(Op::Place {
+            name: 5 + k as u64,
+            kind: kind.clone(),
+            parent: Ref::Node(w.ground),
+            at,
+            audience: Audience::Everyone,
+            fields: fields.clone(),
+        });
+    }
+    let (built, _) = send(&mut creator, edit_batch_intent(&w, actor, 1, 0, ops)).await;
+    println!("#9009: the alcove, the crate and 24 chairs: {built:?}");
+    assert_eq!(built.kind, 1, "the creator's batch commits: {built:?}");
+    let crate_ = built.names[&4];
+    let others: Vec<Id> = (0..24).map(|k| built.names[&(5 + k)]).collect();
+    // The chairs out on the square moved 100 mm, so their places are due again before the alcove chair's, and the crate.
+    let moved = |dx: i64, crate_at: Option<(i64, i64)>| {
+        let mut ops: Vec<Op> = others
+            .iter()
+            .enumerate()
+            .map(|(k, t)| {
+                let k = k as i64;
+                Op::Move {
+                    node: Ref::Node(*t),
+                    at: on_ground(&w, cx - 6_000 + (k % 12) * 1_000 + dx, cz - 6_000 - (k / 12) * 1_500),
+                }
+            })
+            .collect();
+        ops.push(match crate_at {
+            Some((x, z)) => Op::Move {
+                node: Ref::Node(crate_),
+                at: on_ground(&w, x, z),
+            },
+            None => Op::Remove {
+                node: Ref::Node(crate_),
+            },
+        });
+        ops
+    };
+
+    // The stale yes: the crate moved into the alcove's opening, 178 mm before the chair's front legs.
+    let (shut, _) = send(
+        &mut creator,
+        edit_batch_intent(&w, actor, 2, built.version, moved(100, Some((cx, cz + 1_250)))),
+    )
+    .await;
+    println!("#9009: the crate into the opening: {shut:?}");
+    assert_eq!(shut.kind, 1, "{shut:?}");
+    let refused = send_ended(&mut soul, sit(&w, chair, 1, shut.version)).await;
+    println!("#9009: a sit on the shut-in chair: {refused:?}");
+    assert_eq!(refused.kind, 2, "refused: {refused:?}");
+    assert_eq!(refused.reason, sim::slots::PLACE_NO_GROUND, "{refused:?}");
+
+    // The stale no: the crate removed.
+    let (freed, _) = send(
+        &mut creator,
+        edit_batch_intent(&w, actor, 3, shut.version, moved(0, None)),
+    )
+    .await;
+    println!("#9009: the crate removed: {freed:?}");
+    assert_eq!(freed.kind, 1, "{freed:?}");
+    let sat = send_ended(&mut soul, sit(&w, chair, 2, freed.version)).await;
+    println!("#9009: a sit on the freed chair: {sat:?}");
+    assert_eq!(sat.kind, 1, "sat on: {sat:?}");
+}
