@@ -85,17 +85,22 @@ const BEAM_SLOTS = ['beam_low_l', 'beam_high_l', 'beam_low_r', 'beam_high_r'];
  *  told by eye, with the stands, both rows of beams and the 6.1 m frame's carry in view. */
 export const CAMERA6 = { position: [9, 5.5, 39.5], target: [4, 0.8, 28.5], fov: 50 };
 const SIX = ['ada', 'bo', 'cy', 'di', 'ed', 'fy'];
+/** What a kind's entry says of its crew (#9006, its `crew` section): where its carriers and holders stand, and how far
+ *  off a place's line its crew stops to put it in. The numbers below are read from it, as a Soul's client reads them. */
+const entryCrew = (file) => JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/construction', file), 'utf8')).crew;
+const BEAM_CREW = entryCrew('rack_beam.json'), FRAME_CREW = entryCrew('rack_upright.json');
+const metres = (mm) => String(mm / 1000);
 /** Where a beam's carriers stand from its middle (m): 0.34 m inside its end grips, within `part take`'s 0.7 m of
  * their holds (#5067; 1.8 m and 2.2 m were 0.7 m and 1.1 m off and are refused `part.grip-out-of-reach`). Inside the
  * frames' planes (1.448 m from the bay's middle), so a beam's carriers pass between the frames' holders, who stand
  * beyond them, with a body's room to each (#8978: a crew's step is taken only clear of every other body, #8406; beyond
  * the beam's ends, at its own places or 1.45 m out, a carrier walked into a holder and the crew stood until its walk
- * ended `goal-unreachable`). The engine's own rows stand their beam crews here (`two_bays.rs`, `BEAM_END`). */
-export const BEAM_FROM = '0.76';
+ * ended `goal-unreachable`). The engine's own rows stand their beam crews here (`two_bays.rs`, `BEAM_END`), from the beam's `crew.carry_mm`. */
+export const BEAM_FROM = metres(BEAM_CREW.carry_mm[1][2]);
 /** How far off a beam's line in the bay its carriers stand to put it in or take it out (m): at the bay's mouth, clear
  * of the frames' columns, which stand on that line, and of the beam's own place (a carrier standing where the beam goes
  * is refused `site.occupied`), each within a hand's 0.7 m of its end grip. */
-export const BEAM_OUT = '0.45';
+export const BEAM_OUT = metres(BEAM_CREW.put_off_mm);
 /** A beam slot's line from the bay's middle, across its beams (m): the bay's entry (`rack_bay.json`, its beam slots). */
 export const BEAM_LINE = 0.572;
 /** Where a crew's middle stops to put a beam in `slot` of the bay at `[x, z]` (m), as `carry to` takes a point: on the
@@ -105,10 +110,10 @@ export function beamMouth([x, z], slot) {
   return `${+(x + side * (BEAM_LINE + Number(BEAM_OUT))).toFixed(3)},${z}`;
 }
 /** How far off a frame's line its holders stand in the take-down (m), clear of the beam carriers (souls#6998). */
-export const HOLD_OUT = '0.5';
+export const HOLD_OUT = metres(FRAME_CREW.hold_mm[1][2]);
 /** How far from a frame's middle its holders stand while the beams go in (m): 0.4 m past its side grips, clear of the
  *  beam carriers there and within a hand's 0.7 m of the grip. */
-export const HOLD_WIDE = '1.6';
+export const HOLD_WIDE = metres(FRAME_CREW.hold_mm[1][0]);
 
 /** The template's facts with its own rack yard, exported with the Mars map. Nothing is added. → the facts' path */
 export function templateFacts({ template = TEMPLATE, out }) {

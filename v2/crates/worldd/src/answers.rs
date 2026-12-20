@@ -5172,10 +5172,13 @@ impl Clock {
             return;
         };
         let now: Vec<sim::slots::PlaceAt> = b.slots.every_place().cloned().collect();
+        // #9046: until it is back, the acts do not refuse a thing of `touched` on its listing.
+        let sent = touched.clone();
         if q.send(CheckJob::PlaceClasses(Box::new((now, touched))))
             .is_ok()
         {
             self.edit_job_out();
+            self.forms.places_sent(&sent);
         }
     }
 
@@ -12520,6 +12523,7 @@ pub fn start<S: Storage + 'static>(
                         if !changed.is_empty() {
                             c.forms.places_again(c.replica.tree(), &changed);
                         }
+                        c.forms.places_back(false);
                     }
                     // The edit checker's thread ended: what it had is never coming back, so lockstep waits no longer.
                     Event::EditsGone => {
@@ -12533,6 +12537,7 @@ pub fn start<S: Storage + 'static>(
                         );
                         c.outstanding = c.outstanding.saturating_sub(c.edits_out);
                         c.edits_out = 0;
+                        c.forms.places_back(true);
                     }
                     Event::PlaceClassesFailed(why) => {
                         c.faults += 1;

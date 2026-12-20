@@ -90,6 +90,10 @@
    ]
   }
  },
+ "crew": {
+  "carry_mm": [[0, 0, -760], [0, 0, 760]],
+  "put_off_mm": 450
+ },
  "geometry": {
   "bounds_mm": [
    51,
