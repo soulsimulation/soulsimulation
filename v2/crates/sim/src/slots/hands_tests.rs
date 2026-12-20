@@ -1085,37 +1085,39 @@ fn i8935_a_borrowed_two_handed_entry_fills_both_hands() {
     }
 }
 
-/// #8935: the rules a form asks of a hand ([`crate::forms::Forms::rules`]) are built from the world's entries, whose
-/// kinds go by other names (`<kind>@<hash>`) than the world's things; a two-handed crate held still leaves no hand
-/// free by them, as by the world's own rules. Before, they found no kind of the thing's name and counted one hand.
+/// #8935: the rules a form asks of a hand ([`crate::forms::Forms::rules`]) are built from the world's entries. A world
+/// that imported a kind wrote its line without the entry's section 18, so the entry's kind goes by another hash
+/// (`<kind>@<hash>`) than the world's thing: a two-handed joist held still leaves no hand free by the form's rules.
+/// Before, they found no kind of the thing's name and counted one hand.
 #[test]
 fn i8935_a_forms_rules_carry_the_hands_of_a_world_thing() {
     let walker = id(2);
+    let kinds = format!("{KINDS}{{1: \"test:joist\", 2: \"thing\"}}\n");
+    let kinds = parse_kinds(&kinds).expect("the kinds");
     let text = WORLD.replace(
         r#"{1: 10, 2: "test:hound", 3: 9, 4: 1}"#,
-        r#"{1: 10, 2: "test:hound", 3: 9, 4: 1}, {1: 11, 2: "test:crate", 3: 2, 4: 1}"#,
+        r#"{1: 10, 2: "test:hound", 3: 9, 4: 1}, {1: 11, 2: "test:joist", 3: 2, 4: 1}"#,
     );
-    let (tree, world_rules) = load_world(&text);
-    let mut kinds = replica::kinds::Kinds::default();
-    let names = kinds.load(&[(
-        "crate",
-        r#"{1: "test:crate", 2: "thing", 18: {1: "two_hands"}}"#,
+    let (tree, _) = Tree::load(&parse_world(&kinds, &text).expect("the world")).expect("loads");
+    let mut entries = replica::kinds::Kinds::default();
+    let names = entries.load(&[(
+        "joist",
+        r#"{1: "test:joist", 2: "thing", 18: {1: "two_hands"}}"#,
     )]);
-    assert!(kinds.refused().is_empty(), "{:?}", kinds.refused());
+    assert!(entries.refused().is_empty(), "{:?}", entries.refused());
+    let held = tree.node(tree.handle(id(11)).expect("held")).expect("held");
     assert_ne!(
         names[0].as_str(),
-        "test:crate",
-        "the entry's kind goes by its hash"
+        held.kind().as_str(),
+        "the entry's kind goes by another hash than the world's"
     );
     let mut forms = crate::forms::Forms::new();
-    forms.kinds(&kinds);
+    forms.kinds(&entries);
     let all = hands(&families().0);
-    for (what, rules) in [("the world's", &world_rules), ("a form's", forms.rules())] {
-        let left = super::free_hands(&tree, rules, walker, &all);
-        println!(
-            "#8935 {what} rules: {} hand(s) free with the crate held",
-            left.len()
-        );
-        assert!(left.is_empty(), "{what} rules: {left:?}");
-    }
+    let left = super::free_hands(&tree, forms.rules(), walker, &all);
+    println!(
+        "#8935 a form's rules: {} hand(s) free with the joist held",
+        left.len()
+    );
+    assert!(left.is_empty(), "{left:?}");
 }

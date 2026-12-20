@@ -10617,6 +10617,14 @@ mod held_in_hands_tests {
             ))
             .expect("the entries")
         };
+        let named = |kinds: &BTreeMap<String, replica::world_model::Kind>, p: &str| {
+            kinds
+                .keys()
+                .find(|n| plain(n) == p)
+                .expect("the kind")
+                .clone()
+        };
+        let (plank, mug) = (named(&kinds, "test:plank"), named(&kinds, "test:mug"));
         let mut filled = BTreeSet::new();
         for (how, plank) in [
             ("two_hands", Some(2)),
@@ -10627,14 +10635,11 @@ mod held_in_hands_tests {
             held_in_hands(&mut kinds, &entries(how), &mut filled);
             println!(
                 "#8935 entry {how:?}: the plank takes {:?}",
-                kinds["test:plank"].hands
+                kinds[&plank].hands
             );
+            assert_eq!(kinds[&plank].hands, plank, "the plank's entry says {how:?}");
             assert_eq!(
-                kinds["test:plank"].hands, plank,
-                "the plank's entry says {how:?}"
-            );
-            assert_eq!(
-                kinds["test:mug"].hands,
+                kinds[&mug].hands,
                 Some(1),
                 "the mug's own line says one hand"
             );
