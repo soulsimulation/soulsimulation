@@ -1214,6 +1214,110 @@ fn i9005_a_thing_in_a_riders_hand_is_measured_where_its_seat_is_now() {
     assert_eq!(after, (Some(w1()), Some(1)), "still in the rider's hand");
 }
 
+/// #9048: a can left in the lift's cabin seat, with nobody in it.
+fn can_in_the_cabin() -> Id {
+    id(9048)
+}
+
+/// #9048: the test world with the second walker standing by the far stop and a can in the cabin's seat.
+fn second_by_the_far_stop_a_can_in_the_cabin() -> Replica {
+    let mut all: Vec<_> = built()
+        .into_iter()
+        .map(|(parent, c)| match c {
+            Change::Create { node, .. } if node == w2() => {
+                create(w2(), WALKER, ground(), by_the_far_stop_on_foot())
+            }
+            c => (parent, c),
+        })
+        .collect();
+    let (on, mut can) = create(can_in_the_cabin(), CAN, lift(), Vec3::ZERO);
+    if let Change::Create { pose, .. } = &mut can {
+        pose.frame.slot = Some(1);
+        pose.support = Support::Slot;
+    }
+    all.push((on, can));
+    world_of(zone_place(), all)
+}
+
+/// #9048: the test entries with the lift's cabin seat taking two: the can left in it and the first walker, whose
+/// boarding sets the cabin off (a ride's run is laid when it starts).
+fn with_a_cabin_for_two() -> Json {
+    let Json::Obj(mut all) = entries() else {
+        unreachable!("the entries")
+    };
+    let mut set = false;
+    for (kind, entry) in &mut all {
+        if kind.as_str() == LIFT
+            && let Json::Obj(fields) = entry
+            && let Some((_, Json::Obj(slots))) = fields.iter_mut().find(|(k, _)| k == "slots")
+            && let Some((_, Json::Obj(cabin))) = slots.iter_mut().find(|(k, _)| k == "cabin")
+            && let Some((_, most)) = cabin.iter_mut().find(|(k, _)| k == "most")
+        {
+            *most = Json::Int(2);
+            set = true;
+        }
+    }
+    assert!(set, "the lift's cabin seat");
+    Json::Obj(all)
+}
+
+/// #9048: a thing riding in a seat that runs, held by no body (a can left in the lift's cabin seat), is walked to and
+/// reached where the seat's run has it, as intake measures it (#8990). The first walker boards beside the can and the
+/// cabin sets off; it is at its far stop from 12 s to 20 s. The second walker, standing 1.2 m from the seat there, asks
+/// to take the can (a walk to it, then the hand step). It is taken: in the second walker's hand. Before, intake passed
+/// it (measured at the far stop), but the walk went to the seat's still point at the low stop, 4 m off, and the hand
+/// step's reach and arm checks measured it there: refused after intake.
+#[test]
+fn i9048_a_can_in_a_cabin_seat_is_taken_at_the_far_stop() {
+    let made = second_by_the_far_stop_a_can_in_the_cabin;
+    let run = lockstep_kinds(
+        made(),
+        second_walker_by_the_far_stop,
+        Mem::with(Vec::new()),
+        with_a_cabin_for_two(),
+    );
+    assert_eq!(
+        parent(&run.replay_on(made()), can_in_the_cabin()),
+        (Some(lift()), Some(1)),
+        "the can in the cabin's seat"
+    );
+    let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
+    assert_eq!(
+        boarded.map(|b| b.0.map(|_| ())),
+        Some(Ok(())),
+        "boarded beside the can"
+    );
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 255, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let got = asked_by(&run, (w2(), 1), "test:take", can_in_the_cabin(), 260, 380);
+    let after = parent(&run.replay_on(made()), can_in_the_cabin());
+    // where the second walker stood to take it: by the far stop, not by the seat's still point at the low stop
+    let stood = {
+        let r = run.replay_on(made());
+        let t = r.tree();
+        t.node(t.handle(w2()).unwrap())
+            .and_then(|n| n.place())
+            .unwrap()
+            .position
+    };
+    run.stop();
+    println!(
+        "#9048 the second walker takes the can in the cabin at the far stop: {got:?}; the can then in {after:?}"
+    );
+    let (answer, words) = got.expect("the take ended within 6 s");
+    assert_eq!(answer.map(|_| ()), Ok(()), "{words}");
+    assert_eq!(after.0, Some(w2()), "in the second walker's hand");
+    let far = lift_at().z + 4_000_000;
+    assert!(
+        (stood.z - far).abs() <= 1_500_000,
+        "taken from beside the far stop: the second walker at {stood:?}"
+    );
+}
+
 /// #9049: the can that lies in the vessel.
 fn can_in_the_vessel() -> Id {
     id(9049)
