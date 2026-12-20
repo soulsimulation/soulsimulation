@@ -5709,8 +5709,9 @@ mod bucketed_digest_tests {
                 &format!("a row made in field {k}"),
             );
         }
+        // Row 3 of field 2 is id 14, between ids 11 and 17: a new id that keeps the rows in id order (#8967).
         differs(
-            with(&v, 2, |r| r[3] = pair(id(8, 3), Value::Uint(4))),
+            with(&v, 2, |r| r[3] = pair(id(7, 15), Value::Uint(4))),
             "a row's id",
         );
         let mut m = map(&v).unwrap().clone();
