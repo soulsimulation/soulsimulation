@@ -104,7 +104,9 @@
 //! clock and its watchdog start, so each later checkpoint and each tick's state hash hash only what changed (K20).
 //! **Lockstep** ([`Config::lockstep`]) runs the same loop on a clock the caller moves ([`Event::RunTo`]) and waits for
 //! every check, and for the checkers' copy to stand at the live version, before a tick, so a run fed the same inputs
-//! at the same ticks writes the same log: how K12's replay is checked on the real loop.
+//! at the same ticks writes the same log: how K12's replay is checked on the real loop. Within a tick, which copy a
+//! check reads follows from the tick alone (#8822): a first check reads the copy out as the tick began, pinned to it
+//! as it is sent; a re-check, and every job the edit checker is given, waits for the tick's own copy to be out.
 //!
 //! **Measures** (O4, #2694, `crate::measures`): each act carries its stamps from the socket to its answer, each
 //! tick times the loop's own phases above ([`measures::PHASES`]), and every queue its oldest item; the answers thread
