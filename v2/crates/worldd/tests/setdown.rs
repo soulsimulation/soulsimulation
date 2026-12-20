@@ -2557,6 +2557,22 @@ mod makes {
         let back = format!("stand at ({}, {}) mm", s.x / 1000, s.z / 1000);
         assert_eq!(stand.clause(true), back);
         assert!(r.detail.contains(&back), "{}", r.detail);
+        // #8833: had it stood on a floor that is not the open ground, the fact is that floor and the point in its
+        // frame, and the words name the floor and give the height.
+        let mut c = c;
+        c.stood = Some((id(22), Vec3::new(1_250_000, 400_000, -3_000)));
+        c.open = false;
+        let t = worldd::setdown::near(tree, &c, off).expect_err("it walked away");
+        let stand = t.place.as_ref().expect("the place it stood").stand;
+        assert_eq!(
+            (stand.on, stand.at),
+            (id(22), [1_250_000, 400_000, -3_000])
+        );
+        let on = format!(
+            "; next: stand at (1250, 400, -3) mm on {}, then ask again",
+            replica::world_model::show(id(22))
+        );
+        assert!(t.refusal.detail.ends_with(&on), "{}", t.refusal.detail);
 
         // On a table that takes things, the table moved 3 m since and the body not: it is told only to ask again.
         let on_table = |dx: i64| {

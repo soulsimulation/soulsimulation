@@ -1657,7 +1657,7 @@ pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoPlan {
     Refused(Refusal),
-    Far(Far),
+    Far(Box<Far>),
 }
 
 /// A place chosen out of the body's reach (#8798, #8833): the refusal's words up to its next step, where the body
@@ -1753,7 +1753,7 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
     if let Some(r) = &a.reach {
         let far = choice.gap(tree, a.body, r.from)?;
         if far > r.um {
-            return Err(NoPlan::Far(Far {
+            return Err(NoPlan::Far(Box::new(Far {
                 words: format!(
                     "{} mm to where it would be put down, reach {} mm",
                     mm(far),
@@ -1761,7 +1761,7 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
                 ),
                 stand: walk_to(w, a, r, &choice, &what),
                 about: choice.chosen.parent,
-            }));
+            })));
         }
     }
     let Choice {
