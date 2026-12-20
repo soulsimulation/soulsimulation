@@ -242,7 +242,11 @@ fn i8880_a_kept_hand_survives_a_restart_and_is_played() {
     assert!(back.starts_with("no_room: "), "{back}");
     g.ok(0, "test:sit_back_in", 400);
     assert!(seated(&g.now(), member(0)), "seated");
-    assert_eq!(held_by(&g.now(), member(0)), vec![kept], "with the one hand it holds");
+    assert_eq!(
+        held_by(&g.now(), member(0)),
+        vec![kept],
+        "with the one hand it holds"
+    );
     assert_eq!(cards(&g.now()), (52, 0, [2, 0, 0]), "and nothing dealt");
     g.ok(0, "test:deal", 20);
     for left in [1, 0] {

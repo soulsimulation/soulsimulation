@@ -66,7 +66,7 @@ pub const NEEDS: [&str; 14] = [
 ];
 
 /// The closed list of reasons a verdict of `no` names (`link_full` comes from working out effects, not a need).
-pub const REASONS: [&str; 18] = [
+pub const REASONS: [&str; 19] = [
     "field_differs",
     "slot_taken",
     "out_of_reach",
@@ -2580,7 +2580,10 @@ impl<'a> Rules<'a> {
         let Some(kind) = n.get("holds_none").and_then(Value::str) else {
             return Outcome::No(self.bad(i, "malformed_need", vec![]));
         };
-        if ["free", "empty", "holds"].iter().any(|k| n.get(k).is_some()) {
+        if ["free", "empty", "holds"]
+            .iter()
+            .any(|k| n.get(k).is_some())
+        {
             return Outcome::No(self.bad(i, "malformed_need", vec![]));
         }
         let plain = |k: &str| k.split('@').next().unwrap_or(k).to_owned();
@@ -2628,7 +2631,11 @@ impl<'a> Rules<'a> {
             let forms = entry.get("forms");
             let current = js_text(self.act.get("form"));
             let mut instead = Value::Null;
-            for name in if moves.is_empty() { Vec::new() } else { sorted(forms) } {
+            for name in if moves.is_empty() {
+                Vec::new()
+            } else {
+                sorted(forms)
+            } {
                 let Some(f) = has(forms, name) else { continue };
                 if name == current
                     || f.get("starts").and_then(Value::str) != Some("act")
@@ -3147,7 +3154,10 @@ impl<'a> Rules<'a> {
     /// as the effect moves it: every thing of that kind in its hands with the field, in the target's unit, counts as one
     /// amount above its least. `room` refuses a move that would not fit whole, so nothing is moved in part. `None`: met.
     fn held_moves(&mut self, i: i128, e: &Value, enough: bool) -> Option<Outcome> {
-        let kind = e.get("from").and_then(|f| f.get("held")).and_then(Value::str);
+        let kind = e
+            .get("from")
+            .and_then(|f| f.get("held"))
+            .and_then(Value::str);
         let field = e.get("field").and_then(Value::str).unwrap_or("").to_owned();
         let Some(kind) = kind.filter(|_| {
             e.get("into").and_then(Value::str) == Some("this") && e.get("into_field").is_none()
@@ -3169,9 +3179,12 @@ impl<'a> Rules<'a> {
             return Some(Outcome::No(self.bad(i, "no_such_field", at(self))));
         };
         if !self.sees(audience_of(entry, &field, Some(into_def))) {
-            return Some(Outcome::Unknown(self.unknown(i, &this_id, "field", &field, false)));
+            return Some(Outcome::Unknown(
+                self.unknown(i, &this_id, "field", &field, false),
+            ));
         }
-        let there = whole(has(this.and_then(|t| t.get("fields")), &field).or(into_def.get("default")));
+        let there =
+            whole(has(this.and_then(|t| t.get("fields")), &field).or(into_def.get("default")));
         let Some(there) = there.filter(|v| *v >= 0) else {
             return Some(Outcome::No(self.bad(i, "not_whole_number", at(self))));
         };
@@ -3210,14 +3223,20 @@ impl<'a> Rules<'a> {
             }) else {
                 continue;
             };
-            let Some(v) = whole(has(node.and_then(|n| n.get("fields")), &field).or(def.get("default")))
+            let Some(v) =
+                whole(has(node.and_then(|n| n.get("fields")), &field).or(def.get("default")))
             else {
                 continue;
             };
             if !self.sees(audience_of(held_entry, &field, Some(def))) {
-                return Some(Outcome::Unknown(self.unknown(i, id, "field", &field, false)));
+                return Some(Outcome::Unknown(
+                    self.unknown(i, id, "field", &field, false),
+                ));
             }
-            self.push(format!("{id}/field/{}", js_text(def.get("n"))), Value::Int(v));
+            self.push(
+                format!("{id}/field/{}", js_text(def.get("n"))),
+                Value::Int(v),
+            );
             let least = whole(def.get("min")).unwrap_or(0);
             total = total.saturating_add((v - least).max(0));
         }
