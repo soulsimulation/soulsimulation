@@ -670,6 +670,12 @@ impl Client {
                         println!("refused {}: {d}", t.as_str());
                         REFUSED.with(|r| *r.borrow_mut() = d);
                     }
+                    // #8833: its place to stand, the fact beside the words (field 9), when it carries one.
+                    let stand = a.get(&9).map(|v| {
+                        replica::intents::Stand::from_value(v)
+                            .unwrap_or_else(|| panic!("field 9 is a place to stand: {v:?}"))
+                    });
+                    STAND.with(|s| s.set(stand));
                     Err(t.as_str().to_owned())
                 }
                 other => panic!("a refusal: {other:?}"),
@@ -1036,6 +1042,26 @@ fn a2_refusals_leave_the_thing_held_and_two_hands_are_counted() {
     run.stop();
 }
 
+thread_local! {
+    /// #8833: the place to stand the last refusal carried, if it carried one.
+    static STAND: std::cell::Cell<Option<replica::intents::Stand>> = const { std::cell::Cell::new(None) };
+}
+
+/// #8833: the place to stand the last refusal carried as a fact, which its words say too: on the open ground, to
+/// be asked again from.
+fn stand_fact(what: &str) -> replica::intents::Stand {
+    let s = STAND
+        .with(std::cell::Cell::get)
+        .unwrap_or_else(|| panic!("{what}: a place to stand as a fact"));
+    let words = REFUSED.with(|r| r.borrow().clone());
+    assert_eq!((s.on, s.again), (ground(), true), "{what}");
+    assert!(
+        words.ends_with(&format!("; next: {}, then ask again", s.clause(true))),
+        "{what}: the words say the fact's own point: {words}"
+    );
+    s
+}
+
 /// #8798: the point the last refusal names to walk to, µm.
 fn named_point() -> (i64, i64) {
     let words = REFUSED.with(|r| r.borrow().clone());
@@ -1076,6 +1102,9 @@ fn i8798_a_thing_is_put_down_only_within_reach() {
         assert_eq!(down, Err("out-of-reach".to_owned()), "{w}");
         assert_eq!(at(&run.replay(), vessel()), held, "{w}: still in the hand");
         named_point();
+        // #8833: and as a fact.
+        let s = stand_fact(w);
+        println!("#8833 {w}, from 15 m: field 9 {s:?}");
     }
     let text = |w: &str| Value::Bytes(w.as_bytes().to_vec());
     let put = a.act(
@@ -1089,11 +1118,18 @@ fn i8798_a_thing_is_put_down_only_within_reach() {
     );
     assert_eq!(put, Err("out-of-reach".to_owned()), "a body's own put");
     assert_eq!(at(&run.replay(), vessel()), held, "still in the hand");
-    // From the point named, the same words.
-    let (x, z) = named_point();
-    walk_to(&mut a, x, z);
+    println!("#8833 a body's own put: field 9 {:?}", STAND.with(std::cell::Cell::get));
+    // From the place the refusal gives as a fact (#8833), walked to as it stands with no word read, the same words.
+    let again = a.act(SET_DOWN, Some(vessel()), by("next_to", crate_()));
+    assert_eq!(again, Err("out-of-reach".to_owned()));
+    let s = stand_fact("next_to, asked again");
+    let v =
+        |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
+    let to = Value::Array(s.at.iter().map(|n| v(*n)).collect());
+    a.act("eden:walk", Some(s.on), p(&[(1, to)]))
+        .expect("walks to the place the fact names");
     a.act(SET_DOWN, Some(vessel()), by("next_to", crate_()))
-        .expect("put down from the point named");
+        .expect("put down from the place named");
     let down = at(&run.replay(), vessel());
     assert_eq!(down.0, Some(ground()), "on the open ground");
     let me = track(&run, body).last().copied().expect("where it stands");
@@ -2346,6 +2382,7 @@ mod makes {
                 &BTreeMap::new(),
                 Vec::new(),
             )
+            .map_err(replica::effects::Told::words_only)
         }
     }
 
@@ -2369,7 +2406,10 @@ mod makes {
             let c = h.put_from(here, who, &[], &entries);
             let c = c.unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
             let off = Vec3::new(s.x + 4_000_000, 0, s.z);
-            let r = worldd::setdown::near(h.copy.tree(), &c, off).expect_err("it left");
+            let t = worldd::setdown::near(h.copy.tree(), &c, off).expect_err("it left");
+            // #8833: the place it stood is a fact too; one that sat is given none.
+            assert_eq!(t.place.is_some(), !sits);
+            let r = t.words_only();
             println!("#8827 sat {sits}: {}", r.detail);
             assert_eq!(r.detail.contains("next: walk nearer"), sits, "{}", r.detail);
             assert_eq!(r.detail.contains("next: stand at ("), !sits, "{}", r.detail);
@@ -2501,10 +2541,18 @@ mod makes {
             .expect("it still stands there");
         let s = spot();
         let off = Vec3::new(s.x + 3_000_000, 0, s.z);
-        let r = worldd::setdown::near(tree, &c, off).expect_err("it walked away");
-        println!("#8798 {}: {}", r.name, r.detail);
+        let t = worldd::setdown::near(tree, &c, off).expect_err("it walked away");
+        // #8833: where it stood, as a fact: the node it stood on and the point in its frame, which the words say.
+        let stand = t.place.as_ref().expect("the place it stood").stand;
+        let r = t.words_only();
+        println!("#8798 {}: {}; #8833 {stand:?}", r.name, r.detail);
         assert_eq!(r.name, "out-of-reach");
+        assert_eq!(
+            (stand.on, stand.at[0], stand.at[2], stand.again),
+            (ground(), s.x, s.z, true)
+        );
         let back = format!("stand at ({}, {}) mm", s.x / 1000, s.z / 1000);
+        assert_eq!(stand.clause(true), back);
         assert!(r.detail.contains(&back), "{}", r.detail);
 
         // On a table that takes things, the table moved 3 m since and the body not: it is told only to ask again.
@@ -2524,6 +2572,7 @@ mod makes {
             .expect("neither moved");
         let moved = on_table(3_000_000);
         let r = worldd::setdown::still_near(moved.copy.tree(), &Json::Null, None, &c, 1_000_000)
+            .map_err(replica::effects::Told::words_only)
             .expect_err("its place went with the table");
         println!("#8798 {}: {}", r.name, r.detail);
         assert_eq!(r.name, "out-of-reach");
@@ -2544,6 +2593,7 @@ mod makes {
             .expect("it did not move");
         let s = spot();
         let r = worldd::setdown::near(tree, &c, Vec3::new(s.x - 10, 0, s.z))
+            .map_err(replica::effects::Told::words_only)
             .expect_err("10 um past the edge, as it is written");
         assert_eq!(r.name, "out-of-reach");
         let r = h

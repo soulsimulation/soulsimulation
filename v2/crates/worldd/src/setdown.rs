@@ -27,12 +27,12 @@
 //! Not here: walking to the spot (a move's), the form that asks for a make (#6520), a thing's lifetime (F10).
 
 use replica::apply::Replica;
-use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Refusal, Rest};
+use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Refusal, Rest, Told};
 use std::collections::BTreeMap;
 
 use replica::encode::{Name, Value};
 use replica::ids::{Id, Minter};
-use replica::intents::{Intent, Target};
+use replica::intents::{Intent, Stand, Target};
 use replica::kinds::Kinds;
 use replica::kinds::place::{Facing, Outlines, Word};
 use replica::kinds::sizes::Size;
@@ -199,9 +199,12 @@ pub struct Checked {
     pub outline: Vec<sim::activity::carry::Quad>,
     /// The height of the floor or ground it goes onto, in `parent`'s frame (`e4::SetDown::rest`).
     pub rest: Option<i64>,
-    /// Where the body stood when it was chosen, on the open ground's plan: where a body that walked away since is sent
-    /// back to. None for one that sat or lay.
-    pub stood: Option<Vec3>,
+    /// Where the body stood when it was chosen (#8833: the node it stood on and the point in that node's frame, so the
+    /// words and the fact come from one place): where a body that walked away since is sent back to. None for one that
+    /// sat or lay.
+    pub stood: Option<(Id, Vec3)>,
+    /// Whether that node is the open ground, where the words give the plan alone.
+    pub open: bool,
 }
 
 /// The ask of intent `id` driving `body`: its thing, words and facing, or the reason it is not one.
@@ -444,7 +447,7 @@ pub fn check(
     bodies: &[Who],
     classes: &BTreeMap<Id, Size>,
     souls: Vec<Who>,
-) -> R<Checked> {
+) -> Result<Checked, Told> {
     let town = town.ok_or_else(|| refusal("setdown.no-ground", "the zone has no open ground"))?;
     let pose = bodies.iter().find(|w| w.body == a.body).map(|w| w.pose);
     // Whether it stands: a seat it was in is no point to send it back to (#8827).
@@ -453,6 +456,7 @@ pub fn check(
         None => placed(copy.tree(), a.body)?.0.slot.is_none(),
     };
     let tree = standing(copy, entries, a.body, pose, a.at)?;
+    let open = town.ground;
     let hand = tree
         .handle(a.thing)
         .and_then(|h| tree.node(h))
@@ -493,8 +497,10 @@ pub fn check(
             header,
             mint,
         };
-        e4::plan(&mut w, &ask, a.at)
-    })?;
+        e4::plan_told(&mut w, &ask, a.at)
+    });
+    // #8833: a place out of reach, with where to stand for it as a fact beside the words.
+    let planned = planned.map_err(|n| far_told(n, open))?;
     // Judged as the body's: G2's bodies name their Soul by its body (`crate::buildsafe`), so the holder's own thing is
     // not counted in use by it.
     let part = e4::part(
@@ -514,7 +520,7 @@ pub fn check(
         .map_err(|e| refusal("setdown.unsafe-check", e))?;
     // A set-down makes no joint: no pair is set aside as joined.
     if let Some(o) = safety::refused(&found, |_| false) {
-        return Err(refusal(safety::OVERLAPS, o.text()));
+        return Err(refusal(safety::OVERLAPS, o.text()).into());
     }
     Ok(Checked {
         thing: a.thing,
@@ -528,13 +534,38 @@ pub fn check(
         reach,
         outline: planned.outline,
         rest: planned.rest,
-        stood: stands
-            .then(|| {
-                let (floor, ground) = (tree.handle(frame.node)?, tree.handle(town.ground)?);
-                xform_to(&tree, floor, ground).ok()?.point(position).ok()
-            })
-            .flatten(),
+        stood: stands.then_some((frame.node, position)),
+        open: frame.node == open,
     })
+}
+
+/// #8833: why [`check`] planned nothing, as its asker is answered it: a place out of reach names where to stand for it
+/// in the words and as a fact, the node and the point in its frame; `open` is the open ground, where the words give
+/// the plan alone.
+fn far_told(n: e4::NoPlan, open: Id) -> Told {
+    let f = match n {
+        e4::NoPlan::Refused(r) => return r.into(),
+        e4::NoPlan::Far(f) => f,
+    };
+    let before = format!("{}; next: ", f.words);
+    match f.stand {
+        Some((node, p, _)) => Told::at(
+            "out-of-reach",
+            &before,
+            (
+                Stand {
+                    on: node,
+                    at: [p.x, p.y, p.z],
+                    again: true,
+                },
+                node == open,
+            ),
+            ", then ask again",
+            e4::WALK_NEARER,
+            Some(f.about),
+        ),
+        None => refusal("out-of-reach", format!("{before}{}", e4::WALK_NEARER)).into(),
+    }
 }
 
 /// Where the tree has `body`: its frame and its position there.
@@ -853,7 +884,7 @@ pub fn still_near(
     bodies: Option<&crate::bodies::Bodies>,
     c: &Checked,
     at: Micros,
-) -> R<()> {
+) -> Result<(), Told> {
     let now = bodies
         .and_then(|b| b.runner.controller.body(c.body))
         .map(|b| (b.pose.frame, b.pose.position));
@@ -871,32 +902,41 @@ pub fn still_near(
 }
 
 /// [`still_near`] for a body at root point `from`, on the floor the tree has it on.
-pub fn near(tree: &Tree, c: &Checked, from: Vec3) -> R<()> {
+pub fn near(tree: &Tree, c: &Checked, from: Vec3) -> Result<(), Told> {
     near_on(tree, c, c.body, from)
 }
 
 /// [`near`] for a body in node `on` (its floor is read from it, `e4::floor_under`).
-fn near_on(tree: &Tree, c: &Checked, on: Id, from: Vec3) -> R<()> {
+fn near_on(tree: &Tree, c: &Checked, on: Id, from: Vec3) -> Result<(), Told> {
     let far = e4::gap(tree, c.parent, &c.outline, c.rest, on, from)?;
     if far <= c.reach.um {
         return Ok(());
     }
-    let next = match c.stood {
-        _ if from == c.reach.from => "ask again".to_owned(),
-        Some(p) => format!(
-            "stand at ({}, {}) mm, then ask again",
-            p.x / 1000,
-            p.z / 1000
+    let before = format!(
+        "{} is now {} mm from where it would be put down, reach {} mm; next: ",
+        show(c.body),
+        e4::mm(far),
+        c.reach.um / 1000
+    );
+    let words = |next: &str| Told::from(refusal("out-of-reach", format!("{before}{next}")));
+    Err(match c.stood {
+        _ if from == c.reach.from => words("ask again"),
+        // #8833: the place it stood, a fact beside the words.
+        Some((node, p)) => Told::at(
+            "out-of-reach",
+            &before,
+            (
+                Stand {
+                    on: node,
+                    at: [p.x, p.y, p.z],
+                    again: true,
+                },
+                c.open,
+            ),
+            ", then ask again",
+            e4::WALK_NEARER,
+            Some(c.parent),
         ),
-        None => "walk nearer to that place, then ask again".to_owned(),
-    };
-    Err(refusal(
-        "out-of-reach",
-        format!(
-            "{} is now {} mm from where it would be put down, reach {} mm; next: {next}",
-            show(c.body),
-            e4::mm(far),
-            c.reach.um / 1000
-        ),
-    ))
+        None => words(e4::WALK_NEARER),
+    })
 }

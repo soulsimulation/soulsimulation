@@ -418,7 +418,7 @@ pub enum Event {
     Worn(Box<(WearRequest, R<sim::mover::Body>)>),
     /// A set-down checked off the clock thread by the edit checker's thread (E4's caller, #3604), with the walkers'
     /// maps prepared from its part when it changes what walkers go round, or its refusal.
-    SetDown(Box<(Id, R<SetDownChecked>)>),
+    SetDown(Box<(Id, Result<SetDownChecked, Told>)>),
     /// A form's things made where its body stands, placed off the clock by the edit checker's thread (#6520), or its
     /// refusal: handed to the forms at the next tick (`Acts::made`).
     Made(Box<(acts::MakeKey, R<crate::setdown::CheckedMakes>)>),
@@ -1995,7 +1995,7 @@ struct Clock {
     edits: Option<EditQueue>,
     editing: bool,
     /// Set-downs checked since the last tick, committed (or refused) at the next (#3604).
-    set_down: Vec<(Id, R<SetDownChecked>)>,
+    set_down: Vec<(Id, Result<SetDownChecked, Told>)>,
     /// Forms' things made where the body stands, placed since the last tick, handed to the forms at the next (#6520).
     made: Vec<(acts::MakeKey, R<crate::setdown::CheckedMakes>)>,
     /// #7820: form runs' entries that move a thing walkers go round, by intent, held until the walkers' maps are
@@ -4326,7 +4326,7 @@ impl Clock {
         let mut kept = Vec::new();
         for (id, checked) in std::mem::take(&mut self.set_down) {
             let mut checked = checked;
-            let mut keep = |c: &mut R<SetDownChecked>| {
+            let mut keep = |c: &mut Result<SetDownChecked, Told>| {
                 if let Ok((_, Some(maps))) = c {
                     kept.push(std::mem::take(&mut maps.surfaces));
                 }
@@ -4335,7 +4335,7 @@ impl Clock {
                 keep(&mut checked);
                 continue;
             };
-            let (actor, sequence) = (o.actor, o.sequence);
+            let (actor, sequence, asker) = (o.actor, o.sequence, o.body);
             if expired(o.expiry, now) {
                 keep(&mut checked);
                 self.end(id, |c| c.refusal(actor, sequence, "intent.expired"));
@@ -4392,9 +4392,11 @@ impl Clock {
                     }),
                     _ => write(),
                 };
-                done.map_err(|r| Refusal {
-                    name: r.name,
-                    detail: r.detail,
+                done.map_err(|r| {
+                    Told::from(Refusal {
+                        name: r.name,
+                        detail: r.detail,
+                    })
                 })
             });
             match done {
@@ -4416,7 +4418,8 @@ impl Clock {
                         names: BTreeMap::new(),
                     });
                 }
-                Err(r) => self.end(id, |c| c.refused(actor, sequence, &r)),
+                // #8833: with the place to stand its refusal names, when it names one.
+                Err(t) => self.end(id, |c| c.told(actor, sequence, asker, &t)),
             }
         }
         if !kept.is_empty()
@@ -12572,14 +12575,14 @@ fn edit_checker(
                         let copy = publisher.wait_for(needed, Duration::from_secs(1));
                         let ground = buildsafe::open_ground(&copy);
                         let checked = match &mut set_downs {
-                            _ if late || copy.version() < needed => Err(Refusal {
+                            _ if late || copy.version() < needed => Err(Told::from(Refusal {
                                 name: "edit.stale",
                                 detail: if late {
                                     "the bodies at the job's tick were not built in time".into()
                                 } else {
                                     "the published copy has not reached the map basis".into()
                                 },
-                            }),
+                            })),
                             Some((rules, mint)) => {
                                 let souls = buildsafe::souls(&copy, &kinds);
                                 let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
@@ -12589,10 +12592,10 @@ fn edit_checker(
                                     &a, &copy, &entries, t, rules, mint, &bodies, classes, souls,
                                 )
                             }
-                            None => Err(Refusal {
+                            None => Err(Told::from(Refusal {
                                 name: "setdown-off",
                                 detail: String::new(),
-                            }),
+                            })),
                         };
                         let checked = checked.and_then(|c| {
                             let maps = match (&snapshot.map, c.walk) {

@@ -1124,10 +1124,17 @@ pub fn mm(um: i64) -> i64 {
 const SPARE: i64 = skills::route::AT_GOAL;
 
 /// A point the body may walk to from which the same words choose the place `c` again, within reach wherever a walk to
-/// it ends (#8798): on the open ground's plan, as a move's refusal names one. Tried round the place from the side the
+/// it ends (#8798): the node it stands on there, the point in that node's frame, and the point on the open ground's
+/// plan (#8833: a place on a deck is not said by the plan alone). Tried round the place from the side the
 /// body is on, each by the choice itself made from there, so it is never a guess; `None` when none of them does. The
 /// ground at hand is a standard body's, so a body of another size is named none: it might not stand there.
-fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option<Vec3> {
+fn walk_to(
+    w: &mut World,
+    a: &Ask,
+    r: &Reach,
+    c: &Choice,
+    held: &Held,
+) -> Option<(Id, Vec3, Vec3)> {
     if r.size != Size::Standard {
         return None;
     }
@@ -1210,7 +1217,7 @@ fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option
                 ) < PITCH / 2
                 && again.gap(w.tree, node, root).ok()? <= most
             {
-                return Some(plan);
+                return Some((node, local, plan));
             }
             tried += 1;
             if tried == 12 {
@@ -1649,6 +1656,57 @@ fn mint(m: &mut Minter) -> R<Id> {
 /// `setdown.no-room`, `setdown.unknown-kind` (a thing made of a kind with no outline), `out-of-reach` (the place is
 /// past what the body reaches, when [`Ask::reach`] gives that: #8798), and E2's refusals.
 pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
+    plan_told(w, a, at).map_err(NoPlan::said)
+}
+
+/// Why [`plan_told`] planned nothing: a refusal, or the place out of the body's reach with where to stand for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoPlan {
+    Refused(Refusal),
+    Far(Far),
+}
+
+/// A place chosen out of the body's reach (#8798, #8833): the refusal's words up to its next step, where the body
+/// may stand to reach it (the node, the point in its frame, the point on the open ground's plan; none when no such
+/// point was found), and the node the thing would go into.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Far {
+    pub words: String,
+    pub stand: Option<(Id, Vec3, Vec3)>,
+    pub about: Id,
+}
+
+/// What a place out of reach says when no point to stand at is named.
+pub const WALK_NEARER: &str = "walk nearer to that place, then ask again";
+
+impl From<Refusal> for NoPlan {
+    fn from(r: Refusal) -> NoPlan {
+        NoPlan::Refused(r)
+    }
+}
+
+impl NoPlan {
+    /// The refusal in words alone, the point given on the open ground's plan.
+    pub fn said(self) -> Refusal {
+        match self {
+            NoPlan::Refused(r) => r,
+            NoPlan::Far(f) => Refusal {
+                name: "out-of-reach",
+                detail: match f.stand {
+                    Some((_, _, p)) => format!(
+                        "{}; next: {}, then ask again",
+                        f.words,
+                        replica::intents::stand_words([p.x, 0, p.z], None)
+                    ),
+                    None => format!("{}; next: {WALK_NEARER}", f.words),
+                },
+            },
+        }
+    }
+}
+
+/// [`plan`], a place out of reach given with where to stand for it as a value (#8833).
+pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> {
     let tree = w.tree;
     let (thing, o, now, held) = match &a.what {
         What::Held(t) => {
@@ -1658,7 +1716,7 @@ pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
                 return refuse(
                     "not-held",
                     format!("{} holds no {}", show(a.body), show(*t)),
-                );
+                ).map_err(NoPlan::from);
             }
             let o = outlines_of(w, h).unwrap_or(Outlines {
                 clear: [0, 0],
@@ -1678,7 +1736,7 @@ pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
         }
     };
     if a.word == Word::Facing {
-        return face(w, a, thing, &o, at);
+        return face(w, a, thing, &o, at).map_err(NoPlan::from);
     }
     let feet = if a.word == Word::On {
         on_it(w, a.anchor, thing)?
@@ -1700,22 +1758,15 @@ pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
     if let Some(r) = &a.reach {
         let far = choice.gap(tree, a.body, r.from)?;
         if far > r.um {
-            let next = match walk_to(w, a, r, &choice, &what) {
-                Some(p) => format!(
-                    "; next: stand at ({}, {}) mm, then ask again",
-                    p.x / 1000,
-                    p.z / 1000
-                ),
-                None => "; next: walk nearer to that place, then ask again".to_owned(),
-            };
-            return refuse(
-                "out-of-reach",
-                format!(
-                    "{} mm to where it would be put down, reach {} mm{next}",
+            return Err(NoPlan::Far(Far {
+                words: format!(
+                    "{} mm to where it would be put down, reach {} mm",
                     mm(far),
                     r.um / 1000
                 ),
-            );
+                stand: walk_to(w, a, r, &choice, &what),
+                about: choice.chosen.parent,
+            }));
         }
     }
     let Choice {
