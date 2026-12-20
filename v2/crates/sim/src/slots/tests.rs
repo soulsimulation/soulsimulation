@@ -6106,3 +6106,60 @@ mod leaves_clear {
         );
     }
 }
+
+/// #9082: a sit cut before contact glides back to where its glide on began paced by the straight line it has left to go
+/// back, as a step off is: a walk's time over it and 1.5 times, in whole ticks, so no tick moves the body faster than a
+/// walk. From 806 mm away, cut three quarters of the way through its start-up, the eased glide on has gone most of the
+/// way; timed only by how long it had glided, the way back peaked near 79 mm a tick, over a walk's 70.
+#[test]
+fn i9082_a_sit_cut_at_three_quarters_glides_back_no_faster_than_a_walk() {
+    let place = chair();
+    let point = Vec3::new(0, place.height, 0);
+    let mut w = world_with(place, point, -5_000, 800_000);
+    (w.flat, w.served) = (true, true);
+    let b = w.bodies[0];
+    let from = w.c.body(b).expect("a body").pose.position;
+    let n = w.sit(&[0], &mv("souls:sit"))[0].1.clone().expect("sits");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    let cut_at = contact * 3 / 4 / super::TICK * super::TICK;
+    let (dt, mut t) = (super::TICK, 0);
+    while t < cut_at {
+        t += dt;
+        assert!(w.c.step(&w.floors, dt, t).refused.is_empty());
+    }
+    let cut = w.c.body(b).expect("a body").pose.position;
+    w.slots.cancel(
+        &mut w.c,
+        &mut w.due,
+        &mut w.moves,
+        &w.floors,
+        b,
+        n,
+        t,
+        Name::new("test:cut").expect("a name"),
+    );
+    assert_eq!(w.slots.spot_of(b), None, "not seated");
+    let len =
+        (i128::from(cut.x - from.x).pow(2) + i128::from(cut.z - from.z).pow(2)).isqrt() as i64;
+    assert!(len > 500_000, "most of the way on: {len} µm back");
+    let end = t + super::step_off_time(len) + 10 * dt;
+    let most = crate::gaits::WALK.speed * dt / 1_000_000 + 1_000;
+    let mut last = cut;
+    while t < end {
+        t += dt;
+        assert!(w.c.step(&w.floors, dt, t).refused.is_empty());
+        let p = w.c.body(b).expect("a body").pose.position;
+        let step =
+            (i128::from(p.x - last.x).pow(2) + i128::from(p.z - last.z).pow(2)).isqrt() as i64;
+        assert!(
+            step <= most,
+            "{step} µm in one tick at {t}, a walk is {most}"
+        );
+        last = p;
+    }
+    assert_eq!(
+        (last.x, last.z),
+        (from.x, from.z),
+        "back where its glide on began"
+    );
+}
