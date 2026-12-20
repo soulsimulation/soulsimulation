@@ -1198,6 +1198,65 @@ impl Writer {
     }
 }
 
+/// How long, in world time, the public pointer may stand still before the world says what holds it (#9104).
+pub const HELD_SAY_US: Micros = 10_000_000;
+
+/// Why a still world's public pointer does not move on (#9104), as [`PublicWriter::idle`] finds it: each but the last
+/// clears with time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// A half second is open: its time, or how far the world has handed its records (`reached`), not yet past.
+    Open,
+    /// The part writer has a step waiting or at hand (#8092).
+    Writing,
+    /// The published state is not the world's public state, with nothing open or waiting: no record will make them
+    /// one, so the pointer stays where it is until the next part (`stream-still-differs`).
+    Differs,
+}
+
+impl Hold {
+    pub fn name(self) -> &'static str {
+        match self {
+            Hold::Open => "stream-open",
+            Hold::Writing => "stream-writing",
+            Hold::Differs => "stream-still-differs",
+        }
+    }
+}
+
+/// Since when, in world time, the public pointer has stood still, and what was last said of it (#9104).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HeldBack {
+    /// World time it stood still from, and the newest part's end then.
+    since: Option<(Micros, Option<Micros>)>,
+    said: Option<Hold>,
+}
+
+impl HeldBack {
+    /// The pointer moved on (a quiet pointer written, or a newer part): nothing holds it.
+    pub fn moved(&mut self) {
+        *self = HeldBack::default();
+    }
+
+    /// Held by `why` at world time `now`, the newest part ending at `newest`: the words to say, once per reason, when it
+    /// has stood still for [`HELD_SAY_US`].
+    pub fn held(&mut self, why: Hold, now: Micros, newest: Option<Micros>) -> Option<String> {
+        if self.since.is_some_and(|(_, n)| n != newest) {
+            self.moved();
+        }
+        let (since, _) = *self.since.get_or_insert((now, newest));
+        if now.saturating_sub(since) < HELD_SAY_US || self.said == Some(why) {
+            return None;
+        }
+        self.said = Some(why);
+        Some(format!(
+            "worldd: the public stream is held back: {} for {} ms of world time, its newest part ending at {newest:?}",
+            why.name(),
+            now.saturating_sub(since) / 1000
+        ))
+    }
+}
+
 fn mapping_at(time: &[TimeEffect], real: Micros) -> Option<Mapping> {
     time.iter().rev().find_map(|t| match t {
         TimeEffect::Mapping(m) if m.real_us <= real => Some(*m),
@@ -1486,6 +1545,8 @@ pub struct PublicWriter<S> {
     /// the published version and part count then (#3603). While all three stand nothing new can be public, so the
     /// whole tree is not projected again: on full Eden one projection is about 170 ms, and idle runs every 20 ms.
     still_at: Option<(u64, u64, u64)>,
+    /// What keeps a still world's pointer from moving on, said once it has for [`HELD_SAY_US`] (#9104).
+    held_back: HeldBack,
     /// The world time the joint activities were last counted at (#6808, [`PublicWriter::activities`]).
     counted_at: Option<Micros>,
     /// While [`PublicWriter::sleep`] writes its pointer: the next due change's world time, or none (#2731).
@@ -2749,6 +2810,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             held_at: None,
             cut_at: None,
             still_at: None,
+            held_back: HeldBack::default(),
             counted_at: None,
             asleep: None,
             quiet_from: None,
@@ -5330,7 +5392,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             self.flush()?;
         }
         if !self.records.is_empty() {
-            return Ok(false);
+            return Ok(self.held_by(Hold::Open, world));
         }
         // Every PUBLIC_QUIET_EVERY_US of world time (rule 11); a sleeping world's pointer is written when asked for.
         let quiet = settled;
@@ -5350,7 +5412,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         // out of date, and the next part waited behind them all (6 still seconds, a part 14 s late). The first idle
         // after the writer is done makes one, up to then; a sleeping world's, its last, is always made.
         if self.asleep.is_none() && self.files.as_ref().is_some_and(FilesThread::busy) {
-            return Ok(false);
+            return Ok(self.held_by(Hold::Writing, world));
         }
         let mut lap = prof::Lap::start();
         let at = (
@@ -5364,14 +5426,23 @@ impl<S: ObjectStore> PublicWriter<S> {
             let current = self.shown(self.canonical.tree())?;
             if !same_but_version(self.player.state(), &current) {
                 lap.mark(11);
-                return Ok(false);
+                return Ok(self.held_by(Hold::Differs, world));
             }
             self.still_at = Some(at);
         }
         lap.mark(11);
         self.pointer(Some(quiet))?;
         self.quiet_from = Some(quiet);
+        self.held_back.moved();
         lap.mark(12);
         Ok(true)
+    }
+    /// [`PublicWriter::quiet_now`] held by `why` at world time `now`: said once it has stood still a while (#9104), so
+    /// a stuck stream is seen. → false, nothing written.
+    fn held_by(&mut self, why: Hold, now: Micros) -> bool {
+        if let Some(words) = self.held_back.held(why, now, self.last_to) {
+            eprintln!("{words}");
+        }
+        false
     }
 }

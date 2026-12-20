@@ -7316,3 +7316,47 @@ fn the_started_joint_activities_with_two_members_are_counted_every_ten_seconds()
     assert_eq!(out.activities(real + 12_000_000), None);
     assert_eq!(out.activities(real + 20_000_000), Some(2));
 }
+
+/// #9104: a still world's public pointer that stands still for HELD_SAY_US of world time says what holds it, once per
+/// reason; a newer part or a quiet pointer starts the count again. The hold that clears by no record (the published state
+/// not the world's, nothing open) is named `stream-still-differs`.
+#[test]
+fn i9104_a_held_back_public_pointer_says_why_once() {
+    let mut h = HeldBack::default();
+    assert_eq!(h.held(Hold::Writing, 1_000_000, Some(500_000)), None);
+    assert_eq!(
+        h.held(Hold::Writing, 1_000_000 + HELD_SAY_US - 1, Some(500_000)),
+        None
+    );
+    let said = h
+        .held(Hold::Writing, 1_000_000 + HELD_SAY_US, Some(500_000))
+        .unwrap();
+    assert!(
+        said.starts_with("worldd: the public stream is held back: stream-writing for 10000 ms"),
+        "{said}"
+    );
+    assert_eq!(
+        h.held(Hold::Writing, 30_000_000, Some(500_000)),
+        None,
+        "once"
+    );
+    let said = h.held(Hold::Differs, 31_000_000, Some(500_000)).unwrap();
+    assert!(said.contains("stream-still-differs"), "{said}");
+    // A newer part: it moved, and the count starts again.
+    assert_eq!(h.held(Hold::Differs, 32_000_000, Some(31_500_000)), None);
+    assert_eq!(
+        h.held(
+            Hold::Differs,
+            32_000_000 + HELD_SAY_US - 1,
+            Some(31_500_000)
+        ),
+        None
+    );
+    assert!(
+        h.held(Hold::Differs, 32_000_000 + HELD_SAY_US, Some(31_500_000))
+            .is_some()
+    );
+    // A quiet pointer written: the same.
+    h.moved();
+    assert_eq!(h.held(Hold::Open, 50_000_000, Some(31_500_000)), None);
+}
