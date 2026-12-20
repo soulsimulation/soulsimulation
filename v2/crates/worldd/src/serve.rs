@@ -3011,7 +3011,19 @@ impl Again {
                 name: "history-export",
                 detail: "public object disappeared".into(),
             })?;
-            self.mirrored(&key, &object.bytes, self.pending.newest(&key))?;
+            match self.mirrored(&key, &object.bytes, self.pending.newest(&key)) {
+                // #8923: a bundle of an older format (a fork's observed bundles of format 2, kept under their hash
+                // keys) is not placed and ends nothing: its copy is skipped, with one line; the archive's remake, not
+                // a start, removes it.
+                Err(e) if e.name == "history-format" && key.starts_with("bundles/") => {
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "worldd: the public history skips {key}, a bundle of an older format: {}",
+                        e.detail
+                    );
+                }
+                placed => placed?,
+            }
         }
         self.pending.restored();
         Ok(())
@@ -3698,7 +3710,9 @@ fn archiving(
     }
     std::thread::spawn(move || {
         // The open is the world's start too: its reads are patient (#1960), and tried again until answered (R17).
-        let a = until_answered("the archive", &measures::ARCHIVE, || patiently(&mut open))?;
+        // A refused open is named in health.json too: the archiver is stopped, not still starting.
+        let a = until_answered("the archive", &measures::ARCHIVE, || patiently(&mut open))
+            .inspect_err(|e| measures::ARCHIVE.stopped(&refusal(e.clone())))?;
         // Once open, each of its calls is tried until the store answers it: the archiver never stops on a store out
         // of reach, and parts wait in `rx` meanwhile, in order. Any other refusal still ends it, named in health.json.
         persistently(waits, || archive_parts(a, &mut feed, &text, &closed, &last))
@@ -7887,6 +7901,109 @@ mod tests {
         let due = again();
         due.restore_public().unwrap();
         assert_eq!(listed(), (0, Vec::new()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #8923: a fork's store keeps the observed bundles of format 2 (before the bucketed digest) under their hash
+    /// keys. A start that reads one (a whole copy, or a key missing from the export directory) skips it: the bundle is
+    /// not placed and stays in the store, and the archiver's open goes on, as do its writes.
+    #[test]
+    fn a_start_skips_a_bundle_of_an_older_format() {
+        use replica::history::events::{EventIndex, events_key};
+        use replica::history::{Bundle, WINDOW_LEAST};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("older-bundle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let under = || Under {
+            store: bucket.clone(),
+            prefix: "w/".into(),
+        };
+        let public = dir.join("history");
+        let again = || Again::new(under(), public.clone(), header.stored().to_vec());
+        // A run's keys: the header and an events index, written through the archiver.
+        let run = again();
+        run.put("header", header.stored(), When::Absent).unwrap();
+        let index = |day: i64| {
+            EventIndex {
+                day,
+                hour: None,
+                split: Vec::new(),
+                rows: Vec::new(),
+            }
+            .to_bytes()
+            .unwrap()
+        };
+        run.put(&events_key(20781, None), &index(20781), When::Absent)
+            .unwrap();
+        drop(run);
+        // A bundle of format 2 in the store, as an older worldd stored it: deflate (one stored block) of its bytes.
+        let snapshot = Value::Map([(1, Value::Array(vec![])), (2, Value::Array(vec![]))].into());
+        let now = Bundle::new(
+            header.hash().to_bytes(),
+            59_500_000,
+            WINDOW_LEAST,
+            snapshot,
+            Value::Map(Default::default()),
+        )
+        .unwrap();
+        let Value::Map(mut fields) = decode(now.bytes()).unwrap().value else {
+            panic!("a bundle is a map")
+        };
+        fields.insert(1, Value::Uint(2));
+        fields.insert(7, Value::Map(Default::default()));
+        let body = encode(&Value::Map(fields)).unwrap();
+        assert_eq!(Bundle::read(&body).unwrap_err().name, "history-format");
+        let n = u16::try_from(body.len()).unwrap();
+        let stored: Vec<u8> = [
+            vec![1],
+            n.to_le_bytes().to_vec(),
+            (!n).to_le_bytes().to_vec(),
+            body.clone(),
+        ]
+        .concat();
+        assert_eq!(archive::bundle_body(&stored).unwrap(), body);
+        let old = format!(
+            "bundles/00000000/{:020}-{}",
+            now.start,
+            to_hex(&sha256(&body))
+        );
+        under().put(&old, &stored, When::Absent).unwrap();
+        // A whole copy (no list yet: a fresh export directory) skips it and places the rest.
+        let start = again();
+        start.restore_public().unwrap();
+        assert!(!public.join(&old).exists());
+        assert_eq!(
+            std::fs::read(public.join(events_key(20781, None))).unwrap(),
+            index(20781)
+        );
+        assert_eq!(
+            std::fs::read(public.join("header")).unwrap(),
+            header.stored()
+        );
+        // The archiver goes on: a later write is stored and placed.
+        start
+            .put(&events_key(20782, None), &index(20782), When::Absent)
+            .unwrap();
+        assert_eq!(
+            std::fs::read(public.join(events_key(20782, None))).unwrap(),
+            index(20782)
+        );
+        drop(start);
+        // A start whose list is complete reads the key again (missing from the directory) and skips it again; the
+        // store still holds it: a start deletes nothing.
+        again().restore_public().unwrap();
+        assert!(!public.join(&old).exists());
+        assert_eq!(under().get(&old).unwrap().unwrap().bytes, stored);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
