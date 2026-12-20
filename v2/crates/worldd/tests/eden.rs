@@ -2809,6 +2809,62 @@ fn a_soul_sails_a_marina_sailboat_out_steering_at_the_tiller_and_lands_it() {
     );
 }
 
+/// #8906: a Soul at the helm of a sailboat it steers out over the water (carried on the course its steering gives the
+/// boat, not on a ride's run) is told what a rider of a moving ride is: a set-down asked while the boat sails is
+/// refused `setdown.frame`, under way. Its place is judged before what it holds, so the ask names a thing it does not
+/// hold (the next boat); landed and off on the pontoon again, the same ask is refused for that instead, `not-held`.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i8906_a_set_down_while_a_sailboat_sails_is_refused_as_under_way() {
+    use replica::sky::int;
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let boat = im.nodes[&facts_id(&text, "marina-sailboat-6")];
+    let other = im.nodes[&facts_id(&text, "marina-sailboat-5")];
+    let (served, mut soul, dir) =
+        serve(&facts, "124.0,155.0", "i8906sail", im.nodes["world"].scope());
+    let point = |x: f64, z: f64| {
+        BTreeMap::from([(
+            1,
+            Value::Array(vec![int((x * 1e6) as i64), int((z * 1e6) as i64)]),
+        )])
+    };
+    soul.act("eden:sail", Some(boat), BTreeMap::new())
+        .expect("took the helm from the pontoon");
+    soul.act(
+        "eden:steer",
+        Some(boat),
+        args(&[("toward", other.to_value())]),
+    )
+    .expect("steered at the tiller");
+    soul.act("carrier:steer", Some(boat), point(126.6, 175.0))
+        .expect("steered out");
+    std::thread::sleep(Duration::from_secs(3));
+    let sailing = soul.act("hands:set-down", Some(other), BTreeMap::new());
+    let away = punt_place(&dir, boat);
+    println!("#8906 a set-down while it sails, at {away:?} m: {sailing:?}");
+    soul.act("carrier:land", Some(boat), BTreeMap::new())
+        .expect("landed");
+    let mut off = Err(String::new());
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_secs(3));
+        off = soul.act("eden:rise", None, BTreeMap::new());
+        if off.as_ref().is_ok() || off.as_ref().is_err_and(|e| e != "boarding-frame-away") {
+            break;
+        }
+    }
+    let ashore = soul.act("hands:set-down", Some(other), BTreeMap::new());
+    println!("#8906 off: {off:?}; the same ask on the pontoon: {ashore:?}");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    let (_, az) = away.expect("the boat's course");
+    assert!(az > 158.0, "asked out over the water, at z {az} m");
+    assert_eq!(sailing, Err("setdown.frame".to_owned()), "while it sails");
+    off.expect("got off at its landing");
+    assert_eq!(ashore, Err("not-held".to_owned()), "on the pontoon");
+}
+
 /// A walk to a landform or a region (a range drawn as a line, the sea, the sea's region) goes to
 /// the nearest walkable point at its edge, not to its middle, and ends facing it: a step ahead of the body is nearer
 /// it than the body is. Before, each walk aimed at the shape's middle (out on the sea, the range's ridge) and was

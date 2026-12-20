@@ -878,13 +878,14 @@ fn i8906_a_rider_is_where_its_ride_has_it_after_a_restart_mid_ride() {
             .map(|s| (s.station, s.left / S))
     };
     let speed = |t: &Table, at: i64| t.at(at).expect("on its run").1;
-    // A moment when the cable car stands at its valley station for half a minute more and the wheel stands longer.
+    // A moment when the cable car stands at its valley station for half a minute more and the wheel stands a little
+    // longer (it then turns a step, stands three minutes, and so on: the rider's gondola is aloft a step or two on).
     let step = (0..400_000)
         .map(|s| s * S)
         .find(|s| {
             let at = answers::now() + s;
             left(&runs["cable_car"][&1].1, at).is_some_and(|(k, w)| k == 0 && (30..60).contains(&w))
-                && left(&runs["big_wheel"][&1].1, at).is_some_and(|(_, w)| w >= 80)
+                && left(&runs["big_wheel"][&1].1, at).is_some_and(|(_, w)| (80..110).contains(&w))
         })
         .expect("a moment when both stand");
     let d = scratch("i8906-stepped");
