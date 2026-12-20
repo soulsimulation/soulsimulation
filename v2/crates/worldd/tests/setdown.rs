@@ -2219,6 +2219,7 @@ mod makes {
                 kinds: what.iter().map(|k| self.names[k].clone()).collect(),
                 planned: 0,
                 at: 1_000_000,
+                clock: 1_000_000,
             };
             let bodies = [self.who()];
             let classes = BTreeMap::from([(maker(), size)]);
@@ -2387,6 +2388,7 @@ mod makes {
                 facing: replica::kinds::place::Facing::AsItWas,
                 planned: 0,
                 at: 1_000_000,
+                clock: 1_000_000,
             };
             // The world names a body's Soul by the body itself (`worldd::buildsafe`).
             who.soul = maker();

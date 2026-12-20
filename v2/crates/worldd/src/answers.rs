@@ -4016,11 +4016,14 @@ impl Clock {
             }
             // A Soul puts its held thing down (E4, #3604): checked off the clock thread, committed at a tick.
             (None, None, None, _) if intent.verb.as_str() == crate::setdown::VERB => {
-                match (&self.edits, self.body_of(&intent)) {
-                    (None, _) => Err("setdown-off"),
-                    (Some(_), Err(e)) => Err(e),
-                    (Some(_), Ok(body)) => {
-                        crate::setdown::read(&intent, id, body, self.replica.version(), now)
+                match (self.edits.is_some(), self.body_of(&intent)) {
+                    (false, _) => Err("setdown-off"),
+                    (true, Err(e)) => Err(e),
+                    (true, Ok(body)) => {
+                        // #8906: where its ride has it is read by the clock, not at a tick the world owes.
+                        let clock = self.opened(now);
+                        let planned = self.replica.version();
+                        crate::setdown::read(&intent, id, body, planned, (now, clock))
                             .map(Taken::SetDown)
                     }
                 }
@@ -4102,6 +4105,8 @@ impl Clock {
                 );
             }
             (Some(Ok((thing, word, anchor))), Taken::Form(a)) => {
+                // #8906: where its ride has it is read by the clock, not at a tick the world owes.
+                let clock = self.opened(now);
                 Taken::SetDown(crate::setdown::Ask {
                     id,
                     soul: match intent.actor {
@@ -4115,6 +4120,7 @@ impl Clock {
                     facing: replica::kinds::place::Facing::AsItWas,
                     planned: self.replica.version(),
                     at: now,
+                    clock,
                 })
             }
             (Some(Ok(_)), taken) => taken,
@@ -4514,6 +4520,7 @@ impl Clock {
     /// each is refused at once (`edit.no-checker`); one that places nothing (a world without the engine's rules)
     /// refuses it `setdown-off`.
     fn makes_out(&mut self, now: Micros) {
+        let clock = self.opened(now);
         for (key, pose, kinds) in self.forms.make_asks() {
             let soul = match self.open.get(&key.intent).map(|o| o.actor) {
                 Some(Actor::Soul(s)) => s,
@@ -4527,6 +4534,7 @@ impl Clock {
                 kinds,
                 planned: self.replica.version(),
                 at: now,
+                clock,
             };
             let sent = self
                 .edits
