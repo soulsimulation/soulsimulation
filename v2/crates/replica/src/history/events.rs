@@ -445,8 +445,8 @@ fn change_of_holder(
         crew == Some(to.node)
             || after
                 .links
-                .values()
-                .any(|l| plain(l.ty.as_str()) == MEMBER && l.ends.contains(&to.node))
+                .at(to.node)
+                .any(|(_, l)| plain(l.ty.as_str()) == MEMBER)
     };
     let kind = match soul_of(after, to.node) {
         _ if to.slot.is_none() => SET_DOWN,
@@ -487,13 +487,13 @@ fn carriers(effects: &[Effect], after: &State, load: Id) -> Option<(Option<Id>, 
     Some((fields.get(&1).and_then(|v| read_id(v).ok()), souls))
 }
 
-/// The Soul whose body `node` is.
+/// The Soul whose body `node` is: its first such link in id order, read from the links at `node` (#8851).
 fn soul_of(state: &State, node: Id) -> Option<Id> {
     state
         .links
-        .values()
-        .find(|l| l.ends[0] == node && plain(l.ty.as_str()) == BODY_OF)
-        .map(|l| l.ends[1])
+        .at(node)
+        .find(|(_, l)| l.ends[0] == node && plain(l.ty.as_str()) == BODY_OF)
+        .map(|(_, l)| l.ends[1])
 }
 
 /// Kinds numbered in order of first use.

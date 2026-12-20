@@ -7351,7 +7351,7 @@
      "expect": {
       "verdict": "no",
       "reason": "field_differs",
-      "need": 2,
+      "need": 3,
       "detail": {
        "field": "cards",
        "found": 3,
@@ -7363,6 +7363,10 @@
        "form": "give_back"
       },
       "read": [
+       [
+        "t1/link/1",
+        1
+       ],
        [
         "t1/slot/south",
         0
@@ -7626,7 +7630,7 @@
      "expect": {
       "verdict": "no",
       "reason": "field_differs",
-      "need": 2,
+      "need": 3,
       "detail": {
        "field": "cards",
        "found": 2,
@@ -7638,6 +7642,10 @@
        "form": "give_back"
       },
       "read": [
+       [
+        "t1/link/1",
+        1
+       ],
        [
         "t1/slot/south",
         0
@@ -7768,7 +7776,7 @@
      "expect": {
       "verdict": "no",
       "reason": "field_differs",
-      "need": 2,
+      "need": 3,
       "detail": {
        "field": "cards",
        "found": 2,
@@ -7780,6 +7788,10 @@
        "form": "give_back"
       },
       "read": [
+       [
+        "t1/link/1",
+        1
+       ],
        [
         "t1/slot/south",
         0
@@ -8435,7 +8447,7 @@
      "expect": {
       "verdict": "no",
       "reason": "field_differs",
-      "need": 2,
+      "need": 3,
       "detail": {
        "field": "cards",
        "found": 2,
@@ -8447,6 +8459,10 @@
        "form": "give_back"
       },
       "read": [
+       [
+        "t1/link/1",
+        1
+       ],
        [
         "t1/slot/south",
         0

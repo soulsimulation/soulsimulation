@@ -21,7 +21,8 @@ import { kindEntry } from './kind-entries.ts';
 import { KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
 import { localIsoAt } from './source/sky-record.ts';
 import type { Fields } from './source/kinds-state.ts';
-import { thingState } from './world-state.ts';
+import { isBody, mul, rotate, thingState } from './world-state.ts'; // (#8874: one copy of each, out of this chunk)
+import { doingOf, nameOf, WOUND, type Doing, type Wound } from './doing.ts';
 import { heldValue, type HeldEntry, type HeldSet, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 
 /** What the reader's worker posts (v2/web/src/source/source.ts: NodeRec, PartRec, Pointer; only the fields read here). */
@@ -122,37 +123,10 @@ type TurnLine = { type: 'edge'; conversation: string; tick: number; at: number }
 
 /** One Soul as the old page's card shows it (B3-3): its public name and description, and what it is doing now. */
 export type V2Soul = { id: string; entityId: string; name: string; description: string; doing: Doing; state: 'awake' | Wound };
-/** What a Soul is doing, derived from the copy as the v2 page derives its status (v2/web/src/souls/souls.ts), never sent. */
-export type Doing = 'speaking' | 'walking' | 'standing' | Wound | (typeof DOING)[keyof typeof DOING] | `aboard — takes off in\u00a0${number}\u00a0s`;
 /** First-day round 4: how near the place it was put a thing on a course stands to be at its stop, µm. */
 const AT_STOP_UM = 500_000;
 /** How long the public lines (and the keys that say each line once) are kept, in world time. */
 const SAID_KEEP_US = 60_000_000;
-type Wound = 'idle' | 'zombie' | 'asleep';
-const WOUND = new Map<string, Wound | 'awake'>([['souls:awake', 'awake'], ['souls:idle', 'idle'], ['souls:zombie', 'zombie'], ['souls:asleep', 'asleep']]);
-/** Walking while its track has a sample within this long of the time shown (souls.ts WALKING_US). */
-const WALKING_US = 1_000_000;
-/** What the card and label say for the activity the body is drawn with (takes.ts `activityAt`): first day, 25 Nov, they
- *  said "Seated" for a rider standing in a balloon's basket and "Standing" for a dancer. */
-const DOING = {
-  sit: 'sitting', lie: 'lying down', ride: 'riding', 'climb-up': 'climbing', 'climb-down': 'climbing down', dance: 'dancing', read: 'reading', 'jumping-jacks': 'exercising',
-  pushups: 'exercising', situps: 'exercising', yoga: 'doing yoga', stretch: 'stretching',
-} as const;
-
-/** Speaking while a sentence of its own is on at `t`; then the world's wind-down word (B16); then what its drawn
- *  `activity` at `t` is (riding, sitting, lying down, dancing, exercising, reading…; sitting while in a slot when no
- *  activity is given); walking while it has a sample ahead of `t` or within the last second; else standing. */
-export function doingOf(n: NodeRec | null, samples: readonly { at: number }[], t: number, speaking: boolean, wound: { at: number; word: Wound | 'awake' } | undefined, activity?: string, takesOffIn?: number): Doing {
-  if (speaking) return 'speaking';
-  if (wound && wound.at <= t && wound.word !== 'awake') return wound.word;
-  // First-day round 4: aboard a balloon still at its stop, it says so and when it takes off; "riding" once under way
-  if (activity === 'ride' && takesOffIn !== undefined) return `aboard — takes off in\u00a0${takesOffIn}\u00a0s`; // "in N s" stays on one line
-  const shown = activity !== undefined ? DOING[activity as keyof typeof DOING] : n && n.slot !== null ? DOING.sit : undefined;
-  if (shown) return shown;
-  if (activity === 'walk') return 'walking';
-  const last = samples[samples.length - 1];
-  return samples.length > 1 && last && last.at > t - WALKING_US ? 'walking' : 'standing';
-}
 
 const Q = 2 ** 30;
 /** How far behind the newest part a chunk is made (B3-4): past a walker's next sample, which comes every 0.2 s (p99
@@ -171,16 +145,6 @@ export const PLAY_DELAY = 12;
 /** #5566: a part later than this after the one before it is counted late (`lateParts`): the play delay's 0.6 s. */
 export const LATE_PART_MS = 600;
 type Mat = { p: [number, number, number]; q: [number, number, number, number] };
-const rotate = (q: Mat['q'], v: [number, number, number]): [number, number, number] => {
-  const [w, x, y, z] = q, [vx, vy, vz] = v;
-  const tx = 2 * (y * vz - z * vy), ty = 2 * (z * vx - x * vz), tz = 2 * (x * vy - y * vx);
-  return [vx + w * tx + (y * tz - z * ty), vy + w * ty + (z * tx - x * tz), vz + w * tz + (x * ty - y * tx)];
-};
-const mul = (a: Mat['q'], b: Mat['q']): Mat['q'] => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
-  a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
-
-/** A body: a node with a public Soul (its body-of link), or one of a body kind. */
-const isBody = (n: NodeRec) => !!n.soul || /:(humanoid|body)$/.test(n.kind.split('@')[0]);
 const samePlace = (a: NodeRec, b: NodeRec) => a.parent === b.parent && a.slot === b.slot && a.pos.every((v, i) => v === b.pos[i]);
 /** World time the page keeps in chunks: 12 s, as useSouls keeps the socket's twelve one-second ones. */
 const KEEP_CHUNKS_US = 12_000_000;
@@ -314,7 +278,7 @@ export class V2Bridge {
     // Only a live part's nodes describe its end; a history bundle's nodes precede its motion.
     const sampleTimes = p.to > p.from ? new Map<string, number>() : undefined;
     if (sampleTimes) for (const [id, , , at] of p.samples) sampleTimes.set(id, Math.max(at, sampleTimes.get(id) ?? -Infinity));
-    const quick = quickTransfers(p.carryChanges, p.removed), hands = this.handChanges(quick ?? p.carryChanges ?? [], !!quick);
+    const quick = quickTransfers(p.carryChanges, p.removed), hands = this.handChanges(quick ?? p.carryChanges ?? [], quick && p.nodes);
     const moved = this.nodesChanged(p.nodes, p.removed, p.from, p.to > p.from ? 'walk' : 'frame', sampleTimes, p.to, hands);
     this.reach(hands);
     for (const [id, frame, slot, at, x, y, z] of p.samples) this.sample(id, frame, slot, at, [x, y, z]);
@@ -525,13 +489,14 @@ export class V2Bridge {
   /** #8364: the takes and puts of a part, by the world's own time of each (its transfer records), read before its
    *  records are in: a thing whose frame was or now is a body's hand, with where its holder's hand meets it. A take's
    *  thing is met where it rests until then; a put's is met where it rests from then (`landed`, once the records are in).
-   *  #8850 `steps`: a part whose records do not say it all (`quickTransfers`). The copy and what each body holds
+   *  #8850 `steps`: the records of a part that do not say it all (`quickTransfers`). The copy and what each body holds
    *  follow each change at its own time, so every one is drawn, and met where the thing then is. One not in the copy (new,
-   *  or back in the world) has no rest to be met at: only when it is in the hand. */
-  private handChanges(changes: readonly CarryChange[], steps = false): HandChange[] {
+   *  or back in the world) has no rest to be met at: only when it is in the hand. #8874: it is in the copy from its first
+   *  change on, as its record has it, so a hand it leaves in the same part held it until then. */
+  private handChanges(changes: readonly CarryChange[], steps?: readonly NodeRec[] | null): HandChange[] {
     const out: HandChange[] = [];
     for (const c of changes) {
-      const n = this.nodes.get(c.node);
+      const r = steps?.find((x) => x.id === c.node), n = this.nodes.get(c.node) ?? (r && { ...r, parent: null });
       if (!c.pose || (n && isBody(n))) continue;
       const from = n?.parent && this.tracks.has(n.parent) ? n.parent : null, to = this.tracks.has(c.pose.parent) ? c.pose.parent : null;
       // a hand to another hand: each is a change of its own (a put from the one, a take into the other)
@@ -1018,7 +983,6 @@ export class V2Bridge {
 }
 
 /** A body's name as the page lists it: its public name, else `Soul <n>` until the name is known. */
-const nameOf = (id: string, n: NodeRec) => n.name ?? `Soul ${id.split('.').pop()}`;
 
 /** The take entity id of a v2 body node (`<scope>.<counter>`). */
 export const entityOf = (id: string) => `v2_${id.replace(/[^0-9a-z]/gi, '_')}`;
