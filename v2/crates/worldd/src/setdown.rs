@@ -511,11 +511,13 @@ pub fn check(
     };
     let header = copy.header();
     let none = |_: &Name| None;
-    let planned = town.with_ground(|_, ground| {
+    // #8843: a body of another class out of reach is sent to a point on its own class's ground.
+    let planned = town.with_grounds(reach.size, |_, ground, sized| {
         let mut w = e4::World {
             tree: &tree,
             rules,
             ground,
+            sized,
             outlines: &none,
             header,
             mint,
@@ -815,6 +817,7 @@ pub fn check_makes(
                     tree: &tree,
                     rules,
                     ground: &mut *ground,
+                    sized: None,
                     outlines: &outline,
                     header,
                     mint: &mut *mint,

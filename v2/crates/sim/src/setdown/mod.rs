@@ -171,6 +171,9 @@ pub struct World<'a> {
     pub tree: &'a Tree,
     pub rules: &'a Rules,
     pub ground: &'a mut dyn Ground,
+    /// The ground of the asking body's class where it is not the standard one, when there is one (#8843): where a body
+    /// of that class out of reach is sent to stand ([`walk_to`]). None: such a body is named no point.
+    pub sized: Option<&'a dyn Ground>,
     pub outlines: &'a dyn Fn(&Name) -> Option<Outlines>,
     pub header: &'a Header,
     pub mint: &'a mut Minter,
@@ -1361,8 +1364,9 @@ const SPARE: i64 = skills::route::AT_GOAL;
 /// stands would end on another level is skipped ([`Ground::walk_ends_on`], #8964: from a deck, the ground under it).
 /// [`Sent::Nowhere`] when none of them does. When every point near enough was skipped so (the place lies deep under
 /// the deck the body stands on), the next step is to get down first ([`Sent::Down`], #8992), with the nearest point
-/// to the place that a walk from where the body stands does end on, when there is one ([`get_down`]). The ground at
-/// hand is a standard body's, so a body of another size is named none: it might not stand there.
+/// to the place that a walk from where the body stands does end on, when there is one ([`get_down`]). A body of another
+/// size is sent to a point on its own class's ground ([`World::sized`], #8843), where it can stand; with no such ground
+/// at hand it is named none.
 fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Sent {
     walk_to_or_down(w, a, r, c, held).unwrap_or(Sent::Nowhere)
 }
@@ -1382,9 +1386,7 @@ enum Sent {
 
 /// [`walk_to`]; `None` for [`Sent::Nowhere`].
 fn walk_to_or_down(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option<Sent> {
-    if r.size != Size::Standard {
-        return None;
-    }
+    ground_of(w, r.size)?;
     let at = root_of(w.tree, c.chosen.parent)
         .ok()?
         .point(c.chosen.pose.position)
@@ -1438,21 +1440,21 @@ fn walk_to_or_down(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -
                 }
                 out += short;
             }
-            let Some((local, plan)) = into(&fx, p).ok().and_then(|p| w.ground.stand(node, p))
-            else {
+            let g = ground_of(w, r.size)?;
+            let Some((local, plan)) = into(&fx, p).ok().and_then(|p| g.stand(node, p)) else {
                 continue;
             };
             let Ok(root) = fx.point(local) else { continue };
             if crowded(root)
                 || c.gap(w.tree, node, root).ok()? > most
-                || w.ground.passage(node, local)
-                || from.is_some_and(|(n, p)| !w.ground.may_reach(n, p, node, local))
+                || g.passage(node, local)
+                || from.is_some_and(|(n, p)| !g.may_reach(n, p, node, local))
             {
                 continue;
             }
             // #8964: a point a walk from where the body stands would take to another level (the ground under the
             // deck it is on: the walk stays on the deck) is not one it reaches by walking there.
-            if ends_off(&*w.ground, local) {
+            if ends_off(g, local) {
                 elsewhere += 1;
                 continue;
             }
@@ -1493,15 +1495,24 @@ fn walk_to_or_down(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -
         return None;
     }
     let near = get_down(at, side, |p| {
-        let (local, plan) = into(&fx, p).ok().and_then(|p| w.ground.stand(node, p))?;
+        let g = ground_of(w, r.size)?;
+        let (local, plan) = into(&fx, p).ok().and_then(|p| g.stand(node, p))?;
         let root = fx.point(local).ok()?;
         (!crowded(root)
-            && !w.ground.passage(node, local)
-            && from.is_none_or(|(n, q)| w.ground.may_reach(n, q, node, local))
-            && !ends_off(&*w.ground, local))
+            && !g.passage(node, local)
+            && from.is_none_or(|(n, q)| g.may_reach(n, q, node, local))
+            && !ends_off(g, local))
         .then_some((node, local, plan))
     });
     Some(Sent::Down(near))
+}
+
+/// The ground a body of class `size` stands on, as [`walk_to`] reads it: the standard one, or [`World::sized`] (#8843).
+fn ground_of<'b>(w: &'b World<'_>, size: Size) -> Option<&'b dyn Ground> {
+    match size {
+        Size::Standard => Some(&*w.ground),
+        _ => w.sized,
+    }
 }
 
 /// How far from a place a point to get down at is looked for (#8992), µm, and the step between the rings tried.

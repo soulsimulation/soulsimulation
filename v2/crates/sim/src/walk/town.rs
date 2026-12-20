@@ -1184,6 +1184,54 @@ impl Town {
         f(tree, &mut g)
     }
 
+    /// [`Town::with_ground`] with the ground of body class `size` beside it, when the town prepared that class (#8843):
+    /// where a set-down sends a body of that class out of reach to stand. None for the standard class, whose ground is
+    /// the first, or a class not prepared.
+    pub fn with_grounds<T>(
+        &mut self,
+        size: Size,
+        f: impl FnOnce(&Tree, &mut dyn Ground, Option<&dyn Ground>) -> T,
+    ) -> T {
+        let Town {
+            map,
+            tree,
+            buildings,
+            ground,
+            surfaces,
+            passages,
+            water,
+            classes,
+            ..
+        } = self;
+        let tree: &Tree = tree;
+        let mut g = Grounds {
+            tree,
+            map: MapRef::Own(map),
+            surfaces,
+            buildings,
+            ground: *ground,
+            passages,
+            door: None,
+            mouths: true,
+            water: Some(&*water),
+        };
+        let sized = classes
+            .get_mut(&size)
+            .filter(|_| size != Size::Standard)
+            .map(|c| Grounds {
+                tree,
+                map: MapRef::Own(&mut c.map),
+                surfaces: &c.surfaces,
+                buildings: &c.buildings,
+                ground: *ground,
+                passages: &c.passages,
+                door: None,
+                mouths: true,
+                water: None,
+            });
+        f(tree, &mut g, sized.as_ref().map(|s| s as &dyn Ground))
+    }
+
     /// What [`Town::rebuild`] reads besides the tree, as the ground stands now.
     pub fn basis(&self) -> Basis {
         let mut basis = self.basis.clone();

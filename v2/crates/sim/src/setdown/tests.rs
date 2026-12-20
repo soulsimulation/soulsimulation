@@ -467,6 +467,7 @@ impl Eden {
                 tree,
                 rules: &rules,
                 ground: g,
+                sized: None,
                 outlines: &outline,
                 header: &hd,
                 mint,
