@@ -1010,6 +1010,35 @@ fn step_out_a_panel_cannot_turn_through_its_own_carrier() {
     no_window_left_open();
 }
 
+/// #8998: a put to the ground where its own carrier stands (as above) says so: the carrier stands where the part comes
+/// down, and what it may do, set it down or step aside and put again (before, only that the carrier needed room to pass).
+#[test]
+fn step_out_a_put_onto_its_own_carrier_names_it_and_the_set_down() {
+    let (mut c, span) = panel_crew_from("p8998", SHORT_TAKE, &|_| {}, &mut |_, _| {});
+    let goes = Goes::point(c.g);
+    carried_to(&mut c, span, &goes, [Size::Small; 2]);
+    let crew = c.crew;
+    let got = c.hands[0].act("part:put", crew, goes.params());
+    println!("the put onto its carrier: {got:?}");
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "part.way-blocked"),
+        "{got:?}"
+    );
+    let (part, crew) = (show(c.fa), show(crew));
+    let named = [c.fb, c.bb].into_iter().find(|b| {
+        got.detail
+            .starts_with(&format!("{} stands where {part} comes down", show(*b)))
+    });
+    assert!(named.is_some(), "a carrier and the part: {}", got.detail);
+    assert!(
+        got.detail.contains(&format!("next: carry set-down {crew}"))
+            && got.detail.contains("steps aside"),
+        "what it may do: {}",
+        got.detail
+    );
+}
+
 /// #7566: a non-rack part whose crew needs a step. A small crew takes a panel lying on its back, where the walkers'
 /// ground is not cut, from 1.135 m either side of its middle, and puts it standing at a point: each carrier's place is
 /// 26 mm inside its own class's cut of it there. The put goes in, each carrier stepped just clear of that cut, within
