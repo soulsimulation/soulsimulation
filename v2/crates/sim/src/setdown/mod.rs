@@ -176,7 +176,8 @@ pub struct World<'a> {
     pub mint: &'a mut Minter,
 }
 
-/// An axis-aligned footprint on the root's ground plane, µm, with its height span.
+/// A footprint on the root's ground plane, µm, with its height span: its bounds square to the axes, and for a box a
+/// turn left square to none, its own turned outline.
 #[derive(Clone, Copy, Debug)]
 struct Foot {
     lo: [i64; 2],
@@ -185,11 +186,38 @@ struct Foot {
     y1: i64,
     /// Its bottom above its own node's origin, µm: what stands on a floor starts near 0.
     base: i64,
+    /// A turned box's own outline on the plan (#8898): a wall of a building turned 33 degrees meets what its outline
+    /// meets, not all its bounds cover (the rooms beside it, the ground outside it).
+    ring: Option<[[i64; 2]; 4]>,
 }
 
 impl Foot {
+    /// Whether it overlaps the footprint `lo`..`hi` (square to the axes) by more than nothing: its bounds do, and a
+    /// turned box's outline does too, along each of its own edges' normals (the axes' are its bounds').
     fn meets(&self, lo: [i64; 2], hi: [i64; 2]) -> bool {
-        self.lo[0] < hi[0] && lo[0] < self.hi[0] && self.lo[1] < hi[1] && lo[1] < self.hi[1]
+        if !(self.lo[0] < hi[0] && lo[0] < self.hi[0] && self.lo[1] < hi[1] && lo[1] < self.hi[1]) {
+            return false;
+        }
+        let Some(ring) = &self.ring else { return true };
+        let quad = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+        for i in 0..2 {
+            let (p, q) = (ring[i], ring[i + 1]);
+            let n = [i128::from(q[1] - p[1]), i128::from(p[0] - q[0])];
+            if n == [0, 0] {
+                continue;
+            }
+            let span = |r: &[[i64; 2]; 4]| {
+                r.iter()
+                    .map(|v| n[0] * i128::from(v[0]) + n[1] * i128::from(v[1]))
+                    .fold((i128::MAX, i128::MIN), |(a, b), d| (a.min(d), b.max(d)))
+            };
+            let ((alo, ahi), (blo, bhi)) = (span(ring), span(&quad));
+            // Strictly, as the bounds are: a footprint of no size (a point) meets a box it lies inside.
+            if !(alo < bhi && blo < ahi) {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -378,14 +406,23 @@ fn into(x: &Xform, p: Vec3) -> R<Vec3> {
 /// The footprint of a box of half sizes `half` turned and placed by `x` (to the root), as root x and z bounds.
 fn bounds(x: &Xform, half: [i64; 2]) -> R<([i64; 2], [i64; 2])> {
     let (mut lo, mut hi) = ([i64::MAX; 2], [i64::MIN; 2]);
-    for (u, v) in [(-1, -1), (1, -1), (1, 1), (-1, 1)] {
+    for p in corners(x, half)? {
+        lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+        hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+    }
+    Ok((lo, hi))
+}
+
+/// The plan corners `[x, z]` of a box of half size `half` placed by `x`, round it in order (#8898).
+fn corners(x: &Xform, half: [i64; 2]) -> R<[[i64; 2]; 4]> {
+    let mut out = [[0; 2]; 4];
+    for (k, (u, v)) in [(-1, -1), (1, -1), (1, 1), (-1, 1)].into_iter().enumerate() {
         let p = x
             .point(Vec3::new(u * half[0], 0, v * half[1]))
             .map_err(err)?;
-        lo = [lo[0].min(p.x), lo[1].min(p.z)];
-        hi = [hi[0].max(p.x), hi[1].max(p.z)];
+        out[k] = [p.x, p.z];
     }
-    Ok((lo, hi))
+    Ok(out)
 }
 
 /// The two outlines of a node: its kind's, else read from its boxes (the footprint round them all; walked round when
@@ -436,6 +473,7 @@ fn placed_bounds(tree: &Tree, thing: Id, turn: Quat) -> R<Option<Foot>> {
         y0: i64::MAX,
         y1: i64::MIN,
         base: 0,
+        ring: None,
     };
     for s in boxes {
         for p in s.ring {
@@ -496,6 +534,7 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> R<Vec<Foot>> {
                     y0: b.y0,
                     y1: b.y1,
                     base: b.y0 - x.pos.y,
+                    ring: Some(b.ring),
                 });
             }
             if has_boxes {
@@ -524,6 +563,8 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> R<Vec<Foot>> {
                     y0: x.pos.y + ys[0],
                     y1: x.pos.y + ys[1],
                     base: ys[0],
+                    // #8898: a box turned on the plan (its node's turn and its own) meets what its outline meets.
+                    ring: corners(&b, half).ok(),
                 });
             }
         };

@@ -2402,3 +2402,66 @@ fn i8798_on_and_here_take_only_places_within_reach() {
     let r = here(&mut e).expect_err("none within reach");
     assert_eq!(r.name, "setdown.no-room", "{}", r.detail);
 }
+
+/// #8898: a box turned on the plan meets what its own outline meets, not all its bounds square to the axes cover. A
+/// wall 16 m long and 0.2 m thick turned 33 degrees (the test world's building's): its bounds are about 13.4 m by
+/// 8.8 m, so a thing 3 m off the wall's middle on its side lies within them. It meets a thing on the wall, and none 3 m
+/// off it, either side. On main every footprint was its bounds, and the rooms beside such a wall had no room.
+#[test]
+fn i8898_a_turned_box_meets_what_its_outline_meets() {
+    let wall = super::Xform {
+        pos: Vec3::ZERO,
+        rot: Quat::from_yaw_mdeg(33_000).unwrap(),
+    };
+    let half = [8_000_000, 100_000];
+    let (lo, hi) = super::bounds(&wall, half).unwrap();
+    let foot = super::Foot {
+        lo,
+        hi,
+        y0: 0,
+        y1: 3_000_000,
+        base: 0,
+        ring: super::corners(&wall, half).ok(),
+    };
+    let square = super::Foot { ring: None, ..foot };
+    // A thing 0.3 m across at a point of the plan, its bounds.
+    let at = |p: Vec3| {
+        (
+            [p.x - 150_000, p.z - 150_000],
+            [p.x + 150_000, p.z + 150_000],
+        )
+    };
+    let off = |z: i64| wall.point(Vec3::new(0, 0, z)).unwrap();
+    for (what, p, meets) in [
+        ("on the wall", off(0), true),
+        ("3 m off it on one side", off(3_000_000), false),
+        ("3 m off it on the other", off(-3_000_000), false),
+        (
+            "by its end, past it",
+            wall.point(Vec3::new(8_400_000, 0, 0)).unwrap(),
+            false,
+        ),
+    ] {
+        let (a, b) = at(p);
+        assert!(
+            a[0] > lo[0] && b[0] < hi[0] && a[1] > lo[1] && b[1] < hi[1] || !meets,
+            "{what}: within the bounds"
+        );
+        assert_eq!(foot.meets(a, b), meets, "{what}");
+    }
+    let (a, b) = at(off(3_000_000));
+    assert!(
+        square.meets(a, b),
+        "its bounds alone cover a point 3 m off it"
+    );
+    // A footprint of no size (a thing with no outline) meets the wall it lies in, and none off it.
+    let (on, beside) = (off(0), off(3_000_000));
+    assert!(
+        foot.meets([on.x, on.z], [on.x, on.z]),
+        "a point on the wall"
+    );
+    assert!(
+        !foot.meets([beside.x, beside.z], [beside.x, beside.z]),
+        "a point 3 m off it"
+    );
+}
