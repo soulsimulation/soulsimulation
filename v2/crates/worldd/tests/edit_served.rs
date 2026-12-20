@@ -11412,15 +11412,38 @@ struct Site<'a> {
 /// of the ground the frame's own columns take once it stands in a bay. The client's `carry grip <frame> front|back`
 /// stands 0.35 m from the edge.
 const FRAME_FROM: i64 = 980_000;
-/// From a beam's middle to each of its end carriers along it, µm (E209): inside its end grips, so that at a bay's
-/// mouth they stand inside the frames' planes, clear of a frame's holders 0.35 m beyond its ends in its plane
-/// (`grips::stance`; the world keeps bodies about 0.66 m apart). A carry keeps its carriers' places from its take, so
-/// they stand so from the take on: 0.44 m from each end grip, 0.63 m at the mouth once the beam is seated.
-const BEAM_END: i64 = 760_000;
+/// What the repository's entry at `content/kinds/<path>` says of its crew (#9006, its `crew` section): where these
+/// tests stand a crew is where the world publishes that its crews stand, so a Soul's client reads the same places.
+fn entry_crew(path: &str) -> replica::kinds::crew::Crew {
+    let text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds")
+            .join(path),
+    )
+    .expect("the entry");
+    replica::kinds::crew::Crew::read(&json::parse(&text).expect("JSON"))
+        .expect("a crew it reads")
+        .expect("a crew section")
+}
+/// The rack beam's crew, as its entry publishes it.
+static BEAM_CREW: std::sync::LazyLock<replica::kinds::crew::Crew> =
+    std::sync::LazyLock::new(|| entry_crew("construction/rack_beam.json"));
+/// From a beam's middle to each of its end carriers along it, µm (E209), its entry's `crew.carry_mm`: inside its end
+/// grips, so that at a bay's mouth they stand inside the frames' planes, clear of a frame's holders 0.35 m beyond its
+/// ends in its plane (`grips::stance`; the world keeps bodies about 0.66 m apart). A carry keeps its carriers' places
+/// from its take, so they stand so from the take on: 0.44 m from each end grip, 0.63 m at the mouth once the beam is
+/// seated.
+static BEAM_END: std::sync::LazyLock<i64> = std::sync::LazyLock::new(|| {
+    let [back, front] = BEAM_CREW.carry_mm.expect("its carriers' places");
+    assert_eq!(back[2], -front[2], "either side of its middle, along it");
+    front[2] * 1_000
+});
 /// How far off a bay's beam slot's line a beam's crew stands to put it in or take it out, on the slot's own side of
-/// the bay (its mouth), µm: no carrier can stand on that line within reach of an end grip (the frames' columns stand on
-/// it), so the beam is set in from here on the world's straight track, each end carrier 0.57 m from its grip then.
-const BEAM_MOUTH: i64 = 450_000;
+/// the bay (its mouth), µm, its entry's `crew.put_off_mm`: no carrier can stand on that line within reach of an end
+/// grip (the frames' columns stand on it), so the beam is set in from here on the world's straight track, each end
+/// carrier 0.57 m from its grip then.
+static BEAM_MOUTH: std::sync::LazyLock<i64> =
+    std::sync::LazyLock::new(|| BEAM_CREW.put_off_mm.expect("its stop off a place's line") * 1_000);
 /// How far off a held frame's face a second crew stands to join its holders, µm: within a grip's reach (0.7 m,
 /// `carry::GRIP_REACH`) of the grip at its edge, and about 0.68 m from the holder 0.35 m beyond that edge, more than
 /// two bodies' radii (0.56 m) from it.
@@ -11791,13 +11814,13 @@ fn beam_way(from: Vec3, to: Vec3) -> Vec<Vec3> {
 fn beam_ends(at: Vec3) -> (Vec3, Vec3) {
     let off = at.x.rem_euclid(1_000_000);
     let x = if off == 1_000_000 - BEAM_LINE {
-        at.x - BEAM_MOUTH
+        at.x - *BEAM_MOUTH
     } else if off == BEAM_LINE {
-        at.x + BEAM_MOUTH
+        at.x + *BEAM_MOUTH
     } else {
         at.x
     };
-    (v3(x, 0, at.z + BEAM_END), v3(x, 0, at.z - BEAM_END))
+    (v3(x, 0, at.z + *BEAM_END), v3(x, 0, at.z - *BEAM_END))
 }
 
 async fn walk_two(
@@ -13875,7 +13898,7 @@ fn a_held_dance_says_how_long_it_may_go_on_and_the_next_act_ends_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_two() {
     // E209: its end carriers inside the frames' planes, clear of the frames' holders at the mouth.
-    const ALONG: i64 = BEAM_END;
+    let along = *BEAM_END;
     let d = scratch("hgturn");
     let (facts, slots) = yard_world(&d);
     // The beam with four grips, two between its ends, so a crew of four takes it (0.135 C5: no more than its grips).
@@ -14059,7 +14082,7 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
     ] {
         let n = members.len();
         let places = |mid: Vec3, h: [i64; 2]| {
-            let mut v = vec![at_frame(mid, h, [ALONG, 0]), at_frame(mid, h, [-ALONG, 0])];
+            let mut v = vec![at_frame(mid, h, [along, 0]), at_frame(mid, h, [-along, 0])];
             v.extend(sides[..n - 2].iter().map(|p| at_frame(mid, h, *p)));
             v
         };
@@ -14074,7 +14097,7 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
         // Only the front walks from here, naming the load's heading at its goal.
         let s = slot_of(bay, slots[slot]);
         let staged = v3(s.x - 4_500_000, 0, s.z);
-        let mouth = v3(s.x - BEAM_MOUTH, 0, s.z);
+        let mouth = v3(s.x - *BEAM_MOUTH, 0, s.z);
         for (mid, h, what) in [
             (staged, turned, "turned 60 degrees, west of the bay"),
             (
