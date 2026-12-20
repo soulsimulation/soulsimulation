@@ -1235,7 +1235,7 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
         ],
     );
     // A run that cannot be read.
-    let unread = Value::Text(replica::encode::Name::new("x").unwrap());
+    let unread = Value::Uint(7);
     let fields = BTreeMap::from([(
         F_SEAT_COURSES,
         Value::Map(BTreeMap::from([
