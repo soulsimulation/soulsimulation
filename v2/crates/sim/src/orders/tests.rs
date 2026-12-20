@@ -1226,3 +1226,27 @@ fn i9056_a_waiting_heads_refusal_is_logged_as_a_name() {
     );
     assert_eq!(replica::effects::not_a_name(&waits.to_value()), None);
 }
+
+/// #9056: the guard fires. An order effect that logs a bare text (a refusal's own name, as `place-way-taken` was
+/// before #9051) panics in a debug build, naming the event: a world would refuse it (rule 10, `text-not-a-name`) and
+/// with it the tick's whole batch of order effects. [`i9056_a_waiting_heads_refusal_is_logged_as_a_name`] stays as
+/// #9051's regression test.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "(#9056)")]
+fn i9056_an_order_effect_with_a_bare_text_is_caught() {
+    let mut w = world();
+    let body = w.body(0, 300);
+    let source = w.intent(
+        body,
+        "souls:queue",
+        Some(w.chair),
+        vec![(1, Value::Text(name("souls:sit")))],
+        10_000_000,
+    );
+    w.accept(&source).unwrap();
+    let order = w.orders.open(body).expect("an open order").clone();
+    let bare = Name::new("place-way-taken").expect("a text");
+    w.orders
+        .write(&order, 0, super::WAITS, vec![(3, Value::Text(bare))]);
+}
