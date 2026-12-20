@@ -234,6 +234,10 @@ impl<S: Store> Store for Shared<S> {
     fn list(&self, prefix: &str) -> R<Vec<String>> {
         self.0.list(prefix)
     }
+
+    fn delete(&self, key: &str) -> R<()> {
+        self.0.delete(key)
+    }
 }
 
 /// Writes `bytes` at `key`: create only when `etag` is none, else only over that version. Returns the new ETag.
@@ -1322,6 +1326,10 @@ pub struct Shelf<S: Store> {
     etags: BTreeMap<String, String>,
     pub writes: Writes,
     based: bool,
+    /// #8939: the bundle objects a start found, each with its window's start, that this run has not written again.
+    /// Once the run has passed a window it did not write, its object is gone from its day's index and the store
+    /// ([`Shelf::drop_stale`]).
+    stale: BTreeMap<String, i64>,
 }
 
 impl<S: Store> Shelf<S> {
@@ -1334,7 +1342,76 @@ impl<S: Store> Shelf<S> {
             etags: BTreeMap::new(),
             writes: Writes::default(),
             based: false,
+            stale: BTreeMap::new(),
         }
+    }
+
+    /// #8939: every bundle object in the store, by key, with its window's start (`<start>` or `<start>-<hash>`).
+    fn bundle_objects(&self) -> R<BTreeMap<String, i64>> {
+        Ok(self
+            .store
+            .list(&format!("{}bundles/", self.prefix))?
+            .into_iter()
+            .filter_map(|key| {
+                let name = key.rsplit('/').next()?;
+                let start = match name.len().checked_sub(65) {
+                    Some(at) if name.as_bytes()[at] == b'-' => &name[..at],
+                    _ => name,
+                };
+                let start = start.parse::<i64>().ok()?;
+                Some((key, start))
+            })
+            .collect())
+    }
+
+    /// #8939: each stale bundle whose window ended by `reached`, the latest time the run has fed, and that the run did
+    /// not write again is a window the remake no longer has: its row leaves its day's index, which is written again,
+    /// then its object leaves the store. Nothing goes before the run has fed a part. A store that cannot delete keeps
+    /// the object, which no index then names.
+    fn drop_stale(&mut self, reached: Option<i64>) -> R<()> {
+        let Some(reached) = reached else {
+            return Ok(());
+        };
+        let gone: Vec<(String, i64)> = self
+            .stale
+            .iter()
+            .filter(|(_, start)| start.saturating_add(WINDOW) <= reached)
+            .map(|(k, s)| (k.clone(), *s))
+            .collect();
+        let mut days: BTreeMap<i64, std::collections::BTreeSet<&str>> = BTreeMap::new();
+        for (key, start) in &gone {
+            self.stale.remove(key);
+            days.entry(day_of(*start)).or_default().insert(key);
+        }
+        for (day, keys) in days {
+            let named = |ix: &mut DayIndex| {
+                let n = ix.bundles.len();
+                ix.bundles.retain(|(_, k, _)| !keys.contains(k.as_str()));
+                ix.bundles.len() != n
+            };
+            if let Some((ix, _)) = self.day.as_mut().filter(|(ix, _)| ix.day == day) {
+                if named(ix) {
+                    self.write_index()?;
+                }
+                continue;
+            }
+            let key = self.index_key(day);
+            let Some(old) = self.store.get(&key)? else {
+                continue;
+            };
+            let mut ix = DayIndex::read(&old.bytes)?;
+            if named(&mut ix) {
+                put(&self.store, &key, &ix.to_bytes()?, Some(&old.etag))?;
+                self.writes.indexes += 1;
+            }
+        }
+        for (key, _) in gone {
+            match self.store.delete(&key) {
+                Err(e) if e.name != "store-cannot-delete" => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     fn new_based(store: S, prefix: &str) -> Self {
@@ -1419,6 +1496,7 @@ impl<S: Store> Shelf<S> {
             self.day = None;
         }
         let key = self.bundle_key(b, hashed);
+        self.stale.remove(&key);
         if hashed {
             immutable_store(&self.store, &key, &bundle_stored(b))?;
         } else {
@@ -1538,9 +1616,11 @@ impl<S: Store + Clone> Archiver<S> {
                 view_starts(&relative).map(|at| (relative, at))
             })
             .collect();
+        let mut shelf = Shelf::new(store.clone(), prefix);
+        shelf.stale = shelf.bundle_objects()?;
         Ok(Archiver {
-            packer: Packer::open(store.clone(), prefix, header.stored(), root, kind.clone())?,
-            shelf: Shelf::new(store, prefix),
+            packer: Packer::open(store, prefix, header.stored(), root, kind.clone())?,
+            shelf,
             bundler: Bundler::new(root, kind),
             indexer: Indexer::default(),
             closed: ClosedKinds::default(),
@@ -1667,6 +1747,9 @@ impl<S: Store> Archiver<S> {
         let mut bundler = Bundler::from_base_with_redactions(base, redactions.clone())?
             .keeping(self.closed.clone());
         let mut indexer = Indexer::new(redactions, self.closed.clone());
+        // #8939: every bundle there now, which a window this remake does not write again leaves.
+        self.shelf.stale = self.shelf.bundle_objects()?;
+        let mut reached = None;
         // #7722: each bundle is written as it is made, under its content hash, and only its row is kept; no index names
         // it until every bundle is made. Held whole until the last (each with its decoded snapshot), a live fork's
         // 1,150 minutes of history passed its 2 GB limit before the open finished, at every restart.
@@ -1692,6 +1775,7 @@ impl<S: Store> Archiver<S> {
                     continue;
                 }
                 let part = Part::read(raw)?;
+                reached = reached.max(part.effects.iter().map(|e| e.envelope.at).max());
                 let unseen = indexer.unseen(&part.effects, bundler.world());
                 keep(
                     &self.shelf,
@@ -1720,6 +1804,9 @@ impl<S: Store> Archiver<S> {
             views.insert(relative.to_owned(), bytes);
         }
         // Derive/validate everything before publishing any replacement index.
+        for row in &rows {
+            self.shelf.stale.remove(&row.key);
+        }
         for row in rows {
             self.shelf.index_row(row)?;
         }
@@ -1732,7 +1819,11 @@ impl<S: Store> Archiver<S> {
         self.shelf.flush()?;
         self.bundler = bundler;
         self.indexer = indexer;
-        Ok(())
+        // The remake has finished every window up to the last part it fed: one there it did not write is stale. The parts
+        // after it (the log's tail, past the last closed object, which a restart feeds again) have not been fed yet:
+        // their windows stay, listed, until the feed passes them (`publish_open`, `flush`).
+        self.reached = self.reached.max(reached);
+        self.shelf.drop_stale(self.reached)
     }
     /// A start whose log is cut (#6761): the log feeds parts from `from`, the cut's note, and the public history (the
     /// bundles and the event index) is first brought there from this epoch's closed objects, parts `..from`, one
@@ -1801,7 +1892,8 @@ impl<S: Store> Archiver<S> {
             self.put_view(&k, &v)?;
         }
         self.blank_unwritten()?;
-        self.shelf.flush()
+        self.shelf.flush()?;
+        self.shelf.drop_stale(self.reached)
     }
     /// A view the index wrote: a file the remake has written is not stale.
     fn put_view(&mut self, key: &str, bytes: &[u8]) -> R<()> {
@@ -1842,6 +1934,10 @@ impl<S: Store> Archiver<S> {
         let part = Part::read(bytes)?;
         if self.reached.is_none() && n > 0 {
             self.stale.clear();
+            // A fork's remake is its open's and this feed's together: its stale bundles stay listed.
+            if self.based.is_none() {
+                self.shelf.stale.clear();
+            }
         }
         let at = part.effects.iter().map(|e| e.envelope.at).max();
         self.reached = self.reached.max(at).or(Some(i64::MIN));
@@ -1902,7 +1998,10 @@ impl<S: Store> Archiver<S> {
             self.put_view(&k, &v)?;
         }
         self.blank_unwritten()?;
-        self.shelf.flush()
+        self.shelf.flush()?;
+        // The window open until now is closed and written: a stale one there is stale too.
+        self.shelf
+            .drop_stale(self.reached.map(|r| r.saturating_add(WINDOW)))
     }
 
     pub fn writes(&self) -> Writes {
@@ -2081,9 +2180,10 @@ pub fn state_hash(tree: &mut Tree) -> R<String> {
         .join(","))
 }
 
-/// Bundles made again from what was fetched, as the archiver made them live.
-pub fn rebuild_bundles(f: &Fetched) -> R<Vec<Bundle>> {
-    rebuild_bundles_with_redactions(f, Redactions::default(), ClosedKinds::default())
+/// Bundles made again from what was fetched, as the archiver made them live: told nothing of what is in a thing of a
+/// `closed` kind, as the world's archiver keeps it (#8861, #8939).
+pub fn rebuild_bundles(f: &Fetched, closed: ClosedKinds) -> R<Vec<Bundle>> {
+    rebuild_bundles_with_redactions(f, Redactions::default(), closed)
 }
 pub fn rebuild_bundles_with_redactions(
     f: &Fetched,

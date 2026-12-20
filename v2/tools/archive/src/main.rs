@@ -1,9 +1,11 @@
 //! The archive's tool (Engine v2 V3, #2712), run from `v2/`:
 //!
-//! - `cargo run -p archive --release -- record <dir>`: a scripted world writes its log to `<dir>` (K4's file log) and
-//!   its archiver, on its own thread, packs each durable record into the store; prints the recorded state hash.
-//! - `cargo run -p archive --release -- restore <hash>`: rebuilds the world from the store alone and prints the
-//!   restore log, both hashes, and whether the bundles made again equal the stored ones.
+//! - `cargo run -p archive --release -- record <dir> [closed kind]`: a scripted world writes its log to `<dir>` (K4's
+//!   file log) and its archiver, on its own thread, packs each durable record into the store; prints the recorded
+//!   state hash. Its bundles tell nothing of what is in a thing of the closed kind (#8861).
+//! - `cargo run -p archive --release -- restore <hash> [closed kind]`: rebuilds the world from the store alone and
+//!   prints the restore log, both hashes, and whether the bundles made again, with the same closed kind as `record`'s,
+//!   equal the stored ones.
 //! - `cargo run -p archive --release -- count`: the write count of a busy hour and a quiet day, scaled to a month
 //!   with O3's shipping, at R2's price (in memory; `v2/docs/archive.md`).
 //! - `cargo run -p archive --release -- corpus <dir>`: writes entry one of V18's corpus.
@@ -31,6 +33,7 @@ use archive::{
 };
 use directoryd::directory::store::{Memory, Store};
 use replica::encode::{encode, to_hex};
+use replica::history::events::ClosedKinds;
 use replica::ids::Id;
 use sim::log::{FileStore, Log};
 
@@ -60,12 +63,13 @@ fn logged(rooms: usize, things: usize) -> (World, Rc<RefCell<Vec<Vec<u8>>>>) {
 
 /// `record`: twenty minutes of world time of a world of 100 bodies and 1,000 things, ten steps a tick, its log on
 /// the disk and its archive in the store.
-fn record(dir: &Path) -> R<()> {
+fn record(dir: &Path, closed: ClosedKinds) -> R<()> {
     std::fs::create_dir_all(dir).or_else(|e| refuse("io", e.to_string()))?;
     let (mut w, queue) = logged(10, 90);
     let (root, kind) = root_of(&w);
     let (mut log, _) = Log::open(FileStore::open(&dir.join("log"))?, 1)?;
-    let mut a = Archiver::open(Shared(Arc::new(store()?)), PREFIX, &w.header, root, kind)?;
+    let mut a =
+        Archiver::open(Shared(Arc::new(store()?)), PREFIX, &w.header, root, kind)?.keeping(closed);
     a.packer.set_target(1 << 20);
     let (tx, archiver) = a.spawn();
     let mut handed = 0u64;
@@ -100,7 +104,7 @@ fn record(dir: &Path) -> R<()> {
 }
 
 /// `restore`: from the store alone.
-fn restore_cmd(expect: &str) -> R<()> {
+fn restore_cmd(expect: &str, closed: ClosedKinds) -> R<()> {
     let s = store()?;
     let f = fetch(&s, PREFIX)?;
     for l in &f.log {
@@ -115,7 +119,7 @@ fn restore_cmd(expect: &str) -> R<()> {
         if got == expect { "EQUAL" } else { "DIFFER" }
     );
     let stored = stored_bundles(&s, PREFIX, &f)?;
-    let again = rebuild_bundles(&f)?;
+    let again = rebuild_bundles(&f, closed)?;
     for (i, b) in stored.iter().enumerate() {
         let a = again.get(i).map(|a| to_hex(&a.hash()));
         println!(
@@ -363,9 +367,11 @@ fn pack(work: &Path, out: &Path, ats: &[i64]) -> R<()> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let arg = |i: usize| args.get(i).cloned().unwrap_or_default();
+    // The plain kind whose contents the bundles keep from the public, if one is given (#8939).
+    let closed = |i: usize| -> ClosedKinds { Arc::new(args.get(i).cloned().into_iter().collect()) };
     let out = match arg(1).as_str() {
-        "record" => record(Path::new(&arg(2))),
-        "restore" => restore_cmd(&arg(2)),
+        "record" => record(Path::new(&arg(2)), closed(3)),
+        "restore" => restore_cmd(&arg(2), closed(3)),
         "count" => count(),
         "corpus" => corpus(Path::new(&arg(2))),
         "seek" => seek_bench::run(arg(2).parse().unwrap_or(24), args.get(3).cloned()),

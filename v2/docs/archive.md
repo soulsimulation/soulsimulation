@@ -128,7 +128,12 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    With a closed kind the bundler keeps the whole world beside the public's copy, to know what comes out.
    A window with no public record writes no bundle, so
    **a still world writes nothing.** A bundle is a view: its format may change, and bundles are made again from the
-   archive (`rebuild_bundles`); the archive's format is the one kept. **A bundle is stored deflated** (#3284,
+   archive (`rebuild_bundles`, given the world's closed kinds, as the archive tool's `record` and `restore` take
+   one); the archive's format is the one kept. A world makes its bundles again at each start with the index (rule 9),
+   and a window the remake no longer writes is gone after it (#8939): once the run has passed a window, a bundle the
+   last run left there that it did not write again leaves its day's index and then the store (`Shelf::drop_stale`;
+   a fork's open, which makes every window again, drops them all at once). A served world's export copy goes with
+   it. **A bundle is stored deflated** (#3284,
    `bundle_stored`): its snapshot repeats in every bundle and is most of a quiet minute's bytes, and deflates to about
    a twentieth. The day index names the SHA-256 of the bytes before deflate, so a reader inflates (to a limit) and
    then checks, and a bundle made again is equal by what it holds, not by how it was compressed. Measured below

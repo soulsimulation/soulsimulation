@@ -2764,10 +2764,13 @@ impl Again {
             let Some((write, bytes)) = w.bytes.remove(&key) else {
                 continue;
             };
-            w.held -= bytes.len() as u64;
+            w.held -= bytes.as_ref().map_or(0, Vec::len) as u64;
             measures::HISTORY_COPIES.waiting(w.order.len() as u64, w.held);
             drop(w);
-            let placed = self.place(&key, &bytes);
+            let placed = match &bytes {
+                Some(bytes) => self.place(&key, bytes),
+                None => self.unplace(&key),
+            };
             w = c.lock();
             self.settled(&key, write, placed);
         }
@@ -2845,6 +2848,77 @@ impl Again {
             path
         }
     }
+    /// #8939: removes the copy of `key`, deleted from the store, from the export directory: none there is no refusal;
+    /// a symlink or a directory is not followed or removed.
+    fn unplace(&self, key: &str) -> Result<(), Refusal> {
+        let fail = |detail: &str| Refusal {
+            name: "history-export",
+            detail: detail.into(),
+        };
+        // The export directory, then each directory of the key, as [`Again::place`] walks them: none a symlink.
+        let parts: Vec<_> = key.split('/').collect();
+        let mut dir = self.public.clone();
+        for at in 0..parts.len() {
+            if at > 0 {
+                dir.push(parts[at - 1]);
+            }
+            match std::fs::symlink_metadata(&dir) {
+                Ok(m) if m.is_dir() && !m.file_type().is_symlink() => {}
+                Ok(_) => return Err(fail("directory symlink or type mismatch")),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(_) => return Err(fail("cannot inspect export directory")),
+            }
+        }
+        let path = self.public_path(key);
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_file() && !m.file_type().is_symlink() => std::fs::remove_file(&path)
+                .map_err(|_| Refusal {
+                    name: "history-export",
+                    detail: "cannot remove a deleted key's copy".into(),
+                }),
+            Ok(_) => Err(Refusal {
+                name: "history-export",
+                detail: "file symlink or type mismatch".into(),
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(Refusal {
+                name: "history-export",
+                detail: "cannot inspect export file".into(),
+            }),
+        }
+    }
+    /// #8939: the key of each bundle copy in the export directory (`bundles/<day>/<name>`, not the day indexes),
+    /// following no symlink; none when it cannot be read.
+    fn exported_bundles(&self) -> Vec<String> {
+        let real_dir = |p: &std::path::Path| {
+            std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+        };
+        let names = |p: &std::path::Path| -> Vec<String> {
+            std::fs::read_dir(p)
+                .map(|d| {
+                    d.flatten()
+                        .filter_map(|e| e.file_name().into_string().ok())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let bundles = self.public.join("bundles");
+        if !real_dir(&self.public) || !real_dir(&bundles) {
+            return Vec::new();
+        }
+        let mut keys = Vec::new();
+        for day in names(&bundles) {
+            if !real_dir(&bundles.join(&day)) {
+                continue;
+            }
+            for name in names(&bundles.join(&day)) {
+                if name != "index" {
+                    keys.push(format!("bundles/{day}/{name}"));
+                }
+            }
+        }
+        keys
+    }
     /// Writes the checked `bytes` of `key` into the export directory: no symlink followed, an immutable copy never
     /// changed. A refusal here is the mirror's alone; the store holds the key.
     fn place(&self, key: &str, bytes: &[u8]) -> Result<(), Refusal> {
@@ -2906,7 +2980,24 @@ impl Again {
     /// pending list, then its hand of each key on, is safe only where no other thread writes that list.
     fn restore_public(&self) -> Result<(), Refusal> {
         let before = self.pending.before();
-        for key in self.store.list("")? {
+        let listed = self.store.list("")?;
+        // #8939: a key the last run deleted from the store before its copy went.
+        for key in before.iter().flatten() {
+            if history_public_key(key) && listed.binary_search(key).is_err() {
+                let removed = self.unplace(key);
+                self.settled(key, self.pending.newest(key), removed);
+            }
+        }
+        // With no complete list, any bundle's copy whose key the store no longer holds.
+        if before.is_none() {
+            for key in self.exported_bundles() {
+                if history_public_key(&key) && listed.binary_search(&key).is_err() {
+                    let removed = self.unplace(&key);
+                    self.settled(&key, self.pending.newest(&key), removed);
+                }
+            }
+        }
+        for key in listed {
             if !history_public_key(&key) {
                 continue;
             }
@@ -2949,7 +3040,7 @@ impl Again {
             return Err(e);
         }
         if let Some(c) = &self.copier {
-            c.hand(key, write, bytes, &self.pending);
+            c.hand(key, write, Some(bytes), &self.pending);
             return Ok(());
         }
         let placed = self.place(key, bytes);
@@ -2985,7 +3076,8 @@ struct Copier {
 #[derive(Default)]
 struct Copies {
     order: std::collections::VecDeque<String>,
-    bytes: std::collections::BTreeMap<String, (u64, Vec<u8>)>,
+    /// `None`: the key was deleted from the store, and its copy goes (#8939).
+    bytes: std::collections::BTreeMap<String, (u64, Option<Vec<u8>>)>,
     held: u64,
 }
 impl Copier {
@@ -2994,12 +3086,15 @@ impl Copier {
     }
     /// `key`'s copy of `bytes`, its write `write` ([`Pending::begin`]), handed to the thread; the key stays pending
     /// until the copy of its newest write is placed ([`Pending::placed`]).
-    fn hand(&self, key: &str, write: u64, bytes: &[u8], pending: &Pending) {
+    fn hand(&self, key: &str, write: u64, bytes: Option<&[u8]>, pending: &Pending) {
         let mut w = self.lock();
         pending.failed(key);
-        w.held += bytes.len() as u64;
-        match w.bytes.insert(key.to_owned(), (write, bytes.to_vec())) {
-            Some((_, old)) => w.held -= old.len() as u64,
+        w.held += bytes.map_or(0, <[u8]>::len) as u64;
+        match w
+            .bytes
+            .insert(key.to_owned(), (write, bytes.map(<[u8]>::to_vec)))
+        {
+            Some((_, old)) => w.held -= old.as_ref().map_or(0, Vec::len) as u64,
             None => w.order.push_back(key.to_owned()),
         }
         measures::HISTORY_COPIES.waiting(w.order.len() as u64, w.held);
@@ -3123,6 +3218,27 @@ impl Store for Again {
         }
         self.mirrored(key, bytes, write)?;
         Ok(result)
+    }
+    /// #8939: a public key deleted from the store (a bundle a remake no longer has) is taken from the export directory
+    /// too, listed as pending as a write is until its copy is gone.
+    fn delete(&self, key: &str) -> Result<(), Refusal> {
+        let public = history_public_key(key);
+        let write = if public { self.pending.begin(key) } else { 0 };
+        self.answered(|| self.store.delete(key)).inspect_err(|_| {
+            if public {
+                self.pending.failed(key);
+            }
+        })?;
+        if !public {
+            return Ok(());
+        }
+        if let Some(c) = &self.copier {
+            c.hand(key, write, None, &self.pending);
+            return Ok(());
+        }
+        let removed = self.unplace(key);
+        self.settled(key, write, removed);
+        Ok(())
     }
 }
 
@@ -7509,6 +7625,93 @@ mod tests {
             std::fs::read(public.join("header")).unwrap(),
             header.stored()
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #8939: a public key the archiver deletes from the store (a bundle a remake no longer has) leaves the export
+    /// directory too, placed on the copier's thread or not, and is pending no more once it has.
+    #[test]
+    fn a_deleted_public_key_leaves_the_export_directory() {
+        use replica::history::events::{EventIndex, events_key};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("deleted-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let index = EventIndex {
+            day: 20781,
+            hour: None,
+            split: Vec::new(),
+            rows: Vec::new(),
+        }
+        .to_bytes()
+        .unwrap();
+        for (n, copying) in [false, true].into_iter().enumerate() {
+            let under = Under {
+                store: bucket.clone(),
+                prefix: format!("w{n}/"),
+            };
+            let public = dir.join(format!("history-{n}"));
+            let mut again = Again::new(under.clone(), public.clone(), header.stored().to_vec());
+            if copying {
+                again = again.copying();
+            }
+            again.put("header", header.stored(), When::Absent).unwrap();
+            again.restore_public().unwrap();
+            let key = events_key(20781, None);
+            again.put(&key, &index, When::Absent).unwrap();
+            let settled = |there: bool| {
+                let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                while (public.join(&key).exists() != there
+                    || again.pending.before() != Some(Default::default()))
+                    && std::time::Instant::now() < end
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            };
+            settled(true);
+            assert!(public.join(&key).exists(), "placed, copying {copying}");
+            again.delete(&key).unwrap();
+            settled(false);
+            assert!(under.get(&key).unwrap().is_none(), "gone from the store");
+            assert!(
+                !public.join(&key).exists(),
+                "and its copy, copying {copying}"
+            );
+            assert_eq!(again.pending.before(), Some(Default::default()));
+        }
+        // A bundle's copy whose key the store no longer holds, found by a start whose pending list is not complete
+        // (here, none), goes; a day index stays.
+        let under = Under {
+            store: bucket.clone(),
+            prefix: "w0/".into(),
+        };
+        let public = dir.join("history-0");
+        let stray = "bundles/00000000/00000000000060000000";
+        std::fs::create_dir_all(public.join("bundles/00000000")).unwrap();
+        std::fs::write(public.join(stray), b"old").unwrap();
+        std::fs::write(public.join("bundles/00000000/index"), b"day").unwrap();
+        let _ = std::fs::remove_file(dir.join("history-0.pending"));
+        let again = Again::new(under, public.clone(), header.stored().to_vec());
+        again.restore_public().unwrap();
+        assert!(!public.join(stray).exists(), "the stray copy is gone");
+        assert!(public.join("bundles/00000000/index").exists());
+        // A copy is never removed through a symlinked directory.
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("00000000")).unwrap();
+        std::fs::write(elsewhere.join("00000000/00000000000060000000"), b"kept").unwrap();
+        std::fs::remove_dir_all(public.join("bundles")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, public.join("bundles")).unwrap();
+        assert!(again.unplace(stray).is_err(), "refused through a symlink");
+        assert!(elsewhere.join("00000000/00000000000060000000").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
