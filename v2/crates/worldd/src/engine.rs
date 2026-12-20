@@ -12071,6 +12071,7 @@ mod body_in_the_way {
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
             plain: Default::default(),
+            lends: Default::default(),
         };
         let mut f = parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
         let J::Obj(top) = &mut f else { panic!("facts") };
