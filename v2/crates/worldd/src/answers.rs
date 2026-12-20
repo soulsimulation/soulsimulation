@@ -3183,6 +3183,13 @@ fn bind_spot(s: Box<SpotAct>, body: Id, actor: Actor) -> Result<Asked, String> {
     })
 }
 
+/// #8926: whether a planned put-down of a thing left on a ride waits half a minute before it is tried again: no place
+/// fits, or the thing is one walkers go round (its put needs their maps made again, off the clock, and the clock does
+/// not). Only a put written now does not wait.
+fn left_tried_again(planned: &R<sim::setdown::SetDown>) -> bool {
+    !matches!(planned, Ok(p) if !p.walk)
+}
+
 impl Clock {
     fn version(&self) -> Value {
         Version {
@@ -6504,8 +6511,9 @@ impl Clock {
                         }]),
                     ));
                 }
-                self.aboard
-                    .get_or_insert_with(BTreeMap::new)
+                // Read from the tree first if nothing was yet (a leave in the first tick after a restart): what rode
+                // on from before stays aboard.
+                sim::setdown::aboard(&mut self.aboard, self.replica.tree())
                     .insert(thing, (on, slot, 0));
             }
         }
@@ -6633,43 +6641,12 @@ impl Clock {
     /// for the riders who are stood there), and its course is ended. Until then it rides: nothing is written. A seat
     /// with no run to read is put down from its own stand point at once. A thing taken off the ride meanwhile only has
     /// its course ended. One no place fits rides on with its seat and is tried again half a minute on; one walkers would go
-    /// round is left on the seat (its put needs the walkers' maps made again, off the clock).
+    /// round is left on the seat (its put needs the walkers' maps made again, off the clock), and asked again only as
+    /// often. Each put is written as it is chosen, so the next thing's place is chosen clear of it.
     fn left_put(&mut self, now: Micros) {
-        use replica::schedule::{F_COURSE, F_SEAT_COURSES, course::Course};
-        if self.aboard.is_none() {
-            // After a restart: every thing on a course that is one of its parent's seats' own.
-            let tree = self.replica.tree();
-            let mut found = BTreeMap::new();
-            let mut next = vec![tree.root()];
-            while let Some(h) = next.pop() {
-                next.extend(tree.children(h).unwrap_or(&[]).iter().copied());
-                let Some(n) = tree.node(h) else { continue };
-                let Some(course) = n.fields().get(&F_COURSE) else {
-                    continue;
-                };
-                let runs = n
-                    .parent()
-                    .and_then(|p| tree.node(tree.handle(p)?))
-                    .and_then(|p| match p.fields().get(&F_SEAT_COURSES) {
-                        Some(Value::Map(m)) => Some((p.id(), m.clone())),
-                        _ => None,
-                    });
-                // Its seat: the one whose course it rides; one whose run was laid again since (from another time),
-                // the one with the same stops.
-                let stops = |c: &Value| Course::read(c).map(|c| (c.stations, c.shape));
-                if let Some((ride, runs)) = runs
-                    && n.slot().is_none()
-                    && stops(course).is_some()
-                    && let Some((slot, _)) = runs
-                        .iter()
-                        .find(|(_, c)| *c == course)
-                        .or_else(|| runs.iter().find(|(_, c)| stops(c) == stops(course)))
-                {
-                    found.insert(n.id(), (ride, *slot, 0));
-                }
-            }
-            self.aboard = Some(found);
-        }
+        use replica::schedule::{F_COURSE, course::Course};
+        // After a restart: every thing on a course that is one of its parent's seats' own.
+        sim::setdown::aboard(&mut self.aboard, self.replica.tree());
         if self.aboard.as_ref().is_none_or(BTreeMap::is_empty)
             || now.rem_euclid(1_000_000) >= self.tick_us
         {
@@ -6803,39 +6780,46 @@ impl Clock {
                 }
                 _ => continue,
             };
-            match planned {
-                Ok(p) if !p.walk => {
-                    let audience = n.audience();
-                    effects.extend(p.entries.into_iter().map(|(node, audience, body)| Effect {
-                        envelope: Envelope {
-                            sequence: 0,
-                            at: now,
-                            cause: Cause::World,
-                            actor: Actor::World,
-                            audience,
-                            node,
-                        },
-                        body,
-                        events: None,
-                        rest: Rest::new(),
-                    }));
-                    if n.fields().contains_key(&F_COURSE) {
-                        effects.push(ended(audience));
-                    }
-                    done.push(thing);
-                }
-                Ok(_) => {}
-                // No place fits here: it rides on, and is tried again in half a minute (at this stop or the next).
-                Err(r) => {
+            if left_tried_again(&planned) {
+                // No place fits here, or walkers go round it (its put needs their maps made again, off the clock): it
+                // rides on, and is tried again in half a minute (at this stop or the next), never each second: a try
+                // reads every footprint in the world.
+                if let Err(r) = &planned {
                     eprintln!(
                         "worldd: {} left on {} is not put down yet, by {local:?} of {}: {r}",
                         replica::world_model::show(thing),
                         replica::world_model::show(ride),
                         replica::world_model::show(floor)
                     );
-                    waits.push(thing);
                 }
+                waits.push(thing);
+                continue;
             }
+            let Ok(p) = planned else { continue };
+            let audience = n.audience();
+            let course = n.fields().contains_key(&F_COURSE);
+            effects.extend(p.entries.into_iter().map(|(node, audience, body)| Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: now,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience,
+                    node,
+                },
+                body,
+                events: None,
+                rest: Rest::new(),
+            }));
+            if course {
+                effects.push(ended(audience));
+            }
+            done.push(thing);
+            // Written at once, so the next thing's place is chosen clear of this one (two left on one seat).
+            self.write_own(
+                std::mem::take(&mut effects),
+                "a thing left on a ride put down",
+            );
         }
         if let Some(a) = self.aboard.as_mut() {
             for t in waits {
@@ -13854,6 +13838,48 @@ mod tests {
         // No list open: nothing is kept.
         keep_taken(&mut taken, None, |_| true);
         assert!(taken.is_empty());
+    }
+
+    /// #8926: a thing left on a ride that walkers go round is not put down by the clock, and is asked again only half a
+    /// minute on, as one no place fits: each try reads every footprint in the world. Before, it was asked every second
+    /// its seat stood at a stop. Only a put written now does not wait.
+    #[test]
+    fn i8926_a_thing_left_on_a_ride_that_walkers_go_round_is_tried_again_only_half_a_minute_on() {
+        let id = Id::new(LINEAGE, 1).unwrap();
+        let planned = |walk| {
+            Ok(sim::setdown::SetDown {
+                chosen: sim::setdown::Chosen {
+                    thing: id,
+                    parent: id,
+                    pose: Pose {
+                        frame: Frame {
+                            node: id,
+                            slot: None,
+                        },
+                        position: Vec3::ZERO,
+                        orientation: Quat::IDENTITY,
+                        support: Support::None,
+                    },
+                    surface: id,
+                    ring: 0,
+                    k: 0,
+                },
+                entries: Vec::new(),
+                hand_off: None,
+                walk,
+                outline: Vec::new(),
+                rest: None,
+            })
+        };
+        assert!(left_tried_again(&planned(true)), "one walkers go round waits");
+        assert!(
+            left_tried_again(&Err(Refusal {
+                name: "setdown.no-room",
+                detail: String::new(),
+            })),
+            "one no place fits waits"
+        );
+        assert!(!left_tried_again(&planned(false)), "one put now does not");
     }
 
     #[test]

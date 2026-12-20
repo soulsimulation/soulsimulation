@@ -1036,6 +1036,57 @@ pub fn slot_course(tree: &Tree, frame: Frame) -> Option<Value> {
     }
 }
 
+/// #8926: what rides on a seat with nobody holding it, as the tree has it (after a restart): each thing in a ride on a
+/// course that reads and is one of that ride's seats' own runs, with the ride and the seat's slot. A seat whose run was
+/// laid again since (from another time) is found by its same stops.
+pub fn riding(tree: &Tree) -> BTreeMap<Id, (Id, u64)> {
+    use replica::schedule::{F_COURSE, F_SEAT_COURSES, course::Course};
+    let stops = |c: &Value| Course::read(c).map(|c| (c.stations, c.shape));
+    let mut found = BTreeMap::new();
+    let mut next = vec![tree.root()];
+    while let Some(h) = next.pop() {
+        next.extend(tree.children(h).unwrap_or(&[]).iter().copied());
+        let Some(n) = tree.node(h) else { continue };
+        let Some(course) = n.fields().get(&F_COURSE) else {
+            continue;
+        };
+        if n.slot().is_some() || stops(course).is_none() {
+            continue;
+        }
+        let runs = n
+            .parent()
+            .and_then(|p| tree.node(tree.handle(p)?))
+            .and_then(|p| match p.fields().get(&F_SEAT_COURSES) {
+                Some(Value::Map(m)) => Some((p.id(), m)),
+                _ => None,
+            });
+        if let Some((ride, runs)) = runs
+            && let Some((slot, _)) = runs
+                .iter()
+                .find(|(_, c)| *c == course)
+                .or_else(|| runs.iter().find(|(_, c)| stops(c) == stops(course)))
+        {
+            found.insert(n.id(), (ride, *slot));
+        }
+    }
+    found
+}
+
+/// #8926: the things riding on seats with nobody holding them, kept by the clock, with each one's earliest next try: read
+/// from the tree ([`riding`]) the first time it is asked for, whoever asks first (a leave in the first tick after a
+/// restart adds to what was riding, never instead of it).
+pub fn aboard<'a>(
+    kept: &'a mut Option<BTreeMap<Id, (Id, u64, Micros)>>,
+    tree: &Tree,
+) -> &'a mut BTreeMap<Id, (Id, u64, Micros)> {
+    kept.get_or_insert_with(|| {
+        riding(tree)
+            .into_iter()
+            .map(|(thing, (ride, slot))| (thing, (ride, slot, 0)))
+            .collect()
+    })
+}
+
 /// A slot at one world time, in its thing's axes ([`slot_now`]).
 struct SlotNow {
     /// Where it holds a body.

@@ -900,6 +900,93 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
+/// #8926: two things left on one seat are put down apart. A Soul rides the carousel with a bowl in each hand and
+/// leaves as it turns: both bowls ride on, and once the seat stands at its gate both are put down beside the gate's
+/// stand point, clear of each other (a bowl is 250 mm across). Before, every put of one pass was chosen from the same
+/// unchanged world and written together at the end, so both were put on the one spot.
+#[test]
+fn i8926_two_things_left_on_one_seat_are_put_down_apart() {
+    use replica::schedule::F_SEAT_COURSES;
+    use replica::schedule::course::Course;
+    use sim::courses::Table;
+    const S: i64 = 1_000_000;
+    // The carousel's seats' runs as a world writes them; then a new world of the same facts, its clock stepped.
+    let d = scratch("i8926-two");
+    let (dir, _, things) = seeded(&d);
+    let served = serve(&dir);
+    let from = answers::now();
+    let runs: BTreeMap<u64, Table> = loop {
+        if let Some(Value::Map(m)) = last_set(&dir, things["carousel"], F_SEAT_COURSES) {
+            break m
+                .iter()
+                .map(|(k, v)| (*k, Course::read(v).expect("a run").load().expect("it loads")))
+                .collect();
+        }
+        assert!(answers::now() - from < 30 * S, "the carousel's runs written");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    // A moment when the carousel stands for a minute and more, so that its rider boards.
+    let step = (0..400_000)
+        .map(|s| s * S)
+        .find(|s| {
+            runs[&1]
+                .stopped(answers::now() + s)
+                .ok()
+                .flatten()
+                .is_some_and(|st| (70..100).contains(&(st.left / S)))
+        })
+        .expect("a moment when it stands");
+    let d = scratch("i8926-two-stepped");
+    let (dir, lineage, things) = seeded(&d);
+    std::fs::write(dir.with_file_name("step"), step.to_string()).unwrap();
+    let now = || answers::now() + step;
+    let served = serve(&dir);
+    let ((mut soul, body), ride) = (born(&dir, 1, lineage), things["carousel"]);
+    let bowls = [things["bowl"], things["bowl_2"]];
+    for b in bowls {
+        soul.act("eden:pick_up", Some(body), item(b))
+            .expect("a bowl in hand");
+    }
+    soul.act("eden:board", Some(ride), BTreeMap::new())
+        .expect("aboard the carousel");
+    let (on, slot, ..) = last_rows(&dir)[&body];
+    assert_eq!(on, ride, "aboard the carousel");
+    let turns = &runs[&slot.expect("in a seat")];
+    let until = |what: &str, when: &dyn Fn(i64) -> bool| {
+        let from = answers::now();
+        while !when(now()) {
+            assert!(answers::now() - from < 200 * S, "{what} comes");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    until("the carousel's turn", &|at| {
+        turns.at(at).expect("on its run").1 != Vec3::ZERO
+    });
+    soul.act(answers::LEAVE, None, BTreeMap::new())
+        .expect("a leave is never refused");
+    let rode = bowls.map(|b| last_put(&dir, b));
+    println!("#8926 two bowls left on one seat: {rode:?}");
+    for r in rode {
+        assert!(r.is_some_and(|(on, _)| on == ride), "{r:?}: on its seat");
+    }
+    // Both put down off the ride.
+    until("both bowls put down", &|_| {
+        bowls
+            .iter()
+            .all(|b| last_put(&dir, *b).is_some_and(|(on, _)| on != ride))
+    });
+    let [a, b] = bowls.map(|b| last_put(&dir, b).expect("put down"));
+    println!("#8926 two bowls put down at {a:?} and {b:?}");
+    let (dx, dz) = ((a.1.x - b.1.x) / 1000, (a.1.z - b.1.z) / 1000);
+    let apart = ((dx * dx + dz * dz) as f64).sqrt() as i64;
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    assert_eq!(a.0, b.0, "on one floor");
+    assert!(apart >= 250, "the two bowls {apart} mm apart, one on the other");
+}
+
 /// #8827: a thing put down is kept clear of where a Soul in a place is, and of nowhere else, whether or not its thing
 /// lists a point for the place. Ada stands in a place of the piste, 4.3 m from the piste's origin. Bo asks to put a bowl
 /// right where she stands: it is put beside her. He asks to put one on the bare ground at the piste's origin, where

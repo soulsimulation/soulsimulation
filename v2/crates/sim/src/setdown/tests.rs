@@ -1271,6 +1271,80 @@ fn i8990_who_rides_is_what_a_rise_from_the_seat_waits_for() {
 /// back between two stations 20 m apart at 1 m/s, standing 10 s at each (a cable car's), and round a ring of three, one
 /// station 3 m up (a big wheel's top). The thing stands 10 m east and 20 m south of the open ground's origin, turned a
 /// quarter round. The places are worked out by hand: a quarter turn takes the thing's (x, y, z) to (z, y, -x).
+/// #8926: what rides on a seat with nobody holding it is found again from the tree (after a restart): a thing in a ride
+/// on one of its seats' runs, or on a run of the same stops laid again from another time; not one whose course ended
+/// (put down), nor one on a run that is none of that ride's. And whoever asks first reads it: a leave in the first tick
+/// after a restart adds what it leaves to what rode on from before (before, it began an empty list, and what rode on
+/// was never put down).
+#[test]
+fn i8926_what_rides_on_a_seat_is_found_again_from_the_tree_whoever_asks_first() {
+    use replica::schedule::course::{Course, Shape, Station};
+    use replica::schedule::{F_COURSE, F_SEAT_COURSES};
+    const S: Micros = 1_000_000;
+    let mut e = built();
+    let run = |x: i64, t0| {
+        let c = Course {
+            stations: vec![
+                Station {
+                    at: Vec3::new(x, 500_000, 0),
+                    dwell: 10 * S,
+                },
+                Station {
+                    at: Vec3::new(x, 500_000, 20_000_000),
+                    dwell: 10 * S,
+                },
+            ],
+            shape: Shape::ThereAndBack,
+            speed: 1_000_000,
+            t0,
+            within: 1_000 * S,
+        };
+        c.load().expect("it loads");
+        c.to_value()
+    };
+    let seats = BTreeMap::from([(
+        F_SEAT_COURSES,
+        Value::Map(BTreeMap::from([(1, run(1_000_000, 0)), (2, run(-1_000_000, 0))])),
+    )]);
+    let (ground, holder) = (e.ground, e.holder.clone());
+    let place = Vec3::new(10_000_000, 0, 20_000_000);
+    let ride = e.create_with(holder.clone(), ground, place, ground, seats);
+    let on = |course| BTreeMap::from([(F_COURSE, course)]);
+    let first = e.create_with(holder.clone(), ride, Vec3::ZERO, ride, on(run(1_000_000, 0)));
+    // Seat 2's run laid again from another time: the same stops.
+    let again = e.create_with(holder.clone(), ride, Vec3::ZERO, ride, on(run(-1_000_000, 7 * S)));
+    let ended = e.create_with(
+        holder.clone(),
+        ride,
+        Vec3::ZERO,
+        ride,
+        on(Value::Map(BTreeMap::new())),
+    );
+    let other = e.create_with(holder.clone(), ride, Vec3::ZERO, ride, on(run(5_000_000, 0)));
+    let off = e.create_with(holder, ground, place, ground, on(run(1_000_000, 0)));
+    let t = &e.town.tree;
+    let found = super::riding(t);
+    println!("#8926 riding: {found:?}");
+    assert_eq!(
+        found,
+        BTreeMap::from([(first, (ride, 1)), (again, (ride, 2))]),
+        "not {ended:?} (ended), {other:?} (no seat's run), {off:?} (on no ride)"
+    );
+    // A leave asks first: it adds to what rode on.
+    let mut kept = None;
+    super::aboard(&mut kept, t).insert(other, (ride, 1, 0));
+    let kept = kept.expect("read");
+    assert_eq!(
+        kept.keys().copied().collect::<Vec<_>>(),
+        {
+            let mut k = vec![first, again, other];
+            k.sort();
+            k
+        },
+        "what rode on from before stays aboard"
+    );
+}
+
 #[test]
 fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_next_stop() {
     use replica::schedule::F_SEAT_COURSES;
