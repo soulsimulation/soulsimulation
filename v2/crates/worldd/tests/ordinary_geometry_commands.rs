@@ -29,8 +29,9 @@ use worldd::engine::{Act, Engine, Verb};
 
 const ENTRY: &str = include_str!("../../../../content/kinds/construction/rack_upright.json");
 const BEAM: &str = include_str!("../../../../content/kinds/construction/rack_beam.json");
-const BEAM_SHA: &str = "9318e23b2526064cc0c2ba3bca6f2e0fd1bc2f8dfa1796935ad2b8913664e7d2";
-const ENTRY_SHA: &str = "be08bdc215118992ca598f569981741402b4633ae04a8aeb0da94bffd37cf900";
+// #9006 added each a `crew` section, beside the meaning (in no pin); their traces below are unchanged.
+const BEAM_SHA: &str = "6ad4bca38a90bd8aac3801280d165656513f467e0785094bd316810efe9ef5c2";
+const ENTRY_SHA: &str = "c0a0874fb29034128b956a7cc90fdee328c9a57f0340d52ddcec7f575584a930";
 // Pinned on main with the entries as they are (#7126). Main 30a18b27 recorded these traces with the 29 Nov entries
 // (rack_upright and rack_upright_12ft at b0e51597, timber_bent at 0bf31d8f): today's code, given those entries, still
 // writes them byte for byte (e0eb061b, 73c8a3b7, 61da40e4, 8de68166). With today's entries only the entry hash at the
