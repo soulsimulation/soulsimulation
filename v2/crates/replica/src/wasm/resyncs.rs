@@ -303,7 +303,8 @@ pub fn edit_check_resyncs() -> String {
 }
 
 /// #9050: [`edit_check`] judges a place into a borrowed place (field 27) as the world does: a slot the parent borrows
-/// takes what the borrowed entry's slot lists, beside its own kind's. One line a check, `<case> <code>
+/// takes what the borrowed entry's slot lists, beside its own kind's, field 27 read as the batch has left it, the rule
+/// `edit::check` judges by (worldd's `i9029` test). One line a check, `<case> <code>
 /// <ok|WRONG: wanted ..>`. `v2/tools/ci.sh`'s `edit-check-borrowed` step runs it in Node.
 #[wasm_bindgen(js_name = editCheckBorrowed)]
 pub fn edit_check_borrowed() -> String {
@@ -355,6 +356,13 @@ pub fn edit_check_borrowed() -> String {
             "a-shelf-placed-borrowing-then-a-tag-into-it",
             format!(
                 r#"[{{"op":"place","name":1,"kind":"{shelf}","in":"{zero}","at":[1000,0,0],"fields":{{"27":"t:tray"}}}},{{"op":"place","name":2,"kind":"{tag}","in":1,"at":[0,0,0],"slot":2,"fields":{{}}}}]"#
+            ),
+            "ok",
+        ),
+        (
+            "a-shelf-set-to-borrow-then-a-tag-into-it",
+            format!(
+                r#"[{{"op":"set","node":"{two}","field":27,"value":"t:tray"}},{{"op":"place","name":1,"kind":"{tag}","in":"{two}","at":[0,0,0],"slot":2,"fields":{{}}}}]"#
             ),
             "ok",
         ),

@@ -9210,6 +9210,43 @@ mod header_tests {
             vec![create(id(1), &shelf, pose(root, None), borrows)],
         )
         .expect("the shelf");
+        // #9050: God Mode's check (`edit::check`, by the world's loaded kinds, as `serve` gives them) takes a tag into
+        // the shelf's borrowed tags' place as the commit does, and refuses one into its jars' place.
+        let god_mode = |tree: &replica::tree::Tree, slot: u64| {
+            let creator = Id::new(Scope([0xc0; 16]), 1).unwrap();
+            let copy = replica::apply::Replica::restored(world.clone(), tree.frozen(), 1);
+            let edit = replica::edit::Edit {
+                intent: Id::new(Scope([0x11; 16]), 1).unwrap(),
+                actor: Actor::Creator(creator),
+                planned: copy.version(),
+                ops: vec![replica::edit::Op::Place {
+                    name: 1,
+                    kind: Name::new(&tag).unwrap(),
+                    parent: replica::edit::Ref::Node(id(1)),
+                    at: replica::edit::Spot {
+                        slot: Some(slot),
+                        position: Vec3::ZERO,
+                        orientation: Quat::IDENTITY,
+                        support: Support::Slot,
+                    },
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                }],
+                claim: None,
+            };
+            let world = replica::edit::World {
+                creator,
+                kinds: b.rules.kinds.clone(),
+            };
+            replica::edit::check(edit, &copy, &world).map(|_| ())
+        };
+        assert_eq!(
+            god_mode(&tree, tags),
+            Ok(()),
+            "God Mode puts a tag into the borrowed tags' place"
+        );
+        let refused = god_mode(&tree, jars).expect_err("the jars' place");
+        assert_eq!(refused.name, "edit.child-not-admitted", "{refused:?}");
         assert_eq!(
             commit(
                 &mut tree,
@@ -9272,6 +9309,7 @@ mod header_tests {
             ),
             entry("trial:shelf", ""),
             entry("trial:tag", ""),
+            entry("trial:jar", ""),
         ];
         let mut b = build(&facts, &entries).expect("builds");
         let pinned = |b: &Built, p: &str| {
@@ -9282,11 +9320,14 @@ mod header_tests {
                 .find(|k| plain(k) == p)
                 .unwrap_or_else(|| panic!("{p} pinned"))
         };
-        let (ours, shelf, tag) = (
+        let (ours, shelf, tag, jar) = (
             pinned(&b, "trial:tray"),
             pinned(&b, "trial:shelf"),
             pinned(&b, "trial:tag"),
+            pinned(&b, "trial:jar"),
         );
+        // The write's rules: the world's entries, read as this build reads them (`build_stocked`'s `joined`).
+        let write = sim::structure::Structure::from_entries(&json::Value::Obj(entries.to_vec()));
         let slot_of = |taken: &str| {
             *b.rules.kinds[&ours]
                 .slots
@@ -9397,7 +9438,15 @@ mod header_tests {
                 .unwrap(),
             )
             .unwrap();
-            tree.commit(&world, &part, &b.rules)
+            // The write's own last check on the same part, then the commit's.
+            let written = write.admits(tree, &part.effects);
+            let committed = tree.commit(&world, &part, &b.rules);
+            assert_eq!(
+                written.as_ref().map_err(|e| e.name),
+                committed.as_ref().map_err(|e| e.name),
+                "the write and the commit agree"
+            );
+            committed
         };
         let mut tree = replica::tree::Tree::start(root, Name::new(&ground).unwrap());
         // The shelf borrows the tray's entry by its plain name (field 27), as an imported map row does.
@@ -9433,6 +9482,19 @@ mod header_tests {
             )],
         )
         .expect_err("the jars' place");
+        assert_eq!(refused.name, "child-not-admitted", "{refused:?}");
+        // A jar into the tags' place tells the two readings apart: the kept one takes it, the write's does not.
+        let refused = commit(
+            &mut tree,
+            id(1),
+            vec![create(
+                id(4),
+                &jar,
+                pose(id(1), Some(tags)),
+                BTreeMap::new(),
+            )],
+        )
+        .expect_err("a jar into the tags' place, as the write reads it");
         assert_eq!(refused.name, "child-not-admitted", "{refused:?}");
     }
 

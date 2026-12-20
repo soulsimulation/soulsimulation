@@ -47,6 +47,21 @@ pub fn lent_by<'a>(kinds: &'a BTreeMap<String, Kind>, entry: &str) -> Option<&'a
     of.all(|k| k == first).then_some(first)
 }
 
+/// #9050: whether slot `slot` of the entry named `entry` (a holder's field 27), found by [`lent_by`], takes `child`
+/// (a kind's full or plain name) of owner `owner`. The edit checks (`edit::check`, the world's, and the client's
+/// `editCheck`) judge a borrowed place by it, beside the holder's own kind's slot, as the commit's slot list does.
+pub fn lent_takes(
+    kinds: &BTreeMap<String, Kind>,
+    entry: &str,
+    slot: u64,
+    child: &str,
+    owner: &str,
+) -> bool {
+    lent_by(kinds, entry)
+        .and_then(|k| k.slots.get(&slot))
+        .is_some_and(|l| takes(l, plain(child), owner))
+}
+
 /// Each plain name of `kinds` to the one full name that holds it, or `None` when two or more do.
 fn by_plain(kinds: &BTreeMap<String, Kind>) -> BTreeMap<&str, Option<&str>> {
     let mut one: BTreeMap<&str, Option<&str>> = BTreeMap::new();
