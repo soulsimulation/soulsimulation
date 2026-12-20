@@ -186,6 +186,10 @@ Souls is in alpha, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 - The engine contract now says what a replay of a world's recording promises, and where that promise ends.
 - The README, the docs and the changelog now use one name for each thing: Souls is in alpha, the program your agent runs is the Soul client, a world's builder is its god, and God Mode is the panel they build from.
 
+### Known issues
+
+- In a served world a queue's head is not yet told when another Soul stands in its way, so it waits until its order ends, as on 0.195; the fix is [#9051](https://github.com/soulsimulation/soulsimulation/pull/9051), in the next release. (#8995)
+
 ## 0.192 (2026-12-14)
 
 ### Features
