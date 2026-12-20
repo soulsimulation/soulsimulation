@@ -10271,7 +10271,6 @@ fn in_the_way(
     place: Vec3,
     others: &[(Id, [i64; 2])],
 ) -> Option<Id> {
-    let gh = tree.handle(ground)?;
     // A box a body's radius and 0.1 m each side of a point half that ahead of it, toward its place: what it presses on
     // as it is held off (a box beside it counts; one behind it, beyond half its radius, does not).
     let (r, d) = (sim::ground::HUMAN_RADIUS * 1000 + 100_000, apart(at, place));
@@ -10288,9 +10287,9 @@ fn in_the_way(
         [x + r, z + r],
         [x - r, z + r],
     ];
-    tree.children(gh)?
-        .iter()
-        .find_map(|h| {
+    let thing = || {
+        let gh = tree.handle(ground)?;
+        tree.children(gh)?.iter().find_map(|h| {
             let id = tree.node(*h)?.id();
             let solids = sim::ground::scene::solids_under(tree, *h, gh).ok()?;
             let heights = solids.iter().map(|s| [s.y0 - at.y, s.y1 - at.y]).collect();
@@ -10298,6 +10297,8 @@ fn in_the_way(
             let band = [STEP_OVER, sim::ground::BODY_HIGH * 1000];
             (id != but && g.hit_but(&probe, band, &[]).is_some()).then_some(id)
         })
+    };
+    thing()
         // #8998: else a body there, the nearest, as the public is told of it ([`Engine::others_on`]).
         .or_else(|| {
             others
@@ -10311,17 +10312,30 @@ fn in_the_way(
 /// `id`, or the outermost container of a kind in `closed` it is in (#8998, the hiding rule: a body in a closed container
 /// is never named, the container is).
 fn shown_as(tree: &Tree, closed: Option<&BTreeSet<String>>, id: Id) -> Id {
+    let node = |n: Id| {
+        let n = tree.node(tree.handle(n)?)?;
+        Some((plain(n.kind().as_str()).to_owned(), n.parent()))
+    };
+    shown_by(&node, closed, id)
+}
+
+/// [`shown_as`] over `node`: a node's plain kind and its parent.
+fn shown_by(
+    node: &dyn Fn(Id) -> Option<(String, Option<Id>)>,
+    closed: Option<&BTreeSet<String>>,
+    id: Id,
+) -> Id {
     let Some(closed) = closed.filter(|k| !k.is_empty()) else {
         return id;
     };
-    let node = |n: Id| tree.handle(n).and_then(|h| tree.node(h));
-    let (mut out, mut at) = (id, node(id).and_then(|n| n.parent()));
-    while let Some(p) = at {
-        let Some(n) = node(p) else { break };
-        if closed.contains(plain(n.kind().as_str())) {
+    let (mut out, mut at) = (id, node(id).and_then(|n| n.1));
+    let mut seen = BTreeSet::new();
+    while let Some(p) = at.filter(|p| seen.insert(*p)) {
+        let Some((kind, parent)) = node(p) else { break };
+        if closed.contains(&kind) {
             out = p;
         }
-        at = n.parent();
+        at = parent;
     }
     out
 }
@@ -11705,6 +11719,92 @@ mod seated_floor_tests {
                 .seen_from(0)
                 .heights
                 .contains(&[UP + 850_000, UP + 950_000])
+        );
+    }
+}
+
+#[cfg(test)]
+mod body_in_the_way {
+    use super::*;
+
+    fn id(n: u64) -> Id {
+        Id::new(Scope([7; 16]), n).unwrap()
+    }
+
+    /// #8998: a carrier held off its place by a body, no thing there, is told that body: the nearest in the square
+    /// ahead of it toward its place; one behind it or well aside is not in its way.
+    #[test]
+    fn a_body_ahead_of_a_held_carrier_is_named_and_one_behind_is_not() {
+        let tree = Tree::start(id(1), Name::new("souls:place").unwrap());
+        let (at, place) = (Vec3::ZERO, Vec3::new(1_000_000, 0, 0));
+        let way = |others: &[(Id, [i64; 2])]| in_the_way(&tree, id(2), id(3), at, place, others);
+        assert_eq!(way(&[]), None, "nothing in its way");
+        assert_eq!(
+            way(&[(id(4), [500_000, 100_000])]),
+            Some(id(4)),
+            "a body ahead"
+        );
+        assert_eq!(
+            way(&[(id(4), [700_000, 0]), (id(5), [450_000, 0])]),
+            Some(id(5)),
+            "the nearer of two"
+        );
+        assert_eq!(way(&[(id(4), [-700_000, 0])]), None, "one behind it");
+        assert_eq!(
+            way(&[(id(4), [400_000, 1_200_000])]),
+            None,
+            "one well aside"
+        );
+    }
+
+    /// #8998, the hiding rule: a body in a closed container is never named; the outermost closed container it is in
+    /// is, and a body in an open one is named itself.
+    #[test]
+    fn a_body_in_a_closed_container_is_told_as_the_container() {
+        // 10 a closed crate on the ground (1), in it 11 an open box, in that 12 a body; 13 a body on the ground.
+        let nodes = BTreeMap::from([
+            (id(1), ("souls:ground".to_owned(), None)),
+            (id(10), ("test:crate".to_owned(), Some(id(1)))),
+            (id(11), ("test:box".to_owned(), Some(id(10)))),
+            (id(12), ("souls:body".to_owned(), Some(id(11)))),
+            (id(13), ("souls:body".to_owned(), Some(id(1)))),
+        ]);
+        let node = |n: Id| nodes.get(&n).cloned();
+        let closed = BTreeSet::from(["test:crate".to_owned()]);
+        assert_eq!(shown_by(&node, Some(&closed), id(12)), id(10));
+        assert_eq!(shown_by(&node, Some(&closed), id(13)), id(13));
+        assert_eq!(shown_by(&node, None, id(12)), id(12), "nothing closed");
+    }
+
+    /// #8998: the points aside a held crew is told are only those whose carriers' way passes clear of every other body:
+    /// a body a metre north of the back takes the metre north away, as a wall would.
+    #[test]
+    fn the_points_aside_pass_clear_of_another_body() {
+        let load = Load::board();
+        let span = sim::activity::carry::SPAN;
+        let fixed = Fixed::new(Vec::new());
+        let from: Ends = ([0, 0], [-span, 0]);
+        let bodies = [from.0, from.1];
+        let aside = |others: &[[i64; 2]]| {
+            clear_aside(
+                &fixed,
+                (&load, &[]),
+                from,
+                [1, 0],
+                (Vec3::ZERO, &bodies, others),
+                None,
+            )
+        };
+        let none = aside(&[]);
+        assert_eq!(
+            none.first(),
+            Some(&[0, 1_000_000]),
+            "a metre north first: {none:?}"
+        );
+        let past = aside(&[[-span, 1_000_000]]);
+        assert!(
+            !past.is_empty() && !past.contains(&[0, 1_000_000]),
+            "not north through the body: {past:?}"
         );
     }
 }

@@ -524,63 +524,6 @@ fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
 }
 
 /// A fixed box with no roles, `half` its half-extents on the plan and `high` tall (mm): a post, a slab.
-/// #8998: a crew walked east whose back a stranger stands in the way of is held up naming the stranger (before,
-/// "nothing in its way": only things were looked for), and each point its next names moves the back clear of the
-/// stranger (before, a metre east, through it). The load passes beside the stranger, which stands just behind its end.
-#[test]
-fn a_crew_held_up_by_a_body_names_it_and_points_past_it() {
-    let mut c = Case::new("held-by-body");
-    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
-    let stranger = body_of(&c.w, c.w.souls[2]);
-    let b = c.at(1);
-    c.walk(2, Vec3::new(b.x + M, 0, b.z));
-    let s = c.at(2);
-    let f = c.at(0);
-    println!("front {f:?}, back {b:?}, the stranger {s:?}");
-    let got = c.aim(0, Vec3::new(f.x + 3 * M, 0, f.z));
-    c.settle();
-    println!(
-        "the crew walk east: {} {}; front {:?}, back {:?}, the stranger {:?}",
-        got.kind,
-        got.why,
-        c.at(0),
-        c.at(1),
-        c.at(2)
-    );
-    assert!(got.why.starts_with("souls:crew-held-up "), "{}", got.why);
-    let named = replica::world_model::show(stranger);
-    assert!(
-        got.why.contains(&format!("in its way: {named}")),
-        "names the stranger: {}",
-        got.why
-    );
-    let key = format!("carry to {} ", replica::world_model::show(crew));
-    let (_, rest) = got.why.split_once(&key).expect("a point to carry to");
-    let m = |t: &str| (t.trim().parse::<f64>().unwrap() * 1e6).round() as i64;
-    let (f, b) = (c.at(0), c.at(1));
-    let room = 2 * sim::ground::HUMAN_RADIUS * 1000 - 20_000;
-    for point in rest.split(", then on").next().unwrap().split(" or ") {
-        let (x, z) = point.split_once(',').unwrap();
-        let d = (m(x) - f.x, m(z) - f.z);
-        let to = Vec3::new(b.x + d.0, 0, b.z + d.1);
-        // The nearest point of the back's way to the stranger.
-        let n = i128::from(d.0).pow(2) + i128::from(d.1).pow(2);
-        let t = (i128::from(s.x - b.x) * i128::from(d.0) + i128::from(s.z - b.z) * i128::from(d.1))
-            .clamp(0, n.max(1));
-        let near = Vec3::new(
-            b.x + (i128::from(d.0) * t / n.max(1)) as i64,
-            0,
-            b.z + (i128::from(d.1) * t / n.max(1)) as i64,
-        );
-        assert!(
-            distance(near, s) >= room,
-            "{point}: the back's way to {to:?} passes {} µm from the stranger at {s:?}: {}",
-            distance(near, s),
-            got.why
-        );
-    }
-}
-
 fn box_entry(name: &str, half: [i64; 2], high: i64) -> json::Value {
     let [x, z] = half;
     json::parse(&format!(
