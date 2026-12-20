@@ -2822,8 +2822,12 @@ fn i8906_a_set_down_while_a_sailboat_sails_is_refused_as_under_way() {
     let im = import_eden::load(&text).expect("Eden loads");
     let boat = im.nodes[&facts_id(&text, "marina-sailboat-6")];
     let other = im.nodes[&facts_id(&text, "marina-sailboat-5")];
-    let (served, mut soul, dir) =
-        serve(&facts, "124.0,155.0", "i8906sail", im.nodes["world"].scope());
+    let (served, mut soul, dir) = serve(
+        &facts,
+        "124.0,155.0",
+        "i8906sail",
+        im.nodes["world"].scope(),
+    );
     let point = |x: f64, z: f64| {
         BTreeMap::from([(
             1,
