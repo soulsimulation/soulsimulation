@@ -235,7 +235,7 @@ fn deck(id: &str, [x, z]: [i64; 2], y: i64) -> Json {
     .unwrap()
 }
 
-fn facts() -> String {
+fn facts(slope: bool) -> String {
     let mut f = json::parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
     let Json::Obj(top) = &mut f else {
         panic!("facts")
@@ -253,7 +253,9 @@ fn facts() -> String {
                 a.push(deck("high", HIGH, HIGH_Y));
                 a.push(deck("low", LOW, LOW_Y));
                 a.push(deck("loft", LOFT, LOFT_Y));
-                a.push(deck("slope", SLOPE, LOFT_Y));
+                if slope {
+                    a.push(deck("slope", SLOPE, LOFT_Y));
+                }
                 let [x, z] = BOWLS_AT;
                 a.extend((0..BOWLS).map(|n| {
                     let x = x + 600 * n;
@@ -277,7 +279,9 @@ fn facts() -> String {
         }
     }
     // #9014: the slope's own terrain tile; the ground is level wherever there is none.
-    top.push(("ground".into(), slope_ground()));
+    if slope {
+        top.push(("ground".into(), slope_ground()));
+    }
     f.to_json()
 }
 
@@ -342,7 +346,13 @@ type Came = Result<(Id, [i64; 3]), String>;
 
 impl Run {
     fn open(tag: &str) -> Run {
-        let text = facts();
+        Run::open_with(tag, false)
+    }
+
+    /// [`Run::open`], with the slope deck and its own ground tile when `slope` (#9014): a world with a terrain tile judges
+    /// places off it otherwise, so only the test that needs it has it.
+    fn open_with(tag: &str, slope: bool) -> Run {
+        let text = facts(slope);
         let im = import_eden::load(&text).expect("the facts load");
         let lineage = im.nodes["world"].scope();
         let d = std::env::temp_dir().join(format!("put-floor-{tag}-{}", std::process::id()));
@@ -906,7 +916,7 @@ fn i8992_from_a_deck_a_place_deep_under_it_is_reached_by_getting_down_first() {
 /// and may end on the deck, so on main it was told to get down first, though it stands on the ground).
 #[test]
 fn i9014_from_the_ground_up_a_slope_a_place_under_a_deck_is_walked_nearer_to() {
-    let mut r = Run::open("slope-under");
+    let mut r = Run::open_with("slope-under", true);
     let under = r.place(SLOPE, None);
     let (ground, bowl) = (r.id("ground"), r.id("bowl_0"));
     let dir = r.dir.clone();
