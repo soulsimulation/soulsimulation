@@ -1302,25 +1302,30 @@ fn i8926_what_rides_on_a_seat_is_found_again_from_the_tree_whoever_asks_first() 
         c.load().expect("it loads");
         c.to_value()
     };
-    let runs = BTreeMap::from([(
-        F_SEAT_COURSES,
-        Value::Map(BTreeMap::from([
-            (1, run(1_000_000, 0)),
-            (2, run(-1_000_000, 0)),
-        ])),
-    )]);
+    let runs = Value::Map(BTreeMap::from([
+        (1, run(1_000_000, 0)),
+        (2, run(-1_000_000, 0)),
+    ]));
     let (ground, holder) = (e.ground, e.holder.clone());
-    // A ride of a kind that holds things on it (not in its places): what is left on a seat is its child, as a leave
-    // writes it.
-    let header = e.header();
-    let rides = header.kinds.iter().find(|n| {
-        e.town.doors.rules.kinds.get(n.as_str()).is_some_and(|k| {
-            k.owner == "thing" && k.children.contains("thing") && k.slots.is_empty()
-        })
-    });
-    let rides = rides.expect("a kind that holds things").clone();
+    // The ride: the ground itself given seat runs (the test's kinds hold things only in their places, and what is left
+    // on a seat is the ride's child, as a leave writes it).
+    let ride = ground;
+    let set = (
+        ride,
+        Audience::Everyone,
+        Body::Changes(vec![ChangeRec {
+            change: Change::Set {
+                node: ride,
+                field: F_SEAT_COURSES,
+                to: runs,
+                by: None,
+            },
+            rest: Rest::new(),
+        }]),
+    );
+    let p = e.world_part(vec![set]);
+    e.commit(p);
     let place = Vec3::new(10_000_000, 0, 20_000_000);
-    let ride = e.create_with(rides, ground, place, ground, runs);
     let on = |course| BTreeMap::from([(F_COURSE, course)]);
     let first = e.create_with(
         holder.clone(),
@@ -1351,14 +1356,17 @@ fn i8926_what_rides_on_a_seat_is_found_again_from_the_tree_whoever_asks_first() 
         ride,
         on(run(5_000_000, 0)),
     );
-    let off = e.create_with(holder, ground, place, ground, on(run(1_000_000, 0)));
+    // In a place (a slot), on a run: held there, not left on a seat.
+    let off = e.create_with(holder.clone(), ground, place, ground, BTreeMap::new());
+    let held = e.create_with(holder, ground, place, ground, on(run(1_000_000, 0)));
+    e.take(off, held);
     let t = &e.town.tree;
     let found = super::riding(t);
     println!("#8926 riding: {found:?}");
     assert_eq!(
         found,
         BTreeMap::from([(first, (ride, 1)), (again, (ride, 2))]),
-        "not {ended:?} (ended), {other:?} (none of its runs), {off:?} (on no ride)"
+        "not {ended:?} (ended), {other:?} (none of its runs), {held:?} (in a place)"
     );
     // A leave asks first: it adds to what rode on.
     let mut kept = None;
