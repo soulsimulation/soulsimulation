@@ -48,7 +48,11 @@ fn frame_world(d: &Path, other_seated: bool) -> String {
         set(other, "parent", json::Value::s("site-bay"));
         set(other, "pose", json::parse("[0,0,-1448,0]").unwrap());
         let n = slots["upright_a"];
-        set(other, "slot", json::parse(&format!(r#"{{"n":{n}}}"#)).unwrap());
+        set(
+            other,
+            "slot",
+            json::parse(&format!(r#"{{"n":{n}}}"#)).unwrap(),
+        );
     }
     facts.to_json()
 }
@@ -89,7 +93,12 @@ fn setup_hold(
             "timber-bent-1",
         )
     } else {
-        (frame_world(&d, other_seated), "rack_bay.json", "site-bay", "yard-frame-1")
+        (
+            frame_world(&d, other_seated),
+            "rack_bay.json",
+            "site-bay",
+            "yard-frame-1",
+        )
     };
     // Keep the outward sweep clear of loose parts. The third member supplies
     // the obstruction and walks away under their own command.
@@ -301,7 +310,16 @@ fn held_where_said(
     let hold = [[-along, 0, out], [along, 0, out]];
     // The shade's bents alone, with no rail or cloth near to come in: a holder makes room for an incoming carrier
     // (`holding_stance`'s inset) before it holds where it is told.
-    let b = setup_hold(tag, shade, false, 1, (64, -31), shade, Some(hold), other_seated);
+    let b = setup_hold(
+        tag,
+        shade,
+        false,
+        1,
+        (64, -31),
+        shade,
+        Some(hold),
+        other_seated,
+    );
     let (b, child) = reach(b, half_width, Some(hold));
     let w = &b.w;
     let (_, holders) = grips_said(w, child, |p, h| {
@@ -315,10 +333,16 @@ fn held_where_said(
             sim::ground::scene::xform_to(t, t.handle(b.part).unwrap(), t.handle(w.ground).unwrap())
                 .unwrap();
         let [x, z] = [Vec3::new(M, 0, 0), Vec3::new(0, 0, M)].map(|v| at.rot.rotate(v).unwrap());
-        assert!(z.z.abs() > M - 1_000, "the part's plane square to the world's z: {z:?}");
+        assert!(
+            z.z.abs() > M - 1_000,
+            "the part's plane square to the world's z: {z:?}"
+        );
         let d = feet.minus(at.pos).unwrap();
         let fx = (d.x * x.x + d.z * x.z) / M;
-        ((fx, d.z), (fx.signum() * along * 1_000, outside * out * 1_000))
+        (
+            (fx, d.z),
+            (fx.signum() * along * 1_000, outside * out * 1_000),
+        )
     };
     let from = world_tick(w);
     loop {

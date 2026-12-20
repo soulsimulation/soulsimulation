@@ -630,7 +630,10 @@ impl Engine {
             let said = match self.hold_said(live, h.load, ground) {
                 Ok(said) => said,
                 Err(why) => {
-                    eprintln!("worldd: holding-stance.{why}: {}", replica::world_model::show(h.load));
+                    eprintln!(
+                        "worldd: holding-stance.{why}: {}",
+                        replica::world_model::show(h.load)
+                    );
                     continue;
                 }
             };
