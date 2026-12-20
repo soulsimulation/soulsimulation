@@ -141,6 +141,10 @@ fn opened(initial: &Replica, store: &Mem) -> answers::World {
                 turns: Vec::new(),
             })?;
         }
+        // The sofa's two places, 4 m south of the table, for a bare sit (#8853).
+        for p in sofa_places(ground) {
+            b.add_place(p)?;
+        }
         Ok(b)
     }));
     cfg.engine = Some((tree_rules(), Vec::new()));
@@ -301,6 +305,72 @@ impl Game {
             })
             .collect();
         assert_eq!(out.len(), n, "every act answered: {out:?}");
+        out
+    }
+
+    /// `first` arriving at the next tick and `then` `gap` ticks after it, the world then run `ticks` on: each one's
+    /// final answer, with who it answers, in the order they were answered.
+    pub(super) fn one_then(
+        &mut self,
+        first: Sent,
+        gap: i64,
+        then: Sent,
+        ticks: i64,
+    ) -> Vec<(usize, Result<Vec<u64>, String>)> {
+        self.each_at(vec![(0, first), (gap, then)], ticks)
+    }
+
+    /// Each of `sent` arriving its own number of ticks after the next tick, the world then run `ticks` past the last:
+    /// each one's final answer, with who it answers, in the order they were sent.
+    pub(super) fn each_at(
+        &mut self,
+        sent: Vec<(i64, Sent)>,
+        ticks: i64,
+    ) -> Vec<(usize, Result<Vec<u64>, String>)> {
+        let mut out = Vec::new();
+        let mut rxs = Vec::new();
+        let last = sent.iter().map(|(gap, _)| *gap).max().unwrap_or(0);
+        for (gap, (k, verb, target, args)) in sent {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.seq[k] += 1;
+            self.world
+                .events
+                .send(answers::Event::ArrivalAt {
+                    tick: self.t + 1 + gap,
+                    bytes: intent_bytes(member(k), self.seq[k], verb, target, args),
+                    reply: tx,
+                })
+                .unwrap();
+            rxs.push((k, rx));
+        }
+        self.t += last + ticks;
+        let _ = ran(&self.world, self.t);
+        for (k, rx) in rxs {
+            for f in rx.try_iter().filter(|f| answers::progress_of(f).is_none()) {
+                out.push((k, answer_in(&f).1));
+            }
+        }
+        out
+    }
+
+    /// Every event named `name` the log holds: the node it is written on, its fields, and its entry's sequence.
+    pub(super) fn events(&self, name: &str) -> Vec<(Id, BTreeMap<u64, Value>, u64)> {
+        let mut out = Vec::new();
+        for rec in recover(&self.store.0.lock().unwrap().bytes)
+            .unwrap()
+            .records
+        {
+            if sim::recorder::is_input(&rec) {
+                continue;
+            }
+            for e in Part::read(&rec).unwrap().effects {
+                for ev in e.events.iter().flatten() {
+                    if ev.name.as_str() == name {
+                        out.push((e.envelope.node, ev.fields.clone(), e.envelope.sequence));
+                    }
+                }
+            }
+        }
         out
     }
 

@@ -356,14 +356,21 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   hold is keyed by the seat's thing, so finding the holder is one lookup, never a scan.
 - **A sit keeps clear of other bodies** (P4e). Another body on the seat's floor, nearer the seat's place than the
   sitter (at the same distance, a lower id, so two side by side never refuse each other for good), standing still
-  within the landing room (315 mm, `controller::LANDING_ROOM`) of the line from the sitter to its place refuses the
-  sit, lie or standing slot `place-way-taken`, naming that body (the lowest id) and saying to ask again once it has
-  moved, or ask it to move; nothing is reserved and nothing moves. One moving across that line (a glide or a carry in
-  progress, or any velocity: a walk) holds the request in place, unanswered (`slots::WAY_CROSSING`,
-  `place-way-crossing`, asked again each tick by the gateway's sits and a form's sit step, and ended `left` if the Soul
-  leaves meanwhile), until the line is clear; if it stops in the way it is standing still, and the sit is refused by
-  name. A walker paused for a tick counts as still. The room is round both ends of the line, so a body standing
-within it behind or beside the seat's place is in the way too. No timeout is added. A sit beyond the move's reach is refused
+  within the landing room (315 mm, `controller::LANDING_ROOM`) of the line from the sitter to its place is in its way.
+  The sit, lie or standing slot then waits (#8853): it is held and asked again each tick, nothing reserved and nothing
+  moved, for at most 60 s from the first tick the way was found so taken (`forms::WAY_WAIT`), whatever that body does
+  next. The one who waits is told once in its receipt (`souls:place-way-waits`; field 8 names the thing and the body
+  and says the sit starts by itself), and again only when the body in the way changes. Each body the wait names is
+  told once by `souls:make-way`, written on the one who waits: 1 who waits, 2 its intent, 3 the still body, 4 the
+  thing, 5 until (world time, µs). The world moves nobody. At the bound the request is refused `place-way-taken`,
+  naming the body then in the way. A queue's head keeps its own wait (`souls:order-waits`), and the still body is
+  told by the same `souls:make-way` (fields 1 to 4). With either body kept from the other by a closed kind's rule no
+  `souls:make-way` is written and the words say "somebody". A restart resumes no wait. One moving across that line (a
+  glide or a carry in progress, or any velocity: a walk) holds the request in place the same way, unanswered
+  (`slots::WAY_CROSSING`, `place-way-crossing`, asked again each tick by the gateway's sits and a form's sit step, and
+  ended `left` if the Soul leaves meanwhile), until the line is clear; if it stops in the way it is standing still, and
+  the wait above begins. A walker paused for a tick counts as still. The room is round both ends of the line, so a body standing
+within it behind or beside the seat's place is in the way too. A crossing alone adds no timeout. A sit beyond the move's reach is refused
   `out-of-reach` by the move, never for its way, and boarding a cabin at its stop is never judged for the way. A
   gateway's bare sit or lie beyond its reach (on a thing whose entry has no walk-then-sit form of its own) first walks,
   under its own intent, to its place's stand point, as a form's sit walks to its seat, and is asked again where that
