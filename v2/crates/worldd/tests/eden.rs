@@ -3268,7 +3268,7 @@ fn sweep() -> (BTreeMap<String, Vec<String>>, Vec<String>) {
                         acts.tick(&tree, Some(&mut bodies), tick, now);
                         let _ = acts.out();
                         how = acts
-                            .ended()
+                            .ended(&tree)
                             .into_iter()
                             .find(|(i, _, _)| *i == id)
                             .map(|e| e.1);

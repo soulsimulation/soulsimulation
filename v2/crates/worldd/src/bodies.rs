@@ -2904,7 +2904,7 @@ impl Bodies {
         }
         // The asks waiting from earlier ticks whose reach is back are committed; the new asks' reach goes to the
         // planner, for a later tick.
-        out.extend(self.commit_waiting());
+        out.extend(self.commit_waiting(world.map(|w| w.tree)));
         walked.append(&mut self.approach_sent);
         let pairs: Vec<(Id, Id, Id)> = asked
             .iter()
@@ -2933,8 +2933,10 @@ impl Bodies {
     }
 
     /// Commits the sits and rises whose reach the planner has found since they were asked: the rises in the order
-    /// asked, then the sits together in B3's stable order.
-    fn commit_waiting(&mut self) -> Vec<(Id, R<()>)> {
+    /// asked, then the sits together in B3's stable order. A sit that waits on a body in its way reads who may see whom
+    /// in `world`, the world's tree now, else in the walking map's (#8941: a body in a closed container now, not only
+    /// when the map was made).
+    fn commit_waiting(&mut self, world: Option<&Tree>) -> Vec<(Id, R<()>)> {
         let now = self.runner.now;
         let mut out = Vec::new();
         let (ready, still): (Vec<Waiting>, Vec<Waiting>) = std::mem::take(&mut self.waiting)
@@ -3032,9 +3034,24 @@ impl Bodies {
                     if (e.name == sim::slots::WAY_CROSSING || e.name == "place-way-taken")
                         && self.still_sit.get(&id).is_some_and(|(end, _)| now >= *end) =>
                 {
+                    // #8941: the body it names, by the hiding rule the wait's words follow: with either kept from the
+                    // other, "somebody".
+                    let by = match slot {
+                        Some(s) => self.slots.way_body(&self.runner.controller, body, thing, s),
+                        None => self.slots.way_of(&self.runner.controller, body, thing),
+                    };
+                    let tree = world.unwrap_or(&self.town.tree);
                     Err(Refusal {
                         name: "place-way-taken",
-                        detail: e.detail,
+                        detail: match by {
+                            Some((by, _))
+                                if self.closed.hides_from(tree, by, body)
+                                    || self.closed.hides_from(tree, body, by) =>
+                            {
+                                crate::unstick::unnamed(&e.detail, by)
+                            }
+                            _ => e.detail,
+                        },
                     })
                 }
                 // #8853: a body standing still in the way holds the sit as a crossing one does. It is told once, and
@@ -3058,13 +3075,21 @@ impl Bodies {
                                 first: begun.is_none(),
                                 tell: self.sit_told.entry(id).or_default().insert(by),
                                 at: now,
+                                to: slot
+                                    .or_else(|| {
+                                        self.slots.free(&self.runner.controller, body, thing)
+                                    })
+                                    .and_then(|s| self.slots.way_to(thing, s)),
                             };
                             // Nobody learns of a body it may not see (the closed kinds' one rule): with either kept
                             // from the other, no entry is written and the one who waits reads "somebody".
-                            let hidden = self.closed.hides_from(&self.town.tree, by, body)
-                                || self.closed.hides_from(&self.town.tree, body, by);
+                            let tree = world.unwrap_or(&self.town.tree);
+                            let hidden = self.closed.hides_from(tree, by, body)
+                                || self.closed.hides_from(tree, body, by);
                             if w.tell && !hidden {
-                                self.wind_log.push(crate::unstick::in_way(&w));
+                                let thing = crate::unstick::thing_shown(&self.closed, tree, &w);
+                                let shown = crate::unstick::place_shown(&self.closed, tree, &w);
+                                self.wind_log.push(crate::unstick::in_way(&w, thing, shown));
                             }
                             self.sit_waits.push((
                                 id,

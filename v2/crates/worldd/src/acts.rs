@@ -7409,7 +7409,13 @@ impl Acts {
             let hidden =
                 self.hides_from(tree, w.by, w.waiter) || self.hides_from(tree, w.waiter, w.by);
             if w.tell && !hidden {
-                self.forms.out.push(crate::unstick::in_way(&w));
+                // #8941: the place's point, field 6, is public and logged ([`crate::unstick::place_shown`]).
+                let closed = crate::closed::Closed::of(self.kinds.obj().unwrap_or(&[]));
+                let thing = crate::unstick::thing_shown(&closed, tree, &w);
+                let shown = crate::unstick::place_shown(&closed, tree, &w);
+                self.forms
+                    .out
+                    .push(crate::unstick::in_way(&w, thing, shown));
             }
             let by = (!hidden).then_some(w.by);
             words.insert(w.intent, crate::unstick::way_waits(w.thing, by));
@@ -7429,14 +7435,27 @@ impl Acts {
 
     /// Runs that ended since the last call: each one's intent, its ending's name and, for [`BLOCKED`], what blocked
     /// its walk, or for a step the world refused, the refusal's words (a move out of reach: how far, what reach).
-    pub fn ended(&mut self) -> Vec<(Id, String, Option<String>)> {
+    ///
+    /// #8941: a sit refused at its wait's bound (`place-way-taken`) names the body then in its way; with either kept
+    /// from the other by the one hiding rule (`tree`'s), its words say "somebody", as the wait's own words do.
+    pub fn ended(&mut self, tree: &Tree) -> Vec<(Id, String, Option<String>)> {
         self.short.clear();
+        let named = std::mem::take(&mut self.forms.way_named);
         std::mem::take(&mut self.forms.ended)
             .into_iter()
             .filter_map(|e| {
                 let why = self.blocked.remove(&e.body);
                 let approach = self.approached.remove(&e.body);
                 let why = why.filter(|_| e.how.as_str() == BLOCKED).or(e.why);
+                let why = match named.get(&e.run) {
+                    Some(&by)
+                        if self.hides_from(tree, by, e.body)
+                            || self.hides_from(tree, e.body, by) =>
+                    {
+                        why.map(|w| crate::unstick::unnamed(&w, by))
+                    }
+                    _ => why,
+                };
                 let id = self.runs.remove(&e.run)?;
                 self.timer_runs.remove(&id);
                 // Known still: an effect of it is in the log.

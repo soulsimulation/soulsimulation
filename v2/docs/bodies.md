@@ -362,10 +362,17 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   next. The one who waits is told once in its receipt (`souls:place-way-waits`; field 8 names the thing and the body
   and says the sit starts by itself), and again only when the body in the way changes. Each body the wait names is
   told once by `souls:make-way`, written on the one who waits: 1 who waits, 2 its intent, 3 the still body, 4 the
-  thing, 5 until (world time, µs). The world moves nobody. At the bound the request is refused `place-way-taken`,
+  thing, 5 until (world time, µs), 6 the place the line runs to (#8941: `{1: floor, 2: [x, y, z] µm in its frame}`,
+  a place to stand's value without `again`; left out when that floor or the thing is a closed container or in
+  one, `Closed::holds`, and field 4 too when the thing is), so its Soul steps off
+  that line. The world moves nobody. At the bound the request is refused `place-way-taken`,
   naming the body then in the way. A queue's head keeps its own wait (`souls:order-waits`), and the still body is
-  told by the same `souls:make-way` (fields 1 to 4). With either body kept from the other by a closed kind's rule no
-  `souls:make-way` is written and the words say "somebody". A restart resumes no wait. One moving across that line (a
+  told by the same `souls:make-way` (fields 1 to 4). With either body kept from the other by a closed kind's rule (read
+  in the world's tree as it is now) no `souls:make-way` is written, and the words say "somebody", those of the
+  `place-way-taken` at the bound too. A form whose sit so waits holds its thing while it waits; another's form refused
+  for it (`thing-reserved`) is told for how long at most, in plain seconds ("is held by <holder> for at most N s more,
+  while its sit waits on a body in its way; next: ask again then, or once it is free").
+  A restart resumes no wait. One moving across that line (a
   glide or a carry in progress, or any velocity: a walk) holds the request in place the same way, unanswered
   (`slots::WAY_CROSSING`, `place-way-crossing`, asked again each tick by the gateway's sits and a form's sit step, and
   ended `left` if the Soul leaves meanwhile), until the line is clear; if it stops in the way it is standing still, and
