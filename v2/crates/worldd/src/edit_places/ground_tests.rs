@@ -867,10 +867,11 @@ fn eden_judging_cost_a_tick() {
                 {
                     continue;
                 }
-                let started = Instant::now();
                 let moved = BTreeSet::from([*thing]);
                 let tree = w.town.tree.frozen();
                 let again = follow(&mut w.slots, &mut w.town, &w.c, &tree, &w.entries, &moved);
+                // Following it is as on main; judging is what this bounds, timed alone.
+                let started = Instant::now();
                 w.judge_tick(&again, false, GROUND_LOOKS);
                 let took = started.elapsed();
                 firsts.push(took);
@@ -891,8 +892,8 @@ fn eden_judging_cost_a_tick() {
         firsts.sort();
         let median = firsts.get(firsts.len() / 2).copied().unwrap_or_default();
         eprintln!(
-            "eden moves, {label}: {} moves; the move's tick median {:.3} ms; any tick at most {:.2} ms and {most} \
-             lookups; at most {most_ticks} ticks until none waits",
+            "eden moves, {label}: {} moves; judging in the move's tick median {:.3} ms; judging in any tick at most \
+             {:.2} ms and {most} lookups; at most {most_ticks} ticks until none waits",
             firsts.len(),
             ms(median),
             ms(slowest)
