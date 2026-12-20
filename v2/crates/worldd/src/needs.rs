@@ -287,7 +287,7 @@ impl State<'_> {
             .and_then(|b| b.runner.controller.claims(self.body))
             .map(|c| sim::slots::hands::hands(c.family()))
             .unwrap_or_default();
-        let mut held: Vec<Option<Id>> = all
+        let held: Vec<Option<Id>> = all
             .iter()
             .map(|h| sim::slots::hands::in_slot(self.tree, self.body, h.slot))
             .collect();
@@ -310,28 +310,8 @@ impl State<'_> {
             |t| if two(self, t) { 2 } else { 1 },
             on.map_or(0, |on| on.hands),
         );
-        // Each hand taken but empty, by the two-handed things held first, then by the load.
-        let mut takers = things
-            .iter()
-            .filter(|t| two(self, **t))
-            .copied()
-            .chain(on.map(|on| on.load).into_iter().cycle())
-            .take(all.len());
-        for (h, slot) in held.iter_mut().zip(&all) {
-            if h.is_none() && !free.iter().any(|f| f.slot == slot.slot) {
-                *h = takers.next();
-            }
-        }
-        let hands = all
-            .iter()
-            .zip(&held)
-            .map(|(h, t)| {
-                (
-                    h.slot.to_string(),
-                    t.map_or(Value::Null, |t| Value::Str(key(t))),
-                )
-            })
-            .collect();
+        let two_handed: Vec<Id> = things.iter().filter(|t| two(self, **t)).copied().collect();
+        let hands = hands_read(&all, &held, &free, &two_handed);
         // A body that is a node of the tree is read as one (a form done on the body itself reads its kind).
         let mut out = self
             .record(self.body)
@@ -359,6 +339,36 @@ impl State<'_> {
         self.nodes.insert(key(self.body), Value::Obj(out));
         things
     }
+}
+
+/// What a hand that is on a crew's load, or on a part held up, reads as to R2 (#8867): full, holding nothing of its own.
+/// Not the load's id: the load is its crew's, so `who: holder` and a choice among things in hand never take it for the
+/// actor's.
+fn load_in_hand() -> Value {
+    Value::Bool(true)
+}
+
+/// The actor's hands as R2 reads them (#8867), each by its slot: what the hand's slot holds (`held`), else, for a hand
+/// that is not `free`, the two-handed thing held in another hand that takes it too (of `two_handed`, in order), else
+/// [`load_in_hand`]; a free hand null.
+fn hands_read(
+    all: &[sim::slots::hands::Hand],
+    held: &[Option<Id>],
+    free: &[sim::slots::hands::Hand],
+    two_handed: &[Id],
+) -> Vec<(String, Value)> {
+    let mut second = two_handed.iter();
+    all.iter()
+        .zip(held)
+        .map(|(h, t)| {
+            let v = match t {
+                Some(t) => Value::Str(key(*t)),
+                None if free.iter().any(|f| f.slot == h.slot) => Value::Null,
+                None => second.next().map_or_else(load_in_hand, |t| Value::Str(key(*t))),
+            };
+            (h.slot.to_string(), v)
+        })
+        .collect()
 }
 
 /// The form with the needs the world leaves to the move taken out, and the index each kept need had.
@@ -1602,6 +1612,76 @@ pub fn hand_reach(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #8867: a hand on a crew's load reads as full but holds nothing of the actor's own. A form of the load that only
+    /// its holder may start (`who: holder`) is not the actor's, and a need of a free hand is not met; a thing the actor
+    /// does hold, in hand or as a two-handed thing's second hand, is still read as its own.
+    #[test]
+    fn i8867_a_hand_on_a_load_holds_nothing_of_the_actors() {
+        let scope = replica::ids::Scope([0x86; 16]);
+        let id = |n| Id::new(scope, n).unwrap();
+        let (actor, load, crate_) = (id(1), id(2), id(3));
+        let hand = |slot| sim::slots::hands::Hand {
+            resource: replica::encode::Name::new(&format!("test:hand-{slot}")).unwrap(),
+            slot,
+        };
+        let all = [hand(1), hand(2)];
+        let p = |s: &str| replica::rules::json::parse(s).unwrap();
+        let kinds = p(r#"{"test:plank": {"kind": "test:plank", "forms": {
+            "spin": {"who": "holder", "starts": "act", "needs": [{"need": "hand", "free": true}], "steps": []}}}}"#);
+        // Both hands on the load; one on the load and one free; a two-handed thing held, no load.
+        let rows: [(&[Option<Id>], &[sim::slots::hands::Hand], &[Id], [Value; 2]); 3] = [
+            (&[None, None], &[], &[], [load_in_hand(), load_in_hand()]),
+            (&[None, None], &[hand(1)], &[], [Value::Null, load_in_hand()]),
+            (
+                &[Some(crate_), None],
+                &[],
+                &[crate_],
+                [Value::Str(key(crate_)), Value::Str(key(crate_))],
+            ),
+        ];
+        for (held, free, two, want) in rows {
+            let hands = hands_read(&all, held, free, two);
+            let read: Vec<Value> = hands.iter().map(|(_, v)| v.clone()).collect();
+            assert_eq!(read, want, "{held:?} {free:?}");
+            assert!(
+                !read.contains(&Value::Str(key(load))),
+                "the load is never the actor's: {read:?}"
+            );
+            let state = Value::object([
+                ("actor", Value::Str(key(actor))),
+                (
+                    "nodes",
+                    Value::Obj(vec![
+                        (
+                            key(actor),
+                            Value::object([
+                                ("kind", Value::s("souls:body")),
+                                ("hands", Value::Obj(hands)),
+                            ]),
+                        ),
+                        (
+                            key(load),
+                            Value::object([("kind", Value::s("test:plank"))]),
+                        ),
+                    ]),
+                ),
+            ]);
+            let act = Value::object([("this", Value::Str(key(load))), ("form", Value::s("spin"))]);
+            let may = replica::who_may::who_may_parts(
+                Some(&kinds),
+                Some(&act),
+                Some(&state),
+                Some(&Value::s("world")),
+            );
+            println!("#8867 {read:?}: who may spin the load: {:?}", may.get("verdict"));
+            assert_eq!(
+                may.get("verdict").and_then(Value::str),
+                Some("no"),
+                "a hand on the load is not its holder's: {read:?}"
+            );
+        }
+    }
 
     /// #7616: a state need read through a link names the link by the entry's kind, so a thing of another namespace
     /// that borrows the entry finds the links the entry's forms made.
