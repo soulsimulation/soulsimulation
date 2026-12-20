@@ -888,13 +888,12 @@ fn i9020_a_queue_heads_entries_name_no_thing_in_a_closed_container() {
         ("the sofa a closed locker", Shut::SofaIs(0), false),
     ] {
         let mut g = Game::standing(at_the_sofa(), shut);
-        let sit = BTreeMap::from([(1, Value::Text(name("eden:sit")))]);
-        let queued = g.each_at(vec![(0, (0, "souls:queue", Some(sofa()), sit))], 200);
+        let queued = g.queue(0, sofa(), "eden:sit", 120, 200);
         let waits = g.events("souls:order-waits");
         let told = g.events("souls:make-way");
         println!("#9020 {what}: queued {queued:?}; waits {waits:?}; told {told:?}");
         assert!(
-            queued.iter().all(|(_, r)| r.is_ok()),
+            queued.iter().all(Result::is_ok),
             "{what}: the queue: {queued:?}"
         );
         assert_eq!(waits.len(), 1, "{what}: the head waits once: {waits:?}");
