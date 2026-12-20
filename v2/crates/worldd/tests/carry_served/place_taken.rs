@@ -32,6 +32,11 @@ fn gap(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
 }
 
+/// #8776: two carry the beam 6 m east by the front's walk; a third Soul stands where the back carrier's place will be.
+/// The back carrier cannot reach its place. Its follow ends by name (`souls:no-way`) a walk's stall watch after it stops
+/// making way, within 10 s of the front's arrival, and it stands where it stopped: it does not creep on (on main it
+/// crept and its follow never ended). The third Soul is never moved by it, and walks away when asked. Then, with no new
+/// command, the back carrier takes its place; the crew held the beam all along, and sets it down.
 #[tokio::test(flavor = "multi_thread")]
 async fn i8776_a_carrier_whose_place_is_taken_ends_its_follow_and_takes_the_place_when_free() {
     let d = scratch("c8776");
@@ -63,42 +68,86 @@ async fn i8776_a_carrier_whose_place_is_taken_ends_its_follow_and_takes_the_plac
         body_of(&dir, souls[1]),
         body_of(&dir, souls[2]),
     );
-    let walked = tokio::time::timeout(
-        Duration::from_secs(60),
-        a.act("eden:walk", ground, point(spot(at, front, true))),
-    )
-    .await;
-    println!("#8776: the front's walk: {walked:?}");
-    // Twenty seconds of the world on: where the back carrier is, and its follow.
-    for _ in 0..20 {
-        tokio::time::sleep(Duration::from_secs(1)).await;
+    let stood_at = stood(&dir)[&cb];
+    a.act("eden:walk", ground, point(spot(at, front, true)))
+        .await
+        .expect("the front walks to its goal");
+    let t0 = Instant::now();
+    let ended = loop {
+        let ends = follow_ends(&dir, bb);
+        if let Some(e) = ends.first() {
+            break e.clone();
+        }
         let now = stood(&dir);
-        println!(
-            "#8776: back carrier {:.0} mm from its place, {:.0} mm from the third Soul; follow ends {:?}; open follows {}",
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "the back carrier's follow has not ended 10 s after the front arrived: {:.0} mm from its place, \
+             {:.0} mm from the third Soul",
             gap(now[&bb], taken) as f64 / 1000.0,
             gap(now[&bb], now[&cb]) as f64 / 1000.0,
-            follow_ends(&dir, bb),
-            open_follows(&dir)
         );
-    }
-    let away = tokio::time::timeout(
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    println!(
+        "#8776: the back carrier's follow ended {:?} at {} µs, {:.1} s after the front arrived",
+        ended.1,
+        ended.0,
+        t0.elapsed().as_secs_f64()
+    );
+    assert_eq!(ended.1, skills::close::NO_WAY);
+    // It stands where it stopped: no creep. Three seconds on, it has not moved, nor has the third Soul.
+    let then = stood(&dir);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let now = stood(&dir);
+    println!(
+        "#8776: standing: the back carrier {:.0} mm from its place, moved {} µm in 3 s; the third Soul moved {} µm \
+         since it stood",
+        gap(now[&bb], taken) as f64 / 1000.0,
+        gap(now[&bb], then[&bb]),
+        gap(now[&cb], stood_at)
+    );
+    assert!(gap(now[&bb], then[&bb]) < 2_000, "the back carrier stands");
+    assert_eq!(now[&cb], stood_at, "nothing moved the third Soul");
+    assert_eq!(
+        follow_ends(&dir, bb).len(),
+        1,
+        "no new follow while its place is taken"
+    );
+    // The third Soul walks away when asked.
+    tokio::time::timeout(
         Duration::from_secs(30),
         c.act("eden:walk", ground, point(Vec3::new(at.x, 0, at.z - 4 * M))),
     )
-    .await;
-    println!("#8776: the third Soul asked to walk away: {away:?}");
-    for _ in 0..10 {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        let now = stood(&dir);
-        println!(
-            "#8776: after: back carrier {:.0} mm from its place; front {:.0} mm from its place; follow ends {:?}",
-            gap(now[&bb], taken) as f64 / 1000.0,
-            gap(now[&fb], spot(at, front, true)) as f64 / 1000.0,
-            follow_ends(&dir, bb)
-        );
+    .await
+    .expect("the walk away ends")
+    .expect("the third Soul walks away");
+    // Its place free, the back carrier takes it with no new command.
+    let f = stood(&dir)[&fb];
+    let place = Vec3::new(
+        f.x + taken.x - spot(at, front, true).x,
+        0,
+        f.z + taken.z - spot(at, front, true).z,
+    );
+    let off = close_to(&dir, bb, place, 60_000, 10).await;
+    println!(
+        "#8776: the back carrier stands {} mm from its place after the third Soul left",
+        off / 1000
+    );
+    assert!(off <= 60_000, "took its place: {off} µm off");
+    a.act("carry:set-down", carry, BTreeMap::new())
+        .await
+        .expect("the carry still held: set down");
+    for s in [&mut a, &mut b] {
+        s.act("activity:leave", carry, BTreeMap::new())
+            .await
+            .expect("each carrier leaves");
     }
-    let set = a.act("carry:set-down", carry, BTreeMap::new()).await;
-    println!("#8776: set down: {set:?}; broke {:?}", broke(&dir));
+    tokio::time::sleep(Duration::from_millis(500)).await;
     drop(served);
-    panic!("exploratory");
+    assert!(
+        broke(&dir).is_empty(),
+        "never broken off: {:?}",
+        broke(&dir)
+    );
+    assert_eq!(open_follows(&dir), 0, "no follow left open");
 }

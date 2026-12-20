@@ -109,6 +109,19 @@ fn a_build_stopped_on_its_approach_says_why() {
     waits("member-wait-approach", Some((Blocker::Approach, nowhere)));
 }
 
+/// #8776: as [`a_build_stopped_on_its_approach_says_why`], and then the body on the carrier's place is asked to walk
+/// off by its own Soul, and does: the carrier, whose follow ended by name, no longer hems it in. Its place free, the
+/// carrier takes it with no new command, and the build goes on and seats the part.
+#[test]
+fn a_body_on_a_carriers_place_walks_off_and_the_carrier_takes_its_place() {
+    let nowhere = Way {
+        from: Vec3::ZERO,
+        to: Vec3::ZERO,
+        other: Vec3::ZERO,
+    };
+    waits("member-wait-taken", Some((Blocker::Taken, nowhere)));
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Blocker {
     Thing,
@@ -116,6 +129,8 @@ enum Blocker {
     Fixed,
     Body,
     Approach,
+    /// As `Approach`, and the body walks off (#8776).
+    Taken,
 }
 
 /// Where the carrier who walks the part in walked, in the same build with nothing in the way: from where it stood as
@@ -289,7 +304,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let beside = blocked_by.map(|(b, way)| {
         way.beside(match b {
             Blocker::Thing | Blocker::Fixed => 750_000,
-            Blocker::Body | Blocker::Approach => 520_000,
+            Blocker::Body | Blocker::Approach | Blocker::Taken => 520_000,
         })
     });
     eprintln!("{tag}: {blocked_by:?} beside {beside:?}");
@@ -349,7 +364,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let stranger_at = match (blocker, beside) {
         (Some(Blocker::Body), Some(at)) => at,
         // Where the crew's second carrier would come to stand with the part lifted.
-        (Some(Blocker::Approach), _) => point(1_020_000, -850_000),
+        (Some(Blocker::Approach | Blocker::Taken), _) => point(1_020_000, -850_000),
         // Clear of the crew's way, and near enough to come under the held part before the ten seconds are up.
         _ if refused => point(2_400_000, 2_600_000),
         _ => point(-10_000_000, -2_000_000),
@@ -496,7 +511,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         if blocker.is_none() && fitted {
             break;
         }
-        if blocker == Some(Blocker::Approach)
+        if matches!(blocker, Some(Blocker::Approach | Blocker::Taken))
             && blocked.is_none()
             && let Some(at) = lifted_at
         {
@@ -902,6 +917,19 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 );
                 away = true;
             }
+            Blocker::Taken => {
+                assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
+                assert_eq!(wait.name, "member.crew-settling", "{wait:?}");
+                // Nothing moved it while it stood there.
+                assert_eq!(body_at(&w, stranger), stood);
+                // On main this walk was refused `goal-unreachable`: the carrier crept on toward its place for good
+                // and hemmed the body in.
+                stranger_hand.walk_to(w.ground, point(-10_000_000, -2_000_000));
+                let got = socket_end(&mut stranger_hand.s);
+                eprintln!("{tag}: the body on the carrier's place walks off: {got:?}");
+                assert_eq!(got.kind, 1, "{tag}: the body walks off: {got:?}");
+                away = true;
+            }
             Blocker::Approach => {
                 assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
                 assert_eq!(wait.name, "member.crew-settling", "{wait:?}");
@@ -1048,6 +1076,11 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             return blocked_by.expect("a blocked build").1;
         }
         Blocker::Fixed => {
+            assert!(away && fitted, "{said:?}");
+            assert_eq!(in_slot(live.tree(), site, target), Some(stock));
+        }
+        Blocker::Taken => {
+            // The carrier took its place again with no new command, and the build went on.
             assert!(away && fitted, "{said:?}");
             assert_eq!(in_slot(live.tree(), site, target), Some(stock));
         }
