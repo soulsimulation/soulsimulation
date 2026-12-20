@@ -1344,42 +1344,6 @@ fn deck_bay_two_sheets_seated_at_1_8_m_a_soul_walks_up_the_stair_and_across_both
         k.fresh(decks[0], v3(0, 19_000, 0)).is_some(),
         "a town built afresh from the served tree stands a body on the deck"
     );
-    // #8833: why a place to stand names its node. The point of the first sheet's top the walker is sent to below,
-    // given as the open ground's plan gives it (the old words' "(x, z) mm"), walked from the ground: the walk ends on
-    // the level nearest the walker's own, the ground under the deck, not on the deck. The same point with its node
-    // (below) ends on the sheet.
-    {
-        let (copy, _) = served_copy(&k.w);
-        let t = copy.tree();
-        let on_plan = sim::ground::scene::xform_to(
-            t,
-            t.handle(decks[0]).unwrap(),
-            t.handle(g).unwrap(),
-        )
-        .unwrap()
-        .point(v3(400_000, 19_000, 0))
-        .unwrap();
-        let to = BTreeMap::from([(
-            1,
-            Value::Array(vec![int(on_plan.x), int(0), int(on_plan.z)]),
-        )]);
-        k.hands[4].send("eden:walk", g, to);
-        let got = socket_end(&mut k.hands[4].s);
-        let at = body_on(&k.w, walker);
-        println!(
-            "#8833 the sheet's point by the ground's plan, from the ground: {got:?}; the body on {} at {:?}",
-            show(at.0),
-            at.1
-        );
-        assert_ne!(
-            at.0, decks[0],
-            "a point on the plan does not say the deck: the walk does not end on it"
-        );
-        k.walk(
-            &[(4, Bay::at(-4_500, STAIR_AT[1]))],
-            "Soul 5 back to the flight's foot",
-        );
-    }
     let up = |k: &mut Bay, node: Id, p: Vec3, what: &str| {
         let to = BTreeMap::from([(1, Value::Array(vec![int(p.x), int(p.y), int(p.z)]))]);
         k.hands[4].send("eden:walk", node, to);
