@@ -847,7 +847,11 @@ fn a_large_guest_whose_way_out_is_taken_rises_beside_it_and_walks_away() {
 fn alcove_facts() -> String {
     let text = party_facts();
     let last = "[390,-1140,6,6,0,755,1755,0,0]]";
-    assert_eq!(text.matches(last).count(), 1, "the party table's last solid");
+    assert_eq!(
+        text.matches(last).count(),
+        1,
+        "the party table's last solid"
+    );
     text.replacen(
         last,
         "[390,-1140,6,6,0,755,1755,0,0],[550,-2350,100,1150,0,-1,1500,0,0],[-550,-2350,100,1150,0,-1,1500,0,0]]",
@@ -944,7 +948,11 @@ fn i8729_a_body_too_large_for_a_place_is_told_why_and_what_next() {
     println!("HOST large | {large:?} | cannot {large_cannot:?}");
     standard.expect("a standard body hosts at the cake");
     assert!(std_cannot.is_empty(), "a standard body can take the place");
-    assert_eq!(large_cannot, ["large"], "the place classes name large for the cake's place");
+    assert_eq!(
+        large_cannot,
+        ["large"],
+        "the place classes name large for the cake's place"
+    );
     let e = large.expect_err("a large body has no place to stand at the cake");
     assert!(
         e.starts_with(sim::planner::NO_WAY),

@@ -5112,12 +5112,10 @@ impl<'a> View<'a> {
             None => near(at, true),
         };
         let to = match from {
-            Some(body) => {
-                to.or_else(|| {
-                    let held = self.map.spot_for(floor, at, self.wet(body).0).is_some();
-                    (floor == node_of(body) && held).then_some(at)
-                })
-            }
+            Some(body) => to.or_else(|| {
+                let held = self.map.spot_for(floor, at, self.wet(body).0).is_some();
+                (floor == node_of(body) && held).then_some(at)
+            }),
             None => to
                 .or_else(|| {
                     ring.is_none()
