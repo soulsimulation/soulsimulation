@@ -173,6 +173,9 @@ struct Approach<'a> {
     now: Micros,
     activity: Id,
     part: Id,
+    /// Where the part's entry stands its holders (`crew.hold_mm`, µm, the left's then the right's) and the side of
+    /// its plane they stand on, when it says ([`Engine::hold_said`], #9091).
+    said: Option<([Vec3; 2], i64)>,
 }
 
 impl Approach<'_> {
@@ -181,7 +184,14 @@ impl Approach<'_> {
         let build = c.build(body)?;
         let (ground, feet) = stands(c, body).ok()?;
         let x = part_pose(self.tree, self.part, ground)?;
-        let (at, face) = grips::stance_for(&grip, build.size)?;
+        // #9091: the place the entry says, as the build took the part there; else HOLD_STAND beyond its edge.
+        let (at, face) = match self.said {
+            Some((places, side)) => {
+                let said = places[usize::from(grip.hands[0].x >= 0)];
+                grips::stance_said(&grip, build.size, said, if side == 0 { said.z } else { side })?
+            }
+            None => grips::stance_for(&grip, build.size)?,
+        };
         let local = inverse(x, feet)?;
         let flat = |p: Vec3| x.point(p).ok().map(|p| Vec3::new(p.x, feet.y, p.z));
         let (to, face, round) = (flat(at)?, flat(face)?, flat(Vec3::new(at.x, 0, local.z))?);
@@ -338,6 +348,32 @@ impl Side {
 }
 
 impl Engine {
+    /// Where `part`'s entry stands its holders (`crew.hold_mm`, µm), and the side of its plane they stand on: away
+    /// from the origin of what it is seated in (the side its middle lies from there), as a Soul's client mirrors a
+    /// holder's z (`carry.mjs`, `holdAt`); 0 when it is seated in nothing, each holder on the side its own z says, as
+    /// the build stands it. None when the entry says none.
+    fn hold_said(&self, t: &Tree, part: Id, ground: Id) -> Option<([Vec3; 2], i64)> {
+        let node = t.node(t.handle(part)?)?;
+        let kind = node.kind().as_str();
+        let entry = self.entries.get(replica::world_model::plain(kind))?;
+        let [left, right] = replica::kinds::crew::Crew::read(entry).ok()??.hold_mm?;
+        let um = |p: [i64; 3]| Some(Vec3::new(p[0].checked_mul(1000)?, 0, p[2].checked_mul(1000)?));
+        let places = [um(left)?, um(right)?];
+        let side = match node.parent().filter(|&p| p != ground) {
+            Some(seat) => {
+                let x = part_pose(t, part, ground)?;
+                let from = inverse(x, part_pose(t, seat, ground)?.pos)?;
+                // Level with that origin, the + side, as a client's.
+                match self.loads.for_kind(kind)?.middle.z - from.z {
+                    0 => 1,
+                    d => d,
+                }
+            }
+            None => 0,
+        };
+        Some((places, side))
+    }
+
     fn incoming(
         &self,
         t: &Tree,
@@ -566,6 +602,7 @@ impl Engine {
                 now,
                 activity,
                 part: h.load,
+                said: self.hold_said(live, h.load, ground),
             };
             for grip in h.holds {
                 let body = grip.body;
