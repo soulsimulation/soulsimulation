@@ -70,7 +70,12 @@ const THINGS: [(&str, &str, [i64; 2], i64); 13] = [
     ("carousel", "carousel", CAROUSEL, 0),
     ("big_wheel", "big_wheel", WHEEL, 0),
     ("cable_car", "cable_car", CABLE, 0),
-    ("bowl_far", "bowl", [CABLE[0] + 5_000, CABLE[1] - 59_500 - 6_000], 0),
+    (
+        "bowl_far",
+        "bowl",
+        [CABLE[0] + 5_000, CABLE[1] - 59_500 - 6_000],
+        0,
+    ),
 ];
 /// How many Souls step up.
 const UP: u64 = 3;

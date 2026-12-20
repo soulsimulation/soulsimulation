@@ -1630,6 +1630,19 @@ impl Slots {
         self.runs.contains_key(&(thing, slot))
     }
 
+    /// Where the riders of the seat of `thing` in `slot`, one that moves with its cabin, get off at `now` (#8926): the
+    /// floor and the stand point on it (floor frame, µm; its height is the floor's) of the stop the seat stands at, as
+    /// registered (moved clear of a wall, as the case may be): where a rider who gets off is stood. The inner `None`
+    /// while it is between stops or stands where nobody gets off; `None` for a seat that does not run.
+    pub fn off_at(&self, thing: Id, slot: u64, now: Micros) -> Option<Option<(Id, Vec3)>> {
+        let r = self.runs.get(&(thing, slot))?;
+        let stop = match r.table.stopped(now) {
+            Ok(Some(s)) => r.stops.get(&s.station),
+            _ => None,
+        };
+        Some(stop.and_then(|p| Some((p.floor, p.stand().ok()?))))
+    }
+
     /// The place `key` as it stands now: `None` when it does not move (its place is its registered one); the place at
     /// the stop it stands at with `left` of the stop to spare, and whether that stop is its own (where it is boarded);
     /// else `boarding-frame-away`, saying when it is next back at its own stop.

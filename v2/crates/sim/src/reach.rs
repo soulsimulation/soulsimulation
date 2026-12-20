@@ -212,7 +212,12 @@ pub fn rides(tree: &replica::tree::Tree, frame: replica::pose::Frame) -> bool {
     }
     let mut up = Some(frame.node);
     while let Some(n) = up.and_then(|id| tree.node(tree.handle(id)?)) {
-        if n.fields().contains_key(&replica::schedule::F_COURSE) {
+        // A course that reads: one ended (#8926: a thing put down off a seat it rode on) carries nobody.
+        let course = n.fields().get(&replica::schedule::F_COURSE);
+        if course
+            .and_then(replica::schedule::course::Course::read)
+            .is_some()
+        {
             return true;
         }
         up = n.parent();

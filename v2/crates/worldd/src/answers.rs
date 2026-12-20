@@ -6561,10 +6561,9 @@ impl Clock {
             .into_iter()
             .chain([(last, birth.position, birth.support)])
             .find_map(|(frame, p, support)| {
-                if let (Some((at, rides)), Some(slot)) = (
-                    sim::setdown::left_on(tree, frame, &points, now),
-                    frame.slot,
-                ) {
+                if let (Some((at, rides)), Some(slot)) =
+                    (sim::setdown::left_on(tree, frame, &points, now), frame.slot)
+                {
                     let course = sim::setdown::slot_course(tree, frame).filter(|_| rides);
                     return Some((frame.node, at, Some((slot, course))));
                 }
@@ -6628,9 +6627,16 @@ impl Clock {
                         Some(Value::Map(m)) => Some((p.id(), m.clone())),
                         _ => None,
                     });
+                // Its seat: the one whose course it rides; one whose run was laid again since (from another time),
+                // the one with the same stops.
+                let stops = |c: &Value| Course::read(c).map(|c| (c.stations, c.shape));
                 if let Some((ride, seats)) = seats
                     && n.slot().is_none()
-                    && let Some((slot, _)) = seats.iter().find(|(_, c)| *c == course)
+                    && stops(course).is_some()
+                    && let Some((slot, _)) = seats
+                        .iter()
+                        .find(|(_, c)| *c == course)
+                        .or_else(|| seats.iter().find(|(_, c)| stops(c) == stops(course)))
                 {
                     found.insert(n.id(), (ride, *slot));
                 }
@@ -6686,28 +6692,60 @@ impl Clock {
                 slot: Some(slot),
             };
             let points = |thing, slot| crate::edit_places::point_of(tree, &self.boot, thing, slot);
+            let seat = sim::setdown::slot_course(tree, frame);
+            // Its seat's run was laid again (another start): it rides that, as its seat does.
             if on_course
-                && sim::setdown::slot_course(tree, frame).is_some()
-                && !sim::setdown::rests(tree, frame, &points, now)
+                && let Some(c) = &seat
+                && n.fields().get(&F_COURSE) != Some(c)
             {
+                let mut e = ended(n.audience());
+                e.body = Body::Changes(vec![ChangeRec {
+                    change: Change::Set {
+                        node: thing,
+                        field: F_COURSE,
+                        to: c.clone(),
+                        by: None,
+                    },
+                    rest: Rest::new(),
+                }]);
+                effects.push(e);
                 continue;
             }
-            // Where its riders get off here; a seat with no run to read, at its own stand point.
-            let stand = sim::setdown::way_off(tree, frame, &points, now)
-                .or_else(|| Some(points(ride, slot)?.stand));
-            let floor = tree
-                .handle(ride)
-                .and_then(|h| tree.node(h))
-                .and_then(|r| Some((r.parent()?, r.place()?)));
-            let (Some(stand), Some((floor, placed))) = (stand, floor) else {
-                continue;
-            };
-            let Ok(local) = placed
-                .orientation
-                .rotate(stand)
-                .and_then(|v| v.plus(placed.position))
-            else {
-                continue;
+            // Where its riders get off here, as the places have the stop (the stand point a rider is stood at, moved
+            // clear of a wall as the case may be).
+            let registered = self
+                .bodies
+                .as_ref()
+                .filter(|_| on_course)
+                .and_then(|b| b.slots.off_at(ride, slot, now));
+            let (floor, local) = match registered {
+                Some(None) => continue,
+                Some(Some(at)) => at,
+                // A seat the places hold no run of: as the tree and its entry have it; with no run to read at all,
+                // at its own stand point.
+                None => {
+                    if on_course && seat.is_some() && !sim::setdown::rests(tree, frame, &points, now)
+                    {
+                        continue;
+                    }
+                    let stand = sim::setdown::way_off(tree, frame, &points, now)
+                        .or_else(|| Some(points(ride, slot)?.stand));
+                    let floor = tree
+                        .handle(ride)
+                        .and_then(|h| tree.node(h))
+                        .and_then(|r| Some((r.parent()?, r.place()?)));
+                    let (Some(stand), Some((floor, placed))) = (stand, floor) else {
+                        continue;
+                    };
+                    let Ok(local) = placed
+                        .orientation
+                        .rotate(stand)
+                        .and_then(|v| v.plus(placed.position))
+                    else {
+                        continue;
+                    };
+                    (floor, local)
+                }
             };
             // On the floor under it: the stand point's height is its entry's, and the ground there may be higher or
             // lower (a station up a mountain, a ride on a slope).
