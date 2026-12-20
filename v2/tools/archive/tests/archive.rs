@@ -680,9 +680,11 @@ fn w3c_actual_fork_base_physical_inputs_restart_store_only_and_rolling_seek() {
         assert!(store.put(&key, b"changed", When::Absent).is_err());
         assert_eq!(store.get(&key).unwrap().unwrap().bytes, bytes);
     }
+    // #8923 moved this alone: observed bundles are format 3 with bucketed digests (with the old digest and
+    // format the old sum comes back).
     assert_eq!(
         m20_store_sum_but_the_ten_cups(&store),
-        "eb5d948a717977871ec00985ece534d6a4e2de2a28b220b285a02736a5669be7",
+        "0d36eca139e95dc147d97c6b273f4bc885b62379bf4cddfb619e22af9ce24637",
         "M20: the bytes the whole-world bundler wrote"
     );
 }
@@ -1033,9 +1035,11 @@ fn w3c_carried_public_state_return_settle_arrive_duplicate_and_private_frontier_
     );
     let bundles = stored_bundles(&store, PREFIX, &f).unwrap();
     assert_eq!(bundles, rebuild_bundles(&f).unwrap());
+    // #8923 moved this alone: observed bundles are format 3 with bucketed digests (with the old digest and
+    // format the old sum comes back).
     assert_eq!(
         m20_store_sum(&store),
-        "64955404f9a724378cebb0e510b385132966790ec8a6ea283013436d39b1d8db",
+        "2591259c0b6aae69172d23987e3e1519f7adbbe6fce175908cafdfe65ad87183",
         "M20: the bytes the whole-world bundler wrote"
     );
     for (at, state) in truth {
@@ -1388,9 +1392,11 @@ fn w3c_existing_text_store_redactions_refresh_publication_and_store_only_rebuild
     .unwrap();
     drop(reopened);
     assert_eq!(stored_bundles(&store, PREFIX, &fetched).unwrap(), fresh);
+    // #8923 moved this alone: observed bundles are format 3 with bucketed digests (with the old digest and
+    // format the old sum comes back).
     assert_eq!(
         m20_store_sum_but_the_ten_cups(&store),
-        "346addcdf39c2d564f7d170fa83b8c564a0d2d8c4c310acb879442b2ae008579",
+        "f4c445cd55ba3f934d527da18f3550f1a40b2f3ff560a7bd7afc91e3fba1a664",
         "M20: the bytes the whole-world bundler wrote"
     );
     for bundle in old {
@@ -2003,14 +2009,16 @@ fn m20_a_fork_history_bundles_byte_identical_to_the_whole_world_bundler() {
     for b in rebuild_bundles(&f).unwrap() {
         again.extend(b.bytes());
     }
+    // #8923 moved this alone: observed bundles are format 3 with bucketed digests (with the old digest and
+    // format the old sum comes back).
     assert_eq!(
         (
             m20_store_sum_but_the_ten_cups(&store),
             to_hex(&replica::ids::sha256(&again))
         ),
         (
-            "6c315cf3e476aa9764010da10bb745d3b4e6f9dbbb8c27b9e603d3af103f3969".to_owned(),
-            "60ece502a22c46faa18d0b32ba154768bb9fbedfec74410032964b0c717098c9".to_owned()
+            "d2e163e27f6f8a7e6dc69db19de74bf528b800fe41d85b6c62072746ee194fa4".to_owned(),
+            "20ec80bb51591adac4d09b93883c17f55f44badbcc5393aab9d78fbb9da979e3".to_owned()
         ),
         "the store and the bundles made again, as the whole-world bundler wrote them"
     );

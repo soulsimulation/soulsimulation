@@ -5,7 +5,8 @@ use archive::{changes, script};
 
 /// The whole store of random histories, live, over a restart and made again: the sums are of the build that searched
 /// every link for each change (main at f504917afa), moved by #8861 alone: its bundles leave out what is in the closed
-/// kind, and with the bundler not keeping them the old sums came back. History 5 is left out: from main's engine
+/// kind, and with the bundler not keeping them the old sums came back. Moved by #8923 alone: observed bundles are format
+/// 3 with bucketed digests (the old digest and format give the old sums). History 5 is left out: from main's engine
 /// it did not finish in four minutes (see #8851).
 #[test]
 fn random_histories_are_archived_as_when_every_link_was_searched() {
@@ -27,15 +28,15 @@ fn random_histories_are_archived_as_when_every_link_was_searched() {
 }
 
 const SUMS: [&str; 4] = [
-    "a3059eee1c9966572910cdf6aee946f7962e79f14b69500bb28a2dfd9d1f919a",
-    "acb019f3f4d3535bf95bbb74244e399598a48d6d60216382e2dab6f67ad0376e",
-    "ad03e5facf84f00e663fa7506361b2a522bc95b43952c74d10602333281445fb",
-    "2471c99f851988234e3a39361298641fc659a4e4b227b32093db2718fc154f31",
+    "a901a486110aaa8e550b8ca8414785a13907e8179de63a46ae2d12b02ba35e01",
+    "e86abd8961a29e3d38a5595e0519f41e0fa0d38745b93152c7f265644eecff13",
+    "d9f1c6adcd7d341783a6d105ba3d10f8f09d0e479565238be0375fb2cb62f3b7",
+    "a6f605beb0bdd944daa00ae906cd8e9560f6e21b404c21c845cc2387b4ac8d53",
 ];
 
 /// #8908: histories in which some things are made for one audience, so that flights whose root is not public carry
 /// public nodes and links (the projection's opaque fields), archive as main did before transfers and removes were told
-/// row by row. The sums are of main at cb58678d74, moved by #8861 alone as those above. Seeds 2 and 6 are left out:
+/// row by row. The sums are of main at cb58678d74, moved by #8861 and #8923 alone as those above. Seeds 2 and 6 are left out:
 /// they did not finish in 40 s on main's engine either (as history 5 above, see #8907).
 #[test]
 fn private_histories_are_archived_as_when_transfers_were_projected_whole() {
@@ -56,8 +57,8 @@ fn private_histories_are_archived_as_when_transfers_were_projected_whole() {
 }
 
 const PRIVATE_SUMS: [&str; 4] = [
-    "c0dc0ac6325dbf1691e66f622003c54f9ad8a051886a5909d40f689b1fcd341d",
-    "b9c4664d6b38d6d135d0791044b36c8335df6f5790e07f17db3f3ce40c7b674c",
-    "4d406569ac6d294cc83909c17eeaa8a208f8472d312cd682d5983f98e1fcc5e1",
-    "0bf06d3b28b5078ba3ea60b06da64e81fa64654ef42890101d7ee386c966bb66",
+    "e48dac473a51b8a089147075d95e30ea40404491f296c317282f23becead4576",
+    "a90c6091c0f12643ed690f9f3929ee39a91037594b221f6684a062478f5ca954",
+    "6a10cadc95882b6f5ef5f0fabb7d81fdf2ff5ff65729c71d98f22dcce60a2b5d",
+    "974c3a912a8fb58a63c05d9845fd41acb8d5703aa4716fb575a865b55b808c3f",
 ];
