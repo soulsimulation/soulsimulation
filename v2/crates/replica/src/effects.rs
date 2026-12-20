@@ -1688,8 +1688,54 @@ impl State {
         Ok(n)
     }
 
-    /// `id` and every node below it.
+    /// `id` and every node below it, as [`State::subtree_walked`] tells it, from one pass over the nodes for their
+    /// children (#8908): walking up from every node costs a leave or a remove each node's depth in lookups. Where the
+    /// children cannot tell the same (a node whose parent is missing, which the walk refuses, or one further below
+    /// `id` than the walk goes), the walk tells it.
     pub fn subtree(&self, id: Id) -> R<BTreeSet<Id>> {
+        let mut children: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+        for (n, s) in &self.nodes {
+            if let Some(p) = s.parent {
+                children.entry(p).or_default().push(*n);
+            }
+        }
+        if children.keys().any(|p| !self.nodes.contains_key(p)) {
+            return self.subtree_walked(id);
+        }
+        let mut out = BTreeSet::new();
+        if !self.nodes.contains_key(&id) {
+            return Ok(out);
+        }
+        out.insert(id);
+        let mut level = vec![id];
+        // Depths 1 to DEPTH_LIMIT + 1, the walk's last step.
+        for _ in 0..=DEPTH_LIMIT {
+            let next: Vec<Id> = level
+                .iter()
+                .filter_map(|p| children.get(p))
+                .flatten()
+                .filter(|c| out.insert(**c))
+                .copied()
+                .collect();
+            if next.is_empty() {
+                return Ok(out);
+            }
+            level = next;
+        }
+        let deeper = level
+            .iter()
+            .filter_map(|p| children.get(p))
+            .flatten()
+            .any(|c| !out.contains(c));
+        if deeper {
+            return self.subtree_walked(id);
+        }
+        Ok(out)
+    }
+
+    /// `id` and every node below it: each node whose walk up, at most DEPTH_LIMIT + 1 steps, meets `id`. A missing
+    /// node met on the way is refused.
+    pub(crate) fn subtree_walked(&self, id: Id) -> R<BTreeSet<Id>> {
         let mut out = BTreeSet::new();
         for n in self.nodes.keys() {
             let mut at = Some(*n);

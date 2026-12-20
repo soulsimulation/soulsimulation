@@ -4802,6 +4802,19 @@ mod aloft_rows_tests {
             if after_state.apply_entry(&header, &e).is_err() {
                 continue;
             }
+            // A subtree from the nodes' children is the walk's, refusals too (#8908), also where a node's parent is gone.
+            let nodes = &after_state.nodes;
+            if nodes.values().any(|n| n.parent.is_some_and(|p| !nodes.contains_key(&p))) {
+                *told_alone.entry("parent gone").or_default() += 1;
+            }
+            let mut ids: Vec<Id> = after_state.nodes.keys().copied().collect();
+            ids.push(Id::new(Scope([0x7a; 16]), n + 1).unwrap());
+            for _ in 0..3 {
+                let id = r.pick(&ids).unwrap();
+                let (a, b) = (after_state.subtree(id), after_state.subtree_walked(id));
+                assert_eq!(a.as_ref().ok(), b.as_ref().ok(), "seed {seed}: subtree of {id:?}");
+                assert_eq!(a.err().map(|e| e.detail), b.err().map(|e| e.detail));
+            }
             let told =
                 touched(&e, &state).and_then(|t| p.rows(&header, &after_state, redactions, &t));
             let Ok(after) = whole(&after_state) else {
