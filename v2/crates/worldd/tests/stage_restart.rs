@@ -917,8 +917,11 @@ fn i8906_a_rider_is_where_its_ride_has_it_after_a_restart_mid_ride() {
         let (on, slot, ..) = last_rows(&dir)[&body];
         (on, slot)
     };
-    // A set-down after a restart: refused with the stop the rider gets off at next, the bowl still in the hand.
-    let check = |soul: &mut Client, name: &str, bowl: Id, by: [i64; 2]| {
+    // A set-down after a restart, as #8849's check has it with none: refused with the stop the rider gets off at next
+    // (`stand`, mm in the axes of its ride, which stands at `at`), told as a fact too (#8833), the bowl still in the
+    // hand.
+    let check = |soul: &mut Client, name: &str, ride: Id, bowl: Id, stand: [i64; 3], at: [i64; 2]| {
+        let by = [at[0] + stand[0], at[1] + stand[2]];
         let mut faults = Vec::new();
         let held = last_put(&dir, bowl);
         let down = soul.act_said("hands:set-down", Some(bowl), here());
@@ -928,6 +931,15 @@ fn i8906_a_rider_is_where_its_ride_has_it_after_a_restart_mid_ride() {
             Err((refusal, said)) if refusal == "setdown.frame" && said.contains(&words) => {}
             other => faults.push(format!(
                 "{name}: set down {other:?}, not refused with {words}"
+            )),
+        }
+        let fact = STAND.with(std::cell::Cell::get);
+        println!("#8906 {name}: field 9 {fact:?}");
+        let there = [stand[0] * 1000, stand[1] * 1000, stand[2] * 1000];
+        match fact {
+            Some(s) if s.on == ride && s.at == there && s.again && s.carried => {}
+            other => faults.push(format!(
+                "{name}: field 9 {other:?}, not {there:?} on its ride, carried there"
             )),
         }
         let put = last_put(&dir, bowl);
@@ -957,8 +969,15 @@ fn i8906_a_rider_is_where_its_ride_has_it_after_a_restart_mid_ride() {
         seat(cable_body),
         seat(wheel_body)
     );
-    let mountain = [CABLE[0] + 5_000, CABLE[1] - 59_500];
-    faults.extend(check(&mut cable_soul, "cable_car", bowl_2, mountain));
+    let mountain = [5_000, 0, -59_500];
+    faults.extend(check(
+        &mut cable_soul,
+        "cable_car",
+        cable_car,
+        bowl_2,
+        mountain,
+        CABLE,
+    ));
     assert!(up(now()), "answered while it still ran up");
     if seat(wheel_body) != wheel_seat {
         faults.push(format!(
@@ -988,12 +1007,19 @@ fn i8906_a_rider_is_where_its_ride_has_it_after_a_restart_mid_ride() {
         "#8906 after the second restart: the wheel's rider in {:?}",
         seat(wheel_body)
     );
-    let [x, _, z] = stand_of("big_wheel", slot);
+    if seat(wheel_body) != wheel_seat {
+        faults.push(format!(
+            "big_wheel: its rider in {:?} after the second restart, not in {wheel_seat:?}",
+            seat(wheel_body)
+        ));
+    }
     faults.extend(check(
         &mut wheel_soul,
         "big_wheel",
+        big_wheel,
         bowl,
-        [WHEEL[0] + x, WHEEL[1] + z],
+        stand_of("big_wheel", slot),
+        WHEEL,
     ));
     assert!(aloft(now(), 0), "answered while it stood aloft");
     drop(served);
