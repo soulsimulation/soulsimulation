@@ -2780,6 +2780,8 @@ fn passage_word(kind: sim::links::Kind) -> &'static str {
 pub const ACT_DEADLINE: &str = "souls:act-deadline";
 /// A leave waits: every exit spot of the body's standing place is taken (#7472). Field 8 says what is in the way.
 pub const WAY_OUT_BLOCKED: &str = "souls:way-out-blocked";
+/// A sit waits: a body stands still in its way and is told so (#8853). Field 8 names it and says how long.
+pub const WAY_WAITS: &str = "souls:place-way-waits";
 
 /// A progress answer waiting for its tick's end: its act, to whom, its actor and sequence, µs left and µs expected.
 type Progress = (Id, Vec<Reply>, Actor, u64, Micros, Option<Micros>);
@@ -8043,12 +8045,17 @@ impl Clock {
         // A leave whose every exit spot is taken is taken at once, never refused (#7472, #7973): its role let go, its
         // receipt names why its step out waits, with the words of what is in the way and what follows, and its act is
         // due a tick after that wait's bound (`sim::forms::WAY_OUT_WAIT`), or by its step out once a spot clears.
-        for (id, run, words) in self.forms.waits() {
+        for (id, run, why, words) in self.forms.waits() {
             if !self.open.contains_key(&id) {
                 continue;
             }
             self.words_next = Some(words);
-            self.note(id, WAY_OUT_BLOCKED, None, now);
+            let event = if why == sim::forms::WAY_WAITS {
+                WAY_WAITS
+            } else {
+                WAY_OUT_BLOCKED
+            };
+            self.note(id, event, None, now);
             self.form_started(id, run, now);
         }
     }

@@ -2441,6 +2441,16 @@ impl Slots {
         way_taken(c, at, spot, body).map(|w| way_refusal(thing, w))
     }
 
+    /// The body in the way of a sit of `body` into slot `slot` of `thing` now, and whether it moves across the way
+    /// (`true`) or stands still in it ([`way_taken`]'s fact, nothing more): for a caller that waits on a still body
+    /// and tells it so (#8853). None when the way is clear, or the slot has no free place.
+    pub fn way_body(&self, c: &Controller, body: Id, thing: Id, slot: u64) -> Option<(Id, bool)> {
+        let key = (thing, slot);
+        let at = self.places.get(&key)?;
+        let spot = self.free_spot(key)?;
+        way_taken(c, at, spot, body)
+    }
+
     /// [`Slots::free`], skipping each slot `taken` says is taken (#4575: every place of it reserved by other runs).
     pub fn free_unless(
         &self,

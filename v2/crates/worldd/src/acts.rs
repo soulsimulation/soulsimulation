@@ -7177,10 +7177,15 @@ impl Acts {
 
     /// Runs that began to wait on a way out of a standing place since the last call (#7472), each with its intent and
     /// the reason, `way-out-blocked` and its words.
-    pub fn waits(&mut self) -> Vec<(Id, sim::forms::RunId, String)> {
+    pub fn waits(&mut self) -> Vec<(Id, sim::forms::RunId, &'static str, String)> {
+        // #8853: each body standing still in a sit's way is told once, by the world's own entry, as a stalled walk
+        // tells one (`souls:make-way`).
+        for w in std::mem::take(&mut self.forms.in_way) {
+            self.forms.out.push(crate::unstick::in_way(&w));
+        }
         std::mem::take(&mut self.forms.waits)
             .into_iter()
-            .filter_map(|(run, r)| Some((*self.runs.get(&run)?, run, r.detail)))
+            .filter_map(|(run, r)| Some((*self.runs.get(&run)?, run, r.name, r.detail)))
             .collect()
     }
 

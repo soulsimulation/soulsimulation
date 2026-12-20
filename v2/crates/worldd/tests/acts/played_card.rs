@@ -257,20 +257,20 @@ fn i8880_a_kept_hand_survives_a_restart_and_is_played() {
     g.world.stop();
 }
 
-/// #8880: a seat whose player has just left and still stands by it is refused to the next one with who stands there and
-/// what to do; once that one has walked off, the same act is done.
+/// #8880, #8853 rule 2: a seat whose player has just left and still stands in its way. The next one's `sit_in` is no
+/// longer refused: it waits, named once in its receipt with who stands there; that one's Soul is told once by the
+/// world's `souls:make-way` (on the one who waits: 3 the still body, 4 the table, 5 until); it walks off; the same
+/// intent then ends seated, with no second ask.
 #[test]
-fn i8880_a_seat_its_last_player_still_stands_by_is_refused_with_a_step_that_works() {
+fn i8880_a_seat_its_last_player_still_stands_by_waits_and_is_taken_once_it_walks_off() {
     let mut g = Game::new(false);
     g.ok(1, "test:leave", 200);
     // #8853: one who rises lands clear of its seat now, so "still stands by it" is its own doing: it walks back onto
     // the east seat's stand point (the table's `east_stand`) and stays there.
     let by = Vec3::new(table_at().x + 620_000, 0, table_at().z + 520_000);
-    let stood = at(&g.now(), member(1));
-    println!("#8880 the leaver stands at {stood:?} off its seat; walks to the stand point {by:?}");
     let onto = g.all(vec![(1, "eden:walk", Some(ground()), point(by))], 400);
     println!(
-        "#8880 onto the stand point: {onto:?}, at {:?}",
+        "#8853 onto the stand point: {onto:?}, at {:?}",
         at(&g.now(), member(1))
     );
     // The east seat, by its number, for the second who sits in from the same side.
@@ -278,22 +278,83 @@ fn i8880_a_seat_its_last_player_still_stands_by_is_refused_with_a_step_that_work
     assert!(back[0].is_ok(), "{back:?}");
     let off = (0, "eden:walk", Some(ground()), point(start_of(1)));
     let walked = g.all(vec![off], 600);
-    println!("#8880 walk: {walked:?}");
-    let a = g.all(
+    println!("#8853 walk: {walked:?}");
+    assert!(g.events("souls:make-way").is_empty(), "nobody told yet");
+    // The sit is asked once; 10 s on (the leaver still there) the leaver walks off; the sit is answered done.
+    let a = g.one_then(
+        (0, "test:sit_in", Some(wheel()), BTreeMap::new()),
+        200,
+        (1, "eden:walk", Some(ground()), point(start_of(0))),
+        800,
+    );
+    let told = g.events("souls:make-way");
+    let waits = g.events("souls:place-way-waits");
+    println!("#8853 answers {a:?}; told {told:?}; waits {waits:?}");
+    assert_eq!(told.len(), 1, "the one in the way is told once: {told:?}");
+    let (node, f, seq) = &told[0];
+    assert_eq!(*node, member(0), "written on the one who waits");
+    assert_eq!(f.get(&1), Some(&member(0).to_value()), "1: who waits");
+    assert_eq!(
+        f.get(&3),
+        Some(&member(1).to_value()),
+        "3: who stands still"
+    );
+    assert_eq!(f.get(&4), Some(&wheel().to_value()), "4: the thing");
+    assert!(matches!(f.get(&5), Some(Value::Uint(_))), "5: until: {f:?}");
+    assert_eq!(waits.len(), 1, "the one who waits is told once: {waits:?}");
+    let words = match waits[0].1.get(&8) {
+        Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+        other => panic!("the wait's words: {other:?}"),
+    };
+    assert!(
+        words.contains("stands in the way and is told so") && words.contains("at most 60 s"),
+        "{words}"
+    );
+    // Told while the leaver still stood there: before its walk off was answered.
+    assert!(a.iter().all(|(_, r)| r.is_ok()), "both done: {a:?}");
+    assert_eq!(
+        a.len(),
+        2,
+        "the one sit and the walk off, each answered once: {a:?}"
+    );
+    assert!(*seq > 0);
+    assert!(seated(&g.now(), member(0)), "seated by the same intent");
+    g.world.stop();
+}
+
+/// #8853 rule 2, the bound: the one in the way never moves. The sit waits 60 s from when it was first held, then is
+/// refused `place-way-taken` as it was at once before, and nothing is held after: a later sit, the way clear, is done.
+#[test]
+fn i8853_a_sit_whose_way_stays_taken_is_refused_after_a_minute() {
+    let mut g = Game::new(false);
+    g.ok(1, "test:leave", 200);
+    let by = Vec3::new(table_at().x + 620_000, 0, table_at().z + 520_000);
+    let onto = g.all(vec![(1, "eden:walk", Some(ground()), point(by))], 400);
+    assert!(onto[0].is_ok(), "{onto:?}");
+    let back = g.all(vec![(0, "test:leave", Some(wheel()), BTreeMap::new())], 200);
+    assert!(back[0].is_ok(), "{back:?}");
+    let walked = g.all(
+        vec![(0, "eden:walk", Some(ground()), point(start_of(1)))],
+        600,
+    );
+    assert!(walked[0].is_ok(), "{walked:?}");
+    // 55 s on (ticks of 50 ms) it is still unanswered; by 65 s it is refused.
+    let sit = (0, "test:sit_in", Some(wheel()), BTreeMap::new());
+    let early = g.one_then(sit, 1_100, (2, "eden:rise", None, BTreeMap::new()), 0);
+    println!("#8853 by 55 s: {early:?}");
+    assert!(
+        early.iter().all(|(k, _)| *k != 0),
+        "still waiting at 55 s: {early:?}"
+    );
+    assert_eq!(g.events("souls:make-way").len(), 1, "told once");
+    let late = g.all_said(
         vec![(0, "test:sit_in", Some(wheel()), BTreeMap::new())],
         400,
     );
-    println!("#8880 the freed seat: {a:?}");
-    assert_eq!(
-        a,
-        vec![Err("place-way-taken".to_owned())],
-        "refused while it stands there"
+    println!("#8853 a second ask while the first waits, and after: {late:?}");
+    assert!(
+        !seated(&g.now(), member(0)),
+        "never seated through the body in its way"
     );
-    let off = (1, "eden:walk", Some(ground()), point(start_of(0)));
-    let walked = g.all(vec![off], 600);
-    println!("#8880 the leaver walks off: {walked:?}");
-    // The step it names, the way taken, works: once that one has walked off, the same act is done.
-    g.ok(0, "test:sit_in", 400);
-    assert!(seated(&g.now(), member(0)));
     g.world.stop();
 }

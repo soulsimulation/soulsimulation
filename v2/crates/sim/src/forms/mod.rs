@@ -841,6 +841,27 @@ pub const WAY_OUT_BLOCKED: &str = "way-out-blocked";
 /// The longest a leave waits on a way out of its standing place (#7973), µs: a minute, long enough for bodies standing
 /// at its exit spots to move off, short enough that a Soul whose way stays shut hears so and may ask again.
 pub const WAY_OUT_WAIT: Micros = 60_000_000;
+/// A sit waits: a body stands still in its way (#8853). The sit is held and asked again each tick, as one a body
+/// crosses is; the body in the way is told once ([`Forms::in_way`]), the one who waits once, with this reason
+/// ([`Forms::waits`]). At most [`WAY_WAIT`] from the first tick the way was found so taken, whatever that body does
+/// next: then the sit is refused `place-way-taken`, as it was at once before.
+pub const WAY_WAITS: &str = "place-way-waits";
+/// The longest a sit waits on a body standing still in its way (#8853), µs: the bound a leave waits on its way out
+/// ([`WAY_OUT_WAIT`]), the one bounded wait of an accepted act.
+pub const WAY_WAIT: Micros = WAY_OUT_WAIT;
+
+/// A sit began to wait on a body standing still in its way (#8853): what the host writes for that body's Soul.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InWay {
+    /// The body that waits, and its intent.
+    pub waiter: Id,
+    pub intent: Id,
+    /// The body standing still in its way.
+    pub by: Id,
+    /// The thing whose place is waited for, and when the wait ends at the latest.
+    pub thing: Id,
+    pub until: Micros,
+}
 /// A round's legs (#7374) that the world's mover stopped (`skills::round`): its refusal names what is in the way.
 pub const ROUND_BLOCKED: &str = "round-blocked";
 
@@ -925,6 +946,10 @@ pub struct Forms {
     rise_way: BTreeSet<RunId>,
     /// Runs their Soul left (#8853): the rise such a run ends by gives its place up, whatever steps it had ahead.
     left: BTreeSet<RunId>,
+    /// Runs whose sit waits on a body standing still in its way (#8853): when the wait ends, and the body last named.
+    still_way: BTreeMap<RunId, (Micros, Id)>,
+    /// Each wait on a still body begun since the caller last took them (#8853), for the host to tell that body's Soul.
+    pub in_way: Vec<InWay>,
     /// Runs whose rise waits on a way out of a standing place (#7472), named once in [`Forms::waits`], each with when its
     /// wait ends (#7973, [`WAY_OUT_WAIT`]), the words it was named by, and whether its effects were written early.
     blocked: BTreeMap<RunId, (Micros, String, bool)>,
@@ -3341,7 +3366,65 @@ impl Forms {
                             self.out.push(seat_move(run, fr, body, r, now));
                         }
                     }
+                    // #8853: a wait on a still body that reached its bound ends by the refusal of before, whatever is
+                    // in the way now.
+                    Some(Err(r))
+                        if (r.name == crate::slots::WAY_CROSSING
+                            || r.name == "place-way-taken")
+                            && self.still_way.get(&run).is_some_and(|(end, _)| now >= *end) =>
+                    {
+                        self.still_way.remove(&run);
+                        let r = Refusal {
+                            name: "place-way-taken",
+                            detail: r.detail,
+                        };
+                        self.refused(w, run, r, now)
+                    }
                     Some(Err(r)) if r.name == crate::slots::WAY_CROSSING => {
+                        self.seat_way.insert(run, (node, slot, lie, stand));
+                    }
+                    // #8853: a body standing still in the way holds the sit as a crossing one does. It is told once,
+                    // and so is the one who waits (again only when the body in the way changes); one clock, begun
+                    // the first tick the way was found so taken.
+                    Some(Err(r)) if r.name == "place-way-taken" => {
+                        let by = places
+                            .slots
+                            .way_body(w.controller, body, node, slot)
+                            .map(|(by, _)| by);
+                        let Some(by) = by else {
+                            return self.refused(w, run, r, now);
+                        };
+                        let begun = self.still_way.get(&run).copied();
+                        let end = begun.map_or(now.saturating_add(WAY_WAIT), |(end, _)| end);
+                        if begun.is_none() {
+                            fr.due = fr
+                                .intent
+                                .expiry
+                                .min(end.saturating_add(fr.runner.limits().tick));
+                            self.in_way.push(InWay {
+                                waiter: body,
+                                intent: fr.intent.id,
+                                by,
+                                thing: node,
+                                until: end,
+                            });
+                        }
+                        if begun.is_none_or(|(_, old)| old != by) {
+                            self.waits.push((
+                                run,
+                                Refusal {
+                                    name: WAY_WAITS,
+                                    detail: format!(
+                                        "{}: {} stands in the way and is told so; your sit waits, at most {} s, and \
+                                         starts by itself once the way is clear",
+                                        show(node),
+                                        show(by),
+                                        WAY_WAIT / 1_000_000
+                                    ),
+                                },
+                            ));
+                        }
+                        self.still_way.insert(run, (end, by));
                         self.seat_way.insert(run, (node, slot, lie, stand));
                     }
                     Some(Err(r)) => self.refused(w, run, r, now),
@@ -3837,6 +3920,7 @@ impl Forms {
         self.committing.remove(&run);
         self.landing.remove(&run);
         self.seat_way.remove(&run);
+        self.still_way.remove(&run);
         self.rise_way.remove(&run);
         self.left.remove(&run);
         self.blocked.remove(&run);
