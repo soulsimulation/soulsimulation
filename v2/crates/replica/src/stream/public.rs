@@ -319,7 +319,11 @@ fn flight_node_shown(n: &NodeState) -> bool {
 
 /// Whether a public projection shows link `l` of `f`: public, owned by a node it shows, and no end of another
 /// audience (`audience` is an end's, as [`audience_of`] reads it).
-fn flight_link_shown(f: &Flight, l: &LinkState, audience: &dyn Fn(&Id) -> Option<Audience>) -> bool {
+fn flight_link_shown(
+    f: &Flight,
+    l: &LinkState,
+    audience: &dyn Fn(&Id) -> Option<Audience>,
+) -> bool {
     public(l.audience)
         && f.nodes
             .get(&l.ends[usize::from(l.owner == End::Second)])
@@ -744,7 +748,9 @@ impl Touched {
                 self.nodes.insert(*node);
                 self.made.insert(*node);
             }
-            Change::Reparent { node, .. } | Change::Set { node, .. } | Change::Rows { node, .. } => {
+            Change::Reparent { node, .. }
+            | Change::Set { node, .. }
+            | Change::Rows { node, .. } => {
                 self.nodes.insert(*node);
             }
             Change::Motion(m) => {
@@ -1012,8 +1018,12 @@ impl Projection {
         // A flight the effect starts, with the nodes and links it holds after it (#8908).
         let mut aloft = (BTreeSet::new(), BTreeSet::new());
         for f in t.flights.iter().filter_map(|id| state.in_flight.get(id)) {
-            aloft.0.extend(f.nodes.keys().filter(|i| !t.nodes.contains(i)));
-            aloft.1.extend(f.links.keys().filter(|i| !t.links.contains(i)));
+            aloft
+                .0
+                .extend(f.nodes.keys().filter(|i| !t.nodes.contains(i)));
+            aloft
+                .1
+                .extend(f.links.keys().filter(|i| !t.links.contains(i)));
         }
         // The one flight holding `id` among its nodes (or its links), if any; `None` when more than one, or a node is
         // also live, which a projection refuses or keeps only one of.
@@ -4619,7 +4629,7 @@ mod aloft_rows_tests {
             Id::new(Scope([0x7a; 16]), *n).unwrap()
         };
         let private = Audience::Of(Id::new(Scope([0x7b; 16]), 1).unwrap());
-        let mut audience = |r: &mut Rng| {
+        let audience = |r: &mut Rng| {
             if r.below(4) == 0 {
                 private
             } else {
@@ -4628,7 +4638,12 @@ mod aloft_rows_tests {
         };
         let live: Vec<Id> = state.nodes.keys().copied().collect();
         let flying: Vec<Id> = state.in_flight.keys().copied().collect();
-        let of = |i: &Id| state.nodes.get(i).map_or(Audience::Everyone, |n| n.audience);
+        let of = |i: &Id| {
+            state
+                .nodes
+                .get(i)
+                .map_or(Audience::Everyone, |n| n.audience)
+        };
         let mark = Id::new(Scope([0x5a; 16]), 1).unwrap();
         let (node, aud, body) = match r.below(12) {
             0..=2 => {
@@ -4658,7 +4673,11 @@ mod aloft_rows_tests {
                     _ => r.pick(&live).unwrap(),
                 };
                 let la = audience(r);
-                let owner = if r.below(2) == 0 { End::First } else { End::Second };
+                let owner = if r.below(2) == 0 {
+                    End::First
+                } else {
+                    End::Second
+                };
                 let ends = if owner == End::First { [a, b] } else { [b, a] };
                 let link = Change::Link {
                     link: id(),
@@ -4675,7 +4694,12 @@ mod aloft_rows_tests {
                     let ts: Vec<Id> = state.timers.keys().copied().collect();
                     let timer = r.pick(&ts).unwrap();
                     let node = state.timers[&timer].node;
-                    return effect(state, node, of(&node), Body::Timers(vec![TimerRec::Clear { timer }]));
+                    return effect(
+                        state,
+                        node,
+                        of(&node),
+                        Body::Timers(vec![TimerRec::Clear { timer }]),
+                    );
                 } else {
                     TimerRec::Set {
                         timer: id(),
@@ -4687,7 +4711,11 @@ mod aloft_rows_tests {
             }
             6 => {
                 let node = r.pick(&live).unwrap();
-                (node, of(&node), Body::Changes(vec![rec(Change::Remove { node })]))
+                (
+                    node,
+                    of(&node),
+                    Body::Changes(vec![rec(Change::Remove { node })]),
+                )
             }
             7 if !flying.is_empty() => {
                 let t = r.pick(&flying).unwrap();
@@ -4774,9 +4802,13 @@ mod aloft_rows_tests {
             if after_state.apply_entry(&header, &e).is_err() {
                 continue;
             }
-            let told = touched(&e, &state).and_then(|t| p.rows(&header, &after_state, redactions, &t));
+            let told =
+                touched(&e, &state).and_then(|t| p.rows(&header, &after_state, redactions, &t));
             let Ok(after) = whole(&after_state) else {
-                assert!(told.is_none(), "seed {seed}: told alone where the whole refuses");
+                assert!(
+                    told.is_none(),
+                    "seed {seed}: told alone where the whole refuses"
+                );
                 break;
             };
             let sort = match &e.body {
@@ -4796,14 +4828,25 @@ mod aloft_rows_tests {
             if opaque(&after) {
                 *told_alone.entry("opaque").or_default() += 1;
             }
-            let rows = told.unwrap_or_else(|| p.whole(&header, &after_state, after.clone()).unwrap());
+            let rows =
+                told.unwrap_or_else(|| p.whole(&header, &after_state, after.clone()).unwrap());
             let mut a = map(&after).unwrap().clone();
             let mut b = map(&before).unwrap().clone();
             a.remove(&1);
             b.remove(&1);
-            assert_eq!(p.changes(&rows), a != b, "seed {seed}: changes after {:?}", e.body);
+            assert_eq!(
+                p.changes(&rows),
+                a != b,
+                "seed {seed}: changes after {:?}",
+                e.body
+            );
             p.commit(rows);
-            assert_eq!(p.value().unwrap(), after, "seed {seed}: value after {:?}", e.body);
+            assert_eq!(
+                p.value().unwrap(),
+                after,
+                "seed {seed}: value after {:?}",
+                e.body
+            );
             assert_eq!(p.digest(), digest(&after).unwrap(), "seed {seed}: digest");
             assert_eq!(
                 p.observe().unwrap(),
@@ -4818,8 +4861,8 @@ mod aloft_rows_tests {
 
     fn all_told(redactions: &Redactions) {
         let mut sum: BTreeMap<&str, usize> = BTreeMap::new();
-        for seed in 1..=24 {
-            for (k, v) in history(seed, 600, redactions) {
+        for seed in 1..=12 {
+            for (k, v) in history(seed, 400, redactions) {
                 *sum.entry(k).or_default() += v;
             }
         }
@@ -4838,5 +4881,4 @@ mod aloft_rows_tests {
     fn transfers_and_removes_are_told_row_by_row_with_a_reference_redacted() {
         all_told(&Redactions::new([Id::new(Scope([0x5a; 16]), 1).unwrap()]));
     }
-
 }

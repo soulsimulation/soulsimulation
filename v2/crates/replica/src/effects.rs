@@ -2001,10 +2001,7 @@ impl State {
             (3, pairs(&self.links, link_value)),
         ]);
         if !self.in_flight.is_empty() {
-            m.insert(
-                4,
-                pairs(&self.in_flight, Flight::to_value),
-            );
+            m.insert(4, pairs(&self.in_flight, Flight::to_value));
         }
         if !self.arrived.is_empty() {
             m.insert(
