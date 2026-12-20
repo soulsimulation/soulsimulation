@@ -94,15 +94,19 @@ function loadProfile(entry, geometry) {
   if (lays && (d > w || d > BODY_LOW || h <= Math.max(w, d)
     || (entry.state?.raise_crew?.default ?? 2) !== 2)) return null;
 
-  const span = stationField(entry, 'member_stand_mm', null);
-  const across = stationField(entry, 'member_across_mm', 0);
+  // #9070: where the entry stands its crew (`crew`, replica::kinds::crew), as worldd::steps::stations reads it.
+  const places = entry.crew ?? {};
+  const pair = (v) => Array.isArray(v) && v.length === 2 && v.every((p) => Array.isArray(p) && p.length === 3 && p.every(int));
+  if (!record(places) || (places.carry_mm !== undefined && !pair(places.carry_mm))
+    || (places.hold_mm !== undefined && !pair(places.hold_mm))
+    || (places.put_off_mm !== undefined && !(int(places.put_off_mm) && places.put_off_mm > 0))) return null;
   const layFoot = stationField(entry, 'member_raise_foot_mm', 0);
-  if (Number.isNaN(span) || Number.isNaN(across) || Number.isNaN(layFoot)
-    || (span !== null && span <= 0)) return null;
+  if (Number.isNaN(layFoot)) return null;
   if (!lays && axis === 1) {
     // Native standing grips map negative offsets to one end and zero or positive offsets to the other.
     if (crew !== 2 || back >= 0 || front < 0) return null;
-    return { rest: geometry.box, ownSolids: geometry.boxes, stations: [[w / 2 + 350, 0], [-w / 2 - 350, 0]] };
+    const [left, right] = places.hold_mm ?? [[-w / 2 - 350, 0, 0], [w / 2 + 350, 0, 0]];
+    return { rest: geometry.box, ownSolids: geometry.boxes, stations: [[right[0], right[2]], [left[0], left[2]]] };
   }
 
   // worldd::steps::stations follows the positive long axis of the rest pose; Load::places
@@ -110,11 +114,19 @@ function loadProfile(entry, geometry) {
   const up = lays ? d : h;
   const halfWidth = Math.max(...geometry.bounds.filter((_, i) => i !== axis)) / 2;
   const endClear = BODY_RADIUS + 60;
-  const ends = span !== null ? [-span, span] : [
+  // `carry_mm` in its own frame: along its long axis from its middle (`p[axis] - middle`, as the world's stations and
+  // a Soul's client read it, #9070), across on the plan as it is carried (its own z for a length along x or laid from
+  // y, its own -x for a length along z).
+  const carry = places.carry_mm;
+  const acrossOf = (p) => (axis === 2 ? -p[0] : p[2]);
+  const ends = carry ? [carry[0][axis] - middle, carry[1][axis] - middle] : [
     back - (up <= BODY_LOW ? Math.max(long / 2 + back + endClear, 250) : 350),
     front + (up <= BODY_LOW ? Math.max(long / 2 - front + endClear, 250) : 350),
   ];
-  const axial = [[ends[1], across], [ends[0], -across]];
+  // Each `put_off_mm` off its line on opposite sides, the front on its left, else as `carry_mm` says.
+  const off = places.put_off_mm;
+  const [backX, frontX] = off !== undefined ? [-off, off] : carry ? [acrossOf(carry[0]), acrossOf(carry[1])] : [0, 0];
+  const axial = [[ends[1], frontX], [ends[0], backX]];
   for (const [i, grip] of along.slice(1, crew - 1).entries()) {
     axial.push([grip, (i % 2 === 0 ? 1 : -1) * (halfWidth + 450)]);
   }

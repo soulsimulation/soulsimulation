@@ -9,7 +9,8 @@
 //! - **Size:** at most [`OPS_MOST`] operations (`edit.too-many-operations`) and [`NODES_MOST`] changed nodes, a removed
 //!   subtree counted whole (`edit.too-many-nodes`).
 //! - **Structure:** a placed kind is known by its full `namespace:name@hash` (`edit.kind-unknown`), and the parent's
-//!   kind admits it in the slot named (`edit.child-not-admitted`), as T2 rule 5 says; so does a move's new slot.
+//!   kind admits it in the slot named (`edit.child-not-admitted`), as T2 rule 5 says, or the entry the parent borrows
+//!   (field 27) does in that slot (#9050); so does a move's new slot.
 //! - **Planned against a version:** each node the batch moves, sets or removes (a removed node's subtree with it) must
 //!   be unchanged since that version (its stamp no later), else `edit.stale`. Other nodes changing does not matter, so
 //!   a busy world does not refuse every edit. A place's parent need only still be there.
@@ -568,7 +569,16 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 Some(s) => pk.slots.get(&s),
                 None => Some(&pk.children),
             };
-            if list.is_some_and(|l| takes(l, plain(child), &ck.owner)) {
+            // #9050: a slot the parent borrows (field 27, as the batch has left it) takes what the borrowed entry's slot
+            // lists, as the world's write and commit judge it; the client's `editCheck` judges by the same rule.
+            let lent = || {
+                let (Some(s), Some(Value::Text(entry))) = (slot, value(at, crate::tree::F_BORROWS))
+                else {
+                    return false;
+                };
+                crate::tree::lent_takes(&kinds, entry.as_str(), s, child, &ck.owner)
+            };
+            if list.is_some_and(|l| takes(l, plain(child), &ck.owner)) || lent() {
                 Ok(())
             } else {
                 refuse(

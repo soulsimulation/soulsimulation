@@ -430,7 +430,10 @@ test('#9006: where a load\'s crew stands sits beside its meaning: its hash keeps
   bad([], 'crew', 'an object');
   bad({}, 'crew', 'at least one');
   bad({stop_mm: 450}, 'crew.stop_mm', 'unknown key');
-  bad({put_off_mm: 0}, 'crew.put_off_mm', 'above zero');
+  bad({put_off_mm: 0}, 'crew.put_off_mm', 'from 1 to 1000000');
+  // #9070: every number within a kind's bounds' limit, as the Rust check has it.
+  bad({put_off_mm: 1000001}, 'crew.put_off_mm', 'from 1 to 1000000');
+  bad({carry_mm: [[0, 0, -1000001], [0, 0, 760]]}, 'crew.carry_mm', 'from -1000000 to 1000000');
   bad({carry_mm: [[0, 0, 760]]}, 'crew.carry_mm', 'two different places');
   bad({hold_mm: [[0, 0, 500], [0, 0, 500]]}, 'crew.hold_mm', 'two different places');
 });
