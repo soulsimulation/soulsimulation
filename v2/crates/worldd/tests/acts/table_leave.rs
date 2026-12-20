@@ -76,6 +76,8 @@ pub(super) struct Game {
 /// #8941: a closed container whose owners alone see into it ([`Game::standing`]).
 pub(super) const LOCKER: &str = "test:locker";
 static OWNERS: [usize; 3] = [0, 1, 2];
+/// The closed node of a [`Shut`] world and the players who own it, if any.
+type Closing = Option<(Id, &'static [usize])>;
 
 /// #8941: what of [`Game::standing`]'s world is a closed container ([`LOCKER`]), and which players own it (see into it).
 #[derive(Clone, Copy)]
@@ -236,7 +238,7 @@ impl Game {
         let at = table_at();
         let g = ground();
         // The closed node and who owns it (an owner link each).
-        let (mut built, closed): (Vec<(Id, Change)>, Option<(Id, &[usize])>) = match shut {
+        let (mut built, closed): (Vec<(Id, Change)>, Closing) = match shut {
             Shut::Open => (vec![create(g, OPEN_GROUND, zone_place(), Vec3::ZERO)], None),
             Shut::GroundIn(k) => (
                 vec![
