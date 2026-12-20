@@ -1200,9 +1200,15 @@ fn places_asked_for_every_tick_do_not_hold_a_read_again_at_the_front() {
         if !w.due.waits(it) {
             break;
         }
-        assert!(ticks < 5, "the bench is judged though tables are asked for every tick");
+        assert!(
+            ticks < 5,
+            "the bench is judged though tables are asked for every tick"
+        );
     }
-    assert_eq!(ticks, 2, "read again in the first tick, its places judged in the next");
+    assert_eq!(
+        ticks, 2,
+        "read again in the first tick, its places judged in the next"
+    );
     assert_eq!(w.offered(), [1, 2], "offered, as a start reads it");
     w.judge(&none, false);
     as_a_start_reads(&w);
