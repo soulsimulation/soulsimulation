@@ -4436,6 +4436,17 @@ impl Engine {
                 }
             }
         }
+        // #9110: a crew started on a standing part says whose hands are on it, before any kept hold on it ends.
+        if matches!(a.verb, Verb::Accept | Verb::Join | Verb::Start)
+            && let Some(t) = a.target
+        {
+            self.hold_on_part(
+                &mut tree,
+                c,
+                t,
+                (now, Actor::Soul(a.soul), Cause::Intent(a.id)),
+            )?;
+        }
         // A crew started on a part ends the kept holds on it (0.135 A2).
         if a.verb == Verb::Accept
             && let Some(t) = a.target
@@ -7511,6 +7522,99 @@ impl Engine {
 
     /// Another crew, `activity`, holds `part` now, or has taken or unseated it (0.135 A2): every kept hold on it (its
     /// last holder gone, [`Engine::holder_left`]) ends, its node removed and forgotten, for `ask`.
+    /// #9110: crew `activity`, started on a standing part of an assembly (a hold crew made by an offer on it, a
+    /// teardown's holders), says whose hands are on it: its holds, [`grips::HELD`], name each member whose hands are
+    /// free for it, in join order, on the end of the part nearer where it stands, at a standing body's height
+    /// ([`grips::standing`]). A member that joins later with its hands free has its hold added; one whose hands are full
+    /// holds nothing, and is named by no hold. Holds a crew already says on the part in another phase (a raise's, a
+    /// seating's) are its own steps' and are left to them.
+    fn hold_on_part(
+        &mut self,
+        tree: &mut Tree,
+        c: &Controller,
+        activity: Id,
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        if !self.activities.started(activity) {
+            return Ok(());
+        }
+        let node = |id: Id| tree.handle(id).and_then(|h| tree.node(h));
+        let Some(n) = node(activity) else {
+            return Ok(());
+        };
+        let crew = self
+            .asm
+            .as_ref()
+            .is_some_and(|s| s.structure().is_crew(n.kind().as_str()));
+        let Some(part) = n.parent().filter(|_| crew) else {
+            return Ok(());
+        };
+        let Some(p) = node(part).filter(|p| p.place().is_some_and(|x| x.frame.slot.is_some()))
+        else {
+            return Ok(());
+        };
+        let kind = p.kind().as_str().to_owned();
+        let Some(half) = self.half_width(tree, part) else {
+            return Ok(());
+        };
+        let mut h = match holds_on(tree, activity) {
+            Some(h) if h.load == part && h.phase == grips::HELD => h,
+            Some(h) if h.load == part && h.phase != grips::RELEASED => return Ok(()),
+            _ => grips::Holds {
+                load: part,
+                phase: grips::HELD.to_owned(),
+                since: by.0,
+                until: None,
+                holds: Vec::new(),
+            },
+        };
+        let grips_of = self.grips.for_kind(&kind).cloned().unwrap_or_default();
+        let members: Vec<Id> = self
+            .activities
+            .members(activity)
+            .unwrap_or_default()
+            .iter()
+            .map(|m| m.body)
+            .collect();
+        let before = h.holds.len();
+        for b in members {
+            if h.holds.iter().any(|x| x.body == b)
+                || hands_free(c, tree, &self.rules, part, std::iter::once((b, 2))).is_err()
+            {
+                continue;
+            }
+            // Its end of the part: the side of the part's own frame it stands on, else the end no holder has yet.
+            let side = c
+                .body(b)
+                .and_then(|m| {
+                    let x = holding_stance::part_pose(tree, part, m.pose.frame.node)?;
+                    holding_stance::inverse(x, m.pose.position)
+                })
+                .map(|l| if l.x < 0 { -1 } else { 1 })
+                .unwrap_or_else(|| match h.holds.iter().any(|x| x.hands[0].x > 0) {
+                    true => -1,
+                    false => 1,
+                });
+            let hands = grips::HOLD_HANDS.map(|y| Vec3::new(side * half.x, y, 0));
+            let grip = grips_of
+                .iter()
+                .filter(|g| g.at.x.signum() == side)
+                .max_by_key(|g| g.at.x.abs())
+                .or(grips_of.first());
+            h.holds.push(grips::Hold {
+                body: b,
+                grip: grip.map_or("hold".to_owned(), |g| g.name.clone()),
+                at: grip.map_or(hands[0], |g| g.at),
+                hands,
+            });
+        }
+        if h.holds.len() == before {
+            return Ok(());
+        }
+        self.activities.next = tree.next();
+        self.activities.carry_grips(tree, activity, &h, by)
+    }
+
     fn unkeep(&mut self, tree: &mut Tree, part: Id, activity: Id, ask: Ask) -> R<()> {
         let kept: Vec<Id> = tree
             .handle(part)
