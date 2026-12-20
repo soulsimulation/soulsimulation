@@ -14,6 +14,9 @@ use crate::world_model::{Audience, Draft, End, Kind, Link, Node, plain, takes, w
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The field naming the Soul Actions entry a thing borrows (27, the import's `F_ENTRY`): a Mars planter's `eden:planter`.
+const F_BORROWS: u64 = 27;
+
 /// What a commit is checked against: the kinds by full name (what each admits), the Souls the world knows, and each
 /// audience's members as resolved when written (T8).
 #[derive(Clone, Debug, Default)]
@@ -21,9 +24,47 @@ pub struct Rules {
     pub kinds: BTreeMap<String, Kind>,
     pub souls: BTreeSet<Id>,
     pub audiences: BTreeMap<Id, BTreeSet<Id>>,
+    /// Each plain name (`eden:jar`) one kind alone holds, to that kind's full name, built once by [`Rules::of_kinds`]:
+    /// how a kind named under another hash is found (B20, #3356). Empty, a kind is found by its full name alone.
+    pub plain: BTreeMap<String, String>,
+}
+
+/// Each plain name of `kinds` to the one full name that holds it, or `None` when two or more do.
+fn by_plain(kinds: &BTreeMap<String, Kind>) -> BTreeMap<&str, Option<&str>> {
+    let mut one: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+    for n in kinds.keys() {
+        one.entry(plain(n))
+            .and_modify(|e| *e = None)
+            .or_insert(Some(n.as_str()));
+    }
+    one
 }
 
 impl Rules {
+    /// Rules of `kinds` alone, with their plain names indexed (#8809): what a write's slots are asked of by kind. A
+    /// plain name more than one kind holds is not indexed: [`Rules::shared`] names each, for the world to report.
+    pub fn of_kinds(kinds: BTreeMap<String, Kind>) -> Rules {
+        let plain = by_plain(&kinds)
+            .into_iter()
+            .filter_map(|(p, n)| Some((p.to_owned(), n?.to_owned())))
+            .collect();
+        Rules {
+            kinds,
+            plain,
+            ..Rules::default()
+        }
+    }
+
+    /// #8928: each plain name two or more of these kinds hold, which no plain-name lookup finds (the index
+    /// [`Rules::of_kinds`] builds, the entry a thing borrows): a kind pinned under another hash by one of them is not
+    /// judged by kind. A running world prints them once, as it builds the rules its writes are asked by.
+    pub fn shared(&self) -> Vec<&str> {
+        by_plain(&self.kinds)
+            .into_iter()
+            .filter_map(|(p, n)| n.is_none().then_some(p))
+            .collect()
+    }
+
     /// A kind by full name: the world's boot kinds, else one a creator defined in `tree` (#3697), by the one loader.
     fn kind(&self, tree: &Tree, node: Id, kind: &str) -> R<Cow<'_, Kind>> {
         if let Some(k) = self.kinds.get(kind) {
@@ -80,6 +121,15 @@ impl Rules {
         if list.is_some_and(|l| takes(l, plain(kind), &own.owner)) {
             return Ok(());
         }
+        // #8809: a thing that borrows another kind's entry (field 27) has that entry's places as its own, as its forms do.
+        if let Some(s) = slot
+            && self
+                .borrowed(tree, parent)
+                .and_then(|k| k.slots.get(&s))
+                .is_some_and(|l| takes(l, plain(kind), &own.owner))
+        {
+            return Ok(());
+        }
         let place = slot.map_or(String::new(), |s| format!(" slot {s}"));
         refuse(
             "child-not-admitted",
@@ -93,16 +143,159 @@ impl Rules {
         )
     }
 
-    /// Whether a commit that puts `child` in slot `slot` of `parent` is refused `child-not-admitted` (rule 5), asked
-    /// before anybody walks there (#8745). A node or a kind not known here is not judged: the commit says what is wrong.
-    pub fn refuses_in(&self, tree: &Tree, child: Id, parent: Id, slot: u64) -> bool {
-        let node = |id: Id| tree.node(tree.handle(id)?);
-        let (Some(c), Some(p)) = (node(child), node(parent)) else {
-            return false;
+    /// #8809: whether slot `slot` of `parent` takes `child` by kind (rule 5, [`Rules::admits`]), the one question a put
+    /// asks where it is judged (`sim::forms::amounts`, before the walk) and the write asks last ([`Rules::admits_written`]).
+    /// Refused only `child-not-admitted`, its words only what the slot takes, by kind (`it takes test:jar`), at most five
+    /// and then how many more: kinds are all that was asked, and the caller names the place and the thing as its asker
+    /// may be told them. Nothing is asked of a body, going in or holding, nor of a slot the holder's kind does not
+    /// name: where a body goes is the seats' matter and what it holds the hands' (`sim::slots::hands`), the kinds
+    /// read from entries name no body's place, and a slot nobody declared is the put's own `slot-unknown`. A node or a kind not known here is not judged: the write says what is wrong.
+    pub fn takes_in(
+        &self,
+        tree: &Tree,
+        child: Id,
+        kind: &str,
+        parent: Id,
+        parent_kind: &str,
+        slot: u64,
+    ) -> R<()> {
+        let (kind, parent_kind) = (self.named(kind), self.named(parent_kind));
+        let body = |k: &str| self.kinds.get(k).is_some_and(|k| k.owner == "family");
+        if body(kind) || body(parent_kind) {
+            return Ok(());
+        }
+        // A slot the holder's kind does not name (nor the entry it borrows) is not judged here: a body's hands and
+        // seats are its own matter, and a slot nobody declared is the put's `slot-unknown`.
+        let named = |k: Option<&Kind>| k.is_some_and(|k| k.slots.contains_key(&slot));
+        if !named(self.kind(tree, parent, parent_kind).ok().as_deref())
+            && !named(self.borrowed(tree, parent))
+        {
+            return Ok(());
+        }
+        match self.admits(tree, child, kind, parent, parent_kind, Some(slot)) {
+            Err(e) if e.name == "child-not-admitted" => {
+                let list = self.slot_list(tree, parent, parent_kind, slot);
+                let mut taken: Vec<&str> = list.iter().map(String::as_str).take(5).collect();
+                if taken.is_empty() {
+                    taken.push("nothing");
+                }
+                let more = list.len().saturating_sub(5);
+                let more = if more > 0 {
+                    format!(" and {more} more")
+                } else {
+                    String::new()
+                };
+                refuse(
+                    "child-not-admitted",
+                    format!("it takes {}{more}", taken.join(", ")),
+                )
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The name `kind` is held under here: its own, else the one kind of the same plain name (the index [`Rules::of_kinds`] built). A running world's kinds
+    /// are pinned by its facts, and rules read from its entries hold the same kinds under other hashes (B20, #3356).
+    /// A kind held under neither is given back as it is, for a creator's kind the tree defines.
+    fn named<'k>(&'k self, kind: &'k str) -> &'k str {
+        if self.kinds.contains_key(kind) {
+            return kind;
+        }
+        self.plain.get(plain(kind)).map_or(kind, String::as_str)
+    }
+
+    /// Every kind and category slot `slot` of `parent` lists: its own kind's, and the entry's it borrows (field 27).
+    fn slot_list(&self, tree: &Tree, parent: Id, parent_kind: &str, slot: u64) -> BTreeSet<String> {
+        let mut all: BTreeSet<String> = self
+            .kind(tree, parent, parent_kind)
+            .ok()
+            .and_then(|k| k.slots.get(&slot).cloned())
+            .unwrap_or_default();
+        if let Some(l) = self.borrowed(tree, parent).and_then(|k| k.slots.get(&slot)) {
+            all.extend(l.iter().cloned());
+        }
+        all
+    }
+
+    /// The kind of the entry `node` borrows (field 27, a Mars planter's `eden:planter`), by its full or plain name: one
+    /// kind alone of that plain name, else none.
+    ///
+    /// #8928: found so on any rules, indexed or not. Field 27 holds a plain name, and the rules a running world loads
+    /// ([`Tree::load`]) and the edit checker's town hold kinds by full name with no index: a commit there judges a
+    /// borrowed place as the write does ([`Rules::takes_in`]), never as a place its holder lacks.
+    fn borrowed(&self, tree: &Tree, node: Id) -> Option<&Kind> {
+        let n = tree.node(tree.handle(node)?)?;
+        let Some(Value::Text(entry)) = n.fields().get(&F_BORROWS) else {
+            return None;
         };
-        let (kind, of) = (c.kind().as_str(), p.kind().as_str());
-        self.admits(tree, child, kind, parent, of, Some(slot))
-            .is_err_and(|e| e.name == "child-not-admitted")
+        if let Some(k) = self.kinds.get(self.named(entry.as_str())) {
+            return Some(k);
+        }
+        let p = plain(entry.as_str());
+        let mut of = self.kinds.iter().filter(|(n, _)| plain(n) == p);
+        match (of.next(), of.next()) {
+            (Some((_, k)), None) => Some(k),
+            _ => None,
+        }
+    }
+
+    /// #8809: [`Rules::takes_in`] asked of a part before it is written, on `tree` as it stands, as the write's last
+    /// check: every create, reparent or leave of `effects` that puts a node into a slot is taken there by kind, or the
+    /// first that is not is refused `child-not-admitted`. A node staying in the node and slot it is in (start-up spaces
+    /// things out again in their own slot) is not asked, nor one going in no slot (a drop, a fall, a set-down, which
+    /// asks the same rules of its own), nor a remove. Kinds made inside the same part are known.
+    pub fn admits_written(&self, tree: &Tree, effects: &[Effect]) -> R<()> {
+        let mut made: BTreeMap<Id, &str> = BTreeMap::new();
+        let node = |id: Id| tree.node(tree.handle(id)?);
+        for e in effects {
+            let placed: Vec<(Id, Option<&str>, Frame)> = match &e.body {
+                Body::Changes(rows) => rows
+                    .iter()
+                    .filter_map(|r| match &r.change {
+                        Change::Create {
+                            node, kind, pose, ..
+                        } => Some((*node, Some(kind.as_str()), pose.frame)),
+                        Change::Reparent { node, pose, .. } => Some((*node, None, pose.frame)),
+                        _ => None,
+                    })
+                    .collect(),
+                Body::Transfer(crate::effects::TransferRec::Leave { node, pose, .. }) => {
+                    vec![(*node, None, pose.frame)]
+                }
+                _ => Vec::new(),
+            };
+            for (child, new, frame) in placed {
+                if let Some(kind) = new {
+                    made.insert(child, kind);
+                }
+                let Some(slot) = frame.slot else {
+                    continue;
+                };
+                if new.is_none()
+                    && node(child)
+                        .is_some_and(|n| n.parent() == Some(frame.node) && n.slot() == Some(slot))
+                {
+                    continue;
+                }
+                let kind_of = |id: Id| {
+                    made.get(&id)
+                        .map(|k| (*k).to_owned())
+                        .or_else(|| node(id).map(|n| n.kind().as_str().to_owned()))
+                };
+                let (Some(kind), Some(of)) = (kind_of(child), kind_of(frame.node)) else {
+                    continue;
+                };
+                self.takes_in(tree, child, &kind, frame.node, &of, slot)
+                    .map_err(|r| crate::effects::Refusal {
+                        name: r.name,
+                        detail: format!(
+                            "slot {slot} does not take what is put there; {}",
+                            r.detail
+                        ),
+                    })?;
+            }
+        }
+        Ok(())
     }
 
     /// A create: its kind is known, its parent admits it, its audience is declared.
@@ -287,6 +480,7 @@ impl Tree {
             kinds: draft.kinds.clone(),
             souls: draft.souls.clone(),
             audiences: draft.audiences.clone(),
+            plain: BTreeMap::new(),
         };
         let mut roots = draft.nodes.iter().filter(|n| n.parent.is_none());
         let (Some(root), None) = (roots.next(), roots.next()) else {
@@ -640,5 +834,234 @@ mod balance_tests {
             ),
             Ok(())
         );
+    }
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+    use crate::world_model::{parse_kinds, parse_world};
+
+    /// A tray whose first place takes jars and second takes tags; a shelf of no places of its own that borrows the
+    /// tray's entry (field 27); a bench whose one place takes jars; a walker (a body). A tag (12) and the walker (14) on
+    /// the ground, the shelf (13), and a tag (15) loaded into the tray's first place, which takes any thing at load.
+    const KINDS: &str = "{1: \"t:ground\", 2: \"place\", 11: [\"thing\", \"body\"]}\n\
+        {1: \"t:tray\", 2: \"thing\", 6: {1: [\"thing\"], 2: [\"t:tag\"]}}\n\
+        {1: \"t:shelf\", 2: \"thing\"}\n\
+        {1: \"t:bench\", 2: \"thing\", 6: {1: [\"t:jar\"]}}\n\
+        {1: \"t:jar\", 2: \"thing\"}\n\
+        {1: \"t:tag\", 2: \"thing\"}\n\
+        {1: \"t:walker\", 2: \"family\"}";
+    const WORLD: &str = "{1: [], 2: {}, 3: [{1: 1, 2: \"t:ground\"}, {1: 10, 2: \"t:tray\", 3: 1}, \
+        {1: 12, 2: \"t:tag\", 3: 1}, {1: 13, 2: \"t:shelf\", 3: 1, 6: {27: \"t:tray\"}}, \
+        {1: 14, 2: \"t:walker\", 3: 1}, {1: 16, 2: \"t:bench\", 3: 1}, {1: 15, 2: \"t:tag\", 3: 10, 4: 1}], 4: []}";
+
+    fn id(n: u64) -> Id {
+        Id::new(crate::ids::FIXTURE_SCOPE_A, n).expect("an id")
+    }
+
+    /// The world, with the tray's first place then made to take jars alone: tag 15 sits in a place that no longer
+    /// takes it, as a world started before a kind changed. The rules hold the tray under another hash than the tree
+    /// pins, as rules read from a running world's entries do (B20).
+    fn world() -> (Tree, Rules) {
+        let kinds = parse_kinds(KINDS).expect("kinds");
+        let (tree, mut rules) =
+            Tree::load(&parse_world(&kinds, WORLD).expect("a world")).expect("loads");
+        let name = rules
+            .kinds
+            .keys()
+            .find(|n| plain(n) == "t:tray")
+            .expect("the tray")
+            .clone();
+        let mut tray = rules.kinds.remove(&name).expect("the tray");
+        tray.slots.insert(1, BTreeSet::from(["t:jar".to_owned()]));
+        rules.kinds.insert("t:tray@other".to_owned(), tray);
+        (tree, Rules::of_kinds(rules.kinds))
+    }
+
+    fn pose(node: u64, slot: Option<u64>) -> Pose {
+        Pose {
+            frame: Frame {
+                node: id(node),
+                slot,
+            },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: if slot.is_some() {
+                Support::Slot
+            } else {
+                Support::None
+            },
+        }
+    }
+
+    fn moved(tree: &Tree, node: u64, to: u64, slot: Option<u64>) -> Vec<Effect> {
+        let n = tree
+            .node(tree.handle(id(node)).expect("there"))
+            .expect("a node");
+        let from = Frame {
+            node: n.parent().expect("a parent"),
+            slot: n.slot(),
+        };
+        vec![entry(
+            1,
+            id(to),
+            Audience::Everyone,
+            vec![Change::Reparent {
+                node: id(node),
+                from,
+                pose: pose(to, slot),
+            }],
+        )]
+    }
+
+    fn refused(r: R<()>) -> Option<&'static str> {
+        r.err().map(|e| e.name)
+    }
+
+    /// #8809: the write's last check. A tag into the jars' place is refused, saying what the place takes; into the tags'
+    /// place it is written (the control). The shelf's places are the tray's it borrows. A body is never asked, nor what
+    /// goes into its hand. A thing
+    /// staying where it is, or going out in no slot, is not asked, though its place no longer takes it. A tag made into
+    /// the jars' place in the same part is refused by the kind its create names.
+    #[test]
+    fn i8809_the_write_asks_each_slot_put_by_kind_alone() {
+        let (tree, rules) = world();
+        let ask = |effects: Vec<Effect>| rules.admits_written(&tree, &effects);
+        let no = ask(moved(&tree, 12, 10, Some(1))).expect_err("the jars' place");
+        assert_eq!(no.name, "child-not-admitted");
+        assert!(no.detail.contains("it takes t:jar"), "{}", no.detail);
+        // The tray is held under another hash than the tree's (B20): found by the plain-name index alone.
+        let blind = Rules {
+            kinds: rules.kinds.clone(),
+            ..Rules::default()
+        };
+        assert_eq!(
+            blind.admits_written(&tree, &moved(&tree, 12, 10, Some(1))),
+            Ok(()),
+            "with no index the tray is not found, so the refusal above is the index's"
+        );
+        assert_eq!(
+            ask(moved(&tree, 12, 10, Some(2))),
+            Ok(()),
+            "the tags' place"
+        );
+        assert_eq!(ask(moved(&tree, 12, 13, Some(2))), Ok(()), "borrowed");
+        assert_eq!(
+            refused(ask(moved(&tree, 12, 13, Some(1)))),
+            Some("child-not-admitted"),
+            "borrowed, the jars' place"
+        );
+        assert_eq!(ask(moved(&tree, 14, 16, Some(1))), Ok(()), "a body");
+        assert_eq!(
+            ask(moved(&tree, 12, 14, Some(1))),
+            Ok(()),
+            "into a body's hand"
+        );
+        assert_eq!(ask(moved(&tree, 15, 10, Some(1))), Ok(()), "stays");
+        assert_eq!(ask(moved(&tree, 15, 1, None)), Ok(()), "a way out");
+        let tag = rules
+            .kinds
+            .keys()
+            .find(|n| plain(n) == "t:tag")
+            .expect("the tag's kind")
+            .clone();
+        let made = vec![entry(
+            1,
+            id(10),
+            Audience::Everyone,
+            vec![Change::Create {
+                node: id(20),
+                kind: Name::new(&tag).expect("a name"),
+                pose: pose(10, Some(1)),
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            }],
+        )];
+        assert_eq!(refused(ask(made)), Some("child-not-admitted"), "made");
+    }
+
+    /// #8928: the rules a running world loads ([`Tree::load`], and the edit checker's town, which holds them alike) hold
+    /// every kind by full name and index no plain name, while the shelf names the entry it borrows by its plain name
+    /// (field 27). A commit on them judges a thing made into a borrowed place as the write's last check does: the
+    /// tray's tags' place takes a tag at both, and the bench's jars' place refuses it at both (the control).
+    #[test]
+    fn i8928_a_loaded_worlds_commit_judges_a_borrowed_place_as_the_write_does() {
+        let kinds = parse_kinds(KINDS).expect("kinds");
+        let draft = parse_world(&kinds, WORLD).expect("a world");
+        let (tree, loaded) = Tree::load(&draft).expect("loads");
+        assert!(
+            loaded.plain.is_empty(),
+            "a loaded world's rules index no plain name"
+        );
+        let header = header(id(1), &loaded.kinds).expect("a header");
+        let write = Rules::of_kinds(loaded.kinds.clone());
+        let tag = loaded
+            .kinds
+            .keys()
+            .find(|n| plain(n) == "t:tag")
+            .expect("the tag's kind")
+            .clone();
+        let made = |on: u64, slot: u64| {
+            vec![entry(
+                tree.to_state().next,
+                id(on),
+                Audience::Everyone,
+                vec![Change::Create {
+                    node: id(20),
+                    kind: Name::new(&tag).expect("a name"),
+                    pose: pose(on, Some(slot)),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                }],
+            )]
+        };
+        let commit = |effects: &[Effect]| {
+            let v = Value::Map(BTreeMap::from([
+                (1, Value::Bytes(header.hash().to_bytes())),
+                (
+                    2,
+                    Value::Array(effects.iter().map(Effect::to_value).collect()),
+                ),
+            ]));
+            let part = crate::effects::Part::read(&encode(&v).expect("bytes")).expect("a part");
+            let (mut fresh, _) = Tree::load(&draft).expect("loads");
+            fresh.commit(&header, &part, &loaded)
+        };
+        assert_eq!(
+            commit(&made(13, 2)),
+            Ok(()),
+            "the shelf's borrowed tags' place, at the commit"
+        );
+        assert_eq!(
+            write.admits_written(&tree, &made(13, 2)),
+            Ok(()),
+            "and at the write"
+        );
+        assert_eq!(
+            refused(commit(&made(16, 1))),
+            Some("child-not-admitted"),
+            "the bench's jars' place, at the commit"
+        );
+        assert_eq!(
+            refused(write.admits_written(&tree, &made(16, 1))),
+            Some("child-not-admitted"),
+            "and at the write"
+        );
+    }
+
+    /// #8928: a plain name two kinds hold is left out of the index, so neither is found by it; [`Rules::shared`] names
+    /// it, for the world to report as it builds its rules. One kind of a plain name is indexed and not named.
+    #[test]
+    fn i8928_a_plain_name_two_kinds_hold_is_named_not_dropped_silently() {
+        let (_, rules) = world();
+        assert!(rules.shared().is_empty(), "{:?}", rules.shared());
+        let mut kinds = rules.kinds.clone();
+        let tray = kinds["t:tray@other"].clone();
+        kinds.insert("t:tray@another".to_owned(), tray);
+        let two = Rules::of_kinds(kinds);
+        assert_eq!(two.shared(), vec!["t:tray"]);
+        assert!(!two.plain.contains_key("t:tray"), "not indexed");
+        assert!(two.plain.contains_key("t:tag"), "one kind's name is");
     }
 }

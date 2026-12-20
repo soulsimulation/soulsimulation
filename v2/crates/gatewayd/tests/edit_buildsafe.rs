@@ -663,6 +663,7 @@ fn walkers(
         kinds,
         souls: Default::default(),
         audiences: BTreeMap::new(),
+        plain: Default::default(),
     };
     let next = tree.to_state().next;
     let town = Town::new(tree, ground, Doors::new(header, rules, next)).map_err(|e| Refusal {

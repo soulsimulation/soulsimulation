@@ -7,7 +7,7 @@
 //! - `cargo run -p archive --release -- count`: the write count of a busy hour and a quiet day, scaled to a month
 //!   with O3's shipping, at R2's price (in memory; `v2/docs/archive.md`).
 //! - `cargo run -p archive --release -- corpus <dir>`: writes entry one of V18's corpus.
-//! - `cargo run -p archive --release -- seek [hours]`: V4's seek table and index sizes (`seek_bench.rs`).
+//! - `cargo run -p archive --release -- seek [hours [closed kind]]`: V4's seek table and index sizes (`seek_bench.rs`).
 //! - O3's drill and count (`ship`, `rebuild`, `ship-count`, #2732) are `ops`'s: `v2/tools/ops/src/drill.rs`.
 //! - `cargo run -p archive --release -- pack <work dir> <out dir> [at µs ...]`: a stream-check run's log archived into
 //!   a folder the v2 page serves as history (V9), and each moment's state hash as `seek` gives it.
@@ -368,7 +368,7 @@ fn main() {
         "restore" => restore_cmd(&arg(2)),
         "count" => count(),
         "corpus" => corpus(Path::new(&arg(2))),
-        "seek" => seek_bench::run(arg(2).parse().unwrap_or(24)),
+        "seek" => seek_bench::run(arg(2).parse().unwrap_or(24), args.get(3).cloned()),
         "pack" => pack(
             Path::new(&arg(2)),
             Path::new(&arg(3)),
@@ -379,7 +379,7 @@ fn main() {
         ),
         _ => refuse(
             "usage",
-            "record <dir> | restore <hash> | count | corpus <dir> | seek [hours] | pack <work dir> <out dir> [at ...]",
+            "record <dir> | restore <hash> | count | corpus <dir> | seek [hours [closed kind]] | pack <work dir> <out dir> [at ...]",
         ),
     };
     if let Err(e) = out {

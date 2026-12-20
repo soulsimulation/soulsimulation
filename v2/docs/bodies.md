@@ -443,7 +443,16 @@ off from the world's entry, as a body in there can use it. Who sits there keeps 
 as any, and a body seated in another place of the thing moves over to it, as it stands nowhere on the way (#7265). It is judged at the world's first tick for every place, then when its thing is moved or edited, and when a
 commit cut the ground it is taken from again (`Town::take_recut`), so it is offered again as soon as the thing, or what
 stood in the way, has moved. The places on that ground are looked up by its squares and floors (`Slots::on_ground`),
-never by going through all of them. Nothing of it is stored: a world opened again works out the same.
+never by going through all of them. Nothing of it is stored: a world opened again works it out again, from its first
+tick. The looks are bounded each tick (#8871, `edit_places::GROUND_LOOKS`, one walk map lookup for each body size tried;
+a thing's places read again whole cost `edit_places::READ_AGAIN_LOOKS` more): the places due wait in the order they
+came (`edit_places::GroundDue`) and are judged a few a tick, the rest in the next ticks; a place that waits keeps its
+last answer, and none is judged by a weaker rule. A place keeps its turn however often it is put in again, and one put
+at the front with its thing's read again is never read again from there, so each is answered within the ticks its turn
+takes. A run from the same start, fed the same inputs at the same ticks, judges the same places at the same ticks. A
+world opened again starts a new run: each place is offered, as if somebody could stand at it, until its turn comes. A
+place whose thing moves on a course is never looked at. A queue for a thing nobody can stand at any place of is refused `place-no-ground` at once,
+and one already in its line when the last place loses its ground ends so (`worldd::orders`), not left to wait.
 
 **Which classes cannot take a seat** (#7671, `v2/crates/worldd/src/place_classes.rs`). A seat's stand point is placed
 for a standard body; a larger class keeps its radius from every solid, so a stand point between a table and a wall can

@@ -38,6 +38,7 @@ fn rules() -> Rules {
         kinds: parse_kinds(FIXTURE_KINDS).unwrap(),
         souls: [dd(100), dd(101)].into(),
         audiences: BTreeMap::new(),
+        plain: Default::default(),
     }
 }
 
@@ -646,4 +647,124 @@ fn k18d_paired_transaction_refusals_keep_both_writers_and_prior_fields_unchanged
         Value::Uint(1),
         "an independently opened field survives"
     );
+}
+
+fn leave_of(h: &Header, seq: u64, transfer: Id, node: Id) -> Effect {
+    let mut e = effect(seq, node, vec![]);
+    e.body = Body::Transfer(TransferRec::Leave {
+        transfer,
+        node,
+        lineage: h.lineage,
+        zone: ee(99),
+        pose: pose(ee(99), None),
+    });
+    e
+}
+
+fn return_of(seq: u64, writer: Id, transfer: Id) -> Effect {
+    let mut e = effect(seq, writer, vec![]);
+    e.body = Body::Transfer(TransferRec::Return {
+        transfer,
+        reason: Name::new("souls:no-room").unwrap(),
+    });
+    e
+}
+
+/// One entry to the tree and the harness: both take it, or both refuse it by the same name.
+fn both(h: &Header, t: &mut Tree, s: &mut State, e: Effect) -> Result<(), &'static str> {
+    let p = part_of(h, vec![e]);
+    let tree = t.commit(h, &p, &rules()).map_err(|r| r.name);
+    let harness = s.apply(h, &p).map_err(|r| r.name);
+    assert_eq!(tree, harness, "the tree and the harness agree");
+    tree
+}
+
+/// #8924: a subtree's return is written by the node it left, so a return whose old parent is itself still in flight
+/// has no writer here and is refused, by the tree and the harness alike; the live tree never holds a node under a
+/// flying parent. Once the parent is back the child's return lands, and later leaves and removes walk both.
+#[test]
+fn a_return_waits_for_its_old_parent_to_be_back() {
+    let (h, mut t) = base();
+    let mut s = State::start(h.zone, kind(&h, "souls:place"));
+    s.apply(&h, &part("0-base")).unwrap();
+    let (room, body, cup) = (ee(1), ee(2), ee(4));
+    let (child, parent, again) = (ee(60), ee(61), ee(62));
+    let n = t.to_state().next;
+    // The cup (the child) leaves the body; then the body (its parent) leaves the room.
+    both(&h, &mut t, &mut s, leave_of(&h, n, child, cup)).unwrap();
+    both(&h, &mut t, &mut s, leave_of(&h, n + 1, parent, body)).unwrap();
+    // The cup's return before the body's: its writer, the body, is in flight, so it is not here to write it.
+    let refused = both(&h, &mut t, &mut s, return_of(n + 2, body, child));
+    println!("#8924: the child's return before its parent's: refused as {refused:?}");
+    assert_eq!(refused, Err("node-missing"));
+    // Nor may a live node write it for the body.
+    let refused = both(&h, &mut t, &mut s, return_of(n + 2, room, child));
+    println!("#8924: the child's return written by the room: refused as {refused:?}");
+    assert_eq!(refused, Err("not-own-node"));
+    // A settle has the same writer.
+    let mut settle = effect(n + 2, body, vec![]);
+    settle.body = Body::Transfer(TransferRec::Settle { transfer: child });
+    assert_eq!(both(&h, &mut t, &mut s, settle), Err("node-missing"));
+    assert!(!s.nodes.contains_key(&cup) && !s.nodes.contains_key(&body));
+    assert_eq!(s.in_flight.len(), 2, "both still in flight");
+    // The body comes back first; then the cup, under it.
+    both(&h, &mut t, &mut s, return_of(n + 2, room, parent)).unwrap();
+    both(&h, &mut t, &mut s, return_of(n + 3, body, child)).unwrap();
+    assert_eq!(s.nodes[&cup].parent, Some(body));
+    assert_eq!(s.nodes[&body].parent, Some(room));
+    assert!(s.in_flight.is_empty());
+    for (id, node) in &s.nodes {
+        if let Some(p) = node.parent {
+            assert!(
+                s.nodes.contains_key(&p),
+                "{} hangs under a node not here",
+                show(*id)
+            );
+        }
+    }
+    assert_eq!(t.to_state(), s, "the tree's state is the harness's");
+    // Later a leave of the body takes the cup with it, and its return brings both back.
+    both(&h, &mut t, &mut s, leave_of(&h, n + 4, again, body)).unwrap();
+    assert_eq!(
+        s.in_flight[&again]
+            .nodes
+            .keys()
+            .copied()
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([body, cup]),
+        "the body's leave carries the cup"
+    );
+    both(&h, &mut t, &mut s, return_of(n + 5, room, again)).unwrap();
+    // And a remove of the body takes the cup.
+    let remove = effect(n + 6, body, vec![Change::Remove { node: body }]);
+    both(&h, &mut t, &mut s, remove).unwrap();
+    assert!(!s.nodes.contains_key(&body) && !s.nodes.contains_key(&cup));
+    assert_eq!(t.to_state(), s, "the tree's state is the harness's");
+}
+
+/// #8924: the same when the parent flew inside a subtree of its own: the cup leaves the body, then the room leaves
+/// with the body in it; the cup's return, the body's to write, is refused until the room is back.
+#[test]
+fn a_return_waits_for_its_old_parents_subtree_to_be_back() {
+    let (h, mut t) = base();
+    let mut s = State::start(h.zone, kind(&h, "souls:place"));
+    s.apply(&h, &part("0-base")).unwrap();
+    let (root, room, body, cup) = (ee(0), ee(1), ee(2), ee(4));
+    let n = t.to_state().next;
+    both(&h, &mut t, &mut s, leave_of(&h, n, ee(60), cup)).unwrap();
+    both(&h, &mut t, &mut s, leave_of(&h, n + 1, ee(61), room)).unwrap();
+    let refused = both(&h, &mut t, &mut s, return_of(n + 2, body, ee(60)));
+    println!("#8924: the child's return before its grandparent's: refused as {refused:?}");
+    assert_eq!(refused, Err("node-missing"));
+    both(&h, &mut t, &mut s, return_of(n + 2, root, ee(61))).unwrap();
+    both(&h, &mut t, &mut s, return_of(n + 3, body, ee(60))).unwrap();
+    assert_eq!(s.nodes[&cup].parent, Some(body));
+    assert_eq!(s.nodes[&room].parent, Some(root));
+    let remove = effect(n + 4, room, vec![Change::Remove { node: room }]);
+    both(&h, &mut t, &mut s, remove).unwrap();
+    assert!(
+        !s.nodes.contains_key(&cup),
+        "the room's remove takes the returned cup"
+    );
+    assert_eq!(t.to_state(), s, "the tree's state is the harness's");
 }

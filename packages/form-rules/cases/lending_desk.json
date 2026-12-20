@@ -1,0 +1,577 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "test:lending_desk (#8880): `hand` `holds_none`, one book at a time. It passes when no hand holds the kind, compared without the revision; refused `holding_kind`, its fix is first a form ready now that needs the kind held and makes the act's links (renew, while open), then one that removes what is held of the kind (take_back, while staffed), then put. A held thing of no known kind is refused, never passed; a hand on a crew's load (`true`, full, naming nothing) holds no kind; beside another key, or not a name, the need is malformed.",
+ "cases": [
+  {
+   "name": "lend_holding_none",
+   "act": {
+    "this": "d1",
+    "form": "lend"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "test:lending_desk"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes",
+    "read": [
+     [
+      "b1/hand/left",
+      null
+     ],
+     [
+      "b1/hand/right",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "lend_holding_another_kind_is_done_where_an_empty_hand_would_be_needed",
+   "act": {
+    "this": "d1",
+    "form": "lend"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "test:lending_desk"
+     },
+     "b1": {
+      "hands": {
+       "left": "cup",
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "cup": {
+      "kind": "test:cup"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes",
+    "read": [
+     [
+      "b1/hand/left",
+      "cup"
+     ],
+     [
+      "b1/hand/right",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "lend_holding_a_book_in_the_second_hand_is_refused_and_renew_is_the_fix",
+   "act": {
+    "this": "d1",
+    "form": "lend"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "test:lending_desk"
+     },
+     "b1": {
+      "hands": {
+       "left": "cup",
+       "right": "k1"
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "cup": {
+      "kind": "test:cup"
+     },
+     "k1": {
+      "kind": "test:book"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "holding_kind",
+    "need": 0,
+    "detail": {
+     "kind": "test:book"
+    },
+    "fix": {
+     "form": "renew"
+    },
+    "read": [
+     [
+      "b1/hand/left",
+      "cup"
+     ],
+     [
+      "b1/hand/right",
+      "k1"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "lend_holding_a_book_at_a_shut_desk_names_take_back",
+   "act": {
+    "this": "d1",
+    "form": "lend"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "test:lending_desk",
+      "fields": {
+       "open": false
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "k1",
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "k1": {
+      "kind": "test:book"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "holding_kind",
+    "need": 0,
+    "detail": {
+     "kind": "test:book"
+    },
+    "fix": {
+     "form": "take_back"
+    },
+    "read": [
+     [
+      "b1/hand/left",
+      "k1"
+     ],
+     [
+      "b1/hand/right",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "lend_holding_a_book_at_a_shut_unstaffed_desk_names_put",
+   "act": {
+    "this": "d1",
+    "form": "lend"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "test:lending_desk",
+      "fields": {
+       "open": false,
+       "staffed": false
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "k1",
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "k1": {
+      "kind": "test:book"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "holding_kind",
+    "need": 0,
+    "detail": {
+     "kind": "test:book"
+    },
+    "fix": {
+     "step": "put"
+    },
+    "read": [
+     [
+      "b1/hand/left",
+      "k1"
+     ],
+     [
+      "b1/hand/right",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "lend_holding_a_book_of_another_revision_is_refused",
+   "act": {
+    "this": "d1",
+    "form": "lend"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "test:lending_desk"
+     },
+     "b1": {
+      "hands": {
+       "left": "k1",
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "k1": {
+      "kind": "test:book@7f3a"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "holding_kind",
+    "need": 0,
+    "detail": {
+     "kind": "test:book"
+    },
+    "fix": {
+     "step": "put"
+    },
+    "read": [
+     [
+      "b1/hand/left",
+      "k1"
+     ],
+     [
+      "b1/hand/right",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "lend_holding_a_thing_of_no_known_kind_is_refused_by_name",
+   "act": {
+    "this": "d1",
+    "form": "lend"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "test:lending_desk"
+     },
+     "b1": {
+      "hands": {
+       "left": "k9",
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "bad_input",
+    "need": 0,
+    "detail": {
+     "what": "no_such_kind",
+     "node": "k9"
+    },
+    "fix": null,
+    "read": [
+     [
+      "b1/hand/left",
+      "k9"
+     ],
+     [
+      "b1/hand/right",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "lend_with_a_hand_on_a_crews_load_holds_no_kind",
+   "act": {
+    "this": "d1",
+    "form": "lend"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "test:lending_desk"
+     },
+     "b1": {
+      "hands": {
+       "left": true,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes",
+    "read": [
+     [
+      "b1/hand/left",
+      true
+     ],
+     [
+      "b1/hand/right",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "lend_with_a_hand_on_a_load_and_a_book_in_the_other_is_refused",
+   "act": {
+    "this": "d1",
+    "form": "lend"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "test:lending_desk"
+     },
+     "b1": {
+      "hands": {
+       "left": true,
+       "right": "k1"
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "k1": {
+      "kind": "test:book"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "holding_kind",
+    "need": 0,
+    "detail": {
+     "kind": "test:book"
+    },
+    "fix": {
+     "form": "renew"
+    },
+    "read": [
+     [
+      "b1/hand/left",
+      true
+     ],
+     [
+      "b1/hand/right",
+      "k1"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "lend_beside_free_is_malformed",
+   "act": {
+    "this": "d1",
+    "form": "lend_beside_free"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "test:lending_desk"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "bad_input",
+    "need": 0,
+    "detail": {
+     "what": "malformed_need"
+    },
+    "fix": null,
+    "read": [
+     [
+      "b1/hand/left",
+      null
+     ],
+     [
+      "b1/hand/right",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "lend_by_number_is_malformed",
+   "act": {
+    "this": "d1",
+    "form": "lend_by_number"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "test:lending_desk"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "bad_input",
+    "need": 0,
+    "detail": {
+     "what": "malformed_need"
+    },
+    "fix": null,
+    "read": [
+     [
+      "b1/hand/left",
+      null
+     ],
+     [
+      "b1/hand/right",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

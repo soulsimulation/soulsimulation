@@ -690,8 +690,8 @@ impl Inside {
         }
     }
 
-    /// Follows one entry of the log: whether it puts a thing into a closed container or touches one in it, so that
-    /// only its actor is sent it.
+    /// Follows one entry of the log: whether it puts a thing into a closed container, touches one in it, links to one
+    /// or is at one, so that only its actor is sent it.
     pub fn apply(&mut self, e: &replica::effects::Effect) -> bool {
         self.apply_about(e).is_some()
     }
@@ -750,6 +750,11 @@ impl Inside {
             }
             _ => {}
         }
+        // An entry at a thing inside (an event said there, a timer of its own) is about it too, as the history's rule
+        // has it (#8861): it tells that something happened there, and to what.
+        if !hit {
+            hit = self.under(e.envelope.node, &mut about);
+        }
         hit.then_some(about)
     }
 
@@ -774,6 +779,10 @@ impl Inside {
             | Change::Set { node, .. }
             | Change::Rows { node, .. } => self.under(*node, about),
             Change::Motion(m) => self.under(m.node, about),
+            // A link with an end inside names that end (#8861).
+            Change::Link { ends, .. } => ends
+                .iter()
+                .fold(false, |hit, n| self.under(*n, about) | hit),
             _ => false,
         }
     }
@@ -1069,5 +1078,58 @@ mod tests {
         assert!(!inside.parent.contains_key(&bag) && !inside.parent.contains_key(&ring));
         assert!(!inside.children.contains_key(&bag) && !inside.children.contains_key(&id(51)));
         assert!(inside.transfers.is_empty());
+    }
+
+    #[test]
+    /// #8861: an entry that changes nothing inside, but is at a thing inside (an event said there) or links to one, is
+    /// about that thing; one at the container itself or linking two things in the open is not.
+    fn an_entry_at_a_thing_inside_or_linking_to_one_is_about_it() {
+        let id = |n| Id::new(Scope([0x86; 16]), n).unwrap();
+        let (room, crate_, key, other) = (id(1), id(2), id(3), id(4));
+        let entry_json = replica::rules::json::parse(
+            r#"{"closed": {"audience": {"rule": "creator"}, "fields": []}}"#,
+        )
+        .unwrap();
+        let mut inside = Inside::new(&Closed::of(&[("souls:crate".to_owned(), entry_json)]));
+        let create = |node: Id, kind: &str, parent: Id| Change::Create {
+            node,
+            kind: Name::new(kind).unwrap(),
+            pose: pose(parent, None),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let made = changes(
+            room,
+            vec![create(crate_, BOX, room), create(other, THING, room)],
+        );
+        assert_eq!(inside.apply_about(&made), None);
+        assert_eq!(
+            inside.apply_about(&changes(crate_, vec![create(key, THING, crate_)])),
+            Some(vec![key])
+        );
+        let link = |ends: [Id; 2]| Change::Link {
+            link: id(9),
+            ty: Name::new("souls:owns").unwrap(),
+            ends,
+            owner: End::First,
+            audience: Audience::Everyone,
+        };
+        let unlink = |at| changes(at, vec![Change::Unlink { link: id(9) }]);
+        assert_eq!(inside.apply_about(&unlink(key)), Some(vec![key]), "at it");
+        assert_eq!(
+            inside.apply_about(&unlink(crate_)),
+            None,
+            "at its container"
+        );
+        assert_eq!(
+            inside.apply_about(&changes(room, vec![link([other, key])])),
+            Some(vec![key]),
+            "a link to it"
+        );
+        assert_eq!(
+            inside.apply_about(&changes(room, vec![link([other, crate_])])),
+            None,
+            "a link to its container"
+        );
     }
 }
