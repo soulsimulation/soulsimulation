@@ -528,3 +528,67 @@ async fn a6585_a_pages_put_flood_makes_at_most_two_calls_at_once() {
     );
     println!("#6585 A3: {sent} puts, {taken} calls, at most {most} at once, {busy} answered busy");
 }
+
+/// #9071: a view token names every grant its account holds, so a page's sign-in is sized for its token, not for an
+/// intent's frame: one naming 150 grants (about 6.6 KB) is started, as is its renewal on the open socket. Before, it
+/// was closed 1009 `message.too-big` and the owner's card said the world was unavailable. Every other message is still
+/// held to the frame: a page's 5 KB request after it, and an agent's 5 KB intent, are closed 1009 by name.
+#[tokio::test]
+async fn i9071_a_view_sign_in_is_sized_for_its_token_and_nothing_else_is() {
+    const KEY: [u8; 32] = [0x5a; 32];
+    let mut tokens = Tokens::default();
+    let agent = issue(&mut tokens, soul(1));
+    let (gw, url) = start("view-sign-in", tokens).await;
+    let _ = gw.view_key.set(ViewKey::new(KEY));
+    let token = || {
+        let grants: Vec<String> = (1..=150).map(|n| soul(n).to_text()).collect();
+        let body = format!("view.{}.{}", gatewayd::unix_now() + 60, grants.join("/"));
+        format!("{body}.{}", to_hex(&ViewKey::new(KEY).mac(body.as_bytes())))
+    };
+    let first = token();
+    assert!(first.len() > 6000, "{} bytes", first.len());
+    let started = |m: Option<Result<Message, _>>| match m {
+        Some(Ok(Message::Binary(b))) => decode(&b).map(|d| d.value).ok(),
+        _ => None,
+    };
+    let (mut page, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    page.send(hello()).await.unwrap();
+    assert!(matches!(page.next().await, Some(Ok(Message::Binary(_)))));
+    page.send(sign_in(&first)).await.unwrap();
+    let said = |v: Option<Value>| match v {
+        Some(Value::Map(m)) => match m.get(&4) {
+            Some(Value::Text(t)) => t.as_str().to_owned(),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    };
+    assert_eq!(said(started(page.next().await)), socket::VIEW_STARTED);
+    page.send(sign_in(&token())).await.unwrap();
+    // read past the gateway's word on each of the 150 grants' agents
+    let mut renewed = String::new();
+    for _ in 0..400 {
+        renewed = said(started(
+            tokio::time::timeout(Duration::from_secs(5), page.next())
+                .await
+                .ok()
+                .flatten(),
+        ));
+        if renewed == socket::VIEW_RENEWED {
+            break;
+        }
+    }
+    assert_eq!(renewed, socket::VIEW_RENEWED);
+    page.send(Message::Binary(vec![0xA5u8; 5000].into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        closed(&mut page).await,
+        Some((socket::TOO_BIG, socket::MESSAGE_TOO_BIG.to_owned()))
+    );
+    let mut ws = connect(&url, agent.reveal()).await;
+    let _ = ws.send(Message::Binary(vec![0xA5u8; 5000].into())).await;
+    assert_eq!(
+        closed(&mut ws).await,
+        Some((socket::TOO_BIG, socket::MESSAGE_TOO_BIG.to_owned()))
+    );
+}
