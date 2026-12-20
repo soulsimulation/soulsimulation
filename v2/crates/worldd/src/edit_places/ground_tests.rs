@@ -1113,7 +1113,7 @@ fn a_burst_of_places_asked_for_is_judged_a_share_a_tick_and_the_rest_told_to_ask
     assert!(ticks > 1, "a burst is spread over ticks: {ticks}");
     for (t, s) in &keys {
         let why = w.slots.ground_refused(nobody(), *t, Some(*s));
-        assert!(why.is_none_or(|r| r.name == PLACE_NO_GROUND), "{why:?}");
+        assert!(why.as_ref().is_none_or(|r| r.name == PLACE_NO_GROUND), "{why:?}");
     }
     assert_eq!(w.offered(), [0_u64; 0], "the bench still shut in");
     as_a_start_reads(&w);
