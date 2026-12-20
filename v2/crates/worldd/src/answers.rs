@@ -13871,7 +13871,10 @@ mod tests {
                 rest: None,
             })
         };
-        assert!(left_tried_again(&planned(true)), "one walkers go round waits");
+        assert!(
+            left_tried_again(&planned(true)),
+            "one walkers go round waits"
+        );
         assert!(
             left_tried_again(&Err(Refusal {
                 name: "setdown.no-room",

@@ -920,10 +920,18 @@ fn i8926_two_things_left_on_one_seat_are_put_down_apart() {
         if let Some(Value::Map(m)) = last_set(&dir, things["carousel"], F_SEAT_COURSES) {
             break m
                 .iter()
-                .map(|(k, v)| (*k, Course::read(v).expect("a run").load().expect("it loads")))
+                .map(|(k, v)| {
+                    (
+                        *k,
+                        Course::read(v).expect("a run").load().expect("it loads"),
+                    )
+                })
                 .collect();
         }
-        assert!(answers::now() - from < 30 * S, "the carousel's runs written");
+        assert!(
+            answers::now() - from < 30 * S,
+            "the carousel's runs written"
+        );
         std::thread::sleep(Duration::from_millis(100));
     };
     drop(served);
@@ -985,7 +993,10 @@ fn i8926_two_things_left_on_one_seat_are_put_down_apart() {
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
     assert_eq!(a.0, b.0, "on one floor");
-    assert!(apart >= 100, "the two bowls {apart} mm apart, one on the other");
+    assert!(
+        apart >= 100,
+        "the two bowls {apart} mm apart, one on the other"
+    );
 }
 
 /// #8827: a thing put down is kept clear of where a Soul in a place is, and of nowhere else, whether or not its thing
