@@ -544,6 +544,8 @@ pub fn base(header: &Header, tree: &mut Tree) -> R<Base> {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Archived {
     pub sum: String,
+    /// The same of the store without its bundles: what the archiver writes, but not what the bundler does (#8907).
+    pub plain: String,
     pub rows: BTreeMap<String, usize>,
     /// Flights begun whose root is not public and that hold a public node.
     pub opaque: usize,
@@ -619,15 +621,20 @@ fn archived_with(
             }
         }
     }
-    let mut all = Vec::new();
+    let (mut all, mut plain) = (Vec::new(), Vec::new());
     for key in store.0.keys() {
         let bytes = store.get(&key)?.map(|o| o.bytes).unwrap_or_default();
-        all.extend(key.as_bytes());
-        all.extend((bytes.len() as u64).to_le_bytes());
-        all.extend(bytes);
+        let mut one = key.as_bytes().to_vec();
+        one.extend((bytes.len() as u64).to_le_bytes());
+        one.extend(bytes);
+        if !key.contains("/bundles/") {
+            plain.extend(&one);
+        }
+        all.extend(one);
     }
     Ok(Archived {
         sum: replica::encode::to_hex(&sha256(&all)),
+        plain: replica::encode::to_hex(&sha256(&plain)),
         rows,
         opaque: world.opaque,
     })
