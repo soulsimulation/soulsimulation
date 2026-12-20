@@ -8549,6 +8549,7 @@ impl Engine {
                 tree,
                 rules,
                 ground,
+                sized: None,
                 outlines: &none,
                 header,
                 mint,

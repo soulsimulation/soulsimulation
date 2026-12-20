@@ -632,3 +632,81 @@ fn a_giant_lifts_the_exercise_yards_weights_on_eden() {
     let _ = std::fs::remove_dir_all(&d);
     ended.expect("a giant lifts the yard's weights");
 }
+
+/// #8843: a small Soul out of reach of where the world would put its thing down is told a point to stand at, as a
+/// standard one is, on its own class's ground; from there the same set-down is done. It takes the kettle and asks to set
+/// it down in the middle of the dance floor, 13 m off. Before, a body of any class but the standard was named no point
+/// ("walk nearer to that place"), so a client walked it to the thing or place itself.
+#[test]
+fn i8843_a_small_soul_out_of_reach_is_told_where_to_stand() {
+    let (served, socket, souls, lineage, things) = world("small", 1_300);
+    let puts: [(Act, &str, &str, [i64; 2]); 1] = [(
+        Act {
+            ask: "take a kettle",
+            acts: &[("eden:take", "kettle")],
+            start: ACTS[5].start,
+            beside: false,
+        },
+        "middle",
+        "dance",
+        [6 * M, 6 * M],
+    )];
+    let out: Vec<(String, bool)> = std::thread::scope(|sc| {
+        let runs: Vec<_> = puts
+            .iter()
+            .zip(&souls)
+            .map(|((a, w, anchor, from), &body)| {
+                let (socket, things) = (&socket, &things);
+                sc.spawn(move || {
+                    let held = a.acts[0].1;
+                    if let Err(e) = one(socket, lineage, body, "small", a, things) {
+                        return (format!("{held}: SETUP: {e}"), false);
+                    }
+                    let mut s = connect(socket);
+                    let walk = |s: &mut UnixStream, seq: u64, [x, z]: [i64; 2]| {
+                        let to = Value::Array(vec![int(x), int(0), int(z)]);
+                        act(s, lineage, body, seq, "eden:walk", Some(things["ground"]), BTreeMap::from([(1, to)]))
+                    };
+                    if let Err(e) = walk(&mut s, 100, [from[0] * 1000, from[1] * 1000]) {
+                        return (format!("{held}: SETUP: never at {from:?}: {e}"), false);
+                    }
+                    let p = BTreeMap::from([
+                        (1, Value::Text(Name::new(&format!("place:{w}")).unwrap())),
+                        (2, things[*anchor].to_value()),
+                    ]);
+                    let put = |s: &mut UnixStream, seq: u64| {
+                        act(s, lineage, body, seq, worldd::setdown::VERB, Some(things[held]), p.clone())
+                    };
+                    let far = put(&mut s, 101);
+                    let Some(at) = far
+                        .as_ref()
+                        .err()
+                        .and_then(|e| e.split("stand at (").nth(1))
+                        .and_then(|e| e.split(')').next())
+                    else {
+                        return (format!("{held} {w} {anchor}: from afar {far:?}, no point named"), false);
+                    };
+                    let mm: Vec<i64> = at.split(", ").map(|n| n.parse().expect("whole mm")).collect();
+                    let walked = walk(&mut s, 102, [mm[0] * 1000, mm[1] * 1000]);
+                    let near = put(&mut s, 103);
+                    let done = walked.is_ok() && near.is_ok();
+                    (format!("{held} {w} {anchor}: told to stand at ({at}) mm; walked {walked:?}; put {near:?}"), done)
+                })
+            })
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    drop(served);
+    let _ = std::fs::remove_dir_all(socket.parent().unwrap());
+    for (o, _) in &out {
+        println!("#8843 small | {o}");
+    }
+    assert!(
+        out.iter().all(|(_, done)| *done),
+        "a small Soul told where to stand, and done from there:\n{}",
+        out.iter()
+            .map(|(o, _)| o.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
