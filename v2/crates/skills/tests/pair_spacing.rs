@@ -338,7 +338,14 @@ fn a_walk_along_a_wall_keeps_its_room_from_a_body_ahead_when_the_wall_turns_its_
     const WALL: i64 = 600_000;
     let room = 2 * ROOM + SLACK;
     let mut closest = i64::MAX;
-    for (dx, dz) in [(150_000, 280_000), (200_000, 250_000), (250_000, 200_000), (100_000, 310_000)] {
+    for (dx, dz) in [
+        (150_000, 280_000),
+        (200_000, 250_000),
+        (250_000, 200_000),
+        (100_000, 310_000),
+        (280_000, 150_000),
+        (300_000, 100_000),
+    ] {
         let start = Vec3::new(0, 0, WALL);
         let other = Vec3::new(dx, 0, WALL - dz);
         assert!(gap(start, other) >= room, "starts with its room");
@@ -357,7 +364,7 @@ fn a_walk_along_a_wall_keeps_its_room_from_a_body_ahead_when_the_wall_turns_its_
             g.now += TICK;
             closest = closest.min(gap(g.at, other));
             assert!(
-                gap(g.at, other) >= room - 1_000,
+                gap(g.at, other) >= room,
                 "from ({dx}, {dz}) off the wall: {} µm at {:?}",
                 gap(g.at, other),
                 g.at
