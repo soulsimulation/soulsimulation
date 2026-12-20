@@ -733,13 +733,16 @@ pub const F_PLACE_IN: u64 = 107;
 
 /// The floor a place's middle (`frame`'s point `local`) lies on, when the place names the building it is in
 /// ([`F_PLACE_IN`], #8886): of that building's floors ([`crate::links::F_LEVEL`]; only the storey it names, when it
-/// names one), those with ground a body may stand on within the search's own reach of the middle (the points of
-/// [`rings`] that [`on_ground`] tries, nearest first, so a thing already at the middle, which cuts the floor there,
-/// does not hide it), and of them the one whose ground there is nearest the asker's own height. That floor and the
-/// middle in its frame at that height, so a thing put in the place rests on the place's own floor and never on the
-/// ground under or beside it. `None` for a place that names no building: it lies on the ground it stands in, as
-/// before. A building with no such floor there is refused `setdown.no-room`. Cost: map lookups only, per floor until
-/// one point stands, at most the rings' points (about 2,900) for a floor with none; once per put, on no repeating path.
+/// names one), those with ground a body may stand on, clear of doorways and stairs, within the search's own reach of
+/// the middle (the points of [`rings`] that [`on_ground`] tries, nearest first, so a thing already at the middle,
+/// which cuts the floor there, does not hide it). Of them the one whose first such point is on the nearest ring, and
+/// of those the one whose ground there is nearest the asker's own height: a floor at the middle is never passed over
+/// for another floor beside it. That floor and the middle in its frame at that height, so a thing put in the place
+/// rests on the place's own floor and never on the ground under or beside it. `None` for a place that names no
+/// building: it lies on the ground it stands in, as before. A building with no such floor there is refused
+/// `setdown.no-room`. Cost: map lookups only, per floor until one point stands, at most the rings' points (about
+/// 2,900) for a floor with none; on every choice of a put `in` such a place, which [`walk_to`] makes up to 12 times
+/// more when it looks for a point to send the body to.
 fn floor_of(
     w: &World,
     a: &Ask,
@@ -764,7 +767,7 @@ fn floor_of(
     let storey = within.get(1).and_then(level);
     let middle = root_of(tree, frame)?.point(local).map_err(err)?;
     let own = me.root(w, a)?.y;
-    let mut best: Option<(i64, Id, Vec3)> = None;
+    let mut best: Option<((u16, i64), Id, Vec3)> = None;
     // Its floors: a floor with no storey is storey 0, as the links read it (`crate::links`). A node with none (a
     // labelled part of a thing, which the creator's client also names in field 107, #6450) is no building: its place
     // lies on the ground it stands in, as before.
@@ -791,17 +794,19 @@ fn floor_of(
         }
         let x = root_of(tree, f.id())?;
         let mut found = None;
-        for (_, _, off) in &points {
+        for (ring, _, off) in &points {
             let p = Vec3::new(middle.x + off[0], own, middle.z + off[1]);
-            if let Some((at, _)) = w.ground.stand(f.id(), into(&x, p)?) {
-                found = Some(x.point(at).map_err(err)?.y);
+            if let Some((at, _)) = w.ground.stand(f.id(), into(&x, p)?)
+                && !w.ground.passage(f.id(), at)
+            {
+                found = Some((*ring, x.point(at).map_err(err)?.y));
                 break;
             }
         }
-        let Some(y) = found else { continue };
-        let gap = (y - own).abs();
-        if best.is_none_or(|(g, ..)| gap < g) {
-            best = Some((gap, f.id(), into(&x, Vec3::new(middle.x, y, middle.z))?));
+        let Some((ring, y)) = found else { continue };
+        let key = (ring, (y - own).abs());
+        if best.is_none_or(|(k, ..)| key < k) {
+            best = Some((key, f.id(), into(&x, Vec3::new(middle.x, y, middle.z))?));
         }
     }
     match best {
@@ -809,7 +814,7 @@ fn floor_of(
         None => refuse(
             "setdown.no-room",
             format!(
-                "no floor of {}{} has ground within {} m of the middle of {}; next: set it down on a surface, or here",
+                "no floor of {}{} has ground clear of doorways and stairs within {} m of the middle of {}; next: set it down on a surface, or here",
                 show(building),
                 storey.map_or(String::new(), |s| format!(" at storey {s}")),
                 RINGS * PITCH / 1_000_000,

@@ -438,13 +438,15 @@ fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
     // A building's floors (the upper floor and the room under it) are #8898's: in this world no set-down fits at a
     // point inside the building on main either, `here` included, so those rows are left out until it is found.
     let high = r.place([HIGH[0] + 2_300, HIGH[1]], Some(("high", Some(0))));
+    // On the high deck 0.7 m in from its stepped edge, the steps 0.5 m off: the Soul on the ground beside the steps.
+    let by_steps = r.place([HIGH[0] + 1_000, HIGH[1] + 3_300], Some(("high", Some(0))));
     let low = r.place([LOW[0] + 2_300, LOW[1]], Some(("low", Some(0))));
     let plain = r.place([0, 8_000], None);
     // Field 107 on a labelled part of a thing (#6450), a node with no floors: put in as a plain place is.
     let part = r.place([800, 8_000], Some(("bowl_13", None)));
     let off = |m: [i64; 2]| [m[0] + 3_500, 0, m[1]];
     use Want::{On, Refused};
-    let rows: [Row; 6] = [
+    let rows: [Row; 7] = [
         (
             "a deck 1.6 m up, storey 0; the Soul on it",
             high,
@@ -457,6 +459,13 @@ fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
             high,
             1,
             ("ground", off(HIGH)),
+            Refused("out-of-reach"),
+        ),
+        (
+            "the same deck by its steps; the Soul on the ground beside the steps",
+            by_steps,
+            1,
+            ("ground", [HIGH[0] + 2_000, 0, HIGH[1] + 4_200]),
             Refused("out-of-reach"),
         ),
         (
@@ -523,10 +532,16 @@ fn i8886_a_put_in_a_place_rests_on_the_places_own_floor() {
             other => wrong.push(format!("{name} in one place on the deck: {other:?}")),
         }
     }
-    if let [a, b] = rested[..]
-        && a == b
-    {
-        wrong.push(format!("both crates at {a:?}"));
+    // The first at the place's middle; the second on the deck beside it, clear of it (each 0.5 m across).
+    let middle = [HIGH[0] - 1_500, HIGH_Y, HIGH[1]];
+    match rested[..] {
+        [a, b]
+            if a == middle
+                && a[1] == b[1]
+                && (a[0] - b[0]).abs().max((a[2] - b[2]).abs()) >= 500 => {}
+        _ => wrong.push(format!(
+            "the crates at {rested:?}, the place's middle {middle:?}"
+        )),
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
