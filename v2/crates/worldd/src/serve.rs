@@ -761,6 +761,19 @@ fn courses_cached(
     Ok((out, false))
 }
 
+/// #8928, #8951: the line a world prints once at start for `rules` (`which`: the entries' kinds its writes are asked
+/// by, or the loaded kinds its commits are checked by): each plain name two or more of them hold, which nothing finds
+/// a kind by. None when every plain name has one kind.
+fn shared_line(which: &str, rules: &replica::tree::Rules) -> Option<String> {
+    let shared = rules.shared();
+    (!shared.is_empty()).then(|| {
+        format!(
+            "{which} sharing a plain name, found by full name alone: [{}]",
+            shared.join(", ")
+        )
+    })
+}
+
 fn build(facts: &str, entries: &[(String, Json)]) -> R<Built> {
     build_stocked(facts, entries, None, true)
 }
@@ -4766,6 +4779,11 @@ fn serve(args: &[String]) -> R<()> {
         );
     }
     built.activities.extend(made);
+    // #8951: the same of the kinds the world loaded, which its commits are checked by: they hold a kind under each
+    // pin the world keeps, so a plain name two pins share finds no entry a thing borrows there.
+    if let Some(line) = shared_line("loaded kinds", &built.rules) {
+        println!("{line}");
+    }
     town.doors.rules.clone_from(&built.rules);
     planner.doors.rules.clone_from(&built.rules);
     let base_record = resumed.as_ref().map_or(0, |(_, r)| *r);
@@ -4951,12 +4969,8 @@ fn serve(args: &[String]) -> R<()> {
     );
     // #8928: a plain name two of the entries' kinds hold is not found by it, so a write into a slot pinned under
     // another hash by one of them is not judged by kind: said once, as the rules are built.
-    let shared = joined.takes().shared();
-    if !shared.is_empty() {
-        println!(
-            "kinds sharing a plain name, found by full name alone: [{}]",
-            shared.join(", ")
-        );
+    if let Some(line) = shared_line("kinds", joined.takes()) {
+        println!("{line}");
     }
     let bucket = arg(args, "--store")
         .cloned()
@@ -9052,6 +9066,177 @@ mod header_tests {
         assert_eq!(copy[&theirs], copy[&ours], "the copy knows the world's pin");
     }
 
+    /// #9029: a world resumed after the definition of an entry its things borrow changed (a tray's, borrowed by a
+    /// shelf of no places of its own). [`adopt`] serves the world's pin with this build's definition and keeps this
+    /// build's pin, so the rules a commit is judged by hold the tray under two pins, equal. A tag made into the shelf's
+    /// borrowed tags' place commits, as the write takes it; before, the commit found two kinds for the borrowed name,
+    /// none borrowed, and refused it `child-not-admitted`. The jars' place still refuses the tag (the control).
+    #[test]
+    fn i9029_a_resumed_worlds_changed_entry_keeps_the_places_a_thing_borrows_at_the_commit() {
+        use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Envelope, Part, Rest};
+        use replica::pose::{Pose, Quat, Support};
+        let facts = testworld::generate(1, 0).expect("test world").text;
+        let front = r#""points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
+            "geometry": { "bounds_mm": [1000, 900, 400] }"#;
+        let entry = |kind: &str, rest: &str| {
+            (
+                kind.to_owned(),
+                json::parse(&format!(
+                    r#"{{ "format": "souls-entry/1", "kind": "{kind}", "owner": "thing", {front}{rest} }}"#
+                ))
+                .expect("an entry"),
+            )
+        };
+        let entries = [
+            entry(
+                "trial:tray",
+                r#", "slots": {
+                "jars": { "admits": "thing", "kinds": ["trial:jar"], "most": 1, "at_mm": [300, 800, 0],
+                  "stand": "front" },
+                "tags": { "admits": "thing", "kinds": ["trial:tag"], "most": 1, "at_mm": [-300, 800, 0],
+                  "stand": "front" } }"#,
+            ),
+            entry("trial:shelf", ""),
+            entry("trial:tag", ""),
+        ];
+        let mut b = build(&facts, &entries).expect("builds");
+        let pinned = |b: &Built, p: &str| {
+            b.header
+                .kinds
+                .iter()
+                .map(|k| k.as_str().to_owned())
+                .find(|k| plain(k) == p)
+                .unwrap_or_else(|| panic!("{p} pinned"))
+        };
+        let (ours, shelf, tag) = (
+            pinned(&b, "trial:tray"),
+            pinned(&b, "trial:shelf"),
+            pinned(&b, "trial:tag"),
+        );
+        let slot_of = |taken: &str| {
+            *b.rules.kinds[&ours]
+                .slots
+                .iter()
+                .find(|(_, l)| l.contains(taken))
+                .unwrap_or_else(|| panic!("a place for {taken}"))
+                .0
+        };
+        let (jars, tags) = (slot_of("trial:jar"), slot_of("trial:tag"));
+        // The world was seeded when the tray's entry read otherwise: its header pins the tray at another revision.
+        let theirs = pin("trial:tray", 9);
+        let world = kinds_of(&b.header, |k| {
+            for n in k.iter_mut().filter(|n| **n == ours) {
+                *n = theirs.clone();
+            }
+        });
+        adopt(&mut b, world.clone(), &owners_of(&[(&theirs, "thing")]));
+        assert_eq!(
+            b.rules.kinds[&theirs], b.rules.kinds[&ours],
+            "the tray's two pins, one definition"
+        );
+        let ground = b
+            .rules
+            .kinds
+            .iter()
+            .find(|(k, r)| {
+                r.owner == "place"
+                    && r.children.contains("thing")
+                    && world.kinds.iter().any(|w| w.as_str() == k.as_str())
+            })
+            .map(|(k, _)| k.clone())
+            .expect("a ground that takes things");
+        let root = world.zone;
+        let id = |n: u64| Id::new(Scope([0x6c; 16]), n).unwrap();
+        let pose = |node: Id, slot: Option<u64>| Pose {
+            frame: Frame { node, slot },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: if slot.is_some() {
+                Support::Slot
+            } else {
+                Support::None
+            },
+        };
+        let create =
+            |node: Id, kind: &str, at: Pose, fields: BTreeMap<u64, Value>| Change::Create {
+                node,
+                kind: Name::new(kind).unwrap(),
+                pose: at,
+                audience: Audience::Everyone,
+                fields,
+            };
+        let commit = |tree: &mut replica::tree::Tree, on: Id, changes: Vec<Change>| {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: on,
+                },
+                body: Body::Changes(
+                    changes
+                        .into_iter()
+                        .map(|change| ChangeRec {
+                            change,
+                            rest: Rest::new(),
+                        })
+                        .collect(),
+                ),
+                events: None,
+                rest: Rest::new(),
+            };
+            let part = Part::read(
+                &encode(&Value::Map(
+                    [
+                        (1, Value::Bytes(world.hash().to_bytes())),
+                        (2, Value::Array(vec![effect.to_value()])),
+                    ]
+                    .into(),
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+            tree.commit(&world, &part, &b.rules)
+        };
+        let mut tree = replica::tree::Tree::start(root, Name::new(&ground).unwrap());
+        // The shelf borrows the tray's entry by its plain name (field 27), as an imported map row does.
+        let borrows = BTreeMap::from([(27, Value::Text(Name::new("trial:tray").unwrap()))]);
+        commit(
+            &mut tree,
+            root,
+            vec![create(id(1), &shelf, pose(root, None), borrows)],
+        )
+        .expect("the shelf");
+        assert_eq!(
+            commit(
+                &mut tree,
+                id(1),
+                vec![create(
+                    id(2),
+                    &tag,
+                    pose(id(1), Some(tags)),
+                    BTreeMap::new()
+                )]
+            ),
+            Ok(()),
+            "a tag into the shelf's borrowed tags' place"
+        );
+        let refused = commit(
+            &mut tree,
+            id(1),
+            vec![create(
+                id(3),
+                &tag,
+                pose(id(1), Some(jars)),
+                BTreeMap::new(),
+            )],
+        )
+        .expect_err("the jars' place");
+        assert_eq!(refused.name, "child-not-admitted", "{refused:?}");
+    }
+
     #[test]
     fn a_changed_activity_is_made_and_offered_by_the_worlds_pin() {
         let mut b = built();
@@ -9295,6 +9480,104 @@ mod header_tests {
             std::fs::write(d.join(KEPT_KINDS), &b.kinds_text).unwrap();
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #8951: the start's line names a plain name two of the rules' kinds hold, for the entries' kinds and the loaded
+    /// kinds alike, and says nothing of rules where each plain name has one kind.
+    #[test]
+    fn i8951_the_start_names_shared_plain_names_of_either_rule_set() {
+        let kinds = parse_kinds("{1: \"t:tray\", 2: \"thing\"}\n{1: \"t:tag\", 2: \"thing\"}")
+            .expect("kinds");
+        let mut loaded = replica::tree::Rules {
+            kinds: kinds.clone(),
+            ..Default::default()
+        };
+        assert_eq!(shared_line("loaded kinds", &loaded), None);
+        let tray = kinds
+            .iter()
+            .find(|(n, _)| plain(n) == "t:tray")
+            .expect("the tray")
+            .1
+            .clone();
+        loaded.kinds.insert("t:tray@other".to_owned(), tray);
+        assert_eq!(
+            shared_line("loaded kinds", &loaded).as_deref(),
+            Some("loaded kinds sharing a plain name, found by full name alone: [t:tray]")
+        );
+        assert_eq!(
+            shared_line("kinds", &replica::tree::Rules::of_kinds(loaded.kinds)).as_deref(),
+            Some("kinds sharing a plain name, found by full name alone: [t:tray]")
+        );
+    }
+
+    /// #8951: on the Mars template's real facts, with the repository's entries, the kinds a world loads hold one kind
+    /// alone of the plain name each thing borrows (field 27, a Mars planter's Eden entry): a commit finds the borrowed
+    /// entry's places as the write does. Each borrowed name and its count of things is printed. Needs the facts file
+    /// `tests/mars.rs` names (`MARS_FACTS` names another): `cargo test --release -p worldd --bin worldd i8951_a_mars
+    /// -- --ignored --nocapture` from `v2/`.
+    #[test]
+    #[ignore = "needs the Mars template's facts file (see tests/mars.rs)"]
+    fn i8951_a_mars_worlds_loaded_kinds_hold_each_borrowed_entrys_kind() {
+        let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+        let path = std::env::var("MARS_FACTS")
+            .unwrap_or_else(|_| format!("{root}/.local/import-eden/mars-two.facts.json"));
+        let facts = std::fs::read_to_string(&path).expect("the Mars facts file");
+        let mut found = Vec::new();
+        entries(Path::new(&format!("{root}/content/kinds")), &mut found).expect("entries");
+        let built = build(&facts, &found).expect("builds");
+        let part = replica::effects::Part::read(&built.part).expect("the import's part");
+        let mut borrowed: BTreeMap<String, usize> = BTreeMap::new();
+        for e in &part.effects {
+            if let replica::effects::Body::Changes(cs) = &e.body {
+                for c in cs {
+                    if let replica::effects::Change::Create { fields, .. } = &c.change
+                        && let Some(Value::Text(entry)) = fields.get(&27)
+                    {
+                        *borrowed.entry(entry.as_str().to_owned()).or_default() += 1;
+                    }
+                }
+            }
+        }
+        assert!(!borrowed.is_empty(), "no thing on Mars borrows an entry");
+        let held = |name: &str| {
+            built
+                .rules
+                .kinds
+                .keys()
+                .filter(|k| plain(k) == plain(name))
+                .count()
+        };
+        let things: usize = borrowed.values().sum();
+        println!(
+            "{things} things borrow {} entries: {}",
+            borrowed.len(),
+            borrowed
+                .iter()
+                .map(|(n, c)| format!("{n} x{c} ({} loaded)", held(n)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let not_one: Vec<String> = borrowed
+            .keys()
+            .filter(|n| held(n) != 1)
+            .map(|n| format!("{n}: {} loaded kinds", held(n)))
+            .collect();
+        assert!(
+            not_one.is_empty(),
+            "borrowed entries not held by one loaded kind: {not_one:?}"
+        );
+        // A plain name two loaded kinds share (on Mars today, `eden:window`) finds nothing a thing borrows: said at
+        // start, and no borrowed entry may be one of them.
+        println!("{:?}", shared_line("loaded kinds", &built.rules));
+        let shared = built.rules.shared();
+        let borrowed_shared: Vec<&String> = borrowed
+            .keys()
+            .filter(|n| shared.contains(&plain(n)))
+            .collect();
+        assert!(
+            borrowed_shared.is_empty(),
+            "borrowed entries whose plain name two loaded kinds share: {borrowed_shared:?}"
+        );
     }
 
     /// The refusal's name, if any, of a world holding a root of kind `root`, a thing of kind `parent` under it, and a

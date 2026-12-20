@@ -70,7 +70,7 @@ use replica::world_model::{Audience, show};
 use crate::activity::carry::{Quad, yaw_toward};
 use crate::edit::safety::{self, Who};
 use crate::ground::cut_round;
-use crate::ground::scene::{F_OUTLINE, F_SOLIDS, Terrain, Xform, xform_to};
+use crate::ground::scene::{F_OUTLINE, F_SOLIDS, F_SURFACES, Terrain, Xform, xform_to};
 use crate::slots::hands::Entry;
 use crate::spots::Ground;
 
@@ -176,7 +176,8 @@ pub struct World<'a> {
     pub mint: &'a mut Minter,
 }
 
-/// An axis-aligned footprint on the root's ground plane, µm, with its height span.
+/// A footprint on the root's ground plane, µm, with its height span: its bounds square to the axes, and for a box a
+/// turn left square to none, its own turned outline.
 #[derive(Clone, Copy, Debug)]
 struct Foot {
     lo: [i64; 2],
@@ -185,11 +186,38 @@ struct Foot {
     y1: i64,
     /// Its bottom above its own node's origin, µm: what stands on a floor starts near 0.
     base: i64,
+    /// A turned box's own outline on the plan (#8898): a wall of a building turned 33 degrees meets what its outline
+    /// meets, not all its bounds cover (the rooms beside it, the ground outside it).
+    ring: Option<[[i64; 2]; 4]>,
 }
 
 impl Foot {
+    /// Whether it overlaps the footprint `lo`..`hi` (square to the axes) by more than nothing: its bounds do, and a
+    /// turned box's outline does too, along each of its own edges' normals (the axes' are its bounds').
     fn meets(&self, lo: [i64; 2], hi: [i64; 2]) -> bool {
-        self.lo[0] < hi[0] && lo[0] < self.hi[0] && self.lo[1] < hi[1] && lo[1] < self.hi[1]
+        if !(self.lo[0] < hi[0] && lo[0] < self.hi[0] && self.lo[1] < hi[1] && lo[1] < self.hi[1]) {
+            return false;
+        }
+        let Some(ring) = &self.ring else { return true };
+        let quad = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+        for i in 0..2 {
+            let (p, q) = (ring[i], ring[i + 1]);
+            let n = [i128::from(q[1] - p[1]), i128::from(p[0] - q[0])];
+            if n == [0, 0] {
+                continue;
+            }
+            let span = |r: &[[i64; 2]; 4]| {
+                r.iter()
+                    .map(|v| n[0] * i128::from(v[0]) + n[1] * i128::from(v[1]))
+                    .fold((i128::MAX, i128::MIN), |(a, b), d| (a.min(d), b.max(d)))
+            };
+            let ((alo, ahi), (blo, bhi)) = (span(ring), span(&quad));
+            // Strictly, as the bounds are: a footprint of no size (a point) meets a box it lies inside.
+            if !(alo < bhi && blo < ahi) {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -378,14 +406,23 @@ fn into(x: &Xform, p: Vec3) -> R<Vec3> {
 /// The footprint of a box of half sizes `half` turned and placed by `x` (to the root), as root x and z bounds.
 fn bounds(x: &Xform, half: [i64; 2]) -> R<([i64; 2], [i64; 2])> {
     let (mut lo, mut hi) = ([i64::MAX; 2], [i64::MIN; 2]);
-    for (u, v) in [(-1, -1), (1, -1), (1, 1), (-1, 1)] {
+    for p in corners(x, half)? {
+        lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+        hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+    }
+    Ok((lo, hi))
+}
+
+/// The plan corners `[x, z]` of a box of half size `half` placed by `x`, round it in order (#8898).
+fn corners(x: &Xform, half: [i64; 2]) -> R<[[i64; 2]; 4]> {
+    let mut out = [[0; 2]; 4];
+    for (k, (u, v)) in [(-1, -1), (1, -1), (1, 1), (-1, 1)].into_iter().enumerate() {
         let p = x
             .point(Vec3::new(u * half[0], 0, v * half[1]))
             .map_err(err)?;
-        lo = [lo[0].min(p.x), lo[1].min(p.z)];
-        hi = [hi[0].max(p.x), hi[1].max(p.z)];
+        out[k] = [p.x, p.z];
     }
-    Ok((lo, hi))
+    Ok(out)
 }
 
 /// The two outlines of a node: its kind's, else read from its boxes (the footprint round them all; walked round when
@@ -436,6 +473,7 @@ fn placed_bounds(tree: &Tree, thing: Id, turn: Quat) -> R<Option<Foot>> {
         y0: i64::MAX,
         y1: i64::MIN,
         base: 0,
+        ring: None,
     };
     for s in boxes {
         for p in s.ring {
@@ -496,6 +534,7 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> R<Vec<Foot>> {
                     y0: b.y0,
                     y1: b.y1,
                     base: b.y0 - x.pos.y,
+                    ring: Some(b.ring),
                 });
             }
             if has_boxes {
@@ -524,6 +563,8 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> R<Vec<Foot>> {
                     y0: x.pos.y + ys[0],
                     y1: x.pos.y + ys[1],
                     base: ys[0],
+                    // #8898: a box turned on the plan (its node's turn and its own) meets what its outline meets.
+                    ring: corners(&b, half).ok(),
                 });
             }
         };
@@ -586,13 +627,18 @@ fn holds(tree: &Tree, h: Handle, p: Vec3) -> bool {
             _ => None,
         })
         .collect();
+    in_ring(&ring, [q.x, q.z])
+}
+
+/// Whether plan point `q` lies inside `ring` (even-odd).
+fn in_ring(ring: &[[i64; 2]], q: [i64; 2]) -> bool {
     let mut inside = false;
     for i in 0..ring.len() {
         let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-        if (a[1] > q.z) != (b[1] > q.z) {
-            let t = i128::from(b[0] - a[0]) * i128::from(q.z - a[1]);
+        if (a[1] > q[1]) != (b[1] > q[1]) {
+            let t = i128::from(b[0] - a[0]) * i128::from(q[1] - a[1]);
             let x = i128::from(a[0]) + t / i128::from(b[1] - a[1]);
-            if i128::from(q.x) < x {
+            if i128::from(q[0]) < x {
                 inside = !inside;
             }
         }
@@ -691,7 +737,7 @@ impl Me {
 
 /// Where the words put the spot: the node whose frame it stands in and the point there (µm), as E2 resolves it, or
 /// where the body stands.
-fn spot_of(w: &World, a: &Ask, me: &Me) -> R<(Id, Vec3)> {
+fn spot_of(w: &World, a: &Ask, me: &Me) -> R<(Id, Vec3, bool)> {
     let anchor = || {
         a.anchor.ok_or_else(|| Refusal {
             name: "setdown.no-anchor",
@@ -699,7 +745,7 @@ fn spot_of(w: &World, a: &Ask, me: &Me) -> R<(Id, Vec3)> {
         })
     };
     let spot = match a.word {
-        Word::Here => return me.standing(w, a),
+        Word::Here => return me.standing(w, a).map(|(n, p)| (n, p, false)),
         Word::NextTo | Word::Against => Spot::By {
             node: anchor()?,
             toward: Anchor::Me,
@@ -720,11 +766,11 @@ fn spot_of(w: &World, a: &Ask, me: &Me) -> R<(Id, Vec3)> {
     };
     let r = select::resolve(w.tree, &spot, me.position(w, a), &|_, _| false)?;
     if let (Word::In | Word::Middle, Some(place)) = (a.word, a.anchor)
-        && let Some(on) = floor_of(w, a, me, place, (r.frame, r.local))?
+        && let Some((floor, at)) = floor_of(w, a, me, place, (r.frame, r.local))?
     {
-        return Ok(on);
+        return Ok((floor, at, true));
     }
-    Ok((r.frame, r.local))
+    Ok((r.frame, r.local, false))
 }
 
 /// The building a place is in and, when it gives one, its storey: `[building, storey?]`, as the creator's client
@@ -735,10 +781,13 @@ pub const F_PLACE_IN: u64 = 107;
 /// ([`F_PLACE_IN`], #8886): of that building's floors ([`crate::links::F_LEVEL`]; only the storey it names, when it
 /// names one), those with ground a body may stand on, clear of doorways and stairs, within the search's own reach of
 /// the middle (the points of [`rings`] that [`on_ground`] tries, nearest first, so a thing already at the middle,
-/// which cuts the floor there, does not hide it). Of them the one whose first such point is on the nearest ring, and
-/// of those the one whose ground there is nearest the asker's own height: a floor at the middle is never passed over
-/// for another floor beside it. That floor and the middle in its frame at that height, so a thing put in the place
-/// rests on the place's own floor and never on the ground under or beside it. `None` for a place that names no
+/// which cuts the floor there, does not hide it). Of them, first those with a surface under the middle (#9034: stacked
+/// floors), the one whose surface there is nearest the asker's own height, the lower on a tie, so a thing already at
+/// the middle of the asker's floor does not send the next to the floor over or under it; else the one whose first such
+/// point is on the nearest ring, and of those the one whose ground there is nearest the asker's height: a floor at the
+/// middle is never passed over for another floor beside it. That floor and the middle in its frame at that height (the
+/// surface's own, under the middle), so a thing put in the place rests on the place's own floor and never on the
+/// ground under or beside it. `None` for a place that names no
 /// building: it lies on the ground it stands in, as before. A building with no such floor there is refused
 /// `setdown.no-room`. Cost: map lookups only, per floor until one point stands, at most the rings' points (about
 /// 2,900) for a floor with none; on every choice of a put `in` such a place, which [`walk_to`] makes up to 12 times
@@ -767,7 +816,7 @@ fn floor_of(
     let storey = within.get(1).and_then(level);
     let middle = root_of(tree, frame)?.point(local).map_err(err)?;
     let own = me.root(w, a)?.y;
-    let mut best: Option<((u16, i64), Id, Vec3)> = None;
+    let mut best: Option<(FloorKey, Id, Vec3)> = None;
     // Its floors: a floor with no storey is storey 0, as the links read it (`crate::links`). A node with none (a
     // labelled part of a thing, which the creator's client also names in field 107, #6450) is no building: its place
     // lies on the ground it stands in, as before.
@@ -804,7 +853,9 @@ fn floor_of(
             }
         }
         let Some((ring, y)) = found else { continue };
-        let key = (ring, (y - own).abs());
+        let under = surface_under(tree, &f, middle)?;
+        let (ring, y) = under.map_or((ring, y), |u| (0, u));
+        let key = (under.is_none(), ring, (y - own).abs(), y);
         if best.is_none_or(|(k, ..)| key < k) {
             best = Some((key, f.id(), into(&x, Vec3::new(middle.x, y, middle.z))?));
         }
@@ -822,6 +873,37 @@ fn floor_of(
             ),
         ),
     }
+}
+
+/// #9034: how [`floor_of`] ranks a floor, least first: no surface under the middle, the ring of its first standing
+/// point (0 with a surface there), how far its height lies from the asker's, and its height.
+type FloorKey = (bool, u16, i64, i64);
+
+/// #9034: the height (root µm) of floor `floor`'s surface under root point `middle` on the plan (N1's
+/// [`F_SURFACES`], in the frame of the floor's thing), the highest if several; none when no surface lies under it.
+fn surface_under(tree: &Tree, floor: &replica::tree::NodeRef, middle: Vec3) -> R<Option<i64>> {
+    let (Some(v), Some(thing)) = (floor.fields().get(&F_SURFACES), floor.parent()) else {
+        return Ok(None);
+    };
+    let x = root_of(tree, thing)?;
+    let q = into(&x, middle)?;
+    let mut top = None;
+    for sfc in rows(v) {
+        let [y, ring] = rows(sfc) else { continue };
+        let Some(y) = um(y) else { continue };
+        let ring: Vec<[i64; 2]> = rows(ring)
+            .iter()
+            .filter_map(|r| match rows(r) {
+                [a, b, ..] => Some([um(a)?, um(b)?]),
+                _ => None,
+            })
+            .collect();
+        if in_ring(&ring, [q.x, q.z]) {
+            let at = x.point(Vec3::new(q.x, y, q.z)).map_err(err)?.y;
+            top = Some(top.map_or(at, |t: i64| t.max(at)));
+        }
+    }
+    Ok(top)
 }
 
 /// Whether a node of kind `kind` is a building's floor.
@@ -1036,6 +1118,57 @@ pub fn slot_course(tree: &Tree, frame: Frame) -> Option<Value> {
     }
 }
 
+/// #8926: what rides on a seat with nobody holding it, as the tree has it (after a restart): each thing in a ride on a
+/// course that reads and is one of that ride's seats' own runs, with the ride and the seat's slot. A seat whose run was
+/// laid again since (from another time) is found by its same stops.
+pub fn riding(tree: &Tree) -> BTreeMap<Id, (Id, u64)> {
+    use replica::schedule::{F_COURSE, F_SEAT_COURSES, course::Course};
+    let stops = |c: &Value| Course::read(c).map(|c| (c.stations, c.shape));
+    let mut found = BTreeMap::new();
+    let mut next = vec![tree.root()];
+    while let Some(h) = next.pop() {
+        next.extend(tree.children(h).unwrap_or(&[]).iter().copied());
+        let Some(n) = tree.node(h) else { continue };
+        let Some(course) = n.fields().get(&F_COURSE) else {
+            continue;
+        };
+        if n.slot().is_some() || stops(course).is_none() {
+            continue;
+        }
+        let runs = n
+            .parent()
+            .and_then(|p| tree.node(tree.handle(p)?))
+            .and_then(|p| match p.fields().get(&F_SEAT_COURSES) {
+                Some(Value::Map(m)) => Some((p.id(), m)),
+                _ => None,
+            });
+        if let Some((ride, runs)) = runs
+            && let Some((slot, _)) = runs
+                .iter()
+                .find(|(_, c)| *c == course)
+                .or_else(|| runs.iter().find(|(_, c)| stops(c) == stops(course)))
+        {
+            found.insert(n.id(), (ride, *slot));
+        }
+    }
+    found
+}
+
+/// #8926: the things riding on seats with nobody holding them, kept by the clock, with each one's earliest next try: read
+/// from the tree ([`riding`]) the first time it is asked for, whoever asks first (a leave in the first tick after a
+/// restart adds to what was riding, never instead of it).
+pub fn aboard<'a>(
+    kept: &'a mut Option<BTreeMap<Id, (Id, u64, Micros)>>,
+    tree: &Tree,
+) -> &'a mut BTreeMap<Id, (Id, u64, Micros)> {
+    kept.get_or_insert_with(|| {
+        riding(tree)
+            .into_iter()
+            .map(|(thing, (ride, slot))| (thing, (ride, slot, 0)))
+            .collect()
+    })
+}
+
 /// A slot at one world time, in its thing's axes ([`slot_now`]).
 struct SlotNow {
     /// Where it holds a body.
@@ -1136,6 +1269,25 @@ pub fn rests(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> bool {
 /// or one that cannot be read.
 pub fn way_off(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> Option<Vec3> {
     slot_now(tree, frame, points, at)?.way_off
+}
+
+/// Where a thing left on `frame`'s seat, one that runs about its thing, is at world time `at`, in the thing's axes, and
+/// whether it rides on with the seat (#8926): what a rider leaves there stays on the seat, where the seat's run has it,
+/// while the run comes to a stop riders get off at ([`way_off`]), there to be put down. A seat with no way off (no stop
+/// in reach, a run that cannot be read, a point nothing gives) carries it nowhere it could be put down: it is left at
+/// the seat's own stand point, as [`under_way`] names it, and only where the entry gives none at the thing's own
+/// origin. None for any slot that does not run.
+pub fn left_on(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> Option<(Vec3, bool)> {
+    slot_course(tree, frame)?;
+    let slot = frame.slot?;
+    let now = slot_now(tree, frame, points, at);
+    Some(match now {
+        Some(s) if s.way_off.is_some() => (s.point, true),
+        _ => (
+            points(frame.node, slot).map_or(Vec3::ZERO, |g| g.stand),
+            false,
+        ),
+    })
 }
 
 /// Where a body at `position` of frame `frame` is at world time `at` in the axes of the frame's own thing: [`body_on`],
@@ -1422,7 +1574,7 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
     } = held;
     let (thing, now) = (*thing, *now);
     let within = a.reach.filter(|_| a.word == Word::Here);
-    let (node, local) = spot_of(w, a, me)?;
+    let (node, local, level) = spot_of(w, a, me)?;
     let fx = root_of(w.tree, node)?;
     let target = fx.point(local).map_err(err)?;
     let q = turn(w, a, o, target, now)?;
@@ -1459,7 +1611,15 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
     )
     .ok()
     .flatten();
-    for (ring, k, off) in rings(PITCH, RINGS)? {
+    // #9034: in a place on a floor, first the points at the place's own height (its floor's surface under its middle),
+    // so a thing does not land on a step's tread beside it; then any.
+    let passes: &[bool] = if level { &[true, false] } else { &[false] };
+    for (same, (ring, k, off)) in passes.iter().flat_map(|s| {
+        rings(PITCH, RINGS)
+            .into_iter()
+            .flatten()
+            .map(move |r| (*s, r))
+    }) {
         let p = Vec3::new(target.x + off[0], target.y, target.z + off[1]);
         let Some((at, _)) = w.ground.stand(node, into(&fx, p)?) else {
             continue;
@@ -1474,6 +1634,9 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
             at.y = y;
         }
         let floor = fx.point(at).map_err(err)?;
+        if same && (floor.y - target.y).abs() > LEVEL_SLACK {
+            continue;
+        }
         let mut p = floor;
         let (lo, hi) = match &chosen {
             Some(b) => {
@@ -1529,6 +1692,9 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
         },
     )
 }
+
+/// #9034: how far a point's ground may lie off a place's own height and still count as at it (µm): less than a step.
+const LEVEL_SLACK: i64 = 20_000;
 
 /// Whether a thing whose footprint is the box `lo`..`hi` (root µm) leaves a body of class `size` standing at `b` on
 /// its class's ground (#6320). The map step cuts each class's ground round the thing by that class's radius, the cut's
@@ -2000,6 +2166,106 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
         entries,
         hand_off,
         walk: o.walk.is_some(),
+        outline,
+        rest,
+    })
+}
+
+/// Works out where a thing nobody holds is put down by the world (#8926: what a Soul left on a seat that carried it
+/// on, put down where the seat's riders get off): the nearest place round point `local` of node `on` (a floor or the
+/// ground; the spot itself first) that fits, by the choice an asked set-down's `here` makes: on a surface, clear of
+/// every other thing's footprint and of `bodies` (each a body where it stands, or a point kept free for one, µm in the
+/// root's frame, with its size class). No reach is asked: nobody holds it. Its entries move it there from where the
+/// tree has it. Refused as [`plan`] is: `setdown.no-room`, `setdown.no-surface`.
+pub fn plan_left(
+    w: &mut World,
+    thing: Id,
+    on: Id,
+    local: Vec3,
+    bodies: &[(Vec3, Size)],
+) -> R<SetDown> {
+    let tree = w.tree;
+    let h = tree.handle(thing).ok_or_else(|| err(show(thing)))?;
+    let n = tree.node(h).ok_or_else(|| err(show(thing)))?;
+    let from = Frame {
+        node: n.parent().ok_or_else(|| err(show(thing)))?,
+        slot: n.slot(),
+    };
+    let audience = n.audience();
+    let o = outlines_of(w, h).unwrap_or(Outlines {
+        clear: [0, 0],
+        walk: None,
+        front: true,
+    });
+    let walk = o.walk.is_some();
+    let held = Held {
+        thing,
+        o,
+        now: root_of(tree, thing)?.rot,
+        feet: feet(w, &BTreeSet::from([thing]), &BTreeSet::new())?,
+    };
+    let a = Ask {
+        soul: thing,
+        body: thing,
+        what: What::Held(thing),
+        word: Word::Here,
+        anchor: None,
+        facing: Facing::AsItWas,
+        bodies,
+        reach: None,
+    };
+    let me = Me::At {
+        node: on,
+        local,
+        root: root_of(tree, on)?.point(local).map_err(err)?,
+    };
+    let Choice {
+        chosen,
+        outline,
+        rest,
+    } = on_ground(w, &a, &me, &held)?;
+    let entries = if chosen.parent == from.node {
+        vec![(
+            thing,
+            audience,
+            Body::Changes(vec![ChangeRec {
+                change: Change::Reparent {
+                    node: thing,
+                    from,
+                    pose: chosen.pose,
+                },
+                rest: Rest::new(),
+            }]),
+        )]
+    } else {
+        let transfer = mint(w.mint)?;
+        vec![
+            (
+                thing,
+                audience,
+                Body::Transfer(TransferRec::Leave {
+                    transfer,
+                    node: thing,
+                    lineage: w.header.lineage,
+                    zone: w.header.zone,
+                    pose: chosen.pose,
+                }),
+            ),
+            (
+                chosen.parent,
+                audience,
+                Body::Transfer(TransferRec::Arrive {
+                    transfer,
+                    carried: Vec::new(),
+                }),
+            ),
+        ]
+    };
+    Ok(SetDown {
+        chosen,
+        entries,
+        hand_off: None,
+        walk,
         outline,
         rest,
     })

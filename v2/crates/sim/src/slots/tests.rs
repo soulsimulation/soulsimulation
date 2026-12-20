@@ -771,9 +771,12 @@ fn a_far_stand_point_is_stepped_off_at_walking_pace() {
     let mut w = world_with(place, point, -5_000, 3_300_000);
     (w.flat, w.served) = (true, true);
     steps_off(w);
+    // #9030: its eased glide is at its fastest 1.5 times its mean, so a long step takes 1.5 times a walk's time over it
+    // (before: 700 mm in 600 ms, at its fastest 1.75 m/s; 3.5 m in 2.5 s, at its fastest 2.1 m/s).
     assert_eq!(super::step_off_time(0), super::STEP_OFF);
-    assert_eq!(super::step_off_time(700_000), super::STEP_OFF);
-    assert_eq!(super::step_off_time(3_500_000), 2_500_000);
+    assert_eq!(super::step_off_time(560_000), super::STEP_OFF);
+    assert_eq!(super::step_off_time(700_000), 750_000);
+    assert_eq!(super::step_off_time(3_500_000), 3_750_000);
 }
 
 fn steps_off(mut w: World) {
@@ -800,10 +803,11 @@ fn steps_off(mut w: World) {
     let stand = at.stand().expect("a point");
     let len = (i128::from(stand.x - at.point.x).pow(2) + i128::from(stand.z - at.point.z).pow(2))
         .isqrt() as i64;
-    // Over STEP_OFF, or as long as a walk takes over a longer step (#6823): never faster than a walk on the mean.
+    // Over STEP_OFF, or longer for a longer step (#6823): never faster than a walk at its fastest, 1.5 times its mean
+    // (#9030).
     let took = super::step_off_time(len);
     assert!(
-        took >= super::STEP_OFF && len * 1_000_000 <= crate::gaits::WALK.speed * took,
+        took >= super::STEP_OFF && 3 * len * 1_000_000 <= 2 * crate::gaits::WALK.speed * took,
         "{len} µm over {took} µs"
     );
     let end = contact + took;

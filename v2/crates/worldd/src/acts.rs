@@ -2241,7 +2241,8 @@ impl Geometry for Sight<'_> {
     /// it, #8990), measured by the node's own entry (#4086).
     fn reach_gap(&self, body: Id, node: Id) -> Option<(i64, i64)> {
         let seen = self.read(body)?;
-        let b = carried(self.tree, seen.parent, seen.position)?;
+        // #9049: a body on a thing under way on its own course (a rider in a punt rowed out) where the course has it.
+        let b = carried_when(self.tree, seen.parent, seen.position, Some(self.now))?;
         let n = self.tree.node(self.tree.handle(node)?)?;
         let entry = entry_in(self.kinds, self.tree, &n);
         let entry = entry.as_deref().unwrap_or(&Json::Null);
@@ -2323,7 +2324,7 @@ impl Geometry for Sight<'_> {
             }
             None => {
                 let seen = self.read(body)?;
-                carried(self.tree, seen.parent, seen.position)?
+                carried_when(self.tree, seen.parent, seen.position, Some(self.now))?
             }
         };
         let (gap, hold) = holds
@@ -3521,6 +3522,33 @@ pub struct Acts {
     /// The forms of the world's things whose walk point no body reaches, as the start worked them out (#7365,
     /// [`crate::no_reach`]): such a form is refused by the reason's name before any walk.
     no_reach: Arc<crate::no_reach::NoReach>,
+    /// #9046: the things whose place classes the edit checker judges again ([`Acts::places_sent`]), one set a job:
+    /// until its job is back, a listing of one of them proved for every class may be stale.
+    places_out: PlacesOut,
+}
+
+/// #9046: the place-classes jobs out on the edit checker, oldest first, each the things it judges again. The checker
+/// takes them in order and answers each once (`Event::PlacesNoneTake`), so each answer is the front job's.
+#[derive(Debug, Default)]
+struct PlacesOut(std::collections::VecDeque<BTreeSet<Id>>);
+
+impl PlacesOut {
+    fn sent(&mut self, touched: &BTreeSet<Id>) {
+        self.0.push_back(touched.clone());
+    }
+
+    /// The front job is back, or (`all`, the edit checker gone) none will come back.
+    fn back(&mut self, all: bool) {
+        match all {
+            true => self.0.clear(),
+            false => _ = self.0.pop_front(),
+        }
+    }
+
+    /// Whether a job out judges `thing` again.
+    fn judging(&self, thing: Id) -> bool {
+        self.0.iter().any(|t| t.contains(&thing))
+    }
 }
 
 /// A form's links from a body that sat it on a seat of another thing (E14b: a lecture's listener on the hall's
@@ -4144,13 +4172,31 @@ const NEAR_MM: i64 = 1_500;
 /// A node's place in the zone's frame, µm: its position from its slot's point ([`slot_at`]), carried up the tree
 /// through each parent's place, turns included.
 pub(crate) fn world_at(tree: &Tree, node: Id) -> Option<Vec3> {
+    world_when(tree, node, None)
+}
+
+/// [`world_at`] at world time `now` when given (#9049): each node on a course of its own on the way up (a punt rowed
+/// out, a balloon aloft) where its course has it then ([`replica::schedule::course::place_at`]), not where it was
+/// placed.
+fn world_when(tree: &Tree, node: Id, now: Option<Micros>) -> Option<Vec3> {
     let n = tree.node(tree.handle(node)?)?;
-    let at = n.place().map_or(Vec3::ZERO, |p| p.position);
+    let at = n
+        .place()
+        .map_or(Vec3::ZERO, |p| placed_at(&n, p.position, now));
     let at = match slot_at(tree, &n) {
         Some(s) => at.plus(s).ok()?,
         None => at,
     };
-    carried(tree, n.parent(), at)
+    carried_when(tree, n.parent(), at, now)
+}
+
+/// Where node `n`, placed at `placed` in its parent's frame, is at world time `now` (#9049): where its course has it, if
+/// it has one; else, or with no time, where it was placed.
+fn placed_at(n: &replica::tree::NodeRef<'_>, placed: Vec3, now: Option<Micros>) -> Vec3 {
+    match now {
+        Some(t) => replica::schedule::course::place_at(n.fields(), placed, t).0,
+        None => placed,
+    }
 }
 
 /// Where body `body`, its controller pose `pose`, is in the zone's frame at world time `now` (#8971): one in a slot by
@@ -4172,37 +4218,57 @@ pub(crate) fn body_where(
             .and_then(|n| entry_in(kinds, tree, &n));
         let points = |thing, slot| crate::edit_places::point_of(tree, kinds, thing, slot);
         let found = sim::reach::body_now(tree, pose, within.as_deref(), (&points, now), |n, p| {
-            Some((n, carried(tree, Some(n), p)?))
+            Some((n, carried_when(tree, Some(n), p, Some(now))?))
         });
         if let Some((_, at)) = found {
             return Some(at);
         }
     }
-    pose.and_then(|p| carried(tree, Some(p.frame.node), p.position))
-        .or_else(|| world_at(tree, body))
+    pose.and_then(|p| carried_when(tree, Some(p.frame.node), p.position, Some(now)))
+        .or_else(|| world_when(tree, body, Some(now)))
 }
 
 /// Where node `node`, an act's target, is in the zone's frame at world time `now` (#8990): one in a seat that runs about
 /// its thing (another rider, a thing in a cabin's slot) where its run has it, read as [`body_where`] reads a body in a
 /// slot ([`sim::reach::body_now`]), not at its slot's still point; any other where the tree has it ([`world_at`]).
 /// What intake measures a target from: its reach ([`within_reach`]) and a selector's `this` anchor.
+///
+/// #9005: so is one further down, under the nearest node above it that sits in a seat that runs (a thing in a rider's
+/// hand, one resting on a thing in a cabin's slot): where the tree has it, moved as that seat's run moves the one in
+/// it. A seat's run moves its slot's point and never turns it (`sim::setdown`'s slot now is a point, the run's table
+/// gives no turn), so what is under the one in the seat moves with it by the same step. A node with no parent (the
+/// zone's root) is where the tree has it.
 pub(crate) fn node_where(tree: &Tree, kinds: &Json, node: Id, now: Micros) -> Option<Vec3> {
-    let n = tree.node(tree.handle(node)?)?;
-    let frame = replica::pose::Frame {
-        node: n.parent()?,
-        slot: n.slot(),
-    };
-    if frame.slot.is_none() || sim::setdown::slot_course(tree, frame).is_none() {
-        return world_at(tree, node);
+    let still = world_when(tree, node, Some(now))?;
+    let mut up = node;
+    for _ in 0..64 {
+        let n = tree.node(tree.handle(up)?)?;
+        let Some(parent) = n.parent() else {
+            return Some(still);
+        };
+        let frame = replica::pose::Frame {
+            node: parent,
+            slot: n.slot(),
+        };
+        if frame.slot.is_some() && sim::setdown::slot_course(tree, frame).is_some() {
+            let place = n.place()?;
+            let pose = replica::pose::Pose {
+                frame,
+                position: place.position,
+                orientation: place.orientation,
+                support: replica::pose::Support::Slot,
+            };
+            let moving = body_where(tree, kinds, up, Some(&pose), now)?;
+            let seated = if up == node {
+                still
+            } else {
+                world_when(tree, up, Some(now))?
+            };
+            return still.plus(moving.minus(seated).ok()?).ok();
+        }
+        up = parent;
     }
-    let place = n.place()?;
-    let pose = replica::pose::Pose {
-        frame,
-        position: place.position,
-        orientation: place.orientation,
-        support: replica::pose::Support::Slot,
-    };
-    body_where(tree, kinds, node, Some(&pose), now)
+    None
 }
 
 /// Where intake measures body `body` from, in the zone's frame: one the tree holds in a slot at `body_at` ([`body_where`],
@@ -4222,13 +4288,19 @@ pub(crate) fn body_measured(tree: &Tree, body: Id, body_at: Option<Vec3>) -> Opt
 /// A position in node `frame`'s frame carried into the zone's: through each node's place up the tree, turns included,
 /// and the point of each slot a node stands in ([`slot_at`]) (a seated body's controller pose is in its seat's frame).
 fn carried(tree: &Tree, frame: Option<Id>, local: Vec3) -> Option<Vec3> {
+    carried_when(tree, frame, local, None)
+}
+
+/// [`carried`], each node on the way up placed where it is at world time `now` when given ([`placed_at`], #9049).
+fn carried_when(tree: &Tree, frame: Option<Id>, local: Vec3, now: Option<Micros>) -> Option<Vec3> {
     let mut at = local;
     let mut up = frame;
     for _ in 0..64 {
         let Some(p) = up else { return Some(at) };
         let pn = tree.node(tree.handle(p)?)?;
         if let Some(pp) = pn.place() {
-            at = pp.orientation.rotate(at).ok()?.plus(pp.position).ok()?;
+            let to = placed_at(&pn, pp.position, now);
+            at = pp.orientation.rotate(at).ok()?.plus(to).ok()?;
         }
         if let Some(s) = slot_at(tree, &pn) {
             at = at.plus(s).ok()?;
@@ -5242,6 +5314,7 @@ impl Acts {
             stocks: Arc::default(),
             timed_defaults,
             no_reach: Arc::default(),
+            places_out: PlacesOut::default(),
         }
     }
 
@@ -5746,6 +5819,17 @@ impl Acts {
             }
         }
         self.no_reach = Arc::new(next);
+    }
+
+    /// #9046: the place classes of `touched` are sent to be judged again, off the clock.
+    pub fn places_sent(&mut self, touched: &BTreeSet<Id>) {
+        self.places_out.sent(touched);
+    }
+
+    /// #9046: a judgement of place classes is back (its listing made again by [`Acts::places_again`] first), or none
+    /// will come back (`all`, the edit checker gone): a thing waits only on the jobs out that judge it.
+    pub fn places_back(&mut self, all: bool) {
+        self.places_out.back(all);
     }
 
     /// The world's stocked containers (#4837, [`crate::stock`]): a take from one gives the thing it makes the fields
@@ -6843,6 +6927,21 @@ impl Acts {
                 && !self.forms.known(intent.id)
                 && let Some(e) = self.no_reach.refusal(tree, *node, form)
             {
+                // #9046: a listing proved for every class whose thing's place classes are being judged again (its
+                // ground changed since) may be stale: said so by name, never refused on it.
+                let e = match self.no_reach.all_classes(*node, form)
+                    && self.places_out.judging(*node)
+                {
+                    true => Refusal {
+                        name: sim::slots::PLACE_JUDGING,
+                        detail: format!(
+                            "{form} walks to a place of {}: which bodies can stand to take it is being worked out \
+                             again; next: ask again in a moment",
+                            crate::no_reach::id_text(*node)
+                        ),
+                    },
+                    false => e,
+                };
                 first.get_or_insert(e);
                 continue;
             }

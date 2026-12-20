@@ -306,7 +306,9 @@ fn eden_2026_loads_with_the_bakes_counts_and_its_poses_compose_to_the_world() {
         }
     }
     println!("{windows} windows under their rooms; {places} named places under the open ground");
-    assert_eq!(windows, 2574);
+    // 2613 since core/cottage@5 (#8914): most cottages gained an upstairs window each side of the longer landing, and
+    // cliff-house-8's shorter bedroom lost its two (2574 before; #9030).
+    assert_eq!(windows, 2613);
 
     // Every thing's pose, composed up the tree, lands where today's worldPose puts it.
     let f = json::parse(&text).unwrap();
