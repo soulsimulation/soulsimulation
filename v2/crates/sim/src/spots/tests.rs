@@ -1682,6 +1682,11 @@ fn i9024_the_first_ring_stop_finds_the_place_every_ring_finds() {
     let cells = REACHES[1] / STEP;
     let mut targets: Vec<(Id, Vec3)> = Vec::new();
     town.with_ground(|_, g| {
+        // Off the grid too (#9060): each point stood on, moved by an odd number of mm on each axis. A snap to any step
+        // of more than a millimetre that divides the grid's 500 mm passes the grid's points but moves these by a
+        // millimetre or more.
+        const OFF: [i64; 2] = [137_000, 241_000];
+        let mut off_grid = 0;
         for &(node, y, x0, x1, z0, z1) in &grids {
             let (nx, nz) = ((x1 - x0) / STEP + 1, (z1 - z0) / STEP + 1);
             let at = |i: i64, j: i64| Vec3::new(x0 + i * STEP, y, z0 + j * STEP);
@@ -1698,6 +1703,14 @@ fn i9024_the_first_ring_stop_finds_the_place_every_ring_finds() {
                         "a spot is the point asked: {s:?} for {p:?} on {node:?}"
                     );
                     stands[cell(i, j)] = true;
+                    let q = Vec3::new(p.x + OFF[0], y, p.z + OFF[1]);
+                    if let Some((s, _)) = g.stand(node, q) {
+                        assert!(
+                            (s.x - q.x).abs() < 1_000 && (s.z - q.z).abs() < 1_000,
+                            "a spot is the point asked off the grid: {s:?} for {q:?} on {node:?}"
+                        );
+                        off_grid += 1;
+                    }
                 }
             }
             let mut near = Vec::new();
@@ -1717,6 +1730,7 @@ fn i9024_the_first_ring_stop_finds_the_place_every_ring_finds() {
             let every = near.len().div_ceil(300).max(1);
             targets.extend(near.into_iter().step_by(every));
         }
+        assert!(off_grid > 1_000, "{off_grid} points off the grid stood on");
         let (mut found, mut mouths) = (0, 0);
         for &(node, p) in &targets {
             let t = Target::new(node, p);
