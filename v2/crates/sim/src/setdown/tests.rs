@@ -2465,3 +2465,29 @@ fn i8898_a_turned_box_meets_what_its_outline_meets() {
         "a point 3 m off it"
     );
 }
+
+/// #9014: a place to get down for with no point near it that a walk from where the body stands ends on (a deck with no
+/// way down) is said plainly, with no step it cannot take: not "get down first" and not "walk off the level".
+#[test]
+fn i9014_no_way_down_is_said_plainly() {
+    let f = super::Far {
+        words: "3030 mm to where it would be put down, reach 1500 mm".into(),
+        stand: None,
+        about: Id::new(Scope([0x91; 16]), 1).unwrap(),
+        down: true,
+    };
+    let said = super::NoPlan::Far(Box::new(f)).said();
+    assert_eq!(said.name, "out-of-reach");
+    assert_eq!(
+        said.detail,
+        format!(
+            "3030 mm to where it would be put down, reach 1500 mm; {}",
+            super::NO_WAY_DOWN
+        )
+    );
+    assert!(
+        !said.detail.contains("get down") && !said.detail.contains("walk off"),
+        "{}",
+        said.detail
+    );
+}

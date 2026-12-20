@@ -1448,7 +1448,9 @@ fn walk_to_or_down(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -
     }
     // #8992: every point near enough is walked to on the level the body stands on, none on the place's own: it gets
     // down first, at the nearest point to the place that a walk from where it stands does end on, if one is near.
-    if elsewhere == 0 || tried > 0 {
+    // #9014: only from another level than the place's own (a deck over it). A body on the place's own ground whose walk
+    // would end on a deck (sloping ground well above the ground under it) is told to walk nearer, as before #8992.
+    if elsewhere == 0 || tried > 0 || from.is_none_or(|(n, _)| n == node) {
         return None;
     }
     let near = get_down(at, side, |p| {
@@ -1938,8 +1940,13 @@ pub struct Far {
 /// What a place out of reach says before its next step when the body gets down first (#8992).
 pub const GET_DOWN: &str = "get down first: ";
 
-/// What it says for a body to get down first when no point to stand at is named.
+/// What it says for a body to get down first when a point to get down at was found but is not named to it.
 pub const WALK_OFF: &str = "walk off the level you stand on, then ask again";
+
+/// What it says when the body would have to get down first and no point a walk from where it stands ends on is near the
+/// place (#9014: a deck with no way down, said plainly, not as a step it cannot take).
+pub const NO_WAY_DOWN: &str =
+    "there is no way down from here: no walk from where you stand reaches the level it is on";
 
 /// What a place out of reach says when no point to stand at is named.
 pub const WALK_NEARER: &str = "walk nearer to that place, then ask again";
@@ -1965,7 +1972,7 @@ impl NoPlan {
                             f.words,
                             replica::intents::stand_words([p.x, 0, p.z], None)
                         ),
-                        (None, true) => format!("{}; next: {down}{WALK_OFF}", f.words),
+                        (None, true) => format!("{}; {NO_WAY_DOWN}", f.words),
                         (None, false) => format!("{}; next: {WALK_NEARER}", f.words),
                     },
                 }
