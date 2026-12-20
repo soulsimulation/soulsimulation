@@ -1184,6 +1184,89 @@ fn i8827_a_body_in_a_slot_with_no_point_is_placed_by_the_entry_or_refused_in_wor
     );
 }
 
+/// #8990: who rides ([`crate::reach::rides`]) is what a rise from the seat waits for (`Slots::rise`: the seat's own
+/// run, and its own thing's course, `Slots::leavable`). A ride whose first seat runs and whose second stays still: the
+/// first rides, the second does not. A boat on its own course: its seat rides, and a rise from it waits for its stop
+/// (`boarding-frame-away` while it is away). A chair standing on that boat's deck: its body does not ride, as a rise
+/// from the chair is not held for the boat's stop (a stop brings nothing on that deck nearer). On main the chair rode,
+/// by its ancestor's course, and its body was told to wait for a stop it could rise without.
+#[test]
+fn i8990_who_rides_is_what_a_rise_from_the_seat_waits_for() {
+    use crate::reach::rides;
+    use replica::schedule::course::{Course, Shape, Station};
+    use replica::schedule::{F_COURSE, F_SEAT_COURSES};
+    const S: Micros = 1_000_000;
+    let mut e = built();
+    // Across and back between two stations 5 m apart at 1 m/s, standing 10 s at each.
+    let course = Course {
+        stations: vec![
+            Station {
+                at: Vec3::ZERO,
+                dwell: 10 * S,
+            },
+            Station {
+                at: Vec3::new(5_000_000, 0, 0),
+                dwell: 10 * S,
+            },
+        ],
+        shape: Shape::ThereAndBack,
+        speed: 1_000_000,
+        t0: 0,
+        within: 1_000 * S,
+    };
+    let (ground, holder) = (e.ground, e.holder.clone());
+    let level = Quat::IDENTITY;
+    let runs = BTreeMap::from([(
+        F_SEAT_COURSES,
+        Value::Map(BTreeMap::from([(1, course.to_value())])),
+    )]);
+    let ride = e.create_turned(holder.clone(), ground, (Vec3::ZERO, level), ground, runs);
+    let on_course = BTreeMap::from([(F_COURSE, course.to_value())]);
+    let at = Vec3::new(20_000_000, 0, 0);
+    let boat = e.create_turned(holder.clone(), ground, (at, level), ground, on_course);
+    // The chair stands in a place of the boat (moved into it as a thing is taken into one).
+    let chair = e.create(holder, ground, Vec3::new(21_000_000, 0, 0), ground);
+    e.take(boat, chair);
+    assert_eq!(
+        e.town
+            .tree
+            .node(e.town.tree.handle(chair).unwrap())
+            .unwrap()
+            .parent(),
+        Some(boat)
+    );
+    let t = &e.town.tree;
+    let place = |node, slot| Frame {
+        node,
+        slot: Some(slot),
+    };
+    assert!(rides(t, place(ride, 1)), "a place that runs rides");
+    assert!(
+        !rides(t, place(ride, 2)),
+        "a still place on a ride whose other places run does not"
+    );
+    assert!(
+        rides(t, place(boat, 1)),
+        "a place of a boat on its course rides"
+    );
+    assert!(
+        !rides(t, place(chair, 1)),
+        "a chair on the boat's deck does not ride"
+    );
+    // The rise's own gate on the seat's thing: the boat's stop, never the chair's.
+    let mut slots = crate::slots::Slots::new();
+    slots
+        .moving(boat, &course, course.stations[0].at)
+        .expect("its course loads");
+    let away = 15 * S;
+    let r = slots.leavable(boat, away).expect_err("the boat is away");
+    assert_eq!(r.name, "boarding-frame-away", "{}", r.detail);
+    slots
+        .leavable(chair, away)
+        .expect("a rise from the chair is not held");
+    slots.leavable(boat, 5 * S).expect("at its stop");
+}
+
 /// #8849: a seat that runs about its thing, as a world writes its run (`replica::schedule::F_SEAT_COURSES`): across and
 /// back between two stations 20 m apart at 1 m/s, standing 10 s at each (a cable car's), and round a ring of three, one
 /// station 3 m up (a big wheel's top). The thing stands 10 m east and 20 m south of the open ground's origin, turned a

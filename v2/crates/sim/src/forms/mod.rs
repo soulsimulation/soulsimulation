@@ -428,6 +428,14 @@ fn in_hand<G: Geometry>(geometry: &G, body: Id, thing: Id) -> Option<Result<(), 
     })
 }
 
+/// Whether `body` rides now, by the one rule a rider is told by ([`crate::reach::rides`], #8971): held in a slot whose
+/// seat runs about its thing, or of a thing that moves on its own course. Only that thing's forms take it out.
+fn rides<G, R>(w: &World<'_, G, R>, body: Id) -> bool {
+    w.controller.body(body).is_some_and(|m| {
+        m.pose.support == replica::pose::Support::Slot && crate::reach::rides(w.tree, m.pose.frame)
+    })
+}
+
 /// #8860: how `body` is held in a place of a thing now, as a run or a stage of one begins: the world measures its
 /// arm by it while it is still there ([`replica::host::Held`]). One lookup of the body's place.
 fn held_as<G, R>(w: &World<'_, G, R>, body: Id) -> replica::host::Held {
@@ -435,7 +443,7 @@ fn held_as<G, R>(w: &World<'_, G, R>, body: Id) -> replica::host::Held {
     w.places
         .as_ref()
         .map_or_else(Held::default, |p| match p.slots.held_by(body) {
-            Some(s) if p.slots.moves(s) => Held::Riding,
+            Some(_) if rides(w, body) => Held::Riding,
             Some(_) if p.slots.stance(body) == Some(crate::controller::Stance::Stand) => {
                 Held::Standing
             }
@@ -2034,7 +2042,8 @@ impl Forms {
             && w.places
                 .as_ref()
                 .and_then(|p| p.slots.held_by(body))
-                .is_some_and(|s| !w.places.as_ref().is_some_and(|p| p.slots.moves(s)))
+                .is_some()
+            && !rides(w, body)
             && steps.windows(2).any(|pair| match pair {
                 [
                     Step::WalkTo {
@@ -2148,11 +2157,11 @@ impl Forms {
         // (#6822). A walk the runner would skip (an approach to a hand step's thing already within reach, a cup by the
         // chair, #4086) needs no rise, so that take is made from the seat. Nor does a move the body reaches from its
         // seat: its approach was dropped above (#5796).
-        let held_in = w.places.as_ref().and_then(|p| {
-            p.slots
-                .held_by(body)
-                .filter(|s| *s != node && !p.slots.moves(*s))
-        });
+        let held_in = w
+            .places
+            .as_ref()
+            .and_then(|p| p.slots.held_by(body).filter(|s| *s != node))
+            .filter(|_| !rides(w, body));
         // #8860: a take of the form's own thing is made from the seat only where a seated body's arm reaches it (it
         // neither crouches nor stands up there); a lying body always rises for it. Where the world does not measure
         // the arm (a thing kept from the Soul in a closed container among them), as before.

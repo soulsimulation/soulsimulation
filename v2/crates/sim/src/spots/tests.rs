@@ -1553,3 +1553,60 @@ fn the_tables_no_one_holds_are_dropped_and_answers_stay_the_same() {
     assert_eq!(targets.len(), 61);
     assert!(most <= 6 * 3 + 3 + 1, "at most {most} tables");
 }
+
+/// #8964: a size class's ground keeps the walk's level rule ([`Ground::walk_ends_on`]): asked through [`Selected`],
+/// over a class ground of its own or over a standard body's ground ([`Standard`]), it is the rule's answer, not the
+/// default `true`.
+#[test]
+fn the_walks_level_rule_is_asked_through_a_size_class() {
+    let id = |n| Id::new(replica::ids::Scope([0x89; 16]), n).unwrap();
+    let (under, open) = (id(1), id(2));
+    let from = (id(3), Vec3::new(0, 2_400_000, 0));
+    // A point of `under` is walked to on another level; any other on its own node.
+    struct Levels(Id);
+    impl Ground for Levels {
+        fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+            Some((p, p))
+        }
+        fn passage(&self, _: Id, _: Vec3) -> bool {
+            false
+        }
+        fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+            Some(flat(a, b))
+        }
+        fn walk_ends_on(&self, _: (Id, Vec3), node: Id, _: Vec3) -> bool {
+            node != self.0
+        }
+    }
+    impl ClassGround for Levels {
+        fn stand(&self, _: Size, n: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+            Ground::stand(self, n, p)
+        }
+        fn passage(&self, _: Size, n: Id, p: Vec3) -> bool {
+            Ground::passage(self, n, p)
+        }
+        fn walk(&mut self, _: Size, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64> {
+            Ground::walk(self, an, a, bn, b)
+        }
+        fn walk_ends_on(&self, _: Size, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
+            Ground::walk_ends_on(self, from, node, p)
+        }
+    }
+    let mut own = Levels(under);
+    let mut base = Levels(under);
+    let mut standard = Standard(&mut base);
+    for (what, ground) in [
+        ("a class ground", &mut own as &mut dyn ClassGround),
+        ("a standard body's ground", &mut standard),
+    ] {
+        let g = Selected {
+            ground,
+            size: Size::Standard,
+        };
+        assert!(
+            !g.walk_ends_on(from, under, Vec3::ZERO),
+            "{what}: sent elsewhere"
+        );
+        assert!(g.walk_ends_on(from, open, Vec3::ZERO), "{what}: ends there");
+    }
+}

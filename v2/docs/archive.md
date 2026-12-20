@@ -176,9 +176,12 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    among them, and those of a change of holder. A row is left out when the node it names is out of sight, or
    when all that its event changed is (a thing placed in a closed container, whose row would name the container). What
    the container itself does is told. The entry that moves a thing is judged where it puts it, and one that removes a
-   thing where it was. A leave to the thing itself or to a node under it, which the log may hold (the tree takes it;
-   it can never land, only come back), is judged where the thing was. A walk up the containers ends at a node it has
-   passed: a record that puts a thing inside itself is out of sight (#8907). The counts (rule 10) are made of the same
+   thing where it was. A leave to the thing itself or to a node under it is refused by the tree (`tree-cycle`,
+   #8977). Only the random histories of the archive's tests ever wrote a lone one. A log that holds one is not kept
+   working: replaying it through the tree, as the archive tool does before it writes rows, is refused at that leave.
+   The history walk still judges such a leave where the thing was, and a walk up the containers ends at a node it has
+   passed: a record that puts a thing inside itself is out of sight (#8907). That guard stays only as a defence, so
+   that a walk never loops. The counts (rule 10) are made of the same
    rows, so they leave out the same.
    Where a thing was is read from the log; which kinds are closed containers is not. The log pins a kind by its hash,
    not its entry's words, so every world makes its index again at each start, from part 0 (a fork from its base), and
