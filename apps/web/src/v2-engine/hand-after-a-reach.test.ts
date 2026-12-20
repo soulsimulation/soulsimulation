@@ -16,6 +16,8 @@ import { HumanViews, REACH_LEAN_OUT, setHumanGround } from '../../../../mars/vie
 import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
 import { RecordedGaitContinuity } from '../../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
 import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
+import { palm, type Arm } from '../../../../mars/viewer/app/engine-view/rig.ts';
+import { CONTACT_FADE, WorldIdleLife, type IdleSoul } from '../WorldIdleLife.ts';
 
 await seededLooksReady();
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, FRAME = 1_000_000 / 60, AT = T0 + 6_000_000;
@@ -286,4 +288,114 @@ test('#8856: from the moment of a take the grip of the thing is at the middle of
       });
     }
   } finally { setHumanGround(null); }
+});
+
+/** #8876: the page moves a posed body once more before the draw (idle life: breathing, a turn to the Soul it talks to, a
+ *  shift of weight, a look round) and puts it back after. Each frame here does what the page does then (LiveWorld): idle
+ *  life, then `followHands`. Returns, m, how far the thing's grip is from the palm that holds it, as drawn, before and
+ *  after `followHands`; how far idle life moved each palm (m, world); and whether the world says a hand of the body touches
+ *  a place (`handAt`, `otherAt`; the page reads the same fields of the world's frame). `near`: a Soul 1 m off to the side,
+ *  which the body talks to (standing) or which faces it (seated). */
+function afterIdleLife(f: Frame, life: WorldIdleLife, seconds: number, r: Reach, near: boolean) {
+  const inner = f.body as unknown as { views: Map<string, { arms: (Arm & { side: number })[]; handAt?: unknown; otherAt?: unknown }>; heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D; grip: readonly number[] }; hand: 'left' | 'right' }>> };
+  const [id, view] = [...inner.views][0], root = f.root, p = root.position.toArray() as [number, number, number];
+  const yaw = -new THREE.Euler().setFromQuaternion(root.quaternion, 'YXZ').y, side = yaw + 1.0, seated = !!r.seated;
+  const handContact = !!(view.handAt || view.otherAt), sideOf = (a: { side: number }) => (a.side > 0 ? 'left' : 'right');
+  const self: IdleSoul = { id, root, p, yaw, activity: f.activity, speaking: false, seated, attention: near && !seated ? ['near'] : undefined, handContact };
+  const at: [number, number, number] = [p[0] + Math.cos(side), p[1], p[2] + Math.sin(side)];
+  const other: IdleSoul = { id: 'near', root: null, p: at, yaw: Math.atan2(p[2] - at[2], p[0] - at[0]), activity: 'idle', speaking: true };
+  const off = () => {
+    let most = 0;
+    for (const { picture, hand } of inner.heldPictures.get(id)?.values() ?? []) {
+      const arm = view.arms.find((a) => (a.side > 0 ? 'left' : 'right') === hand)!;
+      most = Math.max(most, picture.object.localToWorld(new THREE.Vector3(...picture.grip)).distanceTo(palm(arm, new THREE.Vector3())));
+    }
+    return most;
+  };
+  const posed = view.arms.map((a) => palm(a, new THREE.Vector3()));
+  life.apply(near ? [self, other] : [self], seconds, 1 / 60);
+  root.updateMatrixWorld(true);
+  const moved = Object.fromEntries(view.arms.map((a, i) => [sideOf(a), palm(a, new THREE.Vector3()).sub(posed[i])])) as Record<'left' | 'right', THREE.Vector3>;
+  const before = off();
+  f.body.followHands();
+  const after = off();
+  life.restore();
+  root.updateMatrixWorld(true);
+  return { before, after, moved, handContact };
+}
+test('#8876: a thing in the hand stays at the palm after idle life turns the body and shifts its weight, alone or with a Soul near, standing and seated', async (t) => {
+  setHumanGround(() => 0);
+  const most: Record<string, number> = {};
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const [what, r] of [['standing, the left hand', { mode: 'take', hand: 1 }], ['standing, the right hand', { mode: 'take', hand: 2 }], ['standing, far', { mode: 'take', hand: 1, ahead: 900, aside: 350 }],
+        ['seated, the left hand', { mode: 'take', hand: 1, ahead: 400, seated: true }], ['seated, the right hand', { mode: 'take', hand: 2, ahead: 400, seated: true }]] as [string, Reach][])
+        for (const near of [false, true]) await t.test(`${name}: ${what}, ${near ? 'a Soul near' : 'nobody near'}`, () => {
+          for (const phase of [8, 36]) {
+            const life = new WorldIdleLife(), off: string[] = [];
+            let before = 0, frames = 0;
+            play(tpl, r, phase, (f) => {
+              if (f.ms < 1 || !f.holds) return;
+              const d = afterIdleLife(f, life, (AT + f.ms * 1000) / 1e6 + phase, r, near);
+              frames++; before = Math.max(before, d.before);
+              if (d.after > 0.01) off.push(`${(d.after * 1000).toFixed(0)} mm at ${f.ms.toFixed(0)} ms, ${f.activity}`);
+            });
+            const key = `${what}, ${near ? 'near' : 'alone'}`; most[key] = Math.max(most[key] ?? 0, before);
+            assert(frames > 60, 'the thing is held');
+            assert.deepEqual([off.length, off[0], off.at(-1)], [0, undefined, undefined], `${phase} s into the idle turns: the grip off the palm`);
+          }
+        });
+    }
+  } finally { setHumanGround(null); t.diagnostic(`without followHands, the most mm: ${JSON.stringify(Object.fromEntries(Object.entries(most).map(([k, v]) => [k, Math.round(v * 1000)])))}`); }
+});
+test('#8876: a thing in the hand still follows the hand when the body walks off or sits down with it', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const [what, r] of [['walks off', { mode: 'take', hand: 1, walk: 100_000 }], ['walks off after a far take', { mode: 'take', hand: 1, ahead: 900, walk: 100_000 }], ['sits down', { mode: 'take', hand: 1, ahead: 900, sitsDown: 300_000 }]] as [string, Reach][])
+        for (const near of [false, true]) await t.test(`${name}: ${what}, ${near ? 'a Soul near' : 'nobody near'}`, () => {
+          const life = new WorldIdleLife(), off: string[] = [], seen = new Set<string>();
+          let frames = 0;
+          play(tpl, r, 8, (f) => {
+            if (f.ms < 1 || !f.holds) return;
+            const d = afterIdleLife(f, life, (AT + f.ms * 1000) / 1e6 + 8, r, near);
+            frames++; seen.add(f.activity);
+            if (d.after > 0.01) off.push(`${(d.after * 1000).toFixed(0)} mm at ${f.ms.toFixed(0)} ms, ${f.activity}`);
+          });
+          assert(frames > 60, 'the thing is held');
+          assert(seen.has(r.walk !== undefined ? 'walk' : 'sit'), `it ${what}: ${[...seen]}`);
+          assert.deepEqual([off.length, off[0], off.at(-1)], [0, undefined, undefined], 'the grip off the palm');
+        });
+    }
+  } finally { setHumanGround(null); }
+});
+/** The most idle life may move a hand in one frame, m: as it starts to turn a body to a Soul 1 m away, about 0.02. */
+const IDLE_STEP = 0.04;
+test('#8876: while the world says a hand touches a place, idle life does not move that hand, and lets it go and takes it up again without a step', async (t) => {
+  setHumanGround(() => 0);
+  const most: Record<string, number> = {}, steps: Record<string, number> = {};
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const [what, r] of [['a take', { mode: 'take', hand: 1 }], ['a far take', { mode: 'take', hand: 1, ahead: 900, aside: 350 }], ['a put', { mode: 'put', hand: 2 }], ['a seated take', { mode: 'take', hand: 1, ahead: 400, seated: true }]] as [string, Reach][])
+        for (const near of [false, true]) await t.test(`${name}: ${what}, ${near ? 'a Soul near' : 'nobody near'}`, () => {
+          for (const phase of [8, 36]) {
+            const life = new WorldIdleLife(), side = r.hand === 1 ? 'left' : 'right', moved: string[] = [], stepped: string[] = [];
+            let since: number | undefined, last: Record<'left' | 'right', THREE.Vector3> | undefined, touched = 0;
+            play(tpl, r, phase, (f) => {
+              const d = afterIdleLife(f, life, (AT + f.ms * 1000) / 1e6 + phase, r, near), key = `${what}, ${near ? 'near' : 'alone'}`;
+              since = d.handContact ? since ?? f.ms : undefined;
+              if (since !== undefined && f.ms - since >= CONTACT_FADE * 1000) { touched++; most[key] = Math.max(most[key] ?? 0, d.moved[side].length()); if (d.moved[side].length() > 0.001) moved.push(`${(d.moved[side].length() * 1000).toFixed(0)} mm at ${f.ms.toFixed(0)} ms`); }
+              if (last) for (const s of ['left', 'right'] as const) { const step = d.moved[s].distanceTo(last[s]); steps[key] = Math.max(steps[key] ?? 0, step); if (step > IDLE_STEP) stepped.push(`${s} ${(step * 1000).toFixed(0)} mm at ${f.ms.toFixed(0)} ms`); }
+              last = d.moved;
+            });
+            assert(touched > 20, 'the world says the hand touches the place');
+            assert.deepEqual([moved.length, moved[0], moved.at(-1)], [0, undefined, undefined], `${phase} s into the idle turns: the touching hand moved by idle life`);
+            assert.deepEqual([stepped.length, stepped[0], stepped.at(-1)], [0, undefined, undefined], `${phase} s into the idle turns: idle life's part of a hand in one frame`);
+          }
+        });
+    }
+  } finally { setHumanGround(null); t.diagnostic(`the touching palm moved by idle life, most mm: ${JSON.stringify(Object.fromEntries(Object.entries(most).map(([k, v]) => [k, Math.round(v * 1000)])))}; its largest step in one frame, mm: ${JSON.stringify(Object.fromEntries(Object.entries(steps).map(([k, v]) => [k, Math.round(v * 1000)])))}`); }
 });

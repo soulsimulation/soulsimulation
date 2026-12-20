@@ -29,6 +29,65 @@ fn a_wait_does_not_outlive_its_last_member() {
     waits("member-wait-thing-leave", Some((Blocker::Thing, clear)));
 }
 
+/// #8717 part 1b. A thing that cannot be carried away stands beside the way of the carrier who walks the part in. The
+/// put is refused for it, and the test says which refusal that is. Ten seconds of world time on, the world asks the
+/// ordinary set-down: the part rests on the ground, nobody holds it, the place is passed over and the build's node
+/// says so with the same reason and fact. It is not taken up again while the thing stands. When the creator takes
+/// the thing away the place is tried again and the part is seated.
+#[test]
+fn a_build_stopped_for_good_sets_its_part_down_and_goes_on_when_the_thing_is_gone() {
+    let clear = waits("member-wait-clear-d", None);
+    waits("member-wait-fixed", Some((Blocker::Fixed, clear)));
+}
+
+/// #8717 part 1b, a leave in that wait. Asked before the ten seconds are up, the leaver's own step sets the part down
+/// and the place is not passed over. Asked as the world's set-down begins, the leave is answered when the load rests
+/// and the place is passed over as decided.
+#[test]
+fn a_carrier_who_leaves_a_build_stopped_for_good_is_let_go_with_the_part_at_rest() {
+    let clear = waits("member-wait-clear-e", None);
+    waits("member-wait-fixed-leave", Some((Blocker::Fixed, clear)));
+    waits(
+        "member-wait-fixed-leave-late",
+        Some((Blocker::Fixed, clear)),
+    );
+}
+
+/// #8717 part 1b, the set-down is refused. A body stands under the held part when the ten seconds are up: the part stays
+/// in its crew's hands, and the build says that refusal, once, with the body it names and no fact of its own. Once the
+/// body has walked off the same ask goes through: the part rests and the place is passed over.
+#[test]
+fn a_set_down_refused_for_a_body_is_the_builds_wait_until_the_body_goes() {
+    let clear = waits("member-wait-clear-f", None);
+    waits("member-wait-fixed-refused", Some((Blocker::Fixed, clear)));
+}
+
+/// #8717 part 1b, a carrier asks to leave while that set-down is refused: its crew says the same reason, the leave is
+/// answered once the body has gone and the part rests, and the place is not passed over.
+#[test]
+fn a_carrier_who_leaves_while_the_set_down_is_refused_is_told_why_and_let_go() {
+    let clear = waits("member-wait-clear-g", None);
+    waits(
+        "member-wait-fixed-refused-leave",
+        Some((Blocker::Fixed, clear)),
+    );
+}
+
+/// #8717 part 1b, a restart at each stage: while the ten seconds are counted, while the part is on its way down, and
+/// after the place is passed over. The count and the passed-over places are not kept over it: the build finds the same
+/// reason again, counts once more, sets the part down and passes the place over, and goes on when the thing is gone.
+#[test]
+fn a_restart_at_any_stage_of_that_wait_costs_one_more_count() {
+    let clear = waits("member-wait-clear-h", None);
+    for tag in [
+        "member-wait-fixed-restart-count",
+        "member-wait-fixed-restart-lowering",
+        "member-wait-fixed-restart-passed",
+    ] {
+        waits(tag, Some((Blocker::Fixed, clear)));
+    }
+}
+
 /// A body that is no member of the build stands beside that way, and later walks off. A member who holds nothing
 /// leaves during the wait.
 #[test]
@@ -53,6 +112,8 @@ fn a_build_stopped_on_its_approach_says_why() {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Blocker {
     Thing,
+    /// A thing that cannot be carried away.
+    Fixed,
     Body,
     Approach,
 }
@@ -145,6 +206,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             }
         }
     }
+    fs::write(entries.join("yard_block.json"), BLOCK).unwrap();
     fs::copy(
         kinds.join("body/humanoid.json"),
         entries.join("humanoid.json"),
@@ -160,6 +222,10 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     );
     let author = creator(0xe7);
     static_creator(&w, author.0);
+    let refused = tag.contains("-refused");
+    if refused {
+        short_soul(&w, 5);
+    }
     let socket = d.join("s");
     let server = serve_clocked(&w, &socket);
     server.line("listening ", 120);
@@ -188,6 +254,27 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         at.support = Support::Slot;
         ops.push(op);
     }
+    // Every other place that stock could fill is filled as well, so one place is open. With a second one ready the
+    // build takes the part there as soon as this place is passed over, which is a case of its own.
+    let open = slot_kind(&slots.iter().find(|v| v.0 == "joist_1_1").unwrap().1);
+    for (i, (_, slot)) in slots.iter().enumerate() {
+        if i as u64 + 1 == target || slot_kind(slot) != open {
+            continue;
+        }
+        let mut op = ground(slot_kind(slot), 0, 0);
+        let Op::Place {
+            name, parent, at, ..
+        } = &mut op
+        else {
+            unreachable!()
+        };
+        *name = 100 + i as u64;
+        *parent = Ref::New(1);
+        at.slot = Some(i as u64 + 1);
+        at.position = Vec3::ZERO;
+        at.support = Support::Slot;
+        ops.push(op);
+    }
     let rows = staging(slots, &root, true);
     let (_, dx, _, yaw) = rows.iter().find(|row| row.0 == "joist_1_1").unwrap();
     let mut joist = ground("mars:two_by_four", *dx, 1178);
@@ -201,14 +288,17 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     // that way, and nearer than a body's radius. The body, 520 mm from it: clear of the part, within a body's room.
     let beside = blocked_by.map(|(b, way)| {
         way.beside(match b {
-            Blocker::Thing => 750_000,
+            Blocker::Thing | Blocker::Fixed => 750_000,
             Blocker::Body | Blocker::Approach => 520_000,
         })
     });
     eprintln!("{tag}: {blocked_by:?} beside {beside:?}");
-    if let (Some(Blocker::Thing), Some(at)) = (blocker, beside) {
+    if let (Some(b @ (Blocker::Thing | Blocker::Fixed)), Some(at)) = (blocker, beside) {
         let mut thing = ground(
-            "mars:pallet_crates",
+            match b {
+                Blocker::Fixed => "yard:block",
+                _ => "mars:pallet_crates",
+            },
             (at.x - x * 1000) / 1000,
             (at.z - z * 1000) / 1000,
         );
@@ -221,7 +311,8 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let ids = place(&w, &socket, author, &ops);
     let site = ids[&1];
     let stock = ids[&(target + 1)];
-    let thing = (blocker == Some(Blocker::Thing)).then(|| ids[&(target + 2)]);
+    let thing =
+        matches!(blocker, Some(Blocker::Thing | Blocker::Fixed)).then(|| ids[&(target + 2)]);
 
     // The two carriers at the stock's ends and two more members clear of the work.
     let stands = [
@@ -259,6 +350,8 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         (Some(Blocker::Body), Some(at)) => at,
         // Where the crew's second carrier would come to stand with the part lifted.
         (Some(Blocker::Approach), _) => point(1_020_000, -850_000),
+        // Clear of the crew's way, and near enough to come under the held part before the ten seconds are up.
+        _ if refused => point(2_400_000, 2_600_000),
         _ => point(-10_000_000, -2_000_000),
     };
     stranger_hand.walk_to(w.ground, stranger_at);
@@ -506,6 +599,309 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 assert_eq!(socket_end(&mut stranger_hand.s).kind, 1);
                 away = true;
             }
+            Blocker::Fixed => {
+                assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
+                // Which refusal it got: the feed's, for the walk beside the part, with the thing and "cannot be
+                // carried away".
+                assert_eq!(wait.name, "part.out-of-reach", "{wait:?}");
+                assert!(wait.words.contains("part.feed-unborne"), "{wait:?}");
+                assert_eq!(wait.tested, Some(0), "{wait:?}");
+                assert_eq!((wait.body, wait.thing, wait.loose), (None, thing, false));
+                assert_ne!(where_is(&w, stock).0, Some(w.ground), "the crew holds it");
+                let passed_over =
+                    || looked(served_copy(&w).0.tree()).filter(|w| w.words.starts_with("place "));
+                let member = |n: usize| {
+                    joined(served_copy(&w).0.tree())
+                        .iter()
+                        .any(|m| m.body == bodies[n])
+                };
+                if tag.ends_with("-leave") {
+                    // A carrier asks to leave in the wait, before the ten seconds are up: its own safe step sets the
+                    // part down, the count stops and the place is not passed over.
+                    assert!(waited < Duration::from_secs(8), "{waited:?}");
+                    crew[0].send("activity:leave", parent, BTreeMap::new());
+                    let from = world_tick(&w);
+                    while where_is(&w, stock).0 != Some(w.ground) || member(0) {
+                        assert_eq!(passed_over(), None, "{tag}: not passed over");
+                        assert!(
+                            world_since(&w, from) < Duration::from_secs(30),
+                            "{tag}: the leaver sets the part down and is out: {:?}, member {}",
+                            where_is(&w, stock),
+                            member(0)
+                        );
+                        pass(&w, Duration::from_millis(250));
+                    }
+                    assert_eq!(passed_over(), None, "{tag}: not passed over");
+                    eprintln!(
+                        "{tag}: down and out {:?} after the leave was asked",
+                        world_since(&w, from)
+                    );
+                    return blocked_by.expect("a blocked build").1;
+                }
+                if tag.ends_with("-leave-late") {
+                    // A carrier asks to leave as the world's set-down begins: no second one is asked, the leave is
+                    // answered when the load rests, and the place is passed over as decided. With three members the
+                    // build then waits for a fourth, so what it said is read as it goes.
+                    let mut decided = passed_over();
+                    while decided.is_none() {
+                        assert!(
+                            world_since(&w, blocked_at) < Duration::from_secs(25),
+                            "{tag}: the world's set-down begins: {:?}",
+                            looked(served_copy(&w).0.tree())
+                        );
+                        pass(&w, Duration::from_millis(100));
+                        decided = passed_over();
+                    }
+                    let held = where_is(&w, stock).0 != Some(w.ground);
+                    assert!(held, "{tag}: the part is on its way down");
+                    crew[0].send("activity:leave", parent, BTreeMap::new());
+                    let from = world_tick(&w);
+                    while where_is(&w, stock).0 != Some(w.ground) || member(0) || decided.is_none()
+                    {
+                        decided = decided.or_else(&passed_over);
+                        assert!(
+                            world_since(&w, from) < Duration::from_secs(30),
+                            "{tag}: the part rests, the leaver is out, the place is passed over: {:?}, member {}, {:?}",
+                            where_is(&w, stock),
+                            member(0),
+                            looked(served_copy(&w).0.tree())
+                        );
+                        pass(&w, Duration::from_millis(250));
+                    }
+                    eprintln!(
+                        "{tag}: asked while the part was {}; at rest and out {:?} later; said {decided:?}",
+                        if held { "still held" } else { "already down" },
+                        world_since(&w, from)
+                    );
+                    return blocked_by.expect("a blocked build").1;
+                }
+                if refused {
+                    // A body not of the crew comes to stand between its carriers, 250 mm to the side of the part that
+                    // the thing is not on: less than a body's radius, so the part would come down on it.
+                    let (f, k) = (body_at(&w, bodies[0]), body_at(&w, bodies[1]));
+                    let (x, z) = ((f.x + k.x) / 2, (f.z + k.z) / 2);
+                    let off = 250_000 * (z - beside.expect("the thing's place").z).signum();
+                    stranger_hand.walk_to(w.ground, Vec3::new(x, 0, z + off));
+                    let got = socket_end(&mut stranger_hand.s);
+                    assert_eq!(got.kind, 1, "the stranger's walk: {got:?}");
+                    assert!(
+                        world_since(&w, blocked_at) < Duration::from_secs(9),
+                        "it stands there before the ten seconds are up"
+                    );
+                    let stood = body_at(&w, stranger);
+                    while world_since(&w, blocked_at) < Duration::from_secs(16) {
+                        pass(&w, Duration::from_millis(250));
+                        assert_ne!(where_is(&w, stock).0, Some(w.ground), "the crew holds it");
+                        assert_eq!(passed_over(), None, "{tag}: not passed over while held");
+                    }
+                    let it = replica::world_model::show(stranger);
+                    let now = looked(served_copy(&w).0.tree()).expect("the build waits");
+                    eprintln!("{tag}: the set-down is refused: {now:?}");
+                    assert_eq!(now.name, replica::edit::BURIES, "{now:?}");
+                    assert!(now.words.contains(&it), "{now:?}");
+                    // The refusal names the body in its words; nothing states what a set-down was tested against.
+                    assert_eq!((now.tested, now.body, now.thing), (None, None, None));
+                    let said = waits_since(&w, cursor, parent);
+                    assert_eq!(
+                        said.iter().filter(|(_, w)| *w == now).count(),
+                        1,
+                        "said once, not on every pass: {said:?}"
+                    );
+                    assert_eq!(body_at(&w, stranger), stood, "the body was not moved");
+                    let leaver = tag.ends_with("-leave");
+                    if leaver {
+                        let before = logged_all(&w).len();
+                        crew[0].send("activity:leave", parent, BTreeMap::new());
+                        pass(&w, Duration::from_secs(2));
+                        let told: Vec<_> = logged_all(&w)[before..]
+                            .iter()
+                            .flat_map(|p| p.effects.iter())
+                            .flat_map(|e| e.events.iter().flatten())
+                            .filter(|e| e.name.as_str() == "souls:set-down-waiting")
+                            .cloned()
+                            .collect();
+                        eprintln!("{tag}: told after the leave was asked: {told:?}");
+                        assert_eq!(told.len(), 1, "said once on the crew: {told:?}");
+                        assert_eq!(
+                            (told[0].fields.get(&3), told[0].fields.get(&5)),
+                            (
+                                Some(&Value::Bytes(replica::edit::BURIES.as_bytes().to_vec())),
+                                Some(&Value::Array(vec![stranger.to_value()]))
+                            ),
+                            "the same reason, naming the same body"
+                        );
+                        assert!(member(0), "its leave waits");
+                        assert_ne!(where_is(&w, stock).0, Some(w.ground), "the crew holds it");
+                    }
+                    // The body walks off by its own Soul's command.
+                    stranger_hand.walk_to(w.ground, stranger_at);
+                    let from = world_tick(&w);
+                    let mut decided = None;
+                    while where_is(&w, stock).0 != Some(w.ground)
+                        || (leaver && member(0))
+                        || (!leaver && decided.is_none())
+                    {
+                        assert!(
+                            world_since(&w, from) < Duration::from_secs(30),
+                            "{tag}: the body goes and the part comes down: {:?}, {:?}",
+                            where_is(&w, stock),
+                            looked(served_copy(&w).0.tree())
+                        );
+                        pass(&w, Duration::from_millis(250));
+                        decided = decided.or_else(&passed_over);
+                    }
+                    assert_eq!(decided.is_none(), leaver, "{tag}: {decided:?}");
+                    eprintln!(
+                        "{tag}: down {:?} after the body was sent off; said {decided:?}",
+                        world_since(&w, from)
+                    );
+                    return blocked_by.expect("a blocked build").1;
+                }
+                if let Some((_, stage)) = tag.split_once("-restart-") {
+                    let down = || where_is(&w, stock).0 == Some(w.ground);
+                    while match stage {
+                        "count" => false,
+                        "lowering" => passed_over().is_none(),
+                        _ => passed_over().is_none() || !down(),
+                    } {
+                        assert!(
+                            world_since(&w, blocked_at) < Duration::from_secs(25),
+                            "{tag}: the stage is reached: {:?}",
+                            looked(served_copy(&w).0.tree())
+                        );
+                        pass(&w, Duration::from_millis(50));
+                    }
+                    // Which stage it was stopped at, as the stopped world's log has it.
+                    let tick = world_tick(&w);
+                    drop(server);
+                    assert_eq!(
+                        (passed_over().is_some(), down()),
+                        match stage {
+                            "count" => (false, false),
+                            "lowering" => (true, false),
+                            _ => (true, true),
+                        },
+                        "{tag}: stopped at its stage"
+                    );
+                    drop((crew, opener, stranger_hand));
+                    let before = logged_all(&w).len();
+                    CLOCKS.lock().unwrap().remove(&w.dir);
+                    CLOCKED.lock().unwrap().remove(&socket);
+                    let mut server = super::deck_kinds::member_part::restart_on_time(&w, tick);
+                    server.line("listening ", 120);
+                    // The same reason again, then one more count, the part down and the place passed over. What the
+                    // node said before the restart proves nothing: only what the world has said since.
+                    let start = Instant::now();
+                    let (first, passed) = loop {
+                        let said = waits_since(&w, before, parent);
+                        let over = |w: &Wait| w.words.starts_with("place ");
+                        let first = said.iter().find(|(_, s)| s.name == wait.name && !over(s));
+                        let passed = said.iter().find(|(_, s)| over(s));
+                        if let (Some(first), Some(passed)) = (first, passed)
+                            && down()
+                        {
+                            break (first.clone(), passed.clone());
+                        }
+                        assert!(
+                            start.elapsed() < Duration::from_secs(120),
+                            "{tag}: passed over again after the restart: down {}, {said:?}",
+                            down()
+                        );
+                        std::thread::sleep(Duration::from_millis(250));
+                    };
+                    let count = Duration::from_micros((passed.0 - first.0).try_into().unwrap());
+                    eprintln!(
+                        "{tag}: after the restart refused again, {count:?} later passed over: {:?}",
+                        passed.1
+                    );
+                    assert!(count >= Duration::from_secs(10), "{count:?}");
+                    assert!(count < Duration::from_secs(20), "one more count: {count:?}");
+                    assert!(passed.1.words.ends_with(&first.1.words), "{passed:?}");
+                    assert_eq!((passed.1.tested, passed.1.thing), (Some(0), thing));
+                    // It goes on when the thing is gone, as without the restart.
+                    edit_more(
+                        &w,
+                        &w.dir.with_file_name("r"),
+                        author,
+                        &[Op::Remove {
+                            node: Ref::Node(thing.unwrap()),
+                        }],
+                    );
+                    let start = Instant::now();
+                    while in_slot(served_copy(&w).0.tree(), site, target) != Some(stock) {
+                        assert!(
+                            start.elapsed() < Duration::from_secs(120),
+                            "{tag}: the part is seated once the thing is gone: {:?}, {:?}",
+                            where_is(&w, stock),
+                            looked(served_copy(&w).0.tree())
+                        );
+                        std::thread::sleep(Duration::from_millis(250));
+                    }
+                    eprintln!("{tag}: seated {:?} after the thing went", start.elapsed());
+                    server.child.kill().unwrap();
+                    server.child.wait().unwrap();
+                    let live = served_copy(&w).0;
+                    assert_eq!(joined(live.tree()).len(), joiners, "no member lost or made");
+                    replayed_state(&w, &live);
+                    return blocked_by.expect("a blocked build").1;
+                }
+                // Ten seconds from the first refusal, and the lowering: the part rests on the ground and the build
+                // says its place is passed over, with the same name and fact.
+                let passed = loop {
+                    pass(&w, Duration::from_millis(250));
+                    let now = looked(served_copy(&w).0.tree());
+                    let down = where_is(&w, stock).0 == Some(w.ground);
+                    eprintln!(
+                        "{tag}: {:?} on: part in {:?}, {:?}",
+                        world_since(&w, blocked_at),
+                        where_is(&w, stock).0,
+                        now.as_ref().map(|w| (&w.name, w.words.len()))
+                    );
+                    if down
+                        && let Some(now) = now.clone()
+                        && now.words.starts_with("place ")
+                    {
+                        break now;
+                    }
+                    assert!(
+                        world_since(&w, blocked_at) < Duration::from_secs(25),
+                        "{tag}: the part is set down and its place passed over: down {down}, {now:?}"
+                    );
+                };
+                let after = world_since(&w, blocked_at);
+                eprintln!(
+                    "{tag}: set down and passed over {after:?} after the refusal: {passed:?}"
+                );
+                assert!(after >= Duration::from_secs(10), "{after:?}");
+                assert!(passed.words.contains("is passed over until"), "{passed:?}");
+                assert!(passed.words.ends_with(&wait.words), "{passed:?}");
+                assert_eq!(
+                    (&passed.name, passed.tested, passed.thing, passed.loose),
+                    (&wait.name, Some(0), thing, false)
+                );
+                // While the thing stands the part is not taken up again.
+                for _ in 0..60 {
+                    pass(&w, Duration::from_millis(250));
+                    assert_eq!(
+                        where_is(&w, stock).0,
+                        Some(w.ground),
+                        "{tag}: taken up again {:?} after the refusal: {:?}",
+                        world_since(&w, blocked_at),
+                        looked(served_copy(&w).0.tree())
+                    );
+                }
+                assert_eq!(looked(served_copy(&w).0.tree()), Some(passed));
+                // The creator takes the thing away: nothing else is told to the build.
+                edit_more(
+                    &w,
+                    &socket,
+                    author,
+                    &[Op::Remove {
+                        node: Ref::Node(thing.unwrap()),
+                    }],
+                );
+                away = true;
+            }
             Blocker::Approach => {
                 assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
                 assert_eq!(wait.name, "member.crew-settling", "{wait:?}");
@@ -516,6 +912,25 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 // The crew still holds its part. This body's own walk off is refused `goal-unreachable` from where it
                 // stands by the carrier (seen on #8717), so how the wait ends is not shown here.
                 assert_eq!(body_at(&w, stranger), stood);
+                // A carrier asks to leave: nothing more is asked of its crew, and the build stops saying that the
+                // crew is settling.
+                crew[1].send("activity:leave", parent, BTreeMap::new());
+                let from = world_tick(&w);
+                loop {
+                    pass(&w, Duration::from_millis(250));
+                    let now = looked(served_copy(&w).0.tree());
+                    if now
+                        .as_ref()
+                        .is_none_or(|w| w.name != "member.crew-settling")
+                    {
+                        eprintln!("{tag}: after a carrier asked to leave: {now:?}");
+                        break;
+                    }
+                    assert!(
+                        world_since(&w, from) < Duration::from_secs(10),
+                        "{tag}: a carrier asked to leave and the build still says {now:?}"
+                    );
+                }
                 break;
             }
         }
@@ -568,6 +983,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             // A restart with the field set. What the node says afterwards is what the world said after it started
             // again (the same reason, found again, or none): the world says one or the other within a minute.
             let before = logged_all(&w).len();
+            let asked = crew.each_ref().map(|h| h.sequence);
             drop((crew, opener, stranger_hand, server));
             CLOCKS.lock().unwrap().remove(&w.dir);
             CLOCKED.lock().unwrap().remove(&socket);
@@ -599,11 +1015,48 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             }
             eprintln!("{tag}: after the restart: {again:?}");
             assert_eq!(looked(served_copy(&w).0.tree()), again.unwrap());
+            // Then every member leaves. Once none is left, the build is gone from the world or its node says no wait.
+            let mut hands = Vec::new();
+            for (n, sequence) in asked.into_iter().enumerate() {
+                let mut hand = Hand::new(&d.join("r"), &w, w.souls[n]);
+                hand.sequence = sequence;
+                hand.send("activity:leave", parent, BTreeMap::new());
+                hands.push(hand);
+            }
+            let build = || {
+                let live = served_copy(&w).0;
+                let tree = live.tree();
+                tree.handle(parent)
+                    .map(|_| (joined(tree).len(), looked(tree)))
+            };
+            let from = std::time::Instant::now();
+            while build().is_some_and(|(members, _)| members > 0) {
+                assert!(
+                    from.elapsed() < Duration::from_secs(90),
+                    "{tag}: every member left: {:?}",
+                    build()
+                );
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            let after = build();
+            eprintln!("{tag}: after the last member left: {after:?}");
+            assert!(
+                after.as_ref().is_none_or(|(_, wait)| wait.is_none()),
+                "{after:?}"
+            );
             return blocked_by.expect("a blocked build").1;
+        }
+        Blocker::Fixed => {
+            assert!(away && fitted, "{said:?}");
+            assert_eq!(in_slot(live.tree(), site, target), Some(stock));
         }
         Blocker::Approach => {
             assert!(!fitted);
-            assert_eq!(looked(live.tree()), Some(blocked));
+            assert!(
+                looked(live.tree()).is_none_or(|w| w.name != "member.crew-settling"),
+                "{blocked:?}"
+            );
         }
         Blocker::Body => {
             assert!(away && cleared && fitted, "{said:?}");
@@ -618,6 +1071,75 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     }
     replayed_state(&w, &live);
     blocked_by.expect("a blocked build").1
+}
+
+/// What the world has said of `build`'s wait in the log's parts from `from` on, each with its world time.
+fn waits_since(w: &Seeded, from: usize, build: Id) -> Vec<(i64, Wait)> {
+    logged_all(w)[from..]
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .filter(|e| e.envelope.node == build)
+        .flat_map(|e| {
+            let words = e.events.iter().flatten();
+            words
+                .filter(|v| v.name.as_str() == "souls:member-waiting")
+                .map(|v| (e.envelope.at, wait_of(&v.fields)))
+        })
+        .collect()
+}
+
+/// Soul `n` (0-based) wears a body 700 mm tall, from the ordinary body catalogue: it walks under a part held at the
+/// hands, where a set-down would still bury it.
+fn short_soul(w: &Seeded, n: usize) {
+    let bodies = format!(
+        r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"short","hash":"{}","size":"standard","height":700,"hover":0}}]}}"#,
+        "31".repeat(32)
+    );
+    std::fs::write(w.dir.join("bodies.json"), bodies).unwrap();
+    let file = w.dir.join("world.json");
+    let mut meta = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let json::Value::Obj(top) = &mut meta else {
+        panic!("world")
+    };
+    let (_, json::Value::Arr(rows)) = top.iter_mut().find(|(k, _)| k == "souls").unwrap() else {
+        panic!("souls")
+    };
+    let json::Value::Arr(row) = &mut rows[n] else {
+        panic!("a soul's row")
+    };
+    assert_eq!(row.len(), 3);
+    row.push(json::Value::s("short"));
+    std::fs::write(file, meta.to_json()).unwrap();
+}
+
+/// A thing the size of the pallet of crates that no crew can carry: it has no grip, no take and no carrying crew.
+const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner": "thing",
+  "geometry": {"bounds_mm": [1000, 1100, 1200]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// A later edit by the creator who staged the world (`place` used the first sequences).
+fn edit_more(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[Op]) {
+    let mut maker = connect_socket(socket);
+    maker
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let mut basis = 0;
+    for seq in 100..=120 {
+        let bytes = edit_batch_intent(w, author.1, seq, basis, ops.to_vec());
+        maker
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        maker.write_all(&bytes).unwrap();
+        clock_sent(&maker, clock_of(&w.dir).as_ref(), author.0, seq);
+        let got = socket_end(&mut maker);
+        if got.reason == "edit.stale" {
+            basis = got.version;
+            continue;
+        }
+        assert_eq!(got.kind, 1, "a later edit {got:?}");
+        return;
+    }
+    panic!("stale creator edits")
 }
 
 /// A replay of the log stands where the world does (K18): the zone's state hash worked out from the replayed tree,
