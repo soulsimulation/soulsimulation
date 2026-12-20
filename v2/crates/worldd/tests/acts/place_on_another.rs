@@ -3076,9 +3076,11 @@ fn i9076_a_queued_thing_shut_away_ends_the_queue_and_nothing_public_ties_it_afte
     println!("#9076 an owner's queue ends {ends:?}");
     assert_eq!(ends, vec![sim::orders::DONE], "an owner's queue is done");
     assert!(
-        effects.iter().any(|e| e.envelope.cause == Cause::Intent(order)
-            && e.envelope.sequence > shut
-            && events_of(e).contains(&sim::orders::TAKE)),
+        effects
+            .iter()
+            .any(|e| e.envelope.cause == Cause::Intent(order)
+                && e.envelope.sequence > shut
+                && events_of(e).contains(&sim::orders::TAKE)),
         "it took the place after the shut"
     );
     let n = none_public_after(&effects, order, shut);
