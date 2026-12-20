@@ -1883,7 +1883,11 @@ impl Activities {
             }
         }
         self.offers.why.remove(&activity);
-        self.offers.timers.retain(|_, a| *a != activity);
+        // #8991: an offer ended with its withdrawn kind keeps its lapse timer, which forgets it at its lapse time.
+        let withdrawn = &self.offers.withdrawn;
+        self.offers
+            .timers
+            .retain(|_, a| *a != activity || withdrawn.contains_key(a));
         self.beats.remove(&activity);
         self.ending.remove(&activity);
         self.begun.retain(|a| *a != activity);
