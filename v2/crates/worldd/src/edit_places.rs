@@ -296,7 +296,8 @@ fn read_where_they_rest(
 pub const GROUND_LOOKS: u32 = 16;
 
 /// #9009: how many walk map lookups judging the places this tick's intents ask for ([`judge_ground`]'s `asked`) may
-/// make in one tick, beside [`GROUND_LOOKS`], a read again whole counted as there ([`READ_AGAIN_LOOKS`]). Each place
+/// make in one tick, a read again whole counted as there ([`READ_AGAIN_LOOKS`]). What they cost is spent from the
+/// tick's lookups too: a tick whose asked places spend [`GROUND_LOOKS`] or more judges nothing else. Each place
 /// asked for costs one lookup for each body size at most (5 in Eden), so a burst of intents at a world's start judges a
 /// few places a tick, about 8 ms of lookups in Eden at most, never the whole queue; the last judged may go past it by
 /// its own looks. A place asked for past it waits its turn and is refused [`sim::slots::PLACE_JUDGING`] by name until

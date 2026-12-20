@@ -1053,7 +1053,7 @@ fn a_place_of_a_thing_asked_for_does_not_wait_its_turn() {
     }
 }
 
-/// #9009: a burst of intents asks for 84 places at once, as at a world's start, every one waiting its turn: a bench shut
+/// #9009: a burst of intents asks for 82 places at once, as at a world's start, every one waiting its turn: a bench shut
 /// in by a crate and 20 tables out in the open. The tick gives the tick's own share of lookups to none of them (0) and
 /// judges what is asked up to [`ASKED_LOOKS`] (the last judged going past it by its own looks), never all at once. Each
 /// place asked for past that is neither offered nor refused on its old answer: it is refused `place-judging`, with the
@@ -1099,6 +1099,15 @@ fn a_burst_of_places_asked_for_is_judged_a_share_a_tick_and_the_rest_told_to_ask
             asked.iter().filter(|t| w.due.waits(**t)).count(),
             marked.len()
         );
+        // Every place asked for that still waits is told to ask again, and past the share some do.
+        let waits: Vec<(Id, u64)> = asked.iter().flat_map(|t| w.due.waiting_of(*t)).collect();
+        assert!(
+            waits.iter().all(|(t, s)| w.slots.judging(*t, *s)),
+            "tick {ticks}: every place asked for that waits is marked"
+        );
+        if ticks <= 2 {
+            assert!(!marked.is_empty(), "tick {ticks}: some wait past the share");
+        }
         assert!(
             spent <= ASKED_LOOKS + sizes,
             "tick {ticks}: {spent} lookups"
