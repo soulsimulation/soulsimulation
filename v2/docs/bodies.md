@@ -367,8 +367,9 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   one, `Closed::holds`, and field 4 too when the thing is), so its Soul steps off
   that line. The world moves nobody. At the bound the request is refused `place-way-taken`,
   naming the body then in the way. A queue's head keeps its own wait (`souls:order-waits`), and the still body is
-  told by the same `souls:make-way` (fields 1 to 4). With either body kept from the other by a closed kind's rule (read
-  in the world's tree as it is now) no `souls:make-way` is written, and the words say "somebody", those of the
+  told by the same `souls:make-way`, 5 being its order's expiry, the head's longest wait (#8995). With either body
+  kept from the other by a closed kind's rule (read in the world's tree as it is now) no `souls:make-way` is
+  written, and the words say "somebody", those of the
   `place-way-taken` at the bound too. A form whose sit so waits holds its thing while it waits; another's form refused
   for it (`thing-reserved`) is told for how long at most, in plain seconds ("is held by <holder> for at most N s more,
   while its sit waits on a body in its way; next: ask again then, or once it is free").
