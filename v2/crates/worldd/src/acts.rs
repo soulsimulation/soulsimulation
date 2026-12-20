@@ -852,7 +852,7 @@ fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
 
 /// A `thing-missing` refusal's words (#8531): the thing the act named is not in the world (eaten, cut up or removed
 /// since it was seen, or an id that never was), by its short id, which the client names, and the way on.
-fn gone_words(node: Id) -> String {
+pub(crate) fn gone_words(node: Id) -> String {
     format!(
         "{} is not in the world as you see it (gone since it was seen, out of sight, or never was); next: find one like it, then ask again",
         replica::world_model::show(node)
@@ -2127,7 +2127,13 @@ impl Geometry for Sight<'_> {
                     return None;
                 };
                 let aim = (floor == sim::walk::node_of(me)).then(|| {
-                    let short = skills::form_runner::APPROACH_SHORT;
+                    // #8860: never further short of the point than the walk's reach of it, less 100 mm (the reach an
+                    // arm allows to a thing on the floor is under the usual 500 mm for a small body).
+                    let short = skills::form_runner::APPROACH_SHORT.min(
+                        reach
+                            .saturating_add(skills::route::AT_SPOT - 100_000)
+                            .max(0),
+                    );
                     skills::form_runner::short_of(p, me.pose.position, short)
                 });
                 Some((floor, p, aim))
@@ -2242,6 +2248,124 @@ impl Geometry for Sight<'_> {
         (!hidden_from(self.tree, self.kinds, node, body))
             .then(|| self.reach_gap(body, node))
             .flatten()
+    }
+
+    /// #8860: the rule of a hand's place ([`sim::slots::hand_places::from_shoulder`]) for a take of `thing`, in the
+    /// zone's frame. The hold is the nearest of the grips its kind names, else its origin. The body stands at `from`
+    /// (the frame of the floor it is on; on the open ground at the terrain's height there), or is where the controller
+    /// has it: one in a seat is measured from the seat's point by a seated body's span. Not measured for a thing
+    /// kept from the body's Soul ([`hidden_from`]), one a body holds, a body, or a place `from` where no body of
+    /// this class stands. One tree walk for each point, and for `from` two lookups (the walk map, the places).
+    fn hand_reach(
+        &self,
+        body: Id,
+        thing: Id,
+        from: Option<Vec3>,
+        held: replica::host::Held,
+    ) -> Option<replica::host::HandReach> {
+        use replica::host::Held;
+        use sim::slots::hand_places as hp;
+        if self.bodies.contains_key(&thing) || hidden_from(self.tree, self.kinds, thing, body) {
+            return None;
+        }
+        let me = self.bodies.get(&body)?;
+        let build = *self.builds.get(&body)?;
+        let n = self.tree.node(self.tree.handle(thing)?)?;
+        if n.parent().is_some_and(|p| self.bodies.contains_key(&p)) {
+            return None;
+        }
+        let entry = entry_in(self.kinds, self.tree, &n);
+        let grips = entry.as_deref().map(hp::grips_of).unwrap_or_default();
+        let origin = carried(self.tree, Some(thing), Vec3::ZERO)?;
+        let holds: Vec<Vec3> = if grips.is_empty() {
+            vec![origin]
+        } else {
+            grips
+                .into_iter()
+                .filter_map(|g| carried(self.tree, Some(thing), g))
+                .collect()
+        };
+        // A body in a place of a thing, measured where it is: one a moving thing carries is not measured (only that
+        // thing's forms take it out, so no rise would bring it within its arm); one in a standing place stands there.
+        let in_place = from.is_none() && me.pose.support == replica::pose::Support::Slot;
+        if in_place && held == Held::Riding {
+            return None;
+        }
+        let seated = in_place && held == Held::Seated;
+        let feet = match from {
+            Some(at) => {
+                let floor = sim::walk::node_of(me);
+                // A point where no body of this class stands (inside a solid, off the floor) is no place to reach
+                // from: lookups on its walk map and its places, no route.
+                let stands = |v: &View<'_>| {
+                    v.on_map(floor, at)
+                        && v.stand_near(floor, at, skills::route::AT_SPOT, None)
+                            .is_some()
+                };
+                let stood = self.with_view(body, |v| {
+                    stands(v).then(|| {
+                        (floor == v.ground())
+                            .then(|| on_surface(v, floor, body, at))
+                            .flatten()
+                            .unwrap_or(at)
+                    })
+                })??;
+                carried(self.tree, Some(floor), stood)?
+            }
+            None => {
+                let seen = self.read(body)?;
+                carried(self.tree, seen.parent, seen.position)?
+            }
+        };
+        let (gap, hold) = holds
+            .into_iter()
+            .map(|h| {
+                let gap = if seated {
+                    hp::from_seated_shoulder(feet, h, build)
+                } else {
+                    hp::from_shoulder(feet, h, build)
+                };
+                (gap, h)
+            })
+            .min_by_key(|(gap, _)| *gap)?;
+        Some(replica::host::HandReach {
+            gap,
+            arm: hp::arm(build),
+            across: hp::across(hold.y - feet.y, build),
+            off: flat([origin.x, origin.z], [hold.x, hold.z]),
+            hold,
+        })
+    }
+
+    /// #8860: the one maker of a place to stand that a refusal names: the floor `body` stands on, the point in its
+    /// frame, and the point on the ground's plan for the words. None for a body in a seat, or a floor the ground's
+    /// plan does not reach.
+    fn stand_told(&self, body: Id, at: Vec3) -> Option<replica::host::Stand> {
+        let me = self.bodies.get(&body)?;
+        if me.pose.support == replica::pose::Support::Slot {
+            return None;
+        }
+        let node = sim::walk::node_of(me);
+        let plan = self
+            .with_view(body, |view| {
+                let to_plan = xform_to(
+                    self.tree,
+                    self.tree.handle(node)?,
+                    self.tree.handle(view.ground())?,
+                )
+                .ok()?;
+                to_plan.point(at).ok()
+            })
+            .flatten()?;
+        Some(replica::host::Stand {
+            node,
+            at,
+            plan: [plan.x, plan.z],
+        })
+    }
+
+    fn took_beyond_arm(&self) {
+        crate::measures::TAKES_BEYOND_ARM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -4805,6 +4929,13 @@ impl Acts {
         now: Micros,
     ) -> bool {
         self.forms.seat_taken(&b.slots, thing, slot, body) || !b.slots.at_own_stop(thing, slot, now)
+    }
+
+    /// Whether `id` is kept from the Soul of `body` in a closed container: the one hiding rule every act asks
+    /// ([`hidden_from`], [`crate::closed::Closed::hides_from`]), for the paths that start outside the form runner (#8901):
+    /// a bare act word's list, a set-down, an engine act.
+    pub(crate) fn hides_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
+        hidden_from(tree, &self.kinds, id, body)
     }
 
     /// The things of `tree` that offer `form` by the entry each goes by and `may` allows (not a body, not another's

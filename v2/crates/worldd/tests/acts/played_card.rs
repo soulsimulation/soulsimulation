@@ -3,7 +3,7 @@
 //! step writes one end of a move without the other: over a round, a player who leaves in the middle by the table's own
 //! leave or by rising, one who comes in late, a deal after the round, a hand played empty and drawn again, and a
 //! restart. `cargo test -p worldd --test acts played_card -- --nocapture`.
-use super::table_leave::{Game, held_by, holders, member, seated, start_of};
+use super::table_leave::{Game, held_by, holders, member, seated, start_of, table_at};
 use super::*;
 
 /// How many cards `node` holds (the count's number, 28, is the same on the table and on a hand), `or` with none said.
@@ -263,6 +263,16 @@ fn i8880_a_kept_hand_survives_a_restart_and_is_played() {
 fn i8880_a_seat_its_last_player_still_stands_by_is_refused_with_a_step_that_works() {
     let mut g = Game::new(false);
     g.ok(1, "test:leave", 200);
+    // #8853: one who rises lands clear of its seat now, so "still stands by it" is its own doing: it walks back onto
+    // the east seat's stand point (the table's `east_stand`) and stays there.
+    let by = Vec3::new(table_at().x + 620_000, 0, table_at().z + 520_000);
+    let stood = at(&g.now(), member(1));
+    println!("#8880 the leaver stands at {stood:?} off its seat; walks to the stand point {by:?}");
+    let onto = g.all(vec![(1, "eden:walk", Some(ground()), point(by))], 400);
+    println!(
+        "#8880 onto the stand point: {onto:?}, at {:?}",
+        at(&g.now(), member(1))
+    );
     // The east seat, by its number, for the second who sits in from the same side.
     let back = g.all(vec![(0, "test:leave", Some(wheel()), BTreeMap::new())], 200);
     assert!(back[0].is_ok(), "{back:?}");

@@ -1344,3 +1344,447 @@ fn i8878_a_hidden_thing_is_answered_the_same_near_or_far() {
         );
     }
 }
+
+impl Laid {
+    /// [`Laid::one`] for an act with or without a target: a bare act word has none (#7290).
+    fn one_at(
+        &mut self,
+        (tick, to): (i64, i64),
+        soul: Id,
+        verb: &str,
+        on: Option<Id>,
+        args: BTreeMap<u64, Value>,
+    ) -> Result<(), (String, String)> {
+        self.sent += 1;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let bytes = intent_bytes(soul, self.sent, verb, on, args);
+        let events = &self.run.world.events;
+        events
+            .send(answers::Event::ArrivalAt {
+                tick,
+                bytes,
+                reply: tx,
+            })
+            .unwrap();
+        let (done, ran) = std::sync::mpsc::channel();
+        events
+            .send(answers::Event::RunTo { tick: to, done })
+            .unwrap();
+        ran.recv().unwrap();
+        let ends: Vec<_> = rx
+            .try_iter()
+            .filter(|f| answers::progress_of(f).is_none())
+            .collect();
+        assert_eq!(ends.len(), 1, "{verb}: one final answer, never left open");
+        answer_in(&ends[0])
+            .1
+            .map(|_| ())
+            .map_err(|e| (e, detail_in(&ends[0])))
+    }
+}
+
+/// A world with a locker beside the first walker (owned by its Soul when `owned`) holding a tray on its shelf, and
+/// `more`.
+fn tray_in_locker(owned: bool, more: Vec<(Id, Change)>) -> Laid {
+    let (locker, tray) = (id(150), id(160));
+    let mut all = vec![
+        create(locker, LOCKER, ground(), spot(-2_000_000, 2_200_000)),
+        inside(tray, TRAY, locker, 1),
+    ];
+    if owned {
+        all.push((
+            locker,
+            Change::Link {
+                link: id(151),
+                ty: Name::new(replica::audience::OWNS).unwrap(),
+                ends: [w1(), locker],
+                owner: replica::world_model::End::Second,
+                audience: Audience::Everyone,
+            },
+        ));
+    }
+    all.extend(more);
+    Laid::from(laid_out(false, &[], all), Mem::with(Vec::new()))
+}
+
+/// #8901, the first path: a bare act word (`stow` alone) never tries, names or counts a thing kept from the Soul in a
+/// closed container. The hidden tray beside the Soul is passed over: the things in the open that offer it are tried
+/// and named (the world's rack 18 m off, and a tray 6 m off when there is one), and the hidden one, nearer, is not. On
+/// main the hidden tray was tried first, answered as not there, and named with its kind, id and distance. The locker's
+/// owner is still offered it.
+#[test]
+fn i8901_a_bare_act_word_never_names_a_hidden_thing() {
+    let (hidden, open) = (id(160), id(161));
+    let bare = |owned: bool, more: Vec<(Id, Change)>| {
+        let mut w = tray_in_locker(owned, more);
+        let got = w.one_at((1, 600), w1(), "test:stow", None, none());
+        w.run.stop();
+        println!("#8901 bare stow, owned {owned}: {got:?}");
+        got.expect_err("nothing held: no stow begins")
+    };
+    let shown = |t: Id| replica::world_model::show(t);
+    let (name, words) = bare(false, Vec::new());
+    assert_ne!(name, "thing-missing", "{words}");
+    assert!(!words.contains(&shown(hidden)), "{words}");
+    let far = || vec![create(open, TRAY, ground(), spot(0, -6_000_000))];
+    let (name, words) = bare(false, far());
+    assert_ne!(name, "thing-missing", "{words}");
+    assert!(words.contains(&shown(open)), "{words}");
+    assert!(!words.contains(&shown(hidden)), "{words}");
+    // The owner sees in: the nearer tray is tried and named first.
+    let (_, words) = bare(true, far());
+    assert!(words.contains(&shown(hidden)), "{words}");
+}
+
+/// #8901, the second path: `hands:set-down` onto a place on a thing kept from the Soul in a closed container (the tray
+/// in the locker) is answered as a thing not in the world, beside it or 8 m off, and the tag stays in the hand; so is
+/// one onto an id that never was. On main it was judged on the tray (put on it beside it, refused with its distance
+/// 8 m off). The locker's owner is never so answered.
+#[test]
+fn i8901_a_set_down_onto_a_hidden_thing_is_answered_as_not_there() {
+    let (tray, tag) = (id(160), tags()[0]);
+    let down = |owned: bool, far: bool, anchor: Id| {
+        let at = if far {
+            spot(0, -6_000_000)
+        } else {
+            spot(-2_000_000, 2_200_000)
+        };
+        let mut more = vec![
+            create(id(150), LOCKER, ground(), at),
+            inside(tray, TRAY, id(150), 1),
+        ];
+        if owned {
+            more.push((
+                id(150),
+                Change::Link {
+                    link: id(151),
+                    ty: Name::new(replica::audience::OWNS).unwrap(),
+                    ends: [w1(), id(150)],
+                    owner: replica::world_model::End::Second,
+                    audience: Audience::Everyone,
+                },
+            ));
+        }
+        let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
+        w.one(1, 200, w1(), "test:take", tag, none())
+            .expect("taken in the hand");
+        let on = BTreeMap::from([
+            (1, Value::Text(Name::new("place:on").unwrap())),
+            (2, anchor.to_value()),
+        ]);
+        let got = w.one_at((201, 800), w1(), "hands:set-down", Some(tag), on);
+        let held = parent(&w.now(), tag).0;
+        w.run.stop();
+        println!("#8901 set down on {anchor:?}, owned {owned}, far {far}: {got:?}");
+        (got, held)
+    };
+    for far in [false, true] {
+        let (got, held) = down(false, far, tray);
+        assert_eq!(got.err(), Some(gone(tray)), "far {far}");
+        assert_eq!(held, Some(w1()), "far {far}: still in the hand");
+        let (got, _) = down(true, far, tray);
+        assert_ne!(got.err(), Some(gone(tray)), "far {far}: the owner");
+    }
+    let never = id(999);
+    assert_eq!(down(false, false, never).0.err(), Some(gone(never)));
+}
+
+/// The first walker's crew with the second (a carry proposed on the ground, both joined, started) in N2's test world,
+/// with the plank in a closed locker owned by both walkers' Souls when `owned`, and kept private to the second walker
+/// when `private`: the world, its walkers' clients, the crew, and the world as built.
+fn crew_by_a_locker(owned: bool, private: bool) -> (Run, Client, Client, Id, Replica) {
+    let locker = id(150);
+    let mut changes: Vec<_> = built()
+        .into_iter()
+        .filter(|(_, c)| !matches!(c, Change::Create { node, .. } if *node == plank()))
+        .collect();
+    changes.push(create(
+        locker,
+        LOCKER,
+        ground(),
+        Vec3::new(at2().x + 1_350_000, 0, at2().z),
+    ));
+    let mut plank_in = inside(plank(), PLANK, locker, 1);
+    if let Change::Create { fields, .. } = &mut plank_in.1
+        && private
+    {
+        fields.insert(replica::who_may::F_OWNER, w2().to_value());
+        fields.insert(replica::who_may::F_ACCESS, Value::Uint(2));
+    }
+    changes.push(plank_in);
+    if owned {
+        for (who, link) in [(w1(), id(151)), (w2(), id(152))] {
+            changes.push((
+                locker,
+                Change::Link {
+                    link,
+                    ty: Name::new(replica::audience::OWNS).unwrap(),
+                    ends: [who, locker],
+                    owner: replica::world_model::End::Second,
+                    audience: Audience::Everyone,
+                },
+            ));
+        }
+    }
+    let made = world_of(zone_place(), changes);
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
+    cfg.engine = Some((
+        tree_rules(),
+        vec![activity(CARRY, ["test:front", "test:back"])],
+    ));
+    let (run, mut a, mut b) = serve_world(
+        &format!("i8901-crew-{owned}-{private}"),
+        made.frozen(),
+        with_these(),
+        cfg,
+        Mem::with(Vec::new()),
+    );
+    let proposed = a
+        .act(
+            "activity:propose",
+            Some(ground()),
+            p(&[(1, Value::Text(name(&fullname(CARRY))))]),
+        )
+        .expect("proposed");
+    let carry = run.created(&proposed, CARRY);
+    let role = |r: &str| p(&[(1, Value::Text(name(r)))]);
+    a.act("activity:join", Some(carry), role("test:front"))
+        .expect("the front joins");
+    b.act("activity:join", Some(carry), role("test:back"))
+        .expect("the back joins");
+    a.act("activity:start", Some(carry), BTreeMap::new())
+        .expect("started");
+    (run, a, b, carry, made)
+}
+
+/// One act by `c` and its answer: the refusal's name and words.
+fn asked(
+    c: &mut Client,
+    verb: &str,
+    on: Id,
+    args: BTreeMap<u64, Value>,
+) -> Result<(), (String, String)> {
+    let got = c.act(verb, Some(on), args);
+    let words = c.detail().unwrap_or_default();
+    println!(
+        "#8901 {verb} on {}: {got:?} {words}",
+        replica::world_model::show(on)
+    );
+    got.map(|_| ()).map_err(|e| (e, words))
+}
+
+/// #8901, the second path's engine verbs: a crew's `carry:lift` of a plank kept from its Souls in a closed locker is
+/// answered as a thing not in the world, and the plank stays where it is; so is one kept private to another as well,
+/// not `object.private`, which would say it is there. On main the lift was judged on the plank
+/// (`carry-grip-out-of-reach`, "not on the floor its carriers stand on"), and the private one answered
+/// `object.private`. The locker's owners' crew is never so answered.
+#[test]
+fn i8901_a_lift_of_a_hidden_load_is_answered_as_not_there() {
+    let lift = |owned: bool, private: bool| {
+        let (run, mut a, _b, carry, made) = crew_by_a_locker(owned, private);
+        let got = asked(&mut a, "carry:lift", carry, p(&[(1, plank().to_value())]));
+        let on = parent(&run.replay_on(made), plank()).0;
+        run.stop();
+        (got, on)
+    };
+    let (got, on) = lift(false, false);
+    assert_eq!(got.err(), Some(gone(plank())));
+    assert_eq!(on, Some(id(150)), "it stays in the locker");
+    let (got, _) = lift(false, true);
+    assert_eq!(got.err(), Some(gone(plank())), "private and hidden");
+    let (got, _) = lift(true, false);
+    assert_ne!(got.err(), Some(gone(plank())), "the owners' crew");
+}
+
+/// #8901: what a crew's engine acts name, a thing kept from the Soul in a closed container or an id that never was, is
+/// answered alike, in the words a thing not in the world gets: a lift's crew (a hidden plank is no crew either), a
+/// proposal's place, a goal's bay and its load. On main the hidden one was judged (`not-a-carry` and
+/// `child-not-admitted`, naming its kind; a goal's, `seating-off` in this world) while one that never was answered
+/// `activity-missing`, `place-missing` or `goal.load-unknown`: whether a thing is there, told by the answer's name.
+#[test]
+fn i8901_a_hidden_thing_and_one_that_never_was_are_answered_alike() {
+    let (run, mut a, _b, carry, _) = crew_by_a_locker(false, false);
+    let (hidden, never) = (plank(), id(999));
+    let kind = || p(&[(1, Value::Text(name(&fullname(CARRY))))]);
+    let goal = |bay: Id, load: Option<Id>| {
+        let mut g = BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(1))]);
+        if let Some(l) = load {
+            g.insert(3, l.to_value());
+        }
+        g
+    };
+    let mut both =
+        |verb: &str, on: &dyn Fn(Id) -> Id, args: &dyn Fn(Id) -> BTreeMap<u64, Value>| {
+            [hidden, never].map(|t| (t, asked(&mut a, verb, on(t), args(t))))
+        };
+    let all = [
+        both("carry:lift", &|t| t, &|_| p(&[(1, vessel().to_value())])),
+        both("activity:propose", &|t| t, &|_| kind()),
+        both("carry:goal", &|_| carry, &|t| goal(t, None)),
+        both("carry:goal", &|_| carry, &|t| goal(ground(), Some(t))),
+    ];
+    run.stop();
+    for answers in all {
+        for (t, got) in answers {
+            assert_eq!(
+                got.err(),
+                Some(gone(t)),
+                "{}",
+                replica::world_model::show(t)
+            );
+        }
+    }
+}
+
+impl Laid {
+    /// [`Laid::from`] with the closed containers known to the walks too, as `worldd serve` gives them (#8513): a walk
+    /// never goes to, measures to or turns to a thing in one its Soul does not see into.
+    fn closed_walks(made: Replica) -> Laid {
+        let closed = || {
+            let Json::Obj(all) = with_these() else {
+                unreachable!("the entries")
+            };
+            worldd::closed::Closed::of(&all)
+        };
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.lockstep = true;
+        cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+            walkers(town()).map(|mut b| {
+                b.closed = std::sync::Arc::new(closed());
+                b
+            })
+        }));
+        cfg.engine = Some((tree_rules(), Vec::new()));
+        cfg.closed = closed();
+        let rules = Rules {
+            kinds: with_these().into(),
+            moves: Json::Obj(Vec::new()),
+        };
+        let store = Mem::with(Vec::new());
+        let world =
+            answers::start(made.frozen(), rules, store.clone(), cfg).expect("the world starts");
+        let run = Run {
+            world,
+            store,
+            path: std::path::PathBuf::new(),
+        };
+        Laid { run, made, sent: 0 }
+    }
+}
+
+/// #8901, the third path: what the first walker is told, and where the tag ends, when it walks to the second walker's
+/// tag from 10 m off, and meanwhile the second walker picks the tag up and, through a sorting table beside it, puts it
+/// on the shelf of its own closed locker, which the first walker's Soul does not see into. The answer of the walk, and
+/// the tag's parent.
+fn shut_away_mid_walk() -> (Result<(), (String, String)>, Option<Id>) {
+    let verb = "test:walk";
+    let (locker, tag, beside) = (id(150), tags()[1], id(170));
+    let more = vec![
+        create(locker, LOCKER, ground(), spot(2_900_000, 1_400_000)),
+        create(beside, SORTER, ground(), spot(900_000, 1_600_000)),
+        (
+            locker,
+            Change::Link {
+                link: id(151),
+                ty: Name::new(replica::audience::OWNS).unwrap(),
+                ends: [w2(), locker],
+                owner: replica::world_model::End::Second,
+                audience: Audience::Everyone,
+            },
+        ),
+    ];
+    let mut w = Laid::closed_walks(laid_out(false, &[], more));
+    w.one_at(
+        (1, 400),
+        w1(),
+        "test:walk",
+        Some(ground()),
+        point(spot(-10_000_000, 2_200_000)),
+    )
+    .expect("walked 10 m west");
+    let send = |w: &mut Laid, tick: i64, soul: Id, verb: &str, on: Id| {
+        w.sent += 1;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let bytes = intent_bytes(soul, w.sent, verb, Some(on), none());
+        w.run
+            .world
+            .events
+            .send(answers::Event::ArrivalAt {
+                tick,
+                bytes,
+                reply: tx,
+            })
+            .unwrap();
+        rx
+    };
+    let run_to = |w: &mut Laid, tick: i64| {
+        let (done, ran) = std::sync::mpsc::channel();
+        w.run
+            .world
+            .events
+            .send(answers::Event::RunTo { tick, done })
+            .unwrap();
+        ran.recv().unwrap();
+    };
+    let last = |rx: &std::sync::mpsc::Receiver<Vec<u8>>| -> Result<(), (String, String)> {
+        let ends: Vec<_> = rx
+            .try_iter()
+            .filter(|f| answers::progress_of(f).is_none())
+            .collect();
+        assert_eq!(ends.len(), 1, "one final answer");
+        answer_in(&ends[0])
+            .1
+            .map(|_| ())
+            .map_err(|e| (e, detail_in(&ends[0])))
+    };
+    let first = send(&mut w, 401, w1(), verb, tag);
+    let took = send(&mut w, 402, w2(), "test:take", tag);
+    run_to(&mut w, 450);
+    last(&took).expect("the second walker takes its tag");
+    let stowed = send(&mut w, 451, w2(), "test:sort_away", beside);
+    // Run on ten ticks at a time, noting the tick by which each act has its final answer.
+    let (mut put, mut got) = (None, None);
+    let mut tick = 451;
+    while tick < 2_000 && (put.is_none() || got.is_none()) {
+        tick += 10;
+        run_to(&mut w, tick);
+        for (rx, at) in [(&stowed, &mut put), (&first, &mut got)] {
+            if at.is_none()
+                && let Some(f) = rx.try_iter().find(|f| answers::progress_of(f).is_none())
+            {
+                let a = answer_in(&f).1.map(|_| ()).map_err(|e| (e, detail_in(&f)));
+                *at = Some((tick, a));
+            }
+        }
+    }
+    let on = parent(&w.now(), tag).0;
+    w.run.stop();
+    println!(
+        "#8901 {verb} while the tag is shut away: {got:?}; the put {put:?}; the tag on {on:?}"
+    );
+    let ((put_by, put), (got_by, got)) = (put.expect("the put ends"), got.expect("the act ends"));
+    put.expect("put on the locker's shelf");
+    assert!(
+        put_by < got_by,
+        "{verb}: shut away by tick {put_by}, before the act ended at {got_by}"
+    );
+    (got, on)
+}
+
+/// #8901, the third path: a container shut on a thing while a Soul walks to it (the second walker puts it in its own
+/// closed locker). The walk ends refused by the name a walk to a node out of the Soul's copy gets (#8812), saying
+/// nothing of where the thing is. A take cannot be overtaken so: its thing is kept for it while it walks
+/// (`thing-reserved` to the second walker).
+#[test]
+fn i8901_a_thing_shut_away_mid_walk_ends_the_walk_with_a_true_reason() {
+    let (got, on) = shut_away_mid_walk();
+    assert_eq!(on, Some(id(150)), "the tag is in the locker");
+    let (name, words) = got.expect_err("the thing is out of its sight");
+    assert_eq!(name, "node-missing", "{words}");
+    assert_eq!(
+        words,
+        replica::world_model::show(tags()[1]),
+        "no distance, no place"
+    );
+}

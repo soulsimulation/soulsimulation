@@ -428,6 +428,21 @@ fn in_hand<G: Geometry>(geometry: &G, body: Id, thing: Id) -> Option<Result<(), 
     })
 }
 
+/// #8860: how `body` is held in a place of a thing now, as a run or a stage of one begins: the world measures its
+/// arm by it while it is still there ([`replica::host::Held`]). One lookup of the body's place.
+fn held_as<G, R>(w: &World<'_, G, R>, body: Id) -> replica::host::Held {
+    use replica::host::Held;
+    w.places
+        .as_ref()
+        .map_or_else(Held::default, |p| match p.slots.held_by(body) {
+            Some(s) if p.slots.moves(s) => Held::Riding,
+            Some(_) if p.slots.stance(body) == Some(crate::controller::Stance::Stand) => {
+                Held::Standing
+            }
+            _ => Held::Seated,
+        })
+}
+
 /// #8300: the fields a run's effects set, by number, and the values they set them to.
 pub fn sets_of(effects: &[form_runner::Effect]) -> Vec<(u64, replica::encode::Value)> {
     effects
@@ -908,6 +923,8 @@ pub struct Forms {
     /// Runs whose rise a body moving across the stand point holds (P4e), or every exit spot of a standing place
     /// (#7472), asked again each tick.
     rise_way: BTreeSet<RunId>,
+    /// Runs their Soul left (#8853): the rise such a run ends by gives its place up, whatever steps it had ahead.
+    left: BTreeSet<RunId>,
     /// Runs whose rise waits on a way out of a standing place (#7472), named once in [`Forms::waits`], each with when its
     /// wait ends (#7973, [`WAY_OUT_WAIT`]), the words it was named by, and whether its effects were written early.
     blocked: BTreeMap<RunId, (Micros, String, bool)>,
@@ -1519,6 +1536,11 @@ impl Forms {
             self.finish(w, run, name("left"), now);
             return Ok(());
         }
+        // A run that is left acts no more on its thing: a rise it is in, or ends by, gives the place up (#8853).
+        self.left.insert(run);
+        if let Some(p) = w.places.as_mut() {
+            p.slots.rise_stays(body, false);
+        }
         self.wake(w, run, Woke::Leave, now);
         Ok(())
     }
@@ -2092,15 +2114,38 @@ impl Forms {
                 .held_by(body)
                 .filter(|s| *s != node && !p.slots.moves(*s))
         });
+        // #8860: a take of the form's own thing is made from the seat only where a seated body's arm reaches it (it
+        // neither crouches nor stands up there); a lying body always rises for it. Where the world does not measure
+        // the arm (a thing kept from the Soul in a closed container among them), as before.
+        let takes = effects.iter().any(|e| {
+            matches!(
+                e,
+                form_runner::Effect::Take {
+                    what: form_runner::Of::This
+                }
+            )
+        });
+        let held = held_as(w, body);
+        let lies = || {
+            w.places.as_ref().and_then(|p| p.slots.stance(body))
+                == Some(crate::controller::Stance::Lie)
+        };
+        let in_hand = || {
+            let arm = takes
+                .then(|| w.geometry.hand_reach(body, node, None, held))
+                .flatten();
+            match arm {
+                Some(r) => r.reaches(0) && !lies(),
+                None => w.geometry.within_reach(body, node) == Some(true),
+            }
+        };
         let rises_elsewhere = node != body
             && !in_its_slot
             && held_in.is_some()
             && !steps.iter().any(|s| matches!(s, Step::Rise))
             && steps.iter().enumerate().any(|(k, s)| match s {
                 Step::WalkTo { approach, .. } => {
-                    !(*approach
-                        && matches!(steps.get(k + 1), Some(Step::Hand))
-                        && w.geometry.within_reach(body, node) == Some(true))
+                    !(*approach && matches!(steps.get(k + 1), Some(Step::Hand)) && in_hand())
                 }
                 _ => false,
             });
@@ -2425,6 +2470,7 @@ impl Forms {
         let mut runner = Runner::new(steps, node, limits);
         runner.makes(here);
         runner.puts(&effects);
+        runner.held(held);
         let kinds = amounts::kinds_named(w.tree, node, &effects);
         self.runs.insert(
             run,
@@ -3467,6 +3513,16 @@ impl Forms {
                     now,
                 ) {
                     Ok(n) => {
+                        // A run that goes on at the thing it rises from measures from the stand point: its rise ends
+                        // there as before; the last step there, or a bare leave, steps clear of the place (#8853).
+                        let goes_on = !self.left.contains(&run)
+                            && fr.runner.ahead().iter().skip(1).any(|s| match s {
+                                Step::WalkTo { on, .. }
+                                | Step::Move { on, .. }
+                                | Step::Sit { on, .. } => Some(on.unwrap_or(fr.node)) == seated,
+                                _ => false,
+                            });
+                        places.slots.rise_stays(body, goes_on);
                         fr.mv = Some(n);
                         // A rise is a record for viewers, as a move is (P4d D6).
                         if let Some(r) = w.moves.record(n) {
@@ -3703,6 +3759,8 @@ impl Forms {
         let next = &long.stages.list[at + 1];
         fr.runner = Runner::new(next.steps.clone(), fr.node, long.limits);
         fr.runner.puts(&next.effects);
+        // The body may have taken or left a place in the stage before: measured as it is held now (#8860).
+        fr.runner.held(held_as(w, fr.body));
         self.wake(w, run, Woke::Start, now);
     }
 
@@ -3787,6 +3845,7 @@ impl Forms {
         self.landing.remove(&run);
         self.seat_way.remove(&run);
         self.rise_way.remove(&run);
+        self.left.remove(&run);
         self.blocked.remove(&run);
         let Some(fr) = self.runs.get_mut(&run) else {
             return;
