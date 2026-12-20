@@ -806,6 +806,17 @@ fn eden_judging_cost_a_tick() {
         due: GroundDue::default(),
         tick: 0,
     };
+    // Every place as it is registered and offered, in one sum: the same world judged the same way gives the same sum,
+    // so a change to what judging costs can be shown to change none of its answers (#8943).
+    let sum = |w: &World| {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for p in w.slots.every_place() {
+            format!("{p:?} {}", w.slots.no_ground(p.thing, p.place.slot)).hash(&mut h);
+        }
+        h.finish()
+    };
+    eprintln!("eden places as registered: sum {:016x}", sum(&w));
     let every: Vec<PlaceAt> = w.slots.every_place().cloned().collect();
     let on_course = every.iter().filter(|p| w.slots.moves(p.thing)).count();
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
@@ -842,6 +853,7 @@ fn eden_judging_cost_a_tick() {
         ms(slowest),
         ms(all)
     );
+    eprintln!("eden places after the first judging: sum {:016x}", sum(&w));
     // No tick past its bound but by the last place's own lookups, one for each size.
     let sizes = replica::kinds::sizes::Size::ALL.len() as u32;
     assert!(most <= GROUND_LOOKS + sizes, "{most}");
@@ -898,6 +910,7 @@ fn eden_judging_cost_a_tick() {
             ms(median),
             ms(slowest)
         );
+        eprintln!("eden places after the moves {label}: sum {:016x}", sum(&w));
     }
 }
 

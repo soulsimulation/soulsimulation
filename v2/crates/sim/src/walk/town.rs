@@ -4149,6 +4149,11 @@ impl Ground for Grounds<'_> {
         })
     }
 
+    /// A spot is at the point asked, in whole mm ([`Map::spot_for`]).
+    fn stands_where_asked(&self) -> bool {
+        true
+    }
+
     fn passage(&self, node: Id, p: Vec3) -> bool {
         in_passage_indexed(
             self.buildings,
