@@ -4736,3 +4736,159 @@ fn a_thing_selector_with_has_takes_only_things_with_the_field() {
         "{words}"
     );
 }
+
+/// #9048: a ride with one seat that runs, a rider in it and a can in the rider's hand, from the synthetic world: the
+/// seat's run 5 m east and back at 1 m/s, 10 s at each end, laid on the ride as a served world lays it
+/// (`F_SEAT_COURSES`). → the tree, the entries, the rider and the can.
+fn a_rider_holding_a_can() -> (replica::tree::Tree, Json, Id, Id) {
+    use replica::effects::{Actor, Body, Cause, ChangeRec, Effect, Envelope, Rest};
+    use replica::encode::{Value, encode};
+    use replica::schedule::course::{Course, Shape, Station};
+    const S: Micros = 1_000_000;
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let mut facts = replica::rules::json::parse(&generated.text).unwrap();
+    let Json::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    let kind = |r: &str, name: &str, n: u64| {
+        replica::rules::json::parse(&format!(
+            r#"{{"ref":"{r}","hash":"{n:064x}","name":"{name}","form":"point","layer":"solid","door":false,"mesh":false,"slots":1}}"#
+        ))
+        .unwrap()
+    };
+    let (x, z) = (5_000, -6_000);
+    for (key, value) in top.iter_mut() {
+        match (key.as_str(), value) {
+            ("kinds", Json::Arr(a)) => {
+                a.push(kind("test-ride@1", "test:ride", 0x9048_0001));
+                a.push(kind("test-rider@1", "test:rider", 0x9048_0002));
+                a.push(kind("test-can@1", "test:can", 0x9048_0003));
+            }
+            ("things", Json::Arr(a)) => {
+                for t in [
+                    format!(
+                        r#"{{"id":"ride","def":"test-ride@1","ref":"test-ride@1","parent":null,"pose":[{x},0,{z},0],"world":[{x},0,{z},0],"scale_ppm":1000000,"name":"ride","slots":[{{"n":1,"at":[0,450,0],"yaw":0}}]}}"#
+                    ),
+                    format!(
+                        r#"{{"id":"rider","def":"test-rider@1","ref":"test-rider@1","parent":"ride","slot":{{"n":1}},"pose":[0,0,0,0],"world":[{x},450,{z},0],"scale_ppm":1000000,"name":"rider","slots":[{{"n":0,"at":[300,600,200],"yaw":0}}]}}"#
+                    ),
+                    format!(
+                        r#"{{"id":"can","def":"test-can@1","ref":"test-can@1","parent":"rider","slot":{{"n":0}},"pose":[300,600,200,0],"world":[{},1050,{},0],"scale_ppm":1000000,"name":"can"}}"#,
+                        x + 300,
+                        z + 200
+                    ),
+                ] {
+                    a.push(replica::rules::json::parse(&t).unwrap());
+                }
+            }
+            _ => {}
+        }
+    }
+    let imported = import_eden::load(&facts.to_json()).expect("the imported world");
+    let (ride, rider, can) = (
+        imported.nodes["ride"],
+        imported.nodes["rider"],
+        imported.nodes["can"],
+    );
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let mut tree = imported.tree;
+    let course = Course {
+        stations: vec![
+            // the seat's own point in the ride's frame at each end
+            Station {
+                at: Vec3::new(0, 450_000, 0),
+                dwell: 10 * S,
+            },
+            Station {
+                at: Vec3::new(5_000_000, 450_000, 0),
+                dwell: 10 * S,
+            },
+        ],
+        shape: Shape::ThereAndBack,
+        speed: 1_000_000,
+        t0: 0,
+        within: 1_000 * S,
+    };
+    let runs = Value::Map(BTreeMap::from([(1, course.to_value())]));
+    let effect = Effect {
+        envelope: Envelope {
+            sequence: tree.to_state().next,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: replica::world_model::Audience::Everyone,
+            node: ride,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: replica::effects::Change::Set {
+                node: ride,
+                field: replica::schedule::F_SEAT_COURSES,
+                to: runs,
+                by: None,
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(header.hash().to_bytes())),
+        (2, Value::Array(vec![effect.to_value()])),
+    ])))
+    .unwrap();
+    tree.apply(&header, &replica::effects::Part::read(&part).unwrap())
+        .expect("the seat's run laid");
+    let node = |id: Id| tree.node(tree.handle(id).unwrap()).unwrap();
+    let kinds = Json::Obj(vec![(
+        plain(node(ride).kind()).to_owned(),
+        replica::rules::json::parse(r#"{"points":{"by":{"role":"stand","at_mm":[0,0,-800]}},"slots":{"seat":{"admits":"body","at_mm":[0,450,0],"stand":"by"}}}"#).unwrap(),
+    )]);
+    assert_eq!(
+        node(rider).parent(),
+        Some(ride),
+        "the rider in the ride's seat"
+    );
+    assert_eq!(
+        node(can).parent(),
+        Some(rider),
+        "the can in the rider's hand"
+    );
+    (tree, kinds, rider, can)
+}
+
+/// #9048: a thing held by a rider is where the rider's seat runs to, plus its own offset from the rider, as the tree has
+/// that offset: [`node_where`], and so [`running_step`] (which the walk's target, the arm check and the hand step read)
+/// and the `here` index ([`Here::of`], built at the same time). At the run's start the seat is at its still point and
+/// so is the can; 20 s in, at the far end of the run, both are 5 m east, and the can is the rider's place plus its offset.
+#[test]
+fn i9048_a_held_things_place_is_its_riders_plus_its_offset() {
+    let (tree, kinds, rider, can) = a_rider_holding_a_can();
+    let still = |id| world_at(&tree, id).unwrap();
+    let offset = still(can).minus(still(rider)).unwrap();
+    assert_ne!(offset, Vec3::ZERO, "the can is off the rider");
+    for (now, east) in [(0, 0), (20_000_000, 5_000_000)] {
+        let rider_at = node_where(&tree, &kinds, rider, now).unwrap();
+        let can_at = node_where(&tree, &kinds, can, now).unwrap();
+        assert_eq!(
+            rider_at,
+            still(rider).plus(Vec3::new(east, 0, 0)).unwrap(),
+            "the rider {east} µm east of its seat's still point at {now} µs"
+        );
+        assert_eq!(
+            can_at,
+            rider_at.plus(offset).unwrap(),
+            "the can is the rider's place plus its offset at {now} µs"
+        );
+        assert_eq!(
+            running_step(&tree, &kinds, can, now),
+            running_step(&tree, &kinds, rider, now),
+            "the can moves by its rider's step"
+        );
+        let here = Here::of(&tree, &kinds, now);
+        let h = tree.handle(can).unwrap();
+        assert!(
+            here.near(can_at).any(|(c, p)| *c == h && *p == can_at),
+            "the here index places the can where it is at {now} µs"
+        );
+    }
+}
