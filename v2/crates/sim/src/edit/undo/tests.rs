@@ -1269,6 +1269,99 @@ fn an_edit_that_changed_nothing_is_undone_alone_and_never_blocks_the_undos_befor
     );
 }
 
+/// #8380: an edit that changed nothing is told as the creator made it (when, by whom, a `first` of its own), the pages
+/// of what is told step past it to the end, and the limit trims it as it trims any other edit.
+#[test]
+fn an_edit_that_changed_nothing_is_told_paged_past_and_trimmed() {
+    const ROWS: u64 = 90;
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, key, _) = w.furnish(None);
+    let row = Value::Array(vec![
+        Value::Uint(0),
+        Value::Uint(0),
+        Value::Bytes(vec![1; 64]),
+    ]);
+    w.edit(
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: ROWS,
+            to: Value::Array(vec![row.clone()]),
+        }],
+        None,
+    );
+    let same = || {
+        vec![Op::Rows {
+            node: Ref::Node(cr),
+            field: ROWS,
+            rows: vec![row.clone()],
+        }]
+    };
+    // Nothing, nothing again, a change, nothing.
+    for n in 0..4 {
+        if n == 2 {
+            w.set(key, 7, None);
+        } else {
+            let c = w.edit(same(), None);
+            assert!(c.part.effects.is_empty(), "nothing is written");
+        }
+    }
+    let (all, older) = w.history.told(0, 64);
+    assert_eq!(older, 0);
+    let Actor::Creator(me) = w.creator() else {
+        panic!("a creator")
+    };
+    let nothing = &all[0];
+    assert!(nothing.things.is_empty());
+    assert_eq!((nothing.at, nothing.by), (w.at, Some(me)), "when and by whom");
+    assert!(all.iter().all(|e| e.first != 0 && e.by == Some(me)));
+    let firsts: BTreeSet<u64> = all.iter().map(|e| e.first).collect();
+    assert_eq!(firsts.len(), all.len(), "each is told by a `first` of its own");
+    // A page of one at a time reaches the oldest, and never comes back.
+    let (mut before, mut seen) = (0, Vec::new());
+    for _ in 0..all.len() + 2 {
+        let (page, _) = w.history.told(before, 1);
+        let Some(e) = page.first() else { break };
+        assert!(seen.len() < all.len(), "the pages end");
+        seen.push(e.clone());
+        before = e.first;
+    }
+    assert_eq!(seen, all, "each once, the oldest last");
+    // Undone and redone, it is told with its own `first`, when it turned and by whom.
+    let first = all[0].first;
+    w.undo(&mut ok()).expect("undone");
+    let (now, _) = w.history.told(0, 1);
+    assert_eq!((now[0].first, now[0].state), (first, State::Undone));
+    assert_eq!((now[0].turned, now[0].turned_by), (Some(w.at), Some(me)));
+    w.redo().expect("redone");
+    // Edits of nothing alone fill a history to its limit, and the oldest leave.
+    let kept = w.history.kept();
+    let mut w = W::new(kept + 1_000);
+    let (_, cr, _, _) = w.furnish(None);
+    w.edit(
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: ROWS,
+            to: Value::Array(vec![row.clone()]),
+        }],
+        None,
+    );
+    for _ in 0..200 {
+        let rows = vec![Op::Rows {
+            node: Ref::Node(cr),
+            field: ROWS,
+            rows: vec![row.clone()],
+        }];
+        assert!(w.edit(rows, None).part.effects.is_empty());
+    }
+    assert!(w.history.kept() <= kept + 1_000);
+    let (told, older) = w.history.told(0, usize::MAX);
+    assert!(
+        told.len() < 200 && older == 0,
+        "the limit trims edits of nothing: {} kept",
+        told.len()
+    );
+}
+
 // --- What the creator is told (#8862) ---------------------------------------------------------------------------------
 
 #[test]
@@ -1297,8 +1390,9 @@ fn the_kept_edits_say_what_they_did_where_and_what_an_undo_took_back() {
         let reads = planned.checked.reads.iter().map(|(_, id)| *id);
         let before = Before::of(w.live.tree(), reads).closing(w.live.tree(), &closes);
         let c = commit(&mut w.live, &mut w.minter, &planned, &[], w.at).expect("committed");
+        let (at, me) = (w.at, w.creator());
         w.history
-            .record_told(&before, &w.live, &c.part, None, &closes);
+            .record_told(&before, &w.live, &c.part, None, at, me, &closes);
         c
     };
     edit(
