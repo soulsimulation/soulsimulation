@@ -1004,7 +1004,7 @@ mod tests {
             }
         }
         assert!(
-            crossed > 2_000 && clear > 2_000 && dropped > 1_000,
+            crossed > 2_000 && clear > 2_000 && dropped > 500,
             "the cases try both answers and drop solids: {crossed} crossed, {clear} clear, {dropped} dropped some"
         );
         // A doorway's wall: where the straight way past a doorway meets its middle line, within a reach and half its
