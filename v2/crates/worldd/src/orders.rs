@@ -72,6 +72,13 @@ fn available(slots: &Slots, thing: Id) -> bool {
         .any(|p| !slots.full(thing, p.place.slot))
 }
 
+/// #8871: whether nobody can stand at any place of `thing` to take it ([`Slots::no_ground`]): a queue for it would wait
+/// for good, as no place of it is offered until its thing, or what stands in the way, moves.
+fn no_ground_at_all(slots: &Slots, thing: Id) -> bool {
+    let mut of = slots.places_of(thing).peekable();
+    of.peek().is_some() && of.all(|p| slots.no_ground(thing, p.place.slot))
+}
+
 /// `body` is resolved by the authenticated actor's world membership, never taken from the submitted field.
 pub fn accept(b: &mut Bodies, source: &Intent, body: Id, id: Id, now: Micros) -> R<()> {
     accept_with_arrival(b, source, body, id, now, false)
@@ -95,6 +102,14 @@ pub fn accept_with_arrival(
             name: "order-queue-act",
             detail: "a slot's sit or lie".into(),
         });
+    }
+    // #8871: a queue for a thing nobody can stand at to take is refused at once, with the way out, not left to wait.
+    if intent.verb.as_str() == "souls:queue"
+        && let Some(Target::Node(thing)) = intent.target
+        && no_ground_at_all(&b.slots, thing)
+        && let Some(e) = b.slots.ground_refused(body, thing, None)
+    {
+        return Err(e);
     }
     b.town.with_ground(|_, ground| {
         let w = World {
@@ -182,6 +197,12 @@ pub fn step(b: &mut Bodies, now: Micros) -> Vec<(Moved, Vec3)> {
         for slot in changed {
             if available(&b.slots, slot) {
                 b.orders.freed(&w, slot);
+            } else if no_ground_at_all(&b.slots, slot) {
+                // #8871: nobody can stand at any place of it now: each in its line is told so, not left to wait.
+                for body in b.orders.line(slot) {
+                    let (c, name) = (&mut b.runner.controller, sim::slots::PLACE_NO_GROUND);
+                    b.orders.end_by(c, &w, body, name, now);
+                }
             } else {
                 b.orders.taken(&w, slot);
             }

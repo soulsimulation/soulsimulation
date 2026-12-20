@@ -191,16 +191,23 @@ impl World {
 
     /// The part alone: committed and its ground installed.
     fn install(&mut self, name: &str, [x, z]: [i64; 2]) {
-        let (thing, t) = (self.id(name), &mut self.town);
-        let n = t.tree.node(t.tree.handle(thing).unwrap()).unwrap();
-        let place = n.place().unwrap();
+        let thing = self.id(name);
+        self.install_at(thing, |p| Vec3::new(x * 1000, p.y, z * 1000))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// The part alone for `thing`, put where `to` says from where it stands; `Err` when the town refuses it.
+    fn install_at(&mut self, thing: Id, to: impl Fn(Vec3) -> Vec3) -> Result<(), String> {
+        let t = &mut self.town;
+        let n = t.tree.node(t.tree.handle(thing).ok_or("no node")?).ok_or("no node")?;
+        let place = n.place().ok_or("not placed")?;
         let from = Frame {
             node: n.parent().unwrap(),
             slot: n.slot(),
         };
         let pose = Pose {
             frame: from,
-            position: Vec3::new(x * 1000, place.position.y, z * 1000),
+            position: to(place.position),
             orientation: place.orientation,
             support: place.support,
         };
@@ -233,15 +240,20 @@ impl World {
         let part = Part::read(&bytes).unwrap();
         let mut base = t.tree.frozen();
         let (header, versions, basis) = (t.doors.header.clone(), t.versions.clone(), t.basis());
-        let cut = Town::rebuild_on(&mut base, &header, t.ground, &versions, &basis, &part).unwrap();
+        let cut = Town::rebuild_on(&mut base, &header, t.ground, &versions, &basis, &part)
+            .map_err(|e| format!("{e:?}"))?;
         t.install(cut, &part)
-            .unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
+            .map_err(|e| format!("{}: {}", e.name, e.detail))
     }
 
     /// What the clock does after a tick that moved `name`, and the things it files again: those registered again and
     /// those whose places are judged otherwise.
     fn follow(&mut self, name: &str) -> BTreeSet<Id> {
-        let moved = BTreeSet::from([self.id(name)]);
+        self.follow_id(self.id(name))
+    }
+
+    fn follow_id(&mut self, thing: Id) -> BTreeSet<Id> {
+        let moved = BTreeSet::from([thing]);
         let tree = self.town.tree.frozen();
         let mut again = follow(
             &mut self.slots,
@@ -527,14 +539,9 @@ fn only_the_places_by_changed_ground_are_looked_at() {
     assert_eq!(w.slots.on_ground(ground, &cut).len(), 4, "{cut:?}");
 }
 
-/// A floor with 200 places nobody can stand at (#8871): fifty card tables packed close in a walled pen. Judged as on
-/// main, all in one tick, it makes a lookup for each place and each body size; judged as the clock now does, no tick makes more than
-/// [`GROUND_LOOKS`] and one place's own, the answers come within twenty ticks (a second), and they are the same: the
-/// same places not offered, as a world opened again works out.
-#[test]
-// The test times its own ticks to print what they cost; nothing it asserts reads the time.
-#[allow(clippy::disallowed_methods)]
-fn two_hundred_places_without_ground_are_judged_a_bounded_number_a_tick() {
+/// Fifty card tables packed close in a walled pen: 200 places nobody can stand at, registered as a start does and not
+/// yet judged.
+fn pen() -> World {
     let (pitch, half) = (1_740, 840);
     let mut things = Vec::new();
     for j in 0..5_i64 {
@@ -559,7 +566,7 @@ fn two_hundred_places_without_ground_are_judged_a_bounded_number_a_tick() {
     for p in crate::places::register(&mut town, &kinds).0 {
         slots.add(p).unwrap();
     }
-    let mut w = World {
+    World {
         town,
         slots,
         c: Controller::new(),
@@ -568,11 +575,24 @@ fn two_hundred_places_without_ground_are_judged_a_bounded_number_a_tick() {
         ids,
         due: GroundDue::default(),
         tick: 0,
-    };
-    let none = |w: &World| -> BTreeSet<(Id, u64)> {
-        let all = w.slots.every_place().map(|p| (p.thing, p.place.slot));
-        all.filter(|(t, s)| w.slots.no_ground(*t, *s)).collect()
-    };
+    }
+}
+
+/// The places nobody can stand at, as judged so far.
+fn none(w: &World) -> BTreeSet<(Id, u64)> {
+    let all = w.slots.every_place().map(|p| (p.thing, p.place.slot));
+    all.filter(|(t, s)| w.slots.no_ground(*t, *s)).collect()
+}
+
+/// A floor with 200 places nobody can stand at (#8871): the pen. Judged as on main, all in one tick, it makes a lookup
+/// for each place and each body size; judged as the clock now does, no tick makes more than [`GROUND_LOOKS`] and one
+/// place's own, the answers come within twenty ticks (a second), and they are the same: the same places not offered, as
+/// a world opened again works out.
+#[test]
+// The test times its own ticks to print what they cost; nothing it asserts reads the time.
+#[allow(clippy::disallowed_methods)]
+fn two_hundred_places_without_ground_are_judged_a_bounded_number_a_tick() {
+    let mut w = pen();
     let places = w.slots.every_place().count();
     assert_eq!(places, 200);
 
@@ -638,4 +658,205 @@ fn a_thing_on_a_course_is_not_looked_at() {
     );
     assert_eq!(w.due.spent(), 0, "no look");
     assert_eq!(w.offered(), [1, 2, 3, 4]);
+}
+
+/// No place waits for good (#8871): a place keeps its turn however often it, or others, are put in again, so each is
+/// answered within the ticks its turn takes, at least one place a tick. Here one table is moved every tick, its four
+/// places put in again each time, while the other 196 wait their turn behind the first judging of all 200: every place
+/// is still answered within the ticks the 200 took with nothing moving, and then holds its answer.
+#[test]
+fn a_place_keeps_its_turn_while_others_come_and_go() {
+    let mut quiet = pen();
+    quiet.judge_tick(&BTreeSet::new(), true, GROUND_LOOKS);
+    let mut ticks = 1;
+    while !quiet.due.is_empty() {
+        quiet.judge_tick(&BTreeSet::new(), false, GROUND_LOOKS);
+        ticks += 1;
+    }
+    let answered = none(&quiet);
+    assert_eq!(answered.len(), 200);
+
+    let mut w = pen();
+    let busy = BTreeSet::from([w.id("t00")]);
+    w.judge_tick(&BTreeSet::new(), true, GROUND_LOOKS);
+    for _ in 1..ticks {
+        w.judge_tick(&busy, false, GROUND_LOOKS);
+    }
+    assert_eq!(none(&w), answered, "every place answered within {ticks} ticks");
+    assert!(!w.due.is_empty(), "the busy table is due again");
+    for _ in 0..ticks {
+        w.judge_tick(&busy, false, GROUND_LOOKS);
+        assert_eq!(none(&w), answered);
+    }
+}
+
+/// Every `souls-entry/1` file under `dir`: its kind, its text and the text read.
+fn entries_in(dir: &std::path::Path, out: &mut Vec<(String, String, Json)>) {
+    let mut paths: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    paths.sort();
+    for p in paths {
+        if p.is_dir() {
+            entries_in(&p, out);
+        } else if p.extension().is_some_and(|x| x == "json") {
+            let text = std::fs::read_to_string(&p).unwrap();
+            let Ok(v) = json::parse(&text) else { continue };
+            if v.get("format").and_then(Json::str) == Some("souls-entry/1")
+                && let Some(k) = v.get("kind").and_then(Json::str)
+            {
+                out.push((k.to_owned(), text, v.clone()));
+            }
+        }
+    }
+}
+
+/// The cost on the clock's thread in Eden 2026 (#8871), as a served world starts it: its facts through the courses
+/// step with the library's entries (`content/kinds`), a walk map for every body size, its places registered and the
+/// things on a course set moving. Two measures, release build, one thread:
+///
+/// - **The first tick.** As on main: every place looked at in one tick, a thing on a course too. Now: tick after tick
+///   until none waits, each tick's time and lookups.
+/// - **Moves.** 25 things with places and 25 without, each moved 100 mm and back by one part, followed and judged as
+///   the clock does: the time of each tick until none waits, and how many ticks that took.
+///
+/// Rides that run their seats with a cabin are not set running here (a served world reads them from its seed): their
+/// places are looked at as any, so this counts more than a served world would.
+///
+/// `EDEN_FACTS=<file> cargo test -p worldd --release --lib eden_judging -- --ignored --nocapture` from `v2/`; the file
+/// is Eden's export with its map (`node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json`).
+#[test]
+#[ignore = "a measure: needs the generated Eden 2026 facts file"]
+#[allow(clippy::disallowed_methods)]
+fn eden_judging_cost_a_tick() {
+    use crate::places::ground_at;
+    use std::time::{Duration, Instant};
+    let path = std::env::var("EDEN_FACTS").unwrap_or_else(|_| {
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../.local/import-eden/eden-2026.facts.json"
+        )
+        .into()
+    });
+    let text = std::fs::read_to_string(&path).expect("Eden's facts");
+    let mut found = Vec::new();
+    entries_in(
+        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds")),
+        &mut found,
+    );
+    let kinds: Vec<(String, Json)> = found.iter().map(|(k, _, v)| (k.clone(), v.clone())).collect();
+    let texts: Vec<(String, String)> = found.iter().map(|(k, t, _)| (k.clone(), t.clone())).collect();
+    let prepared = crate::courses::facts(&text, &kinds, |_| {}).expect("the courses step");
+    let im = import_eden::load_with(&prepared, &texts).expect("Eden loads");
+    let ids: BTreeMap<String, Id> = im.nodes.iter().map(|(n, i)| (n.clone(), *i)).collect();
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let doors = sim::links::Doors::new(header, im.rules, im.tree.to_state().next);
+    let mut town = Town::new(im.tree, im.nodes["ground"], doors).unwrap();
+    let standard = replica::kinds::sizes::Size::Standard;
+    let others = replica::kinds::sizes::Size::ALL.into_iter().filter(|s| *s != standard);
+    town.prepare_classes(others).unwrap();
+    town.set_entry(Vec3::ZERO);
+    let mut slots = Slots::new();
+    for p in crate::places::register(&mut town, &kinds).0 {
+        slots.add(p).unwrap();
+    }
+    let ground = town.ground;
+    let mut on_ground = Vec::new();
+    for &c in town.tree.children(town.tree.handle(ground).unwrap()).unwrap_or(&[]) {
+        let n = town.tree.node(c).unwrap();
+        on_ground.push(n.id());
+        let course = n.fields().get(&replica::schedule::F_COURSE);
+        if let Some(course) = course.and_then(replica::schedule::course::Course::read) {
+            let home = course.stations.first().map_or(Vec3::ZERO, |s| s.at);
+            slots.moving(n.id(), &course, home).unwrap();
+        }
+    }
+    let mut w = World {
+        town,
+        slots,
+        c: Controller::new(),
+        entries: Json::Obj(kinds.clone()),
+        kinds,
+        ids,
+        due: GroundDue::default(),
+        tick: 0,
+    };
+    let every: Vec<PlaceAt> = w.slots.every_place().cloned().collect();
+    let on_course = every.iter().filter(|p| w.slots.moves(p.thing)).count();
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+
+    // The first tick as on main: every place looked at, those on a course too.
+    let started = Instant::now();
+    let nothing = every.iter().filter(|p| ground_at(&mut w.town, p) == crate::places::Ground::Nothing).count();
+    let main_first = started.elapsed();
+
+    // Now: tick after tick until none waits.
+    let (mut ticks, mut slowest, mut most, mut all) = (0, Duration::ZERO, 0, Duration::ZERO);
+    let mut first = true;
+    while first || !w.due.is_empty() {
+        let started = Instant::now();
+        w.judge_tick(&BTreeSet::new(), std::mem::take(&mut first), GROUND_LOOKS);
+        let took = started.elapsed();
+        (slowest, all, most, ticks) = (slowest.max(took), all + took, most.max(w.due.spent()), ticks + 1);
+    }
+    eprintln!(
+        "eden first tick: {} places ({on_course} on a course, {nothing} without ground for any size); as on main \
+         {:.1} ms in one tick; now {ticks} ticks ({:.2} s of world time), at most {most} lookups and {:.2} ms in a \
+         tick, {:.1} ms in all",
+        every.len(),
+        ms(main_first),
+        f64::from(ticks) * 0.05,
+        ms(slowest),
+        ms(all)
+    );
+    // No tick past its bound but by the last place's own lookups, one for each size.
+    let sizes = replica::kinds::sizes::Size::ALL.len() as u32;
+    assert!(most <= GROUND_LOOKS + sizes, "{most}");
+
+    // Moves: 25 things with places and 25 without, spread over the ground's children, 100 mm and back.
+    let with: BTreeSet<Id> = w.slots.every_place().map(|p| p.thing).collect();
+    let pick = |has: bool| -> Vec<Id> {
+        let of: Vec<Id> = on_ground
+            .iter()
+            .copied()
+            .filter(|t| with.contains(t) == has && !w.slots.moves(*t))
+            .collect();
+        let step = (of.len() / 25).max(1);
+        of.into_iter().step_by(step).take(25).collect()
+    };
+    for (label, things) in [("with places", pick(true)), ("without places", pick(false))] {
+        let (mut firsts, mut slowest, mut most_ticks, mut most) = (Vec::new(), Duration::ZERO, 0, 0);
+        for thing in &things {
+            for dx in [100_000, -100_000] {
+                if w.install_at(*thing, |p| Vec3::new(p.x + dx, p.y, p.z)).is_err() {
+                    continue;
+                }
+                let started = Instant::now();
+                let moved = BTreeSet::from([*thing]);
+                let tree = w.town.tree.frozen();
+                let again = follow(&mut w.slots, &mut w.town, &w.c, &tree, &w.entries, &moved);
+                w.judge_tick(&again, false, GROUND_LOOKS);
+                let took = started.elapsed();
+                firsts.push(took);
+                (slowest, most) = (slowest.max(took), most.max(w.due.spent()));
+                let mut n = 1;
+                while !w.due.is_empty() {
+                    let started = Instant::now();
+                    w.judge_tick(&BTreeSet::new(), false, GROUND_LOOKS);
+                    (slowest, most, n) = (slowest.max(started.elapsed()), most.max(w.due.spent()), n + 1);
+                }
+                most_ticks = most_ticks.max(n);
+            }
+        }
+        firsts.sort();
+        let median = firsts.get(firsts.len() / 2).copied().unwrap_or_default();
+        eprintln!(
+            "eden moves, {label}: {} moves; the move's tick median {:.3} ms; any tick at most {:.2} ms and {most} \
+             lookups; at most {most_ticks} ticks until none waits",
+            firsts.len(),
+            ms(median),
+            ms(slowest)
+        );
+    }
 }
