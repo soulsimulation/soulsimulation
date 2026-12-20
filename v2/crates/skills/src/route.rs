@@ -230,9 +230,6 @@ pub struct Route {
     names: Option<Id>,
     /// The bodies it gave way to that did not pass: not given way to again while they stay near.
     vain: Vec<Id>,
-    /// #8875: the bodies it stepped aside for on its way to a link taken in turns, rather than give way where it stood:
-    /// not stepped aside for again while they stay near (a second hold gives way, bounded as that is).
-    stepped: Vec<Id>,
     /// Each body near, where it was first seen since it came near.
     seen: Vec<(Id, Vec3)>,
     /// The line of the ground edge it slid along lately, and the ticks it is still taken to be there.
@@ -308,7 +305,6 @@ impl Route {
             giving: None,
             names: None,
             vain: Vec::new(),
-            stepped: Vec::new(),
             seen: Vec::new(),
             slide: None,
             short: false,
@@ -1327,7 +1323,6 @@ impl Skill for Route {
             };
         }
         self.vain.retain(|id| near.iter().any(|n| n.id == *id));
-        self.stepped.retain(|id| near.iter().any(|n| n.id == *id));
         let was = std::mem::take(&mut self.seen);
         self.seen = near
             .iter()
@@ -1596,7 +1591,7 @@ impl Skill for Route {
         // Back from a step back: a way round the body it stepped back from, from here (never back again).
         if self.detour.is_none()
             && let Some(b) = self.retry.take()
-            && let Some((s, false, exit)) = self.way_round(host, (p, aim), b, &near, wait, false, space)
+            && let Some((s, false, exit)) = self.way_round(host, (p, aim), b, &near, wait, space)
         {
             self.detour = Some((s, self.leg, DETOUR_TICKS));
             self.exit = exit;
@@ -1637,7 +1632,7 @@ impl Skill for Route {
                     self.blocked += 1;
                     if self.blocked >= DETOUR_AFTER {
                         self.blocked = 0;
-                        let way = self.way_round(host, (p, aim), *b, &near, wait, false, space);
+                        let way = self.way_round(host, (p, aim), *b, &near, wait, space);
                         // No way round it from here, it came head-on (it has come toward this one since it
                         // was first seen near: one that never moved, or stands ahead going the same way, is not
                         // coming through), and the two are alone (no third body in reach: a crowd is the
@@ -1661,20 +1656,7 @@ impl Skill for Route {
                             && !queued(&*host, b.id)
                             && self.giving.is_none()
                             && !self.vain.contains(&b.id);
-                        // #8875: one on its way to a link taken in turns finds no way round that does not close on
-                        // its link, which a body met head-on by it seldom leaves. Before it gives way where it stands
-                        // (the other then passes it one radius off), it steps aside beside the other where the ground
-                        // is there, though that leads away from its link for a moment; its mark stays, so it keeps its
-                        // turn. Once for each body while that one stays near, so nobody is sent round for ever.
-                        let aside = (gives && wait && !self.stepped.contains(&b.id))
-                            .then(|| self.way_round(host, (p, aim), *b, &near, wait, true, space))
-                            .flatten()
-                            .filter(|(_, back, _)| !back);
-                        if let Some((s, _, _)) = aside {
-                            self.stepped.push(b.id);
-                            self.detour = Some((s, self.leg, DETOUR_TICKS));
-                            (self.exit, self.yielding, self.backs) = (None, None, None);
-                        } else if gives {
+                        if gives {
                             self.giving = Some((b.id, 0, 0));
                         } else if let Some((s, back, exit)) = way {
                             // #7557: stepping back again from the same body at rest on its last leg, no nearer its
@@ -1764,9 +1746,7 @@ impl Route {
     /// straight walk from `p` reaches (`Ask::Toward` answers it itself): first on the side away from `b`, then the
     /// other, each one, two and three passes out (A2-2). Else sideways along a row, past its end; else, boxed in, in two
     /// legs through an opening in the row ahead; else a step back. The second value says it is a step back, the third is
-    /// a way out's second point (#7456). A walker on its way to wait its turn (`wait`) takes only a point beside `b`
-    /// that closes on its aim, unless it steps `aside` for one met head-on (#8875): then any point beside `b`.
-    #[allow(clippy::too_many_arguments)]
+    /// a way out's second point (#7456).
     fn way_round(
         &self,
         host: &mut dyn Host,
@@ -1774,7 +1754,6 @@ impl Route {
         blocker: Near,
         near: &[Near],
         wait: bool,
-        aside: bool,
         spacing: impl Fn(&Near) -> i64 + Copy,
     ) -> Option<(Vec3, bool, Option<Vec3>)> {
         let body = host.body();
@@ -1803,7 +1782,7 @@ impl Route {
                     b.z + side * r[1] * k * pass / l + d[1] * pass / 2 / l,
                 );
                 // A walker on its way to wait its turn keeps closing on its link: a way round never takes it back.
-                if !clear_to(p, s) || (wait && !aside && len([aim.x - s.x, aim.z - s.z]) >= l) {
+                if !clear_to(p, s) || (wait && len([aim.x - s.x, aim.z - s.z]) >= l) {
                     continue;
                 }
                 match host.ask(&Ask::Toward { from: body, to: s }) {
