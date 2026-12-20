@@ -282,8 +282,8 @@ jobs:
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --no-self-update
           cargo --version
-      # Every v2 leg restores the one cache (about 7.6 GB of the repo's 10 GB, so no cache per leg); only the rust leg,
-      # which builds most of the workspace's dependencies, saves it, on a miss, after its checks (below). Not the worldd
+      # Every v2 leg restores the one cache (about 8 to 10 GB of the repo's 10 GB, so no cache per leg); only the rust
+      # leg, which builds most of the workspace's dependencies, saves it, on main and on a miss, after its checks (below). Not the worldd
       # and tools facts legs: they build only in release, which the cache (debug builds) holds none of, and its 9 GB took
       # them 3 to 7 minutes to restore for nothing (#7648).
       - name: Restore cargo cache
@@ -534,7 +534,9 @@ jobs:
           SAVES: ${{ matrix.kind == 'v2' && matrix.leg == 'rust' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
         run: |
           df -h /
-          du -sh v2/target/* v2/target/debug/* 2>/dev/null || true
+          # Two calls: in one, GNU du counts v2/target/debug in its first argument and then skips every path under it.
+          du -sh v2/target/* 2>/dev/null || true
+          du -sh v2/target/debug/* 2>/dev/null || true
           # A leg that saves drops cargo's incremental state first: a fresh checkout rebuilds the workspace's own
           # crates whatever it says, and the next restore would carry it on into every leg.
           if [ "$SAVES" = true ]; then rm -rf v2/target/debug/incremental; df -h /; fi
