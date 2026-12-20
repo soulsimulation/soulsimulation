@@ -3312,7 +3312,7 @@ impl Bodies {
             }
             // A refusal of one body's input is the controller's and leaves the others going; its walk ends by name.
             // A skill that panics is ended by K11's wrapper in the runner (`unit-panicked`); the tick goes on.
-            let order_lines = crate::orders::step(self, at);
+            let order_lines = crate::orders::step(self, at, world.map(|w| w.tree));
             self.wind_step(at);
             self.step_back_now();
             let mut planned = std::mem::take(&mut self.planned);

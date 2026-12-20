@@ -279,8 +279,13 @@ fn approaches(b: &mut Bodies, now: Micros) -> (BTreeMap<Id, Approach>, Vec<(Move
 }
 
 /// Seat events wake the queue; its skills run before this tick's one controller step. Returns the lines its
-/// approaches asked of the planner.
-pub fn step(b: &mut Bodies, now: Micros) -> Vec<(Moved, Vec3)> {
+/// approaches asked of the planner. `world`, the world's tree as it is now, is what the closed kinds' rule is asked of
+/// (#9020), as a waiting sit's is; without it, the town's.
+pub fn step(
+    b: &mut Bodies,
+    now: Micros,
+    world: Option<&replica::tree::Tree>,
+) -> Vec<(Moved, Vec3)> {
     let (approaches, asked) = approaches(b, now);
     let changed = b.slots.changes();
     // A climb out of a seat (E11d) is seen as the body's own motion; its record is not kept here.
@@ -291,7 +296,8 @@ pub fn step(b: &mut Bodies, now: Micros) -> Vec<(Moved, Vec3)> {
             slots: &b.slots,
             approaches: &approaches,
             closed: &b.closed,
-            tree,
+            // #9020: the town's tree is its ground's; a closed container is a node of the world's.
+            tree: world.unwrap_or(tree),
         };
         for slot in changed {
             if available(&b.slots, slot) {
