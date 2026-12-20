@@ -60,6 +60,8 @@ struct World {
     ids: BTreeMap<String, Id>,
     /// The places still to be judged, and the clock's tick.
     due: GroundDue,
+    /// #8933: the things this tick's intents name.
+    asked: BTreeSet<Id>,
     tick: i64,
 }
 
@@ -139,6 +141,7 @@ impl World {
             kinds,
             ids,
             due: GroundDue::default(),
+            asked: BTreeSet::new(),
             tick: 0,
         };
         w.judge(&BTreeSet::new(), true);
@@ -179,6 +182,7 @@ impl World {
             &self.entries,
             things,
             every,
+            &self.asked,
             &mut self.due,
         )
     }
@@ -577,6 +581,7 @@ fn pen() -> World {
         kinds,
         ids,
         due: GroundDue::default(),
+        asked: BTreeSet::new(),
         tick: 0,
     }
 }
@@ -804,6 +809,7 @@ fn eden_judging_cost_a_tick() {
         kinds,
         ids,
         due: GroundDue::default(),
+        asked: BTreeSet::new(),
         tick: 0,
     };
     let every: Vec<PlaceAt> = w.slots.every_place().cloned().collect();
@@ -953,4 +959,78 @@ fn a_thing_read_again_every_tick_does_not_hold_the_front() {
         ticks += 1;
     }
     assert_eq!(w.offered(), [0_u64; 0], "still shut in");
+}
+
+/// #8933: a place of a thing asked for does not wait its turn. A bench shut in by a crate is judged so; 80 places of 20
+/// tables out in the open are due before it, as at a start, with 4 lookups a tick. Then the crate is taken away: the
+/// ground before the bench is cut again and the bench is due at the back. While it waits it still says nobody can stand
+/// there, with a way out that is no longer true. Once an intent names the bench, the same tick reads its places again
+/// and judges them, as their turn would have: both are offered, from where a start reads them. And the other way: the
+/// crate is set down before it again, the bench waits behind the tables once more still offered, and asked for it is
+/// told that nobody can stand there.
+#[test]
+fn a_place_of_a_thing_asked_for_does_not_wait_its_turn() {
+    let mut things = alcove(900);
+    things.push(bench([0, 450], 0));
+    things.push(wall("crate", [0, 1_700], [800, 900]));
+    for i in 0..20_i64 {
+        let name: &'static str = Box::leak(format!("b{i:02}").into_boxed_str());
+        things.push(table_named(name, [-14_000 + i * 1_400, -12_000], 0));
+    }
+    let mut w = World::new(&things);
+    let it = w.id("it");
+    assert_eq!(w.offered(), [0_u64; 0], "shut in");
+    let open: Vec<(Id, u64)> = w
+        .slots
+        .every_place()
+        .filter(|p| p.thing != it)
+        .map(|p| (p.thing, p.place.slot))
+        .collect();
+    assert_eq!(open.len(), 80);
+    let none = BTreeSet::new();
+    for (case, to, stale, truly) in [
+        ("the crate taken away", [0, 9_000], vec![], vec![1, 2]),
+        (
+            "the crate set down before it",
+            [0, 1_700],
+            vec![1, 2],
+            vec![],
+        ),
+    ] {
+        // The tables' places are due first, as at a start; then the ground by the bench changes.
+        for (t, s) in &open {
+            w.due.add((*t, *s), false, true);
+        }
+        w.install("crate", to);
+        w.judge_tick(&none, false, 4);
+        assert!(w.due.waits(it), "{case}: the bench waits its turn");
+        assert_eq!(w.offered(), stale, "{case}: while it waits, its old answer");
+        // Nobody asks for it: it goes on waiting.
+        w.judge_tick(&none, false, 4);
+        assert!(w.due.waits(it) && w.offered() == stale, "{case}: not asked");
+        // An intent names it: judged in that tick, whatever the tick has left.
+        w.asked = BTreeSet::from([it]);
+        let again = w.judge_tick(&none, false, 4);
+        w.asked.clear();
+        println!(
+            "#8933: {case}: asked for, the bench offers {:?} (it waited with {stale:?}); {} lookups that tick",
+            w.offered(),
+            w.due.spent()
+        );
+        assert_eq!(again, BTreeSet::from([it]), "{case}: its answer changed");
+        assert!(!w.due.waits(it), "{case}: it waits no more");
+        assert_eq!(w.offered(), truly, "{case}: the true answer");
+        assert_eq!(
+            w.slots.ground_refused(nobody(), it, None).is_some(),
+            truly.is_empty(),
+            "{case}: refused only where nobody can stand"
+        );
+        assert!(
+            !w.due.is_empty(),
+            "{case}: the others still wait their turn"
+        );
+        // The rest are judged in their turn, and the world is as a start reads it.
+        w.judge(&none, false);
+        as_a_start_reads(&w);
+    }
 }

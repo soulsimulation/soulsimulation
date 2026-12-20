@@ -393,6 +393,29 @@ impl GroundDue {
         Some((key, self.due.remove(&key)?.1))
     }
 
+    /// #8933: whether a place of `thing` waits its turn.
+    pub fn waits(&self, thing: Id) -> bool {
+        self.due
+            .range((thing, 0)..=(thing, u64::MAX))
+            .next()
+            .is_some()
+    }
+
+    /// #8933: takes out the first place of one of `things` that waits and is not in `but`, whatever its turn.
+    fn take_of(
+        &mut self,
+        things: &BTreeSet<Id>,
+        but: &BTreeSet<(Id, u64)>,
+    ) -> Option<((Id, u64), Due)> {
+        let key = things.iter().find_map(|t| {
+            let mut of = self.due.range((*t, 0)..=(*t, u64::MAX));
+            of.find(|(k, _)| !but.contains(k)).map(|(k, _)| *k)
+        })?;
+        let (turn, why) = self.due.remove(&key)?;
+        self.order.remove(&turn);
+        Some((key, why))
+    }
+
     /// Gives `tick` `looks` walk map lookups for judging, the first time it is asked for that tick; later calls of the
     /// same tick share what is left.
     pub fn at_tick(&mut self, tick: i64, looks: u32) {
@@ -437,6 +460,9 @@ impl GroundDue {
 /// changes, so a run from the same start, fed the same inputs at the same ticks, judges the same places at the same
 /// ticks. A world opened again starts a new run: each place is offered, as if somebody could stand at it, until its turn
 /// comes.
+///
+/// #8933: the places of the things in `asked` (those this tick's intents name) do not wait: they are judged first, by
+/// the same rule, beyond the tick's lookups if need be, and what they cost is taken from what the tick has left.
 #[allow(clippy::too_many_arguments)]
 pub fn judge_ground(
     slots: &mut Slots,
@@ -446,9 +472,9 @@ pub fn judge_ground(
     entries: &Json,
     things: &BTreeSet<Id>,
     every: bool,
+    asked: &BTreeSet<Id>,
     due: &mut GroundDue,
 ) -> BTreeSet<Id> {
-    use crate::places::{Ground, ground_looked};
     let cut = town.take_recut();
     if every {
         for p in slots.every_place() {
@@ -467,73 +493,135 @@ pub fn judge_ground(
     let mut out = BTreeSet::new();
     let mut read = BTreeSet::new();
     let mut spent = due.spent;
-    while spent < due.looks {
-        let Some(((thing, slot), why)) = due.next() else {
+    let mut w = Judging {
+        slots,
+        town,
+        c,
+        tree,
+        entries,
+        due,
+        read: &mut read,
+        out: &mut out,
+        spent: &mut spent,
+    };
+    // #8933: a place of a thing asked for this tick is judged now, by the same rule, whatever its turn and whatever
+    // the tick has left: an answer about it never rests on a mark it waits to have judged again. Each once: one a cut
+    // would put in again is judged as by that cut here.
+    let mut once = BTreeSet::new();
+    while !asked.is_empty() {
+        let Some((key, why)) = w.due.take_of(asked, &once) else {
+            break;
+        };
+        once.insert(key);
+        let why = Due {
+            by_cut: why.by_cut || why.cut_after,
+            front: false,
+            cut_after: false,
+            ..why
+        };
+        w.judge(key, why, false);
+    }
+    while *w.spent < w.due.looks {
+        let Some((key, why)) = w.due.next() else {
             break;
         };
         // A cut while it waited at the front: due again at the back for that.
         if why.cut_after {
-            due.add((thing, slot), true, false);
+            w.due.add(key, true, false);
         }
-        let before = spent;
-        let Some(at) = slots.place_in(thing, slot).cloned() else {
-            continue;
+        if !w.judge(key, why, true) {
+            break;
+        }
+    }
+    due.spent = spent;
+    out
+}
+
+/// What [`judge_ground`] judges with.
+struct Judging<'a> {
+    slots: &'a mut Slots,
+    town: &'a mut sim::walk::town::Town,
+    c: &'a sim::controller::Controller,
+    tree: &'a Tree,
+    entries: &'a Json,
+    due: &'a mut GroundDue,
+    /// The things read again whole in this call.
+    read: &'a mut BTreeSet<Id>,
+    out: &'a mut BTreeSet<Id>,
+    spent: &'a mut u32,
+}
+
+impl Judging<'_> {
+    /// Judges one place, due for `why`. With `bounded`, a read again whole that the tick cannot pay for is put back
+    /// at the front for the next tick, and this is `false`: the tick judges no more.
+    fn judge(&mut self, (thing, slot): (Id, u64), why: Due, bounded: bool) -> bool {
+        use crate::places::{Ground, ground_looked};
+        let before = *self.spent;
+        let Some(at) = self.slots.place_in(thing, slot).cloned() else {
+            return true;
         };
         // On a course: offered as its course offers it, never looked at.
-        if slots.moves(thing) {
-            if slots.set_ground(thing, slot, true) {
-                out.insert(thing);
+        if self.slots.moves(thing) {
+            if self.slots.set_ground(thing, slot, true) {
+                self.out.insert(thing);
             }
-            continue;
+            return true;
         }
-        let (mut ground, n) = ground_looked(town, &at);
-        spent = spent.saturating_add(n);
+        let (mut ground, n) = ground_looked(self.town, &at);
+        *self.spent = self.spent.saturating_add(n);
         if why.by_cut
-            && !read.contains(&thing)
-            && !slots.withheld(thing)
-            && (slots.no_ground(thing, slot) || ground == Ground::Nothing)
-            && !boards(tree, entries, thing, None)
+            && !self.read.contains(&thing)
+            && !self.slots.withheld(thing)
+            && (self.slots.no_ground(thing, slot) || ground == Ground::Nothing)
+            && !boards(self.tree, self.entries, thing, None)
         {
-            let all: Vec<u64> = slots.places_of(thing).map(|p| p.place.slot).collect();
+            let all: Vec<u64> = self.slots.places_of(thing).map(|p| p.place.slot).collect();
             let places = u32::try_from(all.len()).unwrap_or(u32::MAX);
             let cost = READ_AGAIN_LOOKS.saturating_add(places);
             // What the tick cannot pay for begins the next one, unless it is the tick's first.
-            if before > 0 && before.saturating_add(cost) > due.looks {
+            if bounded && before > 0 && before.saturating_add(cost) > self.due.looks {
                 let why = Due {
                     cut_after: false,
                     ..why
                 };
-                due.put_first((thing, slot), why);
-                break;
+                self.due.put_first((thing, slot), why);
+                return false;
             }
-            read.insert(thing);
-            let again =
-                read_where_they_rest(slots, town, c, tree, entries, BTreeSet::from([thing]));
-            spent = spent.saturating_add(cost);
+            self.read.insert(thing);
+            let again = read_where_they_rest(
+                self.slots,
+                self.town,
+                self.c,
+                self.tree,
+                self.entries,
+                BTreeSet::from([thing]),
+            );
+            *self.spent = self.spent.saturating_add(cost);
             if again.contains(&thing) {
-                out.insert(thing);
+                self.out.insert(thing);
                 for s in all.into_iter().rev().filter(|s| *s != slot) {
-                    due.first((thing, s), why.start);
+                    self.due.first((thing, s), why.start);
                 }
-                let Some(at) = slots.place_in(thing, slot).cloned() else {
-                    continue;
+                let Some(at) = self.slots.place_in(thing, slot).cloned() else {
+                    return true;
                 };
-                let (g, n) = ground_looked(town, &at);
-                (ground, spent) = (g, spent.saturating_add(n));
+                let (g, n) = ground_looked(self.town, &at);
+                (ground, *self.spent) = (g, self.spent.saturating_add(n));
             }
         }
         let some = match ground {
             Ground::Found | Ground::Unknown => true,
             // Not looked at for a boarding: it stays as it was.
-            Ground::Nothing if !why.start && boards(tree, entries, thing, Some(slot)) => continue,
+            Ground::Nothing if !why.start && boards(self.tree, self.entries, thing, Some(slot)) => {
+                return true;
+            }
             Ground::Nothing => false,
         };
-        if slots.set_ground(thing, slot, some) {
-            out.insert(thing);
+        if self.slots.set_ground(thing, slot, some) {
+            self.out.insert(thing);
         }
+        true
     }
-    due.spent = spent;
-    out
 }
 
 /// Whether `thing`'s place in `slot` (with none, any place of it) has a boarding reach by its entry (#8794).

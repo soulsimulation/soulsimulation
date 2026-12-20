@@ -464,7 +464,12 @@ came (`edit_places::GroundDue`) and are judged a few a tick, the rest in the nex
 last answer, and none is judged by a weaker rule. A place keeps its turn however often it is put in again, and one put
 at the front with its thing's read again is never read again from there, so each is answered within the ticks its turn
 takes. A run from the same start, fed the same inputs at the same ticks, judges the same places at the same ticks. A
-world opened again starts a new run: each place is offered, as if somebody could stand at it, until its turn comes. A
+world opened again starts a new run: each place is offered, as if somebody could stand at it, until its turn comes.
+**A place asked for does not wait** (#8933): the places of a thing that an intent starting this tick names (a form, a
+sit, a lie or a walk at any rank, an order at its intake) are judged first, by the same rule, beyond the tick's
+lookups if need be, and what they cost is taken from what the tick has left. So an answer about a named thing never
+rests on an answer its place waits to have judged again. An intent that names no thing (a seat by kind, a bare act
+word) still picks among the places as they are marked, and so does what a view lists as offered. A
 place whose thing moves on a course is never looked at. A queue for a thing nobody can stand at any place of is refused `place-no-ground` at once,
 and one already in its line when the last place loses its ground ends so (`worldd::orders`), not left to wait.
 
