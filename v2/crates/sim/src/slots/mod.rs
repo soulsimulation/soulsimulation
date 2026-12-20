@@ -1447,6 +1447,15 @@ pub struct Slots {
     /// ([`crate::ground::SQUARE`]) within [`GROUND_NEAR`] of where a walk to one ends. So ground cut again gives the
     /// places on it with one lookup a square ([`Slots::on_ground`]).
     by_ground: BTreeMap<(Id, (i32, i32)), BTreeSet<Key>>,
+    /// #9016: how far the world's clock has got, the start of the newest tick due, given by the world each tick
+    /// ([`Slots::set_clock`]). A restarted world runs the ticks it owes, each at its own past start: whether a seat or
+    /// a thing on a course stands at a stop, for a rise, a board or a leave, is judged where the clock has it
+    /// ([`Slots::judged`]), never at an owed tick's start.
+    newest_due: Option<Micros>,
+    /// #9016: the clock's time when a judgement read it past the tick's start: told to the recorder as the tick's
+    /// `Late` input ([`Slots::counted_late`]), so a replay judges at the same time; 0 when none was (a clock past a
+    /// tick's start is past 0). Atomic, so a judgement keeps it through `&self` wherever the slots are read.
+    counted_late: std::sync::atomic::AtomicI64,
 }
 
 /// How far from where a walk to a place ends ground cut again has the place judged again, µm (#8794): beyond a step clear
@@ -1471,6 +1480,30 @@ fn ground_of(at: &PlaceAt) -> BTreeSet<(Id, (i32, i32))> {
 impl Slots {
     pub fn new() -> Slots {
         Slots::default()
+    }
+
+    /// #9016: how far the world's clock has got for the tick about to run (`None`: no further than its start).
+    pub fn set_clock(&mut self, newest_due: Option<Micros>) {
+        self.newest_due = newest_due;
+    }
+
+    /// #9016: the time a judgement of where a moving seat or thing stands is made at for a tick starting at `now`: the
+    /// clock's, when it has got past `now`, which is then kept for [`Slots::counted_late`].
+    fn judged(&self, now: Micros) -> Micros {
+        match self.newest_due {
+            Some(due) if due > now => {
+                self.counted_late
+                    .store(due, std::sync::atomic::Ordering::Relaxed);
+                due
+            }
+            _ => now,
+        }
+    }
+
+    /// #9016: the clock's time a judgement read this tick past its start, once: the world records it as the tick's
+    /// `Late` input.
+    pub fn counted_late(&mut self) -> Option<Micros> {
+        Some(std::mem::take(self.counted_late.get_mut())).filter(|t| *t > 0)
     }
 
     /// Gives `body`'s admitted build, whose standing reach a seat's height is compared with ([`standing_reach`]).
@@ -1637,6 +1670,7 @@ impl Slots {
         let Some(r) = self.runs.get(&key) else {
             return Ok(None);
         };
+        let now = self.judged(now);
         match r.table.stopped(now) {
             Ok(Some(s)) if s.left >= left => match r.stops.get(&s.station) {
                 Some(p) => Ok(Some((p, r.own.contains(&s.station)))),
@@ -1676,6 +1710,7 @@ impl Slots {
         let Some((t, home)) = self.moving.get(&thing) else {
             return Ok(());
         };
+        let now = self.judged(now);
         let here = t.at(now).map(|(p, _)| p);
         match (t.stopped(now), here) {
             (Ok(Some(s)), Ok(p)) if s.left >= left && p == *home => Ok(()),
@@ -1711,6 +1746,7 @@ impl Slots {
     /// it, so nobody is walked to a cabin that is away. The refusal says when the next is back at its stop, world µs, so
     /// a client can time itself.
     pub fn boardable_seat(&self, thing: Id, now: Micros) -> R<()> {
+        let now = self.judged(now);
         let mut back: Option<Micros> = None;
         let mut any = false;
         for (_, r) in self.runs.range((thing, 0)..=(thing, u64::MAX)) {
@@ -2703,7 +2739,7 @@ impl Slots {
                         show(r.thing),
                         self.runs
                             .get(&key)
-                            .map_or(String::new(), |run| back(run, now))
+                            .map_or(String::new(), |run| back(run, self.judged(now)))
                     ),
                 );
             }
