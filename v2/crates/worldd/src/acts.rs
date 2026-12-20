@@ -4186,23 +4186,43 @@ pub(crate) fn body_where(
 /// its thing (another rider, a thing in a cabin's slot) where its run has it, read as [`body_where`] reads a body in a
 /// slot ([`sim::reach::body_now`]), not at its slot's still point; any other where the tree has it ([`world_at`]).
 /// What intake measures a target from: its reach ([`within_reach`]) and a selector's `this` anchor.
+///
+/// #9005: so is one further down, under the nearest node above it that sits in a seat that runs (a thing in a rider's
+/// hand, one resting on a thing in a cabin's slot): where the tree has it, moved as that seat's run moves the one in
+/// it. A seat's run moves its slot's point and never turns it (`sim::setdown`'s slot now is a point, the run's table
+/// gives no turn), so what is under the one in the seat moves with it by the same step. A node with no parent (the
+/// zone's root) is where the tree has it.
 pub(crate) fn node_where(tree: &Tree, kinds: &Json, node: Id, now: Micros) -> Option<Vec3> {
-    let n = tree.node(tree.handle(node)?)?;
-    let frame = replica::pose::Frame {
-        node: n.parent()?,
-        slot: n.slot(),
-    };
-    if frame.slot.is_none() || sim::setdown::slot_course(tree, frame).is_none() {
-        return world_at(tree, node);
+    let still = world_at(tree, node)?;
+    let mut up = node;
+    for _ in 0..64 {
+        let n = tree.node(tree.handle(up)?)?;
+        let Some(parent) = n.parent() else {
+            return Some(still);
+        };
+        let frame = replica::pose::Frame {
+            node: parent,
+            slot: n.slot(),
+        };
+        if frame.slot.is_some() && sim::setdown::slot_course(tree, frame).is_some() {
+            let place = n.place()?;
+            let pose = replica::pose::Pose {
+                frame,
+                position: place.position,
+                orientation: place.orientation,
+                support: replica::pose::Support::Slot,
+            };
+            let moving = body_where(tree, kinds, up, Some(&pose), now)?;
+            let seated = if up == node {
+                still
+            } else {
+                world_at(tree, up)?
+            };
+            return still.plus(moving.minus(seated).ok()?).ok();
+        }
+        up = parent;
     }
-    let place = n.place()?;
-    let pose = replica::pose::Pose {
-        frame,
-        position: place.position,
-        orientation: place.orientation,
-        support: replica::pose::Support::Slot,
-    };
-    body_where(tree, kinds, node, Some(&pose), now)
+    None
 }
 
 /// Where intake measures body `body` from, in the zone's frame: one the tree holds in a slot at `body_at` ([`body_where`],
