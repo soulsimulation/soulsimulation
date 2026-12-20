@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { exportFacts } from '../arena/new-engine/world.mjs';
-import { AT, AT6, BEAM_FROM, BEAM_LINE, BEAM_OUT, HOLD_OUT, beamMouth, TEMPLATE, SPARE, buildAndTakeDown, buildTwoBays, runner, spareFrame, stageBatch, takeDownTwoBays, templateFacts } from './rack-bay.mjs';
+import { AT, AT6, BEAM_FROM, BEAM_LINE, BEAM_OUT, HOLD_OUT, beamMouth, holdStill, TEMPLATE, SPARE, buildAndTakeDown, buildTwoBays, runner, spareFrame, stageBatch, takeDownTwoBays, templateFacts } from './rack-bay.mjs';
 
 test('the template exports its yard in the construction kinds, frames in the stand, each named', () => {
   const dir = mkdtempSync(join(REPO_ROOT, '.local', 'rack-yard-'));
@@ -108,4 +108,20 @@ test("a beam's carriers stand inside the frames' planes, two bodies' room from t
     assert.ok(from > 0, `${w.join(' ')}: names no --from, so the carrier stands at the beam's own place, beyond its end`);
     assert.ok(Number(w[from + 1]) <= most, `${w.join(' ')}: within ${APART} m of a frame's holder`);
   }
+});
+
+test("a frame's holders grip again until their places stop moving", async () => {
+  // A grip sent while the frame is set in names a place where the frame was on its way (#8978: 0.8 m off, in the way
+  // of the beams' carriers); the next names the frame's own, and one more shows it has stopped moving.
+  const grips = [['ed', 'carry', 'grip', 'f1', 'left', '--out', HOLD_OUT], ['fy', 'carry', 'grip', 'f1', 'right', '--out', HOLD_OUT]];
+  const told = (places) => { const said = []; return { said, both: async (...steps) => { said.push(steps); const p = places[Math.min(said.length, places.length) - 1]; return p.map((to) => ({ ok: true, to })); } }; };
+  const late = told([[[4.407, 18.856], [7.603, 18.954]], [[4.4, 18.052], [7.6, 18.052]]]);
+  await holdStill(late.both, grips);
+  assert.equal(late.said.length, 3, 'a place that moved is named once more');
+  assert.deepEqual(late.said[2], grips);
+  const still = told([[[4.4, 18.052], [7.6, 18.052]]]);
+  await holdStill(still.both, grips);
+  assert.equal(still.said.length, 2);
+  let k = 0;
+  await assert.rejects(holdStill(async () => [{ ok: true, to: [k++, 0] }, { ok: true, to: [0, 0] }], grips), /kept moving/);
 });

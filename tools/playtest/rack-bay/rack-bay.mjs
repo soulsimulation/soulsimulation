@@ -266,6 +266,24 @@ export function runner(seats, log = console.log, t0 = Date.now(), { go = () => S
   return { run, both, lines };
 }
 
+/** How many more times a frame's holders name their places before the run gives up on them standing still. */
+const HOLD_TRIES = 4;
+/** Two walk to a frame's sides to hold it (`grips`, their two `carry grip` commands) and name their places again until
+ *  the places stop moving. A holder's place is worked out from its own copy of the frame, and a grip sent as the frame
+ *  is set in can name a place up to a metre off, where the frame was on its way: a holder left there stands in the way
+ *  of the beams' carriers, whose steps are held clear of every body (#8978). */
+export async function holdStill(both, grips) {
+  const places = (answers) => answers.map((a) => a?.to ?? null);
+  const same = (a, b) => a.every((p, k) => (!p && !b[k]) || (p && b[k] && Math.hypot(p[0] - b[k][0], p[1] - b[k][1]) < 0.05));
+  let was = places(await both(...grips));
+  for (let k = 0; k < HOLD_TRIES; k++) {
+    const now = places(await both(...grips));
+    if (same(was, now)) return;
+    was = now;
+  }
+  throw new Error(`${grips[0].slice(1).join(' ')}: its holders' places kept moving over ${HOLD_TRIES + 1} grips`);
+}
+
 /** The ids as Ada's own copy names them (`query find`). */
 export async function findIds(seat) {
   const a = await seat.cli('query', JSON.stringify([{ find: 'rack', limit: FIND_MOST }, { find: 'stand', limit: FIND_MOST }]));
@@ -285,7 +303,7 @@ export async function buildAndTakeDown({ run, both }, bodies, { bay, stand, fa, 
   // Two hold each frame standing, either side of it and off its line (`--out`), clear of the beam carriers. While the
   // beams go in they also stand wider (`--from`), since a beam's carriers stand just past its ends, by the frames.
   const hold = async (f, left, right, wide = []) => {
-    await both([left, 'carry', 'grip', f, 'left', ...wide, '--out', HOLD_OUT], [right, 'carry', 'grip', f, 'right', ...wide, '--out', HOLD_OUT]);
+    await holdStill(both, [[left, 'carry', 'grip', f, 'left', ...wide, '--out', HOLD_OUT], [right, 'carry', 'grip', f, 'right', ...wide, '--out', HOLD_OUT]]);
     return crew(left, right, f);
   };
   // Each frame by Ada and Bo from the stand into its upright; two take it over where it stands and they let go.
@@ -454,7 +472,7 @@ export async function buildTwoBays({ run, both }, bodies, { bays, tall }, to = A
     await carryTo(c, [back, front], bay, slot);
     await run(front, 'part', 'put', c, bay, slot);
     // two take it over where it stands, wide of the beam carriers, and the carriers let go
-    await both([left, 'carry', 'grip', f, 'left', '--from', HOLD_WIDE, '--out', HOLD_OUT], [right, 'carry', 'grip', f, 'right', '--from', HOLD_WIDE, '--out', HOLD_OUT]);
+    await holdStill(both, [[left, 'carry', 'grip', f, 'left', '--from', HOLD_WIDE, '--out', HOLD_OUT], [right, 'carry', 'grip', f, 'right', '--from', HOLD_WIDE, '--out', HOLD_OUT]]);
     const h = await crew(left, [right], f);
     await both([back, 'carry', 'leave', c], [front, 'carry', 'leave', c]);
     return h;
@@ -504,7 +522,7 @@ export async function takeDownTwoBays({ run, both }, bodies, { bays }, homes, st
     const { bay, fa, fb, beams } = bays[k], t = TEAMS[k];
     // two hold each frame, either side of it and off its line, clear of the beam carriers
     const hold = async (f, [left, right]) => {
-      await both([left, 'carry', 'grip', f, 'left', '--out', HOLD_OUT], [right, 'carry', 'grip', f, 'right', '--out', HOLD_OUT]);
+      await holdStill(both, [[left, 'carry', 'grip', f, 'left', '--out', HOLD_OUT], [right, 'carry', 'grip', f, 'right', '--out', HOLD_OUT]]);
       return crew(left, [right], f);
     };
     const holdA = await hold(fa, t.a), holdB = await hold(fb, t.b);
