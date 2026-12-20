@@ -236,10 +236,36 @@ pub fn way_waits(thing: Id, by: Option<Id>) -> String {
     )
 }
 
+/// #8941: whether a waiting sit's make-way may carry the place its line runs to (field 6), which is public and logged:
+/// it is known, and neither its floor nor the thing is a closed container or in one ([`crate::closed::Closed::holds`]: a floor that
+/// is itself one counts, and so does a thing whose own places are inside it, which a sit from an open floor reaches).
+pub(crate) fn place_shown(
+    closed: &crate::closed::Closed,
+    tree: &replica::tree::Tree,
+    w: &sim::forms::InWay,
+) -> bool {
+    w.to.is_some_and(|(floor, _)| !closed.holds(tree, floor) && !closed.holds(tree, w.thing))
+}
+
 /// #8941: `words` with the body `by` they name said as "somebody": for one kept from the reader by the closed kinds'
-/// rule, as the wait's own words say it ([`way_waits`]).
+/// rule, as the wait's own words say it ([`way_waits`]). Only the whole id is replaced: `2b:12` in `2b:123`, or in a
+/// longer word, is another id, and stays.
 pub fn unnamed(words: &str, by: Id) -> String {
-    words.replace(&replica::world_model::show(by), "somebody")
+    let name = replica::world_model::show(by);
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+    let mut out = String::with_capacity(words.len());
+    let mut from = 0;
+    for (k, _) in words.match_indices(&name) {
+        let end = k + name.len();
+        if word(words[..k].chars().next_back()) || word(words[end..].chars().next()) {
+            continue;
+        }
+        out.push_str(&words[from..k]);
+        out.push_str("somebody");
+        from = end;
+    }
+    out.push_str(&words[from..]);
+    out
 }
 
 /// The world's entry for a still body stepped aside at `at` for walker `walker` (a form's walk, whose order the ladder
@@ -319,6 +345,25 @@ pub fn restarted(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #8941: the words a body is kept out of name it as "somebody" by its whole id only: body `2b:12` is unnamed, and
+    /// thing `2b:123`, which starts with it, keeps its own name, wherever either stands in the words.
+    #[test]
+    fn i8941_unnamed_replaces_the_whole_id_only() {
+        let at = |n: u64| Id::new(replica::ids::Scope([0x2b; 16]), n).unwrap();
+        let body = at(12);
+        assert_eq!(replica::world_model::show(body), "2b:12");
+        assert_eq!(
+            unnamed("2b:123: 2b:12 stands in the way of 2b:123", body),
+            "2b:123: somebody stands in the way of 2b:123"
+        );
+        assert_eq!(
+            unnamed("2b:12: 2b:1234 and 2b:12", body),
+            "somebody: 2b:1234 and somebody"
+        );
+        assert_eq!(unnamed("a2b:12 x2b:12y", body), "a2b:12 x2b:12y");
+        assert_eq!(unnamed("nothing of it", body), "nothing of it");
+    }
 
     /// #8941: a waiting sit's `souls:make-way` carries the place its line runs to as field 6 (a place to stand's value,
     /// no `again`), and is the entry of before, fields 1 to 5 only, when the place is not known or may not be told.

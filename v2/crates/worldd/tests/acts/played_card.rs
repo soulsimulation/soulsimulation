@@ -3,7 +3,7 @@
 //! step writes one end of a move without the other: over a round, a player who leaves in the middle by the table's own
 //! leave or by rising, one who comes in late, a deal after the round, a hand played empty and drawn again, and a
 //! restart. `cargo test -p worldd --test acts played_card -- --nocapture`.
-use super::table_leave::{Game, held_by, holders, member, seated, start_of, table_at};
+use super::table_leave::{Game, Shut, held_by, holders, member, seated, start_of, table_at};
 use super::*;
 
 /// How many cards `node` holds (the count's number, 28, is the same on the table and on a hand), `or` with none said.
@@ -347,8 +347,9 @@ fn i8880_a_seat_its_last_player_still_stands_by_waits_and_is_taken_once_it_walks
 /// #8941 item 3, measured: a whole-thing form (the table's `sit_in` deals a hand, so it holds the whole table) whose
 /// sit waits on a body standing still in its way keeps its reservation while it waits, as any run of it does on its way
 /// to the seat. Another Soul's `sit_in` at the same table, at a seat free and out of that way, is refused
-/// `thing-reserved` meanwhile, its words naming the one who waits and "wait until it is free, then ask again"; once the
-/// way clears and the first is seated, the same ask is done. The wait is at most 60 s.
+/// `thing-reserved` meanwhile, its words naming the one who waits and for how many seconds more at most, in plain
+/// seconds (#8941: the rest of the 60 s wait), and to ask again then or once it is free; once the way clears and the
+/// first is seated, the same ask is done.
 #[test]
 fn i8941_a_waiting_whole_thing_form_holds_its_thing_and_another_is_told_who_and_to_ask_again() {
     let mut g = Game::new(false);
@@ -386,25 +387,36 @@ fn i8941_a_waiting_whole_thing_form_holds_its_thing_and_another_is_told_who_and_
         260,
     );
     println!("#8941 item 3: another's sit_in during the wait: at 2 s {early:?}; at 15 s {later:?}");
-    // #8941: the words say until when: the wait's end, the until of the one in the way's make-way (field 5).
-    let told = g.events("souls:make-way");
-    let until = match told[0].1.get(&5) {
-        Some(Value::Uint(u)) => *u,
-        other => panic!("5: until: {other:?}"),
+    // #8941: the words say for how long at most, in whole seconds: the rest of the wait (60 s from its start).
+    let more = |why: &str| -> i64 {
+        let n = why
+            .split_once(" for at most ")
+            .and_then(|(_, r)| r.split_once(" s more, "))
+            .unwrap_or_else(|| panic!("says for how long: {why}"))
+            .0;
+        n.parse().unwrap()
     };
     for got in [&early[0], &later[0]] {
         let why = got.as_ref().expect_err("refused while the first waits");
         assert!(why.starts_with("thing-reserved: "), "{why}");
         assert!(
             why.contains(&replica::world_model::show(member(0)))
-                && why.contains("wait until it is free, then ask again"),
-            "names the one who waits, and asks again: {why}"
+                && why.contains("while its sit waits on a body in its way"),
+            "names the one who waits, and why: {why}"
         );
         assert!(
-            why.contains(&format!("until {until} µs, at most ")) && why.contains(" s from now"),
-            "says until when: {why}"
+            why.contains("next: ask again then, or once it is free") && !why.contains("µs"),
+            "plain seconds, and when to ask again: {why}"
         );
     }
+    let (at_2, at_15) = (
+        more(early[0].as_ref().unwrap_err()),
+        more(later[0].as_ref().unwrap_err()),
+    );
+    assert!(
+        (57..=60).contains(&at_2) && (44..=48).contains(&at_15),
+        "the rest of the wait: {at_2} s, then {at_15} s"
+    );
     // The one in the way walks off; the first is seated by its one ask; then the other's same ask is done.
     let off = g.all(
         vec![(1, "eden:walk", Some(ground()), point(start_of(0)))],
@@ -468,7 +480,7 @@ fn at_the_sofa() -> [Vec3; 3] {
 /// old ask, and nobody is told a second time.
 #[test]
 fn i8941_a_waiter_that_walks_off_mid_wait_lets_its_thing_go_and_is_never_seated_by_it() {
-    let mut g = Game::standing(at_the_table(), None);
+    let mut g = Game::standing(at_the_table(), Shut::Open);
     let off = Vec3::new(table_at().x + 2_500_000, 0, table_at().z - 1_500_000);
     let a = g.each_at(
         vec![
@@ -514,7 +526,7 @@ fn i8941_a_waiter_that_walks_off_mid_wait_lets_its_thing_go_and_is_never_seated_
 /// way has walked off, the old ask moves nobody onto the sofa and nobody is told a second time; a new ask is done.
 #[test]
 fn i8941_a_bare_sit_restarted_mid_wait_leaves_no_wait_and_no_second_telling() {
-    let mut g = Game::standing(at_the_sofa(), None);
+    let mut g = Game::standing(at_the_sofa(), Shut::Open);
     let a = g.each_at(
         vec![(0, (0, "eden:sit", Some(sofa()), BTreeMap::new()))],
         200,
@@ -559,7 +571,7 @@ fn i8941_two_still_bodies_in_a_form_sits_way_are_each_told_once_by_one_clock() {
     let mut starts = at_the_table();
     // Inside the table's outline, as the first is: no walk reaches there, so both stand there as built.
     starts[2] = Vec3::new(t.x + 760_000, 0, t.z + 200_000);
-    let mut g = Game::standing(starts, None);
+    let mut g = Game::standing(starts, Shut::Open);
     let first = g.each_at(
         vec![(0, (0, "test:sit_in", Some(wheel()), BTreeMap::new()))],
         40,
@@ -638,7 +650,14 @@ fn i8941_a_body_kept_from_the_one_who_sits_is_never_named_on_either_path() {
         ("form", at_the_table(), "test:sit_in", wheel()),
     ] {
         for hidden in [false, true] {
-            let mut g = Game::standing(starts, hidden.then_some(0));
+            let mut g = Game::standing(
+                starts,
+                if hidden {
+                    Shut::GroundIn(0)
+                } else {
+                    Shut::Open
+                },
+            );
             let a = g.all_said(vec![(0, verb, Some(thing), BTreeMap::new())], 1_300);
             let words = way_words(&g);
             let told = told_to_move(&g);
@@ -669,6 +688,40 @@ fn i8941_a_body_kept_from_the_one_who_sits_is_never_named_on_either_path() {
             assert!(!seated(&g.now(), member(0)));
             g.world.stop();
         }
+    }
+}
+
+/// #8941: a make-way's place (field 6) is public and logged, so it is left out when the floor of that place, or the
+/// thing it is a place of, is a closed container or in one (`Closed::holds`); the entry is still written, fields 1 to 5,
+/// as both bodies see each other. Three worlds, a bare sit to the sofa through one standing still in its way: all open
+/// (the control: field 6 is there); the ground itself a closed locker both players own (a floor that is one, which
+/// `Closed::hides` alone missed); the sofa itself a closed locker the one who sits owns, on the open ground. The last
+/// answers whether a seat inside a closed container is reached from a floor outside it: it is (the sit waits there as on
+/// any sofa), since only a thing inside a closed container is refused, not the places of one that is itself closed.
+#[test]
+fn i8941_a_make_ways_place_is_left_out_when_its_floor_or_thing_is_closed() {
+    for (what, shut, shown) in [
+        ("open", Shut::Open, true),
+        ("the ground a closed locker", Shut::GroundIs(&[0, 1]), false),
+        ("the sofa a closed locker", Shut::SofaIs(0), false),
+    ] {
+        let mut g = Game::standing(at_the_sofa(), shut);
+        let a = g.each_at(
+            vec![(0, (0, "eden:sit", Some(sofa()), BTreeMap::new()))],
+            60,
+        );
+        let told = g.events("souls:make-way");
+        println!(
+            "#8941 field 6, {what}: {a:?}; told {told:?}; note {:?}",
+            way_words(&g)
+        );
+        assert!(a.is_empty(), "{what}: the sit waits: {a:?}");
+        assert_eq!(told.len(), 1, "{what}: the one in the way told once");
+        let f = &told[0].1;
+        assert_eq!(f.get(&3), Some(&member(1).to_value()), "{what}: 3");
+        assert!(f.get(&5).is_some(), "{what}: 5, until");
+        assert_eq!(f.get(&6).is_some(), shown, "{what}: 6, the place: {f:?}");
+        g.world.stop();
     }
 }
 

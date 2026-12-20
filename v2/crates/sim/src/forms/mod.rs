@@ -2347,16 +2347,15 @@ impl Forms {
             (false, _) => Vec::new(),
         };
         // #8941: a run that waits on a still body in its way holds its thing at most to that wait's end
-        // ([`WAY_WAIT`]); the words say until when.
+        // ([`WAY_WAIT`]); the words say for how many seconds more, at most.
         let reserved = |thing: Id, (holder, end): (Id, Option<Micros>)| Refusal {
             name: "thing-reserved",
             detail: match end {
                 Some(end) => format!(
-                    "{} is held by {} until {} µs, at most {} s from now, while its sit waits on a body in its way; \
-                     next: wait until it is free, then ask again",
+                    "{} is held by {} for at most {} s more, while its sit waits on a body in its way; next: ask \
+                     again then, or once it is free",
                     show(thing),
                     show(holder),
-                    end,
                     (end.saturating_sub(now).max(0) + 999_999) / 1_000_000
                 ),
                 None => format!(

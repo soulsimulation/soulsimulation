@@ -73,8 +73,23 @@ pub(super) struct Game {
     locker: bool,
 }
 
-/// #8941: a closed container whose owner alone sees into it ([`Game::standing`]).
+/// #8941: a closed container whose owners alone see into it ([`Game::standing`]).
 pub(super) const LOCKER: &str = "test:locker";
+static OWNERS: [usize; 3] = [0, 1, 2];
+
+/// #8941: what of [`Game::standing`]'s world is a closed container ([`LOCKER`]), and which players own it (see into it).
+#[derive(Clone, Copy)]
+pub(super) enum Shut {
+    /// Nothing.
+    Open,
+    /// The open ground and all on it but the table are in a locker player `k` owns: the others may not see it, so it
+    /// and any other are kept from each other.
+    GroundIn(usize),
+    /// The ground itself is a locker those players own; the table stands outside it.
+    GroundIs(&'static [usize]),
+    /// The sofa itself is a locker player `k` owns, on the open ground.
+    SofaIs(usize),
+}
 pub(super) fn locker() -> Id {
     id(750)
 }
@@ -207,32 +222,47 @@ impl Game {
         )
     }
 
-    /// #8941: the table with nobody at it, each player standing at `starts` as built. With `owner`, the open ground and
-    /// all on it but the table are in a closed locker ([`LOCKER`]) that player owns: it sees all as before, and the
-    /// others may not see it (the closed kinds' rule, `Closed::hides_from`), so it and any other are kept from each other.
-    pub(super) fn standing(starts: [Vec3; 3], owner: Option<usize>) -> Game {
-        Game::built(false, BTreeMap::new(), starts, owner)
+    /// #8941: the table with nobody at it, each player standing at `starts` as built, and what is closed ([`Shut`]).
+    pub(super) fn standing(starts: [Vec3; 3], shut: Shut) -> Game {
+        Game::built(false, BTreeMap::new(), starts, shut)
     }
 
     fn built(
         private_top: bool,
         fields: BTreeMap<u64, Value>,
         starts: [Vec3; 3],
-        owner: Option<usize>,
+        shut: Shut,
     ) -> Game {
         let at = table_at();
         let g = ground();
-        // #8941: with an owner, the open ground is in the closed locker, which that player owns.
-        let mut built = match owner {
-            Some(_) => vec![
-                create(locker(), LOCKER, zone_place(), Vec3::ZERO),
-                create(g, OPEN_GROUND, locker(), Vec3::ZERO),
-            ],
-            None => vec![create(g, OPEN_GROUND, zone_place(), Vec3::ZERO)],
+        // The closed node and who owns it (an owner link each).
+        let (mut built, closed): (Vec<(Id, Change)>, Option<(Id, &[usize])>) = match shut {
+            Shut::Open => (vec![create(g, OPEN_GROUND, zone_place(), Vec3::ZERO)], None),
+            Shut::GroundIn(k) => (
+                vec![
+                    create(locker(), LOCKER, zone_place(), Vec3::ZERO),
+                    create(g, OPEN_GROUND, locker(), Vec3::ZERO),
+                ],
+                Some((locker(), &OWNERS[k..=k])),
+            ),
+            Shut::GroundIs(ks) => (
+                vec![create(g, LOCKER, zone_place(), Vec3::ZERO)],
+                Some((g, ks)),
+            ),
+            Shut::SofaIs(k) => (
+                vec![
+                    create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
+                    create(sofa(), LOCKER, g, sofa_at()),
+                ],
+                Some((sofa(), &OWNERS[k..=k])),
+            ),
         };
-        // A table in a closed container takes nobody (`place-out-of-sight`): with the locker it stands outside it, on
-        // the zone's place over the ground (both at the origin, so at the same point).
-        let on = if owner.is_some() { zone_place() } else { g };
+        // A table in a closed container takes nobody (`place-out-of-sight`): with the ground closed it stands outside
+        // it, on the zone's place over the ground (both at the origin, so at the same point).
+        let on = match shut {
+            Shut::GroundIn(_) | Shut::GroundIs(_) => zone_place(),
+            Shut::Open | Shut::SofaIs(_) => g,
+        };
         built.push(create(wheel(), WHEEL, on, at));
         if let Some((_, Change::Create { fields: f, .. })) = built.last_mut() {
             *f = fields;
@@ -240,13 +270,17 @@ impl Game {
         for (k, at) in starts.into_iter().enumerate() {
             built.push(create(member(k), WALKER, g, at));
         }
-        if let Some(k) = owner {
+        for (n, (node, k)) in closed
+            .iter()
+            .flat_map(|(node, ks)| ks.iter().map(move |k| (*node, *k)))
+            .enumerate()
+        {
             built.push((
-                locker(),
+                node,
                 Change::Link {
-                    link: id(751),
+                    link: id(751 + n as u64),
                     ty: name(replica::audience::OWNS),
-                    ends: [member(k), locker()],
+                    ends: [member(k), node],
                     owner: replica::world_model::End::Second,
                     audience: Audience::Everyone,
                 },
@@ -265,13 +299,13 @@ impl Game {
         }
         let store = Mem::with(Vec::new());
         Game {
-            world: opened(&initial, &store, starts, owner.is_some()),
+            world: opened(&initial, &store, starts, closed.is_some()),
             initial,
             store,
             seq: [0; 3],
             t: 0,
             starts,
-            locker: owner.is_some(),
+            locker: closed.is_some(),
         }
     }
 

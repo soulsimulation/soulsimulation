@@ -3087,7 +3087,7 @@ impl Bodies {
                             let hidden = self.closed.hides_from(tree, by, body)
                                 || self.closed.hides_from(tree, body, by);
                             if w.tell && !hidden {
-                                let shown = w.to.is_some_and(|(f, _)| !self.closed.hides(tree, f));
+                                let shown = crate::unstick::place_shown(&self.closed, tree, &w);
                                 self.wind_log.push(crate::unstick::in_way(&w, shown));
                             }
                             self.sit_waits.push((
