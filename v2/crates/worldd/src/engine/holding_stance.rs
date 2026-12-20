@@ -354,14 +354,30 @@ impl Side {
 
 impl Engine {
     /// Where `part`'s entry stands its holders (`crew.hold_mm`, µm), and the side of its plane they stand on: away
-    /// from the origin of what it is seated in (the side its middle lies from there), as a Soul's client mirrors a
-    /// holder's z (`carry.mjs`, `holdAt`); 0 when it is seated in nothing, each holder on the side its own z says, as
-    /// the build stands it. None when the entry says none.
-    fn hold_said(&self, t: &Tree, part: Id, ground: Id) -> Option<([Vec3; 2], i64)> {
-        let node = t.node(t.handle(part)?)?;
+    /// from the origin of what it is seated in (the side its middle lies from there, in the part's own frame; level
+    /// with it, +), as a Soul's client mirrors a seated part's holder's z (`carry.mjs`, `holdAt`); 0 when it is seated
+    /// in nothing, each holder on the side its own z says, as the build stands it. `Ok(None)` only when the entry says
+    /// no `hold_mm` (its holders stand at [`grips::stance_for`]); an entry that says it but cannot be placed is
+    /// refused by name, never held from a second place (#9091).
+    fn hold_said(
+        &self,
+        t: &Tree,
+        part: Id,
+        ground: Id,
+    ) -> Result<Option<([Vec3; 2], i64)>, &'static str> {
+        let Some(node) = t.handle(part).and_then(|h| t.node(h)) else {
+            return Err("part-unseen");
+        };
         let kind = node.kind().as_str();
-        let entry = self.entries.get(replica::world_model::plain(kind))?;
-        let [left, right] = replica::kinds::crew::Crew::read(entry).ok()??.hold_mm?;
+        let Some(entry) = self.entries.get(replica::world_model::plain(kind)) else {
+            return Ok(None);
+        };
+        let Some([left, right]) = replica::kinds::crew::Crew::read(entry)
+            .map_err(|_| "crew-unread")?
+            .and_then(|c| c.hold_mm)
+        else {
+            return Ok(None);
+        };
         let um = |p: [i64; 3]| {
             Some(Vec3::new(
                 p[0].checked_mul(1000)?,
@@ -369,20 +385,25 @@ impl Engine {
                 p[2].checked_mul(1000)?,
             ))
         };
-        let places = [um(left)?, um(right)?];
+        let (Some(l), Some(r)) = (um(left), um(right)) else {
+            return Err("hold-out-of-range");
+        };
         let side = match node.parent().filter(|&p| p != ground) {
             Some(within) => {
-                let x = part_pose(t, part, ground)?;
-                let from = inverse(x, part_pose(t, within, ground)?.pos)?;
+                let from = part_pose(t, part, ground)
+                    .zip(part_pose(t, within, ground))
+                    .and_then(|(x, w)| inverse(x, w.pos))
+                    .ok_or("hold-unplaced")?;
+                let middle = self.loads.for_kind(kind).ok_or("hold-unloaded")?.middle;
                 // Level with that origin, the + side, as a client's.
-                match self.loads.for_kind(kind)?.middle.z - from.z {
+                match middle.z - from.z {
                     0 => 1,
                     d => d,
                 }
             }
             None => 0,
         };
-        Some((places, side))
+        Ok(Some(([l, r], side)))
     }
 
     fn incoming(
@@ -605,6 +626,14 @@ impl Engine {
             } else if !fresh && !released.contains(&activity) {
                 continue;
             }
+            // #9091: an entry that says where its holders stand is held there or not at all.
+            let said = match self.hold_said(live, h.load, ground) {
+                Ok(said) => said,
+                Err(why) => {
+                    eprintln!("worldd: holding-stance.{why}: {}", replica::world_model::show(h.load));
+                    continue;
+                }
+            };
             let approach = Approach {
                 side,
                 tree: live,
@@ -613,7 +642,7 @@ impl Engine {
                 now,
                 activity,
                 part: h.load,
-                said: self.hold_said(live, h.load, ground),
+                said,
             };
             for grip in h.holds {
                 let body = grip.body;

@@ -11,7 +11,8 @@
 //! - `hold_mm`: where its two holders stand to hold it standing, the left's then the right's, in its own frame (x along
 //!   its width, z off its plane), each within a grip's reach (0.7 m) of the hands at its edge. A holder stands |z| off
 //!   the plane on the side away from what the part is seated in (the side its middle lies from that thing's origin;
-//!   level with it, +z), in the world as in a client; with the part seated in nothing, on the side its z says (#9091).
+//!   level with it, +z); with the part seated in nothing, on the side its z says (#9091). A Soul's client does the same
+//!   for a seated part, and follows for a part seated in nothing in #9114.
 //!
 //! The world's own build stands its crews there too (#9070, `worldd`'s `steps::stations`), and its holding stance
 //! keeps a seated part's holders there (#9091, `sim`'s `grips::stance_said`), so the section is the one source for

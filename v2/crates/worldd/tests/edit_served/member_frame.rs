@@ -13,10 +13,14 @@ struct Build {
     activity: Id,
     part: Id,
     joins: [(Id, Cause); 2],
+    /// The place of the plan its part is seated in.
+    slot: u64,
 }
 
-fn frame_world(d: &Path) -> String {
-    let (facts, _) = yard_world(d);
+/// `other_seated`: the yard's second frame already stands in the bay's `upright_a` (#9091), so the build seats this
+/// one in `upright_b`, on the bay's other side.
+fn frame_world(d: &Path, other_seated: bool) -> String {
+    let (facts, slots) = yard_world(d);
     let mut facts = json::parse(&facts).unwrap();
     let json::Value::Obj(top) = &mut facts else {
         panic!("facts")
@@ -36,6 +40,16 @@ fn frame_world(d: &Path) -> String {
     o.retain(|(k, _)| k != "slot");
     set(frame, "parent", json::Value::Null);
     set(frame, "pose", json::parse("[65000,0,-25500,0]").unwrap());
+    if other_seated {
+        let other = things
+            .iter_mut()
+            .find(|t| t.get("id").and_then(json::Value::str) == Some("yard-frame-2"))
+            .unwrap();
+        set(other, "parent", json::Value::s("site-bay"));
+        set(other, "pose", json::parse("[0,0,-1448,0]").unwrap());
+        let n = slots["upright_a"];
+        set(other, "slot", json::parse(&format!(r#"{{"n":{n}}}"#)).unwrap());
+    }
     facts.to_json()
 }
 
@@ -53,7 +67,7 @@ fn setup_stock(
     start: (i64, i64),
     only_bents: bool,
 ) -> Build {
-    setup_hold(tag, shade, ground, most, start, only_bents, None)
+    setup_hold(tag, shade, ground, most, start, only_bents, None, false)
 }
 /// [`setup_stock`] with `hold`, when given, as the stock's entry's `crew.hold_mm` (#9091).
 fn setup_hold(
@@ -64,6 +78,7 @@ fn setup_hold(
     start: (i64, i64),
     only_bents: bool,
     hold: Option<[[i64; 3]; 2]>,
+    other_seated: bool,
 ) -> Build {
     let d = scratch(tag);
     let (facts, file, site, stock) = if shade {
@@ -74,7 +89,7 @@ fn setup_hold(
             "timber-bent-1",
         )
     } else {
-        (frame_world(&d), "rack_bay.json", "site-bay", "yard-frame-1")
+        (frame_world(&d, other_seated), "rack_bay.json", "site-bay", "yard-frame-1")
     };
     // Keep the outward sweep clear of loose parts. The third member supplies
     // the obstruction and walks away under their own command.
@@ -176,6 +191,7 @@ fn setup_hold(
         activity,
         part: nodes[stock],
         joins,
+        slot: if other_seated { 2 } else { 1 },
     }
 }
 
@@ -269,40 +285,40 @@ fn member_frame() {
 }
 
 /// #9091: a part whose entry stands its holders off `grips::stance_for`'s place (`crew.hold_mm` [∓`along`, 0, `out`],
-/// not `HOLD_STAND` beyond its edge in its plane) is taken there (#9070) and held there once seated: the holding stance
-/// reads the same places, each holder as far along the part's x as it says and `out` off its plane on the side away
-/// from what it is seated in, as a Soul's client mirrors a holder's z (`carry.mjs`, `holdAt`). Before, the holding
-/// stance walked its holders back to `stance_for`'s place, HOLD_STAND beyond the edge, on the plane.
-fn held_where_said(tag: &str, shade: bool, half_width: i64, [along, out]: [i64; 2]) {
+/// not `HOLD_STAND` beyond its edge in its plane) is taken there (#9070) and held there once seated: each holder as far
+/// along the part's x as it says, and `out` off its plane outside what it is seated in. `outside` says which way that
+/// is on the world's z for the place this part goes into (the plan stands square to the world's axes, its places on
+/// its z): -1 for one at the plan's - z, +1 for one at its + z. Before, the holding stance walked its holders back to
+/// `stance_for`'s place, HOLD_STAND beyond the edge, on the plane.
+fn held_where_said(
+    tag: &str,
+    shade: bool,
+    half_width: i64,
+    [along, out]: [i64; 2],
+    other_seated: bool,
+    outside: i64,
+) {
     let hold = [[-along, 0, out], [along, 0, out]];
     // The shade's bents alone, with no rail or cloth near to come in: a holder makes room for an incoming carrier
     // (`holding_stance`'s inset) before it holds where it is told.
-    let b = setup_hold(tag, shade, false, 1, (64, -31), shade, Some(hold));
+    let b = setup_hold(tag, shade, false, 1, (64, -31), shade, Some(hold), other_seated);
     let (b, child) = reach(b, half_width, Some(hold));
     let w = &b.w;
     let (_, holders) = grips_said(w, child, |p, h| {
         p == sim::activity::carry::grips::HELD && !h.is_empty()
     });
-    let site = where_is(w, b.part).0.expect("seated in its place");
+    // (along the part's own x, off it on the world's z) where a holder stands, and where it is told.
     let wanted = |feet: Vec3| {
         let (copy, _) = served_copy(w);
         let t = copy.tree();
         let at =
             sim::ground::scene::xform_to(t, t.handle(b.part).unwrap(), t.handle(w.ground).unwrap())
                 .unwrap();
-        let seat = where_is(w, site).2;
-        // The part's own x and z on the plan, and the side of its plane away from what it is seated in.
         let [x, z] = [Vec3::new(M, 0, 0), Vec3::new(0, 0, M)].map(|v| at.rot.rotate(v).unwrap());
-        let dot = |d: Vec3, v: Vec3| (d.x * v.x + d.z * v.z) / M;
-        let side = if dot(at.pos.minus(seat).unwrap(), z) < 0 {
-            -1
-        } else {
-            1
-        };
+        assert!(z.z.abs() > M - 1_000, "the part's plane square to the world's z: {z:?}");
         let d = feet.minus(at.pos).unwrap();
-        let (fx, fz) = (dot(d, x), dot(d, z));
-        let goal = (fx.signum() * along * 1_000, side * out * 1_000);
-        ((fx, fz), goal)
+        let fx = (d.x * x.x + d.z * x.z) / M;
+        ((fx, d.z), (fx.signum() * along * 1_000, outside * out * 1_000))
     };
     let from = world_tick(w);
     loop {
@@ -318,21 +334,29 @@ fn held_where_said(tag: &str, shade: bool, half_width: i64, [along, out]: [i64; 
         }
         assert!(
             world_since(w, from) < Duration::from_secs(20),
-            "held where the entry says (part frame, µm): (stands, wanted) {off:?}"
+            "held where the entry says, outside (µm, along its x and off it on the world's z): (stands, wanted) {off:?}"
         );
         pass(w, Duration::from_millis(250));
     }
 }
 
+/// The frame goes into the bay's `upright_a`, at its - z: outside is - z.
 #[test]
 fn i9091_a_frame_is_held_seated_where_its_entry_says() {
-    held_where_said("ms-hold", false, 609_500, [1_200, 300]);
+    held_where_said("ms-hold", false, 609_500, [1_200, 300], false, -1);
 }
 
-/// #9091 on an assembly that is not a rack: the shade's timber bent, under the same rule, with nothing coming in.
+/// With `upright_a` filled, the frame goes into `upright_b`, at the bay's + z: outside is + z.
+#[test]
+fn i9091_a_frame_on_the_other_side_is_held_outside_there() {
+    held_where_said("ms-holdb", false, 609_500, [1_200, 300], true, 1);
+}
+
+/// #9091 on an assembly that is not a rack: the shade's timber bent, under the same rule, with nothing coming in. It
+/// goes into the shade's first bent place, at the site's - z: outside is - z.
 #[test]
 fn i9091_a_bent_is_held_seated_where_its_entry_says() {
-    held_where_said("ms-bhold", true, 900_000, [1_300, 400]);
+    held_where_said("ms-bhold", true, 900_000, [1_300, 400], false, -1);
 }
 
 #[test]
@@ -630,7 +654,7 @@ fn seated(b: &Build, child: Id, required_holders: usize) {
     });
     let (copy, _) = served_copy(w);
     let tree = copy.tree();
-    assert_eq!(worldd::assembly::in_slot(tree, plan, 1), Some(b.part));
+    assert_eq!(worldd::assembly::in_slot(tree, plan, b.slot), Some(b.part));
     assert_eq!(where_is(w, child).0, Some(b.part));
     assert_eq!(worldd::engine::holds_on(tree, child).unwrap().load, b.part);
     let bodies = b.joins.map(|j| j.0);
