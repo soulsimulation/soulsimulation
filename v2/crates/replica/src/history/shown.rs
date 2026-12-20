@@ -65,9 +65,11 @@ impl Shown {
         };
         leave_out(&mut public, &inside);
         {
+            // A flight into a closed place, or out of one (its thing was inside: #8981), is not the public's.
             let places = Places::new(&world, &closed);
+            let root = public.root;
             let flights = &mut public.in_flight;
-            flights.retain(|_, f| !places.holds(f.pose.frame.node));
+            flights.retain(|_, f| !places.holds(f.pose.frame.node) && !places.holds(left(f, root)));
         }
         for f in public.in_flight.values_mut() {
             strip(f, &closed);
@@ -965,6 +967,24 @@ mod tests {
         assert!(w.public.in_flight.is_empty());
         w.back(t, bag).expect("comes back");
         w.check();
+    }
+
+    /// #8981: a copy begun while a thing is in flight straight out of a closed container has no such flight: the
+    /// container is in the copy, but the thing was inside it. Kept, the flight's return was told as it is and put the
+    /// thing in the copy inside the container for good.
+    #[test]
+    fn a_copy_begun_in_mid_flight_out_of_a_closed_container_has_no_such_flight() {
+        let mut w = Fed::new();
+        let ground = w.ground;
+        let chest = w.make("souls:crate", ground);
+        let ring = w.make("souls:key", chest);
+        let t = w.leave(ring, ground);
+        let closed = Arc::new(BTreeSet::from(["souls:crate".to_owned()]));
+        (w.shown, w.public) = Shown::new(w.shown.world().clone(), closed);
+        assert!(w.public.in_flight.is_empty(), "{:?}", w.public.in_flight);
+        w.back(t, chest).expect("comes back");
+        w.check();
+        assert!(!w.public.nodes.contains_key(&ring), "not in the copy");
     }
 
     /// #8938 (2): an arrive from another zone that carries a link with an end inside tells neither the link nor the
