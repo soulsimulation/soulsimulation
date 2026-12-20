@@ -68,10 +68,20 @@ pub(super) struct Game {
     store: Mem,
     seq: [u64; 3],
     t: i64,
+    /// Where each player stands as built, and whether the world has the closed locker ([`Game::standing`]).
+    starts: [Vec3; 3],
+    locker: bool,
 }
 
-/// The table's world on `store`'s log, from `initial`.
-fn opened(initial: &Replica, store: &Mem) -> answers::World {
+/// #8941: a closed container nobody owns, so nobody but the world sees into it ([`Game::standing`]).
+pub(super) const LOCKER: &str = "test:locker";
+pub(super) fn locker() -> Id {
+    id(740)
+}
+
+/// The table's world on `store`'s log, from `initial`, its players standing at `starts` as built, with the closed
+/// locker's entry when `locker`.
+fn opened(initial: &Replica, store: &Mem, starts: [Vec3; 3], locker: bool) -> answers::World {
     const TABLE: &str = include_str!("../../../../../content/kinds/games/card_table.json");
     const HAND: &str = include_str!("../../../../../content/kinds/games/table_hand.json");
     let at = table_at();
@@ -99,6 +109,17 @@ fn opened(initial: &Replica, store: &Mem) -> answers::World {
     }
     // The table's `create` names the hand by its full name; all else in an entry names a kind plainly.
     rules.push((hand, held));
+    if locker {
+        rules.push((
+            LOCKER.to_owned(),
+            parse(
+                r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
+                  "closed": { "audience": { "rule": "owner" }, "fields": [] },
+                  "geometry": { "bounds_mm": [1600, 1800, 1000] } }"#,
+            )
+            .unwrap(),
+        ));
+    }
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
@@ -112,7 +133,7 @@ fn opened(initial: &Replica, store: &Mem) -> answers::World {
             placed.push(town.surfaces[&ground].place(
                 member(k),
                 frame,
-                start_of(k),
+                starts[k],
                 Quat::IDENTITY,
             )?);
         }
@@ -183,6 +204,27 @@ impl Game {
 
     /// [`Game::empty`], the table's fields as built `fields` (none: its defaults).
     pub(super) fn holding(private_top: bool, fields: BTreeMap<u64, Value>) -> Game {
+        Game::built(
+            private_top,
+            fields,
+            [start_of(0), start_of(1), start_of(2)],
+            None,
+        )
+    }
+
+    /// #8941: the table with nobody at it, each player standing at `starts` as built; with `hidden`, that player is in
+    /// the closed locker ([`LOCKER`], nobody's, 30 m off), as a body in a closed booth is: kept from the others by the
+    /// closed kinds' rule, while its body stands where `starts` has it.
+    pub(super) fn standing(starts: [Vec3; 3], hidden: Option<usize>) -> Game {
+        Game::built(false, BTreeMap::new(), starts, hidden)
+    }
+
+    fn built(
+        private_top: bool,
+        fields: BTreeMap<u64, Value>,
+        starts: [Vec3; 3],
+        hidden: Option<usize>,
+    ) -> Game {
         let at = table_at();
         let g = ground();
         let mut built = vec![
@@ -192,8 +234,21 @@ impl Game {
         if let Change::Create { fields: f, .. } = &mut built[1].1 {
             *f = fields;
         }
+        if hidden.is_some() {
+            built.push(create(
+                locker(),
+                LOCKER,
+                g,
+                Vec3::new(at.x + 30_000_000, 0, at.z),
+            ));
+        }
         for k in 0..3 {
-            built.push(create(member(k), WALKER, g, start_of(k)));
+            let (parent, at) = if hidden == Some(k) {
+                (locker(), Vec3::ZERO)
+            } else {
+                (g, starts[k])
+            };
+            built.push(create(member(k), WALKER, parent, at));
         }
         // A cup on the ground, off the table.
         built.push(create(
@@ -208,11 +263,13 @@ impl Game {
         }
         let store = Mem::with(Vec::new());
         Game {
-            world: opened(&initial, &store),
+            world: opened(&initial, &store, starts, hidden.is_some()),
             initial,
             store,
             seq: [0; 3],
             t: 0,
+            starts,
+            locker: hidden.is_some(),
         }
     }
 
@@ -220,11 +277,13 @@ impl Game {
     pub(super) fn reopen(self) -> Game {
         self.world.stop();
         Game {
-            world: opened(&self.initial, &self.store),
+            world: opened(&self.initial, &self.store, self.starts, self.locker),
             initial: self.initial,
             store: self.store,
             seq: self.seq,
             t: self.t + 5,
+            starts: self.starts,
+            locker: self.locker,
         }
     }
 

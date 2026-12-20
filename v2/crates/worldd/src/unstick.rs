@@ -236,6 +236,12 @@ pub fn way_waits(thing: Id, by: Option<Id>) -> String {
     )
 }
 
+/// #8941: `words` with the body `by` they name said as "somebody": for one kept from the reader by the closed kinds'
+/// rule, as the wait's own words say it ([`way_waits`]).
+pub fn unnamed(words: &str, by: Id) -> String {
+    words.replace(&replica::world_model::show(by), "somebody")
+}
+
 /// The world's entry for a still body stepped aside at `at` for walker `walker` (a form's walk, whose order the ladder
 /// does not keep): the same entry as the ladder's step aside, with the walker as its own order.
 pub fn stepped_aside(at: Micros, walker: Id, body: Id, node: Id, from: Vec3, to: Vec3) -> Effect {

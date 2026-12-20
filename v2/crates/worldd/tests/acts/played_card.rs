@@ -384,6 +384,12 @@ fn i8941_a_waiting_whole_thing_form_holds_its_thing_and_another_is_told_who_and_
         260,
     );
     println!("#8941 item 3: another's sit_in during the wait: at 2 s {early:?}; at 15 s {later:?}");
+    // #8941: the words say until when: the wait's end, the until of the one in the way's make-way (field 5).
+    let told = g.events("souls:make-way");
+    let until = match told[0].1.get(&5) {
+        Some(Value::Uint(u)) => *u,
+        other => panic!("5: until: {other:?}"),
+    };
     for got in [&early[0], &later[0]] {
         let why = got.as_ref().expect_err("refused while the first waits");
         assert!(why.starts_with("thing-reserved: "), "{why}");
@@ -391,6 +397,10 @@ fn i8941_a_waiting_whole_thing_form_holds_its_thing_and_another_is_told_who_and_
             why.contains(&replica::world_model::show(member(0)))
                 && why.contains("wait until it is free, then ask again"),
             "names the one who waits, and asks again: {why}"
+        );
+        assert!(
+            why.contains(&format!("until {until} µs, at most ")) && why.contains(" s from now"),
+            "says until when: {why}"
         );
     }
     // The one in the way walks off; the first is seated by its one ask; then the other's same ask is done.
@@ -411,6 +421,239 @@ fn i8941_a_waiting_whole_thing_form_holds_its_thing_and_another_is_told_who_and_
     assert!(after[0].is_ok(), "done once the table is free: {after:?}");
     assert!(seated(&g.now(), member(2)));
     g.world.stop();
+}
+
+/// The words of the receipt note each `souls:place-way-waits` holds (field 8).
+fn way_words(g: &Game) -> Vec<String> {
+    g.events("souls:place-way-waits")
+        .iter()
+        .map(|(_, f, _)| match f.get(&8) {
+            Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+            other => panic!("8: words: {other:?}"),
+        })
+        .collect()
+}
+
+/// The body each `souls:make-way` names as standing still (field 3), in the log's order.
+fn told_to_move(g: &Game) -> Vec<Value> {
+    g.events("souls:make-way")
+        .into_iter()
+        .map(|(_, f, _)| f.get(&3).cloned().expect("3: who stands still"))
+        .collect()
+}
+
+/// Where each test below has the three stand as built: by the table's east seat with one still in its way (the first
+/// two), or behind the sofa's first place with one still in its way.
+fn at_the_table() -> [Vec3; 3] {
+    let t = table_at();
+    [
+        start_of(1),
+        Vec3::new(t.x + 620_000, 0, t.z + 520_000),
+        start_of(2),
+    ]
+}
+fn at_the_sofa() -> [Vec3; 3] {
+    [
+        Vec3::new(sofa_at().x - 500_000, 0, sofa_at().z + 1_000_000),
+        Vec3::new(sofa_at().x - 200_000, 0, sofa_at().z + 520_000),
+        start_of(2),
+    ]
+}
+
+/// #8941, a waiter that moves during its wait: the first's `sit_in` waits on the one standing still in its way; 2 s
+/// on, the first walks off. Its sit ends, answered once and not done, and the walk is done; the table it held is let go
+/// then: another's `sit_in` is done at once. When the one in the way walks off after, the first is not seated by its
+/// old ask, and nobody is told a second time.
+#[test]
+fn i8941_a_waiter_that_walks_off_mid_wait_lets_its_thing_go_and_is_never_seated_by_it() {
+    let mut g = Game::standing(at_the_table(), None);
+    let off = Vec3::new(table_at().x + 2_500_000, 0, table_at().z - 1_500_000);
+    let a = g.each_at(
+        vec![
+            (0, (0, "test:sit_in", Some(wheel()), BTreeMap::new())),
+            (40, (0, "eden:walk", Some(ground()), point(off))),
+        ],
+        400,
+    );
+    println!("#8941 a: the sit, then the walk 2 s on: {a:?}");
+    assert_eq!(
+        g.events("souls:make-way").len(),
+        1,
+        "the one in the way told once"
+    );
+    assert_eq!(a.len(), 2, "each answered once: {a:?}");
+    assert!(a[0].1.is_err(), "the sit is not done: {a:?}");
+    assert!(a[1].1.is_ok(), "the walk is done: {a:?}");
+    assert!(!seated(&g.now(), member(0)));
+    let other = g.all(
+        vec![(2, "test:sit_in", Some(wheel()), BTreeMap::new())],
+        400,
+    );
+    assert!(other[0].is_ok(), "the table is let go: {other:?}");
+    let gone = g.all(
+        vec![(1, "eden:walk", Some(ground()), point(start_of(0)))],
+        600,
+    );
+    assert!(gone[0].is_ok(), "{gone:?}");
+    assert!(
+        !seated(&g.now(), member(0)),
+        "the old ask seats nobody once the way is clear"
+    );
+    assert_eq!(g.events("souls:make-way").len(), 1, "no second telling");
+    assert_eq!(g.events("souls:place-way-waits").len(), 1, "no second note");
+    g.world.stop();
+}
+
+/// #8941, a bare sit restarted mid-wait (the world restarts while it waits): nothing is resumed. Once the one in the
+/// way has walked off, the old ask moves nobody onto the sofa and nobody is told a second time; a new ask is done.
+#[test]
+fn i8941_a_bare_sit_restarted_mid_wait_leaves_no_wait_and_no_second_telling() {
+    let mut g = Game::standing(at_the_sofa(), None);
+    let a = g.each_at(
+        vec![(0, (0, "eden:sit", Some(sofa()), BTreeMap::new()))],
+        200,
+    );
+    assert!(a.is_empty(), "the sit waits, unanswered: {a:?}");
+    assert_eq!(g.events("souls:make-way").len(), 1, "told once");
+    assert_eq!(g.events("souls:place-way-waits").len(), 1, "noted once");
+    let moved = |g: &Game| {
+        g.events("souls:form-move")
+            .iter()
+            .filter(|(n, _, _)| *n == member(0))
+            .count()
+    };
+    let before = moved(&g);
+    g = g.reopen();
+    let off = g.all(
+        vec![(1, "eden:walk", Some(ground()), point(start_of(0)))],
+        800,
+    );
+    assert!(off[0].is_ok(), "the one in the way walks off: {off:?}");
+    let left = at(&g.now(), member(0));
+    println!(
+        "#8941 b: form-moves of the first before {before}, after {}; at {left:?}",
+        moved(&g)
+    );
+    assert_eq!(moved(&g), before, "no sit of the old ask after the restart");
+    assert_eq!(g.events("souls:make-way").len(), 1, "no second telling");
+    assert_eq!(g.events("souls:place-way-waits").len(), 1, "no second note");
+    let again = g.all(vec![(0, "eden:sit", Some(sofa()), BTreeMap::new())], 400);
+    assert!(again[0].is_ok(), "a new ask is done: {again:?}");
+    assert!(moved(&g) > before, "and moves the body");
+    g.world.stop();
+}
+
+/// #8941, two still bodies on the form path: both stand in the way of the first's `sit_in` at the table's east seat.
+/// One is named and told; when it walks off the other is in the way: the one who waits is told again, naming it, and
+/// it is told once too, by the same clock (field 5 the same). With both gone the same ask seats the first.
+#[test]
+fn i8941_two_still_bodies_in_a_form_sits_way_are_each_told_once_by_one_clock() {
+    let t = table_at();
+    let mut starts = at_the_table();
+    starts[2] = Vec3::new(t.x + 1_000_000, 0, t.z + 640_000);
+    let mut g = Game::standing(starts, None);
+    let first = g.each_at(
+        vec![(0, (0, "test:sit_in", Some(wheel()), BTreeMap::new()))],
+        40,
+    );
+    assert!(first.is_empty(), "held: {first:?}");
+    let named = told_to_move(&g);
+    println!("#8941 c: told {named:?}; words {:?}", way_words(&g));
+    assert_eq!(named.len(), 1, "one told: {named:?}");
+    let (one, two) = if named[0] == member(1).to_value() {
+        (1, 2)
+    } else {
+        assert_eq!(named[0], member(2).to_value());
+        (2, 1)
+    };
+    let away = |k: usize| Vec3::new(t.x - 2_500_000, 0, t.z + 2_000_000 * (k as i64 - 1));
+    let off = g.all(
+        vec![(one, "eden:walk", Some(ground()), point(away(one)))],
+        600,
+    );
+    assert!(off[0].is_ok(), "{off:?}");
+    assert!(
+        !seated(&g.now(), member(0)),
+        "still held: the other is in the way"
+    );
+    let named = told_to_move(&g);
+    let words = way_words(&g);
+    println!("#8941 c: then told {named:?}; words {words:?}");
+    assert_eq!(
+        named,
+        vec![member(one).to_value(), member(two).to_value()],
+        "each told once"
+    );
+    let ends: Vec<_> = g
+        .events("souls:make-way")
+        .into_iter()
+        .map(|(_, f, _)| f.get(&5).cloned())
+        .collect();
+    assert_eq!(ends[0], ends[1], "one clock");
+    assert_eq!(words.len(), 2, "the one who waits told again");
+    assert!(
+        words[1].contains(&replica::world_model::show(member(two))),
+        "{words:?}"
+    );
+    let off = g.all(
+        vec![(two, "eden:walk", Some(ground()), point(away(two)))],
+        800,
+    );
+    assert!(off[0].is_ok(), "{off:?}");
+    assert!(seated(&g.now(), member(0)), "seated by its one ask");
+    assert_eq!(told_to_move(&g).len(), 2, "each once in all");
+    g.world.stop();
+}
+
+/// #8941, the hiding branch through a real closed kind, on both sit paths: the one standing still in the way is in a
+/// closed locker nobody owns (`Game::standing`), so the closed kinds' rule keeps it from the one who sits. The sit waits
+/// as before; no `souls:make-way` is written, the receipt's note says "somebody", and the 60 s refusal
+/// (`place-way-taken`) says "somebody" too, never the body's name. The same world with that body on the open ground
+/// names it in both and tells it once: the control that the branch, not the words alone, is what is reached.
+///
+/// On the bare path a body hidden when first named counts as told for that wait although no make-way was written: were
+/// it to come out of the locker during the same wait it would not be told then. That fails closed (nobody learns of a
+/// body it may not see); it is noted here, not changed.
+#[test]
+fn i8941_a_body_kept_from_the_one_who_sits_is_never_named_on_either_path() {
+    let name = replica::world_model::show(member(1));
+    for (what, starts, verb, thing) in [
+        ("bare", at_the_sofa(), "eden:sit", sofa()),
+        ("form", at_the_table(), "test:sit_in", wheel()),
+    ] {
+        for hidden in [false, true] {
+            let mut g = Game::standing(starts, hidden.then_some(1));
+            let a = g.all_said(vec![(0, verb, Some(thing), BTreeMap::new())], 1_300);
+            let words = way_words(&g);
+            let told = told_to_move(&g);
+            println!("#8941 d {what} hidden {hidden}: {a:?}; note {words:?}; told {told:?}");
+            let why = a[0].as_ref().expect_err("refused at the bound");
+            assert!(
+                why.starts_with("place-way-taken: "),
+                "{what} {hidden}: {why}"
+            );
+            assert_eq!(words.len(), 1, "{what} {hidden}: noted once");
+            if hidden {
+                assert!(
+                    told.is_empty(),
+                    "{what}: nobody told of a body it may not see"
+                );
+                for w in [why, &words[0]] {
+                    assert!(
+                        w.contains("somebody") && !w.contains(&name),
+                        "{what}: the hidden body unnamed: {w}"
+                    );
+                }
+            } else {
+                assert_eq!(told, vec![member(1).to_value()], "{what}: told once");
+                for w in [why, &words[0]] {
+                    assert!(w.contains(&name), "{what}: named on the open ground: {w}");
+                }
+            }
+            assert!(!seated(&g.now(), member(0)));
+            g.world.stop();
+        }
+    }
 }
 
 /// #8853 rule 2, the bound: the one in the way never moves. The sit waits 60 s from when it was first held, then is
