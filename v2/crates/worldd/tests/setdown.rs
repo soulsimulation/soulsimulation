@@ -47,6 +47,7 @@ use worldd::checkers::Rules;
 
 mod body_steps;
 /// #8886: a put in a place on a raised deck rests on the deck; reach between floors counts height.
+#[path = "setdown/put_on_a_floor.rs"]
 mod put_on_a_floor;
 mod world_child;
 
