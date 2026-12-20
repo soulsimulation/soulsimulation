@@ -1059,10 +1059,7 @@ impl Bodies {
     pub fn has_kind(&self, room: Id, kind: &str, sees: &dyn Fn(Id) -> bool) -> bool {
         self.rooms
             .get(&(room, kind.to_owned()))
-            .is_some_and(|t| {
-                t.iter()
-                    .any(|t| self.slots.place(*t).is_some() && sees(*t))
-            })
+            .is_some_and(|t| t.iter().any(|t| self.slots.place(*t).is_some() && sees(*t)))
     }
 
     /// The thing a sit by kind takes in `room` (#3178; I5's selector, any free slot of a kind in a node, nearest the

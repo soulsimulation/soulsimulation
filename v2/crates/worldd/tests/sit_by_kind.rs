@@ -1394,7 +1394,11 @@ fn i8920_a_seat_in_a_closed_container_is_never_named_bound_or_queued_for() {
     for (name, words) in &hidden[..1] {
         assert!(!words.contains(&show(booth_stool())), "{name}: {words}");
     }
-    assert!(!hidden[3].1.contains(&show(booth_stool())), "{:?}", hidden[3]);
+    assert!(
+        !hidden[3].1.contains(&show(booth_stool())),
+        "{:?}",
+        hidden[3]
+    );
     // The owner sees in: the hint names its stool, and its queue is not for a thing that is gone.
     let (owner, _) = hidden_seat_answers("i8920-owned", Booth::Owned);
     assert!(owner[0].1.contains(&show(booth_stool())), "{:?}", owner[0]);

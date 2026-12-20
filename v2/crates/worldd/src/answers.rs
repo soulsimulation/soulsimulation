@@ -4395,7 +4395,9 @@ impl Clock {
             // things named are those kept at the intake, and a refusal's words about a hidden thing are never sent.
             let hidden = asked
                 .or_else(|| checked.as_ref().ok().map(|(c, _)| (c.body, c.named)))
-                .and_then(|(body, named)| self.first_hidden(body, named.into_iter().flatten(), None));
+                .and_then(|(body, named)| {
+                    self.first_hidden(body, named.into_iter().flatten(), None)
+                });
             if let Some(gone) = hidden {
                 keep(&mut checked);
                 let r = Refusal {
