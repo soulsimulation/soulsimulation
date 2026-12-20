@@ -1454,6 +1454,20 @@ pub struct Flight {
     pub links: BTreeMap<Id, LinkState>,
 }
 
+impl Flight {
+    /// The flight in the state layout (`State::to_value`'s row value).
+    pub fn to_value(&self) -> Value {
+        Value::Map(BTreeMap::from([
+            (1, self.root.to_value()),
+            (2, Value::Bytes(self.lineage.0.to_vec())),
+            (3, self.zone.to_value()),
+            (4, self.pose.to_value()),
+            (5, pairs(&self.nodes, node_value)),
+            (6, pairs(&self.links, link_value)),
+        ]))
+    }
+}
+
 /// A pending timer (rule 15): the node that set it, when it is due and what it is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TimerState {
@@ -1743,7 +1757,7 @@ impl State {
     }
 
     /// `id` and every node below it.
-    fn subtree(&self, id: Id) -> R<BTreeSet<Id>> {
+    pub fn subtree(&self, id: Id) -> R<BTreeSet<Id>> {
         let mut out = BTreeSet::new();
         for n in self.nodes.keys() {
             let mut at = Some(*n);
@@ -2055,19 +2069,7 @@ impl State {
             (3, pairs(&self.links, link_value)),
         ]);
         if !self.in_flight.is_empty() {
-            m.insert(
-                4,
-                pairs(&self.in_flight, |f| {
-                    Value::Map(BTreeMap::from([
-                        (1, f.root.to_value()),
-                        (2, Value::Bytes(f.lineage.0.to_vec())),
-                        (3, f.zone.to_value()),
-                        (4, f.pose.to_value()),
-                        (5, pairs(&f.nodes, node_value)),
-                        (6, pairs(&f.links, link_value)),
-                    ]))
-                }),
-            );
+            m.insert(4, pairs(&self.in_flight, Flight::to_value));
         }
         if !self.arrived.is_empty() {
             m.insert(

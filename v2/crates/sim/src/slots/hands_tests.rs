@@ -969,3 +969,81 @@ fn i8800_hands_on_the_part_already_are_not_asked_for() {
         assert_eq!(other.map_err(|r| r.name), Err("hands-full"));
     }
 }
+
+/// #8867: one answer to which hands are free. A hand on a crew's load, or on a part it holds up, is not free, by the hands
+/// its grip takes: a grip of two leaves none, a grip of one leaves the other. Let go, both are free again.
+#[test]
+fn i8867_a_hand_on_a_load_is_not_free() {
+    use super::hands::free_hands;
+    use crate::activity::carry::grips::{F_GRIPS, HELD, Hold, Holds, RELEASED};
+    use replica::world_model::{End, Link, Node};
+    const MORE: &str = r#"
+{1: "test:post", 2: "thing", 11: ["thing"]}
+{1: "test:crew", 2: "thing", 6: {1: ["thing"]}}
+"#;
+    let (walker, post, crew) = (id(2), id(12), id(13));
+    let all = hands(&families().0);
+    let two = [Vec3::new(0, 1, 0), Vec3::new(0, 2, 0)];
+    let one = [Vec3::ZERO, Vec3::ZERO];
+    // Where the post is (in the crew's slot, or held up with the crew's node under it), the hold's phase and its grip,
+    // and how many of the walker's two hands are free.
+    let rows = [
+        (false, HELD, two, 0),
+        (true, HELD, two, 0),
+        (false, HELD, one, 1),
+        (false, RELEASED, two, 2),
+    ];
+    for (up, phase, grip, free) in rows {
+        let kinds = parse_kinds(&format!("{KINDS}{MORE}")).expect("the kinds");
+        let mut draft = parse_world(&kinds, WORLD).expect("the world");
+        let holds = Holds {
+            load: post,
+            phase: phase.to_owned(),
+            since: 0,
+            until: None,
+            holds: vec![Hold {
+                body: walker,
+                grip: "high".to_owned(),
+                at: Vec3::ZERO,
+                hands: grip,
+            }],
+        };
+        let fields = Value::Map(holds.fields(crew).expect("the holds"));
+        let (at, slot, under) = if up {
+            (id(1), None, post)
+        } else {
+            (crew, Some(1), id(1))
+        };
+        for (node, kind, parent, slot, fields) in [
+            (post, "test:post", at, slot, BTreeMap::new()),
+            (
+                crew,
+                "test:crew",
+                under,
+                None,
+                BTreeMap::from([(F_GRIPS, fields)]),
+            ),
+        ] {
+            let full = |k: &&String| replica::world_model::plain(k) == kind;
+            draft.nodes.push(Node {
+                id: node,
+                kind: kinds.keys().find(full).expect("its kind").clone(),
+                parent: Some(parent),
+                slot,
+                audience: Audience::Everyone,
+                fields,
+            });
+        }
+        draft.links.push(Link {
+            id: id(14),
+            ty: replica::activity::MEMBER.to_owned(),
+            ends: [walker, crew],
+            owner: End::Second,
+            audience: Audience::Everyone,
+        });
+        let (tree, rules) = Tree::load(&draft).expect("loads");
+        let found = free_hands(&tree, &rules, walker, &all).len();
+        println!("#8867 up {up}, {phase}, a grip of {:?}: {found} free", grip);
+        assert_eq!(found, free, "up {up}, {phase}, {grip:?}");
+    }
+}
