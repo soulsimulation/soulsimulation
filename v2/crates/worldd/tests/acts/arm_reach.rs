@@ -1,0 +1,760 @@
+//! #8860: a thing is taken only from where an arm of the body reaches it, from its shoulder, height included (the
+//! rule of a hand's place, `sim::slots::hand_places::from_shoulder`). Before, a body within 1.5 m of a thing across
+//! the ground (and half the thing's size) took it from where it stood, at any height: from 966 mm off a hold 795 mm
+//! up, which no arm reaches, the thing leapt into the hand (#8856).
+//!
+//! Each scene is served, a Soul asking the thing's own bare `take`, for bodies 1.75 m, 1.5 m and 1.4 m tall:
+//!
+//! - on a table, on the floor and 1.6 m up: the Soul steps closer first, and takes from within its arm;
+//! - in the middle of a top 1.6 m square, which no place to stand reaches: taken as before, from as near as the walk
+//!   comes, and counted (the count is a gauge of the process, checked in `worldd`'s `measures`);
+//! - from a seat: a seated body takes what its arm reaches from the seat and rises for what it does not; a lying body
+//!   always rises;
+//! - from a standing place: the body is measured as standing there, so it steps out for a thing on the floor and
+//!   stays for a hold overhead;
+//! - seated on a thing that moves, which only that thing's forms take it out of: taken as before (the arm is not
+//!   measured, so no walk is asked of legs the seat holds); out of reach of the seat, refused `out-of-reach` with a
+//!   rider's next step (get off), never a walk (#8915);
+//! - kept off the place that reaches by a ring of bodies, inside the old 1.5 m: refused `out-of-reach`, with that
+//!   place as the next step, and nothing taken.
+//!
+//! `cargo test -p worldd --test acts arm_reach -- --nocapture`.
+use super::*;
+
+use replica::kinds::sizes::Build;
+use sim::slots::hand_places::{ARM, from_shoulder};
+
+/// A thing with no grip, held at its place: its hold is at the height it lies at.
+const COIN: &str = r#"{ "format": "souls-entry/1", "kind": "test:coin", "owner": "thing",
+  "geometry": { "bounds_mm": [60, 10, 60] },
+  "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }],
+    "steps": [{ "step": "take" }],
+    "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } },
+  "motion": { "how": "one_hand" }, "loose": { "ever": true } }"#;
+
+/// The watering can's grip over its place, µm (`test:can`'s entry).
+const CAN_GRIP: i64 = 305_000;
+
+/// A place to stand in, of one body, with a `stand_in` that takes it: the body is held there standing.
+const SPOT: &str = r#"{ "format": "souls-entry/1", "kind": "test:spot", "owner": "thing",
+  "points": { "by": { "role": "stand", "at_mm": [0, 0, -600] } },
+  "slots": { "spot": { "admits": "body", "most": 1, "at_mm": [0, 0, 0], "stand": "by" } },
+  "forms": { "stand_in": { "who": "anyone", "starts": "act",
+    "takes": { "place": { "type": "slot",
+      "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
+    "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+    "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
+    "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "took_a_place" }] } } }"#;
+
+fn spot() -> Id {
+    id(8861)
+}
+/// The standing place, 4 m south of the site, µm.
+fn spot_at() -> Vec3 {
+    Vec3::new(site().x, 0, site().z - 4_000_000)
+}
+
+/// Clear ground west of the test world's fixtures, µm.
+fn site() -> Vec3 {
+    Vec3::new(-54_000_000, 0, 40_000_000)
+}
+fn thing() -> Id {
+    id(8860)
+}
+/// How far a hand of a body of this build reaches from its shoulder, µm: the standard body's, by its height.
+fn arm(build: Build) -> i64 {
+    ARM * build.height_mm / Build::STANDARD.height_mm
+}
+fn tall(height_mm: i64) -> Build {
+    Build {
+        height_mm,
+        ..Build::STANDARD
+    }
+}
+/// The three bodies: 1.75 m, 1.5 m and 1.4 m tall.
+const HEIGHTS: [i64; 3] = [1_750, 1_500, 1_400];
+
+/// Where a scene's thing is.
+#[derive(Clone, Copy, Debug)]
+enum On {
+    /// On the open ground at this point (its height above the ground included).
+    Ground(Vec3),
+    /// In the middle of the top of a table at the site: half its width and depth and its top's height, mm.
+    Table([i64; 3]),
+}
+
+/// One scene: the thing's entry (the can, held by its grip 305 mm up, or the coin, held at its place), where it is,
+/// where the two walkers stand, and how tall the first is, mm.
+#[derive(Clone, Copy, Debug)]
+struct Scene {
+    coin: bool,
+    on: On,
+    from: (Vec3, Vec3),
+    height_mm: i64,
+}
+
+impl Scene {
+    /// The point the thing is held by, on the ground's plan with its height, µm.
+    fn hold(&self) -> Vec3 {
+        let grip = if self.coin { 0 } else { CAN_GRIP };
+        match self.on {
+            On::Ground(p) => Vec3::new(p.x, p.y + grip, p.z),
+            On::Table([_, _, top]) => Vec3::new(site().x, top * 1000 + grip, site().z),
+        }
+    }
+    /// The old limit across the ground: half the thing's size and 1.5 m.
+    fn old_reach(&self) -> i64 {
+        1_500_000 + if self.coin { 30_000 } else { 380_000 }
+    }
+}
+
+/// The test world's town, with the scene's table on its open ground: one box under its top, as a table's walk boxes
+/// block.
+fn hall(on: On) -> (Town, BTreeMap<String, Id>) {
+    let On::Table([hx, hz, top]) = on else {
+        return town_named();
+    };
+    let mut facts = parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let Json::Obj(all) = &mut facts else {
+        panic!("facts")
+    };
+    let p = site();
+    let at = format!("[{}, 0, {}, 0]", p.x / 1000, p.z / 1000);
+    let kind = format!(
+        r#"{{"ref": "core-table@1", "hash": "{}", "name": "core:table", "form": "point", "layer": "solid",
+            "door": false, "mesh": false, "slots": 0}}"#,
+        "ab".repeat(32)
+    );
+    let table = format!(
+        r#"{{"id": "table", "def": "core-table@1", "ref": "core-table@1", "parent": null, "pose": {at}, "world": {at},
+            "scale_ppm": 1000000, "name": "table", "solids": [[0, 0, {hx}, {hz}, 0, 0, {top}, 0, 0]]}}"#
+    );
+    for (k, v) in all.iter_mut() {
+        match (k.as_str(), v) {
+            ("kinds", Json::Arr(a)) => a.push(parse(&kind).unwrap()),
+            ("things", Json::Arr(a)) => a.push(parse(&table).unwrap()),
+            _ => {}
+        }
+    }
+    town_from(&facts.to_json())
+}
+
+/// The world as built: the two walkers, the sofa, the scene's table as the town has it, and the thing.
+fn made(s: Scene) -> Replica {
+    let int =
+        |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
+    let nodes = hall(s.on).1;
+    let g = nodes["ground"];
+    let mut all = vec![
+        create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
+        create(w1(), WALKER, g, s.from.0),
+        create(w2(), WALKER, g, s.from.1),
+        create(sofa(), SOFA, g, sofa_at()),
+        borrowing(create(spot(), CIRCLE, g, spot_at()), "test:spot", &[]),
+    ];
+    let (host, at) = match s.on {
+        On::Ground(p) => (g, p),
+        On::Table([hx, hz, top]) => {
+            let table = nodes["table"];
+            let (on, mut table_made) = create(table, WALLS, g, site());
+            if let Change::Create { fields, .. } = &mut table_made {
+                let row = Value::Array([0, 0, hx, hz, 0, 0, top].map(int).to_vec());
+                fields.insert(sim::ground::scene::F_SOLIDS, Value::Array(vec![row]));
+            }
+            all.push((on, table_made));
+            (table, Vec3::new(0, top * 1000, 0))
+        }
+    };
+    let lies = create(thing(), CAN, host, at);
+    all.push(if s.coin {
+        borrowing(lies, "test:coin", &[])
+    } else {
+        lies
+    });
+    world_of(zone_place(), all)
+}
+
+/// The scene's bodies: the first walker of the scene's height, the second a standard one, and the sofa's seats.
+fn walkers(s: Scene) -> Result<Bodies, replica::effects::Refusal> {
+    let (town, nodes) = hall(s.on);
+    let ground = nodes["ground"];
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let on = |who: Id, p: Vec3| town.surfaces[&ground].place(who, frame, p, Quat::IDENTITY);
+    let (p1, p2) = (on(w1(), s.from.0)?, on(w2(), s.from.1)?);
+    let mut b = Bodies::new(town, 50_000)?;
+    b.add_body_built(humanoid(), p1, tall(s.height_mm))?;
+    b.add_body(humanoid(), p2)?;
+    for p in sofa_places(ground) {
+        b.add_place(p)?;
+    }
+    b.add_place(sim::slots::PlaceAt {
+        thing: spot(),
+        place: replica::moves::Place {
+            slot: 1,
+            height: 0,
+            stand: [0, -600_000],
+        },
+        point: spot_at(),
+        facing: Quat::IDENTITY,
+        floor: ground,
+        more: Vec::new(),
+        turns: Vec::new(),
+    })?;
+    Ok(b)
+}
+
+/// What a take in a scene came to: the answer and its words, where the first walker stood before and after, what
+/// holds the thing, and what the walker is in.
+#[derive(Debug)]
+struct Taken {
+    got: Result<(), String>,
+    words: String,
+    before: Vec3,
+    after: Vec3,
+    holder: Option<Id>,
+    seat: Option<Id>,
+}
+
+impl Taken {
+    /// How far the shoulder of the scene's body, where it ended, is from the hold, and its arm, µm.
+    fn shoulder(&self, s: &Scene) -> (i64, i64) {
+        let build = tall(s.height_mm);
+        (from_shoulder(self.after, s.hold(), build), arm(build))
+    }
+}
+
+fn across(p: Vec3, q: Vec3) -> i64 {
+    (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt() as i64
+}
+
+/// The scene served on a thread of its own (the helpers count an act's one progress answer by thread): the first
+/// walker's Soul does `first`, then asks for the take.
+fn take(s: Scene, tag: &str, first: fn(&mut Client)) -> Taken {
+    let tag = format!("i8860-{tag}-{}", s.height_mm);
+    std::thread::scope(|scope| {
+        scope
+            .spawn(move || {
+                let mut cfg = Config::new(LINEAGE, 1);
+                cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| walkers(s)));
+                cfg.engine = Some((tree_rules(), Vec::new()));
+                let mut kinds = entries();
+                if let Json::Obj(o) = &mut kinds {
+                    o.push(("test:coin".to_owned(), parse(COIN).unwrap()));
+                    o.push(("test:spot".to_owned(), parse(SPOT).unwrap()));
+                }
+                let (run, mut a, _) = serve_world(&tag, made(s), kinds, cfg, Mem::with(Vec::new()));
+                first(&mut a);
+                let before = at(&run.replay_on(made(s)), w1());
+                let got = a
+                    .act("test:take", Some(thing()), BTreeMap::new())
+                    .map(|_| ());
+                let words = a.detail().unwrap_or_default();
+                stands_still(&run);
+                let r = run.replay_on(made(s));
+                run.stop();
+                let taken = Taken {
+                    got,
+                    words,
+                    before,
+                    after: at(&r, w1()),
+                    holder: parent(&r, thing()).0,
+                    seat: parent(&r, w1()).0,
+                };
+                println!("#8860 {tag}: {taken:?}");
+                taken
+            })
+            .join()
+            .expect("the scene's thread")
+    })
+}
+
+/// Waits until the log has the first walker standing still: its last motion record there has no speed. The answer
+/// to a take is sent in the tick the walk ends and the hand takes; the body's stop is written after it, and until
+/// then the log has the last keyframe of the walk (one every 200 ms), up to four ticks short of where the body
+/// took. A place read before the stop is not where the take was made.
+fn stands_still(run: &Run) {
+    let still = || {
+        let log = run.store.0.lock().unwrap().bytes.clone();
+        let mut speed = Vec3::ZERO;
+        for rec in recover(&log).unwrap().records {
+            if sim::recorder::is_input(&rec) {
+                continue;
+            }
+            for e in Part::read(&rec).unwrap().effects {
+                let Body::Changes(cs) = &e.body else { continue };
+                for c in cs {
+                    if let Change::Motion(h) = &c.change
+                        && h.node == w1()
+                    {
+                        speed = h.linear;
+                    }
+                }
+            }
+        }
+        speed == Vec3::ZERO
+    };
+    // 250 looks 20 ms apart.
+    for _ in 0..250 {
+        if still() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("the first walker's stop is in the log within 5 s of the answer");
+}
+
+fn nothing(_: &mut Client) {}
+
+/// The walkers `off` µm west of the site and 15 m east of it.
+fn west(off: i64) -> (Vec3, Vec3) {
+    let p = site();
+    (
+        Vec3::new(p.x - off, 0, p.z),
+        Vec3::new(p.x + 15_000_000, 0, p.z),
+    )
+}
+
+/// The Soul, standing inside the old limit and outside its arm, steps closer and takes from within its arm.
+fn steps_closer(s: Scene, tag: &str) {
+    let t = take(s, tag, nothing);
+    let hold = s.hold();
+    assert!(
+        across(t.before, hold) <= s.old_reach(),
+        "{tag}: it stood inside the old limit: {t:?}"
+    );
+    assert_eq!(t.got, Ok(()), "{tag}: {}", t.words);
+    assert_eq!(t.holder, Some(w1()), "{tag}: in the hand");
+    assert!(
+        across(t.after, hold) + 100_000 < across(t.before, hold),
+        "{tag}: it stepped closer: {t:?}"
+    );
+    let (gap, arm) = t.shoulder(&s);
+    assert!(
+        gap <= arm,
+        "{tag}: taken from {gap} µm, shoulder to hold; its arm reaches {arm} µm"
+    );
+}
+
+/// The scene of #8856: a can on a table, its grip 795 mm up, the Soul 966 mm from it and standing still.
+#[test]
+fn i8860_on_a_table_966_mm_off_the_soul_steps_closer_and_takes_within_its_arm() {
+    for height_mm in HEIGHTS {
+        let s = Scene {
+            coin: false,
+            on: On::Table([300, 300, 490]),
+            from: west(966_000),
+            height_mm,
+        };
+        assert_eq!(s.hold().y, 795_000);
+        steps_closer(s, "table");
+    }
+}
+
+/// A coin on the floor 1.2 m off: taken from within the crouched reach (642 mm for the standard body, 514 mm for one
+/// 1.4 m tall, whose walk aims no further short of the coin than it reaches).
+#[test]
+fn i8860_on_the_floor_the_soul_comes_within_its_crouched_reach() {
+    for height_mm in HEIGHTS {
+        let s = Scene {
+            coin: true,
+            on: On::Ground(site()),
+            from: west(1_200_000),
+            height_mm,
+        };
+        steps_closer(s, "floor");
+    }
+}
+
+/// A coin 1.6 m up (a shelf's height), the Soul 1.3 m off.
+#[test]
+fn i8860_a_hold_1600_mm_up_is_taken_from_within_the_arm() {
+    for height_mm in HEIGHTS {
+        let p = site();
+        let s = Scene {
+            coin: true,
+            on: On::Ground(Vec3::new(p.x, 1_600_000, p.z)),
+            from: west(1_300_000),
+            height_mm,
+        };
+        steps_closer(s, "shelf");
+    }
+}
+
+/// The middle of a top 1.6 m square: no place a body stands reaches it. The take is done as before, from as near as
+/// the walk comes, inside the old limit: nothing became untakeable.
+#[test]
+fn i8860_the_middle_of_a_wide_top_is_taken_as_before() {
+    for height_mm in HEIGHTS {
+        let s = Scene {
+            coin: false,
+            on: On::Table([800, 800, 490]),
+            from: west(1_300_000),
+            height_mm,
+        };
+        let t = take(s, "wide", nothing);
+        assert_eq!(t.got, Ok(()), "{}", t.words);
+        assert_eq!(t.holder, Some(w1()), "in the hand");
+        let (gap, arm) = t.shoulder(&s);
+        assert!(gap > arm, "no place reaches it: {gap} µm, arm {arm} µm");
+        assert!(across(t.after, s.hold()) <= s.old_reach(), "{t:?}");
+    }
+}
+
+/// The sofa's first seat's point on the ground's plan, µm.
+fn seat() -> Vec3 {
+    Vec3::new(sofa_at().x - 500_000, 0, sofa_at().z + 100_000)
+}
+
+/// A can `off` µm before the first seat, its grip 805 mm up, in a seated body's span (800 to 1,050 mm for the
+/// standard body on a seat 450 mm up); the first walker starts by the sofa.
+fn by_the_seat(off: i64) -> Scene {
+    let p = seat();
+    Scene {
+        coin: false,
+        on: On::Ground(Vec3::new(p.x, 500_000, p.z + off)),
+        from: (
+            Vec3::new(p.x, 0, p.z + 3_000_000),
+            Vec3::new(p.x + 15_000_000, 0, p.z),
+        ),
+        height_mm: 1_750,
+    }
+}
+
+fn sits(a: &mut Client) {
+    a.act("test:sit_first", Some(sofa()), BTreeMap::new())
+        .expect("seated on the sofa's first seat");
+}
+
+fn lies_down(a: &mut Client) {
+    a.act("test:stretch_out", Some(sofa()), BTreeMap::new())
+        .expect("lying on the sofa");
+}
+
+/// A can 700 mm before the seat is within the seated arm: taken from the seat, nobody rises.
+#[test]
+fn i8860_a_seated_soul_takes_what_its_arm_reaches_from_the_seat() {
+    let t = take(by_the_seat(700_000), "seated-near", sits);
+    assert_eq!(t.got, Ok(()), "{}", t.words);
+    assert_eq!(t.holder, Some(w1()), "in the hand");
+    assert_eq!(t.seat, Some(sofa()), "still seated");
+}
+
+/// A can 1.3 m before the seat is beyond the seated arm (and was inside the old 1.5 m, taken from the seat with a
+/// leap): the Soul rises, and takes it standing, from within its arm.
+#[test]
+fn i8860_a_seated_soul_rises_for_what_its_arm_does_not_reach() {
+    let s = by_the_seat(1_300_000);
+    let t = take(s, "seated-far", sits);
+    assert_eq!(t.got, Ok(()), "{}", t.words);
+    assert_eq!(t.holder, Some(w1()), "in the hand");
+    assert_ne!(t.seat, Some(sofa()), "risen from the seat");
+    let (gap, arm) = t.shoulder(&s);
+    assert!(gap <= arm, "taken from {gap} µm; its arm reaches {arm} µm");
+}
+
+/// A lying Soul always rises to take, also what lies within an arm of where it lies.
+#[test]
+fn i8860_a_lying_soul_rises_to_take() {
+    let s = by_the_seat(700_000);
+    let t = take(s, "lying", lies_down);
+    assert_eq!(t.got, Ok(()), "{}", t.words);
+    assert_eq!(t.holder, Some(w1()), "in the hand");
+    assert_ne!(t.seat, Some(sofa()), "risen");
+    let (gap, arm) = t.shoulder(&s);
+    assert!(gap <= arm, "taken from {gap} µm; its arm reaches {arm} µm");
+}
+
+/// A coin `at` from the standing place (its height included); the first walker starts 2 m south of the place.
+fn by_the_spot(at: Vec3) -> Scene {
+    let p = spot_at();
+    Scene {
+        coin: true,
+        on: On::Ground(Vec3::new(p.x + at.x, at.y, p.z + at.z)),
+        from: (
+            Vec3::new(p.x, 0, p.z - 2_000_000),
+            Vec3::new(p.x + 15_000_000, 0, p.z),
+        ),
+        height_mm: 1_750,
+    }
+}
+
+fn stands_in(a: &mut Client) {
+    let place = Value::Array(vec![Value::Array(vec![
+        Value::Bytes(b"place".to_vec()),
+        Value::Bytes(b"spot".to_vec()),
+    ])]);
+    a.act("test:stand_in", Some(spot()), p(&[(1, place)]))
+        .expect("standing in the place");
+}
+
+/// A body held in a standing place is measured as it stands. A coin on the floor 750 mm off is beyond a standing
+/// body's crouched reach (642 mm across the floor); a seated span would count it reached, from 883 mm. The Soul
+/// steps out of the place and takes it from within its arm.
+#[test]
+fn i8860_a_soul_in_a_standing_place_steps_out_for_a_thing_on_the_floor() {
+    let s = by_the_spot(Vec3::new(750_000, 0, 0));
+    let t = take(s, "standing-floor", stands_in);
+    assert_eq!(t.got, Ok(()), "{}", t.words);
+    assert_eq!(t.holder, Some(w1()), "in the hand");
+    assert_ne!(t.seat, Some(spot()), "stepped out of the place");
+    let (gap, arm) = t.shoulder(&s);
+    assert!(gap <= arm, "taken from {gap} µm; its arm reaches {arm} µm");
+}
+
+/// And the other way: a coin 1.6 m up, 300 mm off, is within a standing body's arm (its shoulder reaches 1.45 m up);
+/// a seated span from the floor would never reach it. The Soul takes it where it stands, still in the place.
+#[test]
+fn i8860_a_soul_in_a_standing_place_takes_a_hold_overhead_from_the_place() {
+    let s = by_the_spot(Vec3::new(300_000, 1_600_000, 0));
+    let t = take(s, "standing-high", stands_in);
+    assert_eq!(t.got, Ok(()), "{}", t.words);
+    assert_eq!(t.holder, Some(w1()), "in the hand");
+    assert_eq!(t.seat, Some(spot()), "still in the place");
+}
+
+/// The can 1.2 m east of the lift's cabin seat at its low stop.
+fn can_by_the_stop() -> Id {
+    id(8862)
+}
+
+/// The test world with the can 1.2 m east of the lift's cabin seat at its low stop.
+fn by_the_low_stop() -> Replica {
+    by_the_lift(0)
+}
+
+/// The test world with the can 1.2 m east of the lift's cabin seat at its far stop, 4 m north of the low one.
+fn by_the_far_stop() -> Replica {
+    by_the_lift(4_000_000)
+}
+
+/// The test world with the can 1.2 m east of the lift's cabin seat and `north` µm north of its low stop.
+fn by_the_lift(north: i64) -> Replica {
+    let mut all = built();
+    all.push(create(
+        can_by_the_stop(),
+        CAN,
+        ground(),
+        Vec3::new(lift_at().x + 1_200_000, 0, lift_at().z + north),
+    ));
+    world_of(zone_place(), all)
+}
+
+/// One intent sent at `tick` and the world run to `to`: its answer and its words, if it ended by then.
+fn asked(
+    run: &Run,
+    sequence: u64,
+    verb: &str,
+    target: Id,
+    tick: i64,
+    to: i64,
+) -> Option<(Result<Vec<u64>, String>, String)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let bytes = intent_bytes(w1(), sequence, verb, Some(target), BTreeMap::new());
+    run.world
+        .events
+        .send(answers::Event::ArrivalAt {
+            tick,
+            bytes,
+            reply: tx,
+        })
+        .unwrap();
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: to, done })
+        .unwrap();
+    ran.recv().unwrap();
+    rx.try_iter()
+        .find(|f| answers::progress_of(f).is_none())
+        .map(|f| (answer_in(&f).1, words_in(&f)))
+}
+
+/// A Soul seated in the lift's cabin, back at its low stop after a lap, asks for a can 1.2 m from its seat: inside the old 1.5 m and
+/// beyond a seated arm. A cabin's seat is left only by the lift's own form, so the body gets no rise and its legs
+/// are the seat's: measured by the arm, the take asked a walk of them and ended `resource-held`. Its arm is not
+/// measured there: the can is taken as before, the Soul still in its seat.
+#[test]
+fn i8860_a_soul_seated_on_a_thing_that_moves_takes_as_before() {
+    let made = by_the_low_stop;
+    let run = lockstep_on(made(), bodies);
+    // Boarded by 7 s; the cabin leaves 8 s in, stands at its far stop from 12 s to 20 s, and is back at its low
+    // stop from 24 s to 32 s, the Soul still in its seat.
+    let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
+    println!("#8860 rider boards: {boarded:?}");
+    assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 495, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let took = asked(&run, 2, "test:take", can_by_the_stop(), 500, 580);
+    let r = run.replay_on(made());
+    println!(
+        "#8860 rider takes: {took:?}; the can's parent {:?}, the rider's {:?}",
+        parent(&r, can_by_the_stop()),
+        parent(&r, w1())
+    );
+    run.stop();
+    let (answer, words) = took.expect("the take ended within 4 s");
+    assert_eq!(answer.map(|_| ()), Ok(()), "{words}");
+    assert_eq!(parent(&r, can_by_the_stop()).0, Some(w1()), "in the hand");
+    assert_eq!(
+        parent(&r, w1()),
+        (Some(lift()), Some(1)),
+        "still in its seat"
+    );
+}
+
+/// How far out the ring stands round the can, µm: a body kept outside it is inside the old limit (the can's half
+/// size and 1.5 m) and beyond its arm (864 mm across the ground to a grip 305 mm up).
+const OUT: i64 = 1_000_000;
+/// The bodies in the ring: 0.57 m apart, too close for a walker to pass between two.
+const RING: u64 = 11;
+
+/// The first walker where it stands, and the ring round the can 2.2 m south of it, standing still.
+fn ringed_close() -> Result<Bodies, replica::effects::Refusal> {
+    let (town, ground) = town();
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let can = south(2_200_000);
+    let mut placed = vec![town.surfaces[&ground].place(w1(), frame, at1(), Quat::IDENTITY)?];
+    for k in 0..RING {
+        let a = std::f64::consts::TAU * k as f64 / RING as f64;
+        let (dx, dz) = ((a.sin() * OUT as f64) as i64, (a.cos() * OUT as f64) as i64);
+        let who = if k == 0 { w2() } else { id(100 + k) };
+        let at = Vec3::new(can.x + dx, 0, can.z + dz);
+        placed.push(town.surfaces[&ground].place(who, frame, at, Quat::IDENTITY)?);
+    }
+    let mut b = Bodies::new(town, 50_000)?;
+    for p in placed {
+        b.add_body(humanoid(), p)?;
+    }
+    Ok(b)
+}
+
+/// A refusal's words in an answer frame (its field 8).
+fn words_in(frame: &[u8]) -> String {
+    let Ok(Value::Map(m)) = decode(frame).map(|d| d.value) else {
+        return String::new();
+    };
+    match m.get(&2) {
+        Some(Value::Map(a)) => match a.get(&8) {
+            Some(Value::Bytes(b)) => String::from_utf8(b.clone()).unwrap_or_default(),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    }
+}
+
+/// Amendment 1: the walk ends short of the place that reaches, kept off it by a ring of bodies 1 m round the can,
+/// inside the old 1.5 m. Before, the can was handed over from there, a leap of over a metre. Now the take is refused
+/// `out-of-reach`, nothing is taken, and the words name the place a body of this size reaches it from.
+#[test]
+fn i8860_a_soul_kept_short_of_the_place_that_reaches_is_refused_with_that_place() {
+    let run = lockstep_with(ringed_close);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let bytes = intent_bytes(w1(), 1, "test:take", Some(beyond_can()), BTreeMap::new());
+    run.world
+        .events
+        .send(answers::Event::ArrivalAt {
+            tick: 1,
+            bytes,
+            reply: tx,
+        })
+        .unwrap();
+    let mut ended = None;
+    for tick in (20..=1400).step_by(20) {
+        let (done, ran) = std::sync::mpsc::channel();
+        run.world
+            .events
+            .send(answers::Event::RunTo { tick, done })
+            .unwrap();
+        ran.recv().unwrap();
+        let frames: Vec<_> = rx.try_iter().collect();
+        if let Some(f) = frames.iter().find(|f| answers::progress_of(f).is_none()) {
+            ended = Some((tick, answer_in(f).1, words_in(f)));
+            break;
+        }
+    }
+    let r = run.replay();
+    let (can, me) = (at(&r, beyond_can()), at(&r, w1()));
+    println!(
+        "#8860 kept short: {ended:?}; the body {} µm from the can, whose parent is {:?}",
+        across(me, can),
+        parent(&r, beyond_can())
+    );
+    run.stop();
+    let (_, answer, words) = ended.expect("the take ended within 70 s");
+    assert_eq!(answer, Err("out-of-reach".to_owned()), "{words}");
+    assert_eq!(parent(&r, beyond_can()).0, Some(ground()), "not taken");
+    assert!(
+        words.contains("from the shoulder")
+            && words.contains("; next: stand there, then ask again"),
+        "{words}"
+    );
+    let (_, rest) = words
+        .split_once("a body of this size reaches it from (")
+        .expect("the place named");
+    let (place, _) = rest.split_once(") mm").expect("the place named");
+    let (x, z) = place.split_once(", ").expect("x and z");
+    let named = Vec3::new(
+        x.parse::<i64>().unwrap() * 1_000,
+        0,
+        z.parse::<i64>().unwrap() * 1_000,
+    );
+    let hold = Vec3::new(can.x, CAN_GRIP, can.z);
+    let reach = from_shoulder(named, hold, Build::STANDARD);
+    assert!(
+        reach <= arm(Build::STANDARD),
+        "the place named reaches it: {reach} µm from the shoulder there"
+    );
+}
+
+/// #8915: a Soul seated in the lift's cabin, at its low stop after a lap, asks for a can by the far stop, 4.2 m off:
+/// out of reach of its seat. Before, the walk to it was asked of legs the seat holds, and the take ended
+/// `resource-held` with no next step. Now it ends `out-of-reach`, naming the can, with a next step a rider can take
+/// (get off; no walk), and nothing moves: the can stays on the ground, the Soul in its seat.
+#[test]
+fn i8915_a_rider_asking_for_a_thing_out_of_reach_is_told_so_with_a_rider_s_next_step() {
+    let made = by_the_far_stop;
+    let run = lockstep_on(made(), bodies);
+    let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
+    assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
+    // Back at its low stop from 24 s to 32 s, as in the take above.
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 495, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let took = asked(&run, 2, "test:take", can_by_the_stop(), 500, 580);
+    let r = run.replay_on(made());
+    println!(
+        "#8915 rider asks for the can by the far stop: {took:?}; the can's parent {:?}, the rider's {:?}",
+        parent(&r, can_by_the_stop()),
+        parent(&r, w1())
+    );
+    run.stop();
+    let (answer, words) = took.expect("the take ended within 4 s");
+    assert_eq!(answer, Err("out-of-reach".to_owned()), "{words}");
+    assert_eq!(
+        words,
+        format!(
+            "{} is not within reach of the place the body rides in; next: get off, then ask again",
+            replica::world_model::show(can_by_the_stop())
+        ),
+        "the can named, and a rider's next step"
+    );
+    assert_eq!(parent(&r, can_by_the_stop()).0, Some(ground()), "not taken");
+    assert_eq!(
+        parent(&r, w1()),
+        (Some(lift()), Some(1)),
+        "still in its seat"
+    );
+}

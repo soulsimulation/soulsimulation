@@ -329,9 +329,12 @@ fn near(p: [i64; 3], q: Vec3, within: i64) -> bool {
 }
 
 /// P4d: a rise's move ends before its step off does (`sim::slots::STEP_OFF`, 0.6 s from contact), so at the rise's end
-/// the body is on the straight line from its place in the seat, `from`, to the stand point, past neither.
+/// the body is on the straight line from its place in the seat, `from`, to where it steps off to, past neither.
+/// #8853: that is the point clear of the place, a walk's room (560 mm) past the stand point on the way out, no longer
+/// the stand point itself.
 fn stepping_off(p: [i64; 3], from: Vec3, stand: Vec3) -> bool {
-    let (lo, hi) = (from.z.min(stand.z), from.z.max(stand.z));
+    let clear = stand.z + (stand.z - from.z).signum() * 560_000;
+    let (lo, hi) = (from.z.min(clear), from.z.max(clear));
     (p[0] - stand.x).abs() <= 1_000 && (p[0] - from.x).abs() <= 1_000 && lo < p[2] && p[2] < hi
 }
 
@@ -439,7 +442,7 @@ fn a3_a_scripted_client_walks_sits_and_rises_over_the_socket() {
     assert_eq!(r.3, ground, "standing on the ground again");
     assert!(
         stepping_off(r.4, seat_at(), stand),
-        "stepping off toward the stand point: {:?}",
+        "stepping off toward the point clear of the place: {:?}",
         r.4
     );
 }
@@ -634,7 +637,7 @@ fn c4_a2_a_lie_on_a_bed_gets_receipts_like_a_sit() {
     let r = log[&rise.0].last().cloned().unwrap();
     assert!(
         stepping_off(r.4, bed_at(), stand),
-        "stepping off toward the bed's stand point: {:?}",
+        "stepping off toward the point clear of the bed: {:?}",
         r.4
     );
 }
@@ -1918,7 +1921,7 @@ fn a_seat_one_metre_up_is_walked_to_sat_in_and_risen_from_through_the_gateway() 
     assert_eq!(r.3, w.3, "standing on the ground again");
     assert!(
         stepping_off(r.4, seat, stand),
-        "stepping off toward the stand point: {:?}",
+        "stepping off toward the point clear of the place: {:?}",
         r.4
     );
 }

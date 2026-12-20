@@ -65,7 +65,7 @@ export const RULES = {
   'held-by-another': 'the thing is in another Soul\'s hand, with who and what to ask (`next: ask <them> to give it`)',
   not_enough: 'an amount the act takes is not there (a drill press out of cutter uses), with what it has, what the act takes, and the world\'s own next step: the act that refills it, else another thing like it (#8531)',
   no_room: 'an amount the act puts in has no room (a creel already holding its fish), with the room, the amount, and the world\'s own next step: the act that empties it, else another thing like it (#8531)',
-  'thing-missing': 'the thing is not in the world (gone since it was seen, a loaf cut up, or never was), with the world\'s own next step: find one like it (#8531)',
+  'thing-missing': 'the thing is not in the world as the Soul sees it (gone since it was seen, a loaf cut up, out of sight in a closed container, or never was), with the world\'s own next step: find one like it (#8531)',
   'thing-reserved': 'another Soul\'s act holds the thing for now, with who holds it and the next step (`next: wait until it is free, then ask again`, #8722)',
 };
 
