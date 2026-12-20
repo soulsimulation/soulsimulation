@@ -122,7 +122,9 @@ pub fn bucket(id: Id) -> usize {
 /// (`[id, value]`, each as it stands in the projection's encoding), one after another in the order the field lists
 /// them (id order); a field's hash is the SHA-256 of its 256 bucket hashes in bucket order; the digest is the SHA-256
 /// of [`DIGEST_NAME`], field 1's encoding, field 7's, then the six field hashes. A producer that keeps its rows ([`Projection`]) hashes again only the buckets an effect changed; a reader
-/// works it out from the whole state, as before. A projection without exactly the public fields has none.
+/// works it out from the whole state, as before. A projection without exactly the public fields has none, and nor has
+/// one whose keyed rows are not in strictly increasing id order (#8967): the buckets alone bind the order of rows
+/// within a bucket only, so two lists of the same rows in different orders would otherwise share a digest.
 pub fn digest(v: &Value) -> R<Vec<u8>> {
     let m = map(v)?;
     if m.len() != 8 || m.keys().any(|k| ![1, 2, 3, 4, 6, 7, 8, 9].contains(k)) {
@@ -172,20 +174,26 @@ fn digest_top(next: &[u8], time: &[u8], hashes: impl Iterator<Item = [u8; 32]>) 
 }
 
 /// The buckets of a projection's keyed fields, each taking its rows' encodings in order: how a whole state's
-/// [`digest`] is worked out.
-struct Buckets(Vec<Option<Sha256>>, Vec<u8>);
+/// [`digest`] is worked out. Each field's last id is kept, so a row out of id order is refused (#8967).
+struct Buckets(Vec<Option<Sha256>>, Vec<u8>, [Option<Id>; KEYED.len()]);
 impl Buckets {
     fn new() -> Buckets {
         Buckets(
             (0..KEYED.len() * BUCKETS).map(|_| None).collect(),
             Vec::new(),
+            [None; KEYED.len()],
         )
     }
-    /// The row of id `id` encoded as `b`, in the keyed field at `slot` of [`KEYED`].
-    fn row(&mut self, slot: usize, id: Id, b: &[u8]) {
+    /// The row of id `id` encoded as `b`, in the keyed field at `slot` of [`KEYED`]: refused unless its id is past the
+    /// field's last (#8967), one comparison a row.
+    fn row(&mut self, slot: usize, id: Id, b: &[u8]) -> R<()> {
+        if self.2[slot].replace(id).is_some_and(|last| last >= id) {
+            return bad("keyed rows out of id order");
+        }
         self.0[slot * BUCKETS + bucket(id)]
             .get_or_insert_with(Sha256::new)
             .update(b);
+        Ok(())
     }
     /// Each row of the keyed field `v`, at `slot`.
     fn rows(&mut self, slot: usize, v: &Value) -> R<()> {
@@ -198,7 +206,7 @@ impl Buckets {
                 name: "encoding",
                 detail: e.to_string(),
             })?;
-            self.row(slot, id, &buf);
+            self.row(slot, id, &buf)?;
         }
         self.1 = buf;
         Ok(())
@@ -2341,18 +2349,18 @@ fn streamed_bucketed(state: &Value, enc: &[Vec<u8>], plan: Option<&Plan>) -> R<V
                 let mut made = added.iter().peekable();
                 for (i, e) in enc.iter().enumerate() {
                     while let Some((_, row)) = made.next_if(|(at, _)| *at == i) {
-                        b.row(slot, id_value(row)?.0, &encoded(row)?);
+                        b.row(slot, id_value(row)?.0, &encoded(row)?)?;
                     }
                     if gone.contains(&i) {
                         continue;
                     }
                     match over.get(&i) {
-                        Some(row) => b.row(slot, id_value(row)?.0, &encoded(row)?),
-                        None => b.row(slot, id_value(&rows[i])?.0, e),
+                        Some(row) => b.row(slot, id_value(row)?.0, &encoded(row)?)?,
+                        None => b.row(slot, id_value(&rows[i])?.0, e)?,
                     }
                 }
                 for (_, row) in made {
-                    b.row(slot, id_value(row)?.0, &encoded(row)?);
+                    b.row(slot, id_value(row)?.0, &encoded(row)?)?;
                 }
             }
             (
@@ -5618,6 +5626,55 @@ mod bucketed_digest_tests {
         };
         f(rows);
         Value::Map(m)
+    }
+
+    /// #8967: a projection whose keyed rows are out of id order has no digest, whole or streamed, whether the two rows
+    /// swapped lie in different buckets (which the buckets alone do not tell apart) or in one; nor has one with an id
+    /// twice. In id order it has one.
+    #[test]
+    fn rows_out_of_id_order_have_no_digest() {
+        let v = small();
+        let streamed = |w: &Value| {
+            let enc: Vec<Vec<u8>> = arr(field(map(w).unwrap(), 2).unwrap())
+                .unwrap()
+                .iter()
+                .map(|r| encoded(r).unwrap())
+                .collect();
+            streamed_digest(w, &enc, None)
+        };
+        let d = digest(&v).unwrap();
+        assert_eq!(streamed(&v).unwrap(), d, "in id order: the same digest");
+        for k in KEYED {
+            let ids: Vec<Id> = arr(field(map(&v).unwrap(), k).unwrap())
+                .unwrap()
+                .iter()
+                .map(|r| id_value(r).unwrap().0)
+                .collect();
+            let apart = (1..ids.len())
+                .find(|j| bucket(ids[0]) != bucket(ids[*j]))
+                .expect("two rows in different buckets");
+            let together = (1..ids.len()).find(|j| bucket(ids[0]) == bucket(ids[*j]));
+            let mut cases = vec![(
+                with(&v, k, |rows| rows.swap(0, apart)),
+                "two rows in different buckets swapped",
+            )];
+            if let Some(j) = together {
+                cases.push((with(&v, k, |rows| rows.swap(0, j)), "two rows in one bucket swapped"));
+            }
+            cases.push((
+                with(&v, k, |rows| {
+                    let first = rows[0].clone();
+                    rows.insert(1, first);
+                }),
+                "an id twice",
+            ));
+            for (w, what) in cases {
+                for (path, got) in [("whole", digest(&w)), ("streamed", streamed(&w))] {
+                    let refusal = got.expect_err(&format!("field {k}, {what}, {path}: no digest"));
+                    assert_eq!(refusal.detail, "keyed rows out of id order", "field {k}, {what}, {path}");
+                }
+            }
+        }
     }
 
     /// The same world gives the same digest; a changed row, a row more or less, a row's id, field 1 or field 7
