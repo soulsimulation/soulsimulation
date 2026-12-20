@@ -464,6 +464,10 @@ pub trait ClassGround {
     fn overflow_at(&self, _size: Size, _node: Id, _p: Vec3) -> Vec<(Id, Vec3)> {
         Vec::new()
     }
+    /// [`Ground::walk_ends_on`] for a body of class `size`.
+    fn walk_ends_on(&self, _size: Size, _from: (Id, Vec3), _node: Id, _p: Vec3) -> bool {
+        true
+    }
     fn start(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         self.stand(size, node, p)
     }
@@ -490,6 +494,9 @@ impl Ground for Selected<'_> {
     }
     fn overflow_at(&self, node: Id, p: Vec3) -> Vec<(Id, Vec3)> {
         self.ground.overflow_at(self.size, node, p)
+    }
+    fn walk_ends_on(&self, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
+        self.ground.walk_ends_on(self.size, from, node, p)
     }
     fn start(&self, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         self.ground.start(self.size, node, p)
@@ -518,6 +525,9 @@ impl ClassGround for Standard<'_> {
     }
     fn overflow_at(&self, _size: Size, node: Id, p: Vec3) -> Vec<(Id, Vec3)> {
         self.0.overflow_at(node, p)
+    }
+    fn walk_ends_on(&self, _size: Size, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
+        self.0.walk_ends_on(from, node, p)
     }
     fn start(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         (size == Size::Standard)
