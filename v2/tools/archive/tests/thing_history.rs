@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use archive::script;
 use archive::{
-    Archiver, fetch, rebuild_bundles_with_redactions, rebuild_views_with_redactions, seek,
-    stored_bundles,
+    Archiver, bundle_body, fetch, rebuild_bundles, rebuild_bundles_with_redactions,
+    rebuild_views_with_redactions, seek, stored_bundles,
 };
 use directoryd::directory::store::{Memory, Store, When};
 use replica::effects::{
@@ -379,6 +379,9 @@ impl Store for Served<'_> {
     }
     fn list(&self, prefix: &str) -> Result<Vec<String>, Refusal> {
         self.0.list(prefix)
+    }
+    fn delete(&self, key: &str) -> Result<(), Refusal> {
+        self.0.delete(key)
     }
 }
 
@@ -782,7 +785,8 @@ fn bundled(log: &Log, closed: &ClosedKinds) -> Vec<Vec<u8>> {
     a.flush().expect("flushes");
     let fetched = fetch(&store, PREFIX).expect("fetched");
     let stored = stored_bundles(&store, PREFIX, &fetched).expect("stored");
-    let again = rebuild_bundles_with_redactions(&fetched, Redactions::default(), closed.clone());
+    // As the archive tool makes them again (#8939): with the world's closed kinds.
+    let again = rebuild_bundles(&fetched, closed.clone());
     assert_eq!(stored, again.expect("made again"));
     let mut world = State::start(log.ground, kind);
     for p in &log.parts {
@@ -1016,4 +1020,87 @@ fn a_remake_blanks_only_files_it_has_passed() {
         old,
         "not reached"
     );
+}
+
+/// #8939: every bundle object in `store` (not the day indexes), and its bytes.
+fn bundle_objects(store: &Memory) -> Vec<(String, Vec<u8>)> {
+    let keys = store.list(&format!("{PREFIX}bundles/")).expect("lists");
+    keys.into_iter()
+        .filter(|k| !k.ends_with("/index"))
+        .map(|k| {
+            let stored = store.get(&k).expect("get").expect("there").bytes;
+            (k, bundle_body(&stored).expect("a bundle"))
+        })
+        .collect()
+}
+
+/// #8939: every row of every day index in `store`, by the index's key.
+fn day_rows(store: &Memory) -> Vec<(String, String)> {
+    let keys = store.list(&format!("{PREFIX}bundles/")).expect("lists");
+    let mut rows = Vec::new();
+    for k in keys.into_iter().filter(|k| k.ends_with("/index")) {
+        let bytes = store.get(&k).expect("get").expect("there").bytes;
+        let ix = replica::history::DayIndex::read(&bytes).expect("a day index");
+        rows.extend(ix.bundles.into_iter().map(|(_, key, _)| (k.clone(), key)));
+    }
+    rows
+}
+
+/// #8939: a world whose bundles were made by an older rule, started with one that keeps a closed container's contents:
+/// a window that now tells nothing is gone from its day's index and from the store, on a day the remake writes again
+/// and on a day it writes nothing at all.
+#[test]
+fn a_remade_history_keeps_no_old_bundle_of_what_went_inside() {
+    let mut l = Log::new();
+    let (ground, ada) = (l.ground, Actor::Soul(soul(1)));
+    l.body(1);
+    let chest = l.make("souls:room", ground, Audience::Everyone, Actor::World);
+    let cup = l.make("souls:cup", chest, Audience::Everyone, Actor::World);
+    // Two minutes on, a change at the cup in the chest and nothing else: a window of its own.
+    l.at += 120_000_000;
+    l.part(vec![entry(cup, ada, "souls:effect", vec![set(cup)])]);
+    // The next world day, the same and nothing else that day.
+    l.at += replica::history::DAY;
+    l.part(vec![entry(cup, ada, "souls:effect", vec![set(cup)])]);
+    // The day after: a mug is made in the open, so the remake passes both.
+    l.at += replica::history::DAY;
+    l.make("souls:cup", ground, Audience::Everyone, ada);
+
+    let store = Memory::default();
+    started(&store, &l, ClosedKinds::default());
+    let naming = |store: &Memory| -> Vec<String> {
+        bundle_objects(store)
+            .into_iter()
+            .filter(|(_, b)| names(b, cup))
+            .map(|(k, _)| k)
+            .collect()
+    };
+    let day_1 = format!("{PREFIX}bundles/00000001/");
+    let old = naming(&store);
+    assert!(old.len() >= 3, "the old rule told the cup in each window: {old:?}");
+    assert!(
+        day_rows(&store).iter().any(|(ix, _)| ix.starts_with(&day_1)),
+        "and day 1 had a row"
+    );
+
+    started(&store, &l, closed());
+    assert_eq!(naming(&store), Vec::<String>::new(), "no bundle left tells the cup");
+    let objects: Vec<String> = bundle_objects(&store).into_iter().map(|(k, _)| k).collect();
+    let rows = day_rows(&store);
+    assert!(
+        !rows.iter().any(|(ix, _)| ix.starts_with(&day_1)),
+        "day 1's index names nothing: {rows:?}"
+    );
+    for (_, key) in &rows {
+        assert!(objects.contains(key), "{key} is named and there");
+    }
+    assert_eq!(rows.len(), objects.len(), "every bundle there is named");
+    // Made again from the archive, the same bundles; started once more, the same store.
+    let fetched = fetch(&store, PREFIX).expect("fetched");
+    let stored = stored_bundles(&store, PREFIX, &fetched).expect("stored");
+    let again = rebuild_bundles_with_redactions(&fetched, Redactions::default(), closed());
+    assert_eq!(stored, again.expect("made again"));
+    let before = store.list(PREFIX).expect("lists");
+    started(&store, &l, closed());
+    assert_eq!(store.list(PREFIX).expect("lists"), before);
 }

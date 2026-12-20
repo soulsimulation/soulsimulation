@@ -165,7 +165,7 @@ fn a2_bundles_made_again_from_the_archive_equal_the_stored_ones() {
     let (store, _) = recorded();
     let f = fetch(&store, PREFIX).expect("fetched");
     let stored = stored_bundles(&store, PREFIX, &f).expect("stored");
-    let again = rebuild_bundles(&f).expect("made again");
+    let again = rebuild_bundles(&f, Default::default()).expect("made again");
     assert!(
         stored.len() >= 4,
         "three windows the first day, one the next"
@@ -578,7 +578,7 @@ fn w3c_actual_fork_base_physical_inputs_restart_store_only_and_rolling_seek() {
         state_hash(&mut fork.tree).unwrap()
     );
     let live = stored_bundles(&store, PREFIX, &fetched).unwrap();
-    let rebuilt = rebuild_bundles(&fetched).unwrap();
+    let rebuilt = rebuild_bundles(&fetched, Default::default()).unwrap();
     assert_eq!(
         live.iter().map(|b| b.hash()).collect::<Vec<_>>(),
         rebuilt.iter().map(|b| b.hash()).collect::<Vec<_>>()
@@ -1032,7 +1032,7 @@ fn w3c_carried_public_state_return_settle_arrive_duplicate_and_private_frontier_
         state_hash(&mut fork.tree).unwrap()
     );
     let bundles = stored_bundles(&store, PREFIX, &f).unwrap();
-    assert_eq!(bundles, rebuild_bundles(&f).unwrap());
+    assert_eq!(bundles, rebuild_bundles(&f, Default::default()).unwrap());
     assert_eq!(
         m20_store_sum(&store),
         "64955404f9a724378cebb0e510b385132966790ec8a6ea283013436d39b1d8db",
@@ -1278,6 +1278,127 @@ fn i8861_a_forks_bundles_tell_nothing_of_what_is_in_a_closed_container() {
     };
     assert_eq!(names(ring), 0, "what was never taken out is in no bundle");
     assert!(names(coin) > 0, "what was is");
+}
+
+/// #8939: a fork archived by an older rule, opened again with a closed kind: the remake writes its windows again, and
+/// no old bundle, nor a day index row of one, is left that tells what went inside.
+#[test]
+fn i8939_a_forks_remake_keeps_no_old_bundle_of_what_went_inside() {
+    use replica::effects::{Body, Change, ChangeRec};
+    use replica::history::DayIndex;
+    use replica::history::events::ClosedKinds;
+    use replica::views::Redactions;
+    use replica::world_model::Audience;
+    let closed: ClosedKinds = std::sync::Arc::new(["souls:room".to_owned()].into());
+    let (_scratch, mut fork, base) = w3c_fork("stale");
+    let h = fork.header.clone();
+    let room = *fork
+        .tree
+        .to_state()
+        .nodes
+        .iter()
+        .find(|(_, n)| n.kind.as_str().starts_with("souls:room@"))
+        .expect("a room")
+        .0;
+    let cup_kind = h
+        .kinds
+        .iter()
+        .find(|k| k.as_str().starts_with("souls:cup@"))
+        .expect("a cup")
+        .clone();
+    let cup = |node, parent| {
+        let change = Change::Create {
+            node,
+            kind: cup_kind.clone(),
+            pose: script::world::pose(parent, None, 0),
+            audience: Audience::Everyone,
+            fields: Default::default(),
+        };
+        Body::Changes(vec![ChangeRec {
+            change,
+            rest: Default::default(),
+        }])
+    };
+    let (ring, coin, mug) = (
+        fork.minter.mint().unwrap(),
+        fork.minter.mint().unwrap(),
+        fork.minter.mint().unwrap(),
+    );
+    // A ring and, two minutes on, a coin made in the room, each the only change of its window; then a mug outside.
+    let mut raws = vec![fork.head.clone()];
+    for (at, node, parent) in [(60, ring, room), (180, coin, room), (300, mug, h.zone)] {
+        let body = cup(node, parent);
+        raws.push(w3c_fork_effect(
+            &mut fork,
+            at * 1_000_000,
+            parent,
+            Audience::Everyone,
+            body,
+        ));
+    }
+    let store = Memory::default();
+    let run = |closed: ClosedKinds| {
+        let mut a = Archiver::open_based_with_redactions(
+            &store,
+            PREFIX,
+            &base,
+            Redactions::default(),
+            closed,
+        )
+        .unwrap();
+        if a.source_cursor() == 0 {
+            for (n, raw) in raws.iter().enumerate() {
+                a.push(n as u64, raw.clone()).unwrap();
+            }
+        }
+        a.flush().unwrap();
+    };
+    let objects = || -> Vec<(String, Vec<u8>)> {
+        let keys = store.list(&format!("{PREFIX}bundles/")).unwrap();
+        keys.into_iter()
+            .filter(|k| !k.ends_with("/index"))
+            .map(|k| {
+                let stored = store.get(&k).unwrap().unwrap().bytes;
+                (k, archive::bundle_body(&stored).unwrap())
+            })
+            .collect()
+    };
+    let named = || -> Vec<String> {
+        let keys = store.list(&format!("{PREFIX}bundles/")).unwrap();
+        keys.into_iter()
+            .filter(|k| k.ends_with("/index"))
+            .flat_map(|k| {
+                let ix = DayIndex::read(&store.get(&k).unwrap().unwrap().bytes).unwrap();
+                ix.bundles.into_iter().map(|(_, key, _)| key)
+            })
+            .collect()
+    };
+    let telling = |id: replica::ids::Id| {
+        let id = replica::encode::encode(&id.to_value()).unwrap();
+        objects()
+            .into_iter()
+            .filter(|(_, b)| b.windows(id.len()).any(|w| w == id))
+            .map(|(k, _)| k)
+            .collect::<Vec<_>>()
+    };
+    run(ClosedKinds::default());
+    let told = telling(ring);
+    assert!(!told.is_empty() && !telling(coin).is_empty(), "the old rule told both");
+    assert!(told.iter().all(|k| named().contains(k)), "and named them");
+
+    run(closed.clone());
+    assert_eq!(telling(ring), Vec::<String>::new(), "no bundle tells the ring");
+    assert_eq!(telling(coin), Vec::<String>::new(), "nor the coin");
+    let mut there: Vec<String> = objects().into_iter().map(|(k, _)| k).collect();
+    let mut rows = named();
+    there.sort();
+    rows.sort();
+    assert_eq!(rows, there, "each row names a bundle there, and each bundle there is named");
+    assert!(!telling(mug).is_empty(), "the mug outside is told");
+    let f = fetch(&store, PREFIX).unwrap();
+    let stored = stored_bundles(&store, PREFIX, &f).unwrap();
+    let again = archive::rebuild_bundles_with_redactions(&f, Redactions::default(), closed);
+    assert_eq!(stored, again.unwrap());
 }
 
 fn contains_value(value: &replica::encode::Value, needle: &replica::encode::Value) -> bool {
@@ -1998,9 +2119,9 @@ fn m20_a_fork_history_bundles_byte_identical_to_the_whole_world_bundler() {
     );
     let stored = stored_bundles(&store, PREFIX, &f).unwrap();
     assert!(stored.len() >= 6, "a bundle a minute: {}", stored.len());
-    assert_eq!(stored, rebuild_bundles(&f).unwrap());
+    assert_eq!(stored, rebuild_bundles(&f, Default::default()).unwrap());
     let mut again = Vec::new();
-    for b in rebuild_bundles(&f).unwrap() {
+    for b in rebuild_bundles(&f, Default::default()).unwrap() {
         again.extend(b.bytes());
     }
     assert_eq!(
@@ -2047,7 +2168,7 @@ fn m20_recorded_fork_archived_and_made_again() {
         .map(|r| replica::effects::Part::read(r).unwrap().effects.len())
         .sum();
     let stored = stored_bundles(&store, PREFIX, &f).unwrap();
-    let again = rebuild_bundles(&f).unwrap();
+    let again = rebuild_bundles(&f, Default::default()).unwrap();
     assert_eq!(stored, again);
     let mut all = Vec::new();
     for b in &again {
