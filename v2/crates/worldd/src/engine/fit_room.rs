@@ -95,16 +95,17 @@ impl<'a> Fit<'a> {
                 && !sweep.clear(member)
                 && self.turn_clear(s, samples, member) != Some(true)
             {
-                // #8998: a carrier stands where the part comes down, and what it may do.
-                return Err(refusal(
-                    "part.way-blocked",
+                // #8998: a carrier stands where the part comes down, and what it may do: the body in the way.
+                return Err(crate::assembly::way_blocked(
+                    Some(sim::activity::Tested::Body(id)),
                     format!(
                         "{} stands where {} comes down; next: carry set-down {}, or it steps aside and puts again",
                         show(id),
                         show(s.part),
                         show(key)
                     ),
-                ));
+                )
+                .refusal);
             }
             crew.push((id, member));
         }
