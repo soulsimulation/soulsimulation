@@ -1690,7 +1690,7 @@ fn c24_a_forms_timer_fires_and_starts_its_form_with_the_world_as_actor() {
         if r.tree().timers().len() == 1 {
             println!("{now} µs: pending {:?}", r.tree().timers().values().next());
         }
-        ended.extend(acts.ended());
+        ended.extend(acts.ended(r.tree()));
         fired.append(&mut acts.fired);
     }
     println!("timer entries: {timers:?}\nfired: {fired:?}\nended: {ended:?}");
@@ -1770,7 +1770,7 @@ fn i6369_a_take_lowers_the_stock_and_its_restock_comes_600_s_after_the_last_take
                     acts.forms.logged(e);
                 }
             }
-            ended.extend(acts.ended());
+            ended.extend(acts.ended(r.tree()));
             acts.fired.clear();
         }
         ended
@@ -1917,7 +1917,7 @@ fn i3991_fired_timers_are_kept_one_tick_over_a_long_run() {
                 acts.forms.logged(e);
             }
         }
-        let _ = acts.ended();
+        let _ = acts.ended(r.tree());
     }
     println!("#3991 fired over {tick} ticks: {total}, most kept at once: {most}");
     assert!(total > 10_000, "the timer fired again and again: {total}");
