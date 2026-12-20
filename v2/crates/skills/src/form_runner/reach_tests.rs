@@ -498,7 +498,10 @@ fn i8915_a_rider_walks_nowhere_and_is_told_to_get_off() {
     let refused = |reach| {
         let (mut h, mut r) = (world(reach), riding(take.clone()));
         let how = Name::new("out-of-reach").expect("a name");
-        assert!(ended(&r.wake(&mut h, Woke::Start), "out-of-reach"), "{reach:?}: no walk");
+        assert!(
+            ended(&r.wake(&mut h, Woke::Start), "out-of-reach"),
+            "{reach:?}: no walk"
+        );
         assert!(!r.take_effect(), "{reach:?}: nothing taken");
         assert_eq!(
             r.words(&how),
