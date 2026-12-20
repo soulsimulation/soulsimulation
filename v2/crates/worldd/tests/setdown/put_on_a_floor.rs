@@ -467,6 +467,16 @@ impl Run {
 /// One put: what it is, the place, which Soul, where it stands (a node and a point there, mm), and what it should come to.
 type Row = (&'static str, Id, usize, (&'static str, [i64; 3]), Want);
 
+/// #9034: a [`Row`] that names the thing put.
+type NamedRow = (
+    &'static str,
+    &'static str,
+    Id,
+    usize,
+    (&'static str, [i64; 3]),
+    Want,
+);
+
 /// What a put should come to.
 enum Want {
     /// At rest on this node, its bottom this high, mm.
@@ -658,11 +668,11 @@ fn i9034_a_place_rests_its_thing_on_the_floor_under_it_nearest_the_asker_and_at_
     };
     let stacked = in_building([500, 0, 3_500]);
     let both = r.place(stacked, Some(("building", None)));
-    let hi = r.place([SPLIT[0] + 1_500, SPLIT[1]], Some(("split", None)));
+    let hi = r.place([SPLIT[0] + 2_300, SPLIT[1]], Some(("split", None)));
     let lo = r.place([SPLIT[0] - 700, SPLIT[1]], Some(("split", None)));
     let edge = r.place([HIGH[0] - 1_000, HIGH[1] + 3_900], Some(("high", Some(0))));
     use Want::{On, Refused};
-    let rows: [(&str, &str, Id, usize, (&str, [i64; 3]), Want); 6] = [
+    let rows: [NamedRow; 6] = [
         (
             "stacked floors, no storey named; the Soul in the room under: the first crate",
             "crate_2",
