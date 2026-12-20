@@ -640,8 +640,8 @@ fn i8774_a_thing_somebody_stands_on_is_not_taken_and_the_refusal_names_them() {
         super::deck::refused_as(got, "thing-stood-on", what);
         let says = format!(
             "{} stands on {}; next: ask again once nobody stands on it",
-            show(body),
-            show(thing)
+            replica::world_model::show(body),
+            replica::world_model::show(thing)
         );
         assert!(got.detail.contains(&says), "{what}: {got:?}");
     }
