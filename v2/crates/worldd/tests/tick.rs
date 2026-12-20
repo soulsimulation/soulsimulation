@@ -1361,11 +1361,7 @@ fn i9041_a_late_only_the_slots_read_replays_in_lockstep_and_without_it_the_seat_
     let walker = pairs()[0].0;
     let live = Behind::on(cabin_config(OPEN, BTreeMap::new(), BTreeMap::new()));
     // In hand before its tick (a round trip after it), so the clock never runs that tick before the world has it.
-    let sit = live.taken_late(
-        TAKEN,
-        0,
-        intent(walker, 1, "eden:sit", Some(chair()), None),
-    );
+    let sit = live.taken_late(TAKEN, 0, intent(walker, 1, "eden:sit", Some(chair()), None));
     for tick in TAKEN + 1..=JUMP {
         live.reach(tick);
     }
