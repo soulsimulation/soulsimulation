@@ -1635,6 +1635,18 @@ pub fn hand_reach(
             detail: skills::form_runner::out_of_ride(node, gap),
         });
     }
+    // #9075: a thing on a thing under way on a course of its own (a punt rowed out, a balloon aloft) is not walked to:
+    // it comes near on its course, or does not.
+    if crate::acts::on_course(tree, node) {
+        return Err(Refusal {
+            name: "out_of_reach",
+            detail: format!(
+                "the form's hand step is done where the body stands, and {} is beyond its reach: it is on a thing \
+                 under way; next: wait for it to come near, then ask again",
+                replica::world_model::show(node)
+            ),
+        });
+    }
     Err(Refusal {
         name: "out_of_reach",
         detail: format!(

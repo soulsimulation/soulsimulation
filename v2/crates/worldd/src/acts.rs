@@ -446,18 +446,19 @@ fn put_reach(e: &Json, from: Vec3, at: Vec3, here: Option<Vec3>, more: i64) -> P
 
 /// Where the walk to `from` ends for a put there to reach every one of `needs` ([`put_needs`]), each in reach from the
 /// place's own stand point `stand`: at the point given, or, with none, where any walk does; else the first that is not
-/// reached, as measured (#8799). What is not known is not measured: the put judges it.
+/// reached, as measured (#8799). What is not known is not measured: the put judges it. Each is measured where it is at
+/// world time `now` ([`node_where`], #9075: on a thing under way, where its course has it).
 fn put_from(
     tree: &Tree,
     kinds: &Json,
     needs: &[Id],
     (stand, from): (Vec3, Vec3),
-    here: Option<Vec3>,
+    (here, now): (Option<Vec3>, Micros),
     more: i64,
 ) -> Result<Option<Vec3>, (Id, (i128, i128))> {
     let known = |t: Id| {
         let e = entry_in(kinds, tree, &tree.node(tree.handle(t)?)?)?;
-        Some((e, world_at(tree, t)?))
+        Some((e, node_where(tree, kinds, t, now)?))
     };
     let things: Vec<_> = needs
         .iter()
@@ -489,12 +490,13 @@ fn put_from(
     Ok(end)
 }
 
-/// Point `p`, µm in the zone's frame, in thing `id`'s own ([`carried`] the other way).
-fn into_frame(tree: &Tree, id: Id, p: Vec3) -> Option<Vec3> {
+/// Point `p`, µm in the zone's frame, in thing `id`'s own at world time `now` ([`carried_when`] the other way: #9075,
+/// a thing on a course of its own where its course has it then).
+fn into_frame(tree: &Tree, id: Id, p: Vec3, now: Micros) -> Option<Vec3> {
     const METRE: i64 = 1_000_000;
-    let zero = carried(tree, Some(id), Vec3::ZERO)?;
+    let zero = carried_when(tree, Some(id), Vec3::ZERO, Some(now))?;
     let along = |axis: Vec3| {
-        let a = carried(tree, Some(id), axis)?;
+        let a = carried_when(tree, Some(id), axis, Some(now))?;
         let part = |p: i64, a: i64, z: i64| i128::from(p - z) * i128::from(a - z);
         let dot = part(p.x, a.x, zero.x) + part(p.y, a.y, zero.y) + part(p.z, a.z, zero.z);
         i64::try_from(dot / i128::from(METRE)).ok()
@@ -542,14 +544,21 @@ fn own_walk(steps: &mut [skills::form_runner::Step]) -> Option<(&Name, &mut Vec3
 
 /// Whether every one of `needs` ([`put_needs`]) may be in reach of a body by thing `on`, where a walk to it may end
 /// (#8799): within [`skills::form_runner::REACH`] of its outline, and [`skills::route::AT_GOAL`] short of that. False only
-/// when no such place is near enough to one of them. With a point not known there is nothing to measure: true.
-fn may_reach_beside(tree: &Tree, kinds: &Json, needs: &[Id], on: Id, more: i64) -> bool {
+/// when no such place is near enough to one of them. With a point not known there is nothing to measure: true. Each
+/// is measured where it is at world time `now` (#9075: on a thing under way, where its course has it).
+fn may_reach_beside(
+    tree: &Tree,
+    kinds: &Json,
+    needs: &[Id],
+    on: Id,
+    (more, now): (i64, Micros),
+) -> bool {
     let ring = || {
         let e = entry_in(kinds, tree, &tree.node(tree.handle(on)?)?)?;
         let (corners, _) = sim::spots::footprint(&e)?;
         corners
             .into_iter()
-            .map(|c| carried(tree, Some(on), c))
+            .map(|c| carried_when(tree, Some(on), c, Some(now)))
             .collect::<Option<Vec<Vec3>>>()
     };
     let Some(ring) = ring() else { return true };
@@ -557,7 +566,7 @@ fn may_reach_beside(tree: &Tree, kinds: &Json, needs: &[Id], on: Id, more: i64) 
     needs.iter().all(|t| {
         let measured = tree.handle(*t).and_then(|h| {
             let e = entry_in(kinds, tree, &tree.node(h)?)?;
-            let at = world_at(tree, *t)?;
+            let at = node_where(tree, kinds, *t, now)?;
             let (_, reach) = reach_measured(&e, at, at, more);
             Some(i128::from(sim::spots::to_outline(at, &ring)) <= reach + i128::from(ends))
         });
@@ -615,7 +624,7 @@ fn free_place_of(
     thing: Id,
     entry: &Json,
     take: &Json,
-    anchor: Option<Vec3>,
+    (anchor, now): (Option<Vec3>, Micros),
     refuses: &dyn Fn(u64) -> bool,
 ) -> Result<String, NoPlace> {
     let most = |slot: u64| {
@@ -638,7 +647,7 @@ fn free_place_of(
     };
     let full = |slot: u64| held(slot) >= most(slot);
     let far = |p: [i64; 3]| {
-        let (at, me) = (carried_mm(tree, thing, p)?, anchor?);
+        let (at, me) = (carried_mm(tree, thing, p, now)?, anchor?);
         let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
         Some(d(at.x, me.x) + d(at.z, me.z))
     };
@@ -757,13 +766,15 @@ fn slot_anchor(
     }
 }
 
-/// A point of `thing`, mm in its frame, in the zone's frame, µm.
-fn carried_mm(tree: &Tree, thing: Id, p: [i64; 3]) -> Option<Vec3> {
+/// A point of `thing`, mm in its frame, in the zone's frame, µm, at world time `now` (#9075: a thing on a course of its
+/// own where its course has it then, [`carried_when`]).
+fn carried_mm(tree: &Tree, thing: Id, p: [i64; 3], now: Micros) -> Option<Vec3> {
     let micro = |v: i64| v.checked_mul(1000);
-    carried(
+    carried_when(
         tree,
         Some(thing),
         Vec3::new(micro(p[0])?, micro(p[1])?, micro(p[2])?),
+        Some(now),
     )
 }
 
@@ -1180,11 +1191,11 @@ impl Sight<'_> {
                 let n = self.tree.node(self.tree.handle(*t)?)?;
                 Some((
                     entry_in(self.kinds, self.tree, &n)?,
-                    world_at(self.tree, *t)?,
+                    node_where(self.tree, self.kinds, *t, self.now)?,
                 ))
             })
             .collect::<Option<Vec<_>>>()?;
-        let first = into_frame(self.tree, on, things.first()?.1)?;
+        let first = into_frame(self.tree, on, things.first()?.1, self.now)?;
         let (x, z) = (
             first.x.clamp(-half.x, half.x),
             first.z.clamp(-half.z, half.z),
@@ -1200,7 +1211,7 @@ impl Sight<'_> {
         ]
         .into_iter()
         .filter_map(|spot| {
-            let from = carried(self.tree, Some(on), spot)?;
+            let from = carried_when(self.tree, Some(on), spot, Some(self.now))?;
             let gaps = things.iter().map(|(e, at)| {
                 let (gap, reach) = reach_measured(e, from, *at, more);
                 (gap + short <= reach).then_some(gap)
@@ -4152,30 +4163,34 @@ pub(crate) struct Here {
 
 impl Here {
     /// The places of every node of `tree` that has one, by cell, at world time `now`: each where [`node_where`] has it
-    /// (#9048: one in a seat that runs, or under one, where the seat's run has it, not at the seat's still point). The
-    /// run's step is read once, at the node in the running seat, and carried down to all under it, as `node_where`
-    /// moves them: one tree walk, and a seat's run read only where a node sits in a slot that has one.
+    /// (#9048: one in a seat that runs, or under one, where the seat's run has it, not at the seat's still point; #9075:
+    /// one on a course of its own, a punt rowed out or a balloon aloft, or on a thing that is, where its course has it,
+    /// not where it was placed). The step is read once, at the node in the running seat or on the course, as the whole
+    /// of its step from where the tree has it (a course above it and a seat's run both), and carried down to all under
+    /// it, as `node_where` moves them (neither a course nor a run turns its node): one tree walk, and a step read only
+    /// where a node sits in a slot that runs or has a course.
     pub(crate) fn of(tree: &Tree, kinds: &Json, now: Micros) -> Self {
         let mut cells: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();
         let mut stack = vec![(tree.root(), Vec3::ZERO)];
         while let Some((h, above)) = stack.pop() {
             let Some(n) = tree.node(h) else { continue };
             let still = world_at(tree, n.id());
-            let step = match (n.parent(), n.slot(), still) {
-                (Some(parent), Some(slot), Some(at))
-                    if sim::setdown::slot_course(
-                        tree,
-                        replica::pose::Frame {
-                            node: parent,
-                            slot: Some(slot),
-                        },
-                    )
-                    .is_some() =>
-                {
-                    node_where(tree, kinds, n.id(), now)
-                        .and_then(|w| w.minus(at).ok())
-                        .unwrap_or(above)
-                }
+            let runs = |parent, slot| {
+                sim::setdown::slot_course(
+                    tree,
+                    replica::pose::Frame {
+                        node: parent,
+                        slot: Some(slot),
+                    },
+                )
+                .is_some()
+            };
+            let steps = n.fields().contains_key(&replica::schedule::F_COURSE)
+                || matches!((n.parent(), n.slot()), (Some(p), Some(s)) if runs(p, s));
+            let step = match still {
+                Some(at) if steps => node_where(tree, kinds, n.id(), now)
+                    .and_then(|w| w.minus(at).ok())
+                    .unwrap_or(above),
                 _ => above,
             };
             stack.extend(tree.children(h).unwrap_or(&[]).iter().map(|c| (*c, step)));
@@ -4347,15 +4362,34 @@ fn step_in(tree: &Tree, frame: Id, step: Vec3) -> Option<Vec3> {
 /// Where intake measures body `body` from, in the zone's frame: one the tree holds in a slot at `body_at` ([`body_where`],
 /// where its slot is now: a rider where its seat's run has it, #8971), not the tree's still point of its slot; any
 /// other where the tree has it, else at `body_at` (a body that is no node of the tree).
+///
+/// #9075: so is one on a thing on a course of its own (standing on a deck under way), at `body_at`, which
+/// [`body_where`] reads at the act's time, not where the tree has the deck placed.
 pub(crate) fn body_measured(tree: &Tree, body: Id, body_at: Option<Vec3>) -> Option<Vec3> {
     let in_slot = tree
         .handle(body)
         .and_then(|h| tree.node(h))
         .is_some_and(|n| n.slot().is_some());
-    match in_slot {
+    match in_slot || on_course(tree, body) {
         true => body_at.or_else(|| world_at(tree, body)),
         false => world_at(tree, body).or(body_at),
     }
+}
+
+/// #9075: whether node `node`, or a node above it, has a course of its own (`F_COURSE`: a punt rowed out, a balloon
+/// aloft), so that where it is now is read at a time ([`world_when`]).
+pub(crate) fn on_course(tree: &Tree, node: Id) -> bool {
+    let mut up = Some(node);
+    for _ in 0..64 {
+        let Some(n) = up.and_then(|id| tree.node(tree.handle(id)?)) else {
+            return false;
+        };
+        if n.fields().contains_key(&replica::schedule::F_COURSE) {
+            return true;
+        }
+        up = n.parent();
+    }
+    false
 }
 
 /// A position in node `frame`'s frame carried into the zone's: through each node's place up the tree, turns included,
@@ -5062,7 +5096,7 @@ fn other_place(
         else {
             continue;
         };
-        let name = match free_place_of(tree, t, &entry, take, anchor, &|s| refuses(t, s)) {
+        let name = match free_place_of(tree, t, &entry, take, (anchor, now), &|s| refuses(t, s)) {
             Ok(name) => name,
             Err(why) => {
                 no.taken |= why.taken;
@@ -5075,7 +5109,7 @@ fn other_place(
             continue;
         };
         let near = place_stand(&entry, &name)
-            .and_then(|p| carried_mm(tree, t, p))
+            .and_then(|p| carried_mm(tree, t, p, now))
             .zip(body_at)
             .map(|(p, m)| {
                 let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
@@ -6565,9 +6599,9 @@ impl Acts {
                     };
                     let reached = |on: Id, s: u64| {
                         stand(on, s)
-                            .and_then(|(_, p)| carried_mm(tree, on, p))
+                            .and_then(|(_, p)| carried_mm(tree, on, p, now))
                             .map_or(Ok(None), |from| {
-                                put_from(tree, &self.kinds, &needs, (from, from), here, more)
+                                put_from(tree, &self.kinds, &needs, (from, from), (here, now), more)
                             })
                     };
                     // The first place the put is sure from (#8799), its stand point walked to; with none, the first the put
@@ -6575,7 +6609,7 @@ impl Acts {
                     // to the thing does, and the put judges it; with none, the first there is, to say how far it is.
                     // Whether there is one of the second is noted as the first is looked for, so the places are looked through
                     // at most twice.
-                    let by = |on: Id| may_reach_beside(tree, &self.kinds, &needs, on, more);
+                    let by = |on: Id| may_reach_beside(tree, &self.kinds, &needs, on, (more, now));
                     let some_beside = std::cell::Cell::new(false);
                     let mut found = if needs.is_empty() {
                         pick(&refuses)
@@ -6621,7 +6655,7 @@ impl Acts {
                                         .and_then(|h| tree.node(h)?.place())
                                         .map_or(replica::pose::Quat::IDENTITY, |p| p.orientation);
                                     let at = match end {
-                                        Some(end) => into_frame(tree, on, end),
+                                        Some(end) => into_frame(tree, on, end, now),
                                         None => Some(Vec3::new(x * 1000, y * 1000, z * 1000)),
                                     }
                                     .and_then(|p| turn.rotate(p).ok());
@@ -6717,7 +6751,7 @@ impl Acts {
                     let too_far = |s: u64| {
                         let ends = || {
                             let (name, _, p) = stand_of(entry, s)?;
-                            let stand = carried_mm(tree, *node, p)?;
+                            let stand = carried_mm(tree, *node, p, now)?;
                             let mut with = all.clone();
                             with.insert(
                                 key.clone(),
@@ -6725,17 +6759,18 @@ impl Acts {
                             );
                             let own = (*node, entry);
                             let from = walked_to(tree, &self.kinds, own, form, &with, build)
-                                .and_then(|(_, at)| carried(tree, Some(*node), at))
+                                .and_then(|(_, at)| carried_when(tree, Some(*node), at, Some(now)))
                                 .unwrap_or(stand);
                             Some((stand, from))
                         };
                         !needs.is_empty()
                             && ends().is_some_and(|ends| {
-                                put_from(tree, &self.kinds, &needs, ends, here, more).is_err()
+                                put_from(tree, &self.kinds, &needs, ends, (here, now), more)
+                                    .is_err()
                             })
                     };
                     let pick = |refuses: &dyn Fn(u64) -> bool| {
-                        free_place_of(tree, *node, entry, take, anchor, refuses)
+                        free_place_of(tree, *node, entry, take, (anchor, now), refuses)
                     };
                     let mut found = if needs.is_empty() {
                         pick(&refuses)
@@ -6793,9 +6828,9 @@ impl Acts {
                         .and_then(|p| {
                             let micro = |v: i64| v.checked_mul(1000);
                             let local = Vec3::new(micro(p[0])?, micro(p[1])?, micro(p[2])?);
-                            carried(tree, Some(*node), local)
+                            carried_when(tree, Some(*node), local, Some(now))
                         })
-                        .or_else(|| world_at(tree, *node));
+                        .or_else(|| node_where(tree, &self.kinds, *node, now));
                     if !puts_in_place(f, key) || n.as_ref().and_then(|n| n.parent()) == Some(body) {
                         return None;
                     }
@@ -6806,7 +6841,7 @@ impl Acts {
                     // None: the thing or the place has no known point, so there is nothing to measure.
                     let Some((e, (from, at))) = n
                         .and_then(|n| entry_in(&self.kinds, tree, &n))
-                        .zip(put_at.zip(world_at(tree, *t)))
+                        .zip(put_at.zip(node_where(tree, &self.kinds, *t, now)))
                     else {
                         return Some((key.clone(), *t, None, stand, put_at));
                     };
@@ -6822,7 +6857,7 @@ impl Acts {
                     }
                     let (point, walked) =
                         walked_to(tree, &self.kinds, (*node, entry), form, &all, build)?;
-                    let walked = carried(tree, Some(*node), walked)?;
+                    let walked = carried_when(tree, Some(*node), walked, Some(now))?;
                     match put_reach(&e, walked, at, here, more) {
                         PutReach::Usual => None,
                         PutReach::At(end) => {
@@ -6839,6 +6874,12 @@ impl Acts {
             if let Some((key, thing, measured, stand, put_at)) = far_off {
                 // An earlier refusal is the one answered: no stand point is searched for (#8744).
                 if first.is_some() {
+                    continue;
+                }
+                // #9075: a thing on a course of its own away from its stop (a punt rowed out) is told so, and when it is
+                // back, as below: not a stand point on it to walk to.
+                if let Some(Err(e)) = bodies.as_deref().map(|b| b.slots.boardable(*node, now)) {
+                    first = Some(e);
                     continue;
                 }
                 // Asked of a thing in a closed container that keeps it from the Soul, neither how far its place is from
@@ -7107,7 +7148,7 @@ impl Acts {
                 let build = w.controller.build(body).unwrap_or(sim::slots::STANDARD_BUILD);
                 let grips = |t: Id| held.get(&t).cloned().unwrap_or_default();
                 sim::slots::hand_places::aim_walk(w.tree, *node, &entry, &effects, &grips, build, &mut steps)?;
-                if let Some(end) = own_end.and_then(|p| into_frame(w.tree, *node, p))
+                if let Some(end) = own_end.and_then(|p| into_frame(w.tree, *node, p, now))
                     && let Some((_, at)) = own_walk(&mut steps)
                 {
                     *at = end;
