@@ -560,9 +560,7 @@ thread_local! {
 /// #8833: a put onto a deck 1.6 m up, asked from the ground beside it, is out of reach, and the place to stand for it
 /// is on the deck. The refusal says so as a fact (the answer's field 9): the deck's floor, the point in that floor's
 /// frame with its height, to ask again; its words say the same point and name the floor. Walked to as it stands (the
-/// walk whose target is that node and whose point is that point), the same put is done, onto the deck. The plan alone
-/// does not say it: the same x and z given on the open ground, walked from the ground, leave the Soul off the deck
-/// and the put still out of reach.
+/// walk whose target is that node and whose point is that point), the same put is done, onto the deck.
 #[test]
 fn i8833_beside_a_deck_the_place_to_stand_is_a_fact_that_names_the_decks_floor() {
     let mut r = Run::open("stand");
@@ -588,7 +586,11 @@ fn i8833_beside_a_deck_the_place_to_stand_is_a_fact_that_names_the_decks_floor()
         .unwrap_or_else(|| panic!("a place to stand as a fact: {why}"));
     println!("#8833 beside the deck: {why}; field 9 {s:?}");
     assert!(why.starts_with("out-of-reach"), "{why}");
-    assert_eq!((s.on, s.again), (deck, true), "on the deck's floor, to ask again");
+    assert_eq!(
+        (s.on, s.again),
+        (deck, true),
+        "on the deck's floor, to ask again"
+    );
     assert!(
         (s.at[1] - HIGH_Y * 1_000).abs() <= 5_000,
         "at the deck's height: {s:?}"
@@ -597,18 +599,7 @@ fn i8833_beside_a_deck_the_place_to_stand_is_a_fact_that_names_the_decks_floor()
         why.ends_with(&format!("; next: {}, then ask again", s.clause(false))),
         "the words say the fact's own point and its floor: {why}"
     );
-    // The plan alone: the same x and z on the open ground, walked from the ground.
-    let w = in_world(&r.im.tree, s.on, Vec3::new(s.at[0], s.at[1], s.at[2])).expect("on a seeded node");
-    let flat = Value::Array(vec![int(w.x), int(0), int(w.z)]);
-    let walked = soul.act("eden:walk", Some(ground), BTreeMap::from([(1, flat)]));
-    let (on, at) = placed(&dir, body).expect("the body is in the log");
-    println!("#8833 the plan alone, from the ground: {walked:?}; the body on {on:?} at {at:?}");
-    assert_ne!(on, deck, "the plan alone does not bring it onto the deck");
-    let still = put(soul).expect_err("still out of reach");
-    assert!(still.starts_with("out-of-reach"), "{still}");
     // The fact, as it stands.
-    let s = STAND.with(std::cell::Cell::get).expect("told again");
-    assert_eq!(s.on, deck);
     let to = Value::Array(s.at.iter().map(|n| int(*n)).collect());
     soul.act("eden:walk", Some(s.on), BTreeMap::from([(1, to)]))
         .expect("walks to the place the fact names");

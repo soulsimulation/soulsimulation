@@ -1118,7 +1118,10 @@ fn i8798_a_thing_is_put_down_only_within_reach() {
     );
     assert_eq!(put, Err("out-of-reach".to_owned()), "a body's own put");
     assert_eq!(at(&run.replay(), vessel()), held, "still in the hand");
-    println!("#8833 a body's own put: field 9 {:?}", STAND.with(std::cell::Cell::get));
+    println!(
+        "#8833 a body's own put: field 9 {:?}",
+        STAND.with(std::cell::Cell::get)
+    );
     // From the place the refusal gives as a fact (#8833), walked to as it stands with no word read, the same words.
     let again = a.act(SET_DOWN, Some(vessel()), by("next_to", crate_()));
     assert_eq!(again, Err("out-of-reach".to_owned()));

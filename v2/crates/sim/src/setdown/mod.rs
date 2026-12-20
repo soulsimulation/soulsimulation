@@ -1128,13 +1128,7 @@ const SPARE: i64 = skills::route::AT_GOAL;
 /// plan (#8833: a place on a deck is not said by the plan alone). Tried round the place from the side the
 /// body is on, each by the choice itself made from there, so it is never a guess; `None` when none of them does. The
 /// ground at hand is a standard body's, so a body of another size is named none: it might not stand there.
-fn walk_to(
-    w: &mut World,
-    a: &Ask,
-    r: &Reach,
-    c: &Choice,
-    held: &Held,
-) -> Option<(Id, Vec3, Vec3)> {
+fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option<(Id, Vec3, Vec3)> {
     if r.size != Size::Standard {
         return None;
     }
@@ -1716,7 +1710,8 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
                 return refuse(
                     "not-held",
                     format!("{} holds no {}", show(a.body), show(*t)),
-                ).map_err(NoPlan::from);
+                )
+                .map_err(NoPlan::from);
             }
             let o = outlines_of(w, h).unwrap_or(Outlines {
                 clear: [0, 0],

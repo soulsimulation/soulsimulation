@@ -7884,11 +7884,15 @@ impl Clock {
                 None => self.start_listed(id, act, args, intent, tick, now),
             };
             match r {
-                Ok(sim::forms::Asked::Applied(_)) => self.form_ended(id, "done".into(), None, None, now),
+                Ok(sim::forms::Asked::Applied(_)) => {
+                    self.form_ended(id, "done".into(), None, None, now)
+                }
                 Ok(sim::forms::Asked::Started(run)) => self.form_started(id, run, now),
                 Ok(_) => {}
                 // A list whose last alternatives cannot start ends as the run before them would have (#8276).
-                Err(r) if again => self.form_ended(id, r.name.to_owned(), Some(r.detail), None, now),
+                Err(r) if again => {
+                    self.form_ended(id, r.name.to_owned(), Some(r.detail), None, now)
+                }
                 Err(r) => self.end(id, |c| c.refused(actor, sequence, &r)),
             }
         }
