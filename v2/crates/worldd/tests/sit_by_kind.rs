@@ -520,11 +520,7 @@ fn hall_bodies(titled: bool, booth_is: Booth) -> Result<Bodies, replica::effects
     Ok(b)
 }
 
-fn hall(tag: &str, titled: bool) -> (answers::World, Mem, Replica, std::path::PathBuf) {
-    hall_with(tag, titled, Booth::None)
-}
-
-/// [`hall`], with the booth and its stool when `booth_is` says (#8920).
+/// The hall's world, with the booth and its stool when `booth_is` says (#8920).
 fn hall_with(
     tag: &str,
     titled: bool,
