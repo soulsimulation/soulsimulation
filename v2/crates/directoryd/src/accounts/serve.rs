@@ -1126,7 +1126,7 @@ fn route(req: &Request, app: &App) -> (u16, Value, String) {
             Err(_) => return refuse(500, "store"),
         }
     }
-    let owned = match &app.pairing {
+    let owned: Vec<_> = match &app.pairing {
         Some(p) => match p.left_out_of_view(
             owned.iter().map(|(g, _)| g.as_str()),
             world.as_deref(),
