@@ -4819,6 +4819,15 @@ fn serve(args: &[String]) -> R<()> {
         standing.join(", "),
         bearing.join(", ")
     );
+    // #8928: a plain name two of the entries' kinds hold is not found by it, so a write into a slot pinned under
+    // another hash by one of them is not judged by kind: said once, as the rules are built.
+    let shared = joined.takes().shared();
+    if !shared.is_empty() {
+        println!(
+            "kinds sharing a plain name, found by full name alone: [{}]",
+            shared.join(", ")
+        );
+    }
     let bucket = arg(args, "--store")
         .cloned()
         .or_else(|| std::env::var("WORLDD_STORE").ok())

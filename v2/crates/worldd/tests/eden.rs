@@ -10280,8 +10280,8 @@ fn int_um(v: i64) -> Value {
 
 /// #8809, the control for the zero refusals Eden's runs logged: Eden's own bike rack (`e_9e923006`), its kind read from
 /// Eden's entries as a running world reads them (`Structure::from_entries`, the rule a write is asked by), is found by
-/// its plain name from the kind name the facts pin, takes Eden's bicycle in its stand and refuses a thing of another
-/// kind there.
+/// its plain name from the kind name the facts pin, which is another than the entries hold (B20, asserted: #8928), takes
+/// Eden's bicycle in its stand and refuses a thing of another kind there.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
 fn i8809_edens_rack_is_found_by_its_plain_name_and_refuses_another_kind() {
@@ -10308,13 +10308,12 @@ fn i8809_edens_rack_is_found_by_its_plain_name_and_refuses_another_kind() {
         .plain
         .get("eden:bike_rack")
         .expect("the rack's plain name is indexed");
-    println!(
-        "the facts pin {rack_kind}; the entries hold {held} ({})",
-        if *held == rack_kind {
-            "the same name"
-        } else {
-            "another hash, B20"
-        }
+    println!("the facts pin {rack_kind}; the entries hold {held}");
+    // #8928: the rack is found by its plain name only if the two names differ; were they the same, this control would
+    // pass with the index off, so it says so.
+    assert_ne!(
+        held, &rack_kind,
+        "the entries hold the rack under another hash than the facts pin (B20)"
     );
     let slot = *takes.kinds[held]
         .slots
