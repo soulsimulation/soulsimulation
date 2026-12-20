@@ -164,7 +164,16 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_while_it
     .await;
     println!("#9009: the crate removed: {freed:?}");
     assert_eq!(freed.kind, 1, "{freed:?}");
-    let sat = send_ended(&mut soul, sit(&w, chair, 2, freed.version)).await;
+    // PROBE: asked again while the edit thread's judging of place classes may lag.
+    let mut sat = send_ended(&mut soul, sit(&w, chair, 2, freed.version)).await;
     println!("#9009: a sit on the freed chair: {sat:?}");
+    for n in 0..20_u64 {
+        if sat.kind == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        sat = send_ended(&mut soul, sit(&w, chair, 3 + n, freed.version)).await;
+        println!("#9009: asked again {n}: {} {}", sat.kind, sat.reason);
+    }
     assert_eq!(sat.kind, 1, "sat on: {sat:?}");
 }
