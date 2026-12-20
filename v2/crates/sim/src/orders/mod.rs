@@ -93,7 +93,8 @@ pub const INPUT: &str = "souls:order-input";
 pub const TAKE: &str = "souls:order-take";
 /// A queue's head on the stand point of its freed slot whose sit would be refused for its way (P4e R1: a body still
 /// in it, `place-way-taken`, or crossing it, `place-way-crossing`): it waits at the head of its line and is offered the
-/// slot again each tick, once the way is clear. `{1: intent, 2: slot's thing, 3: the refusal's name, 4: its words}`,
+/// slot again each tick, once the way is clear. `{1: intent, 2: slot's thing, 3: the refusal's name (`souls:` before
+/// it, as `souls:place-way-taken`: a world takes text only as a namespaced name), 4: its words}`,
 /// written when the reason changes: the order's last reason, for its Soul's agent to read why it waits. Where the thing
 /// may not be named ([`Where::thing_named`], #9020), 2 is left out and the words begin with who is in the way.
 pub const WAITS: &str = "souls:order-waits";
@@ -1029,7 +1030,14 @@ impl Orders {
                     if shown {
                         fields.push((2, slot.to_value()));
                     }
-                    fields.push((3, Value::Text(named(r.name))));
+                    // A world takes text only as a namespaced name (`text-not-a-name`): the refusal's own name under
+                    // `souls:`, as an order's end names its reason ([`restart::ended`]). Bare, the world refused the
+                    // whole batch, this wait and the make-way written with it.
+                    let reason = match r.name.contains(':') {
+                        true => r.name.to_owned(),
+                        false => format!("souls:{}", r.name),
+                    };
+                    fields.push((3, Value::Text(named(&reason))));
                     fields.push((4, Value::Bytes(words.as_bytes().to_vec())));
                     self.write(&order, now, WAITS, fields);
                     // #8853: a body standing still in the head's way is told so, by the event a stalled walk and a
