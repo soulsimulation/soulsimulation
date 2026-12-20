@@ -34,13 +34,26 @@
       "takes": {
         "seat": {"type": "slot", "select": {"of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}}
       },
-      "needs": [{"need": "unlinked", "link": "player", "end": "actor", "says": "already_playing"}, {"need": "slot_free", "slot": {"arg": "seat"}}, {"need": "hand", "free": true, "says": "hands_full"}, {"need": "state", "field": "cards", "at_least": 5, "says": "pack_short"}],
+      "needs": [{"need": "unlinked", "link": "player", "end": "actor", "says": "already_playing"}, {"need": "hand", "holds_none": "eden:table_hand", "says": "kept_hand"}, {"need": "slot_free", "slot": {"arg": "seat"}}, {"need": "hand", "free": true, "says": "hands_full"}, {"need": "state", "field": "cards", "at_least": 5, "says": "pack_short"}],
       "steps": [{"step": "walk_to", "point": {"arg": "seat"}}, {"step": "sit", "slot": {"arg": "seat"}}],
       "effects": [
         {"change": "link", "link": "player", "from": "actor", "event": "joined_the_game"},
         {"change": "reparent", "what": "actor", "into": {"arg": "seat"}, "event": "sat_down"},
         {"change": "set", "field": "cards", "by": -5, "event": "dealt_a_hand"},
         {"change": "create", "kind": "eden:table_hand", "into": "actor_hand", "set": [{"field": "cards", "to": 5}], "event": "was_dealt_a_hand"}
+      ]
+    },
+    "sit_back_in": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "seat": {"type": "slot", "select": {"of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}}
+      },
+      "needs": [{"need": "unlinked", "link": "player", "end": "actor", "says": "already_playing"}, {"need": "slot_free", "slot": {"arg": "seat"}}, {"need": "hand", "holds": "eden:table_hand", "says": "no_table_hand"}],
+      "steps": [{"step": "walk_to", "point": {"arg": "seat"}}, {"step": "sit", "slot": {"arg": "seat"}}],
+      "effects": [
+        {"change": "link", "link": "player", "from": "actor", "event": "joined_the_game"},
+        {"change": "reparent", "what": "actor", "into": {"arg": "seat"}, "event": "sat_down"}
       ]
     },
     "deal": {
@@ -70,8 +83,8 @@
       "needs": [{"need": "state", "field": "phase", "is": "playing", "says": "no_round"}, {"need": "state", "field": "pile", "at_most": 3, "says": "round_down"}, {"need": "state", "of": {"arg": "hand"}, "field": "cards", "at_least": 1, "says": "hand_empty"}],
       "steps": [{"step": "move", "move": "play_card"}],
       "effects": [
-        {"change": "transfer", "field": "cards", "from": {"arg": "hand"}, "into": "this", "amount": 1, "event": "laid_a_card_down"},
         {"change": "transfer", "field": "cards", "from": "this", "into": "this", "into_field": "pile", "amount": 1, "event": "played_a_card"},
+        {"change": "transfer", "field": "cards", "from": {"arg": "hand"}, "into": "this", "amount": 1, "event": "laid_a_card_down"},
         {"change": "unlink", "link": "top", "from": "all", "event": "played_a_card"},
         {"change": "link", "link": "top", "from": "actor", "event": "played_a_card"},
         {"change": "unlink", "link": "turn", "from": "actor", "event": "turn_ended"},
@@ -107,7 +120,7 @@
     "give_back": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{"need": "unlinked", "link": "player", "end": "actor", "says": "player_leaves"}, {"need": "hand", "holds": "eden:table_hand", "says": "no_table_hand"}],
+      "needs": [{"need": "unlinked", "link": "player", "end": "actor", "says": "player_leaves"}, {"need": "hand", "holds": "eden:table_hand", "says": "no_table_hand"}, {"need": "room", "says": "no_room_for_hand"}],
       "steps": [],
       "effects": [
         {"change": "transfer", "field": "cards", "from": {"held": "eden:table_hand"}, "into": "this", "amount": 52, "event": "put_the_cards_back"},
@@ -178,6 +191,8 @@
     "pack_full": "the pile does not fit in the pack until five cards are drawn from it: draw_a_hand if your hand is empty, else leave, then sit in; then deal",
     "already_playing": "you are playing at this table, one hand for one player: play the cards you hold, and draw_a_hand when that hand is empty; to be dealt in afresh, leave, then sit in",
     "player_leaves": "you are playing: leave gives your hand back to the pack",
+    "kept_hand": "you still hold a hand of cards from a card table: sit_back_in sits you in with it; give_back returns it when the pack has room",
+    "no_room_for_hand": "the pack has no room for all the cards you hold, and a hand goes back whole: sit_back_in sits you in with it to play them",
     "no_table_hand": "you hold no hand from a card table: pick one up to give it back",
     "round_on": "a round is on: play your card on your turn",
     "no_round": "no round is on: deal first",

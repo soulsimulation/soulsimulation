@@ -88,7 +88,7 @@ there, compared as squares in big integers; reach to another thing is read in th
 form walks to, met when the thing is in the actor's place, since the walk is taken as done; else `"of": {"arg": "tap"}`
 names the point of another thing given as a form argument, placed by that node's `at_mm` in the input, with no
 rotation, the fix a `walk_to` its `stand` point, SA-F2; else, an unknown pose, `unknown`), `hand` (`free: true`, `empty: true` (every hand holds nothing, else
-`hand_not_empty` with how many hold something) or `holds: <kind>`), `held_by_actor` (this thing, or a `thing` argument), `moves` (a `thing` argument moves `by` `carry`
+`hand_not_empty` with how many hold something), `holds: <kind>` or `holds_none: <kind>` (no hand holds that kind, by its name without the revision, else `holding_kind`; a held thing of no known kind is refused `no_such_kind`; the fix is first a form ready now that needs the kind held and makes the act's links and places, then one that removes what is held of the kind, then `put`, #8880)), `held_by_actor` (this thing, or a `thing` argument), `moves` (a `thing` argument moves `by` `carry`
 or `push`, read from its kind's `motion.how`: `moves_by`, `motion_unsaid`, `needs_souls`, or `no_free_hand` when
 carrying takes more hands), `not_in_hand` (no node's hand
 in the state holds this thing, else `in_hand` with the holder and hand; the fix is `put` only when the actor holds it),

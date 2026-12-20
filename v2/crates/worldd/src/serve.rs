@@ -4901,7 +4901,6 @@ fn serve(args: &[String]) -> R<()> {
     cfg.public_names = Arc::clone(&built.public_names);
     cfg.stocks = Arc::clone(&built.stock.stocks);
     cfg.library_words = Arc::clone(&built.stock.words);
-    cfg.closed = closed_kinds.clone();
     let every = arg(args, "--checkpoint-every").map_or(Ok(EVERY), |n| {
         n.parse::<u64>().map_err(|_| "--checkpoint-every <bytes>")
     })?;
@@ -5031,8 +5030,6 @@ fn serve(args: &[String]) -> R<()> {
         born,
         looks,
     });
-    // #8513: a walk never goes to, measures to or turns to a thing in a closed container.
-    let walk_closed = Arc::new(closed_kinds.clone());
     cfg.built_bodies = Some(Box::new(move |placed: &Placed, builds| {
         let b = bodies(
             town,
@@ -5057,7 +5054,6 @@ fn serve(args: &[String]) -> R<()> {
                 b.slots.set_holds(*thing, *slot, line.clone());
                 b.slots.set_grips(*thing, *slot, grips.clone());
             }
-            b.closed = Arc::clone(&walk_closed);
             b
         });
         stamp("places to sit registered");

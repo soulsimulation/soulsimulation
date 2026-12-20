@@ -1385,6 +1385,8 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             }
         }
         "not_holding_kind" => format!("you hold no {}", text("kind")),
+        // #8880: the actor's own hands, read by kind; never which thing, nor whose table it came from.
+        "holding_kind" => format!("you hold a {} already", text("kind")),
         "in_hand" => format!("it is in the hand of {}", text("node")),
         // How many it takes and how many the body has free: one hand may be free where two are needed.
         "no_free_hand" => {

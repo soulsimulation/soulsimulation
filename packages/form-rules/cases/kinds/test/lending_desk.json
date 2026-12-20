@@ -1,0 +1,55 @@
+{
+  "format": "souls-entry/1",
+  "kind": "test:lending_desk",
+  "owner": "thing",
+  "state": {
+    "open": { "n": 1, "type": "bool", "default": true, "audience": {"rule": "everyone"} },
+    "staffed": { "n": 2, "type": "bool", "default": true, "audience": {"rule": "everyone"} }
+  },
+  "links": {
+    "borrower": { "n": 1, "from": "soul", "most": 8, "audience": {"rule": "everyone"} }
+  },
+  "geometry": { "bounds_mm": [1200, 900, 600] },
+  "forms": {
+    "lend": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "hand", "holds_none": "test:book" }],
+      "steps": [],
+      "effects": [
+        { "change": "link", "link": "borrower", "from": "actor", "event": "borrowed" },
+        { "change": "create", "kind": "test:book", "into": "actor_hand", "event": "lent_a_book" }
+      ]
+    },
+    "renew": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "open", "is": true }, { "need": "hand", "holds": "test:book" }],
+      "steps": [],
+      "effects": [{ "change": "link", "link": "borrower", "from": "actor", "event": "renewed" }]
+    },
+    "take_back": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "staffed", "is": true }, { "need": "hand", "holds": "test:book" }],
+      "steps": [],
+      "effects": [{ "change": "remove", "what": { "held": "test:book" }, "event": "took_the_book_back" }]
+    },
+    "lend_beside_free": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "hand", "holds_none": "test:book", "free": true }],
+      "steps": [],
+      "effects": [{ "change": "create", "kind": "test:book", "into": "actor_hand", "event": "lent_a_book" }]
+    },
+    "lend_by_number": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "hand", "holds_none": 7 }],
+      "steps": [],
+      "effects": [{ "change": "create", "kind": "test:book", "into": "actor_hand", "event": "lent_a_book" }]
+    }
+  },
+  "text": { "card": "A test desk that lends one book at a time: renew while it is open, take_back while it is staffed." },
+  "card": { "text": "card" }
+}

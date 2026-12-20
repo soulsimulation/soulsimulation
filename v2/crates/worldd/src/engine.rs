@@ -11041,6 +11041,7 @@ mod joint_tests {
             kinds: BTreeMap::new(),
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
+            plain: Default::default(),
         };
         let everyone = replica::world_model::Audience::Everyone;
         let mut carry = Carry::new(id(), id(), id(), everyone, header, rules);
@@ -11149,6 +11150,7 @@ mod joint_tests {
             kinds: BTreeMap::new(),
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
+            plain: Default::default(),
         };
         Engine::new(
             Header::read(&fixture).unwrap(),

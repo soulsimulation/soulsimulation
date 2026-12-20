@@ -97,7 +97,12 @@ test('#8854: a transfer may come out of what the actor holds of a kind ({"held":
   refused(with_({from: {held: 'eden:table_hand', most: 1}}), `${p}.from.most`, '');
   refused(with_({into_field: 'pile'}), `${p}.into`, 'same field');
   refused(with_({amount: 0}), `${p}.amount`, 'above zero');
-  const counted = copy(table); counted.forms.leave.needs = [{need: 'enough'}]; refused(counted, `${p}.from`, 'do not count');
+  // #8880: room and enough count what is held as the transfer moves it; after_moves does not
+  for (const need of ['room', 'enough']) {
+    const counts = copy(table); counts.forms.leave.needs = [{need}];
+    assert.deepEqual(F.validateEntry(counts).filter(e => e.path === `${p}.from`), [], need);
+  }
+  const counted = copy(table); counted.forms.leave.needs = [{need: 'sum', fields: ['cards', 'pile'], at_most: 56, after_moves: true}]; refused(counted, `${p}.from`, 'does not count');
   // a form that is no leave says it needs one held, so that holding none is refused in words
   const give = copy(table);
   give.forms.give_back = {who: {link: 'player'}, starts: 'act', needs: [], steps: [], effects: [{change: 'transfer', field: 'cards', from: {held: 'eden:table_hand'}, into: 'this', amount: 1, event: 'gave_a_card_back'}]};
@@ -405,4 +410,13 @@ test('#8300: a moving part turns as its looks draw it, and a point names a part 
   refused(tipped, 'geometry.parts.door.axis', 'vertical');
   const loose = copy(door); loose.points.handle.part = 'lid';
   refused(loose, 'points.handle.part', 'geometry.parts declares');
+});
+
+test('#8880: a hand need may ask that no hand holds a kind (holds_none), alone and naming a kind', () => {
+  const table = load('content/kinds/games/card_table.json');
+  assert.deepEqual(F.validateEntry(table), []);
+  const p = 'forms.sit_in.needs.4';
+  const bad = (n, path, word) => { const t = copy(table); t.forms.sit_in.needs[4] = n; refused(t, path, word); };
+  bad({need: 'hand', holds_none: 'table hand'}, `${p}.holds_none`, 'a kind');
+  bad({need: 'hand', holds_none: 'eden:table_hand', free: true}, p, 'exactly one');
 });
