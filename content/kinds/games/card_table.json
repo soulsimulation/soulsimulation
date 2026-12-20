@@ -34,7 +34,7 @@
       "takes": {
         "seat": {"type": "slot", "select": {"of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}}
       },
-      "needs": [{"need": "unlinked", "link": "player", "end": "actor", "says": "already_playing"}, {"need": "slot_free", "slot": {"arg": "seat"}}, {"need": "hand", "free": true, "says": "hands_full"}, {"need": "state", "field": "cards", "at_least": 5, "says": "pack_short"}, {"need": "hand", "holds_none": "eden:table_hand", "says": "kept_hand"}],
+      "needs": [{"need": "unlinked", "link": "player", "end": "actor", "says": "already_playing"}, {"need": "hand", "holds_none": "eden:table_hand", "says": "kept_hand"}, {"need": "slot_free", "slot": {"arg": "seat"}}, {"need": "hand", "free": true, "says": "hands_full"}, {"need": "state", "field": "cards", "at_least": 5, "says": "pack_short"}],
       "steps": [{"step": "walk_to", "point": {"arg": "seat"}}, {"step": "sit", "slot": {"arg": "seat"}}],
       "effects": [
         {"change": "link", "link": "player", "from": "actor", "event": "joined_the_game"},
@@ -83,8 +83,8 @@
       "needs": [{"need": "state", "field": "phase", "is": "playing", "says": "no_round"}, {"need": "state", "field": "pile", "at_most": 3, "says": "round_down"}, {"need": "state", "of": {"arg": "hand"}, "field": "cards", "at_least": 1, "says": "hand_empty"}],
       "steps": [{"step": "move", "move": "play_card"}],
       "effects": [
-        {"change": "transfer", "field": "cards", "from": {"arg": "hand"}, "into": "this", "amount": 1, "event": "laid_a_card_down"},
         {"change": "transfer", "field": "cards", "from": "this", "into": "this", "into_field": "pile", "amount": 1, "event": "played_a_card"},
+        {"change": "transfer", "field": "cards", "from": {"arg": "hand"}, "into": "this", "amount": 1, "event": "laid_a_card_down"},
         {"change": "unlink", "link": "top", "from": "all", "event": "played_a_card"},
         {"change": "link", "link": "top", "from": "actor", "event": "played_a_card"},
         {"change": "unlink", "link": "turn", "from": "actor", "event": "turn_ended"},

@@ -17,7 +17,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["t1/link/1", 1], ["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/field/28", 52], ["b1/hand/left", null], ["b1/hand/right", null]]}
+      "expect": {"verdict": "yes", "read": [["t1/link/1", 1], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/field/28", 52]]}
     },
     {
       "name": "sit_in_holding_one_thing_takes_the_cards_in_the_free_hand",
@@ -35,7 +35,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["t1/link/1", 1], ["t1/slot/south", 0], ["b1/hand/left", "cup"], ["b1/hand/right", null], ["t1/field/28", 52], ["b1/hand/left", "cup"], ["b1/hand/right", null]]}
+      "expect": {"verdict": "yes", "read": [["t1/link/1", 1], ["b1/hand/left", "cup"], ["b1/hand/right", null], ["t1/slot/south", 0], ["b1/hand/left", "cup"], ["b1/hand/right", null], ["t1/field/28", 52]]}
     },
     {
       "name": "sit_in_with_both_hands_full_is_refused_with_a_reason",
@@ -54,7 +54,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "no_free_hand", "need": 2, "detail": {}, "fix": {"step": "put"}, "read": [["t1/link/1", 1], ["t1/slot/south", 0], ["b1/hand/left", "cup"], ["b1/hand/right", "cup2"]], "says": "hands_full"}
+      "expect": {"verdict": "no", "reason": "no_free_hand", "need": 3, "detail": {}, "fix": {"step": "put"}, "read": [["t1/link/1", 1], ["b1/hand/left", "cup"], ["b1/hand/right", "cup2"], ["t1/slot/south", 0], ["b1/hand/left", "cup"], ["b1/hand/right", "cup2"]], "says": "hands_full"}
     },
     {
       "name": "sit_in_at_a_taken_place_fixed_by_a_free_one",
@@ -71,7 +71,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "slot_taken", "need": 1, "detail": {"node": "t1", "slot": "north"}, "fix": {"form": "sit_in", "args": {"seat": "east"}}, "read": [["t1/link/1", 1], ["t1/slot/north", 1], ["t1/slot/east", 0]]}
+      "expect": {"verdict": "no", "reason": "slot_taken", "need": 2, "detail": {"node": "t1", "slot": "north"}, "fix": {"form": "sit_in", "args": {"seat": "east"}}, "read": [["t1/link/1", 1], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/slot/north", 1], ["t1/slot/east", 0]]}
     },
     {
       "name": "sit_in_at_a_full_table",
@@ -88,7 +88,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "slot_taken", "need": 1, "detail": {"node": "t1", "slot": "west"}, "fix": null, "read": [["t1/link/1", 4], ["t1/slot/west", 1]]}
+      "expect": {"verdict": "no", "reason": "slot_taken", "need": 2, "detail": {"node": "t1", "slot": "west"}, "fix": null, "read": [["t1/link/1", 4], ["b5/hand/left", null], ["b5/hand/right", null], ["t1/slot/west", 1]]}
     },
     {
       "name": "leave_the_table",
@@ -381,7 +381,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 3, "detail": {"field": "cards", "found": 3, "wanted": {"at_least": 5}}, "fix": {"form": "give_back"}, "read": [["t1/link/1", 1], ["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/field/28", 3]], "says": "pack_short"}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 4, "detail": {"field": "cards", "found": 3, "wanted": {"at_least": 5}}, "fix": {"form": "give_back"}, "read": [["t1/link/1", 1], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/field/28", 3]], "says": "pack_short"}
     },
     {
       "name": "deal_a_pile_the_pack_has_no_room_for",
