@@ -4882,6 +4882,19 @@ impl<'a> View<'a> {
         sealed_on(self.map, self.entry, node, at)
     }
 
+    /// The town's buildings, as this view reads them: borrowed, so a caller that asks the view its questions and reads
+    /// the buildings beside them copies none (#8943).
+    pub fn buildings(&self) -> &'a [Building] {
+        self.buildings
+    }
+
+    /// Whether `p` (µm, `node`'s frame) lies in a doorway's clearance or on a stair ([`in_passage`]), through the
+    /// town's index of them ([`in_passage_indexed`]): only the links with an end on `node` are tested, the same answer
+    /// as testing every link of every building (#8943).
+    pub fn in_passage(&self, node: Id, p: Vec3) -> bool {
+        in_passage_indexed(self.buildings, self.passages, self.ground, node, p, None)
+    }
+
     /// Whether this view's body size has dry ground at `at` (µm, `node`'s frame) on its walk map: the spot a walk's
     /// route ends at ([`Map::spot_for`], no water abilities), so a walk there is not refused `destination-gone` for
     /// want of one (#7671). One lookup, no route search.

@@ -47,7 +47,7 @@ pub fn register_on(
         found.extend(own);
         found.sort_by_key(|s| (s.thing, s.slot));
     }
-    let (buildings, ground) = (town.buildings.clone(), town.ground);
+    let ground = town.ground;
     // Each place is judged on its own (the town is only read), so a start judges them on its threads, each with its own
     // view of the town (`Town::split`), a run of them in order, and keeps their order (#7618: one thread took 1.0 s of
     // every start for Eden's).
@@ -55,7 +55,7 @@ pub fn register_on(
         let threads = sim::ground::fan_out(threads, found.len());
         let run = found.len().div_ceil(threads).max(1);
         let split = town.split(threads);
-        let (shared, buildings) = (split.shared, &buildings);
+        let shared = split.shared;
         std::thread::scope(|sc| {
             let jobs: Vec<_> = found
                 .chunks(run)
@@ -66,7 +66,7 @@ pub fn register_on(
                         let view =
                             shared.view(scratch, sim::walk::town::Lines::All(&mut lines), &spent);
                         part.iter()
-                            .filter_map(|s| judge_place(&view, buildings, ground, s))
+                            .filter_map(|s| judge_place(&view, ground, s))
                             .collect::<Vec<_>>()
                     })
                 })
@@ -125,7 +125,7 @@ pub fn register_on(
             continue;
         };
         let slot = Vec3::new(place.point.x, stand.y, place.point.z);
-        let passage = |p: Vec3| sim::walk::town::in_passage(&buildings, &[], ground, floor, p);
+        let passage = |p: Vec3| view.in_passage(floor, p);
         if let Some(clear) = board_from(&view, floor, slot, stand, board, (own, near), &passage)
             && let Ok(d) = back.rotate(Vec3::new(clear.x - slot.x, 0, clear.z - slot.z))
         {
@@ -148,7 +148,6 @@ type Judged = (PlaceAt, bool, Option<(i64, Vec3)>);
 /// on or near but whose slot has a boarding reach, that reach and its stand point on the floor. None off every floor.
 fn judge_place(
     view: &sim::walk::town::View<'_>,
-    buildings: &[sim::links::Building],
     ground: Id,
     s: &import_eden::BodySlot,
 ) -> Option<Judged> {
@@ -168,7 +167,7 @@ fn judge_place(
     };
     // The stand point on the floor, at the floor's height under the seat.
     let stand = place.stand().map(|p| Vec3::new(p.x, point.y - s.at.y, p.z));
-    if stand_clear(view, buildings, ground, &mut place, point.y - s.at.y) {
+    if stand_clear(view, ground, &mut place, point.y - s.at.y) {
         return Some((place, true, None));
     }
     let board = match stand {
@@ -235,7 +234,6 @@ fn creator_slots(
 /// with none there, it is left as the first two gave it. Whether it moved.
 pub fn stand_clear(
     view: &sim::walk::town::View<'_>,
-    buildings: &[sim::links::Building],
     ground: Id,
     place: &mut PlaceAt,
     floor_y: i64,
@@ -252,7 +250,8 @@ pub fn stand_clear(
     // A stand point in a doorway's clearance is one the spot tables never give a walker (N9): a walk to it ends
     // a ring out, beyond the sit's reach, so it is moved out of the doorway as a blocked one is moved clear.
     let t0 = std::time::Instant::now();
-    let passage = |p: Vec3| sim::walk::town::in_passage(buildings, &[], ground, floor, p);
+    let buildings = view.buildings();
+    let passage = |p: Vec3| view.in_passage(floor, p);
     let blocked = view.stand_near(floor, stand, 1, None).is_none() || view.sealed(floor, stand);
     let t1 = std::time::Instant::now();
     let clear = if blocked {
@@ -279,7 +278,13 @@ pub fn stand_clear(
     if std::env::var_os("READ_AGAIN_TIMES").is_some() {
         eprintln!(
             "SC blocked={blocked} ({:?}) first={} ({:?}) ownside doorways={} ({:?}) side.clear asked={asked} got={} ({:?})",
-            t1 - t0, first.is_some(), t2 - t1, side.doorways.len(), t3 - t2, clear.is_some(), t4 - t3
+            t1 - t0,
+            first.is_some(),
+            t2 - t1,
+            side.doorways.len(),
+            t3 - t2,
+            clear.is_some(),
+            t4 - t3
         );
     }
     let Some(d) = clear.and_then(|c| back.rotate(Vec3::new(c.x - point.x, 0, c.z - point.z)).ok())
