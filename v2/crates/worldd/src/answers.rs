@@ -4104,6 +4104,17 @@ impl Clock {
             let a = self.refusal(actor, sequence, "object.private");
             return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
         }
+        // #8901: a thing kept from the Soul in a closed container is answered as a thing not in the world, as a form's
+        // is (#8878), on the paths that do not start in the form runner: a set-down, a put that names a place, an
+        // engine act.
+        if let Some(gone) = self.hidden_named(&taken) {
+            let r = Refusal {
+                name: "thing-missing",
+                detail: acts::gone_words(gone),
+            };
+            let a = self.refused(actor, sequence, &r);
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+        }
         if reopened.is_none() {
             self.next_intent += 1;
         }
@@ -5652,6 +5663,46 @@ impl Clock {
             .into_iter()
             .flatten()
             .any(|n| replica::who_may::private_to(tree, n, soul).is_some())
+    }
+
+    /// #8901: the first thing `taken` names that is not in the world its body's Soul sees: one a closed container
+    /// keeps from it by the one rule every act asks ([`acts::Acts::hides_from`]), or, for an id the caller gave as a
+    /// thing to put by or lift, one not in the tree, so the two are told alike. A set-down's place word's thing and
+    /// the thing it faces (what it puts is in its own hand, never hidden from it), a lift's or a take's load, the
+    /// place an activity is proposed or offered at. Leaving, declining and a crew's steps once it holds its load are
+    /// never asked: a Soul may always let go.
+    fn hidden_named(&self, taken: &Taken) -> Option<Id> {
+        let tree = self.replica.tree();
+        let (body, given, aimed) = match taken {
+            Taken::SetDown(a) => {
+                let toward = match a.facing {
+                    replica::kinds::place::Facing::Toward(t) => Some(t),
+                    _ => None,
+                };
+                (a.body, [a.anchor, toward], None)
+            }
+            Taken::Engine(a) => match a.verb {
+                engine::Verb::Lift | engine::Verb::Take => (
+                    a.body,
+                    [
+                        a.params
+                            .get(&1)
+                            .and_then(|v| replica::effects::read_id(v).ok()),
+                        None,
+                    ],
+                    a.target,
+                ),
+                engine::Verb::Propose | engine::Verb::Offer => (a.body, [None, None], a.target),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let gone = |t: &Id| self.forms.hides_from(tree, *t, body);
+        given
+            .into_iter()
+            .flatten()
+            .find(|t| tree.handle(*t).is_none() || gone(t))
+            .or(aimed.filter(gone))
     }
 
     fn body_of(&self, intent: &Intent) -> Result<Id, &'static str> {
@@ -7555,10 +7606,12 @@ impl Clock {
             .and_then(|x| x.point(at).ok());
         let soul = self.soul_of(asked.actor, body);
         let c = &b.runner.controller;
+        // #8901: a thing kept from the Soul in a closed container is not there for it: never tried, named or counted.
         let may = |t: Id| {
             t != body
                 && c.body(t).is_none()
                 && replica::who_may::private_to(tree, t, soul).is_none()
+                && !self.forms.hides_from(tree, t, body)
         };
         // What offers the form is said first: a world where nothing does refuses it so, wherever the body stands.
         let all = self

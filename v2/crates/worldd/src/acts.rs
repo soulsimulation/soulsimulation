@@ -822,7 +822,7 @@ fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
 
 /// A `thing-missing` refusal's words (#8531): the thing the act named is not in the world (eaten, cut up or removed
 /// since it was seen, or an id that never was), by its short id, which the client names, and the way on.
-fn gone_words(node: Id) -> String {
+pub(crate) fn gone_words(node: Id) -> String {
     format!(
         "{} is not in the world as you see it (gone since it was seen, out of sight, or never was); next: find one like it, then ask again",
         replica::world_model::show(node)
@@ -4899,6 +4899,13 @@ impl Acts {
         now: Micros,
     ) -> bool {
         self.forms.seat_taken(&b.slots, thing, slot, body) || !b.slots.at_own_stop(thing, slot, now)
+    }
+
+    /// Whether `id` is kept from the Soul of `body` in a closed container: the one hiding rule every act asks
+    /// ([`hidden_from`], [`crate::closed::Closed::hides_from`]), for the paths that start outside the form runner (#8901):
+    /// a bare act word's list, a set-down, an engine act.
+    pub(crate) fn hides_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
+        hidden_from(tree, &self.kinds, id, body)
     }
 
     /// The things of `tree` that offer `form` by the entry each goes by and `may` allows (not a body, not another's
