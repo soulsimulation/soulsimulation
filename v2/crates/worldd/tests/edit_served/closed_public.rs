@@ -153,12 +153,29 @@ fn stream_past(w: &Seeded, t: i64) -> (PathBuf, Pointer, Vec<u8>) {
     let end = Instant::now() + Duration::from_secs(60);
     loop {
         let raw = std::fs::read(dir.join("pointer")).unwrap_or_default();
-        if let Ok(p) = Pointer::read(&raw)
+        let read = Pointer::read(&raw);
+        if let Ok(p) = &read
             && p.newest_to.max(p.quiet_until).is_some_and(|to| to > t)
         {
-            return (dir, p, raw);
+            return (dir, read.unwrap(), raw);
         }
-        assert!(Instant::now() < end, "the public stream reaches {t}");
+        // What it says when it does not: how far its parts and its still time reach, from `t`, and how long ago (ms of
+        // the machine's clock) it was written.
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        let behind = read.as_ref().map(|p| {
+            (
+                p.newest_to.map(|n| n - t),
+                p.quiet_until.map(|q| q - t),
+                ms - p.anchor_wall_ms as i64,
+            )
+        });
+        assert!(
+            Instant::now() < end,
+            "the public stream reaches {t}: (newest_to - t, quiet_until - t, ms since written) = {behind:?}"
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
 }
