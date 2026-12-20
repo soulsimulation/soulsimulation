@@ -3,8 +3,9 @@
 //   node tools/playtest/room-two-ways/room.mjs residents [--dir <folder>]   two scripted residents, ordinary commands
 //   node tools/playtest/room-two-ways/room.mjs creator   [--dir <folder>]   the creator's edits, one scripted resident there
 //   node tools/playtest/room-two-ways/room.mjs carry [--film] [--dir <folder>]   two residents carry each two-Soul thing 5 m (#8802)
-// `carry` fails when a thing is refused or ends less than 5 m from where it stood; `--film` draws the world on the page
-// and records the first one (<dir>/bench.mp4; needs a built page, as old-page.mjs says).
+// `carry` fails when a thing is refused or ends less than 5 m from where it stood, or when a tall thing (#8885) is seen
+// other than upright in its carriers' hands or set down; `--film` draws the world on the page and records the first
+// one and the first two tall ones (<dir>/bench.mp4, fridge.mp4, wardrobe.mp4; needs a built page, as old-page.mjs says).
 // Each run starts its own local world from stock.mjs, writes <dir>/record.json and <dir>/record.md, and stops it.
 // No mind plays here: every command is scripted. It judges nothing; it prints what the world answered.
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -17,7 +18,7 @@ import { startWorld, stopWorld } from '../arena/new-engine/world.mjs';
 import { sharedRun } from '../lib/served-run.mjs';
 import { closeViewers, pageKey, streamViewer } from '../observer/new-engine/stream.mjs';
 import { pairCreator } from '../rack-bay/rack-bay.mjs';
-import { CARRIED, LAYOUT, POCKET, landedIn, stockFacts } from './stock.mjs';
+import { CARRIED, LAYOUT, POCKET, STANDING, landedIn, stockFacts } from './stock.mjs';
 
 const side = process.argv[2], flag = process.argv.indexOf('--dir'), filmed = process.argv.includes('--film');
 if (!['residents', 'creator', 'carry'].includes(side) || (filmed && side !== 'carry')) { console.error('room.mjs residents|creator|carry [--film, with carry] [--dir <folder>]'); process.exit(2); }
@@ -229,21 +230,34 @@ async function carry() {
   // the creator changes nothing here: its `describe` is the world's own answer to where a thing is, beside the picture
   const [god, a, b] = await both(pairCreator({ world, worldDir: world.dir, dir }), ...['ada', 'bo'].map((l) => pairSeat({ world, dir: join(dir, 'seats'), label: l, owner: `p-${l}`, name: l[0].toUpperCase() + l.slice(1) })), page ? null : registerCreator(world));
   await meet([a, b]);
-  const ada = hand(a, 'ada'), bo = hand(b, 'bo'), short = [], late = [];
+  const ada = hand(a, 'ada'), bo = hand(b, 'bo'), short = [], late = [], placed = {};
   for (const { is, at } of CARRIED) {
     part = `the ${is}`;
-    const from = (await stand('before'))[is].at, refused = () => rows.filter((r) => r.part === part && r.outcome.startsWith('refused'));
+    const from = (await stand('before'))[is].at, refused = () => rows.filter((r) => r.part === part && r.outcome.startsWith('refused') && !r.followed);
     const home = viewer.nodes.get(pageKey(ids[is])).parent;
-    await both(ada(`carry grip @${is} front --wait`), bo(`carry grip @${is} back --wait`));
-    const take = filmed && is === CARRIED[0].is ? await film(at) : null;
+    // a tall thing carried standing (#8885): the world's own answer places its carriers, below
+    if (!STANDING.includes(is)) await both(ada(`carry grip @${is} front --wait`), bo(`carry grip @${is} back --wait`));
+    const take = filmed && FILMED.includes(is) ? await film(at, is) : null;
     ids.crew = (await ada('carry offer @bo --wait')).crew;
     // Bo's own copy must have the offer before Bo answers it: a seat decides from what it has been told
     let told = false;
     for (let i = 0; i < 25 && !(told = JSON.stringify(await b.cli('look')).includes(ids.crew)); i++) await sleep(200);
     if (!told) throw new Error(`script error: Bo's own copy never had the offer to carry the ${is}, in 25 looks, so nothing was accepted`);
     await bo('carry accept Ada --wait');
-    await ada(`carry lift @crew @${is} --wait`);
+    // #8885: the pinned client's `carry grip` reads a load by its longest side, so at a tall thing carried standing it
+    // puts a carrier off the wrong end; it is not asked for these. The lift's refusal names who stands too far and
+    // the point to stand at: that carrier walks there and the lift is asked again, four times at most (which end the front
+    // is told depends on where the back stands then, so the first answer can change once the back has walked). Each
+    // such refusal stays in the record, marked as followed, and is counted apart.
+    for (let n = 0; ; n++) {
+      const a = await ada(`carry lift @crew @${is} --wait`), why = a.detail ?? a.receipt?.answers?.at(-1)?.detail ?? '';
+      const to = (a.reason ?? a.code ?? a.receipt?.answers?.at(-1)?.reason) === 'carry-grip-out-of-reach' && /^the (front|back) stands .*next: stand at \((-?\d+), (-?\d+)\) mm/.exec(why);
+      if (!to || n === 4) break;
+      rows.at(-1).followed = true; placed[is] = (placed[is] ?? 0) + 1;
+      await (to[1] === 'front' ? ada : bo)(`act walk:${to[2] / 1000},${to[3] / 1000} --wait`);
+    }
     await stand('lifted');
+    const held = turned(is);
     await ada(`carry to @crew ${at[0] + 8},${at[1]} --wait`);
     await ada('carry set-down @crew --wait');
     const down = landed(god, is, { home, from, since: Date.now() }); down.catch(() => {});
@@ -251,23 +265,34 @@ async function carry() {
     const { rest: to, ms, waited } = await down, moved = Math.hypot(to[0] - from[0], to[2] - from[2]);
     delete ids.crew;
     await stand('after');
+    // #8885: a tall thing is turned about the vertical only, in its carriers' hands and set down
+    const tilted = STANDING.includes(is) && !(upright(held) && upright(turned(is)));
+    if (STANDING.includes(is)) rows.push({ part, who: 'page', command: 'its turn, held and set down', outcome: JSON.stringify([held, turned(is)]) });
     const shown = ms !== null ? `in the picture ${ms} ms after the set-down's answer` : moved <= 1 ? 'it never left its place' : `the picture is late by ${(waited / 1000).toFixed(1)} s or more`;
     if (ms === null && moved > 1) late.push(is);
     rows.push({ part, who: 'world', command: 'where it is now', outcome: JSON.stringify(to) }, { part, who: 'page', command: 'the set-down', outcome: shown });
-    console.error(`${is}: ${moved.toFixed(2)} m, ${refused().length} refused, at rest ${to[1]} m up; ${shown}`);
+    console.error(`${is}: ${moved.toFixed(2)} m, ${refused().length} refused, ${placed[is] ?? 0} told where to stand, at rest ${to[1]} m up${STANDING.includes(is) ? `, ${tilted ? 'NOT upright' : 'upright held and set down'}` : ''}; ${shown}`);
     if (take) console.error(JSON.stringify(await take.stop()));
-    if (refused().length || moved < 5 || to[1] !== from[1]) short.push(`${is}: ${moved.toFixed(2)} m, ${refused().map((r) => r.outcome).join(', ') || 'no refusal'}`);
+    if (refused().length || moved < 5 || to[1] !== from[1] || tilted) short.push(`${is}: ${moved.toFixed(2)} m, ${refused().map((r) => r.outcome).join(', ') || 'no refusal'}${tilted ? ', not upright' : ''}`);
   }
-  console.error(`${CARRIED.length - short.length} of ${CARRIED.length} carried; late pictures: ${late.length}${late.length ? ` (${late.join(', ')})` : ''}`);
+  console.error(`${CARRIED.length - short.length} of ${CARRIED.length} carried; late pictures: ${late.length}${late.length ? ` (${late.join(', ')})` : ''}; told where to stand before the lift: ${Object.keys(placed).join(', ') || 'none'}`);
   if (short.length) throw new Error(`not carried 5 m and set down: ${short.join('; ')}`);
 }
 
+/** What `--film` records: the first thing, and the first two that are carried standing (#8885). */
+const FILMED = [CARRIED[0].is, ...STANDING.slice(0, 2)];
+/** Thing `k`'s turn in its parent's frame as the stream has it (four numbers), or null. */
+const turned = (k) => viewer.nodes.get(pageKey(ids[k]))?.rot ?? null;
+/** Whether a turn is about the vertical only: of its four numbers, at most the scalar and y are not 0, whichever end the
+ *  scalar is written at (the others are x and z, which a tilt or a laying down needs). */
+const upright = (q) => Array.isArray(q) && q.length === 4 && ([1, 3].every((i) => Math.abs(q[i]) < 1e-6 * Math.hypot(...q)) || [0, 2].every((i) => Math.abs(q[i]) < 1e-6 * Math.hypot(...q)));
+
 /** The page's own picture of the lane, from the lift to the set-down, from one fixed place beside it. */
-async function film([x, z]) {
+async function film([x, z], is) {
   const { capture } = await import('../../launch-video/capture.mjs'), { cameraShot } = await import('../../launch-video/scene.mjs');
   const shot = cameraShot({ fixed: { position: [x + 4, 2.2, z + 7.5], target: [x + 4, 0.8, z], fov: 50 } }, 90, 16 / 9);
   let end = null, take = null; const until = new Promise((r) => { end = r; });
-  await new Promise((play, no) => { take = capture({ url: page.page, out: join(dir, 'bench.mp4'), seconds: 90, size: '1920x1080', hour: '12:00', shot, fps: 30, mbps: 12, until, log: console.error, onPlay: play }); take.catch(no); });
+  await new Promise((play, no) => { take = capture({ url: page.page, out: join(dir, `${is}.mp4`), seconds: 90, size: '1920x1080', hour: '12:00', shot, fps: 30, mbps: 12, until, log: console.error, onPlay: play }); take.catch(no); });
   return { stop: async () => { await sleep(1500); end(); return take; } };
 }
 

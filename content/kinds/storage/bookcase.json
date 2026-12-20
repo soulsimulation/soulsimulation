@@ -3,6 +3,7 @@
   "kind": "eden:bookcase",
   "owner": "thing",
   "state": {
+    "carry_crew": { "n": 30, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } },
     "books": {
       "n": 28,
       "type": "int",
@@ -24,6 +25,8 @@
     }
   },
   "points": {
+    "grip_left": { "role": "grip", "at_mm": [-600, 900, 0], "hand_offsets_mm": [[0, 0, -120], [0, 0, 120]] },
+    "grip_right": { "role": "grip", "at_mm": [600, 900, 0], "hand_offsets_mm": [[0, 0, -120], [0, 0, 120]] },
     "stand": {
       "role": "stand",
       "at_mm": [

@@ -3,6 +3,7 @@
   "kind": "eden:fridge",
   "owner": "thing",
   "state": {
+    "carry_crew": { "n": 30, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } },
     "open": {
       "n": 28,
       "type": "bool",
@@ -21,6 +22,8 @@
     }
   },
   "points": {
+    "grip_left": { "role": "grip", "at_mm": [-315, 900, 0], "hand_offsets_mm": [[0, 0, -275], [0, 0, 275]] },
+    "grip_right": { "role": "grip", "at_mm": [315, 900, 0], "hand_offsets_mm": [[0, 0, -275], [0, 0, 275]] },
     "handle": {
       "role": "grip",
       "at_mm": [

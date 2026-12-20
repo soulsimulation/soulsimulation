@@ -3,6 +3,7 @@
   "kind": "eden:wall_board",
   "owner": "thing",
   "state": {
+    "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } },
     "words": {
       "n": 28,
       "type": "text",
@@ -13,6 +14,8 @@
     }
   },
   "points": {
+    "grip_left": { "role": "grip", "at_mm": [-1210, 900, 0], "hand_offsets_mm": [[0, 0, -180], [0, 0, 180]] },
+    "grip_right": { "role": "grip", "at_mm": [1210, 900, 0], "hand_offsets_mm": [[0, 0, -180], [0, 0, 180]] },
     "front": {
       "role": "stand",
       "at_mm": [
