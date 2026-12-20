@@ -3133,7 +3133,7 @@ impl Reach for Sight<'_> {
     }
 
     /// #8530: why [`Sight::stand_within`] named no place, asked only when it named none: the body is in a slot
-    /// ([`NoStand::InSlot`]); no place a body may stand lies within the move's reach of the point, carried onto the
+    /// ([`NoStand::InSlot`]; one a moving thing carries [`NoStand::Riding`], #8917); no place a body may stand lies within the move's reach of the point, carried onto the
     /// body's floor ([`View::stand_near`] finds none: [`NoStand::NoPlace`]); or
     /// one does, and the nearest is not joined on foot to where the body stands ([`View::stand_reached`]:
     /// [`NoStand::NotJoined`]). None for a reach whose search would be empty or past [`STAND_WITHIN_MOST`]. None otherwise (a body, a point the entry does not declare or on another floor, a place that the
@@ -3156,6 +3156,10 @@ impl Reach for Sight<'_> {
             return None;
         }
         if me.pose.support == replica::pose::Support::Slot {
+            // #8917: a rider never rises; only what carries it takes it out.
+            if sim::reach::rides(self.tree, me.pose.frame) {
+                return Some(NoStand::Riding);
+            }
             return Some(NoStand::InSlot);
         }
         let (floor, _) = self.body_on_floor(body, me);
@@ -4257,6 +4261,7 @@ fn too_far_to_put(
             z / 1000
         ),
         Err(Some(NoStand::InSlot)) => "; next: rise, bring it nearer, then ask again".to_owned(),
+        Err(Some(NoStand::Riding)) => sim::moves::RIDING_NEXT.to_owned(),
         Err(Some(NoStand::NoPlace)) => "; no place a body may stand is there".to_owned(),
         Err(Some(NoStand::NotJoined)) => {
             "; where it is put is not joined on foot to where the body stands".to_owned()

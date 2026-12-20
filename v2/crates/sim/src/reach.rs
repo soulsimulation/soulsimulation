@@ -203,6 +203,23 @@ pub fn body_now(
     body_at(pose, within, on)
 }
 
+/// Whether a body in `frame` rides: its seat runs about its thing (a lift's cabin, a ride's seat), or a thing it is on
+/// moves on its own course (a boat), as the places' `Slots::moves` judges it from the tree (#8917). Only that thing's
+/// forms take such a body out: it does not rise.
+pub fn rides(tree: &replica::tree::Tree, frame: replica::pose::Frame) -> bool {
+    if crate::setdown::slot_course(tree, frame).is_some() {
+        return true;
+    }
+    let mut up = Some(frame.node);
+    while let Some(n) = up.and_then(|id| tree.node(tree.handle(id)?)) {
+        if n.fields().contains_key(&replica::schedule::F_COURSE) {
+            return true;
+        }
+        up = n.parent();
+    }
+    false
+}
+
 /// The point a move with no `at` and no `toward` reaches (C23, #3494): the body itself, always in reach (a wave, a
 /// stretch, a bow where it stands). The binder's own (#5873: a move there is made where the body stands).
 pub use skills::form_runner::AT_SELF;

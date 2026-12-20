@@ -848,7 +848,8 @@ fn planter_by_the_lift(north: i64) -> Replica {
 /// #8917: a move's own reach (a press where the body is, `from: here`, at a planter's soil: `Sight::body_on_floor`,
 /// not the take's measure) from a rider is measured from where its seat is now: at the far stop, a planter beside it
 /// is pressed, and one by the low stop, 4 m away, is refused `out-of-reach`. On main both were measured from the low
-/// stop: the first refused, the second pressed.
+/// stop: the first refused, the second pressed. The refusal's next step is a rider's (wait for a stop, or get off),
+/// never "rise": a rider cannot rise.
 #[test]
 fn i8917_a_rider_at_the_far_stop_presses_what_is_beside_it_only() {
     let (beside, words, ..) = asked_at_the_far_stop(
@@ -863,5 +864,13 @@ fn i8917_a_rider_at_the_far_stop_presses_what_is_beside_it_only() {
         away,
         Err("out-of-reach".to_owned()),
         "the planter by the low stop: {words}"
+    );
+    // A rider is never told to rise: it waits for a stop, or gets off, as a rider's take is told.
+    assert!(
+        words.ends_with(
+            "; measured from the place the body rides in; next: wait for a stop where it is within reach, or get \
+             off, then ask again"
+        ) && !words.contains("rise"),
+        "the press by the low stop: {words}"
     );
 }
