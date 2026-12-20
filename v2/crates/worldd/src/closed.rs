@@ -1487,7 +1487,7 @@ mod tests {
     /// #8937: who a closed container shows a hidden body to follows its links as the log makes and ends them, and the
     /// log's reader answers as the tree does at every step. One looks in by its body, a second by its Soul; the first
     /// stops; the first looks again, its body leaves for another zone and comes back (#8962), and is removed; the
-    /// hider steps out and hides again.
+    /// hider steps out and hides again; a third looks in from a carrier that leaves and settles in another zone.
     fn the_logs_reader_answers_who_sees_inside_as_the_tree_does_while_the_audience_changes() {
         let mut b = Both::new();
         let zone = b.h.zone;
@@ -1585,6 +1585,42 @@ mod tests {
         b.apply(vec![changes(crate_, vec![Change::Unlink { link: id(31) }])]);
         b.agree(&all, "hidden again, shut");
         assert!(!b.inside.shows_to(hider, soul(3)));
+        // #8962: a body under one in flight is in flight too. A third looks in from where it rests on a carrier, and
+        // the carrier leaves for another zone with it: its Soul sees in no more. The carrier settles there.
+        let (carrier, third) = (id(5), id(6));
+        let more = [carrier, third, soul(4)];
+        let all: Vec<Id> = all.into_iter().chain(more).collect();
+        b.apply(vec![changes(
+            zone,
+            vec![
+                make(carrier, BODY, pose(zone, None)),
+                make(third, BODY, pose(carrier, Some(1))),
+                link(id(14), BODY_OF, [third, soul(4)]),
+                link(id(34), "souls:opener", [crate_, third]),
+            ],
+        )]);
+        b.agree(&all, "the third looks in from a carrier");
+        assert!(b.inside.shows_to(hider, soul(4)));
+        let leave = TransferRec::Leave {
+            transfer: id(24),
+            node: carrier,
+            lineage: b.h.lineage,
+            zone: away(1),
+            pose: pose(away(2), None),
+        };
+        b.apply(vec![entry(carrier, Body::Transfer(leave))]);
+        b.agree(&all, "the carrier is in flight");
+        assert!(!b.inside.shows_to(hider, soul(4)), "under one in flight");
+        let settle = TransferRec::Settle { transfer: id(24) };
+        b.apply(vec![entry(zone, Body::Transfer(settle))]);
+        // The tree keeps the crate's own link to the settled third's id, which is no Soul and no node here; the log's
+        // reader lets it go with the third. Every Soul and every node still here is answered alike.
+        let here: Vec<Id> = all
+            .into_iter()
+            .filter(|n| ![carrier, third].contains(n))
+            .collect();
+        b.agree(&here, "the carrier settled elsewhere");
+        assert!(!b.inside.shows_to(hider, soul(4)) && !b.inside.links_at.contains_key(&third));
     }
 
     #[test]
