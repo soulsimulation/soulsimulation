@@ -1454,7 +1454,8 @@ impl Cx<'_> {
 ///   behaviour (C12).
 ///
 /// Room (the slot's `most`, its places) is not asked here: it changes with time, and is `slot-occupied` or
-/// `place.none-free`. Cost: two kind lookups, one list scan and two field reads.
+/// `place.none-free`. Cost: two kind lookups, one list scan and two field reads; a holder that borrows an entry adds one
+/// lookup in the rules' plain-name index, and only rules with no index read every kind's name for it (#8951).
 pub(crate) fn takes_there(
     view: &View,
     rules: &replica::tree::Rules,
