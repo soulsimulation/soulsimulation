@@ -1998,8 +1998,9 @@ struct Clock {
     set_down: Vec<(Id, Result<SetDownChecked, Told>)>,
     /// #8926: each thing a Soul left on a seat that runs about its thing, with that thing and the seat's slot: it rides
     /// on with the seat and is put down where the seat's riders next get off ([`Clock::left_put`]). `None` until the
-    /// tree is first read for them (a restart finds those still riding).
-    aboard: Option<BTreeMap<Id, (Id, u64)>>,
+    /// tree is first read for them (a restart finds those still riding). The third: no place fitted at a stop, and it
+    /// is not tried again before then (a try reads every footprint in the world).
+    aboard: Option<BTreeMap<Id, (Id, u64, Micros)>>,
     /// #8920: each set-down out at the checker, by intent: its body and the things its words named at the intake
     /// ([`crate::setdown::Ask::named`]), for the hiding rule asked at its commit whatever the checker answers.
     set_down_named: BTreeMap<Id, (Id, [Option<Id>; 2])>,
@@ -6479,7 +6480,7 @@ impl Clock {
                 }
                 self.aboard
                     .get_or_insert_with(BTreeMap::new)
-                    .insert(thing, (on, slot));
+                    .insert(thing, (on, slot, 0));
             }
         }
         effects.push(Effect {
@@ -6605,7 +6606,7 @@ impl Clock {
     /// ([`Engine::put_left`]: on a surface, clear of other things and of every body, the stand point itself kept free
     /// for the riders who are stood there), and its course is ended. Until then it rides: nothing is written. A seat
     /// with no run to read is put down from its own stand point at once. A thing taken off the ride meanwhile only has
-    /// its course ended. One no place fits is tried again each second and rides on with its seat; one walkers would go
+    /// its course ended. One no place fits rides on with its seat and is tried again half a minute on; one walkers would go
     /// round is left on the seat (its put needs the walkers' maps made again, off the clock).
     fn left_put(&mut self, now: Micros) {
         use replica::schedule::{F_COURSE, F_SEAT_COURSES, course::Course};
@@ -6638,7 +6639,7 @@ impl Clock {
                         .find(|(_, c)| *c == course)
                         .or_else(|| seats.iter().find(|(_, c)| stops(c) == stops(course)))
                 {
-                    found.insert(n.id(), (ride, *slot));
+                    found.insert(n.id(), (ride, *slot, 0));
                 }
             }
             self.aboard = Some(found);
@@ -6651,7 +6652,11 @@ impl Clock {
         let riding = self.aboard.clone().unwrap_or_default();
         let mut done = Vec::new();
         let mut effects = Vec::new();
-        for (thing, (ride, slot)) in riding {
+        let mut waits = Vec::new();
+        for (thing, (ride, slot, wait)) in riding {
+            if now < wait {
+                continue;
+            }
             let tree = self.replica.tree();
             let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
                 done.push(thing);
@@ -6724,7 +6729,9 @@ impl Clock {
                 // A seat the places hold no run of: as the tree and its entry have it; with no run to read at all,
                 // at its own stand point.
                 None => {
-                    if on_course && seat.is_some() && !sim::setdown::rests(tree, frame, &points, now)
+                    if on_course
+                        && seat.is_some()
+                        && !sim::setdown::rests(tree, frame, &points, now)
                     {
                         continue;
                     }
@@ -6794,14 +6801,23 @@ impl Clock {
                     done.push(thing);
                 }
                 Ok(_) => {}
-                // Said once a minute while it waits.
-                Err(r) if now.rem_euclid(60_000_000) < 1_000_000 => eprintln!(
-                    "worldd: {} left on {} is not put down yet, by {local:?} of {}: {r}",
-                    replica::world_model::show(thing),
-                    replica::world_model::show(ride),
-                    replica::world_model::show(floor)
-                ),
-                Err(_) => {}
+                // No place fits here: it rides on, and is tried again in half a minute (at this stop or the next).
+                Err(r) => {
+                    eprintln!(
+                        "worldd: {} left on {} is not put down yet, by {local:?} of {}: {r}",
+                        replica::world_model::show(thing),
+                        replica::world_model::show(ride),
+                        replica::world_model::show(floor)
+                    );
+                    waits.push(thing);
+                }
+            }
+        }
+        if let Some(a) = self.aboard.as_mut() {
+            for t in waits {
+                if let Some(w) = a.get_mut(&t) {
+                    w.2 = now + 30_000_000;
+                }
             }
         }
         if let Some(a) = self.aboard.as_mut() {
