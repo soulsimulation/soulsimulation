@@ -2466,17 +2466,21 @@ fn i8898_a_turned_box_meets_what_its_outline_meets() {
     );
 }
 
-/// #9014: a place to get down for with no point near it that a walk from where the body stands ends on (a deck with no
-/// way down) is said plainly, with no step it cannot take: not "get down first" and not "walk off the level".
+/// #9014: a place on a level no walk from where the body stands reaches (a deck with no way down) is said plainly, with
+/// no step it cannot take: not "get down first" and not "walk off the level". One with a way down but no point near
+/// the place to get down at says to get down first, walking off the level the body stands on.
 #[test]
 fn i9014_no_way_down_is_said_plainly() {
-    let f = super::Far {
-        words: "3030 mm to where it would be put down, reach 1500 mm".into(),
-        stand: None,
-        about: Id::new(Scope([0x91; 16]), 1).unwrap(),
-        down: true,
+    let far = |next| {
+        super::NoPlan::Far(Box::new(super::Far {
+            words: "3030 mm to where it would be put down, reach 1500 mm".into(),
+            stand: None,
+            about: Id::new(Scope([0x91; 16]), 1).unwrap(),
+            next,
+        }))
+        .said()
     };
-    let said = super::NoPlan::Far(Box::new(f)).said();
+    let said = far(super::Next::NoWayDown);
     assert_eq!(said.name, "out-of-reach");
     assert_eq!(
         said.detail,
@@ -2490,4 +2494,88 @@ fn i9014_no_way_down_is_said_plainly() {
         "{}",
         said.detail
     );
+    assert_eq!(
+        far(super::Next::GetDown).detail,
+        format!(
+            "3030 mm to where it would be put down, reach 1500 mm; next: {}{}",
+            super::GET_DOWN,
+            super::WALK_OFF
+        )
+    );
+}
+
+/// #9014: N2's test world with a deck 2.4 m up and no steps, 6 m by 8 m round the lawn ([`lawn`]): no walk from its top
+/// reaches the ground.
+fn built_with_a_deck_with_no_way_down() -> Eden {
+    use replica::rules::json::Value as Json;
+    let mut f = parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
+    let Json::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let [x, z] = [lawn().x / 1000, lawn().z / 1000];
+    for (key, value) in top.iter_mut() {
+        match (key.as_str(), value) {
+            ("kinds", Json::Arr(a)) => a.push(
+                parse(&format!(
+                    r#"{{"ref":"core-platform@1","hash":"{:064x}","name":"core:platform","form":"point","layer":"solid","door":false,"mesh":false}}"#,
+                    0x9014_0000_u64
+                ))
+                .unwrap(),
+            ),
+            ("things", Json::Arr(a)) => a.push(
+                parse(&format!(
+                    r#"{{"id":"isle","def":"core-platform@1","ref":"core-platform@1","parent":null,"pose":[{x},0,{z},0],
+                        "world":[{x},0,{z},0],"scale_ppm":1000000,"name":"isle","solids":[],
+                        "floors":[{{"level":0,"y":2400,"polygon":[[-3000,-4000],[3000,-4000],[3000,4000],[-3000,4000]]}}]}}"#
+                ))
+                .unwrap(),
+            ),
+            _ => {}
+        }
+    }
+    eden_of(&f.to_json())
+}
+
+/// #9014: a put on a post on the open ground under the middle of a deck with no way down, asked from the deck 2.5 m off
+/// the post, 0.5 m in from its edge. No walk from the deck reaches any point near the post, so the answer says there is no way down, plainly:
+/// not "get down first", not "walk nearer" (a step that never comes nearer, as main said) and no point to stand at.
+#[test]
+fn i9014_from_a_deck_with_no_way_down_that_is_said_plainly() {
+    let mut e = built_with_a_deck_with_no_way_down();
+    e.reach = true;
+    let isle = e.nodes["isle/floor-0"];
+    let (g, kind) = (e.ground, e.names[3].clone());
+    let fields = BTreeMap::from([
+        (
+            crate::ground::scene::F_SOLIDS,
+            Value::Array(vec![Value::Array(
+                [0u64, 0, 200, 130, 0, 0, 300].map(Value::Uint).to_vec(),
+            )]),
+        ),
+        (
+            crate::ground::scene::F_SLOTS,
+            Value::Array(vec![Value::Array(
+                [1u64, 0, 300, 0, 0, 9].map(Value::Uint).to_vec(),
+            )]),
+        ),
+    ]);
+    let post = e.create_with(kind, g, lawn(), g, fields);
+    let body = e.body(isle, Vec3::new(2_500_000, 2_400_000, 0), isle);
+    assert_eq!(
+        replica::select::standing(&e.town.tree, body).map(|s| s.0),
+        Ok(isle),
+        "it stands on the deck"
+    );
+    let w = e.weight_for(body);
+    let r = e
+        .plan(body, What::Held(w), Word::On, Some(post), Facing::AsItWas)
+        .expect_err("out of reach from the deck");
+    println!("#9014 on a deck with no way down: {}: {}", r.name, r.detail);
+    assert_eq!(r.name, "out-of-reach", "{}", r.detail);
+    assert!(
+        r.detail.ends_with(&format!("; {}", super::NO_WAY_DOWN)),
+        "no way down, said plainly: {}",
+        r.detail
+    );
+    assert!(!r.detail.contains("next:"), "no step to take: {}", r.detail);
 }

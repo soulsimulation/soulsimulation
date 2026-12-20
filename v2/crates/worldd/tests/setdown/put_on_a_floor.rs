@@ -941,14 +941,17 @@ fn i9014_from_the_ground_up_a_slope_a_place_under_a_deck_is_walked_nearer_to() {
     let why = soul
         .act("hands:set-down", Some(bowl), words)
         .expect_err("out of reach from up the slope");
-    println!(
-        "#9014 from up the slope: {why}; field 9 {:?}",
-        STAND.with(std::cell::Cell::get)
-    );
+    let stand = STAND.with(std::cell::Cell::get);
+    println!("#9014 from up the slope: {why}; field 9 {stand:?}");
     assert!(why.starts_with("out-of-reach"), "{why}");
     assert!(
         !why.contains("get down"),
         "never get down from the ground: {why}"
     );
+    assert!(
+        why.ends_with("; next: walk nearer to that place, then ask again"),
+        "walk nearer: {why}"
+    );
+    assert_eq!(stand, None, "no place to stand as a fact");
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
