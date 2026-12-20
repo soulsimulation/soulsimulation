@@ -831,8 +831,9 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
 /// ride, a bowl in hand each: the cable car and the big wheel. The world is stopped and served again on the same folder
 /// while the cable car runs up to its mountain station: its rider's set-down is refused with that stop, as with no
 /// restart (#8849). It is stopped and served again while the wheel stands with the rider's gondola aloft, where nobody
-/// gets off: the set-down is refused with the stop the gondola comes down to. On main each restart took the rider out of
-/// its ride's run, so the cable car's rider was taken to be where it got on and the wheel's set-down was accepted, the
+/// gets off: the set-down is refused with the stop the gondola comes down to. On main a set-down taken while the
+/// restarted world ran the ticks it owed was judged at that owed tick's start, where the ride was at the last record:
+/// the cable car's rider was taken to be at the valley station it had left, and the wheel's set-down was accepted, the
 /// bowl on the ground under the wheel.
 #[test]
 fn i8906_a_rider_is_where_its_ride_has_it_after_a_restart_mid_ride() {
