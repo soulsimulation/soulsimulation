@@ -606,7 +606,12 @@ fn far_told(n: e4::NoPlan, open: Id) -> Told {
         e4::NoPlan::Refused(r) => return r.into(),
         e4::NoPlan::Far(f) => f,
     };
-    let before = format!("{}; next: ", f.words);
+    // #8992: a place on a level the body's walk does not end on is reached by getting down first.
+    let (before, bare) = if f.down {
+        (format!("{}; next: {}", f.words, e4::GET_DOWN), e4::WALK_OFF)
+    } else {
+        (format!("{}; next: ", f.words), e4::WALK_NEARER)
+    };
     match f.stand {
         Some((node, p, _)) => Told::at(
             "out-of-reach",
@@ -621,10 +626,10 @@ fn far_told(n: e4::NoPlan, open: Id) -> Told {
                 node == open,
             ),
             ", then ask again",
-            e4::WALK_NEARER,
+            bare,
             Some(f.about),
         ),
-        None => refusal("out-of-reach", format!("{before}{}", e4::WALK_NEARER)).into(),
+        None => refusal("out-of-reach", format!("{before}{bare}")).into(),
     }
 }
 
