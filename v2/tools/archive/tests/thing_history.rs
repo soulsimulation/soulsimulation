@@ -1017,3 +1017,123 @@ fn a_remake_blanks_only_files_it_has_passed() {
         "not reached"
     );
 }
+
+fn reserves(link: Id, ends: [Id; 2]) -> Change {
+    Change::Link {
+        link,
+        ty: name("souls:reserves"),
+        ends,
+        owner: End::First,
+        audience: Audience::Everyone,
+    }
+}
+
+/// #8938 (3): a link a body in the open owns to a thing, made before the thing went into a closed container or while
+/// it was in there, is in the saved bundles again from where the thing is taken out, and ends there as any link.
+#[test]
+fn a_link_owned_in_the_open_is_in_the_bundles_again_when_its_end_comes_out() {
+    let mut l = Log::new();
+    let (ground, everyone, world) = (l.ground, Audience::Everyone, Actor::World);
+    let ada = Actor::Soul(soul(1));
+    let a = l.body(1);
+    let chest = l.make("souls:room", ground, everyone, world);
+    let mug = l.make("souls:cup", ground, everyone, world);
+    let (before, during) = (l.id(), l.id());
+    let reach = |link| entry(a, ada, "souls:reached", vec![reserves(link, [a, mug])]);
+    l.part(vec![reach(before)]);
+    l.carry(mug, (chest, None), ada, key(), vec![]);
+    l.part(vec![reach(during)]);
+    l.carry(mug, (ground, None), ada, None, vec![]);
+    // Over a window's edge, so that a bundle starts with both links.
+    l.at += 60_000_000;
+    let ends = vec![
+        Change::Unlink { link: before },
+        Change::Unlink { link: during },
+    ];
+    l.part(vec![entry(a, ada, "souls:let-go", ends)]);
+
+    let told = bundled(&l, &closed());
+    assert!(told.len() > 1, "more than one window");
+    let last = told.last().expect("a bundle");
+    assert!(names(last, before) && names(last, during));
+}
+
+/// #8938 (1): a mug the public saw leave for a bag, when the bag lands in a closed container before the mug does, and
+/// a coin it saw leave a bag that comes back to the bag in there: the bundler goes on, and tells neither inside.
+#[test]
+fn a_flight_whose_ends_went_into_a_closed_container_does_not_stop_the_bundler() {
+    let mut l = Log::new();
+    let (ground, everyone, world) = (l.ground, Audience::Everyone, Actor::World);
+    let ada = Actor::Soul(soul(1));
+    l.body(1);
+    let chest = l.make("souls:room", ground, everyone, world);
+    let (lineage, zone) = (l.header.lineage, l.header.zone);
+    let leave = |transfer, node, to: Id| {
+        let pose = pose(to, None);
+        Body::Transfer(TransferRec::Leave {
+            transfer,
+            node,
+            lineage,
+            zone,
+            pose,
+        })
+    };
+    let arrive = |transfer| {
+        let carried = Vec::new();
+        Body::Transfer(TransferRec::Arrive { transfer, carried })
+    };
+    let back = |transfer| {
+        let reason = name("souls:refused");
+        Body::Transfer(TransferRec::Return { transfer, reason })
+    };
+    for returns in [false, true] {
+        let bag = l.make("souls:cup", ground, everyone, world);
+        let thing = l.make(
+            "souls:cup",
+            if returns { bag } else { ground },
+            everyone,
+            world,
+        );
+        let (t, b) = (l.id(), l.id());
+        let (to, ends) = if returns {
+            (ground, back(t))
+        } else {
+            (bag, arrive(t))
+        };
+        l.part(vec![
+            (thing, ada, everyone, leave(t, thing, to), None),
+            (bag, ada, everyone, leave(b, bag, chest), None),
+            (chest, ada, everyone, arrive(b), None),
+            (bag, ada, everyone, ends, None),
+        ]);
+    }
+    assert!(!bundled(&l, &closed()).is_empty());
+}
+
+/// #8938 (2): an arrive from another zone that carries a closed container, a thing in it and that thing's link to the
+/// container does not stop the bundler, and no bundle holds the thing's id.
+#[test]
+fn a_carried_link_with_an_end_inside_does_not_stop_the_bundler() {
+    let mut l = Log::new();
+    let (ground, everyone, world) = (l.ground, Audience::Everyone, Actor::World);
+    let (chest, ring, link, transfer) = (l.id(), l.id(), l.id(), l.id());
+    let create = |node, kind: &str, parent: Id| Change::Create {
+        node,
+        kind: l.kinds[kind].clone(),
+        pose: pose(parent, None),
+        audience: everyone,
+        fields: BTreeMap::new(),
+    };
+    let carried = vec![
+        create(chest, "souls:room", ground),
+        create(ring, "souls:cup", chest),
+        reserves(link, [ring, chest]),
+    ];
+    let Body::Changes(carried) = changes(carried) else {
+        unreachable!()
+    };
+    let arrive = Body::Transfer(TransferRec::Arrive { transfer, carried });
+    l.part(vec![(ground, world, everyone, arrive, None)]);
+    let told = bundled(&l, &closed());
+    assert!(!told.iter().any(|b| names(b, ring)));
+}
