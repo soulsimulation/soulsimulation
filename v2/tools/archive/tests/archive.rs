@@ -1533,11 +1533,14 @@ fn w3c_existing_text_store_redactions_refresh_publication_and_store_only_rebuild
             bundle.start,
             to_hex(&bundle.hash())
         );
-        assert_eq!(
-            archive::bundle_body(&store.get(&key).unwrap().unwrap().bytes).unwrap(),
-            bundle.bytes(),
-            "erasure never rewrites already immutable bytes"
-        );
+        // #8939: one the reopen's remake did not write again is gone; one still there has its bytes.
+        if let Some(object) = store.get(&key).unwrap() {
+            assert_eq!(
+                archive::bundle_body(&object.bytes).unwrap(),
+                bundle.bytes(),
+                "erasure never rewrites already immutable bytes"
+            );
+        }
     }
     assert_eq!(
         state_hash(&mut restore(&fetched).unwrap()).unwrap(),
