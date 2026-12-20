@@ -3863,8 +3863,9 @@ impl Slots {
     }
 
     /// A sit cut before contact (P4d D2) glides its body back from where it is to `from`, where its glide onto the
-    /// seat began, over as long as it had glided (at least a tick, and for a body part-way up to a raised standing
-    /// place at least [`climb_glide`] of its way down, #5695), and stands it on the seat's floor.
+    /// seat began, over as long as it had glided (at least a tick, at least a walk's pace at its fastest over the
+    /// straight line back, #9082, and for a body part-way up to a raised standing place at least [`climb_glide`] of its
+    /// way down, #5695), and stands it on the seat's floor.
     #[allow(clippy::too_many_arguments)]
     fn glide_back(
         c: &mut Controller,
@@ -3884,7 +3885,14 @@ impl Slots {
         let via: Vec<Vec3> = here.map_or_else(Vec::new, |q| {
             line.iter().rev().filter(|h| h.y < q.y).copied().collect()
         });
-        let mut least = climb_glide(down).max(TICK);
+        // #9082: and across its floor at a walk at its fastest, by the straight line it has left to go back, in whole
+        // ticks, as the glide on's start-up is paced (#9035): timed only by how long it had glided, an eased glide cut
+        // three quarters through went back at 1.125 times its own peak, over a walk.
+        let across = here.map_or(0, |q| {
+            (walk_glide_time(plan_between(q, p)).saturating_add(TICK - 1) / TICK)
+                .saturating_mul(TICK)
+        });
+        let mut least = climb_glide(down).max(TICK).max(across);
         if let Some(q) = here
             && !via.is_empty()
         {
