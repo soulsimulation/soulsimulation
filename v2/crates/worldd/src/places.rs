@@ -47,7 +47,7 @@ pub fn register_on(
         found.extend(own);
         found.sort_by_key(|s| (s.thing, s.slot));
     }
-    let (buildings, ground) = (town.buildings.clone(), town.ground);
+    let ground = town.ground;
     // Each place is judged on its own (the town is only read), so a start judges them on its threads, each with its own
     // view of the town (`Town::split`), a run of them in order, and keeps their order (#7618: one thread took 1.0 s of
     // every start for Eden's).
@@ -55,7 +55,7 @@ pub fn register_on(
         let threads = sim::ground::fan_out(threads, found.len());
         let run = found.len().div_ceil(threads).max(1);
         let split = town.split(threads);
-        let (shared, buildings) = (split.shared, &buildings);
+        let shared = split.shared;
         std::thread::scope(|sc| {
             let jobs: Vec<_> = found
                 .chunks(run)
@@ -66,7 +66,7 @@ pub fn register_on(
                         let view =
                             shared.view(scratch, sim::walk::town::Lines::All(&mut lines), &spent);
                         part.iter()
-                            .filter_map(|s| judge_place(&view, buildings, ground, s))
+                            .filter_map(|s| judge_place(&view, ground, s))
                             .collect::<Vec<_>>()
                     })
                 })
@@ -125,7 +125,7 @@ pub fn register_on(
             continue;
         };
         let slot = Vec3::new(place.point.x, stand.y, place.point.z);
-        let passage = |p: Vec3| sim::walk::town::in_passage(&buildings, &[], ground, floor, p);
+        let passage = |p: Vec3| view.in_passage(floor, p);
         if let Some(clear) = board_from(&view, floor, slot, stand, board, (own, near), &passage)
             && let Ok(d) = back.rotate(Vec3::new(clear.x - slot.x, 0, clear.z - slot.z))
         {
@@ -148,7 +148,6 @@ type Judged = (PlaceAt, bool, Option<(i64, Vec3)>);
 /// on or near but whose slot has a boarding reach, that reach and its stand point on the floor. None off every floor.
 fn judge_place(
     view: &sim::walk::town::View<'_>,
-    buildings: &[sim::links::Building],
     ground: Id,
     s: &import_eden::BodySlot,
 ) -> Option<Judged> {
@@ -168,7 +167,7 @@ fn judge_place(
     };
     // The stand point on the floor, at the floor's height under the seat.
     let stand = place.stand().map(|p| Vec3::new(p.x, point.y - s.at.y, p.z));
-    if stand_clear(view, buildings, ground, &mut place, point.y - s.at.y) {
+    if stand_clear(view, ground, &mut place, point.y - s.at.y) {
         return Some((place, true, None));
     }
     let board = match stand {
@@ -235,7 +234,6 @@ fn creator_slots(
 /// with none there, it is left as the first two gave it. Whether it moved.
 pub fn stand_clear(
     view: &sim::walk::town::View<'_>,
-    buildings: &[sim::links::Building],
     ground: Id,
     place: &mut PlaceAt,
     floor_y: i64,
@@ -251,7 +249,8 @@ pub fn stand_clear(
     };
     // A stand point in a doorway's clearance is one the spot tables never give a walker (N9): a walk to it ends
     // a ring out, beyond the sit's reach, so it is moved out of the doorway as a blocked one is moved clear.
-    let passage = |p: Vec3| sim::walk::town::in_passage(buildings, &[], ground, floor, p);
+    let buildings = view.buildings();
+    let passage = |p: Vec3| view.in_passage(floor, p);
     let blocked = view.stand_near(floor, stand, 1, None).is_none() || view.sealed(floor, stand);
     let clear = if blocked {
         clear_near(view, floor, stand)
@@ -357,6 +356,8 @@ struct Doorway<'a> {
     frame: Id,
     /// Its building's boxes, read once and only when asked.
     solids: std::cell::OnceCell<Vec<Solid>>,
+    /// Those of them that can stand in a straight way past the doorway ([`Doorway::walls`]), picked once.
+    walls: std::cell::OnceCell<Vec<Solid>>,
 }
 
 impl Doorway<'_> {
@@ -371,6 +372,36 @@ impl Doorway<'_> {
         self.solids
             .get_or_init(|| solids_in(tree, self.building.thing, self.frame))
     }
+
+    /// Its building's fixed boxes that stand between a step and a body's height above ground at height `y` and reach
+    /// within `far` of the doorway's middle, grown by half a body: the only ones [`OwnSide::across`] can find a point
+    /// within `far` of that middle in (#8943: it asked every box of the building at every point it tried). Picked at
+    /// the first call and kept: its one caller asks with the same `y` and `far` for a doorway each time.
+    fn walls(&self, tree: &replica::tree::Tree, y: i64, far: i64) -> &[Solid] {
+        self.walls.get_or_init(|| {
+            let of = self.solids(tree).iter();
+            of.filter(|s| !s.loose && spans(s, y) && reaches(s, self.middle, far + body_half()))
+                .cloned()
+                .collect()
+        })
+    }
+}
+
+/// Whether solid `s`'s box, grown by `far` (and a millimetre for the rounding of a point between two others), holds
+/// the point `at` across x and z by its outermost corners: when it does not, no point within `far` of the solid is
+/// `at`, so [`within_solid`] is false for every point that near.
+fn reaches(s: &Solid, at: Vec3, far: i64) -> bool {
+    // A box with no area holds every point by [`within_solid`]'s sides test, so it is kept wherever it is.
+    if signed_area(s) == 0 {
+        return true;
+    }
+    let far = far + 1_000;
+    let (xs, zs) = (s.ring.map(|c| c[0]), s.ring.map(|c| c[1]));
+    let within = |v: [i64; 4], p: i64| {
+        v.iter().min().is_some_and(|lo| lo - far <= p)
+            && v.iter().max().is_some_and(|hi| p <= hi + far)
+    };
+    within(xs, at.x) && within(zs, at.z)
 }
 
 /// The boxes of `thing` and all it holds, in the frame of `above`, itself or a node above it.
@@ -426,6 +457,7 @@ impl<'a> OwnSide<'a> {
                         between: l.ends.iter().flatten().filter(|e| e.floor == floor).count() == 2,
                         frame: if floor == ground { ground } else { b.thing },
                         solids: std::cell::OnceCell::new(),
+                        walls: std::cell::OnceCell::new(),
                     });
                 }
             }
@@ -460,11 +492,12 @@ impl<'a> OwnSide<'a> {
             };
             let x = Vec3::new(part(from.x, p.x), self.slot.y, part(from.z, p.z));
             let off = sim::spots::flat(x, d.middle);
+            let far = d.width / 2 + skills::form_runner::REACH;
             off <= d.width / 2
-                || (off <= d.width / 2 + skills::form_runner::REACH
-                    && d.solids(self.tree).iter().any(|s| {
-                        !s.loose && spans(s, self.slot.y) && within_solid(s, x, body_half())
-                    }))
+                || (off <= far
+                    && d.walls(self.tree, self.slot.y, far)
+                        .iter()
+                        .any(|s| within_solid(s, x, body_half())))
         })
     }
 
@@ -738,6 +771,17 @@ fn board_from(
 ) -> Option<Vec3> {
     let pitch = sim::spots::REACH_PITCH;
     let grow = body_half();
+    // A step is tried only from a place within `board` of the slot, and each point of it lies between the two: only a
+    // solid that reaches that near the slot can lie across one (#8943: every solid of the floor was asked at every
+    // point of every step).
+    let near: Vec<&Solid> = near
+        .iter()
+        .filter(|s| spans(s, slot.y) && reaches(s, slot, board + grow))
+        .collect();
+    let own: Vec<&Solid> = own
+        .iter()
+        .filter(|s| reaches(s, slot, board + grow))
+        .collect();
     let crossed = |p: Vec3| {
         let n = (sim::spots::flat(p, slot) / BOARD_STEP).max(1);
         (0..=n).all(|k| {
@@ -746,10 +790,7 @@ fn board_from(
                 p.y,
                 p.z + (slot.z - p.z) * k / n,
             );
-            !near
-                .iter()
-                .filter(|s| spans(s, slot.y))
-                .any(|s| within_solid(s, at, grow))
+            !near.iter().any(|s| within_solid(s, at, grow))
                 || own.iter().any(|s| within_solid(s, at, grow))
         })
     };
@@ -791,11 +832,12 @@ fn within_solid(s: &Solid, at: Vec3, grow: i64) -> bool {
     let p = [at.x, at.z];
     let mut inside = true;
     let mut gap = i64::MAX;
+    let turns = signed_area(s) < 0;
     for i in 0..4 {
         let (a, b) = (s.ring[i], s.ring[(i + 1) % 4]);
         let cross = i128::from(b[0] - a[0]) * i128::from(p[1] - a[1])
             - i128::from(b[1] - a[1]) * i128::from(p[0] - a[0]);
-        if (cross < 0) != (signed_area(s) < 0) && cross != 0 {
+        if (cross < 0) != turns && cross != 0 {
             inside = false;
         }
         gap = gap.min(sim::spots::to_segment(

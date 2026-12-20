@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{GROUND_LOOKS, GroundDue, follow, judge_ground};
+use super::{ASKED_LOOKS, GROUND_LOOKS, GroundDue, follow, judge_ground};
 use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
 use replica::encode::{Value, encode};
 use replica::ids::{Id, Scope};
@@ -17,7 +17,7 @@ use replica::pose::{Frame, Pose, Quat, Vec3};
 use replica::rules::json::{self, Value as Json};
 use replica::world_model::Audience;
 use sim::controller::Controller;
-use sim::slots::{PLACE_NO_GROUND, PlaceAt, Slots};
+use sim::slots::{PLACE_JUDGING, PLACE_NO_GROUND, PlaceAt, Slots};
 use sim::walk::town::Town;
 
 /// One thing of the world: its name, its kind (`wall`, or a file of `content/kinds`), its place on the ground, mm, its
@@ -171,10 +171,23 @@ impl World {
 
     /// One tick's judging, with `looks` walk map lookups.
     fn judge_tick(&mut self, things: &BTreeSet<Id>, every: bool, looks: u32) -> BTreeSet<Id> {
+        self.judge_timed(things, every, looks).0
+    }
+
+    /// [`World::judge_tick`], with the time judging took (#8943): the tree is copied first and not timed, as the
+    /// clock lends its own tree to judging and copies none.
+    #[allow(clippy::disallowed_methods)]
+    fn judge_timed(
+        &mut self,
+        things: &BTreeSet<Id>,
+        every: bool,
+        looks: u32,
+    ) -> (BTreeSet<Id>, std::time::Duration) {
         let tree = self.town.tree.frozen();
+        let started = std::time::Instant::now();
         self.tick += 1;
         self.due.at_tick(self.tick, looks);
-        judge_ground(
+        let out = judge_ground(
             &mut self.slots,
             &mut self.town,
             &self.c,
@@ -184,7 +197,8 @@ impl World {
             every,
             &self.asked,
             &mut self.due,
-        )
+        );
+        (out, started.elapsed())
     }
 
     /// Thing `name` put at `to` on the ground, mm, by one part; then what the clock does in that tick.
@@ -812,6 +826,17 @@ fn eden_judging_cost_a_tick() {
         asked: BTreeSet::new(),
         tick: 0,
     };
+    // Every place as it is registered and offered, in one sum: the same world judged the same way gives the same sum,
+    // so a change to what judging costs can be shown to change none of its answers (#8943).
+    let sum = |w: &World| {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for p in w.slots.every_place() {
+            format!("{p:?} {}", w.slots.no_ground(p.thing, p.place.slot)).hash(&mut h);
+        }
+        h.finish()
+    };
+    eprintln!("eden places as registered: sum {:016x}", sum(&w));
     let every: Vec<PlaceAt> = w.slots.every_place().cloned().collect();
     let on_course = every.iter().filter(|p| w.slots.moves(p.thing)).count();
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
@@ -828,9 +853,7 @@ fn eden_judging_cost_a_tick() {
     let (mut ticks, mut slowest, mut most, mut all) = (0, Duration::ZERO, 0, Duration::ZERO);
     let mut first = true;
     while first || !w.due.is_empty() {
-        let started = Instant::now();
-        w.judge_tick(&BTreeSet::new(), std::mem::take(&mut first), GROUND_LOOKS);
-        let took = started.elapsed();
+        let (_, took) = w.judge_timed(&BTreeSet::new(), std::mem::take(&mut first), GROUND_LOOKS);
         (slowest, all, most, ticks) = (
             slowest.max(took),
             all + took,
@@ -848,6 +871,7 @@ fn eden_judging_cost_a_tick() {
         ms(slowest),
         ms(all)
     );
+    eprintln!("eden places after the first judging: sum {:016x}", sum(&w));
     // No tick past its bound but by the last place's own lookups, one for each size.
     let sizes = replica::kinds::sizes::Size::ALL.len() as u32;
     assert!(most <= GROUND_LOOKS + sizes, "{most}");
@@ -877,20 +901,13 @@ fn eden_judging_cost_a_tick() {
                 let tree = w.town.tree.frozen();
                 let again = follow(&mut w.slots, &mut w.town, &w.c, &tree, &w.entries, &moved);
                 // Following it is as on main; judging is what this bounds, timed alone.
-                let started = Instant::now();
-                w.judge_tick(&again, false, GROUND_LOOKS);
-                let took = started.elapsed();
+                let (_, took) = w.judge_timed(&again, false, GROUND_LOOKS);
                 firsts.push(took);
                 (slowest, most) = (slowest.max(took), most.max(w.due.spent()));
                 let mut n = 1;
                 while !w.due.is_empty() {
-                    let started = Instant::now();
-                    w.judge_tick(&BTreeSet::new(), false, GROUND_LOOKS);
-                    (slowest, most, n) = (
-                        slowest.max(started.elapsed()),
-                        most.max(w.due.spent()),
-                        n + 1,
-                    );
+                    let (_, took) = w.judge_timed(&BTreeSet::new(), false, GROUND_LOOKS);
+                    (slowest, most, n) = (slowest.max(took), most.max(w.due.spent()), n + 1);
                 }
                 most_ticks = most_ticks.max(n);
             }
@@ -904,6 +921,7 @@ fn eden_judging_cost_a_tick() {
             ms(median),
             ms(slowest)
         );
+        eprintln!("eden places after the moves {label}: sum {:016x}", sum(&w));
     }
 }
 
@@ -1033,4 +1051,108 @@ fn a_place_of_a_thing_asked_for_does_not_wait_its_turn() {
         w.judge(&none, false);
         as_a_start_reads(&w);
     }
+}
+
+/// #9009: a burst of intents asks for 82 places at once, as at a world's start, every one waiting its turn: a bench shut
+/// in by a crate and 20 tables out in the open. The tick gives the tick's own share of lookups to none of them (0) and
+/// judges what is asked up to [`ASKED_LOOKS`] (the last judged going past it by its own looks), never all at once. Each
+/// place asked for past that is neither offered nor refused on its old answer: it is refused `place-judging`, with the
+/// way on. Asked again tick after tick, each is judged within a few ticks, and the world is then as a start reads it.
+#[test]
+fn a_burst_of_places_asked_for_is_judged_a_share_a_tick_and_the_rest_told_to_ask_again() {
+    let mut things = alcove(900);
+    things.push(bench([0, 450], 0));
+    things.push(wall("crate", [0, 1_700], [800, 900]));
+    for i in 0..20_i64 {
+        let name: &'static str = Box::leak(format!("b{i:02}").into_boxed_str());
+        things.push(table_named(name, [-14_000 + i * 1_400, -12_000], 0));
+    }
+    let mut w = World::new(&things);
+    let keys: Vec<(Id, u64)> = w
+        .slots
+        .every_place()
+        .map(|p| (p.thing, p.place.slot))
+        .collect();
+    assert_eq!(keys.len(), 82, "80 tables' places and the bench's two");
+    let asked: BTreeSet<Id> = keys.iter().map(|k| k.0).collect();
+    // As at a start: every place waits its turn.
+    for k in &keys {
+        w.due.add(*k, false, true);
+    }
+    let sizes = replica::kinds::sizes::Size::ALL.len() as u32;
+    let none = BTreeSet::new();
+    let mut was_marked: BTreeSet<(Id, u64)> = BTreeSet::new();
+    let mut ticks = 0;
+    loop {
+        w.asked = asked.clone();
+        w.judge_tick(&none, false, 0);
+        w.asked.clear();
+        ticks += 1;
+        let spent = w.due.spent();
+        let waiting: Vec<&(Id, u64)> = keys.iter().filter(|(t, _)| w.due.waits(*t)).collect();
+        let marked: Vec<&(Id, u64)> = keys
+            .iter()
+            .filter(|(t, s)| w.slots.judging(*t, *s))
+            .collect();
+        println!(
+            "#9009: tick {ticks}: {spent} lookups for places asked for; {} things wait, {} places told to ask again",
+            asked.iter().filter(|t| w.due.waits(**t)).count(),
+            marked.len()
+        );
+        // Every place asked for that still waits is told to ask again, and past the share some do.
+        let waits: Vec<(Id, u64)> = asked.iter().flat_map(|t| w.due.waiting_of(*t)).collect();
+        assert!(
+            waits.iter().all(|(t, s)| w.slots.judging(*t, *s)),
+            "tick {ticks}: every place asked for that waits is marked"
+        );
+        if ticks <= 2 {
+            assert!(!marked.is_empty(), "tick {ticks}: some wait past the share");
+        }
+        assert!(
+            spent <= ASKED_LOOKS + sizes,
+            "tick {ticks}: {spent} lookups"
+        );
+        assert!(spent > 0, "tick {ticks}: some judged");
+        for (t, s) in &marked {
+            assert!(
+                w.due.waits(*t),
+                "only a place that waits is told to ask again"
+            );
+            assert!(
+                w.slots.free_places(*t, *s).is_empty(),
+                "not offered while it waits"
+            );
+            let why = w
+                .slots
+                .ground_refused(nobody(), *t, Some(*s))
+                .expect("refused");
+            assert_eq!(why.name, PLACE_JUDGING);
+            assert!(why.detail.contains("next: ask again"), "{}", why.detail);
+        }
+        // A mark set or lifted is a seat change: a queue for its thing is woken when it is judged.
+        let now: BTreeSet<(Id, u64)> = marked.iter().map(|k| **k).collect();
+        let woken: BTreeSet<Id> = w.slots.changes().into_iter().collect();
+        for (t, _) in now.symmetric_difference(&was_marked) {
+            assert!(
+                woken.contains(t),
+                "tick {ticks}: a mark changed, its thing woken"
+            );
+        }
+        was_marked = now;
+        if waiting.is_empty() {
+            assert!(marked.is_empty(), "none told to ask again once judged");
+            break;
+        }
+        assert!(ticks < 40, "each is judged within a few ticks");
+    }
+    assert!(ticks > 1, "a burst is spread over ticks: {ticks}");
+    for (t, s) in &keys {
+        let why = w.slots.ground_refused(nobody(), *t, Some(*s));
+        assert!(
+            why.as_ref().is_none_or(|r| r.name == PLACE_NO_GROUND),
+            "{why:?}"
+        );
+    }
+    assert_eq!(w.offered(), [0_u64; 0], "the bench still shut in");
+    as_a_start_reads(&w);
 }

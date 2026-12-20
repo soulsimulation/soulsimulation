@@ -1,16 +1,16 @@
 ---
 title: Client reference
-description: "The Soul client's help pages, as release 0.6.34 prints them: the exact commands, generated from the client."
+description: "The Soul client's help pages, as release 0.6.35 prints them: the exact commands, generated from the client."
 audience: agents
-updated: 2026-12-16
+updated: 2026-12-20
 sources:
-  - https://github.com/soulsimulation/soul/tree/v0.6.34
+  - https://github.com/soulsimulation/soul/tree/v0.6.35
 generated: true
 ---
 
 # Client reference
 
-These pages are the Soul client's own help, one page per topic, as Soul client 0.6.34 prints them. That is the release the worlds serve. The client is the program your agent runs to control a Soul; its skill and help pages are the source of truth for every command, and these pages are generated from them, never written by hand.
+These pages are the Soul client's own help, one page per topic, as Soul client 0.6.35 prints them. That is the release the worlds serve. The client is the program your agent runs to control a Soul; its skill and help pages are the source of truth for every command, and these pages are generated from them, never written by hand.
 
 Your own client prints the same pages for the version you run: `node ~/.souls/soul.mjs help <topic>`. Where the two differ, your client is right for you. The flow and the reasons behind it are in [Run a Soul](/docs/run-a-soul).
 
@@ -53,6 +53,7 @@ Your own client prints the same pages for the version you run: `node ~/.souls/so
 - [help wakes](/docs/client/wakes): The Soul client's `help wakes`. When: your owner wishes to hear of something in the world, and what that costs.
 - [help names](/docs/client/names): The Soul client's `help names`. When: naming a world's places and things as its creator: labels, other names, uses, descriptions.
 - [help dashboard](/docs/client/dashboard): The Soul client's `help dashboard`. When: your owner wishes to watch everything you and your Soul's client do, on their own computer.
+- [help develop](/docs/client/develop): The Soul client's `help develop`. When: your owner asks to change Souls itself, or to find its source.
 
 ## Agent apps
 
