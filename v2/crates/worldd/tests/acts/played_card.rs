@@ -461,8 +461,8 @@ fn at_the_sofa() -> [Vec3; 3] {
 }
 
 /// #8941, a waiter that moves during its wait: the first's `sit_in` waits on the one standing still in its way; 2 s
-/// on, the first walks off. Its sit ends, answered once and not done, and the walk is done; the table it held is let go
-/// then: another's `sit_in` is done at once. When the one in the way walks off after, the first is not seated by its
+/// on, the first walks off. The walk is done, and the sit, asked again from where the walk took it, is refused
+/// `out-of-reach`, answered once; the table it held is let go then: another's `sit_in` is done at once. When the one in the way walks off after, the first is not seated by its
 /// old ask, and nobody is told a second time.
 #[test]
 fn i8941_a_waiter_that_walks_off_mid_wait_lets_its_thing_go_and_is_never_seated_by_it() {
@@ -482,7 +482,11 @@ fn i8941_a_waiter_that_walks_off_mid_wait_lets_its_thing_go_and_is_never_seated_
         "the one in the way told once"
     );
     assert_eq!(a.len(), 2, "each answered once: {a:?}");
-    assert!(a[0].1.is_err(), "the sit is not done: {a:?}");
+    assert_eq!(
+        a[0].1,
+        Err("out-of-reach".to_owned()),
+        "the sit, asked again where the walk took it, is refused: {a:?}"
+    );
     assert!(a[1].1.is_ok(), "the walk is done: {a:?}");
     assert!(!seated(&g.now(), member(0)));
     let other = g.all(
@@ -543,13 +547,16 @@ fn i8941_a_bare_sit_restarted_mid_wait_leaves_no_wait_and_no_second_telling() {
     g.world.stop();
 }
 
-/// #8941, two still bodies on the form path: both stand in the way of the first's `sit_in` at the table's east seat.
-/// One is named and told; when it walks off the other is in the way: the one who waits is told again, naming it, and
-/// it is told once too, by the same clock (field 5 the same). With both gone the same ask seats the first.
+/// #8941, two still bodies on the form path: the first's `sit_in` at the table's east seat waits on the one standing at
+/// its stand point, who is told; another walks into the same way and stands. Once the first of them walks off, the
+/// other is what is in the way: it is told once too, by the same clock (field 5 the same), and the one who waits is told
+/// again, naming it. With both gone the same ask seats the first.
 #[test]
 fn i8941_two_still_bodies_in_a_form_sits_way_are_each_told_once_by_one_clock() {
     let t = table_at();
-    let mut g = Game::standing(at_the_table(), None);
+    let mut starts = at_the_table();
+    starts[2] = Vec3::new(t.x + 2_500_000, 0, t.z - 1_500_000);
+    let mut g = Game::standing(starts, None);
     let first = g.each_at(
         vec![(0, (0, "test:sit_in", Some(wheel()), BTreeMap::new()))],
         40,
@@ -564,13 +571,19 @@ fn i8941_two_still_bodies_in_a_form_sits_way_are_each_told_once_by_one_clock() {
         at(&r, member(2))
     );
     assert!(first.is_empty(), "held: {first:?}");
-    assert_eq!(named.len(), 1, "one told: {named:?}");
-    let (one, two) = if named[0] == member(1).to_value() {
-        (1, 2)
-    } else {
-        assert_eq!(named[0], member(2).to_value());
-        (2, 1)
-    };
+    assert_eq!(named, vec![member(1).to_value()], "the one in the way told");
+    // The other walks into the same way, between the one who waits and the seat, while the first still stands.
+    let into = g.all(
+        vec![(
+            2,
+            "eden:walk",
+            Some(ground()),
+            point(Vec3::new(t.x + 760_000, 0, t.z + 200_000)),
+        )],
+        400,
+    );
+    assert!(into[0].is_ok(), "{into:?}");
+    let (one, two) = (1, 2);
     let away = |k: usize| Vec3::new(t.x - 2_500_000, 0, t.z + 2_000_000 * (k as i64 - 1));
     let off = g.all(
         vec![(one, "eden:walk", Some(ground()), point(away(one)))],

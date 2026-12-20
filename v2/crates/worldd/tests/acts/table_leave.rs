@@ -213,8 +213,8 @@ impl Game {
     }
 
     /// #8941: the table with nobody at it, each player standing at `starts` as built. With `owner`, the open ground and
-    /// all on it are in a closed locker ([`LOCKER`]) that player owns: it sees all as before, and the others may not see
-    /// it (the closed kinds' rule, `Closed::hides_from`), so it and any other are kept from each other.
+    /// all on it but the table are in a closed locker ([`LOCKER`]) that player owns: it sees all as before, and the
+    /// others may not see it (the closed kinds' rule, `Closed::hides_from`), so it and any other are kept from each other.
     pub(super) fn standing(starts: [Vec3; 3], owner: Option<usize>) -> Game {
         Game::built(false, BTreeMap::new(), starts, owner)
     }
@@ -235,7 +235,10 @@ impl Game {
             ],
             None => vec![create(g, OPEN_GROUND, zone_place(), Vec3::ZERO)],
         };
-        built.push(create(wheel(), WHEEL, g, at));
+        // A table in a closed container takes nobody (`place-out-of-sight`): with the locker it stands outside it, on
+        // the zone's place over the ground (both at the origin, so at the same point).
+        let on = if owner.is_some() { zone_place() } else { g };
+        built.push(create(wheel(), WHEEL, on, at));
         if let Some((_, Change::Create { fields: f, .. })) = built.last_mut() {
             *f = fields;
         }
