@@ -274,9 +274,12 @@ impl<'a> Places<'a> {
             }) => {
                 let was = self.at(*node);
                 self.flights.insert(*transfer, (*node, was));
-                // Out of this zone, where nothing here says who may know of it: judged where it was.
+                // Out of this zone, where nothing here says who may know of it: judged where it was. So is a leave
+                // to itself or to a node under it, which the tree takes but which can never land (#8907): it stays
+                // with the parent it had, so no walk up from it comes back to it.
                 if let Some(was) = was
                     && self.at(pose.frame.node).is_some()
+                    && !self.within(pose.frame.node, *node)
                 {
                     let parent = Some(pose.frame.node);
                     self.moved.insert(*node, Place { parent, ..was });
@@ -357,17 +360,35 @@ impl<'a> Places<'a> {
     }
 
     /// Whether the public may not know of `node` where it is: it, or a thing it is in, is not everyone's, or it is
-    /// inside a closed container.
+    /// inside a closed container. A walk up that comes back to a node it passed (a damaged record, as two things each
+    /// made inside the other) is in no place the public knows of: withheld (#8907).
     fn withheld(&self, node: Id) -> bool {
+        let mut seen = BTreeSet::new();
         let mut at = Some(node);
         while let Some(id) = at {
             let Some(p) = self.at(id) else {
                 return true;
             };
-            if !p.public || (id != node && p.closes) {
+            if !seen.insert(id) || !p.public || (id != node && p.closes) {
                 return true;
             }
             at = p.parent;
+        }
+        false
+    }
+
+    /// Whether `to` is `node` or a node under it. A walk up ends at a node it passed (#8907).
+    fn within(&self, to: Id, node: Id) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut at = Some(to);
+        while let Some(id) = at {
+            if id == node {
+                return true;
+            }
+            if !seen.insert(id) {
+                return false;
+            }
+            at = self.at(id).and_then(|p| p.parent);
         }
         false
     }
@@ -377,10 +398,21 @@ impl<'a> Places<'a> {
         self.at(node).is_some()
     }
 
-    /// The half of [`Places::withheld`] that asks of closed containers alone: whether `node` is inside one.
+    /// The half of [`Places::withheld`] that asks of closed containers alone: whether `node` is inside one. A walk up
+    /// that comes back to a node it passed answers that it is, as [`Places::withheld`] does (#8907).
     pub(super) fn inside(&self, node: Id) -> bool {
-        let up = |id: &Id| self.at(*id)?.parent;
-        std::iter::successors(up(&node), up).any(|id| self.at(id).is_some_and(|p| p.closes))
+        let mut seen = BTreeSet::from([node]);
+        let mut at = self.at(node).and_then(|p| p.parent);
+        while let Some(id) = at {
+            let Some(p) = self.at(id) else {
+                return false;
+            };
+            if !seen.insert(id) || p.closes {
+                return true;
+            }
+            at = p.parent;
+        }
+        false
     }
 
     /// Whether what is put into `node` is inside a closed container.
@@ -885,5 +917,158 @@ impl Indexer {
     /// Everything open, as it stands (at shutdown).
     pub fn finish(&mut self) -> R<Vec<(String, Vec<u8>)>> {
         self.close_day()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::effects::{Cause, Envelope, FIXTURE_HEADER, Header, Rest, fixture_bytes};
+    use crate::ids::Scope;
+    use crate::pose::{Pose, Quat, Support, Vec3};
+
+    fn id(n: u64) -> Id {
+        Id::new(Scope([0x89; 16]), n).unwrap()
+    }
+
+    fn pose(node: Id) -> Pose {
+        Pose {
+            frame: Frame { node, slot: None },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: node,
+                height: 0,
+            },
+        }
+    }
+
+    fn entry(node: Id, body: Body) -> Effect {
+        Effect {
+            envelope: Envelope {
+                sequence: 0,
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node,
+            },
+            body,
+            events: None,
+            rest: Rest::new(),
+        }
+    }
+
+    fn create(h: &Header, node: Id, of: &str, parent: Id) -> ChangeRec {
+        let kind = h.kinds.iter().find(|k| plain(k.as_str()) == of).unwrap();
+        ChangeRec {
+            change: Change::Create {
+                node,
+                kind: kind.clone(),
+                pose: pose(parent),
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+            rest: Rest::new(),
+        }
+    }
+
+    fn leave(h: &Header, transfer: Id, node: Id, to: Id) -> Effect {
+        let t = TransferRec::Leave {
+            transfer,
+            node,
+            lineage: h.lineage,
+            zone: h.zone,
+            pose: pose(to),
+        };
+        entry(node, Body::Transfer(t))
+    }
+
+    /// The fixture's world with a sofa on the ground and a key on the sofa, as the tree holds them.
+    fn world() -> (Header, State, Id, Id) {
+        let h = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let place = h.kinds.iter().find(|k| plain(k.as_str()) == "souls:place");
+        let mut s = State::start(h.zone, place.unwrap().clone());
+        let (sofa, key) = (id(1), id(2));
+        let mut made = entry(
+            h.zone,
+            Body::Changes(vec![create(&h, sofa, "souls:sofa", h.zone)]),
+        );
+        made.envelope.sequence = s.next;
+        s.apply_entry(&h, &made).unwrap();
+        made = entry(
+            sofa,
+            Body::Changes(vec![create(&h, key, "souls:key", sofa)]),
+        );
+        made.envelope.sequence = s.next;
+        s.apply_entry(&h, &made).unwrap();
+        (h, s, sofa, key)
+    }
+
+    /// Which nodes each entry of `effects` keeps from the public, or `None` if [`Unseen::of`] has not answered within
+    /// ten seconds: on main it never did (#8907). Nothing here is timed; the wait only turns a hang into a failure.
+    fn kept(effects: Vec<Effect>, before: State) -> Option<Vec<BTreeSet<Id>>> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let unseen = Unseen::of(
+                &effects,
+                &before,
+                &BTreeSet::from(["souls:crate".to_owned()]),
+            );
+            let _ = tx.send(unseen.0.into_iter().map(|k| k.nodes).collect());
+        });
+        rx.recv_timeout(Duration::from_secs(10)).ok()
+    }
+
+    /// #8907: a lone leave to the leaving node itself, and one to a node under it, are judged where the node was: in
+    /// the open, so nothing is kept. On main the walk up from it came back to it and never ended.
+    #[test]
+    fn a_leave_to_itself_or_under_itself_is_judged_where_it_was() {
+        let (h, before, sofa, key) = world();
+        let answers: Vec<_> = [("to itself", key, key), ("under itself", sofa, key)]
+            .into_iter()
+            .map(|(what, node, to)| {
+                let answer = kept(vec![leave(&h, id(50), node, to)], before.clone());
+                println!("#8907: a leave {what}: {answer:?}");
+                (what, answer)
+            })
+            .collect();
+        for (what, answer) in answers {
+            assert_eq!(answer, Some(vec![BTreeSet::new()]), "a leave {what}");
+        }
+    }
+
+    /// #8907, the case of #8870: two things each made inside the other, a record the state would refuse, are judged
+    /// before it is: in no place the public knows of, so both are kept. On main the walk never ended.
+    #[test]
+    fn two_things_each_made_inside_the_other_are_withheld() {
+        let (h, before, sofa, _) = world();
+        let (a, b) = (id(60), id(61));
+        let both = vec![create(&h, a, "souls:key", b), create(&h, b, "souls:key", a)];
+        let answer = kept(vec![entry(sofa, Body::Changes(both))], before);
+        println!("#8907: two things each made inside the other: {answer:?}");
+        assert_eq!(answer, Some(vec![BTreeSet::from([a, b])]));
+    }
+
+    /// The negative control: a leave from the sofa to the ground, which no walk loops on, is judged where it goes, as
+    /// before; and one into a crate is kept.
+    #[test]
+    fn a_leave_elsewhere_is_judged_where_it_goes() {
+        let (h, mut before, sofa, key) = world();
+        let crate_ = id(3);
+        let mut made = entry(
+            h.zone,
+            Body::Changes(vec![create(&h, crate_, "souls:crate", h.zone)]),
+        );
+        made.envelope.sequence = before.next;
+        before.apply_entry(&h, &made).unwrap();
+        let answer = kept(vec![leave(&h, id(50), key, h.zone)], before.clone());
+        assert_eq!(answer, Some(vec![BTreeSet::new()]), "to the ground");
+        let answer = kept(vec![leave(&h, id(51), sofa, crate_)], before);
+        println!("#8907: a leave into a crate: {answer:?}");
+        assert_eq!(answer, Some(vec![BTreeSet::from([sofa])]), "into a crate");
     }
 }
