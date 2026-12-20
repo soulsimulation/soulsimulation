@@ -9056,7 +9056,7 @@ mod header_tests {
     /// shelf of no places of its own). [`adopt`] serves the world's pin with this build's definition and keeps this
     /// build's pin, so the rules a commit is judged by hold the tray under two pins, equal. A tag made into the shelf's
     /// borrowed tags' place commits, as the write takes it; before, the commit found two kinds for the borrowed name,
-    /// none borrowed, and refused it `child-not-admitted`. The cups' place still refuses the tag (the control).
+    /// none borrowed, and refused it `child-not-admitted`. The jars' place still refuses the tag (the control).
     #[test]
     fn i9029_a_resumed_worlds_changed_entry_keeps_the_places_a_thing_borrows_at_the_commit() {
         use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Envelope, Part, Rest};
@@ -9077,7 +9077,7 @@ mod header_tests {
             entry(
                 "trial:tray",
                 r#", "slots": {
-                "cups": { "admits": "thing", "kinds": ["trial:cup"], "most": 1, "at_mm": [300, 800, 0],
+                "jars": { "admits": "thing", "kinds": ["trial:jar"], "most": 1, "at_mm": [300, 800, 0],
                   "stand": "front" },
                 "tags": { "admits": "thing", "kinds": ["trial:tag"], "most": 1, "at_mm": [-300, 800, 0],
                   "stand": "front" } }"#,
@@ -9107,7 +9107,7 @@ mod header_tests {
                 .unwrap_or_else(|| panic!("a place for {taken}"))
                 .0
         };
-        let (cups, tags) = (slot_of("trial:cup"), slot_of("trial:tag"));
+        let (jars, tags) = (slot_of("trial:jar"), slot_of("trial:tag"));
         // The world was seeded when the tray's entry read otherwise: its header pins the tray at another revision.
         let theirs = pin("trial:tray", 9);
         let world = kinds_of(&b.header, |k| {
@@ -9215,11 +9215,11 @@ mod header_tests {
             vec![create(
                 id(3),
                 &tag,
-                pose(id(1), Some(cups)),
+                pose(id(1), Some(jars)),
                 BTreeMap::new(),
             )],
         )
-        .expect_err("the cups' place");
+        .expect_err("the jars' place");
         assert_eq!(refused.name, "child-not-admitted", "{refused:?}");
     }
 
