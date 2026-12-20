@@ -59,8 +59,8 @@ use crate::encode::{Name, Value, decode, encode, encoded_len, to_hex};
 use crate::ids::{Hash, Id, Purpose, Scope, Sha256};
 use crate::pose::{Frame, HandOff, Pose};
 use crate::time::TimeEffect;
-use crate::world_model::{Audience, DEPTH_LIMIT, End};
-use std::collections::{BTreeMap, BTreeSet};
+use crate::world_model::{Audience, End};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 /// A node's head (its record up to its children) of this many bytes or more is kept between state hashes
@@ -956,54 +956,48 @@ impl Tree {
         let mut hashes = Vec::new();
         t.place_all(nodes, Life::Live, &mut hashes)?;
         // #8942: flights parents first. A flight's root names the node it left, which may itself be in a flight (a cup
-        // that left a body, then the body that left its room), so a flight is placed once its old parent is: each
-        // pass places, in transfer-id order, every flight whose old parent is here, until all are or a pass places
-        // none, when an old parent is missing. #8955: a pass places one more level of nesting, and a tree nests no
-        // deeper than `DEPTH_LIMIT`, so a checkpoint that needs more passes is refused, not read at flights squared.
-        let mut pending = Vec::with_capacity(flights.len());
+        // that left a body, then the body that left its room), so a flight is placed once its old parent is. #8955:
+        // in one walk. Each flight waits under the id of its old parent; those whose old parent is live are placed
+        // first, in transfer-id order, and each node placed lets go the flights that left it. Flights may nest
+        // deeper than a tree does, since an old parent may move and leave again inside its zone. What is left
+        // waiting at the end has a broken chain of old parents: one is missing, or they come back to themselves.
+        let mut ready = VecDeque::new();
+        let mut waiting: BTreeMap<Id, Vec<FlightIn>> = BTreeMap::new();
         for (id, f) in flights {
-            pending.push(flight_in(id, f)?);
+            let f = flight_in(id, f)?;
+            if t.by_id.contains_key(&f.from) {
+                ready.push_back(f);
+            } else {
+                waiting.entry(f.from).or_default().push(f);
+            }
         }
-        let mut passes = 0;
-        while !pending.is_empty() {
-            passes += 1;
-            if passes > DEPTH_LIMIT {
-                return refuse(
-                    "checkpoint-record",
-                    format!("flights nested deeper than {DEPTH_LIMIT}"),
-                );
-            }
-            let (ready, wait): (Vec<FlightIn>, Vec<FlightIn>) = pending
+        while let Some(f) = ready.pop_front() {
+            let ids: Vec<Id> = f.nodes.iter().map(|n| n.id).collect();
+            let placed = t.place_all(f.nodes, Life::Flying, &mut Vec::new())?;
+            let links = f
+                .links
                 .into_iter()
-                .partition(|f| t.by_id.contains_key(&f.from));
-            if ready.is_empty() {
-                return refuse(
-                    "checkpoint-record",
-                    format!("{}'s parent is missing", show(wait[0].root)),
-                );
+                .map(|(lid, l)| (lid, t.link_rec(l)))
+                .collect();
+            let root = t.by_id[&f.root];
+            t.in_flight.insert(
+                f.id,
+                Away {
+                    root,
+                    from: f.from,
+                    lineage: f.lineage,
+                    zone: f.zone,
+                    pose: f.pose,
+                    nodes: placed,
+                    links,
+                },
+            );
+            for id in ids {
+                ready.extend(waiting.remove(&id).unwrap_or_default());
             }
-            pending = wait;
-            for f in ready {
-                let placed = t.place_all(f.nodes, Life::Flying, &mut Vec::new())?;
-                let links = f
-                    .links
-                    .into_iter()
-                    .map(|(lid, l)| (lid, t.link_rec(l)))
-                    .collect();
-                let root = t.by_id[&f.root];
-                t.in_flight.insert(
-                    f.id,
-                    Away {
-                        root,
-                        from: f.from,
-                        lineage: f.lineage,
-                        zone: f.zone,
-                        pose: f.pose,
-                        nodes: placed,
-                        links,
-                    },
-                );
-            }
+        }
+        if !waiting.is_empty() {
+            return refuse("checkpoint-record", broken_chain(&waiting));
         }
         for (id, l) in links {
             let rec = t.link_rec(l);
@@ -1146,6 +1140,31 @@ struct FlightIn {
     pose: Pose,
     nodes: Vec<NodeIn>,
     links: BTreeMap<Id, LinkIn>,
+}
+
+/// Why the flights left `waiting` (by old parent) could not be placed, told of the one with the lowest transfer id:
+/// walked up from it, the old parents end at a node no record holds, or come back to a flight already passed.
+fn broken_chain(waiting: &BTreeMap<Id, Vec<FlightIn>>) -> String {
+    let all = || waiting.values().flatten();
+    let holder: BTreeMap<Id, &FlightIn> = all()
+        .flat_map(|f| f.nodes.iter().map(move |n| (n.id, f)))
+        .collect();
+    let Some(mut at) = all().min_by_key(|f| f.id) else {
+        return "no flight waits".into();
+    };
+    let mut passed = BTreeSet::new();
+    loop {
+        if !passed.insert(at.id) {
+            return format!(
+                "flight {}'s old parents come back to it: each waits for another",
+                show(at.id)
+            );
+        }
+        match holder.get(&at.from) {
+            Some(f) => at = f,
+            None => return format!("{}'s parent is missing", show(at.root)),
+        }
+    }
 }
 
 fn flight_in(id: Id, f: Value) -> R<FlightIn> {

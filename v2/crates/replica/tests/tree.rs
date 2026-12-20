@@ -686,10 +686,13 @@ fn return_of(seq: u64, writer: Id, transfer: Id) -> Effect {
 /// One entry to the tree and the harness: both take it, or both refuse it by the same name.
 fn both(h: &Header, t: &mut Tree, s: &mut State, e: Effect) -> Result<(), &'static str> {
     let p = part_of(h, vec![e]);
-    let tree = t.commit(h, &p, &rules()).map_err(|r| r.name);
-    let harness = s.apply(h, &p).map_err(|r| r.name);
-    assert_eq!(tree, harness, "the tree and the harness agree");
-    tree
+    let tree = t.commit(h, &p, &rules()).map_err(|r| (r.name, r.detail));
+    let harness = s.apply(h, &p).map_err(|r| (r.name, r.detail));
+    assert_eq!(
+        tree, harness,
+        "the tree and the harness agree, in the name and in the words"
+    );
+    tree.map_err(|r| r.0)
 }
 
 /// #8924: a subtree's return is written by the node it left, so a return whose old parent is itself still in flight
