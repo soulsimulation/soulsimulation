@@ -1010,8 +1010,9 @@ fn step_out_a_panel_cannot_turn_through_its_own_carrier() {
     no_window_left_open();
 }
 
-/// #8998: a put to the ground where its own carrier stands (as above) says so: the carrier stands where the part comes
-/// down, and what it may do, set it down or step aside and put again (before, only that the carrier needed room to pass).
+/// #8998: a put to the ground that would swing its part through one of its own carriers (as above) says so, and the
+/// step the crew can take: set it down (before, only that the carrier needed room to pass). The set-down told runs: the
+/// panel lies on the ground.
 #[test]
 fn step_out_a_put_onto_its_own_carrier_names_it_and_the_set_down() {
     let (mut c, span) = panel_crew_from("p8998", SHORT_TAKE, &|_| {}, &mut |_, _| {});
@@ -1019,23 +1020,30 @@ fn step_out_a_put_onto_its_own_carrier_names_it_and_the_set_down() {
     carried_to(&mut c, span, &goes, [Size::Small; 2]);
     let crew = c.crew;
     let got = c.hands[0].act("part:put", crew, goes.params());
-    println!("the put onto its carrier: {got:?}");
+    println!("the put through its carrier: {got:?}");
     assert_eq!(
         (got.kind, got.reason.as_str()),
         (2, "part.way-blocked"),
         "{got:?}"
     );
-    let (part, crew) = (show(c.fa), show(crew));
+    let (part, crew_s) = (show(c.fa), show(crew));
     let named = [c.fb, c.bb].into_iter().find(|b| {
-        got.detail
-            .starts_with(&format!("{} stands where {part} comes down", show(*b)))
+        got.detail.starts_with(&format!(
+            "{} stands in the way of {part} as it is put",
+            show(*b)
+        ))
     });
     assert!(named.is_some(), "a carrier and the part: {}", got.detail);
-    assert!(
-        got.detail.contains(&format!("next: carry set-down {crew}"))
-            && got.detail.contains("steps aside"),
-        "what it may do: {}",
-        got.detail
+    let next = got.detail.split_once("next: ").expect("a next").1;
+    assert_eq!(next, format!("carry set-down {crew_s}"), "{}", got.detail);
+    let got = c.hands[0].act("carry:set-down", crew, BTreeMap::new());
+    println!("the set-down told: {got:?}");
+    assert_eq!(got.kind, 1, "set down: {got:?}");
+    rest(&c.w, &[c.fb, c.bb]);
+    assert_eq!(
+        where_is(&c.w, c.fa).0,
+        Some(c.g),
+        "the panel lies on the ground"
     );
 }
 

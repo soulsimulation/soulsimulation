@@ -698,6 +698,8 @@ pub struct Engine {
     /// The loads the world's entries state, by plain kind (0.135 C2, [`Engine::with_loads`]).
     loads: BTreeMap<String, Load>,
     held_boxes: BTreeSet<String>,
+    /// #8998: the closed container kinds the world's entries state, by plain kind: a body in one is never named.
+    closed: BTreeSet<String>,
     /// #7136: the kinds whose entry states a load, grips or a raise that does not read, each its `entry.unread`.
     unread: BTreeMap<String, Refusal>,
     /// #8935: the kinds [`held_in_hands`] filled, of the engine's rules and of its activities' rules in that order:
@@ -2072,6 +2074,7 @@ impl Engine {
         }
         self.entries = Arc::clone(entries);
         self.held_boxes = crate::assembly::held_box_kinds(entries);
+        self.closed = crate::assembly::closed_kinds(entries);
         self.loads = stated.loads;
         self.grips = stated.grips;
         self.raise_specs = stated.raises;
@@ -2332,6 +2335,7 @@ impl Engine {
             .expect("a line from zero"),
             loads: BTreeMap::new(),
             held_boxes: BTreeSet::new(),
+            closed: BTreeSet::new(),
             unread: BTreeMap::new(),
             held_filled: Default::default(),
             grips: BTreeMap::new(),
@@ -9979,7 +9983,7 @@ impl Engine {
         activity: Id,
     ) -> Vec<(Id, [i64; 2])> {
         let crew = self.activities.members(activity).unwrap_or(&[]);
-        let closed = self.asm.as_ref().map(|a| &a.closed);
+        let closed = Some(&self.closed);
         c.ids()
             .filter(|id| !crew.iter().any(|m| m.body == *id))
             .filter_map(|id| {
@@ -10030,32 +10034,34 @@ impl Engine {
             // A metre square to the load either side of where its leader stands; #5533: only those (or one further
             // aside or back) whose way keeps the load clear of every box, when its ground's geometry is read.
             let (dx, dz) = (f[0] - b[0], f[1] - b[1]);
-            let n = apart(Vec3::new(dx, 0, dz), Vec3::ZERO).max(1);
-            let (sx, sz) = (-dz * 1_000_000 / n, dx * 1_000_000 / n);
-            let aside = self
-                .fixed
-                .get(&carry.ground)
-                .map(|(_, _, g, _)| {
-                    let bodies = crew_at(&self.activities, c, *a);
-                    // #5571: points that leave the way on to the walk's goal clear.
-                    let to = self
-                        .activities
-                        .members(*a)
-                        .and_then(|m| m.first())
-                        .and_then(|m| goal_ends(carry, led, m.body, (f, b)))
-                        .and_then(|g| held_goal(carry, g));
-                    let but = carry.began_in.clone().unwrap_or_default();
-                    clear_aside(
-                        g,
-                        (&carry.load, &but),
-                        (f, b),
-                        [dx, dz],
-                        (l, &bodies, &stood),
-                        to,
-                    )
-                })
-                .filter(|p| !p.is_empty())
-                .unwrap_or_else(|| vec![[l.x + sx, l.z + sz], [l.x - sx, l.z - sz]]);
+            // #8998: where its ground's geometry is not read, the same search with no boxes, so a point told is never
+            // through a body; none clear, none told.
+            let unread = Fixed::new(Vec::new());
+            let aside = Some(
+                self.fixed
+                    .get(&carry.ground)
+                    .map_or(&unread, |(_, _, g, _)| g),
+            )
+            .map(|g| {
+                let bodies = crew_at(&self.activities, c, *a);
+                // #5571: points that leave the way on to the walk's goal clear.
+                let to = self
+                    .activities
+                    .members(*a)
+                    .and_then(|m| m.first())
+                    .and_then(|m| goal_ends(carry, led, m.body, (f, b)))
+                    .and_then(|g| held_goal(carry, g));
+                let but = carry.began_in.clone().unwrap_or_default();
+                clear_aside(
+                    g,
+                    (&carry.load, &but),
+                    (f, b),
+                    [dx, dz],
+                    (l, &bodies, &stood),
+                    to,
+                )
+            })
+            .unwrap_or_default();
             let said = match (into, off) {
                 (Some((who, part, holder)), _) => format!(
                     "{} would walk into {}, seated in {}",
@@ -10072,11 +10078,14 @@ impl Engine {
             out.push((
                 *a,
                 led.walk,
-                format!(
-                    "{said}; still held; next: carry to {} {}, then on",
-                    show(*a),
-                    points(&aside)
-                ),
+                match aside.is_empty() {
+                    false => format!(
+                        "{said}; still held; next: carry to {} {}, then on",
+                        show(*a),
+                        points(&aside)
+                    ),
+                    true => format!("{said}; still held; no point aside within 2 m is clear"),
+                },
             ));
         }
         out
@@ -11774,6 +11783,50 @@ mod body_in_the_way {
         assert_eq!(shown_by(&node, Some(&closed), id(12)), id(10));
         assert_eq!(shown_by(&node, Some(&closed), id(13)), id(13));
         assert_eq!(shown_by(&node, None, id(12)), id(12), "nothing closed");
+        // A closed chest inside the closed crate, a body in the chest: the outer crate is told.
+        let mut nested = nodes.clone();
+        nested.insert(id(14), ("test:chest".to_owned(), Some(id(10))));
+        nested.insert(id(15), ("souls:body".to_owned(), Some(id(14))));
+        let node = |n: Id| nested.get(&n).cloned();
+        let both = BTreeSet::from(["test:crate".to_owned(), "test:chest".to_owned()]);
+        assert_eq!(
+            shown_by(&node, Some(&both), id(15)),
+            id(10),
+            "the outermost of two"
+        );
+        let inner = BTreeSet::from(["test:chest".to_owned()]);
+        assert_eq!(
+            shown_by(&node, Some(&inner), id(15)),
+            id(14),
+            "the one that closes"
+        );
+    }
+
+    /// #8998: the closed kinds come from the world's entries, not from its assembly, which a world with no structure
+    /// parts has none of: an engine with a closed kind and no assembly reads it.
+    #[test]
+    fn the_closed_kinds_are_read_with_no_assembly() {
+        let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
+        let rules = Rules {
+            kinds: BTreeMap::new(),
+            souls: BTreeSet::new(),
+            audiences: BTreeMap::new(),
+            plain: Default::default(),
+        };
+        let e = Engine::new(
+            Header::read(&fixture).unwrap(),
+            rules,
+            Vec::new(),
+            Scope([8; 16]),
+        );
+        let entries = replica::rules::json::parse(
+            r#"{"test:crate": {"format": "souls-entry/1", "kind": "test:crate", "owner": "thing",
+                "closed": {"audience": {"rule": "creator"}, "fields": []}}}"#,
+        )
+        .unwrap();
+        let e = e.with_loads(&Arc::new(entries));
+        assert!(e.asm.is_none(), "no assembly");
+        assert_eq!(e.closed, BTreeSet::from(["test:crate".to_owned()]));
     }
 
     /// #8998: the points aside a held crew is told are only those whose carriers' way passes clear of every other body:
