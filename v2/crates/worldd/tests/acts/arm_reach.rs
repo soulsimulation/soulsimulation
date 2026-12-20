@@ -895,7 +895,10 @@ fn i8971_a_rider_at_the_far_stop_is_refused_by_hand_a_can_by_the_low_stop_with_r
     let (answer, words, held, seat) =
         asked_at_the_far_stop(by_the_low_stop, "test:take_here", can_by_the_stop());
     assert!(
-        matches!(answer.as_deref(), Err("out_of_reach" | "out-of-reach")),
+        matches!(
+            answer.as_ref().map_err(String::as_str),
+            Err("out_of_reach" | "out-of-reach")
+        ),
         "{answer:?}: {words}"
     );
     told_from_the_ride(&words, 3_500..=4_300);
