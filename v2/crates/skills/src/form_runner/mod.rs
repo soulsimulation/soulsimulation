@@ -2471,6 +2471,15 @@ pub fn out_of_ride(thing: Id, told: Option<(i64, i64)>) -> String {
 }
 
 impl Runner {
+    /// Whether the body still rides at this step (#8915): a moving thing carries it, and no rise or sit of this stage
+    /// came before.
+    fn riding(&self) -> bool {
+        self.held == replica::host::Held::Riding
+            && !self.steps[..self.at]
+                .iter()
+                .any(|s| matches!(s, Step::Rise | Step::Sit { .. }))
+    }
+
     /// The deadlines its steps are given.
     pub fn limits(&self) -> &Limits {
         &self.limits
@@ -2720,12 +2729,7 @@ impl Runner {
                 // own forms take it out. A thing its hand is to reach that the world does not say is within reach
                 // (out of it, or not measured) ends the run `out-of-reach`, with a rider's next step, never a walk its
                 // place refuses `resource-held`. Only while it still rides: not after a rise or a sit of this stage.
-                if to_hand
-                    && self.held == replica::host::Held::Riding
-                    && !self.steps[..self.at]
-                        .iter()
-                        .any(|s| matches!(s, Step::Rise | Step::Sit { .. }))
-                {
+                if to_hand && self.riding() {
                     self.planning = false;
                     let words = out_of_ride(self.node, host.reach_told(self.node));
                     return self.end_saying(host, name("out-of-reach"), words);
@@ -2916,6 +2920,11 @@ impl Runner {
             Step::Hand => {
                 if host.within_reach(self.node) == Some(false) {
                     let how = name("out-of-reach");
+                    // #8971: a body a moving thing carries is told a rider's next step, never where it stands.
+                    if self.riding() {
+                        let words = out_of_ride(self.node, host.reach_told(self.node));
+                        return self.end_saying(host, how, words);
+                    }
                     return match host.reach_told(self.node) {
                         Some(gap) => {
                             let words = out_of_hand(self.node, gap, self.puts);

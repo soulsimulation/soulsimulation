@@ -573,6 +573,9 @@ fn entries() -> Json {
       "geometry": { "bounds_mm": [760, 360, 240] },
       "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }],
         "steps": [{ "step": "take" }],
+        "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] },
+        "take_here": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }],
+        "steps": [{ "step": "take", "from": "here" }],
         "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } },
       "motion": { "how": "one_hand" }, "loose": { "ever": true } }"#,
     )

@@ -4146,6 +4146,49 @@ pub(crate) fn world_at(tree: &Tree, node: Id) -> Option<Vec3> {
     carried(tree, n.parent(), at)
 }
 
+/// Where body `body`, its controller pose `pose`, is in the zone's frame at world time `now` (#8971): one in a slot by
+/// the served reach's own answer ([`sim::reach::body_now`]: where its slot is now, a rider where its seat's run has
+/// it, not where its seat started, #8917), carried up the tree; any other at its pose carried up from its frame, else
+/// where the tree has it ([`world_at`]). What intake measures a body from ([`body_measured`]): its reach
+/// ([`within_reach`]), a selector's `me`, a seat's anchor and the hand step's reach before any walk
+/// (`needs::hand_reach`).
+pub(crate) fn body_where(
+    tree: &Tree,
+    kinds: &Json,
+    body: Id,
+    pose: Option<&replica::pose::Pose>,
+    now: Micros,
+) -> Option<Vec3> {
+    if let Some(pose) = pose.filter(|p| p.support == replica::pose::Support::Slot) {
+        let within = tree
+            .node(tree.handle(pose.frame.node)?)
+            .and_then(|n| entry_in(kinds, tree, &n));
+        let points = |thing, slot| crate::edit_places::point_of(tree, kinds, thing, slot);
+        let seat = sim::reach::body_now(tree, pose, within.as_deref(), (&points, now), |n, p| {
+            Some((n, carried(tree, Some(n), p)?))
+        });
+        if let Some((_, at)) = seat {
+            return Some(at);
+        }
+    }
+    pose.and_then(|p| carried(tree, Some(p.frame.node), p.position))
+        .or_else(|| world_at(tree, body))
+}
+
+/// Where intake measures body `body` from, in the zone's frame: one the tree holds in a slot at `body_at` ([`body_where`],
+/// where its slot is now: a rider where its seat's run has it, #8971), not the tree's still point of its slot; any
+/// other where the tree has it, else at `body_at` (a body that is no node of the tree).
+pub(crate) fn body_measured(tree: &Tree, body: Id, body_at: Option<Vec3>) -> Option<Vec3> {
+    let in_slot = tree
+        .handle(body)
+        .and_then(|h| tree.node(h))
+        .is_some_and(|n| n.slot().is_some());
+    match in_slot {
+        true => body_at.or_else(|| world_at(tree, body)),
+        false => world_at(tree, body).or(body_at),
+    }
+}
+
 /// A position in node `frame`'s frame carried into the zone's: through each node's place up the tree, turns included,
 /// and the point of each slot a node stands in ([`slot_at`]) (a seated body's controller pose is in its seat's frame).
 fn carried(tree: &Tree, frame: Option<Id>, local: Vec3) -> Option<Vec3> {
@@ -4191,7 +4234,7 @@ fn up_one(tree: &Tree, n: &replica::tree::NodeRef<'_>, p: Vec3) -> Option<(Id, V
 
 /// Whether `body` stands within a form's reach of `node`: within its half size (its entry's bounds), [`NEAR_MM`] and
 /// `more` (µm, how much further than a standard body it reaches, #6521), across x and z, in the zone's frame
-/// (`body_at` when the body is not a node of the tree).
+/// (the body where [`body_measured`] has it).
 pub(crate) fn within_reach(
     tree: &Tree,
     entry: &Json,
@@ -4200,10 +4243,24 @@ pub(crate) fn within_reach(
     node: Id,
     more: i64,
 ) -> bool {
-    let (Some(b), Some(n)) = (world_at(tree, body).or(body_at), world_at(tree, node)) else {
+    let (Some(b), Some(n)) = (body_measured(tree, body, body_at), world_at(tree, node)) else {
         return false;
     };
     reach_between(entry, b, n, more)
+}
+
+/// How far `body` is from `node` and the reach, µm, as [`within_reach`] measures them, for a refusal's words (#8971).
+pub(crate) fn reach_gap_of(
+    tree: &Tree,
+    entry: &Json,
+    body: Id,
+    body_at: Option<Vec3>,
+    node: Id,
+    more: i64,
+) -> Option<(i64, i64)> {
+    let (b, n) = (body_measured(tree, body, body_at)?, world_at(tree, node)?);
+    let (gap, reach) = reach_measured(entry, b, n, more);
+    Some((i64::try_from(gap).ok()?, i64::try_from(reach).ok()?))
 }
 
 /// How far a form's reach goes beyond a thing's edge, µm: [`NEAR_MM`] and `more`, how much further than a standard
@@ -4375,7 +4432,7 @@ fn ranked_things(
         _ => return Err(()),
     };
     let anchor = match select.get("anchor").and_then(Json::str) {
-        Some("me") => world_at(tree, body).or(body_at),
+        Some("me") => body_measured(tree, body, body_at),
         Some("this") => world_at(tree, node),
         _ => return Err(()),
     };
@@ -4668,6 +4725,7 @@ fn other_seat(
     node: Id,
     body: Id,
     key: &str,
+    now: Micros,
 ) -> Option<R<(Id, u64)>> {
     if !matches!(
         select.get("in").and_then(Json::str),
@@ -4677,9 +4735,7 @@ fn other_seat(
     }
     let c = &b.runner.controller;
     let me = c.body(body).map(|m| m.pose.position);
-    let body_at = c
-        .body(body)
-        .and_then(|m| carried(tree, Some(m.pose.frame.node), m.pose.position));
+    let body_at = body_where(tree, kinds, body, c.body(body).map(|m| &m.pose), now);
     let Ok((ranked, rank)) = ranked_things(tree, kinds, near, select, node, body, body_at) else {
         return Some(Err(refusal("arg-malformed", key)));
     };
@@ -6067,7 +6123,7 @@ impl Acts {
                     }
                     if !all.contains_key(key)
                         && let Some(chosen) = take.get("select").and_then(|select| {
-                            other_seat(tree, &self.kinds, &near, b, select, *node, body, key)
+                            other_seat(tree, &self.kinds, &near, b, select, *node, body, key, now)
                         })
                     {
                         match chosen {
@@ -6173,12 +6229,12 @@ impl Acts {
             // selector that finds nothing is refused by name, before any walk.
             let mut none_selected = None;
             let mut selected: Vec<(String, Id)> = Vec::new();
-            // The body's place in the zone's frame when it is not a node of the tree: its controller's pose carried
-            // up from its frame (a seat's, when seated).
-            let body_at = bodies
+            // The body's place in the zone's frame now ([`body_where`]): a rider where its seat's run has it (#8971).
+            let pose = bodies
                 .as_deref()
                 .and_then(|b| b.runner.controller.body(body))
-                .and_then(|b| carried(tree, Some(b.pose.frame.node), b.pose.position));
+                .map(|b| b.pose);
+            let body_at = body_where(tree, &self.kinds, body, pose.as_ref(), now);
             // Where it stands now, when it is in no slot: one in a slot rises first (#8799).
             let here = body_at.filter(|_| {
                 bodies

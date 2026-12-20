@@ -874,3 +874,35 @@ fn i8917_a_rider_at_the_far_stop_presses_what_is_beside_it_only() {
         "the press by the low stop: {words}"
     );
 }
+
+/// #8971: a hand-only take (`take_here`: its hand step made where the body is, no walk before it) from a rider at the
+/// lift's far stop is measured at intake from where its seat is now. A can 1.2 m beside the far stop is taken; on main
+/// intake measured from the low stop and refused it "walk to it first", a step a rider cannot take.
+#[test]
+fn i8971_a_rider_at_the_far_stop_takes_by_hand_a_can_beside_it() {
+    let (answer, words, held, seat) =
+        asked_at_the_far_stop(by_the_far_stop, "test:take_here", can_by_the_stop());
+    assert_eq!(answer, Ok(()), "{words}");
+    assert_eq!(held, Some(w1()), "in the hand");
+    assert_eq!(seat, (Some(lift()), Some(1)), "still in its seat");
+}
+
+/// #8971: and a can by the low stop, about 4 m away, is refused with a rider's words: how far it is from where the
+/// body rides, and wait for a stop or get off, never a walk or "from where the body stands". On main intake passed it
+/// (measured from the low stop) and the hand step refused it with a standing body's words.
+#[test]
+fn i8971_a_rider_at_the_far_stop_is_refused_by_hand_a_can_by_the_low_stop_with_rider_words() {
+    let (answer, words, held, seat) =
+        asked_at_the_far_stop(by_the_low_stop, "test:take_here", can_by_the_stop());
+    assert!(
+        matches!(answer.as_deref(), Err("out_of_reach" | "out-of-reach")),
+        "{answer:?}: {words}"
+    );
+    told_from_the_ride(&words, 3_500..=4_300);
+    assert!(
+        !words.contains("walk") && !words.contains("stands"),
+        "{words}"
+    );
+    assert_eq!(held, Some(ground()), "not taken");
+    assert_eq!(seat, (Some(lift()), Some(1)), "still in its seat");
+}

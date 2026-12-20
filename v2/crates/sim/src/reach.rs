@@ -203,9 +203,11 @@ pub fn body_now(
     body_at(pose, within, on)
 }
 
-/// Whether a body in `frame` rides: its seat runs about its thing (a lift's cabin, a ride's seat), or a thing it is on
-/// moves on its own course (a boat), as the places' `Slots::moves` judges it from the tree (#8917). Only that thing's
-/// forms take such a body out: it does not rise.
+/// Whether a body in `frame` rides: its own seat runs about its thing (a lift's cabin, a ride's seat), or a thing it is
+/// on, or one that carries that, moves on its own course (a boat, a chair on a boat), read from the tree. The one rule
+/// for who rides (#8971): the forms' `Held::Riding` (a take's rider words), a move's and a put's `NoStand::Riding` and
+/// intake's refusal all ask it. A seat that stays still on a ride whose other seats run does not ride. Only what
+/// carries a rider takes it out: it does not rise.
 pub fn rides(tree: &replica::tree::Tree, frame: replica::pose::Frame) -> bool {
     if crate::setdown::slot_course(tree, frame).is_some() {
         return true;
