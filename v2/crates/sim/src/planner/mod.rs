@@ -519,10 +519,10 @@ impl Planner {
         let class = size.name();
         Refusal {
             name: NO_WAY,
+            // A refusal's words are cut at `replica::intents::DETAIL_MOST`: the reason and the next step stay short.
             detail: format!(
-                "{why} for a {class} body: a {} body has room to stand there, a {class} one has none; next: another \
-                 place that a {class} body can use (the world's place classes name each place a class cannot take), \
-                 or a smaller body",
+                "{why}: room for a {} body, not a {class} one; next: another place a {class} body can use (see \
+                 place classes), or a smaller body",
                 Size::Standard.name()
             ),
         }

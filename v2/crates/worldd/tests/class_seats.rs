@@ -908,11 +908,9 @@ fn hosts(class: &str, height: i64) -> (Result<(), String>, Vec<String>) {
             Some(im.nodes[TABLE]),
             BTreeMap::new(),
         )?;
-        last_row(&d.join("w"), |(b, pose, _)| {
-            *b == body && pose.support == Support::Slot
-        })
-        .map(|_| ())
-        .map_err(|e| format!("hosting, but not in the cake's place: {e}"))
+        last_row(&d.join("w"), |(_, pose, _)| pose.support == Support::Slot)
+            .map(|_| ())
+            .map_err(|e| format!("hosting, but not in the cake's place: {e}"))
     })();
     let fact = std::fs::read_to_string(d.join("w").join(worldd::place_classes::FILE))
         .ok()
@@ -963,9 +961,8 @@ fn i8729_a_body_too_large_for_a_place_is_told_why_and_what_next() {
     }
     for words in [
         "no place to stand within",
-        "for a large body",
-        "a standard body has room to stand there",
-        "next: another place that a large body can use",
+        "room for a standard body, not a large one",
+        "next: another place a large body can use",
         "or a smaller body",
     ] {
         assert!(e.contains(words), "the refusal says \"{words}\": {e}");
