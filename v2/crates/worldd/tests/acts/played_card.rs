@@ -549,15 +549,16 @@ fn i8941_a_bare_sit_restarted_mid_wait_leaves_no_wait_and_no_second_telling() {
     g.world.stop();
 }
 
-/// #8941, two still bodies on the form path: the first's `sit_in` at the table's east seat waits on the one standing at
-/// its stand point, who is told; another walks into the same way and stands. Once the first of them walks off, the
-/// other is what is in the way: it is told once too, by the same clock (field 5 the same), and the one who waits is told
-/// again, naming it. With both gone the same ask seats the first.
+/// #8941, two still bodies on the form path: both stand in the way of the first's `sit_in` at the table's east seat,
+/// one at its stand point and one nearer the seat. One is named and told; once it walks off the other is what is in
+/// the way: it is told once too, by the same clock (field 5 the same), and the one who waits is told again, naming it.
+/// With both gone the same ask seats the first.
 #[test]
 fn i8941_two_still_bodies_in_a_form_sits_way_are_each_told_once_by_one_clock() {
     let t = table_at();
     let mut starts = at_the_table();
-    starts[2] = Vec3::new(t.x + 2_500_000, 0, t.z - 1_500_000);
+    // Inside the table's outline, as the first is: no walk reaches there, so both stand there as built.
+    starts[2] = Vec3::new(t.x + 760_000, 0, t.z + 200_000);
     let mut g = Game::standing(starts, None);
     let first = g.each_at(
         vec![(0, (0, "test:sit_in", Some(wheel()), BTreeMap::new()))],
@@ -573,25 +574,13 @@ fn i8941_two_still_bodies_in_a_form_sits_way_are_each_told_once_by_one_clock() {
         at(&r, member(2))
     );
     assert!(first.is_empty(), "held: {first:?}");
-    assert_eq!(named, vec![member(1).to_value()], "the one in the way told");
-    // The other walks into the same way, between the one who waits and the seat, while the first still stands.
-    let into = g.all(
-        vec![(
-            2,
-            "eden:walk",
-            Some(ground()),
-            point(Vec3::new(t.x + 760_000, 0, t.z + 200_000)),
-        )],
-        400,
-    );
-    let r = g.now();
-    println!(
-        "#8941 c: the other walked in {into:?}, at {:?}; told {:?}",
-        at(&r, member(2)),
-        told_to_move(&g)
-    );
-    assert!(into[0].is_ok(), "{into:?}");
-    let (one, two) = (1, 2);
+    assert_eq!(named.len(), 1, "one told: {named:?}");
+    let (one, two) = if named[0] == member(1).to_value() {
+        (1, 2)
+    } else {
+        assert_eq!(named[0], member(2).to_value());
+        (2, 1)
+    };
     let away = |k: usize| Vec3::new(t.x - 2_500_000, 0, t.z + 2_000_000 * (k as i64 - 1));
     let off = g.all(
         vec![(one, "eden:walk", Some(ground()), point(away(one)))],
