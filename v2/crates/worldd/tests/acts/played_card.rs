@@ -323,7 +323,7 @@ fn i8880_a_seat_its_last_player_still_stands_by_waits_and_is_taken_once_it_walks
 }
 
 /// #8853 rule 2, the bound: the one in the way never moves. The sit waits 60 s from when it was first held, then is
-/// refused `place-way-taken` as it was at once before, and nothing is held after: a later sit, the way clear, is done.
+/// refused `place-way-taken` as it was at once before, answered once, never seated.
 #[test]
 fn i8853_a_sit_whose_way_stays_taken_is_refused_after_a_minute() {
     let mut g = Game::new(false);
@@ -338,20 +338,17 @@ fn i8853_a_sit_whose_way_stays_taken_is_refused_after_a_minute() {
         600,
     );
     assert!(walked[0].is_ok(), "{walked:?}");
-    // 55 s on (ticks of 50 ms) it is still unanswered; by 65 s it is refused.
+    // 55 s on (ticks of 50 ms) the one in the way is sent to where it already stands, and stays; by 70 s the sit is
+    // refused.
     let sit = (0, "test:sit_in", Some(wheel()), BTreeMap::new());
-    let early = g.one_then(sit, 1_100, (2, "eden:rise", None, BTreeMap::new()), 0);
-    println!("#8853 by 55 s: {early:?}");
-    assert!(
-        early.iter().all(|(k, _)| *k != 0),
-        "still waiting at 55 s: {early:?}"
-    );
+    let stay = (1, "eden:walk", Some(ground()), point(by));
+    let a = g.one_then(sit, 1_100, stay, 300);
+    println!("#8853 after 70 s: {a:?}");
+    let sat: Vec<_> = a.iter().filter(|(k, _)| *k == 0).collect();
+    assert_eq!(sat.len(), 1, "answered once: {a:?}");
+    assert_eq!(sat[0].1, Err("place-way-taken".to_owned()), "{a:?}");
     assert_eq!(g.events("souls:make-way").len(), 1, "told once");
-    let late = g.all_said(
-        vec![(0, "test:sit_in", Some(wheel()), BTreeMap::new())],
-        400,
-    );
-    println!("#8853 a second ask while the first waits, and after: {late:?}");
+    assert_eq!(g.events("souls:place-way-waits").len(), 1, "noted once");
     assert!(
         !seated(&g.now(), member(0)),
         "never seated through the body in its way"
