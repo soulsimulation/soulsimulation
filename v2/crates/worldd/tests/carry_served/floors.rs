@@ -8,11 +8,13 @@
 //! - Walked from the open ground toward the hall's floor, the crew is held at the doorway and told so, nothing set down
 //!   (main: broken off `souls:carriers-apart`); every member then leaves at once.
 //! - Upstairs: lifted, carried and set down on the first floor; a restart while it is held sets it down on that floor.
+//! - Not a rack: a long table (its grips along its width, not its length) is carried on the hall's floor the same way.
 
 use super::*;
 
-/// The facts' things this file adds: id, parent, pose (mm and mdeg in the parent's frame).
-const BEAMS: [(&str, Option<&str>, [i64; 4]); 3] = [
+/// The facts' things this file adds: id, parent, pose (mm and mdeg in the parent's frame). Rack beams, and
+/// [`TABLE`].
+const BEAMS: [(&str, Option<&str>, [i64; 4]); 4] = [
     ("hall-beam", Some("hall/floor-0"), [8_000, 0, -15_000, 0]),
     (
         "upstairs-beam",
@@ -20,7 +22,32 @@ const BEAMS: [(&str, Option<&str>, [i64; 4]); 3] = [
         [3_000, 3_000, -3_300, 0],
     ),
     ("door-beam", None, [0, 0, 34_000, 0]),
+    ("hall-table", Some("hall/floor-0"), [-8_000, 0, -15_000, 0]),
 ];
+
+/// The load that is not a rack part: the furniture entry's long table, its grips at the ends of its length along x.
+const TABLE: (&str, &str, &str) = ("testworld-long-table@1", "eden:long_table", "long_table.json");
+
+/// A load's entry: the construction entries, else the furniture ones.
+fn entry(file: &str) -> json::Value {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let p = ["construction", "furniture"]
+        .map(|d| root.join(d).join(file))
+        .into_iter()
+        .find(|p| p.exists())
+        .unwrap();
+    json::parse(&std::fs::read_to_string(p).unwrap()).unwrap()
+}
+
+/// Where the two carriers stand to carry the load in `file` lying at `at` with yaw 0: `[back, front]`. A beam lies
+/// with its length along z, a table along x (its grips' own axis).
+fn ends(file: &str, at: Vec3) -> [Vec3; 2] {
+    let [back, front] = Load::of(&entry(file)).unwrap().places();
+    match file == TABLE.2 {
+        true => [back, front].map(|d| Vec3::new(at.x + d, 0, at.z)),
+        false => [back, front].map(|d| Vec3::new(at.x, 0, at.z + d)),
+    }
+}
 
 /// N2's test world ([`world`]) with [`BEAMS`].
 fn floors_world(d: &Path) -> String {
@@ -28,21 +55,40 @@ fn floors_world(d: &Path) -> String {
     let json::Value::Obj(top) = &mut f else {
         panic!("facts")
     };
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds/furniture")
+            .join(TABLE.2),
+        d.join("entries").join(TABLE.2),
+    )
+    .unwrap();
     let num = |v: i64| json::Value::Int(i128::from(v));
     for (k, v) in top.iter_mut() {
+        if let ("kinds", json::Value::Arr(a)) = (k.as_str(), &mut *v) {
+            a.push(json::Value::Obj(vec![
+                ("ref".into(), json::Value::s(TABLE.0)),
+                ("hash".into(), json::Value::s(&"8a".repeat(32))),
+                ("name".into(), json::Value::s(TABLE.1)),
+                ("form".into(), json::Value::s("point")),
+            ]));
+        }
         if let ("things", json::Value::Arr(a)) = (k.as_str(), v) {
             for (id, parent, pose) in BEAMS {
+                let (def, name) = match id.ends_with("table") {
+                    true => (TABLE.0, "a long table"),
+                    false => ("testworld-rack-beam@1", "a rack beam"),
+                };
                 a.push(json::Value::Obj(vec![
                     ("id".into(), json::Value::s(id)),
-                    ("def".into(), json::Value::s("testworld-rack-beam@1")),
-                    ("ref".into(), json::Value::s("testworld-rack-beam@1")),
+                    ("def".into(), json::Value::s(def)),
+                    ("ref".into(), json::Value::s(def)),
                     (
                         "parent".into(),
                         parent.map_or(json::Value::Null, json::Value::s),
                     ),
                     ("pose".into(), json::Value::Arr(pose.map(num).to_vec())),
                     ("scale_ppm".into(), num(1_000_000)),
-                    ("name".into(), json::Value::s("a rack beam")),
+                    ("name".into(), json::Value::s(name)),
                 ]));
             }
         }
@@ -50,13 +96,13 @@ fn floors_world(d: &Path) -> String {
     f.to_json()
 }
 
-/// Where `beam` lies (µm in its parent's frame).
-fn beam_mm(id: &str) -> Vec3 {
+/// Where the thing `id` lies (µm in its parent's frame).
+fn placed_at(id: &str) -> Vec3 {
     let p = BEAMS.iter().find(|b| b.0 == id).unwrap().2;
     Vec3::new(p[0] * 1000, p[1] * 1000, p[2] * 1000)
 }
 
-/// Each walks to its place at an end of the beam lying along z at `at` on `on` (Soul 1 north, in front), then Soul 1
+/// Each walks to its place at an end of the load on `on` (`[back, front]`, [`ends`]; Soul 1 in front), then Soul 1
 /// offers the carry at `offer_at` to Soul 2 and Soul 2 accepts: the carry's activity, or the offer's refusal.
 async fn gather_on(
     a: &mut Soul,
@@ -64,13 +110,10 @@ async fn gather_on(
     dir: &Path,
     on: Id,
     offer_at: Id,
-    at: Vec3,
+    [back, front]: [Vec3; 2],
 ) -> Result<Id, String> {
-    let [back, front] = Load::of(&construction("rack_beam.json")).unwrap().places();
-    a.send("eden:walk", on, point(Vec3::new(at.x, 0, at.z + front)))
-        .await;
-    b.send("eden:walk", on, point(Vec3::new(at.x, 0, at.z + back)))
-        .await;
+    a.send("eden:walk", on, point(front)).await;
+    b.send("eden:walk", on, point(back)).await;
     let (wa, wb) = (a.answer().await, b.answer().await);
     wa.expect("Soul 1 walks to its place in front");
     wb.expect("Soul 2 walks to its place behind");
@@ -109,7 +152,8 @@ fn made_under(dir: &Path, node: Id) -> Id {
     })
 }
 
-/// Lift `beam`, walk the front `east` µm east on `on` (the back follows), set it down and leave: where it rests.
+/// Lift `beam`, walk the front (at `front`) `east` µm east on `on` (the back follows), set it down and leave: where it
+/// rests.
 async fn carry_on(
     a: &mut Soul,
     b: &mut Soul,
@@ -117,17 +161,16 @@ async fn carry_on(
     on: Id,
     carry: Id,
     beam: Id,
-    at: Vec3,
+    front: Vec3,
     east: i64,
 ) -> Pose {
-    let [_, front] = Load::of(&construction("rack_beam.json")).unwrap().places();
     a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
         .await
         .expect("lifted by carriers standing on the floor");
     a.act(
         "eden:walk",
         on,
-        point(Vec3::new(at.x + east, 0, at.z + front)),
+        point(Vec3::new(front.x + east, 0, front.z)),
     )
     .await
     .expect("the crew walks on its floor");
@@ -160,14 +203,14 @@ async fn i8784_a_crew_offered_on_the_hall_floor_lifts_walks_and_sets_down_there(
     let (url, tokens) = gateway(&socket, &souls).await;
     let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
     let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
-    let at = beam_mm("hall-beam");
+    let at = placed_at("hall-beam");
     // Row 1: offered at the floor the two stand on (main: `child-not-admitted`).
-    let carry = gather_on(&mut a, &mut b, &dir, floor, floor, at)
+    let carry = gather_on(&mut a, &mut b, &dir, floor, floor, ends("rack_beam.json", at))
         .await
         .expect("a carry offered at a building's floor is made");
     assert_eq!(made_under(&dir, carry), ground, "the crew's node is on the open ground");
     // Row 2: lifted by carriers on the floor (main: `frame-mismatch`), walked 3 m east and set down on the floor.
-    let rest = carry_on(&mut a, &mut b, &dir, floor, carry, beam, at, 3 * M).await;
+    let rest = carry_on(&mut a, &mut b, &dir, floor, carry, beam, ends("rack_beam.json", at)[1], 3 * M).await;
     drop(served);
     println!("rests: {rest:?}");
     assert_eq!(rest.frame.node, floor, "set down on the hall's floor");
@@ -197,8 +240,8 @@ async fn i8784_a_crew_walked_into_a_building_is_held_at_the_doorway_and_its_memb
     let (url, tokens) = gateway(&socket, &souls).await;
     let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
     let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
-    let at = beam_mm("door-beam");
-    let carry = gather_on(&mut a, &mut b, &dir, ground, ground, at)
+    let at = placed_at("door-beam");
+    let carry = gather_on(&mut a, &mut b, &dir, ground, ground, ends("rack_beam.json", at))
         .await
         .expect("offered on the open ground");
     a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
@@ -249,11 +292,11 @@ async fn i8784_a_crew_upstairs_carries_and_sets_down_and_a_restart_sets_it_down_
     let (url, tokens) = gateway(&socket, &souls).await;
     let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
     let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
-    let at = beam_mm("upstairs-beam");
-    let carry = gather_on(&mut a, &mut b, &dir, floor, ground, at)
+    let at = placed_at("upstairs-beam");
+    let carry = gather_on(&mut a, &mut b, &dir, floor, ground, ends("rack_beam.json", at))
         .await
         .expect("offered on the open ground");
-    let rest = carry_on(&mut a, &mut b, &dir, floor, carry, beam, at, 2 * M).await;
+    let rest = carry_on(&mut a, &mut b, &dir, floor, carry, beam, ends("rack_beam.json", at)[1], 2 * M).await;
     println!("rests: {rest:?}");
     assert_eq!(rest.frame.node, floor, "set down upstairs");
     assert!(
@@ -263,7 +306,8 @@ async fn i8784_a_crew_upstairs_carries_and_sets_down_and_a_restart_sets_it_down_
     );
     // A restart while it is held: set down on that floor, its members free.
     let at = Vec3::new(rest.position.x, at.y, rest.position.z);
-    let carry = gather_on(&mut a, &mut b, &dir, floor, ground, at)
+    let before = moves_of(&dir, beam).len();
+    let carry = gather_on(&mut a, &mut b, &dir, floor, ground, ends("rack_beam.json", at))
         .await
         .expect("offered again");
     a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
@@ -281,7 +325,11 @@ async fn i8784_a_crew_upstairs_carries_and_sets_down_and_a_restart_sets_it_down_
         assert!(Instant::now() < end, "set down after the restart: {:?}", broke(&dir));
         std::thread::sleep(Duration::from_millis(100));
     }
-    std::thread::sleep(Duration::from_secs(3));
+    let end = Instant::now() + Duration::from_secs(30);
+    while moves_of(&dir, beam).len() < before + 2 {
+        assert!(Instant::now() < end, "lifted, then set down after the restart");
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let rest = *moves_of(&dir, beam).last().unwrap();
     println!("after the restart: {rest:?}");
     assert_eq!(rest.frame.node, floor, "set down upstairs after the restart");
@@ -301,148 +349,8 @@ async fn i8784_a_crew_upstairs_carries_and_sets_down_and_a_restart_sets_it_down_
     drop(again);
 }
 
-/// Probe (#8784, not kept): the doorway walk on main, then each member's leave with a deadline; the world's own lines.
-#[tokio::test(flavor = "multi_thread")]
-async fn i8784_probe_leave_after_the_doorway() {
-    let d = scratch("i8784p");
-    let facts = floors_world(&d);
-    let socket = d.join("s");
-    let (dir, souls, served) = seed_and_serve(&d, &facts, (3, 30), &socket, 2);
-    served.line("listening ", 180);
-    let im = import_eden::load(&facts).unwrap();
-    let (ground, floor, beam) = (
-        im.nodes["ground"],
-        im.nodes["hall/floor-0"],
-        im.nodes["door-beam"],
-    );
-    let lineage = im.nodes["world"].scope();
-    let (url, tokens) = gateway(&socket, &souls).await;
-    let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
-    let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
-    let at = beam_mm("door-beam");
-    let carry = gather_on(&mut a, &mut b, &dir, ground, ground, at).await.unwrap();
-    a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
-        .await
-        .expect("lifted");
-    let walked = a
-        .act_told_at("eden:walk", floor, point(Vec3::new(0, 0, -10 * M)))
-        .await;
-    println!("PROBE walk: {walked:?}; broke {:?}", broke(&dir));
-    for (n, s) in [(1, &mut a), (2, &mut b)] {
-        s.send("activity:leave", carry, BTreeMap::new()).await;
-        let r = tokio::time::timeout(Duration::from_secs(40), s.answer()).await;
-        println!("PROBE leave {n}: {r:?}; broke {:?}", broke(&dir));
-    }
-    let evs: Vec<String> = effects(&dir)
-        .iter()
-        .flat_map(|e| e.events.iter().flatten())
-        .map(|ev| ev.name.as_str().to_owned())
-        .filter(|n| n.contains("carry") || n.contains("set-down") || n.contains("left") || n.contains("waiting"))
-        .collect();
-    println!("PROBE events: {evs:?}");
-    while let Ok(l) = served.lines.try_recv() {
-        if l.contains("worldd:") {
-            println!("PROBE world: {l}");
-        }
-    }
-}
-
-/// Probe (#8784, not kept): a beam carried from the open ground through the building's front door (1.5 m, the building
-/// turned 33 degrees), on main: the walk's answer, then each member's leave with a deadline.
-#[tokio::test(flavor = "multi_thread")]
-async fn i8784_probe_leave_after_the_building_door() {
-    use replica::pose::Quat;
-    let d = scratch("i8784q");
-    let turn = Quat::from_yaw_mdeg(testworld::BUILDING_YAW_MDEG).unwrap();
-    let origin = Vec3::new(testworld::BUILDING_X * 1000, 0, 0);
-    let to_world = |p: Vec3| origin.plus(turn.rotate(p).unwrap()).unwrap();
-    let mid = to_world(Vec3::new(-5_000_000, 0, -9_200_000));
-    let mut f = json::parse(&world(&d)).unwrap();
-    let json::Value::Obj(top) = &mut f else { panic!() };
-    let num = |v: i64| json::Value::Int(i128::from(v));
-    for (k, v) in top.iter_mut() {
-        if let ("things", json::Value::Arr(a)) = (k.as_str(), v) {
-            a.push(json::Value::Obj(vec![
-                ("id".into(), json::Value::s("bdoor-beam")),
-                ("def".into(), json::Value::s("testworld-rack-beam@1")),
-                ("ref".into(), json::Value::s("testworld-rack-beam@1")),
-                ("parent".into(), json::Value::Null),
-                (
-                    "pose".into(),
-                    json::Value::Arr(
-                        [mid.x / 1000, 0, mid.z / 1000, testworld::BUILDING_YAW_MDEG].map(num).to_vec(),
-                    ),
-                ),
-                ("scale_ppm".into(), num(1_000_000)),
-                ("name".into(), json::Value::s("a rack beam")),
-            ]));
-        }
-    }
-    let facts = f.to_json();
-    let socket = d.join("s");
-    let (dir, souls, served) = seed_and_serve(&d, &facts, (-50, -16), &socket, 2);
-    served.line("listening ", 180);
-    let im = import_eden::load(&facts).unwrap();
-    let (ground, floor, beam) = (
-        im.nodes["ground"],
-        im.nodes["building/floor-0"],
-        im.nodes["bdoor-beam"],
-    );
-    let lineage = im.nodes["world"].scope();
-    let (url, tokens) = gateway(&socket, &souls).await;
-    let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
-    let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
-    let [back, front] = Load::of(&construction("rack_beam.json")).unwrap().places();
-    let end = |along: i64| to_world(Vec3::new(-5_000_000, 0, -9_200_000 + along));
-    a.send("eden:walk", ground, point(end(front))).await;
-    b.send("eden:walk", ground, point(end(back))).await;
-    println!("PROBE2 walks: {:?} {:?}", a.answer().await, b.answer().await);
-    let partner = body_of(&dir, b.id);
-    let offered = a
-        .act(
-            "activity:offer",
-            ground,
-            BTreeMap::from([
-                (1, carry_kind(&dir)),
-                (2, Value::Text(Name::new(FRONT).unwrap())),
-                (3, Value::Array(vec![partner.to_value()])),
-            ]),
-        )
-        .await
-        .unwrap();
-    let carry = carry_made(&dir, &offered);
-    b.act("activity:accept", carry, BTreeMap::new()).await.unwrap();
-    println!(
-        "PROBE2 lift: {:?}",
-        a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())])).await
-    );
-    let walked = a
-        .act_told_at("eden:walk", floor, point(Vec3::new(-4_000_000, 0, -4_500_000)))
-        .await;
-    println!("PROBE2 walk: {walked:?}; broke {:?}", broke(&dir));
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    for (n, s) in [(1, &mut a), (2, &mut b)] {
-        s.send("activity:leave", carry, BTreeMap::new()).await;
-        let r = tokio::time::timeout(Duration::from_secs(40), s.answer()).await;
-        println!("PROBE2 leave {n}: {r:?}; broke {:?}", broke(&dir));
-    }
-    let evs: Vec<String> = effects(&dir)
-        .iter()
-        .flat_map(|e| e.events.iter().flatten())
-        .map(|ev| ev.name.as_str().to_owned())
-        .filter(|n| n.contains("carry") || n.contains("set-down") || n.contains("left") || n.contains("waiting"))
-        .collect();
-    println!("PROBE2 events: {evs:?}");
-    while let Ok(l) = served.lines.try_recv() {
-        if l.contains("worldd:") {
-            println!("PROBE2 world: {l}");
-        }
-    }
-}
-
 /// The last row on its own: a carry the world broke off (here a restart) whose load would come down on a third Soul is
-/// kept held, judged again each tick (#7259); each member's leave is still answered at once (main: the first leave
-/// waited while the Soul stood there, and was never answered).
+/// kept held, judged again each tick (#7259); each member's leave is still answered at once.
 #[tokio::test(flavor = "multi_thread")]
 async fn i8784_after_a_break_off_every_member_leaves_at_once() {
     let d = scratch("i8784d");
@@ -457,8 +365,8 @@ async fn i8784_after_a_break_off_every_member_leaves_at_once() {
     let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
     let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
     let mut c = Soul::connect(&url, souls[2], lineage, &tokens[2]).await;
-    let at = beam_mm("door-beam");
-    let carry = gather_on(&mut a, &mut b, &dir, ground, ground, at)
+    let at = placed_at("door-beam");
+    let carry = gather_on(&mut a, &mut b, &dir, ground, ground, ends("rack_beam.json", at))
         .await
         .expect("offered on the open ground");
     // A third Soul stands over the beam's middle, where it lies low enough to stand over.
@@ -494,5 +402,47 @@ async fn i8784_after_a_break_off_every_member_leaves_at_once() {
         .filter(|n| n.contains("carry") || n.contains("waiting") || n.contains("left"))
         .collect();
     println!("events: {evs:?}");
+    assert!(
+        evs.iter().any(|n| n == "souls:set-down-waiting"),
+        "the restart's set-down was kept for the Soul under the load"
+    );
     drop(again);
+}
+
+/// Racks first, never racks only: a long table on the hall's floor, offered at the floor, lifted, carried 3 m east (along
+/// its own length) and set down on the floor (main: `child-not-admitted`, then `frame-mismatch`).
+#[tokio::test(flavor = "multi_thread")]
+async fn i8784_a_long_table_is_carried_on_the_hall_floor_as_a_beam_is() {
+    let d = scratch("i8784t");
+    let facts = floors_world(&d);
+    let socket = d.join("s");
+    let (dir, souls, served) = seed_and_serve(&d, &facts, (-8, -40), &socket, 2);
+    served.line("listening ", 180);
+    let im = import_eden::load(&facts).unwrap();
+    let (ground, floor, table) = (
+        im.nodes["ground"],
+        im.nodes["hall/floor-0"],
+        im.nodes["hall-table"],
+    );
+    let lineage = im.nodes["world"].scope();
+    let (url, tokens) = gateway(&socket, &souls).await;
+    let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
+    let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
+    let at = placed_at("hall-table");
+    let at_ends = ends(TABLE.2, at);
+    let carry = gather_on(&mut a, &mut b, &dir, floor, floor, at_ends)
+        .await
+        .expect("a carry offered at a building's floor is made");
+    assert_eq!(made_under(&dir, carry), ground, "the crew's node is on the open ground");
+    let rest = carry_on(&mut a, &mut b, &dir, floor, carry, table, at_ends[1], 3 * M).await;
+    drop(served);
+    println!("rests: {rest:?}");
+    assert_eq!(rest.frame.node, floor, "set down on the hall's floor");
+    assert!(
+        (rest.position.x - (at.x + 3 * M)).abs() < 300_000 && (rest.position.z - at.z).abs() < 300_000,
+        "3 m east of where it stood: {:?}",
+        rest.position
+    );
+    assert!(rest.position.y.abs() < 200_000, "on the floor: {:?}", rest.position);
+    assert!(broke(&dir).is_empty(), "never broken off: {:?}", broke(&dir));
 }
