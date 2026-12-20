@@ -2129,7 +2129,7 @@ fn i8719_a_line_said_to_a_thing_is_not_heard_and_tells_nothing_of_a_hidden_one()
 }
 
 /// #8719: a Soul hiding in a closed thing still hears a line said to it in reach, and the speaker, who does not see it,
-/// is told nothing: neither that it heard nor that it did not, and the count of hearers is the plain line's.
+/// is told it did not hear (#8962), as of one out of reach, and the count of hearers is the plain line's.
 #[test]
 fn i8719_a_hiding_soul_hears_its_line_and_the_speaker_is_told_nothing() {
     let (a, b, hider, away, talk) = (id(10), id(11), id(12), id(13), id(50));
@@ -2160,10 +2160,12 @@ fn i8719_a_hiding_soul_hears_its_line_and_the_speaker_is_told_nothing() {
     let words: Vec<&str> = got[&hider].iter().map(|(w, ..)| w.as_str()).collect();
     assert_eq!(words, ["are you in there"], "in reach, and named");
     assert!(got[&away].is_empty(), "out of reach");
-    assert_eq!(told(&got), [(Some(1), None); 3], "in a conversation");
+    let not = Some(false);
+    let want = [(Some(1), None), (Some(1), not), (Some(1), not)];
+    assert_eq!(told(&got), want, "in a conversation");
     let got = boxes(Vec::new());
     let plain = got[&a][0].1;
-    assert_eq!(told(&got), [(plain, None); 3], "in none");
+    assert_eq!(told(&got), [(plain, None), (plain, not), (plain, not)], "in none");
 }
 
 /// #8719 on an activity that is not a conversation: a hall lecture, whose circle is its kind's role links (B10). The
@@ -2474,7 +2476,7 @@ fn i8937_a_line_said_in_a_container_inside_another_needs_both_to_show_it() {
 
 /// #8937 with #8719: a line a hidden Soul says to a named Soul. The one it lets see inside hears and the copy says
 /// so; one standing by that it does not let see inside is not added by being named, and the copy says it did not
-/// hear; of one hidden in another container the copy says nothing and counts nothing.
+/// hear; of one hidden in another container the copy counts nothing and says it did not hear (#8962).
 #[test]
 fn i8937_a_line_said_inside_to_a_named_soul_reaches_it_only_when_it_may_see_inside() {
     let (hider, looker, beside, other, shed, chest) =
@@ -2501,7 +2503,7 @@ fn i8937_a_line_said_inside_to_a_named_soul_reaches_it_only_when_it_may_see_insi
         [
             ("you can see me", Some(1), Some(true)),
             ("you cannot", Some(1), Some(false)),
-            ("are you hiding too", Some(1), None),
+            ("are you hiding too", Some(1), Some(false)),
         ]
     );
     let all = ["you can see me", "you cannot", "are you hiding too"];
@@ -2511,7 +2513,7 @@ fn i8937_a_line_said_inside_to_a_named_soul_reaches_it_only_when_it_may_see_insi
 }
 
 /// #8937: a hidden Soul in a conversation names a Soul hidden elsewhere. Neither its partner, who may not see inside,
-/// nor the one it named hears; its copy counts nobody, and says nothing of the one it named.
+/// nor the one it named hears; its copy counts nobody, and says the one it named did not hear (#8962).
 #[test]
 fn i8937_a_hidden_members_line_to_a_soul_hidden_elsewhere_counts_nobody() {
     let (hider, partner, other, shed, chest, talk) =
@@ -2532,7 +2534,47 @@ fn i8937_a_hidden_members_line_to_a_soul_hidden_elsewhere_counts_nobody() {
     ]);
     assert_eq!(
         lines_of(&got, hider),
-        [("are you hiding too", Some(0), None)]
+        [("are you hiding too", Some(0), Some(false))]
     );
     assert!(got[&partner].is_empty() && got[&other].is_empty());
+}
+
+/// #8962: the speaker's copy of a line said to a named Soul reads the same, "not heard" and nobody counted, whether
+/// that Soul hides in a closed container near by, stands out of reach, is kept out of the speaker's hiding place or is
+/// not there at all; for a speaker in the open and one hiding alike. So naming a Soul never tells whether it hides.
+#[test]
+fn i8962_a_named_soul_not_heard_reads_the_same_hidden_far_kept_out_or_absent() {
+    let (open, hider, hidden, far, beside, shed, chest) =
+        (id(10), id(11), id(12), id(13), id(14), id(70), id(71));
+    let soul = |b: Id| id(b.counter() + 100);
+    let mut steps = vec![
+        Step::Thing(shed, SHED),
+        Step::Closed(chest, M),
+        Step::Inside(hider, "souls:body", shed),
+        Step::Inside(hidden, "souls:body", chest),
+        Step::Stand(open, M / 2),
+        Step::Stand(far, 50 * M),
+        Step::Stand(beside, 2 * M),
+    ];
+    for (n, b) in [open, hider, hidden, far, beside].into_iter().enumerate() {
+        steps.push(Step::Soul(id(30 + n as u64), b, soul(b)));
+    }
+    steps.extend([
+        Step::Join(id(60), open, id(50)),
+        Step::Join(id(61), beside, id(50)),
+        Step::SayTo(open, "are you in that chest", hidden),
+        Step::SayTo(open, "can you hear me from there", far),
+        Step::SayTo(open, "is anyone there", id(99)),
+        Step::SayTo(hider, "are you hiding too", hidden),
+        Step::SayTo(hider, "can you hear me from there", far),
+        Step::SayTo(hider, "you cannot see in", beside),
+        Step::SayTo(hider, "is anyone there", id(99)),
+    ]);
+    let got = speech_to(steps);
+    let told = |b: Id| -> Vec<(Option<u64>, Option<bool>)> {
+        got[&b].iter().map(|(_, n, t)| (*n, *t)).collect()
+    };
+    // The one in the open is heard by its partner in a conversation, whom it did not name, on every line.
+    assert_eq!(told(open), [(Some(1), Some(false)); 3], "{:?}", got[&open]);
+    assert_eq!(told(hider), [(Some(0), Some(false)); 4], "{:?}", got[&hider]);
 }

@@ -66,8 +66,10 @@ removal end to end (W7) and who may act (F6) are not here.
    A line said aloud to a named Soul records that Soul's body (field 5 of the event) and reaches it too when it is
    within the say's 5 m, member or not, and no other outsider (#8719); a shout to a named Soul keeps the shout's own
    reach, 12 m. The speaker's own copy says whether that Soul heard: the line reached it, in reach; not that its agent
-   has read it. Of a Soul hidden in a closed container, which still hears, that copy says nothing. A line said to what is
-   no body there is refused `say.to-not-a-body`, whatever it is.
+   has read it. Of a Soul hidden in a closed container, which still hears, that copy says "not heard" and counts nothing:
+   the answer it gives of one far off, kept out or not there, whether the speaker is hidden or not, so naming a Soul
+   never tells whether it hides (#8962). A line said to what is no body there is refused `say.to-not-a-body`, whatever
+   it is.
    A line said from inside a closed container (a Soul hiding in a wardrobe) is heard, of those who would hear it,
    only by the Souls that every closed container above the speaker shows its contents to, by the container's own
    `closed` audience rule as the log stands at that line: one who opened it hears, until it is shut or the speaker

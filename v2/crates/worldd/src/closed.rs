@@ -71,12 +71,16 @@ fn in_audience(f: &impl Facts, container: Id, rule: &Rule, soul: Id) -> bool {
     f.linked(container, ty, soul)
 }
 
+/// The most nodes a walk up a parent chain visits, the node it starts at counted. A parent chain is the tree's, so it
+/// ends; the bound only guards against a log that loops. A node more than this many deep is read as if nothing were
+/// above the last node visited: a closed container farther up is not counted (no world nests so deep).
+const MOST_ABOVE: usize = 4096;
+
 /// Whether `thing` is a closed container, or in one at any depth, whose rule's audience leaves out `soul`: every
-/// closed container on the way up counts.
+/// closed container on the way up counts, up to [`MOST_ABOVE`] nodes from `thing`.
 fn keeps_from(f: &impl Facts, thing: Id, soul: Id) -> bool {
-    // A parent chain is the tree's, so it ends; the bound only guards against a log that loops.
     std::iter::successors(Some(thing), |id| f.above(*id))
-        .take(4096)
+        .take(MOST_ABOVE)
         .any(|id| f.rule(id).is_some_and(|r| !in_audience(f, id, r, soul)))
 }
 
@@ -651,7 +655,7 @@ pub struct Inside {
 }
 
 /// The rule's facts as the log's reader has followed them. A body with two Souls by its links is nobody's: closed,
-/// never open, on a doubt.
+/// never open, on a doubt; so is a body in flight (#8962).
 impl Facts for Inside {
     fn above(&self, id: Id) -> Option<Id> {
         self.parent.get(&id).copied()
@@ -667,7 +671,9 @@ impl Facts for Inside {
     }
 
     fn soul_of(&self, id: Id) -> Id {
-        if !self.parent.contains_key(&id) {
+        // A body in flight, or under one, is no node of the tree until it lands, and the link naming its Soul left with
+        // it: nobody's, as the tree has it (#8962). An opener whose body is handed to another zone sees in no more.
+        if !self.parent.contains_key(&id) || self.in_flight(id) {
             return id;
         }
         let mut souls = self.far_ends(id, BODY_OF);
@@ -740,11 +746,22 @@ impl Inside {
                 .is_some_and(|up| !keeps_from(self, up, soul))
     }
 
-    /// How many nodes are between `node` (counted) and the closed container above it; `None` when none is.
+    /// Whether `node` is in a transfer's flight, or under the node that is: left, and not yet arrived, settled or
+    /// returned. Up to [`MOST_ABOVE`] nodes from `node` are asked.
+    fn in_flight(&self, node: Id) -> bool {
+        if self.transfers.is_empty() {
+            return false;
+        }
+        std::iter::successors(Some(node), |id| self.parent.get(id).copied())
+            .take(MOST_ABOVE)
+            .any(|at| self.transfers.values().any(|(n, _)| *n == at))
+    }
+
+    /// How many nodes are between `node` (counted) and the closed container above it; `None` when none is, or none
+    /// within [`MOST_ABOVE`] nodes.
     fn depth(&self, node: Id) -> Option<usize> {
         let mut at = node;
-        // A parent chain is the tree's, so it ends; the bound only guards against a log that loops.
-        for n in 1..=4096 {
+        for n in 1..=MOST_ABOVE {
             let p = *self.parent.get(&at)?;
             if self.containers.contains_key(&p) {
                 return Some(n);
@@ -1469,7 +1486,8 @@ mod tests {
     #[test]
     /// #8937: who a closed container shows a hidden body to follows its links as the log makes and ends them, and the
     /// log's reader answers as the tree does at every step. One looks in by its body, a second by its Soul; the first
-    /// stops; the first looks again and its body is removed; the hider steps out and hides again.
+    /// stops; the first looks again, its body leaves for another zone and comes back (#8962), and is removed; the
+    /// hider steps out and hides again.
     fn the_logs_reader_answers_who_sees_inside_as_the_tree_does_while_the_audience_changes() {
         let mut b = Both::new();
         let zone = b.h.zone;
@@ -1531,6 +1549,27 @@ mod tests {
             vec![link(id(33), "souls:opener", [crate_, first])],
         )]);
         b.agree(&all, "the first looks again");
+        assert!(b.inside.shows_to(hider, soul(2)));
+        // #8962: the first's body leaves for another zone and is in flight, not yet arrived: the tree holds it as no
+        // node, and its link to its Soul went with it, so its Soul sees in no more. The arrive is refused and the body
+        // comes back: its Soul sees in again.
+        let away = |n: u64| Id::new(Scope([0x62; 16]), n).unwrap();
+        let leave = TransferRec::Leave {
+            transfer: id(23),
+            node: first,
+            lineage: b.h.lineage,
+            zone: away(1),
+            pose: pose(away(2), None),
+        };
+        b.apply(vec![entry(first, Body::Transfer(leave))]);
+        b.agree(&all, "the first is in flight");
+        assert!(!b.inside.shows_to(hider, soul(2)), "in flight: nobody's");
+        let back = TransferRec::Return {
+            transfer: id(23),
+            reason: Name::new("souls:arrive-refused").unwrap(),
+        };
+        b.apply(vec![entry(zone, Body::Transfer(back))]);
+        b.agree(&all, "the first is back");
         assert!(b.inside.shows_to(hider, soul(2)));
         b.apply(vec![changes(first, vec![Change::Remove { node: first }])]);
         b.agree(&all, "the first is gone");

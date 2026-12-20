@@ -40,8 +40,9 @@
 //!    counts the others who heard it (`4: count`, [`replica::speech::HEARD_BY`]). #8719: a public line said to a
 //!    named Soul (the addressee its entry records, `replica::speech::addressee`) also reaches that Soul when it is
 //!    within the say's reach, member or not, and nobody else besides; the speaker's own copy then says whether it did
-//!    (`5: 1|0`, [`replica::speech::HEARD_TO`]), but for a Soul hidden in a closed container, of which it says nothing
-//!    and counts nothing. A private turn takes no addressee. An offer goes to the
+//!    (`5: 1|0`, [`replica::speech::HEARD_TO`]). Of a Soul hidden in a closed container it counts nothing and says
+//!    "not heard", as of one far off, kept out or not there, whether the speaker is hidden or not (#8962): naming a
+//!    Soul never tells whether it hides. A private turn takes no addressee. An offer goes to the
 //!    bodies asked, its answer to the asker, and its lapse to the bodies it names too
 //!    (`replica::activity::addressed`); an activity's join, start, leave, end and carry set-down
 //!    (`replica::activity::TO_MEMBERS`, 0.135) to its members wherever they stand: those it held as the entry was
@@ -1134,7 +1135,11 @@ impl Hub {
                         None => (hearers, to),
                         Some(about) => {
                             match self.heard_inside(speaker, about, &hearers, &written_for) {
-                                None => (BTreeSet::from([speaker]), None),
+                                // Its copy says the one it named did not hear, as any other's would (#8962).
+                                None => (
+                                    BTreeSet::from([speaker]),
+                                    to.map(|t| Named { added: false, ..t }),
+                                ),
                                 Some((heard, souls)) => {
                                     if !souls.is_empty() {
                                         let kept = said_to.iter().flat_map(|r| r.iter()).copied();
@@ -1192,12 +1197,13 @@ impl Hub {
         }
         for (bytes, hearers, readers, words, speaker, to) in &said {
             // The speaker's own copy counts the others who heard it (#5880), and says whether the Soul its line was
-            // said to heard it (#8719). Of one hidden from it that copy tells nothing: no field, and the count as if it
-            // had not been named. A node that is no body is always "not heard", wherever it is.
+            // said to heard it (#8719). Of one hidden in a closed container it says "not heard", and counts as if it
+            // had not been named: the same answer as for one far off, kept out or not there, so naming a Soul never
+            // tells whether it hides (#8962). A node that is no body is always "not heard", wherever it is.
             let unseen = u64::from(to.is_some_and(|t| t.hidden && t.added));
             let others =
                 speaker.map(|sp| hearers.len() as u64 - u64::from(hearers.contains(&sp)) - unseen);
-            let heard_to = to.filter(|t| !t.hidden).map(|t| hearers.contains(&t.node));
+            let heard_to = to.map(|t| !t.hidden && hearers.contains(&t.node));
             for s in self.subs.iter_mut().flatten() {
                 let hears = s.sees(readers)
                     && s.scopes
