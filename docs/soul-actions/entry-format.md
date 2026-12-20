@@ -726,7 +726,12 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   the form walks to is taken first when the act's own thing and the thing put, where the body does not carry them, are
   within reach from its stand point in the same way; else one they may be reached from beside, walked to at a spot that
   reaches them where the world finds one, and judged at the put; when there is none, the act is `out-of-reach` before
-  any walk, with the distance and what to bring nearer (#8799).
+  any walk, with the distance and what to bring nearer (#8799). An act on a thing inside a closed container the Soul
+  may not see in, or one that names such a thing or a place of one, is refused `thing-missing` before anything is
+  judged or walked, in the words a thing not in the world gets: the same near and far, with a way there or none, held
+  or not (#8878). A bare act word never tries, names or counts such a thing; a set-down (or a put that names a place)
+  by one, a crew's lift, take or goal naming one, and an activity proposed or offered at one get the same answer, as
+  does an id that never was (#8901).
   Anywhere a point, slot or value is expected, `{"arg": <name>}` uses an argument. Two more types are a **choice from
   the form's own closed list**, `of`: `field` (two or more of this kind's state fields, of one type) and `value` (two
   or more values). A `set` or a `state` need may name a field argument as its `field`, and a value argument as its
@@ -803,7 +808,15 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   SA-G3, [#2875](https://github.com/soulsimulation/soulsimulation/issues/2875)). A form that starts with a `take` naming no
   move (a cup's `take`) first walks to its thing, unless the body is already within reach; the hand step of a `take`
   or `put` naming no move lands only with its thing within reach of the body, else the run ends `out-of-reach` with
-  nothing moved ([#4086](https://github.com/soulsimulation/soulsimulation/issues/4086)).
+  nothing moved ([#4086](https://github.com/soulsimulation/soulsimulation/issues/4086)). A `take` of the form's own
+  thing is within reach only where an arm of the body gets to it from its shoulder, height included (the rule of a
+  hand's place: 950 mm from a shoulder 700 to 1450 mm over the feet for the standard 1.75 m build; a seated body's
+  shoulder 350 to 600 mm over its seat; a body in a standing place is measured as standing there; a lying body
+  rises; a body seated on a thing that moves is not measured, and takes as before), measured to the nearest `grip` point of the thing's
+  kind, else to its place: the body walks to a place to stand that reaches, judged at that place's height. Kept
+  short of that place it ends `out-of-reach`, the words naming the place; where no place reaches (the middle of a
+  wide top) the take is done as before, within 1.5 m, and counted (`takes.beyond_arm` in `health.json`)
+  ([#8860](https://github.com/soulsimulation/soulsimulation/issues/8860)).
 - **A timer is named by the form it starts.** Starting a timer replaces the thing's pending timer for the same form
   (Engine v2 T6 rule 15: the engine clears it, a clear being "fired or cancelled"; T5: it is due at a world time in
   microseconds). A crank lamp put out early and lit again goes dark at its new time, not by the earlier timer. A
@@ -826,7 +839,7 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   the bench, each a value or a value argument: a candle's shape and colour; T6's create carries its fields, and the check
   gate checks them against the made kind; `here` is loose on the ground by where the body stands when the form's steps
   are done, not where the source thing lay: the world finds a clear place for every piece the form makes at once, or
-  refuses the form `setdown.no-room` and nothing changes, and a kind walkers go round is not made `here` yet, #6520), `remove` (the actor, this thing or a `thing` argument; or `{"held": <kind>}`, every thing of that kind the actor holds in its hands, as the hand a card table dealt a Soul, given back when it leaves: holding none, it changes nothing and is never refused, as `unlink` from the actor already is, #8219; a Soul that leaves the thing another way, by walking off, rising by another act, going away or being retired, is left as the thing's own leave would leave it, its removes and passes included, #8297), `timer`, `transfer`,
+  refuses the form `setdown.no-room` and nothing changes, and a kind walkers go round is not made `here` yet, #6520), `remove` (the actor, this thing or a `thing` argument; or `{"held": <kind>}`, every thing of that kind the actor holds in its hands, as the hand a card table dealt a Soul, given back when it leaves: holding none, a leave changes nothing and stays always accepted, and any other form is refused `not_holding_kind` (`not-held` in the engine), as a `transfer` from what is held is, #8219, #8880; a Soul that leaves the thing another way, by walking off, rising by another act, going away or being retired, is left as the thing's own leave would leave it, its removes and passes included, #8297), `timer`, `transfer`,
   `draw`. The body's `pick_up` and `push` reparent a thing argument into a free hand (a push holds the thing while it
   moves), and its `put` sets a held one down `here` by a placement word and an anchor described by a selector; another
   body has no `motion`, so it is never picked up or pushed. `packages/form-rules/README.md` ("What a form does")

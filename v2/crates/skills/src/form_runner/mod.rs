@@ -35,8 +35,8 @@
 //!
 //! - **Amounts, take and put, make and remove** (F4, #2769). [`bind_effects_with`] binds a form's effects with its
 //!   thing arguments: a `transfer` of an amount between two things ([`Effect::Transfer`]), a thing made into a hand or
-//!   a slot ([`Effect::Make`]), a thing removed ([`Effect::Remove`]) and what the body holds of a kind removed, if it
-//!   holds any ([`Effect::RemoveHeld`], #8219). A `take` or `put` step is a hand step: it runs
+//!   a slot ([`Effect::Make`]), a thing removed ([`Effect::Remove`]) and what the body holds of a kind removed, refused
+//!   when it holds none but in a leave ([`Effect::RemoveHeld`], #8219, #8880). A `take` or `put` step is a hand step: it runs
 //!   its move like a `move` step, and its contact is the instant of B4's transfer of the thing into a free hand or into
 //!   a slot of the node ([`Effect::Take`], [`Effect::Put`]). The world works each out against the tree (`sim::forms`).
 //!
@@ -948,11 +948,16 @@ pub enum Effect {
     /// Thing `what` removed: the node itself, one it contains or one the body holds (F4).
     Remove { what: Of },
     /// Every thing of kind `kind` the body holds removed (`"what": {"held": <kind>}`, #8219): what the actor holds of a
-    /// kind, if it holds any. Holding none changes nothing and is never refused, as an `unlink` of the actor's own link
-    /// that it does not hold: a leave that takes a held thing away stays always accepted.
+    /// kind. Holding none is refused `not-held` (#8880), as for [`Effect::TransferHeld`], but never in a leave
+    /// (`leave`: the form takes the actor out of one role): there it changes nothing, so a leave that takes a held thing
+    /// away stays always accepted.
     /// A thing that still holds some of a field in `moved` is kept (#8854): the fields this form moves out of what the
     /// body holds of the kind ([`Effect::TransferHeld`]), so what did not fit is never removed with it.
-    RemoveHeld { kind: Name, moved: Vec<Name> },
+    RemoveHeld {
+        kind: Name,
+        moved: Vec<Name>,
+        leave: bool,
+    },
     /// A `take` step's transfer (B4's, at its contact): `what` into a free hand of the body.
     Take { what: Of },
     /// A `put` step's transfer (B4's, at its contact): `what`, held by the body, into slot `slot` of the node, or of
@@ -1513,6 +1518,7 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                 Some(k) => Effect::RemoveHeld {
                     kind: a_name(text(Some(k), "remove.what.held")?)?,
                     moved: moved_out_of_held(effects, k)?,
+                    leave: leaves_one_role(entry, effects),
                 },
                 None => Effect::Remove {
                     what: of(e.get("what"), args)?,
@@ -2400,6 +2406,61 @@ pub struct Runner {
     words: Option<(Name, String)>,
     /// Its hand step puts something and takes nothing ([`Runner::puts`]).
     puts: bool,
+    /// Its hand step takes the run's own thing ([`Runner::puts`], #8860): the thing is taken only from where an arm
+    /// of the body reaches it, while the world finds a place to stand that does.
+    takes: bool,
+    /// Which plan of the approach before such a take is asked for ([`ArmPlan`]).
+    arm: ArmPlan,
+    /// How the body was held in a place of a thing when the run began ([`Runner::held`], #8860).
+    held: replica::host::Held,
+    /// The place the world's plan of that approach ended at, from which an arm of this body reaches the thing (µm,
+    /// the frame of the floor the body stood on): what a take refused short of it names.
+    stand: Option<Vec3>,
+}
+
+/// The plans of an approach before a take, in the order they are asked for (#8860): within the distance the arm
+/// allows at the height the body stands at; within the reach given (the same for the height of the place the first
+/// plan ended at, a deck or a step); and, no place reaching, as far off as a take's approach went before
+/// ([`HAND_REACH`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArmPlan {
+    Here,
+    At(i64),
+    Wide,
+}
+
+/// How much less than the arm allows the walk's reach to its thing is, when the plan of an approach before a take
+/// is asked for: the walk ends within [`crate::route::AT_SPOT`] of its place.
+const ARM_SPARE: i64 = crate::route::AT_SPOT;
+
+/// The least reach an approach before a take is planned with by the arm, µm: under it the plan is as it was before.
+const ARM_LEAST: i64 = 100_000;
+
+/// Why a hand does not get to `thing` from where the body stands, by its arm (#8860): how far its shoulder is from
+/// the nearest point the thing is held by, and its arm, µm; and the place the world's plan found, from which a body
+/// of this size reaches it. The words claim no route to that place.
+pub fn out_of_arm(thing: Id, reach: &replica::host::HandReach, stand: [i64; 2]) -> String {
+    format!(
+        "{} mm from the shoulder to {} from where the body stands, an arm reaches {} mm; a body of this size reaches \
+         it from ({}, {}) mm; next: stand there, then ask again",
+        (reach.gap + 999) / 1_000,
+        replica::world_model::show(thing),
+        reach.arm / 1_000,
+        stand[0] / 1_000,
+        stand[1] / 1_000,
+    )
+}
+
+/// The words of a refusal `out-of-reach` of a body a moving thing carries (#8915), and a next step a rider can take,
+/// which is no walk. No distance and no stop: the world measures a rider from its place's own point on the thing,
+/// wherever the thing has carried it. The thing is named only where its Soul may be told where it is (`told`,
+/// [`Host::reach_told`]), never a thing kept from it in a closed container.
+pub fn out_of_ride(thing: Id, told: bool) -> String {
+    let words = "not within reach of the place the body rides in; next: get off, then ask again";
+    match told {
+        true => format!("{} is {words}", replica::world_model::show(thing)),
+        false => words.to_owned(),
+    }
 }
 
 impl Runner {
@@ -2464,14 +2525,26 @@ impl Runner {
             makes: Vec::new(),
             places: None,
             puts: false,
+            takes: false,
+            arm: ArmPlan::Here,
+            held: replica::host::Held::default(),
+            stand: None,
         }
     }
 
-    /// Reads from the form's effects whether its hand step is a put alone, for the words of one out of reach (#8799).
+    /// Reads from the form's effects whether its hand step is a put alone, for the words of one out of reach (#8799),
+    /// and whether it takes the run's own thing, which an arm must reach (#8860).
+    /// Says how the body is held in a place of a thing as the run begins (#8860): by it the world measures its arm
+    /// while it is still there.
+    pub fn held(&mut self, held: replica::host::Held) {
+        self.held = held;
+    }
+
     pub fn puts(&mut self, effects: &[Effect]) {
         let any = |f: fn(&Effect) -> bool| effects.iter().any(f);
         self.puts =
             any(|e| matches!(e, Effect::Put { .. })) && !any(|e| matches!(e, Effect::Take { .. }));
+        self.takes = any(|e| matches!(e, Effect::Take { what: Of::This }));
     }
 
     /// The kinds the form makes `here`, in its effects' order (#6520). With any, the effect's instant is when the
@@ -2621,13 +2694,50 @@ impl Runner {
             Step::WalkTo {
                 at, on, approach, ..
             } => {
-                // An approach to a hand step's thing is not walked by a body already within reach of it (#4086).
-                if approach
-                    && matches!(self.steps.get(self.at + 1), Some(Step::Hand))
-                    && host.within_reach(self.node) == Some(true)
+                // An approach to a hand step's thing is not walked by a body already within reach of it (#4086): of
+                // a thing it takes, within its arm (#8860), where the world measures that.
+                let to_hand = approach && matches!(self.steps.get(self.at + 1), Some(Step::Hand));
+                let arm = (to_hand && self.takes)
+                    .then(|| host.hand_reach(self.node, None, self.held))
+                    .flatten();
+                if to_hand
+                    && arm.map_or_else(
+                        || host.within_reach(self.node) == Some(true),
+                        |r| r.reaches(0),
+                    )
                 {
                     self.planning = false;
                     return self.advance(host);
+                }
+                // #8915: a body a moving thing carries walks nowhere: its legs are its place's, and only that thing's
+                // own forms take it out. A thing its hand is to reach that the world does not say is within reach
+                // (out of it, or not measured) ends the run `out-of-reach`, with a rider's next step, never a walk its
+                // place refuses `resource-held`. Only while it still rides: not after a rise or a sit of this stage.
+                if to_hand
+                    && self.held == replica::host::Held::Riding
+                    && !self.steps[..self.at]
+                        .iter()
+                        .any(|s| matches!(s, Step::Rise | Step::Sit { .. }))
+                {
+                    self.planning = false;
+                    let words = out_of_ride(self.node, host.reach_told(self.node).is_some());
+                    return self.end_saying(host, name("out-of-reach"), words);
+                }
+                // The reach the arm allows the walk (#8860): from how far across the floor it gets to the thing's
+                // hold, less what the hold is off the thing's own place, which the walk goes to, and where a walk
+                // ends about its place. Where that is no distance to plan by, the approach is planned as before.
+                let by_arm = |r: &replica::host::HandReach| {
+                    r.across
+                        .map(|a| a.saturating_sub(r.off).saturating_sub(ARM_SPARE))
+                        .filter(|a| *a >= ARM_LEAST)
+                };
+                let arm_reach = match (self.arm, &arm) {
+                    (ArmPlan::Here, Some(r)) => by_arm(r),
+                    (ArmPlan::At(reach), Some(_)) => Some(reach),
+                    _ => None,
+                };
+                if arm_reach.is_none() {
+                    self.arm = ArmPlan::Wide;
                 }
                 // A thing argument's place is read now, at the step's start (F14).
                 let Some(node) = host.read(on.unwrap_or(self.node)) else {
@@ -2650,6 +2760,8 @@ impl Runner {
                     _ => REACH,
                 }
                 .saturating_add(host.reach_more().max(0));
+                // An arm reaches from the shoulder: the body's class adds nothing to it (as for a hand's place).
+                let reach = arm_reach.unwrap_or(reach);
                 let plan = node.parent.map_or(replica::host::WalkPlan::Unplanned, |p| {
                     host.plan_walk(self.at, p, to, reach)
                 });
@@ -2660,6 +2772,49 @@ impl Runner {
                 // No way to the point: the step after an approach is tried from here, and judges its own reach. An
                 // approach with no step after it (a role's join, #7914) has none to judge it: it ends as a walk does.
                 let tried = approach && self.steps.get(self.at + 1).is_some();
+                // #8860: the plan by the arm is kept when the place it ends at reaches the thing, judged there at
+                // that place's own height. One that ends on another level (a deck, a step) is asked once more by
+                // the arm's distance at that height; then, or with no place or no way, the approach is planned as it
+                // was before, and the take is judged where the walk ends. A walk across a link is judged past it.
+                self.stand = None;
+                if arm_reach.is_some() {
+                    use replica::host::WalkPlan;
+                    let end = match &plan {
+                        WalkPlan::Pending => {
+                            self.planning = true;
+                            return Next::Planning;
+                        }
+                        WalkPlan::Legs(l) if l.iter().any(|(_, link)| link.is_some()) => None,
+                        WalkPlan::Legs(l) => Some(l.last().map(|(to, _)| *to)),
+                        _ => Some(None),
+                    };
+                    if let Some(end) = end {
+                        let at_end = end.and_then(|e| {
+                            Some((e, host.hand_reach(self.node, Some(e), self.held)?))
+                        });
+                        match at_end {
+                            Some((e, r)) if r.reaches(ARM_SPARE) => self.stand = Some(e),
+                            other => {
+                                // A place on another level is asked again by the arm's distance at its height;
+                                // one on the body's own level within half of it, so that a place near the walk's
+                                // aim, itself short of the thing, is within the whole.
+                                let level = |r: &replica::host::HandReach| {
+                                    arm.is_some_and(|a| a.across == r.across)
+                                };
+                                let next = other
+                                    .filter(|_| self.arm == ArmPlan::Here)
+                                    .and_then(|(_, r)| {
+                                        Some(by_arm(&r)? / if level(&r) { 2 } else { 1 })
+                                    })
+                                    .filter(|next| *next >= ARM_LEAST && Some(*next) != arm_reach);
+                                self.arm = next.map_or(ArmPlan::Wide, ArmPlan::At);
+                                // Still this step's plan: its deadline stands.
+                                self.planning = true;
+                                return self.begin(host);
+                            }
+                        }
+                    }
+                }
                 let legs = match plan {
                     replica::host::WalkPlan::Pending => {
                         self.planning = true;
@@ -2697,6 +2852,7 @@ impl Runner {
                     }],
                 };
                 self.planning = false;
+                self.arm = ArmPlan::Here;
                 let mut walk = Route::new(legs, self.limits.speed, self.limits.tick);
                 // A walk right before a move ends on the point the move is reached from, as a walk to a granted
                 // standing spot does (0.135 E20): AT_GOAL short of it, the move's point can be out of its reach.
@@ -2761,6 +2917,34 @@ impl Runner {
                         None => self.end(host, how),
                     };
                 }
+                // #8860: a thing is taken only from where an arm of the body reaches it. A body the walk left short
+                // of the place the world's plan found (somebody stands there, a crowd) is refused, with that place
+                // as its next step. Where the plan found no place that reaches, the take is done as before, and
+                // counted.
+                if self.takes
+                    && let Some(r) = host.hand_reach(self.node, None, self.held)
+                    && !r.reaches(0)
+                {
+                    let stand = self.stand.take().filter(|s| {
+                        host.hand_reach(self.node, Some(*s), self.held)
+                            .is_some_and(|r| r.reaches(ARM_SPARE))
+                    });
+                    match stand.and_then(|s| host.stand_told(s)) {
+                        Some(stand) => {
+                            let words = out_of_arm(self.node, &r, stand.plan);
+                            return self.end_saying(host, name("out-of-reach"), words);
+                        }
+                        None => host.took_beyond_arm(),
+                    }
+                } else if self.takes
+                    && self.held == replica::host::Held::Riding
+                    && host
+                        .hand_reach(self.node, None, replica::host::Held::Seated)
+                        .is_some_and(|r| !r.reaches(0))
+                {
+                    // A body a moving thing carries gets no rise, so its take is done as before, and counted.
+                    host.took_beyond_arm();
+                }
                 if self.hand == Some(self.at) {
                     self.effect_now();
                 }
@@ -2795,6 +2979,7 @@ impl Runner {
     fn advance(&mut self, host: &mut dyn Host) -> Next {
         self.at += 1;
         self.again = false;
+        self.arm = ArmPlan::Here;
         self.begin(host)
     }
 

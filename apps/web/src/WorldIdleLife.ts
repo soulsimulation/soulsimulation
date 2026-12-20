@@ -12,7 +12,13 @@ export type IdleSoul={id:string;root:THREE.Object3D|null;p:readonly [number,numb
   /** Native palms own the complete supporting chain, including torso breathing. */
   contactOwned?:boolean;
   /** The body is in a seat, whatever gesture it plays (P5e D4); without it, `sit` in the activity says so. */
-  seated?:boolean};
+  seated?:boolean;
+  /** #8876: the world says a hand of the body touches a place now (its `handAt` or `otherAt`): reaching for a thing, putting
+   *  it down. Contact comes first: idle life leaves the bones that carry the arms alone meanwhile (CONTACT_FADE). */
+  handContact?:boolean};
+/** #8876: seconds over which idle life lets go of the bones that carry the arms when a hand of the body comes to touch a
+ *  place, and takes them up again after: no step in one frame, and gone well before the hand arrives (a reach takes 0.4 s). */
+export const CONTACT_FADE=.2;
 type Bones={head?:THREE.Object3D;torso?:THREE.Object3D;hips?:THREE.Object3D;abdomen?:THREE.Object3D};
 const RIGID=/walk|run|swim|tread|wade|sleep|lie|prone|climb|carry|ride|dance/;
 /** Hash a Soul id to a stable phase in [0,1). */
@@ -50,6 +56,8 @@ export class WorldIdleLife{
  private look=new Map<string,number>();
  private bodyLook=new Map<string,number>();
  private lift=new Map<string,number>();
+ /** #8876: how much of its arm-carrying motion (breathing, turn, weight shift, the chest's share of a look) a body has, 0–1. */
+ private free=new Map<string,number>();
  private saved:{o:THREE.Object3D;q:THREE.Quaternion}[]=[];
  private axis=new THREE.Vector3();
  private find(root:THREE.Object3D):Bones{let b=this.bones.get(root);if(b)return b;b={};
@@ -59,9 +67,12 @@ export class WorldIdleLife{
  /** Call once per frame after people are posed and before renderer.render. */
  apply(souls:readonly IdleSoul[],seconds:number,dt:number,reducedMotion=false){
   const k=1-Math.exp(-3*Math.max(0,Math.min(.1,dt)));
+  const fade=Math.max(0,Math.min(.1,dt))/CONTACT_FADE;
   for(const s of souls){if(!s.root||s.offscreen||s.contactOwned)continue;const b=this.find(s.root),ph=phaseOf(s.id),rigid=RIGID.test(s.activity),amp=reducedMotion?.4:1;
+   // #8876: while a hand touches a place the world names, what moves the arms fades out; the head still looks round
+   const w=Math.max(0,Math.min(1,(this.free.get(s.id)??1)+(s.handContact?-fade:fade)));if(w<1)this.free.set(s.id,w);else this.free.delete(s.id);
    // Breathing: everyone, always (gentle torso pitch, ~4.5 s, per-Soul phase).
-   if(b.torso){this.keep(b.torso);this.axis.set(-Math.sin(s.yaw),0,Math.cos(s.yaw));turn(b.torso,this.axis,.018*amp*Math.sin(seconds*2*Math.PI/(4.2+ph)+ph*6.28));}
+   if(b.torso&&w>0){this.keep(b.torso);this.axis.set(-Math.sin(s.yaw),0,Math.cos(s.yaw));turn(b.torso,this.axis,w*.018*amp*Math.sin(seconds*2*Math.PI/(4.2+ph)+ph*6.28));}
    if(rigid){this.look.delete(s.id);this.bodyLook.delete(s.id);this.lift.delete(s.id);continue;}
    const seated=s.seated??s.activity==='sit';
    // A current conversation selects real peers instead of an unrelated nearest passer-by.
@@ -69,11 +80,12 @@ export class WorldIdleLife{
    const target=s.attention?.length?souls.find(o=>s.attention!.includes(o.id)&&o.id!==s.id&&Math.abs(o.p[1]-s.p[1])<.75&&Math.hypot(o.p[0]-s.p[0],o.p[2]-s.p[2])<=8):null;
    const wrap=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a));
    const want=target&&/^(idle|stand|talk|wait)$/.test(s.activity)?wrap(Math.atan2(target.p[2]-s.p[2],target.p[0]-s.p[0])-s.yaw):0;
-   const standing=/^(idle|stand|talk|wait)$/.test(s.activity),bodyCur=this.bodyLook.get(s.id)??0,bodyNext=standing?wrap(bodyCur+wrap(want-bodyCur)*k):0;if(standing)this.bodyLook.set(s.id,bodyNext);else this.bodyLook.delete(s.id);
-   if(Math.abs(bodyNext)>.0001){this.keep(s.root);if(s.root.parent)turn(s.root,UP,-bodyNext);else s.root.rotateOnWorldAxis(UP,-bodyNext);}
-   const looking={...s,yaw:s.yaw+bodyNext};
+   // #8876: a body whose hand touches a place keeps the turn it had (fading out), and goes on from it when the hand is free
+   const standing=/^(idle|stand|talk|wait)$/.test(s.activity),bodyCur=this.bodyLook.get(s.id)??0,bodyNext=s.handContact?bodyCur:standing?wrap(bodyCur+wrap(want-bodyCur)*k):0;if(standing||s.handContact&&bodyCur)this.bodyLook.set(s.id,bodyNext);else this.bodyLook.delete(s.id);
+   const bodyTurn=bodyNext*w;if(Math.abs(bodyTurn)>.0001){this.keep(s.root);if(s.root.parent)turn(s.root,UP,-bodyTurn);else s.root.rotateOnWorldAxis(UP,-bodyTurn);}
+   const looking={...s,yaw:s.yaw+bodyTurn};
    // Weight shift while standing/sitting: slow hips roll about the facing axis.
-   const hipsBone=b.hips??b.abdomen;if(hipsBone&&!(s.seated??/sit/.test(s.activity))){this.keep(hipsBone);this.axis.set(Math.cos(s.yaw),0,Math.sin(s.yaw));turn(hipsBone,this.axis,.035*amp*Math.sin(seconds*2*Math.PI/(9+ph*4)+ph*3.1));}
+   const hipsBone=b.hips??b.abdomen;if(hipsBone&&w>0&&!(s.seated??/sit/.test(s.activity))){this.keep(hipsBone);this.axis.set(Math.cos(s.yaw),0,Math.sin(s.yaw));turn(hipsBone,this.axis,w*.035*amp*Math.sin(seconds*2*Math.PI/(9+ph*4)+ph*3.1));}
    // Seated bodies keep their assigned forward unless real conversation attention selects a peer, or a Soul stands in
    // front of them facing them (a speaker): then they watch it.
    // Other bodies keep nearest-neighbour attention, except a pointing Soul (it looks where it points); all retain small
@@ -81,16 +93,16 @@ export class WorldIdleLife{
    if(b.head){this.keep(b.head);const faced=seated&&!s.attention?.length?facedBy(s,souls):null;
     const pointing=s.activity==='point',chosen=pointing||(seated&&!s.attention?.length)?null:lookChoice(looking,souls);
     const want=(pointing?0:seated&&!s.attention?.length?(faced?.yaw??0):chosen!.yaw)+(.12*Math.sin(seconds*.37+ph*9)),cur=this.look.get(s.id)??0,next=cur+(want-cur)*k;this.look.set(s.id,next);
-    turn(b.head,UP,-next*.8);if(b.torso){turn(b.torso,UP,-next*.2);}
+    turn(b.head,UP,-next*.8);if(b.torso&&w>0){turn(b.torso,UP,-next*.2*w);}
     // the lift follows the Soul the yaw turned to; a pointing Soul looks where it points (humans.ts), unlifted
     const liftWant=!seated||pointing?0:faced?faced.lift:s.attention?.length&&chosen?.soul?liftTo(s,chosen.soul):0,liftCur=this.lift.get(s.id)??0,liftNext=liftCur+(liftWant-liftCur)*k;
     if(Math.abs(liftNext)>1e-6){this.lift.set(s.id,liftNext);this.axis.set(-Math.sin(s.yaw+next),0,Math.cos(s.yaw+next));turn(b.head,this.axis,liftNext);}else this.lift.delete(s.id);
-    if(s.speaking){this.axis.set(-Math.sin(s.yaw),0,Math.cos(s.yaw));turn(b.head,this.axis,.07*amp*Math.sin(seconds*5.3+ph*4));if(b.torso)turn(b.torso,UP,.05*amp*Math.sin(seconds*1.7+ph));}}
+    if(s.speaking){this.axis.set(-Math.sin(s.yaw),0,Math.cos(s.yaw));turn(b.head,this.axis,.07*amp*Math.sin(seconds*5.3+ph*4));if(b.torso&&w>0)turn(b.torso,UP,w*.05*amp*Math.sin(seconds*1.7+ph));}}
   }
  }
  /** Undo this frame's offsets (call right after renderer.render). */
  restore(){for(let i=this.saved.length-1;i>=0;i--){const {o,q}=this.saved[i];o.quaternion.copy(q);}this.saved.length=0;}
- forget(ids:ReadonlySet<string>){for(const id of this.look.keys())if(!ids.has(id))this.look.delete(id);for(const id of this.bodyLook.keys())if(!ids.has(id))this.bodyLook.delete(id);for(const id of this.lift.keys())if(!ids.has(id))this.lift.delete(id);}
+ forget(ids:ReadonlySet<string>){for(const id of this.look.keys())if(!ids.has(id))this.look.delete(id);for(const id of this.bodyLook.keys())if(!ids.has(id))this.bodyLook.delete(id);for(const id of this.lift.keys())if(!ids.has(id))this.lift.delete(id);for(const id of this.free.keys())if(!ids.has(id))this.free.delete(id);}
 }
 
 /** Recent real conversation membership supplies undrawn attention targets. No speech/physics is inferred. */

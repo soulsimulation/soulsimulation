@@ -1388,7 +1388,12 @@ fn a5759_a_listener_away_too_long_stands_up_and_frees_its_seat() {
         "standing on the ground"
     );
     assert!(stood.y.abs() <= 10_000, "on the ground: y {}", stood.y);
-    assert!(off <= 1_000_000, "beside its seat: {off} µm");
+    // #8853: it stands a walk's room (560 mm) past the seat's stand point, clear of the seat for the next one: 1,114 mm
+    // from the seat here (on the stand point, 554 mm, before).
+    assert!(
+        (1_000_000..=1_200_000).contains(&off),
+        "beside its seat, clear of it: {off} µm"
+    );
     assert_eq!(listeners(&r, hall_lecture()), 0, "its listener link ended");
 
     // The next Soul takes the seat.
