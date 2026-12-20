@@ -2452,14 +2452,21 @@ pub fn out_of_arm(thing: Id, reach: &replica::host::HandReach, stand: [i64; 2]) 
 }
 
 /// The words of a refusal `out-of-reach` of a body a moving thing carries (#8915), and a next step a rider can take,
-/// which is no walk. No distance and no stop: the world measures a rider from its place's own point on the thing,
-/// wherever the thing has carried it. The thing is named only where its Soul may be told where it is (`told`,
-/// [`Host::reach_told`]), never a thing kept from it in a closed container.
-pub fn out_of_ride(thing: Id, told: bool) -> String {
-    let words = "not within reach of the place the body rides in; next: get off, then ask again";
+/// which is no walk. Where the world tells how far the thing is from where the body rides now and how far a hand
+/// reaches (`told`, [`Host::reach_told`]: a rider is measured where its seat is now, #8917), the thing is named with
+/// both, and the rider may wait for a stop where it is within reach. Nothing is named where it does not, never a thing
+/// kept from the Soul in a closed container.
+pub fn out_of_ride(thing: Id, told: Option<(i64, i64)>) -> String {
     match told {
-        true => format!("{} is {words}", replica::world_model::show(thing)),
-        false => words.to_owned(),
+        Some((gap, reach)) => format!(
+            "{} mm to {} from the place the body rides in, reach {} mm; next: wait for a stop where it is within \
+             reach, or get off, then ask again",
+            (gap + 999) / 1_000,
+            replica::world_model::show(thing),
+            reach / 1_000,
+        ),
+        None => "not within reach of the place the body rides in; next: get off, then ask again"
+            .to_owned(),
     }
 }
 
@@ -2720,7 +2727,7 @@ impl Runner {
                         .any(|s| matches!(s, Step::Rise | Step::Sit { .. }))
                 {
                     self.planning = false;
-                    let words = out_of_ride(self.node, host.reach_told(self.node).is_some());
+                    let words = out_of_ride(self.node, host.reach_told(self.node));
                     return self.end_saying(host, name("out-of-reach"), words);
                 }
                 // The reach the arm allows the walk (#8860): from how far across the floor it gets to the thing's
