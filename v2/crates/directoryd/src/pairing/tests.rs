@@ -4553,12 +4553,12 @@ fn i9081_an_imported_resident_is_in_its_worlds_view_token_alone() {
     };
     assert_eq!(
         owned("world-a"),
-        [grant.clone()],
+        std::slice::from_ref(&grant),
         "the resident, in its world"
     );
     assert_eq!(
         owned("world-b"),
-        [paired.clone()],
+        std::slice::from_ref(&paired),
         "the paired Soul alone, in its world"
     );
 }
