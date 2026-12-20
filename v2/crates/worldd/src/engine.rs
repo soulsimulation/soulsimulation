@@ -44,9 +44,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use replica::activity::ActivityKind;
-use replica::effects::{Actor, Cause, Effect, Header, Refusal, read_id};
+use replica::effects::{Actor, Cause, Effect, Header, Refusal, Told, read_id};
 use replica::encode::{Name, Value};
 use replica::ids::{Id, Minter, Scope};
+use replica::intents::Stand;
 use replica::moves::{Effector, Move};
 use replica::pose::Vec3;
 use replica::rules::json::Value as Json;
@@ -55,7 +56,7 @@ use replica::tree::{Handle, Rules, Tree};
 use replica::world_model::plain;
 use replica::world_model::show;
 use sim::activity::carry::grips::{self, Grip, Holds};
-use sim::activity::carry::{Carry, Fixed, Load, turn};
+use sim::activity::carry::{Carry, Fixed, Holder, Load, NoLift, OffGrip, turn};
 use sim::activity::{Activities, Ask};
 use sim::controller::Controller;
 use sim::moves::{Moves, Reach};
@@ -699,6 +700,9 @@ pub struct Engine {
     held_boxes: BTreeSet<String>,
     /// #7136: the kinds whose entry states a load, grips or a raise that does not read, each its `entry.unread`.
     unread: BTreeMap<String, Refusal>,
+    /// #8935: the kinds [`held_in_hands`] filled, of the engine's rules and of its activities' rules in that order:
+    /// cleared and read again at each [`Engine::update_loads`].
+    held_filled: [BTreeSet<String>; 2],
     /// Each load's grips by its entry's point names, by plain kind (#5067, [`grips::grips_of`]).
     grips: BTreeMap<String, Vec<Grip>>,
     /// The parts that are raised about a foot, by plain kind (#5067, `sim::activity::carry::raise::Spec`), and each
@@ -866,6 +870,9 @@ pub struct Engine {
     set_down: BTreeSet<Id>,
     /// #5665: the crew whose mark the act now running cleared, and its entries' place in the activities' stream.
     unmarked: Option<(Id, usize, usize)>,
+    /// #8833: the place to stand the act now running named as it was refused, on its way out with that refusal
+    /// ([`Engine::act_told`]). Empty between acts.
+    told: Option<Box<replica::effects::Place>>,
 }
 
 /// A lifted carry's front walking (moving-group rule 3): its body, its walk, and where that walk turns the crew: the
@@ -1009,7 +1016,20 @@ pub struct Stated {
 /// #8867: each kind of `kinds` that says no hands takes the hands its entry's `motion` says, by full name or plain.
 /// A kind a world imported carries no section 18 in its line, so a two-handed thing counted as one in the hands
 /// it filled while the form's needs, which read the entry, counted two.
-fn held_in_hands(kinds: &mut BTreeMap<String, replica::world_model::Kind>, entries: &Json) {
+///
+/// #8935: `filled` names the kinds an earlier call filled; each is cleared first and read again from `entries` as they
+/// are now, so a changed entry is followed (one that no longer says how it is held leaves its kind saying none), and
+/// a kind whose own line says its hands is never touched.
+fn held_in_hands(
+    kinds: &mut BTreeMap<String, replica::world_model::Kind>,
+    entries: &Json,
+    filled: &mut BTreeSet<String>,
+) {
+    for name in std::mem::take(filled) {
+        if let Some(k) = kinds.get_mut(&name) {
+            k.hands = None;
+        }
+    }
     for (name, kind) in kinds.iter_mut().filter(|(_, k)| k.hands.is_none()) {
         let how = entries
             .get(name)
@@ -1022,6 +1042,9 @@ fn held_in_hands(kinds: &mut BTreeMap<String, replica::world_model::Kind>, entri
             Some("two_hands") => Some(2),
             _ => None,
         };
+        if kind.hands.is_some() {
+            filled.insert(name.clone());
+        }
     }
 }
 
@@ -1908,6 +1931,52 @@ fn feet(m: &sim::mover::Body) -> Option<Vec3> {
     Some(at)
 }
 
+/// #8833: a crew's refusal as its asker is answered it. A carrier out of reach of its grip ([`OffGrip`]) is told
+/// where to stand in the words, as before, and as a fact too, the place on the floor the crew stands on (`ground`)
+/// at that carrier's own height, when the carrier is the one that asks: `asker`, its body and the open ground, on
+/// which the words give the plan alone. Another member's place is no step of the asker's, so it stays words. The
+/// ends and the sides are each carrier's body and where it stands; `about` is the load.
+fn grip_told(
+    n: NoLift,
+    ground: Id,
+    ((front, f), (back, k)): ((Id, Vec3), (Id, Vec3)),
+    sides: &[(Id, Vec3)],
+    about: Id,
+    asker: Option<(Id, Id)>,
+) -> Told {
+    let o = match n {
+        NoLift::Refused(r) => return Told::from(r),
+        NoLift::OffGrip(o) => o,
+    };
+    let (who, y) = match o.who {
+        Holder::Front => (front, f.y),
+        Holder::Back => (back, k.y),
+        Holder::Side(b) => (b, sides.iter().find(|s| s.0 == b).map_or(f.y, |s| s.1.y)),
+    };
+    let stand = Stand {
+        on: ground,
+        at: [o.to[0], y, o.to[1]],
+        again: true,
+        carried: false,
+    };
+    let open = asker.is_none_or(|(_, open)| open == ground);
+    let told = Told::at(
+        o.name,
+        &format!("{}; next: ", o.words),
+        (stand, open),
+        "",
+        "stand nearer to that grip, then ask again",
+        Some(about),
+    );
+    if asker.is_some_and(|(body, _)| body == who) {
+        told
+    } else {
+        // The words alone, as before, with no hiding check: safe only because a grip is measured only on a load that
+        // is a child of the floor its carriers stand on (the lift refuses any other first, naming no place).
+        Told::from(told.refusal)
+    }
+}
+
 fn stands(c: &Controller, body: Id) -> R<(Id, Vec3)> {
     c.body(body)
         .and_then(|m| Some((sim::index::place_of(m).0, feet(m)?)))
@@ -1992,8 +2061,9 @@ impl Engine {
     }
 
     fn update_loads(&mut self, entries: &Arc<Json>, stated: Stated) {
-        for rules in [&mut self.rules, &mut self.activities.rules] {
-            held_in_hands(&mut rules.kinds, entries);
+        let rules = [&mut self.rules, &mut self.activities.rules];
+        for (rules, filled) in rules.into_iter().zip(self.held_filled.iter_mut()) {
+            held_in_hands(&mut rules.kinds, entries, filled);
         }
         self.entries = Arc::clone(entries);
         self.held_boxes = crate::assembly::held_box_kinds(entries);
@@ -2258,6 +2328,7 @@ impl Engine {
             loads: BTreeMap::new(),
             held_boxes: BTreeSet::new(),
             unread: BTreeMap::new(),
+            held_filled: Default::default(),
             grips: BTreeMap::new(),
             set_sides: BTreeMap::new(),
             set_held: BTreeMap::new(),
@@ -2316,6 +2387,7 @@ impl Engine {
             ready: BTreeSet::new(),
             set_down: BTreeSet::new(),
             unmarked: None,
+            told: None,
         }
     }
 
@@ -2650,6 +2722,8 @@ impl Engine {
         let kinds = self.kinds.clone();
         self.activities =
             Activities::restore(self.header.clone(), self.rules.clone(), kinds, live, c)?;
+        // #8935: the activities' rules are now a copy of the engine's, with the hands `held_in_hands` filled there.
+        self.held_filled[1] = self.held_filled[0].clone();
         // #6370: an activity that could not take its claims again ends alone at the first tick; a node that did not
         // read is left in the tree, its linked members let go from the first tick as from a withdrawn kind's (#7728,
         // [`Engine::withdraw_members`]). Each is named here.
@@ -2703,12 +2777,32 @@ impl Engine {
         a: &Act,
         now: Micros,
     ) -> R<()> {
+        self.act_told(live, c, slots, town, a, now)
+            .map_err(Told::words_only)
+    }
+
+    /// [`Engine::act`] for the one who answers the act's Soul (#8833): a refusal that names a place to stand carries
+    /// it as a value beside its words.
+    pub fn act_told(
+        &mut self,
+        live: &Tree,
+        c: &mut Controller,
+        slots: &mut Slots,
+        town: &sim::walk::town::Town,
+        a: &Act,
+        now: Micros,
+    ) -> Result<(), Told> {
         // A leave reads the memberships and the whole pending-leave field. Earlier acts may
         // already have changed both this tick, including rows awaiting their answer context.
         let current = (a.verb == Verb::Leave && !self.out.is_empty())
             .then(|| self.member_tree(live))
             .transpose()?;
+        self.told = None;
         let r = self.act_on(current.as_ref().unwrap_or(live), c, slots, town, a, now);
+        // #8833: the place to stand this act's own refusal named, if it named one: made as it was refused, and gone
+        // with this call.
+        let place = self.told.take();
+        let r = r.map_err(|refusal| Told { refusal, place });
         if let Some((crew, from, to)) = self.unmarked.take()
             && r.is_err()
         {
@@ -3817,7 +3911,7 @@ impl Engine {
                     };
                     let crew = crew_at(f, k);
                     // #8800: as a lift's carriers, each with the hands its grip takes, before anything is written.
-                    let (check, _) = asm.take_check(
+                    let checked = asm.take_check_told(
                         &tree,
                         &self.activities,
                         activity,
@@ -3827,7 +3921,21 @@ impl Engine {
                         a.verb == Verb::Unseat,
                         reach,
                         crew.as_ref(),
-                    )?;
+                    );
+                    let (check, _) = match checked {
+                        Ok(v) => v,
+                        // #8833: a carrier told where to stand for its grip: the place leaves with this act's
+                        // refusal, a fact for the one that asked when it is the one out of reach.
+                        Err(n) => {
+                            let sides: Vec<(Id, Vec3)> =
+                                beside.iter().map(|s| (s.body, s.feet)).collect();
+                            let ends = ((front, f), (back, k));
+                            let asker = Some((a.body, town.ground));
+                            let t = grip_told(n, ground, ends, &sides, part, asker);
+                            self.told = t.place;
+                            return Err(t.refusal);
+                        }
+                    };
                     hands_free(c, &tree, &self.rules, part, needs(&check.carriers))?;
                     let taken = asm.take(
                         &mut tree,
@@ -3979,7 +4087,9 @@ impl Engine {
                     let board = param_id(&a.params, 1, "lift-needs-a-thing")?;
                     let to = param_point(&a.params, 2, "lift-destination")?;
                     // #5412: the lift's own checks, by which a crew's `ready` is judged too.
-                    let (load, lay, facing) = self.lift_check(
+                    // #8833: a carrier told where to stand for its grip: the place leaves with this act's refusal.
+                    let asker = Some((a.body, town.ground));
+                    let checked = self.lift_check(
                         c,
                         &tree,
                         slots,
@@ -3988,7 +4098,15 @@ impl Engine {
                         &sides,
                         crew,
                         board,
-                    )?;
+                        asker,
+                    );
+                    let (load, lay, facing) = match checked {
+                        Ok(v) => v,
+                        Err(t) => {
+                            self.told = t.place;
+                            return Err(t.refusal);
+                        }
+                    };
                     let audience = tree
                         .handle(activity)
                         .and_then(|h| tree.node(h))
@@ -6889,7 +7007,9 @@ impl Engine {
     /// The lift's own checks (0.135 C2 to C5, #5067), written nothing: crew `activity`'s `crew` carriers, its front and
     /// back where they stand and its sides at `sides`, lifting `board` off `ground`. The load as it will be carried
     /// (turned round when the front stands at its − end), where it lay, and each carrier's hold to face; or the lift's
-    /// refusal. #5412: a crew's `ready` is judged by these ([`Engine::ready_check`]).
+    /// refusal. #5412: a crew's `ready` is judged by these ([`Engine::ready_check`]). #8833: a carrier out of reach of
+    /// its grip is told where to stand as a fact too when it is the one that asks, `asker` (its body, and the open
+    /// ground, whose plan the words give alone); none asks for a check that only judges.
     #[allow(clippy::type_complexity, clippy::too_many_arguments)]
     fn lift_check(
         &self,
@@ -6901,11 +7021,18 @@ impl Engine {
         sides: &[(Id, Vec3)],
         crew: usize,
         board: Id,
-    ) -> R<(
-        Load,
-        (Vec3, replica::pose::Quat),
-        Option<(Vec<crate::assembly::Carrier>, (Vec3, replica::pose::Quat))>,
-    )> {
+        asker: Option<(Id, Id)>,
+    ) -> Result<
+        (
+            Load,
+            (Vec3, replica::pose::Quat),
+            Option<(Vec<crate::assembly::Carrier>, (Vec3, replica::pose::Quat))>,
+        ),
+        Told,
+    > {
+        // #8833: a carrier out of reach of its grip, with the place it stands at for the one that asks.
+        let ends = ((front, f), (back, k));
+        let no_lift = |n: NoLift| grip_told(n, ground, ends, sides, board, asker);
         // 0.135 C2: a load whose kind has an entry is checked as it states, before anything is written.
         let node = tree
             .handle(board)
@@ -6942,7 +7069,8 @@ impl Engine {
                 return Err(refusal(
                     "carry-grip-out-of-reach",
                     format!("{} is not on the floor its carriers stand on", show(board)),
-                ));
+                )
+                .into());
             }
         };
         // Its grips along its own long axis; the front at its − end lifts it the other way round.
@@ -6963,9 +7091,11 @@ impl Engine {
             .grips
             .for_kind(node.kind().as_str())
             .map_or(&[][..], |g| &g[..]);
-        load.check_lift(crew, xz(f), xz(k), xz(middle), axis, names)?;
+        load.lift_grips(crew, xz(f), xz(k), xz(middle), axis, names)
+            .map_err(no_lift)?;
         let on_plan: Vec<(Id, [i64; 2])> = sides.iter().map(|(b, at)| (*b, xz(*at))).collect();
-        load.check_sides(crew, xz(f), xz(k), xz(middle), axis, &on_plan, names)?;
+        load.side_grips(crew, xz(f), xz(k), xz(middle), axis, &on_plan, names)
+            .map_err(no_lift)?;
         let mut facing = None;
         // #5067: and each carrier within reach of the hold it will be said to have, the load lifted between
         // its front and its back: the lift admits no carrier a seating would then find out of reach.
@@ -7005,25 +7135,36 @@ impl Engine {
                             else {
                                 continue;
                             };
-                            let to = if h.body == front { front_at } else { back_at };
-                            return Err(refusal(
-                                "carry-grip-out-of-reach",
-                                format!(
-                                    "{}; next: stand at ({}, {}) mm",
-                                    r.detail,
-                                    to[0] / 1000,
-                                    to[1] / 1000
-                                ),
-                            ));
+                            let (who, to) = if h.body == front {
+                                (sim::activity::carry::Holder::Front, front_at)
+                            } else {
+                                (sim::activity::carry::Holder::Back, back_at)
+                            };
+                            return Err(no_lift(NoLift::OffGrip(OffGrip {
+                                name: "carry-grip-out-of-reach",
+                                words: r.detail,
+                                who,
+                                to,
+                            })));
                         }
                     }
                     lift_room::bodies_clear(tree, c, ground, &load, [from, up])?;
                     up
                 }
                 None => {
+                    // The lift's own name, whichever check found it.
+                    let named = |n: NoLift| match n {
+                        NoLift::Refused(r) => {
+                            NoLift::Refused(refusal("carry-grip-out-of-reach", r.detail))
+                        }
+                        NoLift::OffGrip(o) => NoLift::OffGrip(OffGrip {
+                            name: "carry-grip-out-of-reach",
+                            ..o
+                        }),
+                    };
                     lifted
-                        .reach(load.held()?, node, xz(middle), axis)
-                        .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
+                        .reach_told(load.held()?, node, xz(middle), axis)
+                        .map_err(|n| no_lift(named(n)))?;
                     crate::assembly::out_of_reach(&holding, node)
                         .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
                     node
@@ -7137,6 +7278,7 @@ impl Engine {
             ));
         }
         let Some(asm) = self.asm.as_ref().filter(|s| s.is_part(&kind)) else {
+            // It only judges whether the crew is ready: nobody is answered, so no place is made.
             self.lift_check(
                 c,
                 tree,
@@ -7146,7 +7288,9 @@ impl Engine {
                 &sides,
                 members.len(),
                 load,
-            )?;
+                None,
+            )
+            .map_err(Told::words_only)?;
             return Ok((load, "carry:lift"));
         };
         // The take's own: as many as carry it and no more than its grips take (0.135 C5, C6), then the assembly's.
@@ -10415,12 +10559,17 @@ fn blocked_words(
         ),
     };
     // #8885: what was compared (the load's heights and the box's, now said too) comes last. An answer's detail holds
-    // 240 bytes, and the set-down and the next, which a carrier acts on, are never the part cut.
-    format!(
-        "{what}; set down at {},{} m; next: {again}{then}; {said}",
+    // 240 bytes, and the set-down and the next, which a carrier acts on, are never the part cut. #8961: what was
+    // compared is said whole or not at all, never cut inside a number (a height cut short reads as another height).
+    let head = format!(
+        "{what}; set down at {},{} m; next: {again}{then}",
         metres(rest.x),
         metres(rest.z)
-    )
+    );
+    if said.is_empty() || head.len() + 2 + said.len() > replica::intents::DETAIL_MOST {
+        return head;
+    }
+    format!("{head}; {said}")
 }
 
 /// µm as metres, to the mm: `-6.951`.
@@ -10621,6 +10770,61 @@ mod kind_tests {
             assert_eq!(
                 param_kind(&params(pair(h)), 1, "bad").unwrap_err().name,
                 "bad"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod held_in_hands_tests {
+    use super::*;
+
+    /// #8935: the hands a kind takes from its entry follow the entry each time the entries are read. A kind its entry
+    /// first says two-handed, then one-handed, then says nothing of, says 2, 1, then none; a kind whose own line says
+    /// its hands keeps them whatever its entry says.
+    #[test]
+    fn i8935_a_changed_entry_is_followed() {
+        let mut kinds = replica::world_model::parse_kinds(
+            "{1: \"test:plank\", 2: \"thing\"}\n{1: \"test:mug\", 2: \"thing\", 18: {1: \"one_hand\"}}",
+        )
+        .expect("the kinds");
+        let entries = |how: &str| {
+            let motion = |h: &str| match h {
+                "" => String::new(),
+                h => format!(r#", "motion": {{"how": "{h}"}}"#),
+            };
+            replica::rules::json::parse(&format!(
+                r#"{{"test:plank": {{"kind": "test:plank"{}}}, "test:mug": {{"kind": "test:mug"{}}}}}"#,
+                motion(how),
+                motion(if how.is_empty() { "two_hands" } else { how }),
+            ))
+            .expect("the entries")
+        };
+        let named = |kinds: &BTreeMap<String, replica::world_model::Kind>, p: &str| {
+            kinds
+                .keys()
+                .find(|n| plain(n) == p)
+                .expect("the kind")
+                .clone()
+        };
+        let (plank, mug) = (named(&kinds, "test:plank"), named(&kinds, "test:mug"));
+        let mut filled = BTreeSet::new();
+        for (how, want) in [
+            ("two_hands", Some(2)),
+            ("one_hand", Some(1)),
+            ("", None),
+            ("two_hands", Some(2)),
+        ] {
+            held_in_hands(&mut kinds, &entries(how), &mut filled);
+            println!(
+                "#8935 entry {how:?}: the plank takes {:?}",
+                kinds[&plank].hands
+            );
+            assert_eq!(kinds[&plank].hands, want, "the plank's entry says {how:?}");
+            assert_eq!(
+                kinds[&mug].hands,
+                Some(1),
+                "the mug's own line says one hand"
             );
         }
     }
@@ -11019,6 +11223,45 @@ mod joint_tests {
         );
     }
 
+    /// #8961: a carry stopped on its walk says what was compared last, whole or not at all. Fails on main, where words
+    /// past an answer's 240 bytes were cut where they reached it, inside a word or a number (a height cut short reads
+    /// as another height).
+    #[test]
+    fn i8961_carry_blocked_words_drop_what_was_compared_whole() {
+        let mut mint = Minter::new(Scope([0xab; 16]));
+        let mut id = || mint.mint().unwrap();
+        let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
+        let header = Header::read(&fixture).unwrap();
+        let rules = Rules {
+            kinds: BTreeMap::new(),
+            souls: BTreeSet::new(),
+            audiences: BTreeMap::new(),
+            plain: Default::default(),
+        };
+        let everyone = replica::world_model::Audience::Everyone;
+        let carry = Carry::new(id(), id(), id(), everyone, header, rules);
+        let thing = Some(id());
+        let rest = Vec3::new(-12_345_678, 0, 23_456_789);
+        let aside = [[-11_222_333, 24_555_666], [-13_444_555, 22_666_777]];
+        let said = "the load between (-12950, 23300) and (-11750, 23620) mm, from 150 to 1835 mm above the floor, \
+                    meets the box at (-12000, 23000) mm, from 1700 to 1900 mm above the floor";
+        let words = blocked_words(&carry, thing, said, rest, &aside);
+        let sent = replica::intents::answer_detail(&words).unwrap();
+        assert_eq!(sent, words, "nothing of it is cut");
+        let next = format!(
+            ", then carry to {} -11.222,24.555 or -13.444,22.666, then on",
+            show(carry.activity)
+        );
+        assert!(sent.ends_with(&next), "the next is whole and last: {sent}");
+        // With what was compared after it, the words pass 240 bytes: that tail is the part left out.
+        assert!(words.len() + 2 + said.len() > replica::intents::DETAIL_MOST);
+        assert!(!sent.contains("from 150"), "{sent}");
+        // Short words still fit whole after the next.
+        let short = blocked_words(&carry, thing, "it met a box", rest, &aside);
+        assert!(short.ends_with("; it met a box"), "{short}");
+        assert!(short.len() <= replica::intents::DETAIL_MOST);
+    }
+
     /// #8725: a crew's lift of a thing a body uses a place of is refused by the same rule as one body's take, naming the
     /// user and the way out: another's is asked to leave, a carrier's own is told to leave it. Once the user has left,
     /// the lift is judged on. A thing that is no load is said so first.
@@ -11077,8 +11320,8 @@ mod joint_tests {
         let mut e = engine();
         let lift = |e: &Engine, c: &Controller, slots: &Slots, front: Id| {
             let ends = ((front, at(-37_000_000)), (back, at(-35_000_000)));
-            e.lift_check(c, &town.tree, slots, ground, ends, &[], 2, thing)
-                .map_or_else(|why| why, |_| refusal("lifted", String::new()))
+            e.lift_check(c, &town.tree, slots, ground, ends, &[], 2, thing, None)
+                .map_or_else(Told::words_only, |_| refusal("lifted", String::new()))
         };
         let why = lift(&e, &c, &slots, front);
         assert_eq!(why.name, "lift-not-a-load", "{}", why.detail);
@@ -11099,6 +11342,29 @@ mod joint_tests {
         slots.release_body(body);
         let why = lift(&e, &c, &slots, front);
         assert_ne!(why.name, sim::slots::THING_IN_USE, "free");
+        // #8833: a load that is not a child of the floor its carriers stand on (in a container, on another floor) is
+        // refused before any grip is measured, with no place in its words or beside them. That is what lets a carrier
+        // the refusal does not name be answered a grip's words with no hiding check ([`grip_told`]).
+        let ends = ((front, at(-37_000_000)), (back, at(-35_000_000)));
+        let asker = Some((front, ground));
+        let t = e
+            .lift_check(&c, &town.tree, &slots, back, ends, &[], 2, thing, asker)
+            .map(|_| ())
+            .expect_err("not on that floor");
+        assert_eq!(t.place, None);
+        assert_eq!(t.refusal.name, "carry-grip-out-of-reach");
+        assert!(
+            t.refusal
+                .detail
+                .ends_with("is not on the floor its carriers stand on"),
+            "{}",
+            t.refusal.detail
+        );
+        assert!(
+            !t.refusal.detail.contains("stand at"),
+            "{}",
+            t.refusal.detail
+        );
     }
 
     /// An engine with no kinds.

@@ -45,7 +45,9 @@ const SUMS: [&str; 5] = [
 /// row by row. The sums are of main at cb58678d74, moved by #8861 and #8938 alone as those above. #8942: history 8
 /// proposes once the remove of a node a flight still open had left; it is now refused (`flight-open`) and another part
 /// taken, so its sum moved. #8907: seeds 2 and 6 are back; from main's engine they never finished, as history 5 above.
-/// Their sums are the fixed engine's; the four others did not move with the fix.
+/// Their sums are the fixed engine's; the four others did not move with the fix. #8954: history 8 has one leave
+/// (entry 253) aimed at a thing in flight out of the closed kind, which the public's copy lacks; the bundles no longer
+/// tell that leave with the thing's id, so its sum moved. No other new rule of #8954 is met in these histories.
 #[test]
 fn private_histories_are_archived_as_when_transfers_were_projected_whole() {
     let (mut sums, mut opaque) = (Vec::new(), 0);
@@ -70,7 +72,7 @@ const PRIVATE_SUMS: [&str; 6] = [
     "76c68591caaf11ad825944b94b2c67972a47ae2166d3962be1b393930625f43d",
     "4d406569ac6d294cc83909c17eeaa8a208f8472d312cd682d5983f98e1fcc5e1",
     "80350029a452d6e7befe92f0c3f496b47617bf39f4562cbfbb5180e1e7193cb7",
-    "4e6f469b174ff431f24ee5feef3d78c1a7dcdf48b090a1944cfe7572c11e6eec",
+    "92ca93bac9cac23638588ae4a8cf6d197d75b21c4a53815c842d5d1c32ba76ac",
 ];
 
 /// The control for the sums above (#8907): the same stores without their bundles, so that a change to the bundler

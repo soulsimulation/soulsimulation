@@ -857,13 +857,13 @@ impl History {
 
     /// What the creator is told of the edits kept, newest first, at most `most` of them, and how many older ones are
     /// kept: every undone edit a redo would bring back, the next one first, then those an undo would take back. With
-    /// `before` not 0, those before the edit of that `first`.
-    pub fn told(&self, before: u64, most: usize) -> (Vec<kept::Edit>, u64) {
+    /// `before`, those before the edit of that `first` (which may be 0, the world's first effect: #8936).
+    pub fn told(&self, before: Option<u64>, most: usize) -> (Vec<kept::Edit>, u64) {
         let all = self.undone.iter().rev().chain(self.done.iter().rev());
         let skip = match before {
-            0 => 0,
+            None => 0,
             // One no longer kept has none before it that is: the oldest leave first.
-            f => all
+            Some(f) => all
                 .clone()
                 .position(|b| b.first == f)
                 .map_or(usize::MAX, |i| i + 1),

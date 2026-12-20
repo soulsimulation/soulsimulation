@@ -115,7 +115,25 @@ prove interrupted pending operations or crash replay.
    to <id>, reach 20000 mm`; an aimed move at a thing it does not see adds `, not in sight`, or past 60 m `, sight 60000
    mm`). An aimed move at a thing seen beyond its reach, within 60 m, is made from afar (#5063): its act's end
    (`souls:act-ended`, which the receipt names) carries its words in field 8, `look: from afar, 31200 mm to <id>, reach
-   20000 mm`. A client acts on the reason; the detail is for reading. Bytes refused before an actor and a sequence are read get `{3: 5, 4: reason}`. How an act
+   20000 mm`. A client acts on the reason; the detail is for reading. A refusal whose next step is to stand
+   somewhere says where as a fact too (#8833), `9: {1: node, 2: [x, y, z], 3: 1, 4: 1}`, left out when it has none: the
+   node to stand on (the open ground, a floor of a building, a deck, the floor of a thing that moves; it says the
+   storey and the building by being that node), the point in that node's own frame, µm (true while a moving thing
+   moves; its height tells a node's pieces at one point on the plan apart), and 3 when the refused act is to be asked
+   again from there, left out when standing there is the whole step. With 4 it is no walk target: the asker is in a
+   seat that runs, its seat carries it there, and it waits for the stop and then asks again (3 is there too).
+   Without 4 the command is the walk that exists: a walk whose target is 1 and whose point is 2, which asks what a
+   walk to the node
+   asks: a node a closed container keeps from the asker is `node-missing`, one no body stands on `no-surface`. The
+   place is the walk's own for the asker's body, so it tells nothing a walk to the same thing would not, and it is
+   left out, with its clause of the words, when a closed container keeps what the refusal is about from the asker, or
+   keeps the asker from the places of the node to stand on. Its words are made from the same value: `stand at (x, z)
+   mm` on the open ground, `stand at (x, y, z) mm on <node>` elsewhere; words cut at 240 bytes leave the field whole.
+   It is in the answer alone, which goes to its asker; no event carries it. Today a set-down
+   out of reach carries one (as its place is chosen, and again as it is written, where the body stood), a rider's set-down
+   while its seat runs (the ride and the stand point of the stop it gets off at next, in the ride's own axes, with 4), and a crew's lift or take whose asker is the carrier out of reach of its
+   grip (the other carrier's answer has the words alone).
+   Bytes refused before an actor and a sequence are read get `{3: 5, 4: reason}`. How an act
    ends later (done, failed, timed out) is I4's. A form's act is due by its run's start plus its steps' own time (its
    walk, moves and pauses, C20), a walk's by its planned route's time from when it is planned (C29), and a sit's, a
    lie's or a rise's by a form's move step's time from when its move starts. Each is answered in progress in the tick
@@ -275,8 +293,10 @@ where it stepped off.
     creator (`edit.not-the-creator`), checks the rest off the clock thread and answers each batch once (rule 8): a
     receipt mapping each name to the id the world minted, or the refusal's name and the operation that failed (a
     thing whose solid would stand through another's: `edit.overlaps-thing`, #8001). Code:
-    `replica::edit::wire`. With `8: first` and nothing else it is no edit but a question (#8862): which edits the
-    world still keeps for undo, the newest with 0, else those before the edit of that `first`. It is answered at once
+    `replica::edit::wire`. With `8: page` and nothing else it is no edit but a question (#8862): which edits the
+    world still keeps for undo, the newest with `[]`, else those before the edit of that `first` with `[first]` (#8936
+    changed this from `8: first` with 0 for the newest: the edit of the world's first effect is told with `first` 0,
+    so 0 could not mean the newest; a bare integer is now refused). It is answered at once
     to its asker alone, `{1: actor, 2: sequence, 3: 6, 4: [edit, ...], 5: older}` (`replica::edit::kept`: when, what,
     which thing, in what, whether that is a closed container, whether it was undone or redone since, and by whom; at
     most 64, the older ones counted), or refused `edit.not-the-creator`: only the world's creator is told, since the

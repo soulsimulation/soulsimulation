@@ -40,11 +40,12 @@ import { TEST_LEGS, legDurations, legTestFiles } from './test-legs.mjs';
 // qualify runs-on): the legs whose hosted median is over about 8 minutes. The short legs stay on ubuntu-latest, so one
 // run uses both pools at once (docs/testing.md#self-hosted-runners).
 /** v2/tools/ci.sh's legs: lints and every package's tests but sim's and worldd's; sim's tests; worldd's tests but
- * tests/edit_served.rs and the long files (ci.sh WORLDD_LONG); those long files (about 16 minutes on 7 Dec: with them
- * the worldd leg's tests took 30, #6793); tests/edit_served.rs on its own (about 23 minutes on 29 Nov, so worldd's tests
+ * tests/edit_served.rs and the long and slow files (ci.sh WORLDD_LONG, WORLDD_SLOW); those long files (about 16 minutes
+ * on 7 Dec: with them the worldd leg's tests took 30, #6793); the slow files (about 19 minutes on 20 Dec: with them the
+ * worldd job took 42 to 44 of its 45, #8947); tests/edit_served.rs on its own (about 23 minutes on 29 Nov, so worldd's tests
  * in one job ran into the v2 jobs' 45-minute limit); the WASM build against the native answers; the client and page
  * tests against the built binaries. */
-export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-edit', 'wasm', 'client'];
+export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', 'worldd-edit', 'wasm', 'client'];
 
 /** What each v2 leg reads, so a change runs only the legs it can affect (when in doubt, a path runs the leg).
  * Every leg: the Rust workspace (v2/crates, v2/tools, the files at v2/'s root, any v2 folder not named below) and the
@@ -68,6 +69,7 @@ export const V2_PATHS = {
   sim: v2Paths(String.raw`v2/web/src/hatch/|${FORM_CASES}`),
   worldd: v2Paths(''),
   'worldd-long': v2Paths(''),
+  'worldd-slow': v2Paths(''),
   'worldd-edit': v2Paths(''),
   wasm: v2Paths(String.raw`v2/client/test/compat/pinned/source\.mjs$`),
   // client also applies the Eden showcase plans to current Eden (ci.sh showcase-plans, #7058): Eden's template and the plans
