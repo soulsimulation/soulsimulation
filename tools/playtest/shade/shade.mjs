@@ -27,8 +27,8 @@
 // rails; the holders let go and the frame stands; all four lift the cloth onto the rails. Six (`buildSix`): two crews
 // raise both bents at once, two crews seat both rails at once, all six lift the cloth. Take-down (`takeDown`): four
 // take the cloth off, a holder on each bent, the rails out, each bent carried back to where it stood. A rail's carriers
-// stand where the client's plain grip stands them, between its end grips (#8997), and lay it by `carry set-down`; the
-// bents' and the cloth's ends at their own published places (an unseat walks an end with no way out beyond its place,
+// stand where the client's plain grip stands them, between its end grips (#8997), and lay it by `carry set-down`, as
+// the cloth's lay it back; the bents' and the cloth's ends at their own published places (an unseat walks an end with no way out beyond its place,
 // #7310). The transcript is `<dir>/shade.json`.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -96,7 +96,8 @@ async function seatRail(r, bodies, ids, rail, slot, stop, a, b, crew = null) {
 }
 
 /** The cloth by a crew of four or six: the first at its back, the second at its front, the rest beside it. Taken from
- *  where it lies (`take`) or off the rails (`unseat`), carried through the points `to` in turn, put `into`. The first
+ *  where it lies (`take`) or off the rails (`unseat`), carried through the points `to` in turn, put `into` a slot or
+ *  set down where the crew stands (`into` a point it was carried to). The first
  *  offered the crew, so it is the carry's front: its `carry to` alone walks the whole crew, each keeping its place
  *  (PR #5005), and the cloth goes in square, never turned onto a post. The ends stand at the cloth's own end places;
  *  on an unseat the world walks an end whose way out is no ground beyond its place, on its line from its hold (#7310). */
@@ -110,7 +111,9 @@ async function cloth(r, bodies, ids, who, how, to, into) {
   const crew = await crewOf(r, bodies, a, [b, ...sides]);
   await r.run(a, 'part', how, crew, ids.cloth);
   for (const leg of to) await r.run(a, 'carry', 'to', crew, xz(leg));
-  await r.run(a, 'part', 'put', crew, ...into);
+  // into a slot by its put; back on the ground by `carry set-down` where the crew stands (a put to a point on the
+  // ground under its carriers is refused `part.way-blocked`, a side carrier with no room to pass)
+  await r.run(a, ...(into.length === 1 ? ['carry', 'set-down', crew] : ['part', 'put', crew, ...into]));
   await Promise.all(who.map((s) => r.run(s, 'carry', 'leave', crew)));
 }
 
