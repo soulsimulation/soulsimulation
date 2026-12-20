@@ -1693,7 +1693,9 @@ mod tests {
             )
         };
         assert!(beam(r#"{"carry_mm": [[0, 0, -760], [0, 0, 760]], "put_off_mm": 450}"#).is_ok());
-        let (name, why) = beam(r#"{"put_off_mm": -1}"#).err().expect("refused");
+        let Err((name, why)) = beam(r#"{"put_off_mm": -1}"#) else {
+            panic!("refused")
+        };
         assert_eq!(name, "kind.invalid");
         assert!(why.starts_with("crew.put_off_mm:"), "{why}");
     }
