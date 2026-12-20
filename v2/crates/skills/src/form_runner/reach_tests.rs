@@ -13,7 +13,7 @@ use replica::pose::{ControllerInput, Vec3, fixture};
 use replica::rules::json::parse;
 use replica::time::Micros;
 
-use super::{Args, Limits, Next, Runner, Step, Woke, bind_with};
+use super::{Args, Limits, Next, Runner, Step, Woke, bind_with, out_of_ride};
 
 const ENTRY: &str = r#"{"format": "souls-entry/1", "kind": "test:jug", "owner": "thing",
   "forms": {"take": {"who": "anyone", "starts": "act", "steps": [{"step": "take"}],
@@ -527,5 +527,24 @@ fn i8915_a_rider_walks_nowhere_and_is_told_to_get_off() {
             Next::Walk(_)
         ),
         "risen, it walks to the thing"
+    );
+}
+
+/// #8917: where the world tells how far the thing is from where the rider is now, the rider's refusal names the thing,
+/// the distance and the reach, and its next step is to wait for a stop where the thing is within reach, or get off.
+#[test]
+fn i8917_a_rider_told_how_far_may_wait_for_a_stop() {
+    let thing = Id::new(replica::ids::Scope([1; 16]), 8917).expect("an id");
+    assert_eq!(
+        out_of_ride(thing, Some((4_123_400, 1_500_000))),
+        format!(
+            "4124 mm to {} from the place the body rides in, reach 1500 mm; next: wait for a stop where it is within \
+             reach, or get off, then ask again",
+            replica::world_model::show(thing)
+        )
+    );
+    assert_eq!(
+        out_of_ride(thing, None),
+        "not within reach of the place the body rides in; next: get off, then ask again"
     );
 }

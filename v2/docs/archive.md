@@ -173,7 +173,10 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    among them, and those of a change of holder. A row is left out when the node it names is out of sight, or
    when all that its event changed is (a thing placed in a closed container, whose row would name the container). What
    the container itself does is told. The entry that moves a thing is judged where it puts it, and one that removes a
-   thing where it was. The counts (rule 10) are made of the same rows, so they leave out the same.
+   thing where it was. A leave to the thing itself or to a node under it, which the log may hold (the tree takes it;
+   it can never land, only come back), is judged where the thing was. A walk up the containers ends at a node it has
+   passed: a record that puts a thing inside itself is out of sight (#8907). The counts (rule 10) are made of the same
+   rows, so they leave out the same.
    Where a thing was is read from the log; which kinds are closed containers is not. The log pins a kind by its hash,
    not its entry's words, so every world makes its index again at each start, from part 0 (a fork from its base), and
    goes by the world's kinds as they are now: a kind that has stopped being a closed container has its old hidden
