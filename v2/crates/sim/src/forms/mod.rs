@@ -923,6 +923,8 @@ pub struct Forms {
     /// Runs whose rise a body moving across the stand point holds (P4e), or every exit spot of a standing place
     /// (#7472), asked again each tick.
     rise_way: BTreeSet<RunId>,
+    /// Runs their Soul left (#8853): the rise such a run ends by gives its place up, whatever steps it had ahead.
+    left: BTreeSet<RunId>,
     /// Runs whose rise waits on a way out of a standing place (#7472), named once in [`Forms::waits`], each with when its
     /// wait ends (#7973, [`WAY_OUT_WAIT`]), the words it was named by, and whether its effects were written early.
     blocked: BTreeMap<RunId, (Micros, String, bool)>,
@@ -1533,6 +1535,11 @@ impl Forms {
         if self.runs.get(&run).is_some_and(|fr| fr.rounding) {
             self.finish(w, run, name("left"), now);
             return Ok(());
+        }
+        // A run that is left acts no more on its thing: a rise it is in, or ends by, gives the place up (#8853).
+        self.left.insert(run);
+        if let Some(p) = w.places.as_mut() {
+            p.slots.rise_stays(body, false);
         }
         self.wake(w, run, Woke::Leave, now);
         Ok(())
@@ -3499,6 +3506,16 @@ impl Forms {
                     now,
                 ) {
                     Ok(n) => {
+                        // A run that goes on at the thing it rises from measures from the stand point: its rise ends
+                        // there as before; the last step there, or a bare leave, steps clear of the place (#8853).
+                        let goes_on = !self.left.contains(&run)
+                            && fr.runner.ahead().iter().skip(1).any(|s| match s {
+                                Step::WalkTo { on, .. }
+                                | Step::Move { on, .. }
+                                | Step::Sit { on, .. } => Some(on.unwrap_or(fr.node)) == seated,
+                                _ => false,
+                            });
+                        places.slots.rise_stays(body, goes_on);
                         fr.mv = Some(n);
                         // A rise is a record for viewers, as a move is (P4d D6).
                         if let Some(r) = w.moves.record(n) {
@@ -3821,6 +3838,7 @@ impl Forms {
         self.landing.remove(&run);
         self.seat_way.remove(&run);
         self.rise_way.remove(&run);
+        self.left.remove(&run);
         self.blocked.remove(&run);
         let Some(fr) = self.runs.get_mut(&run) else {
             return;

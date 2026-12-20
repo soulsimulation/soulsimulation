@@ -15,7 +15,7 @@ pub(super) fn member(k: usize) -> Id {
     id(720 + k as u64)
 }
 
-fn table_at() -> Vec3 {
+pub(super) fn table_at() -> Vec3 {
     Vec3::new(sofa_at().x, 0, sofa_at().z + 4_000_000)
 }
 
