@@ -92,6 +92,8 @@
 pub mod grips;
 pub mod raise;
 #[cfg(test)]
+mod tall_tests;
+#[cfg(test)]
 mod tests;
 pub mod turn;
 
@@ -426,7 +428,7 @@ pub fn across_then_down(
 /// A load as its kind's entry states it (0.135 C2), µm along and across the carry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Load {
-    /// Half its longest side, carried lengthways.
+    /// Half the side it is carried along, lengthways: the one its grips are on ([`Load::of`], #8885).
     pub half_length: i64,
     /// Half its width on the plan while carried: the larger of its other two sides.
     pub half_width: i64,
@@ -627,7 +629,9 @@ impl Load {
     /// height above the middle from the chosen [`Load::grip`], allowing [`LOW_CLEAR`] under the load.
     /// A slot at the underside also raises the grips by [`Load::above`] (51 mm on a beam). If that
     /// would put the top above [`TOP_CLEAR`], try the same grip height measured from the middle,
-    /// correcting for the slot offset. Keep the [`HEIGHT`] fallback for grips too low to fit.
+    /// correcting for the slot offset. Else its node is at [`HEIGHT`] when that keeps its foot [`LOW_CLEAR`] off the
+    /// floor, and otherwise its foot is at [`LOW_CLEAR`] and its top as high as it is (#8885): no load is carried
+    /// with its foot under the floor.
     pub fn carried_at(&self) -> R<i64> {
         let g = self.turn.rotate(self.grip_mid).map_err(pose_refusal)?.y;
         let e = self.held_half()?.y;
@@ -647,7 +651,11 @@ impl Load {
                 detail: "the height of the held part is outside its frame".into(),
             });
         }
-        Ok(HEIGHT)
+        let low = i128::from(LOW_CLEAR) + i128::from(e) - i128::from(self.above);
+        i64::try_from(i128::from(HEIGHT).max(low)).map_err(|_| Refusal {
+            name: "carry-grip-out-of-reach",
+            detail: "the height of the held part is outside its frame".into(),
+        })
     }
 
     /// Where the load rests when set down (0.135 C4): its middle over `c` (on the floor, in the floor's frame, µm)
@@ -678,7 +686,8 @@ impl Load {
     }
 
     /// A load from its kind's entry (`souls-entry/1`): `geometry.bounds_mm`, the `grip` points and
-    /// `state.carry_crew` (else `state.hold_crew`). An entry with no bounds, or fewer than two grips apart along its length, is not a load.
+    /// `state.carry_crew` (else `state.hold_crew`). An entry with no bounds, or fewer than two grips apart along one of
+    /// its sides, is not a load.
     pub fn of(entry: &Json) -> Result<Load, String> {
         let bounds: Vec<i64> = entry
             .get("geometry")
@@ -695,16 +704,9 @@ impl Load {
             return Err("geometry.bounds_mm are three sides".into());
         };
         let sides = [w, h, d];
-        let axis = (0..3).max_by_key(|i| (sides[*i], 3 - *i)).unwrap_or(2);
-        let across = (0..3)
-            .filter(|i| *i != axis)
-            .map(|i| sides[i])
-            .max()
-            .unwrap_or(0);
-        // The entry's frame: x and z centred, y from the floor up (entry-format.md, section 5).
-        let middle = if axis == 1 { h / 2 } else { 0 };
-        // Each grip along its length from its middle, and its point in its own frame (µm), in order along it.
-        let mut points: Vec<(i64, Vec3)> = entry
+        let longest = (0..3).max_by_key(|i| (sides[*i], 3 - *i)).unwrap_or(2);
+        // Every grip's point in its own frame, mm.
+        let grips_mm: Vec<[i64; 3]> = entry
             .get("points")
             .and_then(Json::obj)
             .unwrap_or(&[])
@@ -716,11 +718,39 @@ impl Load {
                     Json::Int(n) => i64::try_from(*n).ok(),
                     _ => None,
                 };
-                let at = [c(0)?, c(1)?, c(2)?];
-                Some((
+                Some([c(0)?, c(1)?, c(2)?])
+            })
+            .collect();
+        // #8885: a stated load is carried along the side its grips are on, the one on which its outermost grips are
+        // farthest apart; its longest side only breaks a tie. So grips at the two ends of a level side carry a tall
+        // thing standing, and grips up its height lay it lengthways. An entry that states no load keeps its longest
+        // side, so grip points alone never make one ([`Load::stated`]).
+        let apart = |i: usize| {
+            let at = grips_mm.iter().map(|g| g[i]);
+            at.clone().max().unwrap_or(0) - at.min().unwrap_or(0)
+        };
+        let axis = if states_load(entry) {
+            (0..3)
+                .max_by_key(|i| (apart(*i), *i == longest, sides[*i], 3 - *i))
+                .unwrap_or(longest)
+        } else {
+            longest
+        };
+        let across = (0..3)
+            .filter(|i| *i != axis)
+            .map(|i| sides[i])
+            .max()
+            .unwrap_or(0);
+        // The entry's frame: x and z centred, y from the floor up (entry-format.md, section 5).
+        let middle = if axis == 1 { h / 2 } else { 0 };
+        // Each grip along its length from its middle, and its point in its own frame (µm), in order along it.
+        let mut points: Vec<(i64, Vec3)> = grips_mm
+            .iter()
+            .map(|at| {
+                (
                     (at[axis] - middle) * 1000,
                     Vec3::new(at[0] * 1000, at[1] * 1000, at[2] * 1000),
-                ))
+                )
             })
             .collect();
         points.sort_by_key(|(a, _)| *a);
@@ -729,7 +759,7 @@ impl Load {
             return Err("a load names its grip points (points with role grip and at_mm)".into());
         };
         if front <= back {
-            return Err("a load's grip points are apart along its longest side".into());
+            return Err("a load's outermost grip points are apart along one of its sides".into());
         }
         let mut inner = [None; INNER];
         let between = &along[1..along.len() - 1];
@@ -1196,10 +1226,31 @@ impl Load {
     /// the clock.
     pub fn way_to(&self, fixed: &Fixed, front: Xz, back: Xz, to: Xz) -> R<Option<Vec<turn::Ends>>> {
         let span = len([front[0] - back[0], front[1] - back[1]]);
-        if sweep_load(&[back, front, to], fixed, self, span).is_ok() {
-            return Ok(None);
-        }
-        turn::turn_way(self, fixed, front, back, to, turn::BUDGET).map(Some)
+        let met = match sweep_met(&[back, front, to], fixed, self, span) {
+            Ok(Ok(_)) => return Ok(None),
+            Ok(Err(met)) => Some(met),
+            // A way shorter than the carriers stand apart is not swept; the search answers it.
+            Err(_) => None,
+        };
+        // #8885: when no way that turns it is found either, the refusal also says what the straight way met, with
+        // both heights, the load's as carried and the box's: short, so the whole fits an answer's detail.
+        turn::turn_way(self, fixed, front, back, to, turn::BUDGET)
+            .map(Some)
+            .map_err(|r| match (r.name, &met) {
+                ("carry-load-blocked" | "carry-unproven", Some(m)) => Refusal {
+                    name: r.name,
+                    detail: format!(
+                        "{}; straight on, the load, from {} to {} mm above the floor, meets the box at ({}, {}) mm, {}",
+                        r.detail,
+                        m.held[0] / 1000,
+                        m.held[1] / 1000,
+                        m.fixed[0][0] / 1000,
+                        m.fixed[0][1] / 1000,
+                        span_words(m.span)
+                    ),
+                },
+                _ => r,
+            })
     }
 }
 
@@ -1621,6 +1672,11 @@ impl Fixed {
     /// The first fixed outline `q` overlaps whose height span meets `band` (µm above the floor)
     /// and that is not one of `but`, if any (0.135 C7).
     pub fn hit_but(&self, q: &Quad, band: [i64; 2], but: &[Quad]) -> Option<&Quad> {
+        self.hit_span(q, band, but).map(|(f, _)| f)
+    }
+
+    /// [`Fixed::hit_but`] with the heights of the outline met (µm above the floor): what a refusal says was compared.
+    pub fn hit_span(&self, q: &Quad, band: [i64; 2], but: &[Quad]) -> Option<(&Quad, [i64; 2])> {
         let b = bounds(q);
         for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
             for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
@@ -1629,7 +1685,7 @@ impl Fixed {
                     let [lo, hi] = self.heights[k as usize];
                     let meets = lo < band[1] && hi > band[0];
                     if meets && overlap(q, f) && !but.contains(f) {
-                        return Some(f);
+                        return Some((f, [lo, hi]));
                     }
                 }
             }
@@ -1719,8 +1775,62 @@ pub fn sweep(path: &[Xz], fixed: &Fixed) -> R<u64> {
     sweep_load(path, fixed, &Load::board(), SPAN)
 }
 
-/// [`sweep`] for `load`, its carriers `span` µm apart (0.135 C2).
+/// What a refusal says of a load that meets a fixed box (#8885): the load's outline and the heights it spans as it
+/// is carried, the box and its heights, each as they were compared and nothing else. A box of every height (one with
+/// no heights given) is said so.
+fn met_words(what: &str, q: &Quad, held: [i64; 2], f: &Quad, span: [i64; 2]) -> String {
+    format!(
+        "the {what} between ({}, {}) and ({}, {}) mm, from {} to {} mm above the floor, meets the box at ({}, {}) mm, {}",
+        q[0][0] / 1000,
+        q[0][1] / 1000,
+        q[2][0] / 1000,
+        q[2][1] / 1000,
+        held[0] / 1000,
+        held[1] / 1000,
+        f[0][0] / 1000,
+        f[0][1] / 1000,
+        span_words(span)
+    )
+}
+
+/// A box's heights in words, mm above the floor; one with no heights given spans all of them.
+fn span_words([lo, hi]: [i64; 2]) -> String {
+    if lo == i64::MIN || hi == i64::MAX {
+        "of every height".to_owned()
+    } else {
+        format!("from {} to {} mm above the floor", lo / 1000, hi / 1000)
+    }
+}
+
+/// Where a sweep's load first met a fixed box: how far along the route, its outline there and the heights it spans
+/// as it is carried, the box and its heights.
+struct Met {
+    along: i64,
+    load: Quad,
+    held: [i64; 2],
+    fixed: Quad,
+    span: [i64; 2],
+}
+
+/// [`sweep`] for `load`, its carriers `span` µm apart (0.135 C2), as it is carried ([`Load::as_held`]).
 pub fn sweep_load(path: &[Xz], fixed: &Fixed, load: &Load, span: i64) -> R<u64> {
+    sweep_met(path, fixed, load, span)?.map_err(|m| Refusal {
+        name: "carry-board-clips",
+        detail: format!(
+            "{} mm along the route, {}",
+            m.along / 1000,
+            met_words("load", &m.load, m.held, &m.fixed, m.span)
+        ),
+    })
+}
+
+/// [`sweep_load`], its first meeting as what was compared ([`Met`]) for the caller to say.
+fn sweep_met(path: &[Xz], fixed: &Fixed, load: &Load, span: i64) -> R<Result<u64, Met>> {
+    // #8885: the shape as it is carried, its own rectangle on the plan and the heights from its foot to its top,
+    // joined with a walking body's: every box a body meets stops it as before, and so does a lintel over a body's
+    // head that the load reaches, or a low box its foot does.
+    let (plan, held) = load.as_held()?;
+    let band = [held[0].min(BODY_LOW * 1000), held[1].max(BODY_HIGH * 1000)];
     let total: i64 = path
         .windows(2)
         .map(|w| len([w[1][0] - w[0][0], w[1][1] - w[0][1]]))
@@ -1732,25 +1842,19 @@ pub fn sweep_load(path: &[Xz], fixed: &Fixed, load: &Load, span: i64) -> R<u64> 
     let mut along = span;
     loop {
         let lead = at(path, along);
-        let q = outline(lead, trail(path, along, span), load);
-        if let Some(f) = fixed.hit(&q) {
-            return refuse(
-                "carry-board-clips",
-                format!(
-                    "{} mm along the route, the board between ({}, {}) and ({}, {}) mm meets the box at ({}, {}) mm",
-                    (along - span) / 1000,
-                    q[0][0] / 1000,
-                    q[0][1] / 1000,
-                    q[2][0] / 1000,
-                    q[2][1] / 1000,
-                    f[0][0] / 1000,
-                    f[0][1] / 1000
-                ),
-            );
+        let q = outline(lead, trail(path, along, span), &plan);
+        if let Some((f, span_of)) = fixed.hit_span(&q, band, &[]) {
+            return Ok(Err(Met {
+                along: along - span,
+                load: q,
+                held,
+                fixed: *f,
+                span: span_of,
+            }));
         }
         poses += 1;
         if along >= total {
-            return Ok(poses);
+            return Ok(Ok(poses));
         }
         along = (along + SWEEP_STEP).min(total);
     }
@@ -1771,19 +1875,8 @@ pub fn way(fixed: &Fixed, load: &Load, from: (Xz, Xz), to: (Xz, Xz), but: &[Quad
     };
     for k in 1..=n {
         let q = outline(between(from.0, to.0, k), between(from.1, to.1, k), &load);
-        if let Some(f) = fixed.hit_but(&q, band, but) {
-            return refuse(
-                "carry-load-blocked",
-                format!(
-                    "the load between ({}, {}) and ({}, {}) mm meets the box at ({}, {}) mm",
-                    q[0][0] / 1000,
-                    q[0][1] / 1000,
-                    q[2][0] / 1000,
-                    q[2][1] / 1000,
-                    f[0][0] / 1000,
-                    f[0][1] / 1000
-                ),
-            );
+        if let Some((f, span)) = fixed.hit_span(&q, band, but) {
+            return refuse("carry-load-blocked", met_words("load", &q, band, f, span));
         }
     }
     Ok(())
@@ -1898,6 +1991,48 @@ pub fn rise_way(
                 band[1] / 1000,
                 fixed.quads[k][0][0] / 1000,
                 fixed.quads[k][0][1] / 1000
+            ),
+        ),
+        None => Ok(()),
+    }
+}
+
+/// Whether `load` may be lifted from where it lies, its carry's node at `from`, into its carriers' hands, its node
+/// at `to` (#8885: any lift, a tall load's above all), past `fixed` read as its carriers at `floor` meet it: its
+/// outline as it is carried against every box that reaches into the heights between its top at rest and its top as
+/// carried. A box it already meets where it lies (one it stands against, its own) is not counted: the rise brings it
+/// into nothing new there, and its first step may leave it ([`Carry::began_in`]). One outline, once per lift. Else
+/// `carry-load-blocked` with the heights compared: the load's as carried and the box's.
+pub fn lift_way(
+    fixed: &Fixed,
+    load: &Load,
+    from: (Vec3, Quat),
+    to: (Vec3, Quat),
+    floor: i64,
+) -> R<()> {
+    let (q, top) = outline_at(load, to, floor)?;
+    // A load lying at a pose with no outline along the ground is in nothing by that measure.
+    let lies = outline_at(load, from, floor).ok();
+    let rest_top = lies.map_or(top[0], |(_, rest)| rest[1]);
+    if top[1] <= rest_top {
+        return Ok(());
+    }
+    let stops = |k: &usize| {
+        let [lo, hi] = fixed.heights[*k];
+        let f = &fixed.quads[*k];
+        let began = lies.is_some_and(|(at, rest)| lo < rest[1] && hi > rest[0] && overlap(&at, f));
+        lo < top[1] && hi > rest_top && !began && overlap(&q, f)
+    };
+    match fixed.near(bounds(&q)).into_iter().find(stops) {
+        Some(k) => refuse(
+            "carry-load-blocked",
+            format!(
+                "lifted, it reaches from {} to {} mm above the floor; the box at ({}, {}) mm is {}",
+                top[0] / 1000,
+                top[1] / 1000,
+                fixed.quads[k][0][0] / 1000,
+                fixed.quads[k][0][1] / 1000,
+                span_words(fixed.heights[k])
             ),
         ),
         None => Ok(()),

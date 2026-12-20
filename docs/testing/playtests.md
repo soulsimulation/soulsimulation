@@ -176,10 +176,12 @@ node tools/playtest/room-two-ways/room.mjs creator --dir .local/<fresh folder>
 node tools/playtest/room-two-ways/room.mjs carry --dir .local/<fresh folder>
 ```
 
-`carry` (#8802) has the two residents lift the bench and fourteen other things that need two, carry each 5 m over open
+`carry` (#8802) has the two residents lift the bench and twenty-three other things that need two, carry each 5 m over open
 ground and set it down; it fails when one is refused or falls short, by the world's own answer to where the thing is.
 When the public stream does not show the thing there within 15 s, the run says the picture is late, and counts those
-apart: that is no failed carry. `--film` records the bench from the page.
+apart: that is no failed carry. Nine of them are tall and carried standing (#8885: a fridge, a wardrobe, a screen and
+six more): for these the run also fails when the stream has the thing turned other than about the vertical, in its
+carriers' hands or set down. `--film` records the bench, the fridge and the wardrobe from the page.
 
 ### A gathering rehearsed in a borrowed room
 

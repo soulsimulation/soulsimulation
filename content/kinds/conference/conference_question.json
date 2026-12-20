@@ -3,6 +3,8 @@
   "kind": "eden:conference_question",
   "owner": "thing",
   "points": {
+    "grip_left": { "role": "grip", "at_mm": [-280, 900, 0], "hand_offsets_mm": [[0, 0, -230], [0, 0, 230]] },
+    "grip_right": { "role": "grip", "at_mm": [280, 900, 0], "hand_offsets_mm": [[0, 0, -230], [0, 0, 230]] },
     "front": {
       "role": "stand",
       "at_mm": [
@@ -293,6 +295,7 @@
     "category": "conference"
   },
   "state": {
+    "carry_crew": { "n": 31, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } },
     "words": {
       "n": 28,
       "type": "text",
