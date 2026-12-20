@@ -27,8 +27,11 @@ static BEAM_END: std::sync::LazyLock<i64> = std::sync::LazyLock::new(|| {
 });
 /// How far outside a beam place's line its crew stands to put it in, mm (as `BEAM_MOUTH`), its entry's
 /// `crew.put_off_mm`.
-static MOUTH: std::sync::LazyLock<i64> =
-    std::sync::LazyLock::new(|| DECK_BEAM_CREW.put_off_mm.expect("its stop off a place's line"));
+static MOUTH: std::sync::LazyLock<i64> = std::sync::LazyLock::new(|| {
+    DECK_BEAM_CREW
+        .put_off_mm
+        .expect("its stop off a place's line")
+});
 /// The beam places' lines either side of the row's middle, x mm (`deck_row_2.json`).
 const BEAM_LINE: i64 = 572;
 /// Where the loose beams lie, x mm from the row's middle (the low ones, then the high ones), outside the row.
@@ -880,7 +883,12 @@ fn shared_frame_holder_clears_first_low_beam() {
     let place = "beam_1_low_l";
     let beam = k.nodes[place];
     let z = k.plan.z(place);
-    let ends = |x| [(4, Row::at(x, z + *BEAM_END)), (5, Row::at(x, z - *BEAM_END))];
+    let ends = |x| {
+        [
+            (4, Row::at(x, z + *BEAM_END)),
+            (5, Row::at(x, z - *BEAM_END)),
+        ]
+    };
     k.walk(&ends(-LOW_PILE), "to the low pile");
     let crew = k.crew(4, &[5]);
     k.take(4, crew, beam, "first low beam taken");
@@ -916,7 +924,8 @@ fn shared_frame_holder_clears_first_low_beam() {
                 let dz = ((p.z - h.z).abs() - 1_371_500).max(0);
                 let gap = (dx * dx + dz * dz).isqrt();
                 assert!(gap >= radius, "Soul 2 only {gap} µm from the beam at {p:?}");
-                crossed |= p.x > Row::at(-BEAM_LINE - *MOUTH, z).x && p.x < Row::at(-BEAM_LINE, z).x;
+                crossed |=
+                    p.x > Row::at(-BEAM_LINE - *MOUTH, z).x && p.x < Row::at(-BEAM_LINE, z).x;
             }
         }
     }

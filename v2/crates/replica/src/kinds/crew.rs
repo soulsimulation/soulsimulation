@@ -126,7 +126,10 @@ mod tests {
                 r#"{"crew": {"carry_mm": [[0, 0, 760], [0, 0, 760]]}}"#,
                 "crew.carry_mm:",
             ),
-            (r#"{"crew": {"hold_mm": [[0, 0], [1, 0, 0]]}}"#, "crew.hold_mm:"),
+            (
+                r#"{"crew": {"hold_mm": [[0, 0], [1, 0, 0]]}}"#,
+                "crew.hold_mm:",
+            ),
         ] {
             let e = read(text).expect_err(text);
             assert!(e.starts_with(path), "{text}: {e}");
