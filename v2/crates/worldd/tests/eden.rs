@@ -10277,3 +10277,72 @@ fn i8451_a_band_leader_leaves_stands_walks_on_and_the_place_is_free() {
 fn int_um(v: i64) -> Value {
     u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
 }
+
+/// #8809, the control for the zero refusals Eden's runs logged: Eden's own bike rack (`e_9e923006`), its kind read from
+/// Eden's entries as a running world reads them (`Structure::from_entries`, the rule a write is asked by), is found by
+/// its plain name from the kind name the facts pin, takes Eden's bicycle in its stand and refuses a thing of another
+/// kind there.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
+fn i8809_edens_rack_is_found_by_its_plain_name_and_refuses_another_kind() {
+    let im =
+        import_eden::load(&std::fs::read_to_string(facts_path()).unwrap()).expect("Eden loads");
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    entries(Path::new(&format!("{root}/content/kinds")), &mut found);
+    let joined = sim::structure::Structure::from_entries(&replica::rules::json::Value::Obj(found));
+    let takes = joined.takes();
+    let tree = &im.tree;
+    let kind = |id: Id| {
+        tree.node(tree.handle(id).expect("in the tree"))
+            .expect("a node")
+            .kind()
+            .as_str()
+            .to_owned()
+    };
+    let plain = |k: &str| k.split('@').next().unwrap_or(k).to_owned();
+    let (rack, bike) = (im.nodes["e_9e923006"], im.nodes["e_a23bb167"]);
+    let (rack_kind, bike_kind) = (kind(rack), kind(bike));
+    assert_eq!(plain(&rack_kind), "eden:bike_rack");
+    let held = takes
+        .plain
+        .get("eden:bike_rack")
+        .expect("the rack's plain name is indexed");
+    println!(
+        "the facts pin {rack_kind}; the entries hold {held} ({})",
+        if *held == rack_kind {
+            "the same name"
+        } else {
+            "another hash, B20"
+        }
+    );
+    let slot = *takes.kinds[held]
+        .slots
+        .iter()
+        .find(|(_, l)| l.contains("eden:bicycle"))
+        .expect("a stand that takes the bicycle")
+        .0;
+    assert_eq!(
+        takes.takes_in(tree, bike, &bike_kind, rack, &rack_kind, slot),
+        Ok(()),
+        "the bicycle in its stand"
+    );
+    // Any other thing of Eden's whose kind the entries hold, of another kind than the bicycle.
+    let (other, other_kind) = im
+        .nodes
+        .values()
+        .map(|&id| (id, kind(id)))
+        .find(|(_, k)| {
+            plain(k) != "eden:bicycle"
+                && takes
+                    .plain
+                    .get(&plain(k))
+                    .is_some_and(|n| takes.kinds[n].owner == "thing")
+        })
+        .expect("another thing of Eden's");
+    let no = takes
+        .takes_in(tree, other, &other_kind, rack, &rack_kind, slot)
+        .expect_err("another kind in the bicycle's stand");
+    assert_eq!(no.name, "child-not-admitted", "{other_kind}: {}", no.detail);
+    assert!(no.detail.contains("eden:bicycle"), "{}", no.detail);
+}

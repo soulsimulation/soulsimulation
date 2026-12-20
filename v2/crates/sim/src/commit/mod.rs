@@ -224,6 +224,7 @@ fn part_guarded(
     })?;
     let part = Part::read(&bytes)?;
     structure.check(live.tree(), &part.effects)?;
+    structure.admits(live.tree(), &part.effects)?;
     Ok((part, bytes.len()))
 }
 

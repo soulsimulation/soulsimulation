@@ -208,7 +208,9 @@ fn i8880_the_refused_deal_names_steps_that_work() {
 }
 
 /// #8880: 54 cards about: the pack has no room for the last two of a leaver's hand, so they stay in it. They are there
-/// after a restart, and the leaver sits in again and plays them.
+/// after a restart. Sitting in is refused while it holds them, before and after a restart, with `sit_back_in` as the
+/// way, at a table nobody else is at, and giving the hand back is refused, as the pack has no room for it whole.
+/// `sit_back_in` seats it with the one hand and deals none, and alone at the full pack it plays them.
 #[test]
 fn i8880_a_kept_hand_survives_a_restart_and_is_played() {
     let sum = |g: &Game| {
@@ -226,25 +228,31 @@ fn i8880_a_kept_hand_survives_a_restart_and_is_played() {
     g = g.reopen();
     assert_eq!(held_by(&g.now(), member(0)), vec![kept], "the same hand");
     assert_eq!(cards(&g.now()), (52, 0, [2, 0, 0]), "after the restart");
-    g.ok(0, "test:sit_in", 400);
+    // One hand for one player: sitting in with a table hand held is refused, by name, and the way it names works. Nobody
+    // else is at the table, and the pack has no room for the kept cards, so giving them back is no way in.
+    let why = refused(&mut g, 0, "test:sit_in");
+    assert!(why.starts_with("holding_kind: "), "{why}");
+    assert!(why.contains("sit_back_in sits you in with it"), "{why}");
+    assert!(why.ends_with("next: sit_back_in"), "{why}");
+    assert_eq!(held_by(&g.now(), member(0)), vec![kept], "no second hand");
+    g = g.reopen();
+    let again = refused(&mut g, 0, "test:sit_in");
+    assert_eq!(again, why, "the same after a restart");
+    // Giving the hand back is refused by name: the pack has no room for it whole.
+    let back = refused(&mut g, 0, "test:give_back");
+    assert!(back.starts_with("no_room: "), "{back}");
+    g.ok(0, "test:sit_back_in", 400);
+    assert!(seated(&g.now(), member(0)), "seated");
+    assert_eq!(
+        held_by(&g.now(), member(0)),
+        vec![kept],
+        "with the one hand it holds"
+    );
+    assert_eq!(cards(&g.now()), (52, 0, [2, 0, 0]), "and nothing dealt");
+    // Alone at a full pack: a card goes from the pack to the pile and the pack is made up from the hand.
     g.ok(0, "test:deal", 20);
-    // Until the gap #8880 leaves (one who holds a kept hand is still dealt another as it sits in), the kept hand is
-    // named as the card's hand, the form's one argument.
     for left in [1, 0] {
-        let play = (
-            0,
-            "test:play_card",
-            Some(wheel()),
-            p(&[(
-                1,
-                Value::Array(vec![Value::Array(vec![
-                    Value::Bytes(b"hand".to_vec()),
-                    kept.to_value(),
-                ])]),
-            )]),
-        );
-        let a = g.all(vec![play], 60);
-        assert!(a[0].is_ok(), "the kept hand's card: {a:?}");
+        g.ok(0, "test:play_card", 60);
         assert_eq!(
             count(&g.now(), kept, 28, 0),
             left,

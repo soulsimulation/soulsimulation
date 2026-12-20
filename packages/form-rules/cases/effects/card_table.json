@@ -327,7 +327,25 @@
      "receipt": "ct6",
      "expect": {
       "verdict": "yes",
+      "receipt": "ct6",
+      "actor": "b3",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 31,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 1,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "ct1.0",
@@ -341,23 +359,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 33,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 32,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 1,
         "by": 1
        },
        {
@@ -384,7 +386,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -392,7 +394,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -425,7 +427,8 @@
          6
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -437,7 +440,25 @@
      "receipt": "ct7",
      "expect": {
       "verdict": "yes",
+      "receipt": "ct7",
+      "actor": "b1",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 31,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 2,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "ct2.0",
@@ -451,23 +472,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 33,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 32,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 2,
         "by": 1
        },
        {
@@ -501,7 +506,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -509,7 +514,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -544,7 +549,8 @@
          7
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -556,7 +562,25 @@
      "receipt": "ct8",
      "expect": {
       "verdict": "yes",
+      "receipt": "ct8",
+      "actor": "b4",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 31,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 3,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "ct3.0",
@@ -570,23 +594,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 33,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 32,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 3,
         "by": 1
        },
        {
@@ -620,7 +628,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -628,7 +636,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -663,7 +671,8 @@
          7
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -675,7 +684,25 @@
      "receipt": "ct9",
      "expect": {
       "verdict": "yes",
+      "receipt": "ct9",
+      "actor": "b2",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 31,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 4,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "ct4.0",
@@ -689,23 +716,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 33,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 32,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 4,
         "by": 1
        },
        {
@@ -739,7 +750,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -747,7 +758,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -782,7 +793,8 @@
          7
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     }
    ],
@@ -1358,7 +1370,25 @@
      "receipt": "cl7",
      "expect": {
       "verdict": "yes",
+      "receipt": "cl7",
+      "actor": "b3",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 36,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 1,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "cl1.0",
@@ -1372,23 +1402,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 38,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 37,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 1,
         "by": 1
        },
        {
@@ -1415,7 +1429,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -1423,7 +1437,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -1456,7 +1470,8 @@
          6
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -1468,7 +1483,25 @@
      "receipt": "cl8",
      "expect": {
       "verdict": "yes",
+      "receipt": "cl8",
+      "actor": "b1",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 36,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 2,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "cl2.0",
@@ -1482,23 +1515,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 38,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 37,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 2,
         "by": 1
        },
        {
@@ -1532,7 +1549,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -1540,7 +1557,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -1575,7 +1592,8 @@
          7
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -1692,7 +1710,25 @@
      "receipt": "ct-a2-10",
      "expect": {
       "verdict": "yes",
+      "receipt": "ct-a2-10",
+      "actor": "b3",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 41,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 3,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "cl1.0",
@@ -1706,23 +1742,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 43,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 42,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 3,
         "by": 1
        },
        {
@@ -1756,7 +1776,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -1764,7 +1784,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -1799,7 +1819,8 @@
          7
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -1811,7 +1832,25 @@
      "receipt": "ct-a2-11",
      "expect": {
       "verdict": "yes",
+      "receipt": "ct-a2-11",
+      "actor": "b1",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 41,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 4,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "cl2.0",
@@ -1825,23 +1864,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 43,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 42,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 4,
         "by": 1
        },
        {
@@ -1875,7 +1898,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -1883,7 +1906,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -1918,7 +1941,8 @@
          7
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -2799,7 +2823,25 @@
      "receipt": "co3",
      "expect": {
       "verdict": "yes",
+      "receipt": "co3",
+      "actor": "b2",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 46,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 1,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "co1.0",
@@ -2813,23 +2855,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 48,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 47,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 1,
         "by": 1
        },
        {
@@ -2856,7 +2882,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -2864,7 +2890,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -2897,7 +2923,8 @@
          6
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -3385,7 +3412,25 @@
      "receipt": "cr6",
      "expect": {
       "verdict": "yes",
+      "receipt": "cr6",
+      "actor": "b3",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 31,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 1,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "cr1.0",
@@ -3399,23 +3444,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 33,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 32,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 1,
         "by": 1
        },
        {
@@ -3442,7 +3471,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -3450,7 +3479,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -3483,7 +3512,8 @@
          6
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -3495,7 +3525,25 @@
      "receipt": "cr7",
      "expect": {
       "verdict": "yes",
+      "receipt": "cr7",
+      "actor": "b1",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 31,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 2,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "cr2.0",
@@ -3509,23 +3557,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 33,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 32,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 2,
         "by": 1
        },
        {
@@ -3559,7 +3591,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -3567,7 +3599,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -3602,7 +3634,8 @@
          7
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -3614,7 +3647,25 @@
      "receipt": "cr8",
      "expect": {
       "verdict": "yes",
+      "receipt": "cr8",
+      "actor": "b4",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 31,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 3,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "cr3.0",
@@ -3628,23 +3679,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 33,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 32,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 3,
         "by": 1
        },
        {
@@ -3678,7 +3713,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -3686,7 +3721,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -3721,7 +3756,8 @@
          7
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -3733,7 +3769,25 @@
      "receipt": "cr9",
      "expect": {
       "verdict": "yes",
+      "receipt": "cr9",
+      "actor": "b2",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 31,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 4,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "cr4.0",
@@ -3747,23 +3801,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 33,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 32,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 4,
         "by": 1
        },
        {
@@ -3797,7 +3835,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -3805,7 +3843,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -3840,7 +3878,8 @@
          7
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -6383,7 +6422,25 @@
      "receipt": "cr6",
      "expect": {
       "verdict": "yes",
+      "receipt": "cr6",
+      "actor": "b3",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 31,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 1,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "cr1.0",
@@ -6397,23 +6454,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 33,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 32,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 1,
         "by": 1
        },
        {
@@ -6440,7 +6481,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -6448,7 +6489,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -6481,7 +6522,8 @@
          6
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -6493,7 +6535,25 @@
      "receipt": "cr7",
      "expect": {
       "verdict": "yes",
+      "receipt": "cr7",
+      "actor": "b1",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 31,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 2,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "cr2.0",
@@ -6507,23 +6567,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 33,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 32,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 2,
         "by": 1
        },
        {
@@ -6557,7 +6601,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -6565,7 +6609,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -6600,7 +6644,8 @@
          7
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -6612,7 +6657,25 @@
      "receipt": "cr8",
      "expect": {
       "verdict": "yes",
+      "receipt": "cr8",
+      "actor": "b4",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 31,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 3,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "cr3.0",
@@ -6626,23 +6689,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 33,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 32,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 3,
         "by": 1
        },
        {
@@ -6676,7 +6723,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -6684,7 +6731,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -6719,7 +6766,8 @@
          7
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -6731,7 +6779,25 @@
      "receipt": "cr9",
      "expect": {
       "verdict": "yes",
+      "receipt": "cr9",
+      "actor": "b2",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 31,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 4,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "cr4.0",
@@ -6745,23 +6811,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 33,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 32,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 4,
         "by": 1
        },
        {
@@ -6795,7 +6845,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -6803,7 +6853,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -6838,7 +6888,8 @@
          7
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -7351,7 +7402,7 @@
      "expect": {
       "verdict": "no",
       "reason": "field_differs",
-      "need": 3,
+      "need": 4,
       "detail": {
        "field": "cards",
        "found": 3,
@@ -7366,6 +7417,14 @@
        [
         "t1/link/1",
         1
+       ],
+       [
+        "b2/hand/left",
+        null
+       ],
+       [
+        "b2/hand/right",
+        null
        ],
        [
         "t1/slot/south",
@@ -7516,7 +7575,25 @@
      "receipt": "d34",
      "expect": {
       "verdict": "yes",
+      "receipt": "d34",
+      "actor": "b1",
       "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 1,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 1,
+        "by": 1
+       },
        {
         "change": "set",
         "node": "h1",
@@ -7530,23 +7607,7 @@
         "node": "t1",
         "field": "cards",
         "n": 28,
-        "to": 3,
-        "by": 1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
         "to": 2,
-        "by": -1
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 1,
         "by": 1
        },
        {
@@ -7573,7 +7634,7 @@
       ],
       "events": [
        {
-        "event": "eden:laid_a_card_down",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          0,
@@ -7581,7 +7642,7 @@
         ]
        },
        {
-        "event": "eden:played_a_card",
+        "event": "eden:laid_a_card_down",
         "node": "t1",
         "changes": [
          2,
@@ -7614,7 +7675,8 @@
          6
         ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -7630,7 +7692,7 @@
      "expect": {
       "verdict": "no",
       "reason": "field_differs",
-      "need": 3,
+      "need": 4,
       "detail": {
        "field": "cards",
        "found": 2,
@@ -7645,6 +7707,14 @@
        [
         "t1/link/1",
         1
+       ],
+       [
+        "b2/hand/left",
+        null
+       ],
+       [
+        "b2/hand/right",
+        null
        ],
        [
         "t1/slot/south",
@@ -7776,7 +7846,7 @@
      "expect": {
       "verdict": "no",
       "reason": "field_differs",
-      "need": 3,
+      "need": 4,
       "detail": {
        "field": "cards",
        "found": 2,
@@ -7791,6 +7861,14 @@
        [
         "t1/link/1",
         1
+       ],
+       [
+        "b3/hand/left",
+        null
+       ],
+       [
+        "b3/hand/right",
+        null
        ],
        [
         "t1/slot/south",
@@ -8041,8 +8119,8 @@
    }
   },
   {
-   "name": "d5_a_pile_that_does_not_fit_is_dealt_after_leaving_and_sitting_in_again",
-   "about": "#8854: a table in a world that took the new entry while hands dealt under the old one were still held: its pack is full and four of those cards are on the pile. The deal is refused with a step that works: leave (the hand stays, as the pack has no room), sit in again, deal.",
+   "name": "d5_a_pile_that_does_not_fit_is_refused_and_one_who_left_holding_cards_sits_back_in_with_them",
+   "about": "#8854, #8880: a table in a world that took the new entry while hands dealt under the old one were still held: its pack is full and four of those cards are on the pile. The deal is refused by name. Its player leaves, and the hand stays, as the pack has no room. Sitting in is then refused, as it holds a table hand already (one hand for one player), with sit_back_in as the step: that seats it with the hand it holds and deals none. The pile still does not fit.",
    "state": {
     "actor": "b1",
     "nodes": {
@@ -8196,7 +8274,46 @@
      },
      "receipt": "d52",
      "expect": {
+      "verdict": "no",
+      "reason": "holding_kind",
+      "need": 1,
+      "detail": {
+       "kind": "eden:table_hand"
+      },
+      "fix": {
+       "form": "sit_back_in"
+      },
+      "read": [
+       [
+        "t1/link/1",
+        0
+       ],
+       [
+        "b1/hand/left",
+        "h1"
+       ],
+       [
+        "b1/hand/right",
+        null
+       ]
+      ],
+      "says": "kept_hand"
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "sit_back_in",
+      "args": {
+       "seat": "south"
+      }
+     },
+     "receipt": "d52-back",
+     "expect": {
       "verdict": "yes",
+      "receipt": "d52-back",
+      "actor": "b1",
       "changes": [
        {
         "change": "link",
@@ -8211,25 +8328,6 @@
         "to": {
          "node": "t1",
          "slot": "south"
-        }
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
-        "to": 47
-       },
-       {
-        "change": "create",
-        "node": "d52.0",
-        "kind": "eden:table_hand",
-        "to": {
-         "node": "b1",
-         "hand": "right"
-        },
-        "fields": {
-         "cards": 5
         }
        }
       ],
@@ -8247,22 +8345,9 @@
         "changes": [
          1
         ]
-       },
-       {
-        "event": "eden:dealt_a_hand",
-        "node": "t1",
-        "changes": [
-         2
-        ]
-       },
-       {
-        "event": "eden:was_dealt_a_hand",
-        "node": "t1",
-        "changes": [
-         3
-        ]
        }
-      ]
+      ],
+      "timers": []
      }
     },
     {
@@ -8273,77 +8358,31 @@
      },
      "receipt": "d53",
      "expect": {
-      "verdict": "yes",
-      "changes": [
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "pile",
-        "n": 30,
-        "to": 0,
-        "by": -4
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "cards",
-        "n": 28,
-        "to": 51,
-        "by": 4
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "phase",
-        "n": 29,
-        "to": "playing"
-       },
-       {
-        "change": "unlink",
-        "node": "t1",
-        "link": "winner",
-        "n": 4,
-        "end": "b1"
-       },
-       {
-        "change": "link",
-        "node": "t1",
-        "link": "turn",
-        "n": 2,
-        "end": "b1"
-       }
+      "verdict": "no",
+      "reason": "no_room",
+      "need": 1,
+      "detail": {
+       "node": "t1",
+       "field": "cards",
+       "room": 0,
+       "amount": 4
+      },
+      "fix": null,
+      "read": [
+       [
+        "t1/link/2",
+        0
+       ],
+       [
+        "t1/field/30",
+        4
+       ],
+       [
+        "t1/field/28",
+        52
+       ]
       ],
-      "events": [
-       {
-        "event": "eden:shuffled",
-        "node": "t1",
-        "changes": [
-         0,
-         1
-        ]
-       },
-       {
-        "event": "eden:dealt",
-        "node": "t1",
-        "changes": [
-         2
-        ]
-       },
-       {
-        "event": "eden:dealt",
-        "node": "t1",
-        "changes": [
-         3
-        ]
-       },
-       {
-        "event": "eden:dealt",
-        "node": "t1",
-        "changes": [
-         4
-        ]
-       }
-      ]
+      "says": "pack_full"
      }
     }
    ],
@@ -8354,8 +8393,7 @@
       "player": [
        "b1"
       ],
-      "winner": [],
-      "turn": [
+      "winner": [
        "b1"
       ]
      },
@@ -8366,9 +8404,9 @@
       ]
      },
      "fields": {
-      "cards": 51,
-      "pile": 0,
-      "phase": "playing"
+      "cards": 52,
+      "pile": 4,
+      "phase": "over"
      }
     },
     "h1": {
@@ -8377,12 +8415,7 @@
       "cards": 3
      }
     },
-    "d52.0": {
-     "kind": "eden:table_hand",
-     "fields": {
-      "cards": 5
-     }
-    }
+    "d52.0": null
    }
   },
   {
@@ -8447,7 +8480,7 @@
      "expect": {
       "verdict": "no",
       "reason": "field_differs",
-      "need": 3,
+      "need": 4,
       "detail": {
        "field": "cards",
        "found": 2,
@@ -8462,6 +8495,14 @@
        [
         "t1/link/1",
         1
+       ],
+       [
+        "b2/hand/left",
+        null
+       ],
+       [
+        "b2/hand/right",
+        null
        ],
        [
         "t1/slot/south",
@@ -8674,6 +8715,666 @@
      "kind": "eden:table_hand",
      "fields": {
       "cards": 5
+     }
+    }
+   }
+  },
+  {
+   "name": "d7_a_hand_goes_back_whole_or_not_at_all_and_one_who_holds_it_sits_back_in_with_it",
+   "about": "#8880: give_back needs room for the whole hand: five cards held with room for three in the pack are refused by name, none moved (#8854 moved three and kept two). Sitting in is refused while the hand is held, naming sit_back_in, which seats the holder with that one hand and deals none.",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "t1",
+       "b1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:card_table",
+      "fields": {
+       "cards": 49
+      }
+     },
+     "h1": {
+      "kind": "eden:table_hand",
+      "fields": {
+       "cards": 5
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "h1",
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "give_back"
+     },
+     "receipt": "d70",
+     "expect": {
+      "verdict": "no",
+      "reason": "no_room",
+      "need": 2,
+      "detail": {
+       "node": "t1",
+       "field": "cards",
+       "room": 3,
+       "amount": 5
+      },
+      "fix": null,
+      "read": [
+       [
+        "t1/link/1",
+        0
+       ],
+       [
+        "b1/hand/left",
+        "h1"
+       ],
+       [
+        "b1/hand/right",
+        null
+       ],
+       [
+        "h1/field/28",
+        5
+       ],
+       [
+        "t1/field/28",
+        49
+       ]
+      ],
+      "says": "no_room_for_hand"
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "south"
+      }
+     },
+     "receipt": "d71",
+     "expect": {
+      "verdict": "no",
+      "reason": "holding_kind",
+      "need": 1,
+      "detail": {
+       "kind": "eden:table_hand"
+      },
+      "fix": {
+       "form": "sit_back_in"
+      },
+      "read": [
+       [
+        "t1/link/1",
+        0
+       ],
+       [
+        "b1/hand/left",
+        "h1"
+       ],
+       [
+        "b1/hand/right",
+        null
+       ]
+      ],
+      "says": "kept_hand"
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "sit_back_in",
+      "args": {
+       "seat": "south"
+      }
+     },
+     "receipt": "d72",
+     "expect": {
+      "verdict": "yes",
+      "receipt": "d72",
+      "actor": "b1",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "t1",
+         "slot": "south"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:card_table",
+     "fields": {
+      "cards": 49
+     },
+     "links": {
+      "player": [
+       "b1"
+      ]
+     },
+     "slots": {
+      "south": [
+       "b1"
+      ]
+     }
+    },
+    "h1": {
+     "kind": "eden:table_hand",
+     "fields": {
+      "cards": 5
+     }
+    },
+    "b1": {
+     "hands": {
+      "left": "h1",
+      "right": null
+     }
+    }
+   }
+  },
+  {
+   "name": "d8_alone_at_a_full_pack_one_who_holds_a_kept_hand_and_a_cup_sits_back_in_and_plays_it",
+   "about": "#8880: the pack is full and nobody is at the table. One who holds a table hand of two cards and a cup is told it holds a table hand already (not that its hands are full), with sit_back_in as the step; that seats it with the hand and deals none. A card is laid on the pile from the pack and the pack is made up from the hand, so a full pack takes the card: both kept cards are played, and pack, pile and hand add up to 54 after every step.",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "t1",
+       "b1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:card_table",
+      "fields": {
+       "cards": 52
+      }
+     },
+     "h1": {
+      "kind": "eden:table_hand",
+      "fields": {
+       "cards": 2
+      }
+     },
+     "cup": {
+      "kind": "eden:cup"
+     },
+     "b1": {
+      "hands": {
+       "left": "h1",
+       "right": "cup"
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "south"
+      }
+     },
+     "receipt": "d80",
+     "expect": {
+      "verdict": "no",
+      "reason": "holding_kind",
+      "need": 1,
+      "detail": {
+       "kind": "eden:table_hand"
+      },
+      "fix": {
+       "form": "sit_back_in"
+      },
+      "read": [
+       [
+        "t1/link/1",
+        0
+       ],
+       [
+        "b1/hand/left",
+        "h1"
+       ],
+       [
+        "b1/hand/right",
+        "cup"
+       ]
+      ],
+      "says": "kept_hand"
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "sit_back_in",
+      "args": {
+       "seat": "south"
+      }
+     },
+     "receipt": "d81",
+     "expect": {
+      "verdict": "yes",
+      "receipt": "d81",
+      "actor": "b1",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "t1",
+         "slot": "south"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "deal"
+     },
+     "receipt": "d82",
+     "expect": {
+      "verdict": "yes",
+      "receipt": "d82",
+      "actor": "b1",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 0,
+        "by": 0
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 52,
+        "by": 0
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "phase",
+        "n": 29,
+        "to": "playing"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:shuffled",
+        "node": "t1",
+        "changes": [
+         0,
+         1
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "play_card",
+      "args": {
+       "hand": "h1"
+      }
+     },
+     "receipt": "d83",
+     "expect": {
+      "verdict": "yes",
+      "receipt": "d83",
+      "actor": "b1",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 51,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 1,
+        "by": 1
+       },
+       {
+        "change": "set",
+        "node": "h1",
+        "field": "cards",
+        "n": 28,
+        "to": 1,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 52,
+        "by": 1
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b1"
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         0,
+         1
+        ]
+       },
+       {
+        "event": "eden:laid_a_card_down",
+        "node": "t1",
+        "changes": [
+         2,
+         3
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         5
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         6
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "play_card",
+      "args": {
+       "hand": "h1"
+      }
+     },
+     "receipt": "d84",
+     "expect": {
+      "verdict": "yes",
+      "receipt": "d84",
+      "actor": "b1",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 51,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 2,
+        "by": 1
+       },
+       {
+        "change": "set",
+        "node": "h1",
+        "field": "cards",
+        "n": 28,
+        "to": 0,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 52,
+        "by": 1
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b1"
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         0,
+         1
+        ]
+       },
+       {
+        "event": "eden:laid_a_card_down",
+        "node": "t1",
+        "changes": [
+         2,
+         3
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         5
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         6
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         7
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:card_table",
+     "fields": {
+      "cards": 52,
+      "pile": 2,
+      "phase": "playing"
+     },
+     "links": {
+      "player": [
+       "b1"
+      ],
+      "turn": [
+       "b1"
+      ],
+      "top": [
+       "b1"
+      ]
+     },
+     "slots": {
+      "south": [
+       "b1"
+      ]
+     }
+    },
+    "h1": {
+     "kind": "eden:table_hand",
+     "fields": {
+      "cards": 0
      }
     }
    }
