@@ -715,6 +715,26 @@ fn a_body_handed_into_a_closed_place_reaches_its_own_soul_alone() {
     };
     assert_eq!(entries(&mut hub, sa), 1, "the hider's own Soul is sent it");
     assert_eq!(entries(&mut hub, sb), 0, "the Soul standing by is not");
+    // #8861: what the hidden body says is an entry at it, heard by nobody else; its own copy counts no other hearer.
+    let mut say = w.say(hider, id(60));
+    say.envelope.actor = Actor::Soul(hider_soul);
+    hub.tick(&w.part(vec![say])).unwrap();
+    let heard_by = |hub: &mut Hub, s| -> Vec<Option<u64>> {
+        hub.drain(s)
+            .iter()
+            .filter_map(|o| heard(&o.bytes).expect("an item"))
+            .map(|h| h.heard_by)
+            .collect()
+    };
+    assert_eq!(
+        heard_by(&mut hub, sa),
+        vec![Some(0)],
+        "the hider hears itself, heard by no other"
+    );
+    assert!(
+        heard_by(&mut hub, sb).is_empty(),
+        "the Soul standing by does not hear it"
+    );
 }
 
 #[test]

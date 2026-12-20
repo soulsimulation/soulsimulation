@@ -29,24 +29,40 @@ pub struct Rules {
     pub plain: BTreeMap<String, String>,
 }
 
+/// Each plain name of `kinds` to the one full name that holds it, or `None` when two or more do.
+fn by_plain(kinds: &BTreeMap<String, Kind>) -> BTreeMap<&str, Option<&str>> {
+    let mut one: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+    for n in kinds.keys() {
+        one.entry(plain(n))
+            .and_modify(|e| *e = None)
+            .or_insert(Some(n.as_str()));
+    }
+    one
+}
+
 impl Rules {
-    /// Rules of `kinds` alone, with their plain names indexed (#8809): what a write's slots are asked of by kind.
+    /// Rules of `kinds` alone, with their plain names indexed (#8809): what a write's slots are asked of by kind. A
+    /// plain name more than one kind holds is not indexed: [`Rules::shared`] names each, for the world to report.
     pub fn of_kinds(kinds: BTreeMap<String, Kind>) -> Rules {
-        let mut one: BTreeMap<&str, Option<&String>> = BTreeMap::new();
-        for n in kinds.keys() {
-            one.entry(plain(n))
-                .and_modify(|e| *e = None)
-                .or_insert(Some(n));
-        }
-        let plain = one
+        let plain = by_plain(&kinds)
             .into_iter()
-            .filter_map(|(p, n)| Some((p.to_owned(), n?.clone())))
+            .filter_map(|(p, n)| Some((p.to_owned(), n?.to_owned())))
             .collect();
         Rules {
             kinds,
             plain,
             ..Rules::default()
         }
+    }
+
+    /// #8928: each plain name two or more of these kinds hold, which no plain-name lookup finds (the index
+    /// [`Rules::of_kinds`] builds, the entry a thing borrows): a kind pinned under another hash by one of them is not
+    /// judged by kind. A running world prints them once, as it builds the rules its writes are asked by.
+    pub fn shared(&self) -> Vec<&str> {
+        by_plain(&self.kinds)
+            .into_iter()
+            .filter_map(|(p, n)| n.is_none().then_some(p))
+            .collect()
     }
 
     /// A kind by full name: the world's boot kinds, else one a creator defined in `tree` (#3697), by the one loader.
@@ -203,12 +219,24 @@ impl Rules {
 
     /// The kind of the entry `node` borrows (field 27, a Mars planter's `eden:planter`), by its full or plain name: one
     /// kind alone of that plain name, else none.
+    ///
+    /// #8928: found so on any rules, indexed or not. Field 27 holds a plain name, and the rules a running world loads
+    /// ([`Tree::load`]) and the edit checker's town hold kinds by full name with no index: a commit there judges a
+    /// borrowed place as the write does ([`Rules::takes_in`]), never as a place its holder lacks.
     fn borrowed(&self, tree: &Tree, node: Id) -> Option<&Kind> {
         let n = tree.node(tree.handle(node)?)?;
         let Some(Value::Text(entry)) = n.fields().get(&F_BORROWS) else {
             return None;
         };
-        self.kinds.get(self.named(entry.as_str()))
+        if let Some(k) = self.kinds.get(self.named(entry.as_str())) {
+            return Some(k);
+        }
+        let p = plain(entry.as_str());
+        let mut of = self.kinds.iter().filter(|(n, _)| plain(n) == p);
+        match (of.next(), of.next()) {
+            (Some((_, k)), None) => Some(k),
+            _ => None,
+        }
     }
 
     /// #8809: [`Rules::takes_in`] asked of a part before it is written, on `tree` as it stands, as the write's last
@@ -951,5 +979,89 @@ mod admission_tests {
             }],
         )];
         assert_eq!(refused(ask(made)), Some("child-not-admitted"), "made");
+    }
+
+    /// #8928: the rules a running world loads ([`Tree::load`], and the edit checker's town, which holds them alike) hold
+    /// every kind by full name and index no plain name, while the shelf names the entry it borrows by its plain name
+    /// (field 27). A commit on them judges a thing made into a borrowed place as the write's last check does: the
+    /// tray's tags' place takes a tag at both, and the bench's jars' place refuses it at both (the control).
+    #[test]
+    fn i8928_a_loaded_worlds_commit_judges_a_borrowed_place_as_the_write_does() {
+        let kinds = parse_kinds(KINDS).expect("kinds");
+        let draft = parse_world(&kinds, WORLD).expect("a world");
+        let (tree, loaded) = Tree::load(&draft).expect("loads");
+        assert!(
+            loaded.plain.is_empty(),
+            "a loaded world's rules index no plain name"
+        );
+        let header = header(id(1), &loaded.kinds).expect("a header");
+        let write = Rules::of_kinds(loaded.kinds.clone());
+        let tag = loaded
+            .kinds
+            .keys()
+            .find(|n| plain(n) == "t:tag")
+            .expect("the tag's kind")
+            .clone();
+        let made = |on: u64, slot: u64| {
+            vec![entry(
+                tree.to_state().next,
+                id(on),
+                Audience::Everyone,
+                vec![Change::Create {
+                    node: id(20),
+                    kind: Name::new(&tag).expect("a name"),
+                    pose: pose(on, Some(slot)),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                }],
+            )]
+        };
+        let commit = |effects: &[Effect]| {
+            let v = Value::Map(BTreeMap::from([
+                (1, Value::Bytes(header.hash().to_bytes())),
+                (
+                    2,
+                    Value::Array(effects.iter().map(Effect::to_value).collect()),
+                ),
+            ]));
+            let part = crate::effects::Part::read(&encode(&v).expect("bytes")).expect("a part");
+            let (mut fresh, _) = Tree::load(&draft).expect("loads");
+            fresh.commit(&header, &part, &loaded)
+        };
+        assert_eq!(
+            commit(&made(13, 2)),
+            Ok(()),
+            "the shelf's borrowed tags' place, at the commit"
+        );
+        assert_eq!(
+            write.admits_written(&tree, &made(13, 2)),
+            Ok(()),
+            "and at the write"
+        );
+        assert_eq!(
+            refused(commit(&made(16, 1))),
+            Some("child-not-admitted"),
+            "the bench's jars' place, at the commit"
+        );
+        assert_eq!(
+            refused(write.admits_written(&tree, &made(16, 1))),
+            Some("child-not-admitted"),
+            "and at the write"
+        );
+    }
+
+    /// #8928: a plain name two kinds hold is left out of the index, so neither is found by it; [`Rules::shared`] names
+    /// it, for the world to report as it builds its rules. One kind of a plain name is indexed and not named.
+    #[test]
+    fn i8928_a_plain_name_two_kinds_hold_is_named_not_dropped_silently() {
+        let (_, rules) = world();
+        assert!(rules.shared().is_empty(), "{:?}", rules.shared());
+        let mut kinds = rules.kinds.clone();
+        let tray = kinds["t:tray@other"].clone();
+        kinds.insert("t:tray@another".to_owned(), tray);
+        let two = Rules::of_kinds(kinds);
+        assert_eq!(two.shared(), vec!["t:tray"]);
+        assert!(!two.plain.contains_key("t:tray"), "not indexed");
+        assert!(two.plain.contains_key("t:tag"), "one kind's name is");
     }
 }
