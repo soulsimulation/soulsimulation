@@ -1590,15 +1590,17 @@ mod tests {
         let (carrier, third) = (id(5), id(6));
         let more = [carrier, third, soul(4)];
         let all: Vec<Id> = all.into_iter().chain(more).collect();
-        b.apply(vec![changes(
-            zone,
-            vec![
-                make(carrier, BODY, pose(zone, None)),
-                make(third, BODY, pose(carrier, Some(1))),
-                link(id(14), BODY_OF, [third, soul(4)]),
-                link(id(34), "souls:opener", [crate_, third]),
-            ],
-        )]);
+        b.apply(vec![
+            changes(
+                zone,
+                vec![
+                    make(carrier, BODY, pose(zone, None)),
+                    make(third, BODY, pose(carrier, Some(1))),
+                    link(id(14), BODY_OF, [third, soul(4)]),
+                ],
+            ),
+            changes(crate_, vec![link(id(34), "souls:opener", [crate_, third])]),
+        ]);
         b.agree(&all, "the third looks in from a carrier");
         assert!(b.inside.shows_to(hider, soul(4)));
         let leave = TransferRec::Leave {
