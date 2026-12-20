@@ -918,7 +918,15 @@ fn i9097_a_body_held_by_no_seat_is_judged_where_its_place_puts_it() {
     print("a crate over a sitter no seat holds", &v);
     assert_eq!(
         v.iter()
-            .map(|u| (u.name, u.soul, u.thing, u.node, u.at, u.slot, u.place_unknown))
+            .map(|u| (
+                u.name,
+                u.soul,
+                u.thing,
+                u.node,
+                u.at,
+                u.slot,
+                u.place_unknown
+            ))
             .collect::<Vec<_>>(),
         vec![(
             IN_USE,

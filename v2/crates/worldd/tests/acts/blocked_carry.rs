@@ -131,10 +131,6 @@ fn built_with(blocked: bool, load: bool, stranger: Option<(Id, Vec3)>) -> Replic
     world_of(zone_place(), changes)
 }
 
-fn native_bodies(blocked: bool) -> Result<Bodies, replica::effects::Refusal> {
-    native_bodies_with(blocked, false)
-}
-
 /// The bodies; with `seated`, the Soul in the sofa's first seat too, seated there as a restart seats one.
 fn native_bodies_with(blocked: bool, seated: bool) -> Result<Bodies, replica::effects::Refusal> {
     let r = fixture_with(blocked, seated);
@@ -188,7 +184,7 @@ fn native_bodies_with(blocked: bool, seated: bool) -> Result<Bodies, replica::ef
             Some(sim::controller::Stance::Sit),
         ),
     )]);
-    for body in sits {
+    if let Some(body) = sits {
         b.add_body_at(humanoid(), body, &held)?;
     }
     if seated {
