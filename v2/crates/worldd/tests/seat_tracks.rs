@@ -1055,6 +1055,75 @@ fn two_bodies_sit_at_once_on_a_two_seat_bench_from_its_stand_points() {
     }
 }
 
+/// #8853, nobody in a place is waited for or named (a guard; so on main too): the second body seated in the bench's
+/// first seat, 150 mm from the line of the first body's sit into the second seat and nearer that seat than it. A body
+/// in a place is not on the floor's frame, so it is in nobody's way: the sit is accepted at once from where the first
+/// stands, nobody is told and nothing is noted. (How that sit, from 1.2 m to the side, then goes is not this test's.)
+#[test]
+fn a_body_seated_beside_a_sits_line_is_neither_waited_for_nor_named() {
+    let s1 = bench_seat(1);
+    let from = Vec3::new(s1.x - 560_000, 0, s1.z + STAND);
+    let mut b = world_of(
+        &Placed::new(),
+        0,
+        from,
+        &[(other(), Vec3::new(s1.x, 0, s1.z + STAND))],
+        true,
+    )
+    .expect("the world");
+    let mut now = 4 * TICK;
+    b.step(now);
+    let sit = |who: Id| Asked {
+        body: who,
+        actor: Actor::Soul(who),
+        ask: Ask::Sit { thing: bench() },
+        fallbacks: Vec::new(),
+    };
+    let mut got = b.start(vec![(id(102), sit(other()))]);
+    if got.is_empty() {
+        got.push((
+            id(102),
+            held_sit(&mut b, 2, 100, &mut now).expect("answered"),
+        ));
+    }
+    assert!(got[0].1.is_ok(), "the second sits: {got:?}");
+    assert_eq!(
+        until_ended(&mut b, 2, &mut now),
+        Ok(()),
+        "the second seated"
+    );
+    let sat = b.runner.controller.body(other()).unwrap().pose;
+    assert_eq!((sat.support, sat.frame.node), (Support::Slot, bench()));
+    let was = place(&b);
+    let s2 = bench_seat(2);
+    let gap = to_segment((s1.x, s1.z), was, (s2.x, s2.z));
+    println!("the seated one is {gap} µm from the line of the first's sit");
+    assert!(
+        gap < sim::controller::LANDING_ROOM,
+        "beside the line: {gap} µm"
+    );
+    let mut first = b.start(vec![(id(101), sit(body()))]);
+    if first.is_empty() {
+        first.push((
+            id(101),
+            held_sit(&mut b, 1, 100, &mut now).expect("answered"),
+        ));
+    }
+    println!(
+        "the first's sit: {first:?}, asked at {was:?}, now at {:?}",
+        place(&b)
+    );
+    assert!(first[0].1.is_ok(), "accepted: {first:?}");
+    assert!(made_way(&b.wind_log).is_empty(), "nobody told");
+    assert!(b.sit_waits.is_empty(), "nothing noted");
+    for _ in 0..100 {
+        now += TICK;
+        b.step(now);
+    }
+    assert!(made_way(&b.wind_log).is_empty(), "nobody told, 5 s on");
+    assert!(b.sit_waits.is_empty(), "nothing noted, 5 s on");
+}
+
 /// Main's decision (28 Nov), R2: a body walking across the stand point holds the rise in place, seated and
 /// unanswered; it starts once the walker is clear of the stand point by `LANDING_ROOM`, and the body steps off onto
 /// the stand point (no climb out). The walker is sent along x, 200 mm in front of the stand point. Its walk bends about

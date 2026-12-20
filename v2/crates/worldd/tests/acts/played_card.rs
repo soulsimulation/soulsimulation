@@ -355,3 +355,57 @@ fn i8853_a_sit_whose_way_stays_taken_is_refused_after_a_minute() {
     );
     g.world.stop();
 }
+
+/// #8853 rule 2, a restart during the wait: nothing is resumed. The held sit's run is ended by the restart, so no wait
+/// remains: once the one in the way has walked off nobody is seated without a new ask, and nobody is told a second
+/// time; a new ask, the way clear, is done.
+#[test]
+fn i8853_a_restart_during_the_wait_leaves_no_wait_and_no_second_telling() {
+    let mut g = Game::new(false);
+    g.ok(1, "test:leave", 200);
+    let by = Vec3::new(table_at().x + 620_000, 0, table_at().z + 520_000);
+    let onto = g.all(vec![(1, "eden:walk", Some(ground()), point(by))], 400);
+    eprintln!("#8853 restart: onto {onto:?}");
+    let back = g.all(vec![(0, "test:leave", Some(wheel()), BTreeMap::new())], 200);
+    assert!(back[0].is_ok(), "{back:?}");
+    let walked = g.all(
+        vec![(0, "eden:walk", Some(ground()), point(start_of(1)))],
+        600,
+    );
+    eprintln!("#8853 restart: walked {walked:?}");
+    // The sit is asked and held; 5 s on the one in the way is sent to where it stands, and stays.
+    let sit = (0, "test:sit_in", Some(wheel()), BTreeMap::new());
+    let stay = (1, "eden:walk", Some(ground()), point(by));
+    let a = g.one_then(sit, 100, stay, 40);
+    println!("#8853 restart: before it {a:?}");
+    assert!(a.iter().all(|(k, _)| *k != 0), "the sit still waits: {a:?}");
+    assert_eq!(g.events("souls:make-way").len(), 1, "told once");
+    g = g.reopen();
+    let off = g.all(
+        vec![(1, "eden:walk", Some(ground()), point(start_of(0)))],
+        600,
+    );
+    assert!(off[0].is_ok(), "the one in the way walks off: {off:?}");
+    assert!(
+        !seated(&g.now(), member(0)),
+        "no wait remains: not seated without a new ask"
+    );
+    assert_eq!(g.events("souls:make-way").len(), 1, "no second telling");
+    assert_eq!(g.events("souls:place-way-waits").len(), 1, "no second note");
+    let ends: Vec<String> = g
+        .events("souls:form-ended")
+        .iter()
+        .filter_map(|(_, f, _)| match f.get(&3) {
+            Some(Value::Bytes(b)) => Some(String::from_utf8_lossy(b).into_owned()),
+            _ => None,
+        })
+        .collect();
+    println!("#8853 restart: form endings {ends:?}");
+    assert!(
+        ends.iter().any(|e| e.ends_with("restart")),
+        "the held sit's run ended by the restart: {ends:?}"
+    );
+    g.ok(0, "test:sit_in", 400);
+    assert!(seated(&g.now(), member(0)), "a new ask is done");
+    g.world.stop();
+}
