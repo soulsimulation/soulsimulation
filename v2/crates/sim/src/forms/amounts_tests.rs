@@ -162,9 +162,20 @@ fn family() -> Family {
 /// The kind loaded by K3 (its forms set aside: K3 reads forms in its own numbered form), with its capacity, and its
 /// `namespace:name`.
 fn kind() -> (Kinds, String) {
+    kind_held_in(None)
+}
+
+/// [`kind`], held as its entry's `motion` says when `how` is given (#8899: `two_hands`).
+fn kind_held_in(how: Option<&str>) -> (Kinds, String) {
     let mut v = parse(ENTRY).expect("JSON");
     if let json::Value::Obj(o) = &mut v {
         o.retain(|(k, _)| k != "forms");
+        if let Some(how) = how {
+            o.push((
+                "motion".into(),
+                parse(&format!(r#"{{"how": "{how}"}}"#)).expect("JSON"),
+            ));
+        }
     }
     let text = entry_to_kind(&v.to_json()).expect("numbered");
     let mut kinds = Kinds::default();
@@ -3170,4 +3181,50 @@ fn i8725_a_removal_of_a_thing_in_use_is_refused_wherever_it_is_held() {
     let why = remove(parked, &[(parked, user)]).expect_err("in use");
     assert_eq!(why.name, crate::slots::THING_IN_USE, "{}", why.detail);
     assert_eq!(remove(a, &[(a, user)]).expect("the parked one is free"), 1);
+}
+
+/// #8899: a thing made into a hand is put there by the one rule of free hands (`slots::hands::free_hands`). The kind is
+/// two-handed: the first made fills both of the body's hands, so the second is refused `hands-full`, where before it was
+/// made into the other hand, its slot being empty.
+#[test]
+fn i8899_a_two_handed_thing_made_into_the_hand_fills_both() {
+    let mut b = Bench::new(1, 1, &[0]);
+    let (kinds, _) = kind_held_in(Some("two_hands"));
+    b.kinds = kinds;
+    b.restart(Forms::new());
+    let entry = b.entry.clone();
+    let (body, thing) = (id(2), id(100));
+    let mut n = 0;
+    let mut run = |b: &mut Bench| {
+        n += 1;
+        assert!(matches!(
+            b.ask(&entry, body, thing, "make_held", None, intent(body, n)),
+            Ok(Asked::Started(_))
+        ));
+        let mut made = Vec::new();
+        while !b.p.forms.is_empty() {
+            b.tick();
+            made.extend(b.flush().0.iter().flat_map(Effect::changes).filter_map(
+                |c| match &c.change {
+                    Change::Create { node, pose, .. } => Some((*node, pose.frame)),
+                    _ => None,
+                },
+            ));
+        }
+        let e = b.p.forms.ended.pop().expect("ended");
+        (e.how.as_str().to_owned(), made)
+    };
+    let (how, made) = run(&mut b);
+    println!("#8899 a two-handed thing made into the hand: {how}, {made:?}");
+    assert_eq!(how, "done");
+    assert_eq!(
+        made.iter().map(|m| m.1).collect::<Vec<_>>(),
+        vec![Frame {
+            node: body,
+            slot: Some(1)
+        }]
+    );
+    let (how, made) = run(&mut b);
+    println!("#8899 another, its hands full: {how}, {made:?}");
+    assert_eq!((how.as_str(), made.len()), ("hands-full", 0));
 }

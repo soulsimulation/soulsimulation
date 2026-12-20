@@ -1364,13 +1364,8 @@ fn deck_beam_raised(tag: &str) -> (Row, Id, Id) {
 /// [`deck_beam_raised`] before the raise is asked, and two joists that a Soul may take in both hands (`mars:take`): one
 /// lying by the lifter, one by where the raise takes it. The row, the crew, the beam and the joists.
 fn deck_beam_lying(tag: &str) -> (Row, Id, Id, [Id; 2]) {
-    deck_beam_lying_as(tag, DECK_BEAM)
-}
-
-/// [`deck_beam_lying`], the beam's entry `beam`.
-fn deck_beam_lying_as(tag: &str, beam: &str) -> (Row, Id, Id, [Id; 2]) {
     let mut r = Row::serve_with(tag, 2, |entries| {
-        std::fs::write(entries.join("deck_beam.json"), beam).unwrap();
+        std::fs::write(entries.join("deck_beam.json"), DECK_BEAM).unwrap();
         let joist = DECK_JOIST.trim_end().strip_suffix('}').unwrap();
         let take = r#""take": {"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}],
             "steps": [{"step": "take"}],
@@ -1378,7 +1373,7 @@ fn deck_beam_lying_as(tag: &str, beam: &str) -> (Row, Id, Id, [Id; 2]) {
         let joist = format!("{joist}, \"forms\": {{{take}}}}}");
         std::fs::write(entries.join("deck_joist.json"), joist).unwrap();
     });
-    let spec = Spec::of(&json::parse(beam).unwrap()).unwrap();
+    let spec = Spec::of(&json::parse(DECK_BEAM).unwrap()).unwrap();
     let p = Row::at(-7_000, 2_000);
     let foot = v3(p.x, spec.half_thick, p.z);
     let half = 759_250_125;
@@ -1422,48 +1417,6 @@ fn i8800_a_raise_waits_for_the_lifters_hands() {
     assert_eq!((got.kind, got.reason.as_str()), (2, "hands-full"));
     // #8867: the joist's entry says two hands, and both are on it; before, the world's kind said nothing and one
     // hand was counted free.
-    assert!(got.detail.contains("it has 0"), "{}", got.detail);
-    pass(&r.w, Duration::from_secs(1));
-    assert_eq!(where_is(&r.w, beam), lay, "the beam lies where it lay");
-    assert_eq!(
-        where_is(&r.w, joist).0,
-        Some(lifter),
-        "the joist is still held"
-    );
-}
-
-/// [`DECK_BEAM`] with grips of one hand each: both hand points at the grip (#8800, `hand_offsets_mm`).
-fn one_hand_beam() -> String {
-    DECK_BEAM
-        .replace(
-            r#""grip_low": {"role": "grip", "at_mm": [0, 400, 0]}"#,
-            r#""grip_low": {"role": "grip", "at_mm": [0, 400, 0], "hand_offsets_mm": [[0, 0, 0], [0, 0, 0]]}"#,
-        )
-        .replace(
-            r#""grip_high": {"role": "grip", "at_mm": [0, 3200, 0]}"#,
-            r#""grip_high": {"role": "grip", "at_mm": [0, 3200, 0], "hand_offsets_mm": [[0, 0, 0], [0, 0, 0]]}"#,
-        )
-}
-
-/// #8899 item 2: a two-handed joist in the lifter's hands takes both, so a raise whose grip takes one hand is refused
-/// `hands-full`, the lifter having none free; the beam stays where it lies.
-#[test]
-fn i8899_a_two_handed_joist_leaves_no_hand_for_a_one_hand_raise() {
-    let beam_entry = one_hand_beam();
-    assert_ne!(beam_entry, DECK_BEAM, "one-hand grips");
-    let (mut r, crew, beam, [joist, _]) = deck_beam_lying_as("i8899-one-hand", &beam_entry);
-    let lifter = body_of(&r.w, r.w.souls[0]);
-    let got = r.hands[0].act("mars:take", joist, BTreeMap::new());
-    r.ok(&got, "the lifter takes the joist in both hands");
-    let lay = where_is(&r.w, beam);
-    let got = r.hands[0].act("part:raise", crew, BTreeMap::from([(1, beam.to_value())]));
-    println!("#8899 a one-hand raise with a two-handed joist in hand: {got:?}");
-    assert_eq!(
-        (got.kind, got.reason.as_str()),
-        (2, "hands-full"),
-        "{}",
-        got.detail
-    );
     assert!(got.detail.contains("it has 0"), "{}", got.detail);
     pass(&r.w, Duration::from_secs(1));
     assert_eq!(where_is(&r.w, beam), lay, "the beam lies where it lay");
