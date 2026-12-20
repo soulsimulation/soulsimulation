@@ -211,11 +211,14 @@ pub fn body_now(
 /// does a chair on a deck that moves: its body rises from it and stands on the deck, and a stop of the deck brings
 /// nothing on that deck nearer. Only what carries a rider takes it out: it does not rise.
 pub fn rides(tree: &replica::tree::Tree, frame: replica::pose::Frame) -> bool {
+    // A course that reads: one ended (#8926: a thing put down off a seat it rode on) carries nobody.
     crate::setdown::slot_course(tree, frame).is_some()
         || tree
             .handle(frame.node)
             .and_then(|h| tree.node(h))
-            .is_some_and(|n| n.fields().contains_key(&replica::schedule::F_COURSE))
+            .and_then(|n| n.fields().get(&replica::schedule::F_COURSE))
+            .and_then(replica::schedule::course::Course::read)
+            .is_some()
 }
 
 /// The point a move with no `at` and no `toward` reaches (C23, #3494): the body itself, always in reach (a wave, a

@@ -223,10 +223,12 @@ impl Rules {
     /// #8928: found so on any rules, indexed or not. Field 27 holds a plain name, and the rules a running world loads
     /// ([`Tree::load`]) and the edit checker's town hold kinds by full name with no index: a commit there judges a
     /// borrowed place as the write does ([`Rules::takes_in`]), never as a place its holder lacks.
+    /// Rules that index plain names ([`Rules::of_kinds`]) answer from the index alone (#8951); only rules with no index
+    /// read every kind's name.
     ///
     /// #9029: a world resumed after an entry's definition changed holds that entry under two pins, the world's and this
-    /// build's, each with this build's definition (`worldd`'s `adopt`): equal kinds, so the one definition is the entry.
-    /// Two pins that define it differently are not chosen between.
+    /// build's, each with this build's definition (`worldd`'s `adopt`), in its loaded rules, which have no index: equal
+    /// kinds, so the one definition is the entry. Two pins that define it differently are not chosen between.
     fn borrowed(&self, tree: &Tree, node: Id) -> Option<&Kind> {
         let n = tree.node(tree.handle(node)?)?;
         let Some(Value::Text(entry)) = n.fields().get(&F_BORROWS) else {
@@ -234,6 +236,10 @@ impl Rules {
         };
         if let Some(k) = self.kinds.get(self.named(entry.as_str())) {
             return Some(k);
+        }
+        // #8951: the index holds every plain name one kind alone holds, so a miss there finds nothing below either.
+        if !self.plain.is_empty() {
+            return None;
         }
         let p = plain(entry.as_str());
         let mut of = self
@@ -1021,20 +1027,27 @@ mod admission_tests {
             .find(|n| plain(n) == "t:tag")
             .expect("the tag's kind")
             .clone();
-        let made = |on: u64, slot: u64| {
+        let jar = loaded
+            .kinds
+            .keys()
+            .find(|n| plain(n) == "t:jar")
+            .expect("the jar's kind")
+            .clone();
+        let made_of = |kind: &str, on: u64, slot: u64| {
             vec![entry(
                 tree.to_state().next,
                 id(on),
                 Audience::Everyone,
                 vec![Change::Create {
                     node: id(20),
-                    kind: Name::new(&tag).expect("a name"),
+                    kind: Name::new(kind).expect("a name"),
                     pose: pose(on, Some(slot)),
                     audience: Audience::Everyone,
                     fields: BTreeMap::new(),
                 }],
             )]
         };
+        let made = |on: u64, slot: u64| made_of(&tag, on, slot);
         let commit = |effects: &[Effect]| {
             let v = Value::Map(BTreeMap::from([
                 (1, Value::Bytes(header.hash().to_bytes())),
@@ -1055,6 +1068,17 @@ mod admission_tests {
         assert_eq!(
             write.admits_written(&tree, &made(13, 2)),
             Ok(()),
+            "and at the write"
+        );
+        // #8951: a wrong kind in the borrowed place itself is refused at both, as the tray's tags' place refuses a jar.
+        assert_eq!(
+            refused(commit(&made_of(&jar, 13, 2))),
+            Some("child-not-admitted"),
+            "a jar in the shelf's borrowed tags' place, at the commit"
+        );
+        assert_eq!(
+            refused(write.admits_written(&tree, &made_of(&jar, 13, 2))),
+            Some("child-not-admitted"),
             "and at the write"
         );
         assert_eq!(

@@ -1267,6 +1267,118 @@ fn i8990_who_rides_is_what_a_rise_from_the_seat_waits_for() {
     slots.leavable(boat, 5 * S).expect("at its stop");
 }
 
+/// #8926: what rides on a seat with nobody holding it is found again from the tree (after a restart): a thing in a ride
+/// on one of its seats' runs, or on a run of the same stops laid again from another time; not one whose course ended
+/// (put down), nor one on a run that is none of that ride's. And whoever asks first reads it: a leave in the first tick
+/// after a restart adds what it leaves to what rode on from before (before, it began an empty list, and what rode on
+/// was never put down).
+#[test]
+fn i8926_what_rides_on_a_seat_is_found_again_from_the_tree_whoever_asks_first() {
+    use replica::schedule::course::{Course, Shape, Station};
+    use replica::schedule::{F_COURSE, F_SEAT_COURSES};
+    const S: Micros = 1_000_000;
+    let mut e = built();
+    let run = |x: i64, t0| {
+        let c = Course {
+            stations: vec![
+                Station {
+                    at: Vec3::new(x, 500_000, 0),
+                    dwell: 10 * S,
+                },
+                Station {
+                    at: Vec3::new(x, 500_000, 20_000_000),
+                    dwell: 10 * S,
+                },
+            ],
+            shape: Shape::ThereAndBack,
+            speed: 1_000_000,
+            t0,
+            within: 1_000 * S,
+        };
+        c.load().expect("it loads");
+        c.to_value()
+    };
+    let runs = Value::Map(BTreeMap::from([
+        (1, run(1_000_000, 0)),
+        (2, run(-1_000_000, 0)),
+    ]));
+    let (ground, holder) = (e.ground, e.holder.clone());
+    // The ride: the ground itself given seat runs (the test's kinds hold things only in their places, and what is left
+    // on a seat is the ride's child, as a leave writes it).
+    let ride = ground;
+    let set = (
+        ride,
+        Audience::Everyone,
+        Body::Changes(vec![ChangeRec {
+            change: Change::Set {
+                node: ride,
+                field: F_SEAT_COURSES,
+                to: runs,
+                by: None,
+            },
+            rest: Rest::new(),
+        }]),
+    );
+    let p = e.world_part(vec![set]);
+    e.commit(p);
+    let place = Vec3::new(10_000_000, 0, 20_000_000);
+    let on = |course| BTreeMap::from([(F_COURSE, course)]);
+    let first = e.create_with(
+        holder.clone(),
+        ride,
+        Vec3::ZERO,
+        ride,
+        on(run(1_000_000, 0)),
+    );
+    // Seat 2's run laid again from another time: the same stops.
+    let again = e.create_with(
+        holder.clone(),
+        ride,
+        Vec3::ZERO,
+        ride,
+        on(run(-1_000_000, 7 * S)),
+    );
+    let ended = e.create_with(
+        holder.clone(),
+        ride,
+        Vec3::ZERO,
+        ride,
+        on(Value::Map(BTreeMap::new())),
+    );
+    let other = e.create_with(
+        holder.clone(),
+        ride,
+        Vec3::ZERO,
+        ride,
+        on(run(5_000_000, 0)),
+    );
+    // In a place (a slot), on a run: held there, not left on a seat.
+    let off = e.create_with(holder.clone(), ground, place, ground, BTreeMap::new());
+    let held = e.create_with(holder, ground, place, ground, on(run(1_000_000, 0)));
+    e.take(off, held);
+    let t = &e.town.tree;
+    let found = super::riding(t);
+    println!("#8926 riding: {found:?}");
+    assert_eq!(
+        found,
+        BTreeMap::from([(first, (ride, 1)), (again, (ride, 2))]),
+        "not {ended:?} (ended), {other:?} (none of its runs), {held:?} (in a place)"
+    );
+    // A leave asks first: it adds to what rode on.
+    let mut kept = None;
+    super::aboard(&mut kept, t).insert(other, (ride, 1, 0));
+    let kept = kept.expect("read");
+    assert_eq!(
+        kept.keys().copied().collect::<Vec<_>>(),
+        {
+            let mut k = vec![first, again, other];
+            k.sort();
+            k
+        },
+        "what rode on from before stays aboard"
+    );
+}
+
 /// #8849: a seat that runs about its thing, as a world writes its run (`replica::schedule::F_SEAT_COURSES`): across and
 /// back between two stations 20 m apart at 1 m/s, standing 10 s at each (a cable car's), and round a ring of three, one
 /// station 3 m up (a big wheel's top). The thing stands 10 m east and 20 m south of the open ground's origin, turned a
@@ -1317,6 +1429,15 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
             at(0, 3_500_000, 6_000_000),
         ],
     );
+    // #8926: across and back by three stops 20 m apart, the last on ground 5 m higher (a mountain's).
+    let three = run(
+        Shape::ThereAndBack,
+        vec![
+            at(3_000_000, 500_000, 0),
+            at(3_000_000, 500_000, 20_000_000),
+            at(3_000_000, 5_500_000, 40_000_000),
+        ],
+    );
     // A run that cannot be read.
     let unread = Value::Uint(7);
     let fields = BTreeMap::from([(
@@ -1326,6 +1447,7 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
             (2, ring),
             (3, high),
             (4, unread),
+            (6, three),
         ])),
     )]);
     let (ground, holder) = (e.ground, e.holder.clone());
@@ -1346,6 +1468,10 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
         3 | 4 => Some(super::Given {
             at: Vec3::new(0, 3_500_000, 0),
             stand: Vec3::new(-1_000_000, 0, 0),
+        }),
+        6 => Some(super::Given {
+            at: Vec3::new(3_000_000, 500_000, 0),
+            stand: Vec3::new(4_000_000, 0, 0),
         }),
         _ => None,
     };
@@ -1421,6 +1547,53 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
     assert!(near(p, free(0, 3_500_000, 0)), "{p:?}");
     assert!(!super::rests(t, in_slot(4), &points, now));
     assert!(super::way_off(t, in_slot(4), &points, now).is_none());
+    // #8926: what a rider leaves on a seat. Under way to a stop riders get off at, it stays on the seat, where the
+    // run has it (the thing's own axes); standing at such a stop too, until the world puts it down there.
+    for (when, z) in [(20, 10_000_000), (35, 20_000_000), (50, 10_000_000)] {
+        let left = super::left_on(t, in_slot(1), &points, when * S).expect("a slot that runs");
+        println!("#8926 across at {when} s: left {left:?}");
+        assert_eq!(
+            left,
+            (Vec3::new(1_000_000, 500_000, z), true),
+            "at {when} s"
+        );
+    }
+    let (p, rides) = super::left_on(t, in_slot(2), &points, 20 * S).expect("a slot that runs");
+    assert!(
+        rides && near(p, Vec3::new(-4_000_000, 3_500_000, 3_000_000)),
+        "{p:?}"
+    );
+    // A seat with no way off (no stop in reach; a run that cannot be read) carries it nowhere: it is left at the
+    // seat's own stand point, never at the thing's origin (main: `Vec3::ZERO`, the thing's middle).
+    for slot in [3, 4] {
+        let left = super::left_on(t, in_slot(slot), &points, 20 * S).expect("a slot with a run");
+        println!("#8926 slot {slot}, no way off: left {left:?}");
+        assert_eq!(left, (Vec3::new(-1_000_000, 0, 0), false), "slot {slot}");
+    }
+    // #8926, pinned (right on main too): three stops across and back. Under way, a rider gets off next at the stop
+    // ahead, on the way out and on the way back down alike; the stop on the rise is at the rise's height, and the last
+    // way down ends at its own stop. (20 s to each next stop at 1 m/s, but 20.6 s up and down the rise; 10 s at each.)
+    for (when, y, z) in [
+        (20, 0, 20_000_000),
+        (50, 5_000_000, 40_000_000),
+        (65, 5_000_000, 40_000_000),
+        (80, 0, 20_000_000),
+        (97, 0, 20_000_000),
+        (115, 0, 0),
+    ] {
+        let off = super::way_off(t, in_slot(6), &points, when * S).expect("a way off");
+        println!("#8926 three stops at {when} s: off at {off:?}");
+        assert_eq!(off, Vec3::new(4_000_000, y, z), "at {when} s");
+        let left = super::left_on(t, in_slot(6), &points, when * S).expect("a slot that runs");
+        assert!(left.1, "at {when} s it rides on: {left:?}");
+    }
+    let r = super::in_thing(t, in_slot(6), Vec3::ZERO, &points, 80 * S).expect_err("under way");
+    let by = free(4_000_000, 0, 20_000_000);
+    let words = format!("by ({}, {}) mm", by.x / 1000, by.z / 1000);
+    println!("#8926 three stops, the way down: {}", r.detail);
+    assert!(r.detail.contains(&words), "{}: {words}", r.detail);
+    // A slot that does not run: nothing of this.
+    assert!(super::left_on(t, in_slot(5), &points, 20 * S).is_none());
     // A body in no slot of the same thing is where it is, run or no run.
     let me = super::body_in_root(
         t,
@@ -2228,4 +2401,67 @@ fn i8798_on_and_here_take_only_places_within_reach() {
     e.reach = true;
     let r = here(&mut e).expect_err("none within reach");
     assert_eq!(r.name, "setdown.no-room", "{}", r.detail);
+}
+
+/// #8898: a box turned on the plan meets what its own outline meets, not all its bounds square to the axes cover. A
+/// wall 16 m long and 0.2 m thick turned 33 degrees (the test world's building's): its bounds are about 13.4 m by
+/// 8.8 m, so a thing 3 m off the wall's middle on its side lies within them. It meets a thing on the wall, and none 3 m
+/// off it, either side. On main every footprint was its bounds, and the rooms beside such a wall had no room.
+#[test]
+fn i8898_a_turned_box_meets_what_its_outline_meets() {
+    let wall = super::Xform {
+        pos: Vec3::ZERO,
+        rot: Quat::from_yaw_mdeg(33_000).unwrap(),
+    };
+    let half = [8_000_000, 100_000];
+    let (lo, hi) = super::bounds(&wall, half).unwrap();
+    let foot = super::Foot {
+        lo,
+        hi,
+        y0: 0,
+        y1: 3_000_000,
+        base: 0,
+        ring: super::corners(&wall, half).ok(),
+    };
+    let square = super::Foot { ring: None, ..foot };
+    // A thing 0.3 m across at a point of the plan, its bounds.
+    let at = |p: Vec3| {
+        (
+            [p.x - 150_000, p.z - 150_000],
+            [p.x + 150_000, p.z + 150_000],
+        )
+    };
+    let off = |z: i64| wall.point(Vec3::new(0, 0, z)).unwrap();
+    for (what, p, meets) in [
+        ("on the wall", off(0), true),
+        ("3 m off it on one side", off(3_000_000), false),
+        ("3 m off it on the other", off(-3_000_000), false),
+        (
+            "by its end, past it",
+            wall.point(Vec3::new(8_400_000, 0, 0)).unwrap(),
+            false,
+        ),
+    ] {
+        let (a, b) = at(p);
+        assert!(
+            a[0] > lo[0] && b[0] < hi[0] && a[1] > lo[1] && b[1] < hi[1] || !meets,
+            "{what}: within the bounds"
+        );
+        assert_eq!(foot.meets(a, b), meets, "{what}");
+    }
+    let (a, b) = at(off(3_000_000));
+    assert!(
+        square.meets(a, b),
+        "its bounds alone cover a point 3 m off it"
+    );
+    // A footprint of no size (a thing with no outline) meets the wall it lies in, and none off it.
+    let (on, beside) = (off(0), off(3_000_000));
+    assert!(
+        foot.meets([on.x, on.z], [on.x, on.z]),
+        "a point on the wall"
+    );
+    assert!(
+        !foot.meets([beside.x, beside.z], [beside.x, beside.z]),
+        "a point 3 m off it"
+    );
 }

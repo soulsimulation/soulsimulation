@@ -761,6 +761,19 @@ fn courses_cached(
     Ok((out, false))
 }
 
+/// #8928, #8951: the line a world prints once at start for `rules` (`which`: the entries' kinds its writes are asked
+/// by, or the loaded kinds its commits are checked by): each plain name two or more of them hold, which nothing finds
+/// a kind by. None when every plain name has one kind.
+fn shared_line(which: &str, rules: &replica::tree::Rules) -> Option<String> {
+    let shared = rules.shared();
+    (!shared.is_empty()).then(|| {
+        format!(
+            "{which} sharing a plain name, found by full name alone: [{}]",
+            shared.join(", ")
+        )
+    })
+}
+
 fn build(facts: &str, entries: &[(String, Json)]) -> R<Built> {
     build_stocked(facts, entries, None, true)
 }
@@ -4766,6 +4779,11 @@ fn serve(args: &[String]) -> R<()> {
         );
     }
     built.activities.extend(made);
+    // #8951: the same of the kinds the world loaded, which its commits are checked by: they hold a kind under each
+    // pin the world keeps, so a plain name two pins share finds no entry a thing borrows there.
+    if let Some(line) = shared_line("loaded kinds", &built.rules) {
+        println!("{line}");
+    }
     town.doors.rules.clone_from(&built.rules);
     planner.doors.rules.clone_from(&built.rules);
     let base_record = resumed.as_ref().map_or(0, |(_, r)| *r);
@@ -4951,12 +4969,8 @@ fn serve(args: &[String]) -> R<()> {
     );
     // #8928: a plain name two of the entries' kinds hold is not found by it, so a write into a slot pinned under
     // another hash by one of them is not judged by kind: said once, as the rules are built.
-    let shared = joined.takes().shared();
-    if !shared.is_empty() {
-        println!(
-            "kinds sharing a plain name, found by full name alone: [{}]",
-            shared.join(", ")
-        );
+    if let Some(line) = shared_line("kinds", joined.takes()) {
+        println!("{line}");
     }
     let bucket = arg(args, "--store")
         .cloned()
@@ -9466,6 +9480,104 @@ mod header_tests {
             std::fs::write(d.join(KEPT_KINDS), &b.kinds_text).unwrap();
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #8951: the start's line names a plain name two of the rules' kinds hold, for the entries' kinds and the loaded
+    /// kinds alike, and says nothing of rules where each plain name has one kind.
+    #[test]
+    fn i8951_the_start_names_shared_plain_names_of_either_rule_set() {
+        let kinds = parse_kinds("{1: \"t:tray\", 2: \"thing\"}\n{1: \"t:tag\", 2: \"thing\"}")
+            .expect("kinds");
+        let mut loaded = replica::tree::Rules {
+            kinds: kinds.clone(),
+            ..Default::default()
+        };
+        assert_eq!(shared_line("loaded kinds", &loaded), None);
+        let tray = kinds
+            .iter()
+            .find(|(n, _)| plain(n) == "t:tray")
+            .expect("the tray")
+            .1
+            .clone();
+        loaded.kinds.insert("t:tray@other".to_owned(), tray);
+        assert_eq!(
+            shared_line("loaded kinds", &loaded).as_deref(),
+            Some("loaded kinds sharing a plain name, found by full name alone: [t:tray]")
+        );
+        assert_eq!(
+            shared_line("kinds", &replica::tree::Rules::of_kinds(loaded.kinds)).as_deref(),
+            Some("kinds sharing a plain name, found by full name alone: [t:tray]")
+        );
+    }
+
+    /// #8951: on the Mars template's real facts, with the repository's entries, the kinds a world loads hold one kind
+    /// alone of the plain name each thing borrows (field 27, a Mars planter's Eden entry): a commit finds the borrowed
+    /// entry's places as the write does. Each borrowed name and its count of things is printed. Needs the facts file
+    /// `tests/mars.rs` names (`MARS_FACTS` names another): `cargo test --release -p worldd --bin worldd i8951_a_mars
+    /// -- --ignored --nocapture` from `v2/`.
+    #[test]
+    #[ignore = "needs the Mars template's facts file (see tests/mars.rs)"]
+    fn i8951_a_mars_worlds_loaded_kinds_hold_each_borrowed_entrys_kind() {
+        let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+        let path = std::env::var("MARS_FACTS")
+            .unwrap_or_else(|_| format!("{root}/.local/import-eden/mars-two.facts.json"));
+        let facts = std::fs::read_to_string(&path).expect("the Mars facts file");
+        let mut found = Vec::new();
+        entries(Path::new(&format!("{root}/content/kinds")), &mut found).expect("entries");
+        let built = build(&facts, &found).expect("builds");
+        let part = replica::effects::Part::read(&built.part).expect("the import's part");
+        let mut borrowed: BTreeMap<String, usize> = BTreeMap::new();
+        for e in &part.effects {
+            if let replica::effects::Body::Changes(cs) = &e.body {
+                for c in cs {
+                    if let replica::effects::Change::Create { fields, .. } = &c.change
+                        && let Some(Value::Text(entry)) = fields.get(&27)
+                    {
+                        *borrowed.entry(entry.as_str().to_owned()).or_default() += 1;
+                    }
+                }
+            }
+        }
+        assert!(!borrowed.is_empty(), "no thing on Mars borrows an entry");
+        let held = |name: &str| {
+            built
+                .rules
+                .kinds
+                .keys()
+                .filter(|k| plain(k) == plain(name))
+                .count()
+        };
+        let things: usize = borrowed.values().sum();
+        println!(
+            "{things} things borrow {} entries: {}",
+            borrowed.len(),
+            borrowed
+                .iter()
+                .map(|(n, c)| format!("{n} x{c} ({} loaded)", held(n)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let not_one: Vec<String> = borrowed
+            .keys()
+            .filter(|n| held(n) != 1)
+            .map(|n| format!("{n}: {} loaded kinds", held(n)))
+            .collect();
+        assert!(
+            not_one.is_empty(),
+            "borrowed entries not held by one loaded kind: {not_one:?}"
+        );
+        // A plain name two loaded kinds share (on Mars today, `eden:window`) finds nothing a thing borrows: said at
+        // start, and no borrowed entry may be one of them.
+        println!("{:?}", shared_line("loaded kinds", &built.rules));
+        let shared = built.rules.shared();
+        let borrowed_shared: Vec<&String> = borrowed
+            .keys()
+            .filter(|n| shared.contains(&plain(n)))
+            .collect();
+        assert!(
+            borrowed_shared.is_empty(),
+            "borrowed entries whose plain name two loaded kinds share: {borrowed_shared:?}"
+        );
     }
 
     /// The refusal's name, if any, of a world holding a root of kind `root`, a thing of kind `parent` under it, and a
