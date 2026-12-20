@@ -4326,7 +4326,19 @@ impl Clock {
                 self.end(id, |c| c.refusal(actor, sequence, name));
                 continue;
             }
+            // #8921: the hiding rule asked again at the commit, of what its words named: a thing shut away since its
+            // intake is answered as not there, as at intake, and the thing stays in the hand.
+            let hidden = checked
+                .as_ref()
+                .ok()
+                .and_then(|(c, _)| self.first_hidden(c.body, c.named, None));
             let done = checked.and_then(|(c, maps)| {
+                if let Some(gone) = hidden {
+                    return Err(Refusal {
+                        name: "thing-missing",
+                        detail: acts::gone_words(gone),
+                    });
+                }
                 crate::setdown::still_held(self.replica.tree(), &c)?;
                 crate::setdown::still_near(
                     self.replica.tree(),
@@ -5667,40 +5679,45 @@ impl Clock {
 
     /// #8901: the first thing `taken` names that is not in the world its body's Soul sees: one a closed container
     /// keeps from it by the one rule every act asks ([`acts::Acts::hides_from`]), or one not in the tree, so the two
-    /// are told alike. A set-down's place word's thing and the thing it faces (what it puts is in its own hand, never
-    /// hidden from it); a lift's, a take's or a goal's crew and load, and a goal's bay; the place an activity is
-    /// proposed or offered at. Leaving, declining and a crew's set-down are never asked: a Soul may always let go.
-    /// A put, an unseat, a raise, a lower, a join, an accept and a start are not asked here yet.
+    /// are told alike. A set-down's place word's thing and the thing it faces ([`crate::setdown::Ask::named`]; what it
+    /// puts is in its own hand, never hidden from it), and an engine act's ([`Clock::hidden_acted`]).
     fn hidden_named(&self, taken: &Taken) -> Option<Id> {
-        let tree = self.replica.tree();
-        let (body, given, aimed) = match taken {
-            Taken::SetDown(a) => {
-                let toward = match a.facing {
-                    replica::kinds::place::Facing::Toward(t) => Some(t),
-                    _ => None,
-                };
-                (a.body, [a.anchor, toward], None)
-            }
-            Taken::Engine(a) => match a.verb {
-                engine::Verb::Lift | engine::Verb::Take | engine::Verb::Goal => (
-                    a.body,
-                    [
-                        a.params
-                            .get(&1)
-                            .and_then(|v| replica::effects::read_id(v).ok()),
-                        // A goal's load (3), whose kind its slot is judged by.
-                        a.params
-                            .get(&3)
-                            .filter(|_| a.verb == engine::Verb::Goal)
-                            .and_then(|v| replica::effects::read_id(v).ok()),
-                    ],
-                    a.target,
-                ),
-                engine::Verb::Propose | engine::Verb::Offer => (a.body, [None, None], a.target),
-                _ => return None,
-            },
+        match taken {
+            Taken::SetDown(a) => self.first_hidden(a.body, a.named(), None),
+            Taken::Engine(a) => self.hidden_acted(a),
+            _ => None,
+        }
+    }
+
+    /// The first thing engine act `a` names that is not in the world its body's Soul sees ([`Clock::hidden_named`]):
+    /// a lift's, a take's or a goal's crew and load, and a goal's bay; the place an activity is proposed or offered at.
+    /// Leaving, declining and a crew's set-down are never asked: a Soul may always let go. A put, an unseat, a raise, a
+    /// lower, a join, an accept and a start are not asked here yet. Asked at intake and again each time the act runs
+    /// (#8921): a held act run again, a lift whose way came back.
+    fn hidden_acted(&self, a: &engine::Act) -> Option<Id> {
+        let (given, aimed) = match a.verb {
+            engine::Verb::Lift | engine::Verb::Take | engine::Verb::Goal => (
+                [
+                    a.params
+                        .get(&1)
+                        .and_then(|v| replica::effects::read_id(v).ok()),
+                    // A goal's load (3), whose kind its slot is judged by.
+                    a.params
+                        .get(&3)
+                        .filter(|_| a.verb == engine::Verb::Goal)
+                        .and_then(|v| replica::effects::read_id(v).ok()),
+                ],
+                a.target,
+            ),
+            engine::Verb::Propose | engine::Verb::Offer => ([None, None], a.target),
             _ => return None,
         };
+        self.first_hidden(a.body, given, aimed)
+    }
+
+    /// The first of `given`, then `aimed`, not in the tree or kept from the Soul of `body` in a closed container.
+    fn first_hidden(&self, body: Id, given: [Option<Id>; 2], aimed: Option<Id>) -> Option<Id> {
+        let tree = self.replica.tree();
         let gone = |t: &Id| tree.handle(*t).is_none() || self.forms.hides_from(tree, *t, body);
         given
             .into_iter()
@@ -7891,6 +7908,20 @@ impl Clock {
                 continue;
             };
             let (actor, sequence) = (o.actor, o.sequence);
+            // #8921: the hiding rule asked again as the act runs: a held act run again, or a lift whose way came back,
+            // may name a thing shut away since its intake. It ends as not there, as at intake; nothing it names has
+            // moved, and the way it waited for is dropped.
+            if let Some(gone) = self.hidden_acted(&a) {
+                if let Some(e) = self.engine.as_mut() {
+                    e.way_late(a.id);
+                }
+                let r = Refusal {
+                    name: "thing-missing",
+                    detail: acts::gone_words(gone),
+                };
+                self.end(a.id, |c| c.refused(actor, sequence, &r));
+                continue;
+            }
             let r = match (self.engine.as_mut(), self.bodies.as_mut()) {
                 (Some(e), Some(b)) => {
                     e.controller_tick = Some(b.runner.tick);

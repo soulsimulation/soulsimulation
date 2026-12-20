@@ -60,6 +60,12 @@ fn made_up() -> [(&'static str, Json); 6] {
       "needs": [{ "need": "slot_free", "slot": { "arg": "hook" } }],
       "steps": [{ "step": "walk_to", "point": { "arg": "hook" } }, { "step": "put", "slot": { "arg": "hook" } }],
       "effects": [{ "change": "reparent", "what": { "arg": "item" }, "into": { "arg": "hook" }, "event": "tucked" }] }"#;
+    // #8921: the tray itself into the nearest locker's shelf, at once: no walk, no hand.
+    let shut_away = r#"{ "who": "anyone", "starts": "act",
+      "takes": { "into": { "type": "slot", "select": { "of": "free_slots", "kind": "test:locker", "in": "here",
+          "anchor": "me", "order": "nearest", "rank": 1 } } },
+      "needs": [], "steps": [],
+      "effects": [{ "change": "reparent", "what": "this", "into": { "arg": "into" }, "event": "shut" }] }"#;
     let front = r#""points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
       "geometry": { "bounds_mm": [1000, 900, 400] }"#;
     let rail = format!(
@@ -72,7 +78,7 @@ fn made_up() -> [(&'static str, Json); 6] {
       "slots": {{ "cups": {{ "admits": "thing", "kinds": ["test:cup"], "most": 1, "at_mm": [300, 800, 0],
           "stand": "front" }},
         "tags": {{ "admits": "thing", "kinds": ["test:tag"], "most": 1, "at_mm": [-300, 800, 0],
-          "stand": "front" }} }}, "forms": {{ "stow": {stow}, "tuck": {tuck} }} }}"#
+          "stand": "front" }} }}, "forms": {{ "stow": {stow}, "tuck": {tuck}, "shut_away": {shut_away} }} }}"#
     );
     [
         (
@@ -1684,4 +1690,62 @@ fn i8901_a_thing_shut_away_mid_walk_ends_the_walk_with_a_true_reason() {
         replica::world_model::show(tags()[1]),
         "no distance, no place"
     );
+}
+
+/// #8921: a set-down onto a tray, and the tray shut away in a closed locker by another Soul after the set-down was taken
+/// and before it commits (both asked at one tick: the set-down is checked off the clock and commits at a later tick).
+/// The hiding rule is asked again at the commit: the set-down ends as a thing not in the world, in the words it gets at
+/// intake, and the tag stays in the hand. On main it was asked only at intake, and the tag was put on the hidden tray.
+/// The locker's owner still sees in: its set-down is put on the tray in the locker.
+#[test]
+fn i8921_a_set_down_onto_a_thing_shut_away_before_its_commit_ends_as_not_there() {
+    let (locker, tray, tag) = (id(150), id(160), tags()[0]);
+    let down = |owned: bool| {
+        // Turned half round, so the tray's place for tags, on the shelf, faces the first walker and is within reach.
+        let mut l = create(locker, LOCKER, ground(), spot(-1_300_000, 2_200_000));
+        if let Change::Create { pose, .. } = &mut l.1 {
+            pose.orientation = Quat::from_yaw_mdeg(180_000).unwrap();
+        }
+        let mut more = vec![l, create(tray, TRAY, ground(), spot(-100_000, 1_400_000))];
+        if owned {
+            more.push((
+                locker,
+                Change::Link {
+                    link: id(151),
+                    ty: Name::new(replica::audience::OWNS).unwrap(),
+                    ends: [w1(), locker],
+                    owner: replica::world_model::End::Second,
+                    audience: Audience::Everyone,
+                },
+            ));
+        }
+        let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
+        w.one(1, 200, w1(), "test:take", tag, none())
+            .expect("taken in the hand");
+        let on = BTreeMap::from([
+            (1, Value::Text(Name::new("place:on").unwrap())),
+            (2, tray.to_value()),
+        ]);
+        let got = w.acts(
+            201,
+            800,
+            &[
+                (w1(), "hands:set-down", tag, on),
+                (w2(), "test:shut_away", tray, none()),
+            ],
+        );
+        let now = w.now();
+        let (held, shut) = (parent(&now, tag), parent(&now, tray));
+        w.run.stop();
+        println!("#8921 owned {owned}: {got:?}; the tag on {held:?}, the tray on {shut:?}");
+        (got, held, shut)
+    };
+    let (got, held, shut) = down(false);
+    assert_eq!(got[1], Ok(()), "the tray is shut away");
+    assert_eq!(shut.0, Some(locker));
+    assert_eq!(got[0].clone().err(), Some(gone(tray)));
+    assert_eq!(held.0, Some(w1()), "the tag stays in the hand");
+    let (got, held, shut) = down(true);
+    assert_eq!(got, vec![Ok(()), Ok(())], "the owner");
+    assert_eq!((held.0, shut.0), (Some(tray), Some(locker)));
 }

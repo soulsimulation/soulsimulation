@@ -182,6 +182,18 @@ pub struct Ask {
     pub at: Micros,
 }
 
+impl Ask {
+    /// The things its words name: the place word's thing and the thing it faces. What it puts is in its own hand, never
+    /// hidden from it. The hiding rule is asked of these at intake and again at the commit (#8901, #8921).
+    pub fn named(&self) -> [Option<Id>; 2] {
+        let toward = match self.facing {
+            Facing::Toward(t) => Some(t),
+            _ => None,
+        };
+        [self.anchor, toward]
+    }
+}
+
 /// A set-down checked off the clock: the hand it is taken from, its entries, the parent it goes to, whether it asks
 /// for G3's rebuild, G2's guard, and the Souls' bodies on the copy (those the controller holds are judged where it
 /// has them at the commit).
@@ -200,6 +212,8 @@ pub struct Checked {
     /// Where the body stood when it was chosen, on the open ground's plan: where a body that walked away since is sent
     /// back to. None for one that sat or lay.
     pub stood: Option<Vec3>,
+    /// What its words named ([`Ask::named`]), asked the hiding rule again at the commit (#8921).
+    pub named: [Option<Id>; 2],
 }
 
 /// The ask of intent `id` driving `body`: its thing, words and facing, or the reason it is not one.
@@ -531,6 +545,7 @@ pub fn check(
                 xform_to(&tree, floor, ground).ok()?.point(position).ok()
             })
             .flatten(),
+        named: a.named(),
     })
 }
 
