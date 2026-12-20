@@ -134,7 +134,7 @@ fn a2_a_body_wider_than_the_only_door_is_refused_naming_it_and_both_widths() {
                 assert_eq!(
                     no.detail,
                     format!(
-                        "link {}: link-too-narrow: the doorway (door {}) is 900 mm wide; a large body is 1000 mm wide, 1120 mm with its clearance; next: no way there fits a large body, so walk somewhere else, or wear a smaller body: act life:wear <preset>, a smaller one",
+                        "link {}: link-too-narrow: the doorway (door {}) is 900 mm wide; a large body is 1000 mm wide, 1120 mm with its clearance; next: no way there fits a large body, so walk somewhere else, or wear a smaller body: wear <preset> of a smaller class",
                         show(narrow.id),
                         show(narrow.door.unwrap())
                     )
@@ -425,7 +425,7 @@ fn live_town_queries_use_the_actual_class_on_narrow_and_wide_routes() {
                 assert_eq!(
                     r.detail,
                     format!(
-                        "link {}: link-too-narrow: the doorway (door {}) is 900 mm wide; a large body is 1000 mm wide, 1120 mm with its clearance; next: no way there fits a large body, so walk somewhere else, or wear a smaller body: act life:wear <preset>, a smaller one",
+                        "link {}: link-too-narrow: the doorway (door {}) is 900 mm wide; a large body is 1000 mm wide, 1120 mm with its clearance; next: no way there fits a large body, so walk somewhere else, or wear a smaller body: wear <preset> of a smaller class",
                         show(narrow_id),
                         show(narrow_door)
                     )
@@ -477,6 +477,7 @@ fn i9040_only_a_missing_way_is_answered_with_a_narrower_link() {
     )));
     assert!(!no_way(&r("no-route", "link 7: link-needs-climb")));
     assert!(!no_way(&r("no-route", "link 7: link-needs-swim")));
+    assert!(!no_way(&r("no-route", "link 7: door-needs-hands")));
     assert!(!no_way(&r("off-ground", "8")));
     assert!(!no_way(&r("destination-gone", "8")));
 }
