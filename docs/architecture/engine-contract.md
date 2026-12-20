@@ -41,8 +41,9 @@ gives it.
 **Promised.** Two lockstep runs of one build, given the same inputs at the same ticks, write the same effect
 records. A replay of a free-running world's recording writes the same effect records as the world did, up to the
 first tick at which the world's clock went on without a result it had asked another thread for (a check of an act,
-an edit, an undo, a set-down or a look change; maps prepared for a part; a way for a lift). A free-running clock
-never waits for such a result. A lockstep clock waits for every one.
+an edit, an undo, a set-down or a look change; maps prepared for a part; a way for a lift), or to the first act
+whose check read a copy published after its tick began, if that is sooner. A free-running clock never waits for such
+a result, nor pins the copy a check reads. A lockstep clock waits for every one, and pins every copy.
 
 **Recorded.** Everything handed to the clock from outside the world, with the tick that took it: intents, births,
 presence, the mapping to real time; and the two readings of the machine the clock itself makes: which planner

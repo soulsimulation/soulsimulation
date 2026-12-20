@@ -36,7 +36,7 @@ use std::time::Duration;
 pub mod budget;
 pub mod places;
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
 pub mod toggles;
 
 /// The rules' data: the kinds by plain name (`souls-entry/1` entries), the world's one parsed library, pinned by
@@ -370,6 +370,17 @@ pub fn start(
     publisher: Arc<Publisher>,
     rules: Arc<Rules>,
 ) -> (Sender<Act>, Receiver<(Act, Checks)>) {
+    start_held(threads, publisher, rules, Duration::ZERO)
+}
+
+/// [`start`], each thread sleeping `hold` before it takes a copy for an act: a test's planted pause (#8822), this
+/// pool's alone. Zero everywhere else.
+pub(crate) fn start_held(
+    threads: usize,
+    publisher: Arc<Publisher>,
+    rules: Arc<Rules>,
+    hold: Duration,
+) -> (Sender<Act>, Receiver<(Act, Checks)>) {
     let (acts, rx) = channel::<Act>();
     let (out, checked) = channel();
     let rx = Arc::new(Mutex::new(rx));
@@ -386,8 +397,9 @@ pub fn start(
                 loop {
                     let next = rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
                     let Ok(mut act) = next else { break };
-                    #[cfg(test)]
-                    tests::paused(act.body);
+                    if !hold.is_zero() {
+                        thread::sleep(hold);
+                    }
                     // #8822: in lockstep the copy is the one the clock pinned: the copy out as a first check was sent,
                     // or the one a re-check's tick published (`answers`); on the live clock the newest there is.
                     let copy = match (act.pinned.take(), act.recheck) {

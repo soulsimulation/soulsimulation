@@ -107,6 +107,8 @@
 //! at the same ticks writes the same log: how K12's replay is checked on the real loop. Within a tick, which copy a
 //! check reads follows from the tick alone (#8822): a first check reads the copy out as the tick began, pinned to it
 //! as it is sent; a re-check, and every job the edit checker is given, waits for the tick's own copy to be out.
+//! Timing could still choose in one place: a copy not out within `PUBLISHED_WAIT` (60 s, a publisher that refused a
+//! part) is waited for no longer, and what was held for it reads the newest there is.
 //!
 //! **Measures** (O4, #2694, `crate::measures`): each act carries its stamps from the socket to its answer, each
 //! tick times the loop's own phases above ([`measures::PHASES`]), and every queue its oldest item; the answers thread
@@ -1169,6 +1171,10 @@ pub struct Config {
     /// #8822, a test's planted pause: the clock thread sleeps this long before it publishes this tick's copy (6).
     #[cfg(test)]
     pub hold_publish: Option<(i64, Duration)>,
+    /// #8822, a test's planted pause: each of this world's checker threads sleeps this long before it takes a copy for
+    /// an act, as a thread held back by a busy machine would. Zero, none.
+    #[cfg(test)]
+    pub hold_check: Duration,
     /// K5's checkpoints: their folder and the log bytes between two.
     pub checkpoints: Option<(PathBuf, u64)>,
     /// The newest checkpoint of that folder, already read (S5: a serve reads it once while it builds the world's facts,
@@ -1533,6 +1539,8 @@ impl Config {
             lockstep: false,
             #[cfg(test)]
             hold_publish: None,
+            #[cfg(test)]
+            hold_check: Duration::ZERO,
             checkpoints: None,
             restoring: None,
             views: false,
@@ -2218,6 +2226,10 @@ struct EditQueue {
     /// sent at once, a job's wait for a copy at its version or later could meet the copy out or this tick's, by the
     /// threads' race. `None` on the live clock, where a job goes at once, as before.
     held: Option<std::cell::RefCell<Vec<(u64, CheckJob)>>>,
+    /// Whether the checker's thread is known to be gone ([`Event::EditsGone`], or a held job it could not take): a
+    /// job given after is handed back at once, as `Sender::send` hands it back, and refused by name at intake
+    /// ([`EDIT_NO_CHECKER`]). Held, a job is never sent at its intake, so the channel cannot say so there (#8822).
+    gone: std::cell::Cell<bool>,
     /// The edits on the checker's thread, waiting or being checked (#5216): at most [`EDITS_WAITING_MOST`].
     waiting: std::cell::Cell<usize>,
 }
@@ -2277,6 +2289,9 @@ impl EditQueue {
             .map_or(self.offered.get(), std::cell::Cell::get);
         // Each of these comes back as one `Event::Edited` ([`EditQueue::back`]).
         let edit = matches!(job, CheckJob::Edit(..) | CheckJob::Reprepare(_));
+        if self.gone.get() {
+            return Err(std::sync::mpsc::SendError(job));
+        }
         match &self.held {
             Some(held) => held.borrow_mut().push((need, job)),
             None => self.tx.send((need, job)).map_err(|e| {
@@ -2294,6 +2309,7 @@ impl EditQueue {
     /// The checker's thread is gone: nothing waits on it, and the next edit is refused by that name
     /// ([`EDIT_NO_CHECKER`]), not by the line's.
     fn gone(&self) {
+        self.gone.set(true);
         self.waiting.set(0);
         measures::EDIT_CHECKS.waiting(0, EDITS_WAITING_MOST);
     }
@@ -12174,6 +12190,7 @@ pub fn start<S: Storage + 'static>(
                 running: (cfg.lockstep && (make.is_some() || make_built.is_some()))
                     .then(|| std::cell::Cell::new(0)),
                 held: cfg.lockstep.then(Default::default),
+                gone: std::cell::Cell::new(false),
                 waiting: std::cell::Cell::new(0),
             })
         })
@@ -12183,7 +12200,12 @@ pub fn start<S: Storage + 'static>(
         Some(_) => Some(way_searcher(events.clone()).map_err(io)?),
         None => None,
     };
-    let (acts, checked) = checkers::start(cfg.checkers, Arc::clone(&publisher), Arc::new(rules));
+    #[cfg(not(test))]
+    let hold = Duration::ZERO;
+    #[cfg(test)]
+    let hold = cfg.hold_check;
+    let (acts, checked) =
+        checkers::start_held(cfg.checkers, Arc::clone(&publisher), Arc::new(rules), hold);
     let fwd = events.clone();
     thread::Builder::new()
         .name("checked".into())
@@ -15580,10 +15602,7 @@ mod tests {
         cfg.lockstep = true;
         cfg.checkers = 1;
         cfg.hold_publish = Some((2, publish));
-        checkers::tests::PAUSES
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(body, check);
+        cfg.hold_check = check;
         let store = Held::new(Vec::new());
         let world = start(w.replica, toggles::rules(), store.clone(), cfg).unwrap();
         let mut answers = Vec::new();
@@ -15602,10 +15621,6 @@ mod tests {
         let done: Vec<_> = answers.iter().map(|rx| read(&answer(rx))).collect();
         assert!(done.iter().all(|d| d.0 == 1), "both toggles are done");
         world.stop();
-        checkers::tests::PAUSES
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&body);
         store.bytes()
     }
 
@@ -16697,6 +16712,7 @@ mod tests {
             offered: std::cell::Cell::new(0),
             running: Some(std::cell::Cell::new(5)),
             held: None,
+            gone: std::cell::Cell::new(false),
             waiting: std::cell::Cell::new(EDITS_WAITING_MOST),
         };
         // #8788: a full line is empty once the checker's thread is gone.
