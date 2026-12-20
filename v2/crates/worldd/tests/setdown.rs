@@ -2609,7 +2609,7 @@ mod makes {
         let here = replica::kinds::place::Word::Here;
         let s = spot();
         let (entries, fields, [valley, up, ..]) = cable_car();
-        let mut put = |times: [i64; 2]| {
+        let put = |times: [i64; 2]| {
             let mut h = holding_by(s, fields.clone());
             let who = h.seated();
             h.put_timed(here, who, &[], &entries, times)
@@ -2617,7 +2617,9 @@ mod makes {
         put([valley, valley])
             .map_err(|t| t.words_only())
             .unwrap_or_else(|r| panic!("at the valley station: {}: {}", r.name, r.detail));
-        let t = put([valley, up]).map(|_| ()).expect_err("under way by the clock");
+        let t = put([valley, up])
+            .map(|_| ())
+            .expect_err("under way by the clock");
         let f = t.place.as_ref().expect("the next stop as a fact").stand;
         assert_eq!(
             (f.on, f.at[0], f.at[2], f.again, f.carried),
@@ -2625,7 +2627,10 @@ mod makes {
             "the mountain station, on the cable car"
         );
         let r = t.words_only();
-        println!("#8906 asked at the valley, the clock under way: {}", r.detail);
+        println!(
+            "#8906 asked at the valley, the clock under way: {}",
+            r.detail
+        );
         assert_eq!(r.name, "setdown.frame", "{}", r.detail);
         let off = format!("by ({}, {}) mm", s.x / 1000 + 5_000, s.z / 1000 - 59_500);
         assert!(r.detail.contains(&off), "{}", r.detail);
@@ -2633,8 +2638,8 @@ mod makes {
 
     /// #8906: the commit's second look at the reach reads the rider where the clock has it. Asked at a tick when the
     /// cabin ran down, with the clock already back at the valley station, a set-down is put down at the valley station;
-    /// read at the clock's time the rider is still within reach of it, read at the tick's it is far off, up the
-    /// mountain (`out-of-reach`), which is what the commit read before.
+    /// read at the clock's time the rider is still within reach of it; read at the tick's, as the commit read it before,
+    /// the cabin is under way up the mountain and the set-down is refused (`setdown.frame`).
     #[test]
     fn i8906_the_commit_reads_the_rider_where_the_clock_has_it() {
         let here = replica::kinds::place::Word::Here;
@@ -2645,7 +2650,12 @@ mod makes {
         let c = h
             .put_timed(here, who, &[], &entries, [down, back])
             .map_err(|t| t.words_only())
-            .unwrap_or_else(|r| panic!("at the valley station by the clock: {}: {}", r.name, r.detail));
+            .unwrap_or_else(|r| {
+                panic!(
+                    "at the valley station by the clock: {}: {}",
+                    r.name, r.detail
+                )
+            });
         let tree = h.copy.tree();
         worldd::setdown::still_near(tree, &entries, None, &c, back)
             .map_err(|t| t.words_only())
@@ -2654,7 +2664,8 @@ mod makes {
             .expect_err("at the tick's own time the cabin is up the mountain")
             .words_only();
         println!("#8906 the commit read at the tick's time: {}", far.detail);
-        assert_eq!(far.name, "out-of-reach", "{}", far.detail);
+        assert_eq!(far.name, "setdown.frame", "{}", far.detail);
+        assert!(far.detail.contains("under way"), "{}", far.detail);
     }
 
     /// #8827: a body held in a place that neither its thing nor the thing's entry gives a point for is kept clear of at
