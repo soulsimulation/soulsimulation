@@ -1220,8 +1220,6 @@ pub struct Config {
     /// god's edit touches it, and its file written again (#7688).
     pub place_classes: Option<crate::place_classes::Served>,
     pub library_words: Arc<BTreeMap<Id, Vec<u8>>>,
-    /// The closed kinds of the world's entries: what one holds stays out of other Souls' sync answers (#3915).
-    pub closed: crate::closed::Closed,
     /// Called once at start with the log's durable mark; what it gives is handed each part record as it is appended
     /// (its number and bytes): a view tier's `offer`, so a stream writer follows the world (V1b).
     pub follow: Option<Follow>,
@@ -1556,7 +1554,6 @@ impl Config {
             no_reach: Arc::default(),
             place_classes: None,
             library_words: Arc::default(),
-            closed: Default::default(),
             follow: None,
             rate: None,
             engine: None,
@@ -2025,8 +2022,9 @@ struct Clock {
     edited: Vec<(Id, Result<Checked, Refused>)>,
     /// The creator's edit history (G4, #3694): each committed edit's before-values, for undo and redo.
     history: sim::edit::undo::History,
-    /// The closed kinds, for what the creator is told of an edit kept for undo (#8862).
-    closed: crate::closed::Closed,
+    /// The closed kinds of the world's entries (#8919: read once, at the start, from the rules the world starts with):
+    /// what the creator is told of an edit kept for undo (#8862); the sync thread and the walks have the same.
+    closed: Arc<crate::closed::Closed>,
     /// The world's creator as the edit checker knows it: who may ask for the kept edits (#8862).
     creator: EditsOf,
     /// The build step each open edit is, when it is one.
@@ -11553,7 +11551,9 @@ pub fn start<S: Storage + 'static>(
     // one complete cache: restored records, the pre-clock checkpoint's records, and this seal's incremental records.
     let first = world.seal()?;
     kept.keep(&first);
-    let closed = cfg.closed.clone();
+    // #8919: the closed kinds, read here from the world's entries and nowhere else: what one holds stays out of other
+    // Souls' sync answers (#3915), a walk never goes to it (#8513), and the creator is told of it as such (#8862).
+    let closed = Arc::new(crate::closed::Closed::of(kinds.obj().unwrap_or(&[])));
     let syncs = syncs::start(
         world.frozen(),
         kept,
@@ -11561,7 +11561,7 @@ pub fn start<S: Storage + 'static>(
         Arc::clone(&cfg.public_names),
         Arc::clone(&cfg.library_words),
         Arc::clone(&text),
-        std::mem::take(&mut cfg.closed),
+        crate::closed::Closed::clone(&closed),
         cfg.seal_clock.take(),
     )
     .map_err(io)?;
@@ -11820,6 +11820,7 @@ pub fn start<S: Storage + 'static>(
             if let Some(made) = made {
                 match made {
                     Ok(mut b) => {
+                        b.closed = Arc::clone(&c.closed);
                         let at = body_start;
                         b.begin(at);
                         // A free-running clock waits at most a tenth of a tick for each planner batch (K18b); a
