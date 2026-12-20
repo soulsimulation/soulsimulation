@@ -1794,7 +1794,8 @@ fn a_body_on_the_goal_line_holds_the_crew_up_and_the_points_told_go_round_it_onc
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     let (front, back) = (c.at(0), c.at(1));
     println!("front {front:?} back {back:?}");
-    // The goal 8 m on along the crate's line; the body 2 m ahead of the front, 300 mm off that line, standing still.
+    // The goal 5.5 m on along the crate's line; the body a metre ahead of the front, 300 mm off that line, standing
+    // still: the crew must pass it to stand at the goal.
     let along = |a: Vec3, k: i64, side: i64| {
         let (dx, dz) = (front.x - back.x, front.z - back.z);
         let n = distance(front, back).max(1);
@@ -1804,12 +1805,12 @@ fn a_body_on_the_goal_line_holds_the_crew_up_and_the_points_told_go_round_it_onc
             a.z + dz * k / n + dx * side / n,
         )
     };
-    c.walk(2, along(front, 2 * M, 300_000));
+    c.walk(2, along(front, M, 300_000));
     let stranger = body_of(&c.w, c.w.souls[2]);
     let stood = c.at(2);
     println!("the body stands at {stood:?}");
     let first = logged(&c.w).len();
-    let goal = along(front, 8 * M, 0);
+    let goal = along(front, 5_500_000, 0);
     let got = c.aim(0, goal);
     println!("the walk to the goal: {got:?}");
     assert_ne!(got.kind, 1, "held up by the body: {got:?}");
