@@ -774,18 +774,18 @@ fn told_from_the_ride(words: &str, mm: std::ops::RangeInclusive<i64>) {
     );
 }
 
-/// #8917: a Soul seated in the lift's cabin, carried to its far stop (there from 12 s to 20 s), asks `verb` of
-/// `target`: the answer and its words, what holds the target after, and what the Soul is in.
-fn asked_at_the_far_stop(
-    made: impl Fn() -> Replica,
-    verb: &str,
-    target: Id,
-) -> (
+/// #8917: what a rider's act at the far stop came to: its answer and words, what holds its target after, and what the
+/// Soul is in.
+type AtFarStop = (
     Result<(), String>,
     String,
     Option<Id>,
     (Option<Id>, Option<u64>),
-) {
+);
+
+/// #8917: a Soul seated in the lift's cabin, carried to its far stop (there from 12 s to 20 s), asks `verb` of
+/// `target`: the answer and its words, what holds the target after, and what the Soul is in.
+fn asked_at_the_far_stop(made: impl Fn() -> Replica, verb: &str, target: Id) -> AtFarStop {
     let run = lockstep_on(made(), bodies);
     let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
     assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
@@ -808,14 +808,7 @@ fn asked_at_the_far_stop(
     (answer.map(|_| ()), words, held, seat)
 }
 
-fn taken_at_the_far_stop(
-    made: fn() -> Replica,
-) -> (
-    Result<(), String>,
-    String,
-    Option<Id>,
-    (Option<Id>, Option<u64>),
-) {
+fn taken_at_the_far_stop(made: fn() -> Replica) -> AtFarStop {
     asked_at_the_far_stop(made, "test:take", can_by_the_stop())
 }
 
