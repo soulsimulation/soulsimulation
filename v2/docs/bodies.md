@@ -366,8 +366,11 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   a place to stand's value without `again`; left out when that floor is in a closed container), so its Soul steps off
   that line. The world moves nobody. At the bound the request is refused `place-way-taken`,
   naming the body then in the way. A queue's head keeps its own wait (`souls:order-waits`), and the still body is
-  told by the same `souls:make-way` (fields 1 to 4). With either body kept from the other by a closed kind's rule no
-  `souls:make-way` is written and the words say "somebody". A restart resumes no wait. One moving across that line (a
+  told by the same `souls:make-way` (fields 1 to 4). With either body kept from the other by a closed kind's rule (read
+  in the world's tree as it is now) no `souls:make-way` is written, and the words say "somebody", those of the
+  `place-way-taken` at the bound too. A form whose sit so waits holds its thing while it waits; another's form refused
+  for it (`thing-reserved`) is told until when (the wait's end, world time µs, and at most how many seconds from now).
+  A restart resumes no wait. One moving across that line (a
   glide or a carry in progress, or any velocity: a walk) holds the request in place the same way, unanswered
   (`slots::WAY_CROSSING`, `place-way-crossing`, asked again each tick by the gateway's sits and a form's sit step, and
   ended `left` if the Soul leaves meanwhile), until the line is clear; if it stops in the way it is standing still, and
