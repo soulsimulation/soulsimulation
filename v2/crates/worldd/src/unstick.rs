@@ -196,8 +196,11 @@ pub fn entry(r: &Record) -> Effect {
 
 /// #8853: the world's entry for a body standing still in the way of a sit that waits for it: the event a stalled walk
 /// writes for a still body (`souls:make-way`), on the one who waits: 1 the one who waits, 2 its intent, 3 the still
-/// body, 4 the thing whose place is waited for, 5 when the wait ends at the latest, world time µs.
-pub fn in_way(w: &sim::forms::InWay) -> Effect {
+/// body, 4 the thing whose place is waited for, 5 when the wait ends at the latest, world time µs, and (#8941) 6 the
+/// place the waiter's line runs to, as a refusal's place to stand is written (`replica::intents::Stand`, without `again`):
+/// `{1: the floor, 2: [x, y, z] µm in its frame}`, so the body in the way steps off that line, not off a line to the
+/// thing's middle. 6 is written only when `place` (the caller's hiding rule lets anyone read its floor) and it is known.
+pub fn in_way(w: &sim::forms::InWay, place: bool) -> Effect {
     let mut e = entry(&Record {
         at: w.at,
         who: w.waiter,
@@ -208,6 +211,15 @@ pub fn in_way(w: &sim::forms::InWay) -> Effect {
         ev.fields.insert(4, w.thing.to_value());
         ev.fields
             .insert(5, Value::Uint(u64::try_from(w.until).unwrap_or(0)));
+        if let Some((on, p)) = w.to.filter(|_| place) {
+            let stand = replica::intents::Stand {
+                on,
+                at: [p.x, p.y, p.z],
+                again: false,
+                carried: false,
+            };
+            ev.fields.insert(6, stand.to_value());
+        }
     }
     e
 }
@@ -301,6 +313,54 @@ pub fn restarted(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #8941: a waiting sit's `souls:make-way` carries the place its line runs to as field 6 (a place to stand's value,
+    /// no `again`), and is the entry of before, fields 1 to 5 only, when the place is not known or may not be told.
+    #[test]
+    fn i8941_a_make_way_names_the_place_its_line_runs_to_unless_it_may_not() {
+        let id = |n| Id::new(replica::ids::Scope([0x2b; 16]), n).expect("an id");
+        let w = sim::forms::InWay {
+            waiter: id(1),
+            intent: id(2),
+            by: id(3),
+            thing: id(4),
+            until: 70_000_000,
+            first: true,
+            tell: true,
+            at: 10_000_000,
+            to: Some((id(5), Vec3::new(-350_000, 465_000, 600_000))),
+        };
+        let fields = |e: &Effect| e.events.as_ref().expect("an event")[0].fields.clone();
+        let told = fields(&in_way(&w, true));
+        assert_eq!(
+            told.get(&6).and_then(replica::intents::Stand::from_value),
+            Some(replica::intents::Stand {
+                on: id(5),
+                at: [-350_000, 465_000, 600_000],
+                again: false,
+                carried: false
+            })
+        );
+        let bare: Vec<u64> = (1..=5).collect();
+        for e in [
+            in_way(&w, false),
+            in_way(
+                &sim::forms::InWay {
+                    to: None,
+                    ..w.clone()
+                },
+                true,
+            ),
+        ] {
+            let f = fields(&e);
+            assert_eq!(
+                f.keys().copied().collect::<Vec<_>>(),
+                bare,
+                "fields 1 to 5 only: {f:?}"
+            );
+            assert_eq!(f.get(&3), told.get(&3));
+        }
+    }
 
     /// #2803: each rung climbed is written once, and the ladder keeps none of them afterwards, however long the
     /// world runs.

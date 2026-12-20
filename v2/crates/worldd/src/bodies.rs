@@ -3058,13 +3058,21 @@ impl Bodies {
                                 first: begun.is_none(),
                                 tell: self.sit_told.entry(id).or_default().insert(by),
                                 at: now,
+                                to: slot
+                                    .or_else(|| {
+                                        self.slots.free(&self.runner.controller, body, thing)
+                                    })
+                                    .and_then(|s| self.slots.way_to(thing, s)),
                             };
                             // Nobody learns of a body it may not see (the closed kinds' one rule): with either kept
                             // from the other, no entry is written and the one who waits reads "somebody".
                             let hidden = self.closed.hides_from(&self.town.tree, by, body)
                                 || self.closed.hides_from(&self.town.tree, body, by);
                             if w.tell && !hidden {
-                                self.wind_log.push(crate::unstick::in_way(&w));
+                                let shown = w
+                                    .to
+                                    .is_some_and(|(f, _)| !self.closed.hides(&self.town.tree, f));
+                                self.wind_log.push(crate::unstick::in_way(&w, shown));
                             }
                             self.sit_waits.push((
                                 id,

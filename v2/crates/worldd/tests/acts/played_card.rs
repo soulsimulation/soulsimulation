@@ -309,6 +309,20 @@ fn i8880_a_seat_its_last_player_still_stands_by_waits_and_is_taken_once_it_walks
     );
     assert_eq!(f.get(&4), Some(&wheel().to_value()), "4: the thing");
     assert!(matches!(f.get(&5), Some(Value::Uint(_))), "5: until: {f:?}");
+    // #8941: 6 the place the waiter's line runs to, on the ground both stand on: the east seat's point, 620 mm from the
+    // table's middle (the line a step aside used to aim off), not the middle.
+    let to = f
+        .get(&6)
+        .and_then(replica::intents::Stand::from_value)
+        .expect("6: the place's point");
+    let (dx, dz) = (to.at[0] - table_at().x, to.at[2] - table_at().z);
+    println!("#8941 field 6 {to:?}: off the table's middle by ({dx}, {dz}) µm");
+    assert_eq!(to.on, ground(), "6: on the ground");
+    let off = (i128::from(dx) * i128::from(dx) + i128::from(dz) * i128::from(dz)).isqrt();
+    assert!(
+        (off - 620_000).abs() <= 1_000,
+        "6: the east seat's place, 620 mm from the middle: ({dx}, {dz})"
+    );
     assert_eq!(waits.len(), 1, "the one who waits is told once: {waits:?}");
     let words = match waits[0].1.get(&8) {
         Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),

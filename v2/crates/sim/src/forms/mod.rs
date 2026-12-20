@@ -867,6 +867,9 @@ pub struct InWay {
     pub tell: bool,
     /// When this was found, world time µs.
     pub at: Micros,
+    /// Where the waiter's line ends (#8941, [`crate::slots::Slots::way_to`]): the floor the place is reached from and
+    /// the place's point in that floor's frame, µm. Its Soul steps off that line. None when the place is not known.
+    pub to: Option<(Id, Vec3)>,
 }
 /// A round's legs (#7374) that the world's mover stopped (`skills::round`): its refusal names what is in the way.
 pub const ROUND_BLOCKED: &str = "round-blocked";
@@ -3455,6 +3458,7 @@ impl Forms {
                                 first: begun.is_none(),
                                 tell: self.still_told.entry(run).or_default().insert(by),
                                 at: now,
+                                to: places.slots.way_to(node, slot),
                             });
                             self.waits.push((
                                 run,

@@ -135,16 +135,20 @@ fn i8853_the_still_bodys_soul_receives_the_make_way_written_on_the_one_who_waits
         "the one who waits is in the still body's Soul's set"
     );
     // The world's own entry, as a waiting sit writes it (`worldd::unstick::in_way`).
-    let mut own = worldd::unstick::in_way(&sim::forms::InWay {
-        waiter,
-        intent: id(50),
-        by: still,
-        thing,
-        until: 64_000_000,
-        first: true,
-        tell: true,
-        at: 4_000_000,
-    });
+    let mut own = worldd::unstick::in_way(
+        &sim::forms::InWay {
+            waiter,
+            intent: id(50),
+            by: still,
+            thing,
+            until: 64_000_000,
+            first: true,
+            tell: true,
+            at: 4_000_000,
+            to: Some((floor, Vec3::new(1_250_000, 465_000, -700_000))),
+        },
+        true,
+    );
     own.envelope.sequence = 3;
     assert_eq!(own.envelope.node, waiter, "written on the one who waits");
     let ev = own.events.as_ref().expect("an event")[0].clone();
@@ -153,6 +157,19 @@ fn i8853_the_still_bodys_soul_receives_the_make_way_written_on_the_one_who_waits
         ev.fields.get(&3),
         Some(&still.to_value()),
         "3: the still body"
+    );
+    // #8941: 6 the place the waiter's line runs to, as a refusal's place to stand is written: its floor and the point.
+    assert_eq!(
+        ev.fields
+            .get(&6)
+            .and_then(replica::intents::Stand::from_value),
+        Some(replica::intents::Stand {
+            on: floor,
+            at: [1_250_000, 465_000, -700_000],
+            again: false,
+            carried: false,
+        }),
+        "6: the place's point on its floor"
     );
     hub.tick(&part(&[own])).expect("the make-way");
     let got = subs.map(|s| {

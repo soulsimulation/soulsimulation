@@ -7277,7 +7277,12 @@ impl Acts {
             let hidden =
                 self.hides_from(tree, w.by, w.waiter) || self.hides_from(tree, w.waiter, w.by);
             if w.tell && !hidden {
-                self.forms.out.push(crate::unstick::in_way(&w));
+                // #8941: the place's point, field 6, is public and logged: left out when its floor is in a closed
+                // container (the closed kinds' rule for what anyone reads, `Closed::hides`).
+                let shown = w.to.is_some_and(|(f, _)| {
+                    !crate::closed::Closed::of(self.kinds.obj().unwrap_or(&[])).hides(tree, f)
+                });
+                self.forms.out.push(crate::unstick::in_way(&w, shown));
             }
             let by = (!hidden).then_some(w.by);
             words.insert(w.intent, crate::unstick::way_waits(w.thing, by));

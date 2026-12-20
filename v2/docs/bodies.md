@@ -362,7 +362,9 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   next. The one who waits is told once in its receipt (`souls:place-way-waits`; field 8 names the thing and the body
   and says the sit starts by itself), and again only when the body in the way changes. Each body the wait names is
   told once by `souls:make-way`, written on the one who waits: 1 who waits, 2 its intent, 3 the still body, 4 the
-  thing, 5 until (world time, µs). The world moves nobody. At the bound the request is refused `place-way-taken`,
+  thing, 5 until (world time, µs), 6 the place the line runs to (#8941: `{1: floor, 2: [x, y, z] µm in its frame}`,
+  a place to stand's value without `again`; left out when that floor is in a closed container), so its Soul steps off
+  that line. The world moves nobody. At the bound the request is refused `place-way-taken`,
   naming the body then in the way. A queue's head keeps its own wait (`souls:order-waits`), and the still body is
   told by the same `souls:make-way` (fields 1 to 4). With either body kept from the other by a closed kind's rule no
   `souls:make-way` is written and the words say "somebody". A restart resumes no wait. One moving across that line (a
