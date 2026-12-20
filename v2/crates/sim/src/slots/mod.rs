@@ -1057,6 +1057,10 @@ fn free_in(used: &[(Id, Id)], tree: &Tree, thing: Id, by: &[Id]) -> R<()> {
 /// #8794: the refusal of a place nobody can stand at to take it ([`Slots::set_ground`]).
 pub const PLACE_NO_GROUND: &str = "place-no-ground";
 
+/// #9009: the refusal of a place asked for while it waits to be judged again, past what one tick judges for intents
+/// ([`Slots::set_judging`]): its answer is not yet known, and is within a few ticks.
+pub const PLACE_JUDGING: &str = "place-judging";
+
 /// #8726: the refusal of a sit, lie, join or rise on a thing that is carried ([`Slots::withhold`]).
 pub const THING_NOT_AT_REST: &str = "thing-not-at-rest";
 
@@ -1463,6 +1467,10 @@ pub struct Slots {
     /// #8794: the places nobody can stand at to take them, not offered until somebody can ([`Slots::set_ground`]).
     /// Worked out from the ground, never stored: a world opened again works it out again.
     no_ground: BTreeSet<Key>,
+    /// #9009: the places asked for while they wait to be judged again, past what one tick judges for intents: neither
+    /// offered nor refused [`PLACE_NO_GROUND`] on an answer that may be old, but refused [`PLACE_JUDGING`] until judged
+    /// ([`Slots::set_judging`]). Never stored.
+    judging: BTreeSet<Key>,
     /// #8794: the places by the ground they are taken from: the floor and each of its squares
     /// ([`crate::ground::SQUARE`]) within [`GROUND_NEAR`] of where a walk to one ends. So ground cut again gives the
     /// places on it with one lookup a square ([`Slots::on_ground`]).
@@ -1912,6 +1920,7 @@ impl Slots {
             .collect();
         for key in keys {
             self.no_ground.remove(&key);
+            self.judging.remove(&key);
             let Some(at) = self.places.remove(&key) else {
                 continue;
             };
@@ -1970,6 +1979,29 @@ impl Slots {
         self.no_ground.contains(&(thing, slot))
     }
 
+    /// #9009: `thing`'s place in `slot` was asked for while it waits to be judged again (`judging` true), or has been
+    /// judged (false). While it waits so it is not offered, and asked for by name it is refused [`PLACE_JUDGING`]:
+    /// whether somebody can stand at it is not yet known. A place of a thing on a course is never so (its ground is
+    /// not judged), nor one no longer held. Returns whether that changed; a change is a seat change
+    /// ([`Slots::changes`]), so a queue for the thing is woken when it is judged.
+    pub fn set_judging(&mut self, thing: Id, slot: u64, judging: bool) -> bool {
+        let key = (thing, slot);
+        let changed = if judging && !self.moves(thing) && self.places.contains_key(&key) {
+            self.judging.insert(key)
+        } else {
+            self.judging.remove(&key)
+        };
+        if changed {
+            self.changed.push(thing);
+        }
+        changed
+    }
+
+    /// #9009: whether `thing`'s place in `slot` waits to be judged again, asked for ([`Slots::set_judging`]).
+    pub fn judging(&self, thing: Id, slot: u64) -> bool {
+        self.judging.contains(&(thing, slot))
+    }
+
     /// #8794: why `thing`'s place in `slot` (with none, the first such place of it) is not offered to `body` though
     /// nobody holds all of it: nobody can stand where it is taken from. `None` when that is not why, and for a body
     /// seated in another place of `thing`, which moves over to it without standing up (#7265).
@@ -1977,9 +2009,25 @@ impl Slots {
         if self.seated_in(body).is_some_and(|(t, _)| t == thing) {
             return None;
         }
+        let range = (thing, slot.unwrap_or(0))..=(thing, slot.unwrap_or(u64::MAX));
+        // #9009: a place that waits to be judged again is not refused on an answer that may be old.
+        if let Some((_, n)) = self
+            .judging
+            .range(range.clone())
+            .find(|key| self.unheld_spot(**key, &|_| true).is_some())
+        {
+            return Some(Refusal {
+                name: PLACE_JUDGING,
+                detail: format!(
+                    "slot {n} of {}: where somebody can stand to take this place is being worked out again; next: ask \
+                     again in a moment",
+                    show(thing)
+                ),
+            });
+        }
         let (_, n) = *self
             .no_ground
-            .range((thing, slot.unwrap_or(0))..=(thing, slot.unwrap_or(u64::MAX)))
+            .range(range)
             .find(|key| self.unheld_spot(**key, &|_| true).is_some())?;
         Some(Refusal {
             name: PLACE_NO_GROUND,
@@ -2351,7 +2399,7 @@ impl Slots {
     /// The lowest free place of the seat `key` that `ok` keeps (#8492: one that takes the body, [`Slots::takes`]); none of
     /// a seat nobody can stand at (#8794).
     fn free_spot_where(&self, key: Key, ok: &dyn Fn(u32) -> bool) -> Option<u32> {
-        if self.no_ground.contains(&key) {
+        if self.no_ground.contains(&key) || self.judging.contains(&key) {
             return None;
         }
         self.unheld_spot(key, ok)
@@ -2368,7 +2416,7 @@ impl Slots {
     pub fn free_places(&self, thing: Id, slot: u64) -> Vec<u32> {
         let at = self.places.get(&(thing, slot));
         let most = at
-            .filter(|_| !self.no_ground(thing, slot))
+            .filter(|_| !self.no_ground(thing, slot) && !self.judging(thing, slot))
             .map_or(0, PlaceAt::most);
         (0..most)
             .filter(|k| !self.held.contains_key(&(thing, slot, *k)))
