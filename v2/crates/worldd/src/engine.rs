@@ -1005,6 +1005,25 @@ pub struct Stated {
     unread: BTreeMap<String, Refusal>,
 }
 
+/// #8867: each kind of `kinds` that says no hands takes the hands its entry's `motion` says, by full name or plain.
+/// A kind a world imported carries no section 18 in its line, so a two-handed thing counted as one in the hands
+/// it filled while the form's needs, which read the entry, counted two.
+fn held_in_hands(kinds: &mut BTreeMap<String, replica::world_model::Kind>, entries: &Json) {
+    for (name, kind) in kinds.iter_mut().filter(|(_, k)| k.hands.is_none()) {
+        let how = entries
+            .get(name)
+            .or_else(|| entries.get(plain(name)))
+            .and_then(|e| e.get("motion"))
+            .and_then(|m| m.get("how"))
+            .and_then(Json::str);
+        kind.hands = match how {
+            Some("one_hand") => Some(1),
+            Some("two_hands") => Some(2),
+            _ => None,
+        };
+    }
+}
+
 trait ByRevision<T> {
     fn for_kind(&self, full: &str) -> Option<&T>;
 }
@@ -1972,6 +1991,9 @@ impl Engine {
     }
 
     fn update_loads(&mut self, entries: &Arc<Json>, stated: Stated) {
+        for rules in [&mut self.rules, &mut self.activities.rules] {
+            held_in_hands(&mut rules.kinds, entries);
+        }
         self.entries = Arc::clone(entries);
         self.held_boxes = crate::assembly::held_box_kinds(entries);
         self.loads = stated.loads;
