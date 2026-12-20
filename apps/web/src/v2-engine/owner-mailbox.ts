@@ -335,10 +335,10 @@ const VIEW_MOST_MS = 20_000;
 let sharedViews = new WeakMap<typeof fetch, Map<string, SharedView>>(), watchingViews = false;
 
 async function askView(place: MailboxPlace, post: typeof fetch, name: string | null, bearer: string | null, world: string | null): Promise<ViewAnswer> {
-  const body = { ...(bearer ? {} : { name }), ...(world ? { world } : {}) };
+  const asked = { ...(bearer ? {} : { name }), ...(world ? { world } : {}) };
   const res = await post(`${place.directory}/v1/account/view-token`, { method: 'POST',
-    headers: { ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...(Object.keys(body).length ? { 'content-type': 'application/json' } : {}) },
-    ...(Object.keys(body).length ? { body: JSON.stringify(body) } : {}), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(VIEW_MOST_MS) });
+    headers: { ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...(Object.keys(asked).length ? { 'content-type': 'application/json' } : {}) },
+    ...(Object.keys(asked).length ? { body: JSON.stringify(asked) } : {}), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(VIEW_MOST_MS) });
   const body = await res.json() as { token?: unknown; expires?: unknown; owned?: { grant: string }[]; refused?: string };
   if (body.refused === 'nothing-owned' || (res.ok && typeof body.token !== 'string' && Array.isArray(body.owned) && !body.owned.length)) throw new NothingOwned();
   if (!res.ok || typeof body.token !== 'string') throw new Error(`no view: the directory said ${body.refused ?? res.status}`);
