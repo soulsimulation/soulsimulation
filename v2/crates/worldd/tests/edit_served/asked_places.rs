@@ -5,10 +5,11 @@
 //! turns come last) and a narrow alcove a creator builds, open to the front only. A Soul asks to sit on the chair by
 //! name:
 //! - **The stale yes:** the creator moves the chair into an alcove with a crate in its opening, in one batch with 24
-//!   moves of other chairs out on the square, whose places are due before the alcove chair's (16 lookups a tick). The
+//!   moves of other chairs up to a long wall, whose places are due before the alcove chair's and have no ground (about
+//!   120 lookups, 16 a tick). The
 //!   sit is refused `place-no-ground`, not let through on the chair's old answer. (A creator's edit may not put a crate
 //!   over a free place's stand point: `edit.free-place-blocked`.)
-//! - **The stale no:** the creator removes the crate, with the same 24 moves before it. The sit is never refused
+//! - **The stale no:** the creator removes the crate, with 24 such moves along the wall before it. The sit is never refused
 //!   `place-no-ground` on the old answer, and is accepted once the place classes' listing (judged off the clock, a
 //!   moment later) is back.
 use super::*;
@@ -84,13 +85,17 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_before_i
 
     // An alcove 8 m from the chair, 800 mm wide inside (the chair 440 mm), open to +z, with a crate in its opening: a
     // creator's edit may not cover a free place's stand point, so the chair is moved in, not the crate. Then 24 chairs
-    // in two rows behind them, 8 a batch (an intent's frame holds 4 KiB).
+    // in two rows behind them, 8 a batch (an intent's frame holds 4 KiB), and a long wall far behind, which the 24 are
+    // moved to face in each batch the Soul's ask follows: nobody can stand at their places there, so each costs every
+    // body class's lookup (#8871), several ticks of judging before the chair's turn.
     let (ax, az) = (cx - 8_000, cz);
+    let row = cz - 11_000;
     let ops = vec![
         block(&w, 1, (ax, az - 1_850), (2_000, 1_500)),
         block(&w, 2, (ax - 1_400, az + 1_660), (1_000, 2_000)),
         block(&w, 3, (ax + 1_400, az + 1_660), (1_000, 2_000)),
         block(&w, 4, (ax, az + 1_250), (380, 900)),
+        block(&w, 5, (cx + 400, row + 1_250), (9_000, 900)),
     ];
     let (built, _) = send(&mut creator, edit_batch_intent(&w, actor, 1, 0, ops)).await;
     println!("#9009: the alcove and the crate: {built:?}");
@@ -136,7 +141,8 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_before_i
     let chair = made.names[&1];
     assert!(others.iter().all(|o| *o < chair), "made after the others");
     version = made.version;
-    // The chairs out on the square moved 100 mm, so their places are due again before the alcove chair's; then `last`.
+    // The 24 chairs moved up to the long wall (`dx` along it), so their places are due again before the alcove chair's,
+    // with no ground; then `last`.
     let moved = |dx: i64, last: Op| {
         let mut ops: Vec<Op> = others
             .iter()
@@ -145,7 +151,7 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_before_i
                 let k = k as i64;
                 Op::Move {
                     node: Ref::Node(*t),
-                    at: on_ground(&w, cx - 6_000 + (k % 12) * 1_000 + dx, cz - 6_000 - (k / 12) * 1_500),
+                    at: on_ground(&w, cx - 8_000 + k * 700 + dx, row),
                 }
             })
             .collect();
@@ -160,7 +166,7 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_before_i
     };
     let (shut, _) = send(
         &mut creator,
-        edit_batch_intent(&w, actor, 6, version, moved(100, into)),
+        edit_batch_intent(&w, actor, 6, version, moved(0, into)),
     )
     .await;
     println!("#9009: the chair into the alcove: {shut:?}");
@@ -176,7 +182,7 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_before_i
     };
     let (freed, _) = send(
         &mut creator,
-        edit_batch_intent(&w, actor, 7, shut.version, moved(0, out)),
+        edit_batch_intent(&w, actor, 7, shut.version, moved(100, out)),
     )
     .await;
     println!("#9009: the crate removed: {freed:?}");

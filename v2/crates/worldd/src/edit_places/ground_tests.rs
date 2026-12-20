@@ -1090,18 +1090,33 @@ fn a_burst_of_places_asked_for_is_judged_a_share_a_tick_and_the_rest_told_to_ask
         ticks += 1;
         let spent = w.due.spent();
         let waiting: Vec<&(Id, u64)> = keys.iter().filter(|(t, _)| w.due.waits(*t)).collect();
-        let marked: Vec<&(Id, u64)> = keys.iter().filter(|(t, s)| w.slots.judging(*t, *s)).collect();
+        let marked: Vec<&(Id, u64)> = keys
+            .iter()
+            .filter(|(t, s)| w.slots.judging(*t, *s))
+            .collect();
         println!(
             "#9009: tick {ticks}: {spent} lookups for places asked for; {} things wait, {} places told to ask again",
             asked.iter().filter(|t| w.due.waits(**t)).count(),
             marked.len()
         );
-        assert!(spent <= ASKED_LOOKS + sizes, "tick {ticks}: {spent} lookups");
+        assert!(
+            spent <= ASKED_LOOKS + sizes,
+            "tick {ticks}: {spent} lookups"
+        );
         assert!(spent > 0, "tick {ticks}: some judged");
         for (t, s) in &marked {
-            assert!(w.due.waits(*t), "only a place that waits is told to ask again");
-            assert!(w.slots.free_places(*t, *s).is_empty(), "not offered while it waits");
-            let why = w.slots.ground_refused(nobody(), *t, Some(*s)).expect("refused");
+            assert!(
+                w.due.waits(*t),
+                "only a place that waits is told to ask again"
+            );
+            assert!(
+                w.slots.free_places(*t, *s).is_empty(),
+                "not offered while it waits"
+            );
+            let why = w
+                .slots
+                .ground_refused(nobody(), *t, Some(*s))
+                .expect("refused");
             assert_eq!(why.name, PLACE_JUDGING);
             assert!(why.detail.contains("next: ask again"), "{}", why.detail);
         }
@@ -1109,7 +1124,10 @@ fn a_burst_of_places_asked_for_is_judged_a_share_a_tick_and_the_rest_told_to_ask
         let now: BTreeSet<(Id, u64)> = marked.iter().map(|k| **k).collect();
         let woken: BTreeSet<Id> = w.slots.changes().into_iter().collect();
         for (t, _) in now.symmetric_difference(&was_marked) {
-            assert!(woken.contains(t), "tick {ticks}: a mark changed, its thing woken");
+            assert!(
+                woken.contains(t),
+                "tick {ticks}: a mark changed, its thing woken"
+            );
         }
         was_marked = now;
         if waiting.is_empty() {
@@ -1121,7 +1139,10 @@ fn a_burst_of_places_asked_for_is_judged_a_share_a_tick_and_the_rest_told_to_ask
     assert!(ticks > 1, "a burst is spread over ticks: {ticks}");
     for (t, s) in &keys {
         let why = w.slots.ground_refused(nobody(), *t, Some(*s));
-        assert!(why.as_ref().is_none_or(|r| r.name == PLACE_NO_GROUND), "{why:?}");
+        assert!(
+            why.as_ref().is_none_or(|r| r.name == PLACE_NO_GROUND),
+            "{why:?}"
+        );
     }
     assert_eq!(w.offered(), [0_u64; 0], "the bench still shut in");
     as_a_start_reads(&w);
