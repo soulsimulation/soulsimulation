@@ -27,8 +27,8 @@
 // rails; the holders let go and the frame stands; all four lift the cloth onto the rails. Six (`buildSix`): two crews
 // raise both bents at once, two crews seat both rails at once, all six lift the cloth. Take-down (`takeDown`): four
 // take the cloth off, a holder on each bent, the rails out, each bent carried back to where it stood. A rail's carriers
-// stand where the client's plain grip stands them, between its end grips (#8997), and lay it by `carry set-down`, as
-// the cloth's lay it back; the bents' and the cloth's ends at their own published places (an unseat walks an end with no way out beyond its place,
+// stand where the client's plain grip stands them, between its end grips (#8997), and lay it by `carry set-down`; the
+// cloth's side carriers each beside a grip of its own (`side <n>`, #9022), and its put lays it back; the bents' and the cloth's ends at their own published places (an unseat walks an end with no way out beyond its place,
 // #7310). The transcript is `<dir>/shade.json`.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -48,6 +48,9 @@ export const AT = {
   // the cloth comes in from the east in two legs: to beside the site, then square between the bents (within a metre of
   // its slot), so its four to six carriers stay in line past the posts
   clothIn: [[17.5, 15], [14.6, 15]],
+  // where the two of the six who take no part in the take-down step to once the cloth is in: north of the yard, out of
+  // the cloth's way east, the rails' and the bents' west, and clear of the other four's places beside the cloth (#9022)
+  aside: [[12.6, 11.5], [15.4, 11.5]],
 };
 const entry = (name) => JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/carpentry', `${name}.json`), 'utf8'));
 /** How far the site's bents stand from its middle, and half a post's depth along the part between them, mm. */
@@ -117,9 +120,11 @@ async function cloth(r, bodies, ids, who, how, to, into) {
   const crew = await crewOf(r, bodies, a, [b, ...sides]);
   await r.run(a, 'part', how, crew, ids.cloth);
   for (const leg of to) await r.run(a, 'carry', 'to', crew, xz(leg));
-  // into a slot by its put; back on the ground by `carry set-down` where the crew stands (a put to a point on the
-  // ground under its carriers is refused `part.way-blocked`, a side carrier with no room to pass)
-  await r.run(a, ...(into.length === 1 ? ['carry', 'set-down', crew] : ['part', 'put', crew, ...into]));
+  // into a slot or onto the ground at a point by its put. A put to the ground checks each carrier's whole upright
+  // body clear of the cloth all the way down (#9022): a side carrier by its grip's number stands 0.45 m off the cloth's
+  // edge, where a plain `left|right` (1.2 m from its middle, 0.25 m off its 0.95 m half width, less than a body's
+  // 0.28 m radius) stood under it, and the put was refused `part.way-blocked`
+  await r.run(a, 'part', 'put', crew, ...into);
   await Promise.all(who.map((s) => r.run(s, 'carry', 'leave', crew)));
 }
 
@@ -149,6 +154,9 @@ export async function buildSix(r, bodies, ids) {
   await r.both(['bo', 'carry', 'leave', holdA], ['di', 'carry', 'leave', holdB]);
   await Promise.all([['ada', 'eve'], ['cy', 'fay']].flatMap(([a, b], k) => [r.run(a, 'carry', 'leave', crews[k]), r.run(b, 'carry', 'leave', crews[k])]));
   await cloth(r, bodies, ids, ['ada', 'bo', 'cy', 'di', 'eve', 'fay'], 'take', AT.clothIn, [ids.site, 'cloth']);
+  // Eve and Fay let go beside the cloth's grips 3 and 4: where Di takes grip 3 in the take-down, and in the cloth's way
+  // east. The take-down is by four: they step aside.
+  await r.both(['eve', 'act', `walk:${xz(AT.aside[0])}`, '--wait'], ['fay', 'act', `walk:${xz(AT.aside[1])}`, '--wait']);
 }
 
 /** Take-down by four: the cloth off to where it lay, a holder on each bent, the rails out to where they lay, each bent

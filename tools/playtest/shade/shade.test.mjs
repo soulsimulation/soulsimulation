@@ -65,11 +65,11 @@ test('the take-down takes the cloth off first and holds the bents while the rail
   assert.ok(said.indexOf(holds[1]) < Math.min(unseat('r1'), unseat('r2')), 'both bents held before the rails come out');
   assert.ok(Math.max(unseat('r1'), unseat('r2')) < Math.min(unseat('b1'), unseat('b2')), 'the bents last');
   // a rail is carried from between its end grips (the client's plain grip, #8997): each is laid by `carry set-down`, never
-  // a put to the ground under its carriers, and so is the cloth (its put there was refused `part.way-blocked`); the
-  // bents still go back by a put
+  // a put to the ground under its carriers; the cloth, its side carriers clear of its edge (#9022), and the bents go
+  // back by a put to the ground
   const laid = said.filter((w) => w[1] === 'carry' && w[2] === 'set-down'), grounded = said.filter((w) => w[1] === 'part' && w[2] === 'put' && w.length === 5);
-  assert.equal(laid.length, 3, 'the cloth and both rails laid by a set-down');
-  assert.equal(grounded.length, 2, 'the two bents put back by a put to the ground');
+  assert.equal(laid.length, 2, 'both rails laid by a set-down');
+  assert.deepEqual(grounded.map((w) => w[4]), ['19,15', '10,16.5', '10,13.5'], 'the cloth and the two bents put back by a put to the ground');
 });
 
 test('the rails\' and the cloth\'s carriers stand where the client\'s plain grip stands them: no distance of the driver\'s own (#7181, #8997)', async () => {
@@ -97,6 +97,11 @@ test('each of the cloth\'s side carriers stands beside a grip of its own (#9022)
     assert.equal(new Set(numbers).size, numbers.length, `${build.name}: no two at one grip`);
     assert.deepEqual(numbers.sort(), n === 6 ? [1, 2, 3, 4] : [2, 3], build.name);
   }
+  // the six's two who take no part in the take-down step aside once the cloth is in, before it starts
+  const six = await lines(buildSix, 6), walks = six.filter((w) => w[1] === 'act');
+  assert.deepEqual(walks.map((w) => w.slice(1)), AT.aside.map((p) => ['act', `walk:${p.join(',')}`, '--wait']));
+  assert.deepEqual(walks.map((w) => w[0]), ['eve', 'fay']);
+  assert.ok(six.indexOf(walks[0]) > six.findLastIndex((w) => w[1] === 'carry' && w[2] === 'leave'), 'after they let go of the cloth');
   // the cloth's grips between its ends, from its entry: as many as six carriers' sides
   const inner = Object.entries(entry('shade_cloth').points).filter(([k, p]) => p.role === 'grip' && !/back|front/.test(k));
   assert.equal(inner.length, 4);
