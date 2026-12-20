@@ -619,14 +619,14 @@ this way is a new revision worn by its name; its earlier revision stays in the c
 `monster@1`), bytes unchanged, so a Soul wearing it keeps it. Medium (#6268) fits a body about 0.78 m wide through
 Eden's 900 mm doors and up its stairs (its cottages' from `core/cottage@5`, #8883: before it their landings and stair
 lines left room for a standard body only; a large body, 1,120 mm with its clearance, is told a 950 mm flight is too
-narrow. Its walk upstairs is answered `spot-none-free` with the route's words, #8950: "it cannot be reached by this
-body: link <id>: link-too-narrow: the flight of stairs is 950 mm wide; a large body is 1000 mm wide, 1120 mm with its
-clearance; next: no way there fits a large body, so walk somewhere else, or wear a smaller body: wear pip or wear
-dark-blue"; #9040: only when its own route's refusal is a missing way, not a body off its ground or one lacking an
-ability; #9074: the step names up to three of the world's own presets whose class fits the flight, the largest class
-first, never an earlier revision `<preset>@<k>`, and where none fits it ends "walk somewhere else; no body this world
-has fits it". A world with no catalogue, and a route's own refusal, end "or wear a smaller body"): the twelve Little Martians up to 381 mm, Pip (384) and the ghost (315) each
-became a medium revision (`pip@2`, `ghost@1` and `<martian>@1` stay large). A kind made before Medium lists the four
+narrow. Its walk upstairs is answered `spot-none-free` with the route's words, #8950: "link <id>: link-too-narrow: the
+flight of stairs is 950 mm wide; a large body needs 1120 mm with its clearance; next: walk somewhere else, or wear a
+smaller body: wear pip or wear dark-blue"; #9040: only when its own route's refusal is a missing way, not a body off
+its ground or one lacking an ability; #9074: the step names up to three of the world's own presets whose class fits
+the flight, the largest class first, never an earlier revision `<preset>@<k>`, as many as the answer's 240 bytes hold
+whole, and where none fits it ends "walk somewhere else; no body this world has fits it". A world with no catalogue,
+and a route's own refusal, end "or wear a smaller body"): the twelve Little Martians up to 381 mm, Pip (384) and the
+ghost (315) each became a medium revision (`pip@2`, `ghost@1` and `<martian>@1` stay large). A kind made before Medium lists the four
 older classes in its `size` enum and keeps those bytes; a body whose class Medium does not change keeps its kind.
 
 A Soul uses `wear <preset-or-hash>`. Successful native admission records field32's content hash; refused fit keeps

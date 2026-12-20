@@ -10427,7 +10427,8 @@ fn i8809_edens_rack_is_found_by_its_plain_name_and_refuses_another_kind() {
 /// stair is 950 mm wide and a large body needs 1,120 mm with its clearance, so its walk is refused `spot-none-free`,
 /// and the next step names the world's own presets that fit the stair, from its catalogue (`--bodies`): its medium
 /// preset, then its standard one, never its other large one or an earlier revision (`<preset>@<k>`). The Soul follows
-/// that step (`life:wear` of the first name) and asks again: it walks up, and ends on the upper floor.
+/// that step (`life:wear` of the first name) and asks again: it walks up, and ends on the upper floor. The answer's
+/// words reach the Soul whole (before, the served detail's 240 bytes cut its next step short).
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn i9074_a_large_soul_wears_a_named_preset_and_walks_upstairs() {
@@ -10503,7 +10504,7 @@ fn i9074_a_large_soul_wears_a_named_preset_and_walks_upstairs() {
     for said in [
         "link-too-narrow",
         "the flight of stairs is 950 mm wide",
-        "next: no way there fits a large body, so walk somewhere else, or wear a smaller body: wear slim or wear plain",
+        "next: walk somewhere else, or wear a smaller body: wear slim or wear plain",
     ] {
         assert!(words.contains(said), "the answer says \"{said}\": {words}");
     }
@@ -10513,6 +10514,10 @@ fn i9074_a_large_soul_wears_a_named_preset_and_walks_upstairs() {
             "the answer names no {never}: {words}"
         );
     }
+    assert!(
+        words.len() < replica::intents::DETAIL_MOST && words.ends_with("wear plain"),
+        "the answer's next step is whole, never the part cut: {words}"
+    );
     worn.expect("the named step is followed: the medium preset is worn");
     second.expect("then the walk upstairs is done");
     let (node, _) = end.expect("the body's end");

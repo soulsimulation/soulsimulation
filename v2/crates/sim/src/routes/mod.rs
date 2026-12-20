@@ -2682,12 +2682,13 @@ impl Map {
             crate::links::Kind::Stairs => "flight of stairs".to_owned(),
             k => format!("{k:?}").to_lowercase(),
         };
-        let size = self.size.name();
+        // #9074: short enough that an answer's detail (`replica::intents::DETAIL_MOST`, 240 bytes) holds the next step
+        // whole, with the world's presets named in it (worldd `bodies.rs`): before, the step was the part cut.
         format!(
-            ": the {what}{door} is {} mm wide; a {size} body is {} mm wide, {} mm with its clearance; next: no way \
-             there fits a {size} body, so walk somewhere else{WEAR_STEP}",
+            ": the {what}{door} is {} mm wide; a {} body needs {} mm with its clearance; next: walk somewhere \
+             else{WEAR_STEP}",
             link.width / 1000,
-            2 * r,
+            self.size.name(),
             2 * (r + MARGIN)
         )
     }

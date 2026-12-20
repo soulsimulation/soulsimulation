@@ -300,9 +300,9 @@ pub const RESUME_BOXED_IN: &str = "resume-boxed-in";
 const WEAR_NAMED: usize = 3;
 
 /// #9074: a too-narrow answer's next step after "walk somewhere else" ([`sim::routes::WEAR_STEP`]'s place), for a link
-/// `width` µm wide: wearing the world's `presets` whose class fits it (at most [`WEAR_NAMED`], the largest class
-/// first, then by name), or, when none does, that no body this world has fits it.
-pub fn wear_step(presets: &[(String, Size)], width: i64) -> String {
+/// `width` µm wide: wearing the world's `presets` whose class fits it (at most `most`, the largest class first, then by
+/// name), or, when none does, that no body this world has fits it.
+pub fn wear_step(presets: &[(String, Size)], width: i64, most: usize) -> String {
     let mut fit: Vec<_> = presets
         .iter()
         .filter(|(_, size)| !sim::ground::sizes::too_narrow(width, size.radius_mm()))
@@ -314,7 +314,7 @@ pub fn wear_step(presets: &[(String, Size)], width: i64) -> String {
     }
     let named: Vec<_> = fit
         .iter()
-        .take(WEAR_NAMED)
+        .take(most)
         .map(|(n, _)| format!("wear {n}"))
         .collect();
     format!(", or wear a smaller body: {}", named.join(" or "))
@@ -2608,7 +2608,7 @@ impl Bodies {
     }
 
     /// #9074: the world's body catalogue, each preset's name and class, for a too-narrow answer's next step
-    /// ([`Bodies::wear_step`]). An earlier revision (`<preset>@<k>`) is left out: its preset's own name is the one worn.
+    /// ([`wear_step`]). An earlier revision (`<preset>@<k>`) is left out: its preset's own name is the one worn.
     pub fn set_presets(&mut self, presets: impl IntoIterator<Item = (String, Size)>) {
         self.presets = Some(
             presets
@@ -2616,12 +2616,6 @@ impl Bodies {
                 .filter(|(name, _)| !name.contains('@'))
                 .collect(),
         );
-    }
-
-    /// #9074: a too-narrow answer's next step for a link `width` µm wide ([`wear_step`]); none when the world was
-    /// given no catalogue.
-    fn wear_step(&self, width: i64) -> Option<String> {
-        self.presets.as_deref().map(|p| wear_step(p, width))
     }
 
     /// What walk `id` of `body`, refused a place to stand by `name`, answers (#5582): what keeps it from one, and what
@@ -2664,14 +2658,22 @@ impl Bodies {
                         .ok()
                         .and_then(|v| v.too_narrow_on(&legs))
                 {
-                    // #9074: the next step in the world's own presets that fit the link, or that none does
-                    let words = match self.wear_step(width) {
-                        Some(step) => words.replacen(sim::routes::WEAR_STEP, &step, 1),
-                        None => words,
-                    };
+                    // #9074: the next step in the world's own presets that fit the link, or that none does, as many
+                    // named as an answer's detail holds whole
+                    let detail = self
+                        .presets
+                        .as_deref()
+                        .and_then(|p| {
+                            (1..=WEAR_NAMED).rev().find_map(|most| {
+                                let step = wear_step(p, width, most);
+                                let said = words.replacen(sim::routes::WEAR_STEP, &step, 1);
+                                (said.len() <= replica::intents::DETAIL_MOST).then_some(said)
+                            })
+                        })
+                        .unwrap_or(words);
                     return Some(Refusal {
                         name: "spot-none-free",
-                        detail: format!("it cannot be reached by this body: {words}"),
+                        detail,
                     });
                 }
                 let view = self.town.view_for(body).ok()?;
@@ -5348,18 +5350,25 @@ mod wear_step_tests {
             p("tiny", Size::Small),
         ];
         assert_eq!(
-            wear_step(&presets, 950_000),
+            wear_step(&presets, 950_000, WEAR_NAMED),
             ", or wear a smaller body: wear pip or wear slim or wear plain"
         );
         assert_eq!(
-            wear_step(&presets, 600_000),
+            wear_step(&presets, 950_000, 1),
+            ", or wear a smaller body: wear pip"
+        );
+        assert_eq!(
+            wear_step(&presets, 600_000, WEAR_NAMED),
             ", or wear a smaller body: wear tiny"
         );
         assert_eq!(
-            wear_step(&presets, 400_000),
+            wear_step(&presets, 400_000, WEAR_NAMED),
             "; no body this world has fits it"
         );
-        assert_eq!(wear_step(&[], 950_000), "; no body this world has fits it");
+        assert_eq!(
+            wear_step(&[], 950_000, WEAR_NAMED),
+            "; no body this world has fits it"
+        );
     }
 }
 
