@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { exportFacts } from '../arena/new-engine/world.mjs';
-import { AT, BEAM_FROM, HOLD_OUT, TEMPLATE, SPARE, buildAndTakeDown, buildTwoBays, runner, spareFrame, stageBatch, takeDownTwoBays, templateFacts } from './rack-bay.mjs';
+import { AT, AT6, BEAM_FROM, BEAM_LINE, BEAM_OUT, HOLD_OUT, beamMouth, TEMPLATE, SPARE, buildAndTakeDown, buildTwoBays, runner, spareFrame, stageBatch, takeDownTwoBays, templateFacts } from './rack-bay.mjs';
 
 test('the template exports its yard in the construction kinds, frames in the stand, each named', () => {
   const dir = mkdtempSync(join(REPO_ROOT, '.local', 'rack-yard-'));
@@ -84,6 +84,19 @@ test("a beam's carriers stand inside the frames' planes, two bodies' room from t
   const six = await steps(async (r, bodies) => { await buildTwoBays(r, bodies, ids); await takeDownTwoBays(r, bodies, ids, homes, stands); });
   const grips = [...beamGrips(one, ['b1', 'b2']), ...beamGrips(six, ids.bays.flatMap((b) => b.beams))];
   assert.equal(grips.length, 2 * 2 * 2 + 2 * 8 * 2, 'each beam is gripped by two, to go in and to come out');
+  // Each beam is put in from the bay's mouth: its crew's middle beside the slot's line, a body's radius and the beam's
+  // half width clear of where the beam goes (a carrier standing there is refused `site.occupied`).
+  const beam = JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/construction/rack_beam.json'), 'utf8'));
+  assert.equal(BEAM_LINE * 1000, bay.slots.beam_low_r.at_mm[0]);
+  assert.ok(Number(BEAM_OUT) * 1000 > 280 + beam.geometry.bounds_mm[0] / 2, `${BEAM_OUT} m off the beam's line leaves a standard body (280 mm) on its place`);
+  assert.equal(beamMouth([6, 20], 'beam_low_l'), '4.978,20');
+  assert.equal(beamMouth([6, 20], 'beam_high_r'), '7.022,20');
+  const putFrom = (said, beams, at) => beams.map((b) => {
+    const put = said.findIndex((w, k) => w[0] === 'part' && w[1] === 'put' && /^beam_/.test(w.at(-1)) && said.slice(0, k).findLast((v) => v[0] === 'part' && v[1] === 'take')?.[3] === b);
+    const to = said.slice(0, put).findLast((w) => w[0] === 'carry' && w[1] === 'to');
+    return [to[3], at(b, said[put].at(-1))];
+  });
+  for (const [to, want] of [...putFrom(one, ['b1', 'b2'], (_, slot) => beamMouth(AT.bay, slot)), ...putFrom(six, ids.bays.flatMap((b) => b.beams), (b, slot) => beamMouth(AT6.bays[Number(b[1]) - 1], slot))]) assert.equal(to, want, "a beam's last carry before its put ends at its own bay's mouth");
   for (const w of grips) {
     const from = w.indexOf('--from');
     assert.ok(from > 0, `${w.join(' ')}: names no --from, so the carrier stands at the beam's own place, beyond its end`);
