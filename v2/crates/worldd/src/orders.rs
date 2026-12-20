@@ -212,6 +212,7 @@ fn accept_seen(
             slots: &b.slots,
             approaches: &BTreeMap::new(),
             closed: &b.closed,
+            // The town's tree: nothing here asks the closed kinds' rule (no wait, make-way or take is written).
             tree,
         };
         if exact {
@@ -368,6 +369,7 @@ pub fn resume(b: &mut Bodies, parts: &[Part], now: Micros) -> R<()> {
             slots: &b.slots,
             approaches: &BTreeMap::new(),
             closed: &b.closed,
+            // The town's tree: nothing here asks the closed kinds' rule (no wait, make-way or take is written).
             tree,
         };
         b.orders.resume(&mut b.runner.controller, &w, parts, now)?;
@@ -408,6 +410,7 @@ pub fn end(b: &mut Bodies, body: Id, reason: &str, now: Micros) {
             slots: &b.slots,
             approaches: &BTreeMap::new(),
             closed: &b.closed,
+            // The town's tree: nothing here asks the closed kinds' rule (no wait, make-way or take is written).
             tree,
         };
         b.orders

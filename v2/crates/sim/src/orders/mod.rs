@@ -1020,11 +1020,15 @@ impl Orders {
                     .is_some_and(|o| o.waits.as_ref() == Some(&r));
                 if !again {
                     // The words begin with the thing (`<thing>: <who> stands in the way; ...`): left off when it is not
-                    // named.
-                    let thing = format!("{}: ", show(slot));
-                    let words = match r.detail.strip_prefix(&thing) {
-                        Some(rest) if !shown => rest,
-                        _ => r.detail.as_str(),
+                    // named. Words that name it elsewhere are said without it.
+                    let thing = show(slot);
+                    let words = match r.detail.strip_prefix(&format!("{thing}: ")) {
+                        _ if shown => r.detail.as_str(),
+                        Some(rest) => rest,
+                        None if r.detail.contains(&thing) => {
+                            "its way is not clear; it waits at the head of its line until it is"
+                        }
+                        None => r.detail.as_str(),
                     };
                     let mut fields = vec![(1, order.intent.to_value())];
                     if shown {
