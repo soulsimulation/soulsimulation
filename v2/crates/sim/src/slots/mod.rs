@@ -2802,7 +2802,10 @@ impl Slots {
         let across = || {
             let b = c.body(r.body)?;
             let d = at.facing.rotate(at.spot(spot)).ok()?;
-            let len = plan_between(b.pose.position, Vec3::new(at.point.x + d.x, 0, at.point.z + d.z));
+            let len = plan_between(
+                b.pose.position,
+                Vec3::new(at.point.x + d.x, 0, at.point.z + d.z),
+            );
             (b.pose.frame.node == at.floor && len >= STEP_OFF_MIN).then(|| walk_glide_time(len))
         };
         let paced = climb
