@@ -1033,9 +1033,10 @@ fn w3c_carried_public_state_return_settle_arrive_duplicate_and_private_frontier_
     );
     let bundles = stored_bundles(&store, PREFIX, &f).unwrap();
     assert_eq!(bundles, rebuild_bundles(&f, Default::default()).unwrap());
+    // #8939: the reopen removes the bundles the last run left that its remake did not write again.
     assert_eq!(
         m20_store_sum(&store),
-        "64955404f9a724378cebb0e510b385132966790ec8a6ea283013436d39b1d8db",
+        "816da2a8d122bad13ef2b0bbadc385d0acb03136f8be759055a0f1fd3bc39e8b",
         "M20: the bytes the whole-world bundler wrote"
     );
     for (at, state) in truth {
@@ -1519,9 +1520,10 @@ fn w3c_existing_text_store_redactions_refresh_publication_and_store_only_rebuild
     .unwrap();
     drop(reopened);
     assert_eq!(stored_bundles(&store, PREFIX, &fetched).unwrap(), fresh);
+    // #8939: the reopen removes the bundles the last run left that its remake did not write again.
     assert_eq!(
         m20_store_sum_but_the_ten_cups(&store),
-        "346addcdf39c2d564f7d170fa83b8c564a0d2d8c4c310acb879442b2ae008579",
+        "b8a9b061cbf4feab01fd77d9db559a302e1cf963112458489338e2f053c87655",
         "M20: the bytes the whole-world bundler wrote"
     );
     for bundle in old {
@@ -2134,13 +2136,14 @@ fn m20_a_fork_history_bundles_byte_identical_to_the_whole_world_bundler() {
     for b in rebuild_bundles(&f, Default::default()).unwrap() {
         again.extend(b.bytes());
     }
+    // #8939: the reopen removes the bundles the last run left that its remake did not write again.
     assert_eq!(
         (
             m20_store_sum_but_the_ten_cups(&store),
             to_hex(&replica::ids::sha256(&again))
         ),
         (
-            "6c315cf3e476aa9764010da10bb745d3b4e6f9dbbb8c27b9e603d3af103f3969".to_owned(),
+            "af9fcd25706eb373ed9263347c336cff97cacbf85dafb1fa14a06160edaae2a7".to_owned(),
             "60ece502a22c46faa18d0b32ba154768bb9fbedfec74410032964b0c717098c9".to_owned()
         ),
         "the store and the bundles made again, as the whole-world bundler wrote them"
