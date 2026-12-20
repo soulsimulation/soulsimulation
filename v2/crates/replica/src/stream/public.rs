@@ -4578,7 +4578,7 @@ mod aloft_rows_tests {
     //! flying nodes.
     use super::*;
     use crate::effects::{
-        Actor, Cause, Effect, Envelope, FIXTURE_HEADER, Rest, TimerRec, fixture_bytes,
+        Actor, Cause, ChangeRec, Effect, Envelope, FIXTURE_HEADER, Rest, TimerRec, fixture_bytes,
     };
     use crate::ids::Scope;
     use crate::pose::{Frame, Quat, Support, Vec3};
@@ -4645,7 +4645,7 @@ mod aloft_rows_tests {
                     audience: a,
                     fields,
                 };
-                (parent, a, Body::Changes(vec![make]))
+                (parent, a, Body::Changes(vec![rec(make)]))
             }
             3 | 4 => {
                 // A link between two nodes, either end owning it; now and then to a flying node.
@@ -4667,7 +4667,7 @@ mod aloft_rows_tests {
                     owner,
                     audience: la,
                 };
-                (a, la, Body::Changes(vec![link]))
+                (a, la, Body::Changes(vec![rec(link)]))
             }
             5 => {
                 let node = r.pick(&live).unwrap();
@@ -4687,7 +4687,7 @@ mod aloft_rows_tests {
             }
             6 => {
                 let node = r.pick(&live).unwrap();
-                (node, of(&node), Body::Changes(vec![Change::Remove { node }]))
+                (node, of(&node), Body::Changes(vec![rec(Change::Remove { node })]))
             }
             7 if !flying.is_empty() => {
                 let t = r.pick(&flying).unwrap();
@@ -4728,6 +4728,13 @@ mod aloft_rows_tests {
             }
         };
         effect(state, node, aud, body)
+    }
+
+    fn rec(change: Change) -> ChangeRec {
+        ChangeRec {
+            change,
+            rest: Rest::new(),
+        }
     }
 
     fn effect(state: &State, node: Id, audience: Audience, body: Body) -> Effect {
