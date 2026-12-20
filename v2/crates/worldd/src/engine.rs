@@ -115,6 +115,15 @@ fn named_load(tree: &Tree, activity: Id) -> Option<Id> {
     }
 }
 
+/// Whether crew `activity` has held anything since its goal was named, as its node says (#8910,
+/// `sim::activity::carry::F_HELD`).
+fn held_since_goal(tree: &Tree, activity: Id) -> bool {
+    tree.handle(activity)
+        .and_then(|h| tree.node(h))
+        .and_then(|n| n.fields().get(&sim::activity::carry::F_HELD))
+        == Some(&Value::Array(vec![Value::Uint(1)]))
+}
+
 /// What crew `activity`'s node says of a load the world set down (#5665, `sim::activity::carry::F_SET_DOWN`): the load
 /// and why, if it says so.
 fn set_down_of(tree: &Tree, activity: Id) -> Option<(Id, String)> {
@@ -2828,9 +2837,11 @@ impl Engine {
             }
             // #5373: a goal kept on its crew's node is watched again; a load riding to it is set down at the first
             // tick, which ends the goal.
+            // #8910: whether the crew has held anything since is read from its node: one that has, with nothing in its
+            // slot now, set its load down, and its goal ends at the first tick, as it would have.
             if goal_of(live, a).is_some() {
                 let riding = self.riding.iter().any(|(r, _)| *r == a);
-                self.goals.insert(a, riding);
+                self.goals.insert(a, riding || held_since_goal(live, a));
             }
             // #5665: a load the world set down, said on its crew's node, is watched again.
             if set_down_of(live, a).is_some() {
@@ -3497,7 +3508,12 @@ impl Engine {
                 // names; with none known, only a filled slot is refused (#5373, decision 7248553878 Q2).
                 let load = known.or(asked).or(field);
                 asm.goal_admits(&tree, &self.rules, bay, *slot, load)?;
-                let mut sets = vec![(sim::activity::carry::F_GOAL, goal)];
+                // #8910: whether it has held since, kept on its node through a restart.
+                let since = Value::Array(held.iter().map(|_| Value::Uint(1)).collect());
+                let mut sets = vec![
+                    (sim::activity::carry::F_GOAL, goal),
+                    (sim::activity::carry::F_HELD, since),
+                ];
                 if let (None, Some(l)) = (known, asked) {
                     sets.push((
                         sim::activity::carry::F_LOAD,
@@ -6196,12 +6212,18 @@ impl Engine {
             }
         }
         // #5412: a crew's load field is cleared once the crew holds anything (its lift or its take): from then its load
-        // is the part it holds.
-        for a in took.into_iter().filter(|a| named_load(live, *a).is_some()) {
+        // is the part it holds. #8910: and its node says it has held since its goal was named.
+        for a in took {
             let tr = tree.get_or_insert_with(|| live.frozen());
-            let sets = vec![(sim::activity::carry::F_LOAD, Value::Array(Vec::new()))];
+            let mut sets = vec![(
+                sim::activity::carry::F_HELD,
+                Value::Array(vec![Value::Uint(1)]),
+            )];
+            if named_load(live, a).is_some() {
+                sets.push((sim::activity::carry::F_LOAD, Value::Array(Vec::new())));
+            }
             if let Err(r) = self.set_goal(tr, now, a, sets) {
-                eprintln!("worldd: the load of {} was not cleared: {r}", show(a));
+                eprintln!("worldd: the first hold of {} was not written: {r}", show(a));
             }
         }
         // #5665: a crew the world set its load down for says so until it holds anything again (a lift or a take), or
@@ -8601,6 +8623,7 @@ impl Engine {
                 tree,
                 rules,
                 ground,
+                sized: None,
                 outlines: &none,
                 header,
                 mint,
@@ -11704,6 +11727,7 @@ mod joint_tests {
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
             plain: Default::default(),
+            lends: Default::default(),
         };
         let everyone = replica::world_model::Audience::Everyone;
         let mut carry = Carry::new(id(), id(), id(), everyone, header, rules);
@@ -11737,6 +11761,7 @@ mod joint_tests {
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
             plain: Default::default(),
+            lends: Default::default(),
         };
         let everyone = replica::world_model::Audience::Everyone;
         let carry = Carry::new(id(), id(), id(), everyone, header, rules);
@@ -11875,6 +11900,7 @@ mod joint_tests {
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
             plain: Default::default(),
+            lends: Default::default(),
         };
         Engine::new(
             Header::read(&fixture).unwrap(),
@@ -12066,6 +12092,7 @@ mod body_in_the_way {
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
             plain: Default::default(),
+            lends: Default::default(),
         };
         let e = Engine::new(
             Header::read(&fixture).unwrap(),

@@ -4232,3 +4232,79 @@ fn t7561_a_pairing_carries_a_look_and_a_refused_look_never_fails_it() {
         souls_file()
     );
 }
+
+/// #9071: an account's grants are never deleted, so a view token that named every Soul it ever had grew with each one
+/// paired and retired (the first day's test person pairs and retires two a run) until its sign-in frame passed the
+/// gateway's largest message: the gateway closed the owner's box socket 1009 and the new Soul's card said World
+/// unavailable. A retired Soul's grant leaves the token; the account's live Souls stay, and the token fits the frame.
+#[test]
+fn i9071_a_view_token_leaves_out_retired_souls_and_fits_the_gateways_frame() {
+    use crate::accounts::serve::{App, now, run};
+    use crate::accounts::start::TEST_ISSUER;
+    use crate::accounts::view::ViewKey;
+    use serde_json::json;
+    use std::sync::Arc;
+    let (pairing, _) = store();
+    let accounts = crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap();
+    let a = accounts.sign_in(TEST_ISSUER, "first", now()).unwrap();
+    // More Souls paired and retired than a sign-in frame can name, then the new one, as the first day leaves them.
+    let mut retired = Vec::new();
+    for _ in 0..110 {
+        let (_, grant) = pair_in(&pairing, &a.account, "eden");
+        accounts.own(&a.account, &grant, None).unwrap();
+        retired.push(grant);
+        // as many held at once as an account may
+        if retired.len() % 10 == 0 {
+            pairing
+                .retire_many(&a.account, &retired[retired.len() - 10..], T0)
+                .expect("retired");
+        }
+    }
+    let (_, live) = pair_in(&pairing, &a.account, "eden");
+    accounts.own(&a.account, &live, None).unwrap();
+    let app = Arc::new(App {
+        store: accounts,
+        verifier: None,
+        test_sign_in: true,
+        view_key: Some(ViewKey::new(&[1; 32])),
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || run(listener, app));
+    let (status, got) = served(
+        &addr,
+        "/v1/account/view-token",
+        None,
+        &json!({ "name": "first" }),
+    );
+    assert_eq!(status, 200, "{got}");
+    let owned: Vec<&str> = got["owned"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["grant"].as_str().unwrap())
+        .collect();
+    assert_eq!(owned, [live.as_str()], "the live Soul alone");
+    let token = got["token"].as_str().expect("a token");
+    assert!(
+        retired.iter().all(|g| !token.contains(g.as_str())),
+        "no retired grant in the token"
+    );
+    // The page signs in with `{1: token}`, a few bytes of CBOR around it; the gateway's largest message is frame_bytes.
+    let frame = token.len() + 8;
+    assert!(
+        frame < replica::intent_decode::LIMITS.frame_bytes as usize,
+        "{frame} bytes"
+    );
+    // What it was before: every grant the account ever had, past the frame.
+    let all = 111 * (live.len() + 1) + 8;
+    assert!(
+        all > replica::intent_decode::LIMITS.frame_bytes as usize,
+        "the case is one the gateway refused"
+    );
+}

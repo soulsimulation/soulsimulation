@@ -170,6 +170,12 @@ pub const F_GOAL: u64 = 148;
 /// judged against its load: the part it holds, else the load it was opened on, else this field. Only on the node, so
 /// it survives a restart with its goal. 149: 8 is a window's width (`crate::setdown::F_WIDTH`), 148 the goal.
 pub const F_LOAD: u64 = 149;
+/// Whether a crew has held anything since its goal was named (#8910), a field of its activity node beside [`F_GOAL`]:
+/// `[1]` once it has, written with its first hold; `[]` when its goal is named while it holds nothing. Its goal ends
+/// once a load it held is set down, so after a restart this says whether a crew with a goal and empty hands set its
+/// load down already: the world alone cannot tell, as a goal may name no load. Only on the node, so it survives a
+/// restart with its goal. 163: the next free after `F_MEMBER_WAIT` (162).
+pub const F_HELD: u64 = 163;
 /// A crew's load set down by the world, not by its crew (#5665), a field of its activity node: `[load id, why]`, the
 /// load and the set-down's reason (`souls:world-restarted`), written with the set-down a restart begins; `[]` once the
 /// crew holds anything again. A walk that still names the crew is refused with it, never walked as its Soul's own. Only

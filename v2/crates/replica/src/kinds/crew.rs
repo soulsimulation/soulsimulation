@@ -8,16 +8,35 @@
 //!   along it, `put_off_mm` off its line, outside what it is seated in.
 //! - `put_off_mm`: how far outside the line of a place it goes into its crew stops to put it in or take it out, across
 //!   that line along the place's own axis, so carriers stand a body's room off where it goes.
-//! - `hold_mm`: where its two holders stand while it stands seated in a place, the left's then the right's, in its own
-//!   frame (x along its width, z off its line on the holder's outer side), a client mirroring z to the side it stands.
+//! - `hold_mm`: where its two holders stand to hold it standing, the left's then the right's, in its own frame (x along
+//!   its width, z off its line on the holder's outer side), a client mirroring z to the side it stands; each within a
+//!   grip's reach (0.7 m) of the hands at its edge.
+//!
+//! The world's own build stands its crews there too (#9070, `worldd`'s `steps::stations`), so the section is the one
+//! source for where a crew stands; it replaces the state fields `member_stand_mm` and `member_across_mm`.
 //!
 //! Beside the meaning (sections 20 and up), the section is in no kind's hash: a world serving an entry that gained it
 //! keeps its kind's pin.
 
+use crate::kinds::defined::BOUNDS_MOST_MM;
 use crate::rules::json::Value as Json;
 
 /// The section's keys.
 pub const KEYS: [&str; 3] = ["carry_mm", "put_off_mm", "hold_mm"];
+
+/// What `carry_mm` and `hold_mm` must be, in the words both checks give.
+const PLACES: &str =
+    "two different places, each [x, y, z] in whole millimetres from -1000000 to 1000000";
+/// What `put_off_mm` must be, in the words both checks give.
+const OFF: &str = "whole millimetres from 1 to 1000000";
+
+/// A whole number, as an `i64`.
+fn mm(v: &Json) -> Option<i64> {
+    match v {
+        Json::Int(n) => i64::try_from(*n).ok(),
+        _ => None,
+    }
+}
 
 /// What a load's entry says of its crew: each part as written, or none when the entry does not say it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -33,7 +52,9 @@ pub struct Crew {
 impl Crew {
     /// The `crew` section of `entry`, checked: none when there is no section; refused naming the path at fault when
     /// it is not an object of [`KEYS`] saying at least one, two points of three whole millimetres for `carry_mm` and
-    /// `hold_mm` (two different places), and whole millimetres above zero for `put_off_mm`.
+    /// `hold_mm` (two different places), and whole millimetres above zero for `put_off_mm`, every number within
+    /// [`BOUNDS_MOST_MM`] of zero as a kind's bounds are (#9070). `tools/entry/format.mjs` checks the same, in the
+    /// same words.
     pub fn read(entry: &Json) -> Result<Option<Crew>, String> {
         let Some(c) = entry.get("crew") else {
             return Ok(None);
@@ -52,10 +73,8 @@ impl Crew {
                 return Ok(None);
             };
             let point = |p: &Json| -> Option<[i64; 3]> {
-                let mm = |v: &Json| match v {
-                    Json::Int(n) => i64::try_from(*n).ok(),
-                    _ => None,
-                };
+                let mm =
+                    |v: &Json| mm(v).filter(|n| n.unsigned_abs() <= BOUNDS_MOST_MM.unsigned_abs());
                 match p.arr()? {
                     [x, y, z] => Some([mm(x)?, mm(y)?, mm(z)?]),
                     _ => None,
@@ -64,19 +83,17 @@ impl Crew {
             match v.arr() {
                 Some([a, b]) => match (point(a), point(b)) {
                     (Some(a), Some(b)) if a != b => Ok(Some([a, b])),
-                    _ => Err(format!(
-                        "crew.{key}: two different places, each [x, y, z] in whole millimetres"
-                    )),
+                    _ => Err(format!("crew.{key}: {PLACES}")),
                 },
-                _ => Err(format!(
-                    "crew.{key}: two places, each [x, y, z] in whole millimetres"
-                )),
+                _ => Err(format!("crew.{key}: {PLACES}")),
             }
         };
         let put_off_mm = match c.get("put_off_mm") {
             None => None,
-            Some(Json::Int(n)) if *n > 0 && i64::try_from(*n).is_ok() => i64::try_from(*n).ok(),
-            Some(_) => return Err("crew.put_off_mm: whole millimetres above zero".into()),
+            Some(v) => match mm(v).filter(|n| (1..=BOUNDS_MOST_MM).contains(n)) {
+                Some(n) => Some(n),
+                None => return Err(format!("crew.put_off_mm: {OFF}")),
+            },
         };
         let crew = Crew {
             carry_mm: pair("carry_mm")?,
@@ -134,9 +151,28 @@ mod tests {
                 r#"{"crew": {"hold_mm": [[0, 0], [1, 0, 0]]}}"#,
                 "crew.hold_mm:",
             ),
+            // #9070: every number within a kind's bounds' limit.
+            (
+                r#"{"crew": {"carry_mm": [[0, 0, -1000001], [0, 0, 760]]}}"#,
+                "crew.carry_mm:",
+            ),
+            (r#"{"crew": {"put_off_mm": 1000001}}"#, "crew.put_off_mm:"),
+            (r#"{"crew": {"put_off_mm": 450.5}}"#, "crew.put_off_mm:"),
         ] {
             let e = read(text).expect_err(text);
             assert!(e.starts_with(path), "{text}: {e}");
         }
+        // The least whole number there is, whose size no i64 holds, is refused as any other past the bound.
+        let least = format!(
+            r#"{{"crew": {{"hold_mm": [[{}, 0, 0], [1, 0, 0]]}}}}"#,
+            i64::MIN
+        );
+        assert!(read(&least).unwrap_err().starts_with("crew.hold_mm:"));
+        assert_eq!(
+            read(r#"{"crew": {"carry_mm": [[0, 0, -1000000], [0, 0, 1000000]], "put_off_mm": 1000000}}"#)
+                .map(|c| c.map(|c| c.put_off_mm)),
+            Ok(Some(Some(1_000_000))),
+            "the limit itself"
+        );
     }
 }
