@@ -595,7 +595,8 @@ pub struct Inside {
     /// it lands in a closed container, a returned one goes back where it was, and a settled one is gone from here.
     transfers: BTreeMap<Id, (Id, Option<Id>)>,
     /// Each link made with an end in a closed container, in the world as built or by the log, and its ends: nobody
-    /// standing by was told of it, so its ending is kept as its making was, wherever its ends are by then (#8938).
+    /// standing by was told of it, so its ending is kept as its making was while an end is still inside (#8938). Once
+    /// its ends are in the open the public's state has it, and its ending is told as any link's.
     /// One goes from here with a removed end. One whose end settles in another zone stays until it is ended, if ever.
     unseen: BTreeMap<Id, [Id; 2]>,
 }
@@ -809,15 +810,11 @@ impl Inside {
             }
             // The end of a link nobody was told of names the link, which is all it says: kept as its making was, and
             // about whichever of its ends is still inside (#8938).
-            Change::Unlink { link } => match self.unseen.remove(link) {
-                Some(ends) => {
-                    for n in ends {
-                        self.under(n, about);
-                    }
-                    true
-                }
-                None => false,
-            },
+            Change::Unlink { link } => {
+                let ends = self.unseen.remove(link);
+                let ends = ends.iter().flatten();
+                ends.fold(false, |hit, n| self.under(*n, about) | hit)
+            }
         }
     }
 }
@@ -1185,34 +1182,32 @@ mod tests {
             "its end"
         );
         assert_eq!(inside.apply_about(&unlink(room)), None, "known no more");
-        // One made while the key was inside and ended after it was taken out: still not told, and about nothing.
-        assert!(inside.apply(&changes(room, vec![link([other, key])])));
+        // One made while the key was inside, after the key is taken out and put back: kept again.
         let h = header();
-        let out = entry(
-            key,
-            Body::Transfer(TransferRec::Leave {
-                transfer: id(10),
-                node: key,
-                lineage: h.lineage,
-                zone: room,
-                pose: pose(room, None),
-            }),
-        );
-        assert_eq!(inside.apply_about(&out), None, "taken out");
-        assert_eq!(inside.apply_about(&unlink(room)), Some(Vec::new()));
+        let moved = |transfer, to| {
+            entry(
+                key,
+                Body::Transfer(TransferRec::Leave {
+                    transfer: id(transfer),
+                    node: key,
+                    lineage: h.lineage,
+                    zone: room,
+                    pose: pose(to, None),
+                }),
+            )
+        };
+        let hidden = changes(room, vec![link([other, key])]);
+        assert!(inside.apply(&hidden));
+        assert_eq!(inside.apply_about(&moved(10, room)), None, "taken out");
+        assert_eq!(inside.apply_about(&moved(11, crate_)), Some(vec![key]));
+        assert_eq!(inside.apply_about(&unlink(room)), Some(vec![key]));
+        // Ended after the key is taken out: the public's state has had it since then, so its end is told.
+        assert!(inside.apply(&hidden));
+        assert_eq!(inside.apply_about(&moved(12, room)), None, "taken out");
+        assert_eq!(inside.apply_about(&unlink(room)), None);
         // One whose end is removed goes with it.
-        let back = entry(
-            key,
-            Body::Transfer(TransferRec::Leave {
-                transfer: id(11),
-                node: key,
-                lineage: h.lineage,
-                zone: room,
-                pose: pose(crate_, None),
-            }),
-        );
-        assert_eq!(inside.apply_about(&back), Some(vec![key]));
-        assert!(inside.apply(&changes(room, vec![link([other, key])])));
+        assert_eq!(inside.apply_about(&moved(13, crate_)), Some(vec![key]));
+        assert!(inside.apply(&hidden));
         assert!(inside.apply(&changes(key, vec![Change::Remove { node: key }])));
         assert!(inside.unseen.is_empty());
         assert_eq!(inside.apply_about(&unlink(room)), None);
