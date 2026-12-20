@@ -1016,7 +1016,11 @@ fn i9055_a_queues_record_is_its_own_bodys_where_its_thing_is_closed_and_a_restar
         assert!(off[0].is_ok(), "{what}: walked off: {off:?}");
         let took = g.events("souls:order-take");
         println!("#9055 {what}: took {took:?}");
-        assert_eq!(took.len(), 1, "{what}: the head takes the seat once, after the restart");
+        assert_eq!(
+            took.len(),
+            1,
+            "{what}: the head takes the seat once, after the restart"
+        );
         let ended = g.events("souls:order-ended");
         assert!(
             ended

@@ -390,7 +390,9 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   world, and the entry and its make-way were never written) when the reason changes (its last reason, for its agent), and is offered the seat once the way is clear
   (`Slots::way_refused`). That entry and the head's `souls:order-take` are public and logged, so where the thing is a
   closed container or in one they name it nowhere, by the make-way's rule: field 2 is left out of both, and the wait's
-  words begin with who is in the way (#9020).
+  words begin with who is in the way (#9020). The order's own record (`souls:order`), which a restart reads the order
+  back from, names its thing in field 3 and in its intent (field 6). Where the thing is such a container, or is in one, the record is
+  for the queueing body alone, as an act's words are, and the world's log keeps it whole (#9055).
 - **A seat above standing reach is refused** `place-out-of-reach`. Its height alone is compared with the body's
   standing reach: 2.06 m for the standard 1.75 m body, scaled by the admitted build's height, unscaled for a hovering
   body (`sim::slots::standing_reach`, today's SEATDEF). The move's own reach is horizontal, to the seat's stand point.

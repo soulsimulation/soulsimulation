@@ -3913,7 +3913,15 @@ impl Clock {
                         name: TEXT_NOT_A_NAME,
                         detail: String::new(),
                     }),
-                    Some(b) => crate::orders::accept_asked(b, self.replica.tree(), &intent, body, id, now, hidden),
+                    Some(b) => crate::orders::accept_asked(
+                        b,
+                        self.replica.tree(),
+                        &intent,
+                        body,
+                        id,
+                        now,
+                        hidden,
+                    ),
                     None => Err(Refusal {
                         name: "orders-off",
                         detail: String::new(),
@@ -9438,7 +9446,15 @@ impl Clock {
                         body: None,
                         reflex: false,
                     };
-                    match crate::orders::accept_in(b, self.replica.tree(), &order, follower, id, now, false) {
+                    match crate::orders::accept_in(
+                        b,
+                        self.replica.tree(),
+                        &order,
+                        follower,
+                        id,
+                        now,
+                        false,
+                    ) {
                         Ok(()) => {
                             self.follows.insert(a, (follower, id));
                         }
@@ -9656,15 +9672,7 @@ impl Clock {
                 body: None,
                 reflex: false,
             };
-            match crate::orders::accept_in(
-                b,
-                self.replica.tree(),
-                &order,
-                walker,
-                id,
-                now,
-                exact,
-            ) {
+            match crate::orders::accept_in(b, self.replica.tree(), &order, walker, id, now, exact) {
                 Ok(()) => {
                     self.carry_follows.insert(
                         (a, walker),

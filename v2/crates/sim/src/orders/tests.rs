@@ -1198,7 +1198,13 @@ fn i9055_an_orders_record_is_its_own_bodys_where_its_target_may_not_be_named() {
         );
         w.orders.accept(&mut w.c, &shut, i, id, w.now).map(|()| id)
     };
-    let i = w.intent(h, "souls:hold", None, vec![(1, Value::Uint(3))], 600_000_000);
+    let i = w.intent(
+        h,
+        "souls:hold",
+        None,
+        vec![(1, Value::Uint(3))],
+        600_000_000,
+    );
     accept(&mut w, &i).expect("a hold");
     let i = w.intent(f, "souls:follow", Some(leader), Vec::new(), 600_000_000);
     accept(&mut w, &i).expect("a follow");
