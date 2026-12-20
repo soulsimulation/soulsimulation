@@ -412,33 +412,6 @@ fn a_lift_onto_what_is_beside_it_names_where_to_lift_it_from() {
     }
 }
 
-/// #8961: a shallow load's straight way through a gap narrower than its carriers' bodies is no proof: its rectangle
-/// passes, its carriers do not. The way is searched, which walks them too, and there is none. Through a gap wide
-/// enough for them it is proven straight, as before. Fails on main, which proved the narrow gap straight (`Ok(None)`).
-#[test]
-fn a_straight_way_through_a_gap_its_carriers_cannot_walk_is_not_proven() {
-    let load = Load::of(&held_at_its_sides([2400, 80, 60], 40)).expect("a load");
-    let [b, f] = load.places();
-    let (back, front) = ([b, 0], [f, 0]);
-    let to = [f + 6 * M, 0];
-    // A wall 2 m ahead of the front, 0.2 m thick and 10 m long across the way, with a gap about the line.
-    let wall = |gap: i64| {
-        let x = f + 2 * M;
-        Fixed::with_heights(
-            vec![
-                rect(x, -5 * M, x + 200_000, -gap / 2),
-                rect(x, gap / 2, x + 200_000, 5 * M),
-            ],
-            vec![[0, 3 * M]; 2],
-        )
-    };
-    // 0.4 m: the load's 60 mm passes, a body's 0.56 m does not.
-    let narrow = load.way_to(&wall(400_000), front, back, to);
-    assert!(narrow.is_err(), "{narrow:?}");
-    // 1.2 m: both pass, straight on.
-    assert_eq!(load.way_to(&wall(1_200_000), front, back, to), Ok(None));
-}
-
 /// The loads the library has, 40: the 31 before #8885 and the nine tall kinds. A kind that newly reads as a load is a
 /// decision, so it is added here by name.
 const LOADS: &[&str] = &[

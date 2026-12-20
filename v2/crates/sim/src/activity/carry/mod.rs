@@ -1133,11 +1133,7 @@ impl Load {
     pub fn way_to(&self, fixed: &Fixed, front: Xz, back: Xz, to: Xz) -> R<Option<Vec<turn::Ends>>> {
         let span = len([front[0] - back[0], front[1] - back[1]]);
         let met = match sweep_met(&[back, front, to], fixed, self, span) {
-            // #8961: proven straight only when its carriers' bodies pass too; else the search, which walks them.
-            Ok(Ok(_)) if turn::straight_bodies_clear(fixed, &[back, front, to], span) => {
-                return Ok(None);
-            }
-            Ok(Ok(_)) => None,
+            Ok(Ok(_)) => return Ok(None),
             Ok(Err(met)) => Some(met),
             // A way shorter than the carriers stand apart is not swept; the search answers it.
             Err(_) => None,

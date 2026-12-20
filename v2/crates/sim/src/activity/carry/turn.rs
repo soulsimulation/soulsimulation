@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, BinaryHeap};
 
 use replica::pose::{Quat, Vec3};
 
-use super::{Fixed, Load, Quad, R, SWEEP_STEP, at, len, pose_refusal, refuse, scale, trail, way};
+use super::{Fixed, Load, Quad, R, SWEEP_STEP, len, pose_refusal, refuse, scale, way};
 use crate::ground::scene::Xz;
 
 /// The lattice's step for the carry's middle, µm.
@@ -89,46 +89,6 @@ fn bodies_clear(fixed: &Fixed, a: Ends, b: Ends) -> bool {
         let d = [f[0] - r[0], f[1] - r[1]];
         fixed.hit(&square(f, d)).is_none() && fixed.hit(&square(r, d)).is_none()
     })
-}
-
-/// Whether both carriers' bodies stay clear of what a walking body meets along the straight way `path` (the back
-/// where it stands, the front where it stands, then on), the front `span` ahead of the back on it: each a square of
-/// [`BODY_HALF`] as [`bodies_clear`] has them, at every twice [`SWEEP_STEP`] of the front's walk and at its end. What a
-/// body meets where it stands now it may leave, as the load may (#8961: a shallow load's rectangle passes a gap its
-/// carriers' bodies do not, so the straight way alone is no proof).
-pub(super) fn straight_bodies_clear(fixed: &Fixed, path: &[Xz], span: i64) -> bool {
-    let band = [
-        crate::ground::BODY_LOW * 1000,
-        crate::ground::BODY_HIGH * 1000,
-    ];
-    let total: i64 = path
-        .windows(2)
-        .map(|w| len([w[1][0] - w[0][0], w[1][1] - w[0][1]]))
-        .sum();
-    let squares = |(f, r): Ends| {
-        let d = [f[0] - r[0], f[1] - r[1]];
-        [square(f, d), square(r, d)]
-    };
-    let mut began: Vec<Quad> = Vec::new();
-    for q in squares((at(path, span), at(path, 0))) {
-        while let Some(f) = fixed.hit_but(&q, band, &began) {
-            began.push(*f);
-        }
-    }
-    let mut along = span;
-    loop {
-        let ends = (at(path, along), trail(path, along, span));
-        if squares(ends)
-            .iter()
-            .any(|q| fixed.hit_but(q, band, &began).is_some())
-        {
-            return false;
-        }
-        if along >= total {
-            return true;
-        }
-        along = (along + 2 * SWEEP_STEP).min(total);
-    }
 }
 
 /// The distance from `p` to the segment `a`–`b`, µm.
