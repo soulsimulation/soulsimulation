@@ -2693,14 +2693,6 @@ impl Map {
         )
     }
 
-    /// #9074: link `id`'s width, µm (0: not known), while it stands.
-    pub fn link_width(&self, id: Id) -> Option<i64> {
-        self.links
-            .iter()
-            .find(|k| k.id == id && !k.gone)
-            .map(|k| k.width)
-    }
-
     /// Why a body with `has` cannot cross link `l` now, if it cannot.
     fn refuse(&self, tree: &Tree, l: u32, has: Mask) -> Option<&'static str> {
         let link = &self.links[l as usize];

@@ -299,14 +299,15 @@ pub const RESUME_BOXED_IN: &str = "resume-boxed-in";
 /// #9074: the most presets a too-narrow answer's next step names.
 const WEAR_NAMED: usize = 3;
 
-/// #9074: a too-narrow answer's next step after "walk somewhere else" ([`sim::routes::WEAR_STEP`]'s place), for a link
-/// `width` µm wide: wearing the world's `presets` whose class fits it (at most `most`, the largest class first, then by
-/// name), or, when none does, that no body this world has fits it.
-pub fn wear_step(presets: &[(String, Size)], width: i64, most: usize) -> String {
-    let mut fit: Vec<_> = presets
-        .iter()
-        .filter(|(_, size)| !sim::ground::sizes::too_narrow(width, size.radius_mm()))
-        .collect();
+/// #9074: a too-narrow answer's next step after "walk somewhere else" ([`sim::routes::WEAR_STEP`]'s place): wearing the
+/// world's `presets` whose class `reaches` the goal (at most `most`, the largest class first, then by name), or, when
+/// none does, that no body this world has fits the way.
+pub fn wear_step(
+    presets: &[(String, Size)],
+    reaches: impl Fn(Size) -> bool,
+    most: usize,
+) -> String {
+    let mut fit: Vec<_> = presets.iter().filter(|(_, size)| reaches(*size)).collect();
     fit.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     fit.dedup_by(|a, b| a.0 == b.0);
     if fit.is_empty() {
@@ -2652,20 +2653,41 @@ impl Bodies {
                         .view_for_size(Size::Standard)
                         .ok()
                         .and_then(|v| v.plan(&b, to.node, to.point()).ok())
-                    && let Some((words, width)) = self
+                    && let Some(words) = self
                         .town
                         .view_for(body)
                         .ok()
                         .and_then(|v| v.too_narrow_on(&legs))
                 {
-                    // #9074: the next step in the world's own presets that fit the link, or that none does, as many
-                    // named as an answer's detail holds whole
+                    // #9074: the next step in the world's own presets whose class has a way there, or that none
+                    // does, as many named as an answer's detail holds whole. A class fitting this link may not fit a
+                    // later one, or have ground to the goal: each class above standard is asked for its own route
+                    // (standard's is found above, and small's lies inside it), at most once each, on this refused
+                    // walk only.
+                    let size = self.town.size_of(body);
+                    let asked: BTreeSet<Size> = self
+                        .presets
+                        .iter()
+                        .flatten()
+                        .map(|(_, s)| *s)
+                        .filter(|s| *s < size && *s > Size::Standard)
+                        .collect();
+                    let mut reach: BTreeSet<Size> = [Size::Small, Size::Standard].into();
+                    for class in asked {
+                        if self
+                            .town
+                            .view_for_size(class)
+                            .is_ok_and(|v| v.plan(&b, to.node, to.point()).is_ok())
+                        {
+                            reach.insert(class);
+                        }
+                    }
                     let detail = self
                         .presets
                         .as_deref()
                         .and_then(|p| {
                             (1..=WEAR_NAMED).rev().find_map(|most| {
-                                let step = wear_step(p, width, most);
+                                let step = wear_step(p, |s| reach.contains(&s), most);
                                 let said = words.replacen(sim::routes::WEAR_STEP, &step, 1);
                                 (said.len() <= replica::intents::DETAIL_MOST).then_some(said)
                             })
@@ -5337,10 +5359,10 @@ fn main_room(tree: &Tree, node: Id) -> Option<Id> {
 mod wear_step_tests {
     use super::*;
 
-    /// #9074: a 950 mm flight names the presets whose class fits it, the largest class first and at most three; a
-    /// 600 mm doorway none of them fits says so; a catalogue with none that fits says so too.
+    /// #9074: the step names the presets whose class reaches the goal, the largest class first, then by name, and at
+    /// most as many as asked; where no class reaches it, and with an empty catalogue, it says no body fits.
     #[test]
-    fn i9074_the_step_names_the_presets_that_fit_or_says_none_does() {
+    fn i9074_the_step_names_the_presets_that_reach_or_says_none_does() {
         let p = |n: &str, s| (n.to_owned(), s);
         let presets = [
             p("bulky", Size::Large),
@@ -5349,24 +5371,25 @@ mod wear_step_tests {
             p("pip", Size::Medium),
             p("tiny", Size::Small),
         ];
+        let below = |most: Size| move |s: Size| s < most;
         assert_eq!(
-            wear_step(&presets, 950_000, WEAR_NAMED),
+            wear_step(&presets, below(Size::Large), WEAR_NAMED),
             ", or wear a smaller body: wear pip or wear slim or wear plain"
         );
         assert_eq!(
-            wear_step(&presets, 950_000, 1),
+            wear_step(&presets, below(Size::Large), 1),
             ", or wear a smaller body: wear pip"
         );
         assert_eq!(
-            wear_step(&presets, 600_000, WEAR_NAMED),
+            wear_step(&presets, below(Size::Standard), WEAR_NAMED),
             ", or wear a smaller body: wear tiny"
         );
         assert_eq!(
-            wear_step(&presets, 400_000, WEAR_NAMED),
+            wear_step(&presets, |_| false, WEAR_NAMED),
             "; no body this world has fits it"
         );
         assert_eq!(
-            wear_step(&[], 950_000, WEAR_NAMED),
+            wear_step(&[], |_| true, WEAR_NAMED),
             "; no body this world has fits it"
         );
     }

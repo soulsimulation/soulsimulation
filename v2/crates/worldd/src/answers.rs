@@ -12418,11 +12418,15 @@ pub fn start<S: Storage + 'static>(
                         if let Some(w) = &c.walkers {
                             w.offer_map(&b, c.replica.version(), 0);
                         }
-                        // #9074: a too-narrow answer names the world's own presets (none: a world that wears none)
+                        // #9074: a too-narrow answer names the world's own presets, each in the class `wear <name>`
+                        // gives (the catalogue may hold a name twice; `find` is what a wear by name finds). An empty
+                        // list says no body fits.
                         b.set_presets(c.wear.iter().flat_map(|w| {
-                            w.catalogue
-                                .presets()
-                                .map(|p| (p.name.clone(), p.build.size))
+                            w.catalogue.presets().filter_map(|p| {
+                                w.catalogue
+                                    .find(&p.name)
+                                    .map(|q| (p.name.clone(), q.build.size))
+                            })
                         }));
                         c.bodies = Some(b);
                         // The activities the log holds, so their members speak in them and leave them again (E26).
