@@ -79,29 +79,43 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_while_it
     let mut creator = sign_in(&url, &tokens[0]).await;
     let mut soul = sign_in(&url, &tokens[1]).await;
 
-    // The alcove, 800 mm wide inside (the chair 440 mm), open to +z; the crate out on the square; 24 chairs in two rows behind it.
-    let mut ops = vec![
+    // The alcove, 800 mm wide inside (the chair 440 mm), open to +z, and the crate out on the square; then 24 chairs in
+    // two rows behind it, 8 a batch (an intent's frame holds 4 KiB).
+    let ops = vec![
         block(&w, 1, (cx, cz - 1_850), (2_000, 1_500)),
         block(&w, 2, (cx - 1_400, cz + 1_660), (1_000, 2_000)),
         block(&w, 3, (cx + 1_400, cz + 1_660), (1_000, 2_000)),
         block(&w, 4, (cx, cz + 7_000), (380, 900)),
     ];
-    for k in 0..24_i64 {
-        let at = on_ground(&w, cx - 6_000 + (k % 12) * 1_000, cz - 6_000 - (k / 12) * 1_500);
-        ops.push(Op::Place {
-            name: 5 + k as u64,
-            kind: kind.clone(),
-            parent: Ref::Node(w.ground),
-            at,
-            audience: Audience::Everyone,
-            fields: fields.clone(),
-        });
-    }
     let (built, _) = send(&mut creator, edit_batch_intent(&w, actor, 1, 0, ops)).await;
-    println!("#9009: the alcove, the crate and 24 chairs: {built:?}");
+    println!("#9009: the alcove and the crate: {built:?}");
     assert_eq!(built.kind, 1, "the creator's batch commits: {built:?}");
     let crate_ = built.names[&4];
-    let others: Vec<Id> = (0..24).map(|k| built.names[&(5 + k)]).collect();
+    let mut version = built.version;
+    let mut others = Vec::new();
+    for b in 0..3_i64 {
+        let ops = (0..8_i64)
+            .map(|n| {
+                let k = b * 8 + n;
+                Op::Place {
+                    name: 1 + n as u64,
+                    kind: kind.clone(),
+                    parent: Ref::Node(w.ground),
+                    at: on_ground(&w, cx - 6_000 + (k % 12) * 1_000, cz - 6_000 - (k / 12) * 1_500),
+                    audience: Audience::Everyone,
+                    fields: fields.clone(),
+                }
+            })
+            .collect();
+        let (placed, _) = send(
+            &mut creator,
+            edit_batch_intent(&w, actor, 2 + b as u64, version, ops),
+        )
+        .await;
+        assert_eq!(placed.kind, 1, "8 chairs commit: {placed:?}");
+        others.extend((1..=8).map(|n| placed.names[&n]));
+        version = placed.version;
+    }
     // The chairs out on the square moved 100 mm, so their places are due again before the alcove chair's, and the crate.
     let moved = |dx: i64, crate_at: Option<(i64, i64)>| {
         let mut ops: Vec<Op> = others
@@ -130,7 +144,7 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_while_it
     // The stale yes: the crate moved into the alcove's opening, 178 mm before the chair's front legs.
     let (shut, _) = send(
         &mut creator,
-        edit_batch_intent(&w, actor, 2, built.version, moved(100, Some((cx, cz + 1_250)))),
+        edit_batch_intent(&w, actor, 5, version, moved(100, Some((cx, cz + 1_250)))),
     )
     .await;
     println!("#9009: the crate into the opening: {shut:?}");
@@ -143,7 +157,7 @@ async fn i9009_a_chair_shut_in_and_freed_is_answered_on_its_true_ground_while_it
     // The stale no: the crate removed.
     let (freed, _) = send(
         &mut creator,
-        edit_batch_intent(&w, actor, 3, shut.version, moved(0, None)),
+        edit_batch_intent(&w, actor, 6, shut.version, moved(0, None)),
     )
     .await;
     println!("#9009: the crate removed: {freed:?}");
