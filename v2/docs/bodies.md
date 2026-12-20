@@ -446,8 +446,10 @@ stood in the way, has moved. The places on that ground are looked up by its squa
 never by going through all of them. Nothing of it is stored: a world opened again works out the same.
 The looks are bounded each tick (#8871, `edit_places::GROUND_LOOKS`, one walk map lookup for each body size tried):
 the places due wait in the order they came (`edit_places::GroundDue`) and are judged a few a tick, the rest in the
-next ticks; a place that waits keeps its last answer, and none is judged by a weaker rule. A place whose thing moves on
-a course is never looked at.
+next ticks; a place that waits keeps its last answer, and none is judged by a weaker rule. A place keeps its turn
+however often it is put in again, so each is answered within the ticks its turn takes. A place whose thing moves on
+a course is never looked at. A queue for a thing nobody can stand at any place of is refused `place-no-ground` at once,
+and one already in its line when the last place loses its ground ends so (`worldd::orders`), not left to wait.
 
 **Which classes cannot take a seat** (#7671, `v2/crates/worldd/src/place_classes.rs`). A seat's stand point is placed
 for a standard body; a larger class keeps its radius from every solid, so a stand point between a table and a wall can

@@ -452,7 +452,11 @@ fn i8871_a_queue_for_a_thing_nobody_can_stand_at_is_told_so() {
     let refused = worldd::orders::accept(&mut b, &queue(id(2), chair), id(2), id(102), now)
         .expect_err("refused at once");
     assert_eq!(refused.name, sim::slots::PLACE_NO_GROUND);
-    assert!(refused.detail.contains("next: move the"), "{}", refused.detail);
+    assert!(
+        refused.detail.contains("next: move the"),
+        "{}",
+        refused.detail
+    );
     assert!(b.orders.open(id(2)).is_none());
 
     // Somebody can stand there again: a queue is taken as before.
