@@ -112,10 +112,12 @@ fn i9074_a_class_that_fits_the_door_but_not_the_stair_is_not_named() {
             fallbacks: vec![],
         },
     )]);
+    // Started, it is answered as it ends; refused at once, its refusal is the answer.
     let mut said = started
         .into_iter()
         .find(|(i, _)| *i == walk)
-        .map(|(_, r)| r.map_err(|e| format!("{}: {}", e.name, e.detail)));
+        .and_then(|(_, r)| r.err())
+        .map(|e| Err(format!("{}: {}", e.name, e.detail)));
     let mut now = 0;
     while said.is_none() && now < 60_000_000 {
         now += TICK;
