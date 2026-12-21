@@ -1347,6 +1347,8 @@ fn rested(tree: &Tree, thing: Id) -> Option<Rested> {
 /// build says of that once it says it.
 struct Settling {
     since: Micros,
+    /// Where that carrier has come no farther from, and since when (#9242).
+    stands: Option<(Vec3, Micros)>,
     said: Option<Stated>,
 }
 
@@ -5860,14 +5862,28 @@ impl Assembly {
     pub(crate) fn settling(&mut self, activity: Id, now: Micros) -> Micros {
         let s = self.sent.entry(activity).or_insert(Settling {
             since: now,
+            stands: None,
             said: None,
         });
         now - s.since
     }
 
-    /// For how long crew `activity` has not settled, when it is counted.
-    pub(crate) fn settling_for(&self, activity: Id, now: Micros) -> Option<Micros> {
-        self.sent.get(&activity).map(|s| now - s.since)
+    /// For how long crew `activity` has not settled, when that is counted and its carrier, now at `at`, has come no
+    /// farther than `nearer` µm for `most` (#9242). One that comes on again is given its whole time again.
+    pub(crate) fn stuck(
+        &mut self,
+        activity: Id,
+        (at, nearer): (Vec3, i64),
+        now: Micros,
+        most: Micros,
+    ) -> Option<Micros> {
+        let s = self.sent.get_mut(&activity)?;
+        let (from, since) = *s.stands.get_or_insert((at, now));
+        if crate::engine::apart(from, at) > nearer {
+            s.stands = Some((at, now));
+            return None;
+        }
+        (now - since >= most).then_some(now - s.since)
     }
 
     /// What the build says while crew `activity` has not settled.

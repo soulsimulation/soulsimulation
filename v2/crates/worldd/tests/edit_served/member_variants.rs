@@ -280,6 +280,8 @@ struct InWay {
     named: Option<i64>,
     /// When the crew was over, its part set down, and how many places were filled then.
     down: Option<(i64, usize)>,
+    /// When the build first said that body stands where the part would rest: it is held until then, never set on it.
+    under: Option<i64>,
     /// How many places were filled as it walked in; once it has gone, how many more while it stood there.
     filled: usize,
     gone: bool,
@@ -291,6 +293,7 @@ impl InWay {
             since: Some(since),
             named,
             down,
+            under,
             ..
         }) = of
         else {
@@ -306,11 +309,11 @@ impl InWay {
                 said.map(|t| s(t - since))
             )),
         }
-        match down {
-            Some((t, _)) if s(t - since) <= 45 => {}
+        match down.map(|d| d.0).or(*under) {
+            Some(t) if s(t - since) <= 45 => {}
             other => out.push(format!(
                 "the part was set down {:?} s after somebody stood in the way",
-                other.map(|(t, _)| s(t - since))
+                other.map(|t| s(t - since))
             )),
         }
         out
@@ -966,6 +969,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 since: None,
                 named: None,
                 down: None,
+                under: None,
                 filled: placed.len(),
                 gone: false,
             });
@@ -983,6 +987,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             let who = replica::world_model::show(bodies[5]);
             if i.named.is_none() && reason.contains(&who) {
                 i.named = Some(now);
+            }
+            if i.under.is_none() && reason.contains("edit.would-bury") && reason.contains(&who) {
+                i.under = Some(now);
             }
             // Set down, and the crew over: its hands are free.
             if i.down.is_none() && t.handle(i.crew).is_none() {
