@@ -322,7 +322,10 @@ export function slidePlane(entity: string, f: Face, index: number, live = true):
   // names no row of the list (`slide.picture-unknown`) or the picture does not load, the words have the whole face.
   const redraw = (slide: Slide | null) => {
     const url = slide?.picture ? pictureUrl(slide.picture) : null, image = url ? slidePicture(url, () => { if (plane.userData.slide === slide) redraw(slide); }) : null;
-    drawSlide(canvas, slide, f, image && { image, w: image.naturalWidth, h: image.naturalHeight });
+    // an id that is no row stays on the face as the words the speaker typed, so a slip is seen on the screen
+    const typed = slide?.picture && !url ? `picture: ${slide.picture}` : null;
+    const drawn = slide && typed ? (slide.title ? { ...slide, lines: [...slide.lines, typed] } : { ...slide, title: typed }) : slide;
+    drawSlide(canvas, drawn, f, image && { image, w: image.naturalWidth, h: image.naturalHeight });
     texture.needsUpdate = true; plane.material = slide && f.lit ? glow : matte; plane.userData.slide = slide;
     plane.userData.picture = slide?.picture ? (url ? (image ? 'shown' : 'loading') : 'slide.picture-unknown') : undefined;
   };

@@ -514,7 +514,7 @@
                 "text": "p_deck_1"
               },
               "shown": 2,
-              "left": 3
+              "slides_left": 3
             },
             "links": {
               "speaker": [
@@ -585,7 +585,7 @@
                 "text": "p_deck_1"
               },
               "shown": 4,
-              "left": 1
+              "slides_left": 1
             },
             "links": {
               "speaker": [
@@ -625,7 +625,7 @@
                 "text": "p_deck_1"
               },
               "shown": 2,
-              "left": 3
+              "slides_left": 3
             },
             "links": {
               "speaker": [
@@ -663,7 +663,7 @@
                 "text": "p_deck_1"
               },
               "shown": 1,
-              "left": 4
+              "slides_left": 4
             },
             "links": {
               "speaker": [
@@ -703,7 +703,7 @@
                 "text": "p_deck_1"
               },
               "shown": 2,
-              "left": 3
+              "slides_left": 3
             },
             "links": {
               "speaker": [
@@ -774,7 +774,7 @@
                 "text": "p_deck_1"
               },
               "shown": 2,
-              "left": 3
+              "slides_left": 3
             }
           },
           "b1": {
@@ -807,7 +807,7 @@
                 "text": "p_deck_1"
               },
               "shown": 2,
-              "left": 3
+              "slides_left": 3
             },
             "links": {
               "speaker": [

@@ -223,7 +223,7 @@
               {
                 "change": "set",
                 "node": "h1",
-                "field": "left",
+                "field": "slides_left",
                 "n": 36,
                 "to": 0
               }
@@ -278,7 +278,7 @@
               {
                 "change": "set",
                 "node": "h1",
-                "field": "left",
+                "field": "slides_left",
                 "n": 36,
                 "to": 0
               }
@@ -360,7 +360,7 @@
               {
                 "change": "set",
                 "node": "h1",
-                "field": "left",
+                "field": "slides_left",
                 "n": 36,
                 "to": 0
               },
@@ -613,7 +613,7 @@
               {
                 "change": "set",
                 "node": "h1",
-                "field": "left",
+                "field": "slides_left",
                 "n": 36,
                 "to": 4
               }
@@ -662,7 +662,7 @@
               {
                 "change": "set",
                 "node": "h1",
-                "field": "left",
+                "field": "slides_left",
                 "n": 36,
                 "to": 3
               }
@@ -735,7 +735,7 @@
               {
                 "change": "set",
                 "node": "h1",
-                "field": "left",
+                "field": "slides_left",
                 "n": 36,
                 "to": 2
               }
@@ -783,7 +783,7 @@
               {
                 "change": "set",
                 "node": "h1",
-                "field": "left",
+                "field": "slides_left",
                 "n": 36,
                 "to": 0
               }
@@ -859,7 +859,7 @@
                 "text": "p_deck_1"
               },
               "shown": 3,
-              "left": 2
+              "slides_left": 2
             }
           },
           "b2": {
@@ -896,7 +896,7 @@
               {
                 "change": "set",
                 "node": "h1",
-                "field": "left",
+                "field": "slides_left",
                 "n": 36,
                 "to": 0
               }

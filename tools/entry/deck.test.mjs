@@ -35,7 +35,7 @@ test('#9129: a deck face naming no text field, no count field, a count for anoth
   refused(wrong, 'looks.shape.faces.0.shows.slide', 'kind.face-slide-not-count');
   const hidden = lecture(); hidden.state.shown.audience = {rule: 'linked', link: 'speaker'};
   refused(hidden, 'looks.shape.faces.0.shows.slide', 'kind.face-slide-audience');
-  const two = lecture(); two.looks.shape.faces.push({...face(two), shows: {field: 'slide', slide: 'left'}});
+  const two = lecture(); two.looks.shape.faces.push({...face(two), shows: {field: 'slide', slide: 'slides_left'}});
   refused(two, 'looks.shape.faces.1.shows.slide', 'kind.face-slide-differs');
   const extra = lecture(); face(extra).shows.else = 'slide';
   assert.ok(F.validateEntry(extra).length > 0, 'a deck face takes field and slide only');

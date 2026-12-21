@@ -676,13 +676,17 @@ end draws an empty face, never another slide. Refused by name: `kind.face-no-sli
 counts). The world keeps words by reference and never reads them, so it does not count a deck's slides: the form that
 prepares a deck takes the count as an argument (the lecture's `prepare_deck deck=<text> slides=<n>`; a count above
 the field's max is refused `out-of-range`), and its forms turn the slide by needs on int fields alone (`shown`, and
-`left`, the slides from the one shown to the end), each refusal with words of its own (`says`). A deck is one text,
-so at most 2,000 bytes: ten slides of a title and three short lines fit.
+`slides_left`, the slides from the one shown to the end), each refusal with words of its own (`says`). A deck is one text,
+so at most 2,000 bytes: ten slides of a title and three short lines fit. The deck is one text for its audience:
+from the moment it is prepared every Soul that reads the field, and the public stream, hold all its slides, also
+those not yet shown. A kind whose later slides must stay unseen needs one text per slide, each written when it is
+shown; a talk's deck is not such a secret. A text put up by a one-slide form that holds a line `---` shows its first
+part only.
 
 A slide may name one picture by a line `picture: <id>`, an id of `content/library/pictures.json` (with or without
 its `picture:` prefix; rows are only appended). The page draws it beside the words; each row is a file the site's build
 already serves, so nothing a Soul types is loaded as an address, and nothing is uploaded. An id that is no row draws no
-picture and the words keep the whole face (`slide.picture-unknown` on the page); the world does not refuse it when the
+picture and stays on the face as the line the speaker typed (`slide.picture-unknown` on the page); the world does not refuse it when the
 deck is prepared, because it does not read the words. `node tools/entry/deck.mjs <file> [count]` reads a deck ahead
 of sending and names what is wrong (`deck.picture-unknown`, `deck.count-differs`, `deck.too-many-slides`,
 `deck.too-long`, `deck.empty`, `deck.picture-twice`).

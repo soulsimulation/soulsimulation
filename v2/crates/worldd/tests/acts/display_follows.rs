@@ -481,7 +481,7 @@ fn deck_of(text: &str, slides: u64) -> BTreeMap<u64, Value> {
 /// `cargo test -p worldd --test acts i9129 -- --nocapture`.
 #[test]
 fn i9129_the_speaker_prepares_a_deck_and_turns_its_slides_and_the_last_says_so() {
-    /// The lecture's `shown` and `left` (its entry's state).
+    /// The lecture's `shown` and `slides_left` (its entry's state).
     const SHOWN: u64 = 35;
     const LEFT: u64 = 36;
     let (run, mut speaker, mut listener) = fixture();
