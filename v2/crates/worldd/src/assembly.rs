@@ -6393,6 +6393,9 @@ impl Assembly {
             if !turns.take(activity, now) {
                 return None;
             }
+            if turns.left == TRIES {
+                eprintln!("TURN {} {now} {} of {n}", show(activity), s.next);
+            }
             turns.left = turns.left.min(most);
             if turns.left <= leave {
                 return None;

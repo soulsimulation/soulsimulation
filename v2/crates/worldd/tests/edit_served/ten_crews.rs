@@ -30,6 +30,8 @@ struct Figures {
 /// A served world with one shade that four Souls join, and `crews` more whose joist nobody can stand to put, each
 /// joined by two.
 fn world(tag: &str, crews: usize) -> Figures {
+    let scene = std::env::var("SCENE").unwrap();
+    let feed = scene != "end";
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
@@ -126,10 +128,25 @@ fn world(tag: &str, crews: usize) -> Figures {
         }
         let joist = ops.len() as u64 + 1;
         for (kind, x, z) in [
-            (slot_kind(open), dx + jx - 7_000, dz + jz),
-            ("yard:block", dx + jx - 1_250, dz + jz),
-            ("yard:block", dx + jx + 1_250, dz + jz),
+            (
+                slot_kind(open),
+                dx + if feed { 4700 } else { jx - 7000 },
+                dz + if feed { 1178 } else { jz },
+            ),
+            (
+                "yard:block",
+                dx + jx - if feed { 2267 } else { 1250 },
+                dz + if feed { -1924 } else { jz },
+            ),
+            (
+                "yard:block",
+                dx + jx + if feed { 2267 } else { 1250 },
+                dz + if feed { -1924 } else { jz },
+            ),
         ] {
+            if scene == "clear" && kind == "yard:block" {
+                continue;
+            }
             let mut op = ground(kind, x, z);
             let Op::Place { name, .. } = &mut op else {
                 unreachable!()
@@ -151,6 +168,10 @@ fn world(tag: &str, crews: usize) -> Figures {
         at(-10_000, -4_000),
     ];
     for &(dx, dz) in &sites {
+        if feed {
+            starts.extend([at(dx + 6200, dz + 1178), at(dx + 3200, dz + 1178)]);
+            continue;
+        }
         starts.extend([
             at(dx + jx - 9_000, dz - 1_500),
             at(dx + jx - 9_000, dz + 1_500),
@@ -174,6 +195,13 @@ fn world(tag: &str, crews: usize) -> Figures {
     };
     let going = propose(ids[&1]);
     let builds: Vec<Id> = others.iter().map(|(site, _)| propose(*site)).collect();
+    for (i, id) in builds.iter().enumerate() {
+        eprintln!(
+            "BUILD {i} {} part {}",
+            replica::world_model::show(*id),
+            replica::world_model::show(others[i].1)
+        );
+    }
     let mut join = |k: usize, build: Id| {
         hands[k].send("activity:join", build, BTreeMap::new());
         let got = socket_end(&mut hands[k].s);
@@ -205,11 +233,15 @@ fn world(tag: &str, crews: usize) -> Figures {
                     match ev.name.as_str() {
                         "souls:carry-track" => {
                             let load = read_id(&f[&2]).unwrap();
+                            if let Some(n) = others.iter().position(|(_, s)| *s == load) {
+                                eprintln!("TRACK {n} {tick} {:?}", f.get(&3));
+                            }
                             let phase =
                                 matches!(&f[&3], Value::Text(t) if t.as_str() == "souls:lifted");
                             if let (true, Some(n)) =
                                 (phase, others.iter().position(|(_, s)| *s == load))
                             {
+                                eprintln!("LIFT {n} {tick}");
                                 lifted[n].get_or_insert(tick);
                             }
                         }
@@ -221,6 +253,15 @@ fn world(tag: &str, crews: usize) -> Figures {
                                 Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
                                 _ => String::new(),
                             };
+                            if !text(2).is_empty() {
+                                eprintln!(
+                                    "SAID {n} {tick} {} {:?} {}",
+                                    text(2),
+                                    f.get(&6)
+                                        .map(|v| replica::world_model::show(read_id(v).unwrap())),
+                                    text(3)
+                                );
+                            }
                             match (lifted[n], text(2).as_str()) {
                                 (_, "") => {}
                                 (Some(at), ANSWER) => {
@@ -253,6 +294,13 @@ fn world(tag: &str, crews: usize) -> Figures {
     let places = (1..=slots.len() as u64)
         .filter(|k| in_slot(copy.tree(), ids[&1], *k).is_some())
         .count();
+    for (i, (bay, joist)) in others.iter().enumerate() {
+        eprintln!(
+            "END {i} ground {} seated {}",
+            where_is(&w, *joist).0 == Some(w.ground),
+            in_slot(copy.tree(), *bay, number(parts, "joist_1_1")).is_some()
+        );
+    }
     // `health.json` is written every two seconds of the machine's own time: the next one but one holds every tick.
     let read = || std::fs::read_to_string(w.dir.join("health.json")).unwrap_or_default();
     let written = |h: &str| json::parse(h).ok().and_then(|h| int_of(h.get("written")?));
@@ -342,6 +390,10 @@ fn ten_crews_that_wait_and_one_build_that_goes_on() {
         figures: String::new(),
         faults: Vec::new(),
     };
+    if std::env::var("SCENE").unwrap() != "feed" {
+        let _ = world("ten-single", 1);
+        return;
+    }
     let alone = world("ten-alone", 0);
     let single = world("ten-single", 1);
     let among = world("ten-crews", CREWS);
