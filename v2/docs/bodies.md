@@ -397,6 +397,30 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   for that Soul: its queue ends `souls:order-target-gone`, as for a thing taken away. A queue whose Soul sees in goes
   on. Either way, every entry an order writes once its target may not be named (its waits, make-ways, take and end)
   is for its body alone, as the record is, so no public entry ties the thing to the container (#9076).
+- **A line for a role (#9143).** `souls:queue` also waits for a role that is full: parameter 1 is then an act the
+  world does not commit itself (any verb but a slot's sit or lie, here the role's own join), parameter 2 the role's
+  link as the tree names it (`<namespace>:<link>`) and parameter 3 how many the link takes; both are checked against
+  the thing's entry at intake (`order-queue-role`), and an act of that sort without them is refused
+  `order-queue-act`. The thing needs a place, as any queue's does: the line stands back from its lowest place's stand
+  point. Each body of the line is told its place when it joins and when it changes (`souls:order-place`,
+  `{1: order, 2: place}`, 1 the head), for everyone, as its other entries are. The role has room when fewer hold its
+  link than it takes and, where the thing has places, one is free; the world reads that from its tree each tick for
+  the things that have such a line. With room, the head is offered the act where it stands: `souls:order-take` with
+  the act and field 5, the world time the offer stands until (20 s, `sim::orders::OFFER`, or the order's expiry). It
+  is offered once; an offer withdrawn because the room went is made anew. The head's own act takes the role by the
+  ordinary path: when it arrives, the order ends `souls:done` and the role is kept for that body until its link is
+  seen or 20 s have passed, and nobody behind it is offered meanwhile. A head whose act is then refused for another
+  reason (a need of the form unmet) has used its turn: its order has ended, and to wait again it sends a new
+  `souls:queue` and stands at the back. A head that sends nothing is ended
+  `souls:order-offer-lapsed` when the offer ends, and the next is the head: it costs the line that long and no more.
+  While others wait, an act that would take the role (a form whose effects link it from its actor) is refused
+  `place-line-waits` to any body that is not the offered head or the one the role is kept for, in the line or not,
+  unless the role has more room than those waiting; nothing is said of who waits at a thing kept from the asker.
+  Leaving the line is as for any order: a cancel, a walk or any act that takes the legs ends it at once, and those
+  behind move up and are told. A body whose Soul's client has been away `GONE_AFTER` is taken out too
+  (`souls:order-away`), wherever it stands in the line. One thing has one line, for one role or for its seat: another is refused
+  `order-line-role`. A restart reads the orders back and offers anew; a role being kept at that moment is not
+  (the entry's own `most` still holds). Tests: `sim::orders::tests::i9143_*`, `worldd/tests/acts/line_role.rs`.
 - **A seat above standing reach is refused** `place-out-of-reach`. Its height alone is compared with the body's
   standing reach: 2.06 m for the standard 1.75 m body, scaled by the admitted build's height, unscaled for a hovering
   body (`sim::slots::standing_reach`, today's SEATDEF). The move's own reach is horizontal, to the seat's stand point.

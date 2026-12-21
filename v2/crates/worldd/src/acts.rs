@@ -5445,6 +5445,37 @@ impl Acts {
         hidden_from(tree, &self.kinds, id, body)
     }
 
+    /// #9143: how many may hold link `link` (its name on the tree, `<namespace>:<link>`) of the thing `thing`, by its
+    /// kind's entry (`links.<link>.most`): what an order to wait in line for that role is checked against. None: the
+    /// thing's entry has no such link.
+    pub(crate) fn role_most(&self, tree: &Tree, thing: Id, link: &str) -> Option<u64> {
+        let entry = entry_in(&self.kinds, tree, &tree.node(tree.handle(thing)?)?)?;
+        let local = link.rsplit(':').next()?;
+        if replica::audience::link_type(entry.get("kind")?.str()?, local) != link {
+            return None;
+        }
+        match entry.get("links")?.get(local)?.get("most")? {
+            Json::Int(m) => u64::try_from(*m).ok(),
+            _ => None,
+        }
+    }
+
+    /// #9143: whether form `verb` of the thing `thing` gives its actor link `link` (an effect `link` of that link
+    /// `from` `actor`): the act that takes the role others wait in line for.
+    pub(crate) fn takes_role(&self, tree: &Tree, thing: Id, verb: &str, link: &str) -> bool {
+        let takes = || {
+            let entry = entry_in(&self.kinds, tree, &tree.node(tree.handle(thing)?)?)?;
+            let (form, local) = (verb.rsplit(':').next()?, link.rsplit(':').next()?);
+            let effects = entry.get("forms")?.get(form)?.get("effects")?.arr()?;
+            Some(effects.iter().any(|e| {
+                e.get("change").and_then(Json::str) == Some("link")
+                    && e.get("link").and_then(Json::str) == Some(local)
+                    && e.get("from").and_then(Json::str) == Some("actor")
+            }))
+        };
+        takes().unwrap_or(false)
+    }
+
     /// #8833: whether the place to stand a refusal names may be told to the Soul of `body` ([`tells_stand`]).
     pub(crate) fn tells_stand(&self, tree: &Tree, p: &replica::effects::Place, body: Id) -> bool {
         tells_stand(tree, &self.kinds, p, body)
