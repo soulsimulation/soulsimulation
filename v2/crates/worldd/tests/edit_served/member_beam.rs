@@ -300,6 +300,10 @@ fn direct_fit(y: &mut Yard, child: Id, site: Id, stock: Id, slot: u64) {
     y.walk(&[(0, (-3_000, 850))], "approach the seat");
     let put = BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slot))]);
     y.hands[0].send("part:put", child, put);
+    if std::env::var("SHOW").is_ok() {
+        let b = [0, 5].map(|i| body_at(&y.w, body_of(&y.w, y.hands[i].soul)));
+        panic!("PUT {:?} stock {:?} bodies {b:?}", socket_end(&mut y.hands[0].s), where_is(&y.w, child));
+    }
 }
 #[test]
 fn direct_child_leave_waits_for_the_fitting_commit() {
