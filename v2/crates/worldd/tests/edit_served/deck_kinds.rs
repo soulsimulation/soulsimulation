@@ -525,6 +525,110 @@ fn hand_panel(name: &str, top_mm: i64) -> String {
     )
 }
 
+fn probe_go(y: &mut Yard, to: (i64, i64), what: &str) {
+    let g = y.w.ground;
+    let p = y.at(to.0, to.1);
+    y.hands[2].walk_to(g, p);
+    let got = socket_end(&mut y.hands[2].s);
+    let b = body_of(&y.w, y.w.souls[2]);
+    let (_, at) = super::deck::body_on(&y.w, b);
+    println!(
+        "PROBE {what}: {} {} {} -> now at ({}, {}) y {}",
+        got.kind,
+        got.reason,
+        got.detail,
+        at.x / 1000 - y.x,
+        at.z / 1000 - y.z,
+        at.y
+    );
+}
+
+#[test]
+fn probe_sheet() {
+    let mut y = Yard::serve_edited("probe-sheet", 3, |d, facts| {
+        std::fs::write(d.join("entries/panel.json"), hand_panel("panel", 40)).unwrap();
+        let mut f = json::parse(&facts).unwrap();
+        let json::Value::Obj(top) = &mut f else {
+            panic!("facts")
+        };
+        for (k, v) in top.iter_mut() {
+            let json::Value::Arr(a) = v else { continue };
+            let r = "testworld-panel@1";
+            let text = match k.as_str() {
+                "kinds" => format!(
+                    r#"{{"ref":"{r}","hash":"{}","name":"atelier:panel","form":"point"}}"#,
+                    replica::encode::to_hex(&replica::ids::sha256(r.as_bytes()))
+                ),
+                "things" => format!(
+                    r#"{{"id":"panel","def":"{r}","ref":"{r}","parent":null,"pose":[{},0,{},0],"scale_ppm":1000000,"name":"panel"}}"#,
+                    testworld::SITE_X + 5_000,
+                    testworld::YARD_Z + 3_000
+                ),
+                _ => continue,
+            };
+            a.push(json::parse(&text).unwrap());
+        }
+        f.to_json()
+    });
+    let sheet = y.id("plywood-sheet");
+    y.walk(
+        &[(0, (5_000 - 1_264, 0)), (1, (5_000 + 1_264, 0))],
+        "at the sheet's ends",
+    );
+    probe_go(&mut y, (5_000, 0), "sheet: to its middle");
+    let pair = y.crew(0, &[1]);
+    let got = y.act(0, "part:take", pair, Yard::part(sheet), "PROBE take");
+    if got.kind != 1 {
+        probe_go(&mut y, (5_000, 1_800), "sheet: off it, loose");
+        y.ok(0, "part:take", pair, Yard::part(sheet), "PROBE take again");
+        probe_go(&mut y, (5_000, 0), "sheet held: in under it");
+    }
+    probe_go(&mut y, (5_000, 1_800), "sheet held: to an open point");
+    probe_go(&mut y, (5_000, 3_000), "sheet held: to the panel");
+    let back = y.ground_at(5_000, 0);
+    y.act(0, "part:put", pair, back, "PROBE put back");
+    probe_go(&mut y, (5_000, 1_800), "sheet put back: to an open point");
+}
+
+#[test]
+fn probe_beam() {
+    let mut y = Yard::serve("probe-beam", 3);
+    let beam = y.id("deck-beam-high-l");
+    y.walk(
+        &[(0, (-1_572, -BAY_BEAM_END)), (1, (-1_572, BAY_BEAM_END))],
+        "at the beam's ends",
+    );
+    for (n, to) in [(-1_572, 0), (-1_572, 200), (-1_650, 0), (-1_800, 0)]
+        .into_iter()
+        .enumerate()
+    {
+        probe_go(&mut y, to, &format!("beam: to its middle, try {n}"));
+        let b = body_of(&y.w, y.w.souls[2]);
+        let (_, at) = super::deck::body_on(&y.w, b);
+        if (at.x / 1000 - y.x, at.z / 1000 - y.z) == to {
+            break;
+        }
+    }
+    let pair = y.crew(0, &[1]);
+    y.act(0, "part:take", pair, Yard::part(beam), "PROBE take the beam");
+    probe_go(&mut y, (-3_000, 0), "beam held: off to the side");
+}
+
+#[test]
+fn probe_frame() {
+    let mut y = Yard::serve("probe-frame", 3);
+    let frame = y.id("deck-frame-1");
+    y.walk(
+        &[(0, (1_060, -1_448)), (1, (-1_060, -1_448))],
+        "beside the frame's edges",
+    );
+    probe_go(&mut y, (0, -1_448), "frame: to its middle");
+    probe_go(&mut y, (300, -1_448), "frame: to 300 mm off its middle");
+    let pair = y.crew(0, &[1]);
+    y.act(0, "part:take", pair, Yard::part(frame), "PROBE take the frame");
+    probe_go(&mut y, (0, -3_500), "frame held: off to the side");
+}
+
 /// #8774: a loose thing is not taken from under a body, however it got there. A walk onto a plywood sheet or a panel
 /// lying on the ground, the thing named, is refused `no-surface`; one to the ground under it ends there, as on open
 /// ground (its floor is ground cover). A crew's take of the sheet and a Soul's pick-up of the panel are then refused
