@@ -10,10 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: merged-rows, ref: b852ff8a151fa34b88505e1f360a29de7b826a06, what: rows }
-          - { name: merged-all, ref: b852ff8a151fa34b88505e1f360a29de7b826a06, what: all }
-          - { name: merged-unit, ref: b852ff8a151fa34b88505e1f360a29de7b826a06, what: unit }
-          - { name: clear, ref: 9a4852e70834626b6c58a5bcd0577d36091a9d73, what: clear }
+          - { name: tick-head, ref: e6d5f18942873fb03a7731360a1dcbb94238cc3e, what: tick }
+          - { name: tick-main, ref: c76c3fad4e626bb37b4f49c993f4ef87d411ce67, what: tick }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -44,3 +42,11 @@ jobs:
       - if: matrix.what == 'clear'
         working-directory: v2
         run: cargo test -p sim --locked --lib carry::clear -- --nocapture; cargo test -p worldd --locked --test carry_served
+      - if: matrix.what == 'tick'
+        working-directory: v2
+        run: |
+          for t in variant_1_ variant_shade_a_plan variant_5_every; do
+            rm -f /tmp/t9239.*
+            cargo test --release -p worldd --locked --test edit_served -- --ignored $t 2>&1 | grep "^| \|test result" || true
+            cat /tmp/t9239.* | sort -n | awk -v t=$t '{v[NR]=$1} END {print "ROW", t, "ticks", NR, "p50", v[int(NR*.5)], "p99", v[int(NR*.99)], "max", v[NR], v[NR-1], v[NR-2], "us"}'
+          done
