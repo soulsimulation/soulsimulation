@@ -3553,7 +3553,7 @@ pub const OFF_LINE: i64 = 1_000_000;
 /// A straight walk to the next corner is checked once in this many of a walker's corner calls (a second at 20 ticks
 /// a second); each walker's first check is staggered by its id.
 pub const CHECK: u32 = 20;
-/// Whether a point that only leads round something lying there can be left is asked once in this many corner calls.
+/// Whether a walker still goes round what lies there as it should is asked once in this many of its corner calls.
 const LEAVE: u32 = 4;
 
 /// A walker's line of corners toward `to` on `node` (#3167): where the body stood when it was searched for, then
@@ -4910,8 +4910,8 @@ impl<'a> View<'a> {
         let why = match lines.get_mut(body.id) {
             Some(l) if l.node == node && l.to == to => match l.follow(p) {
                 Some(why) => why,
+                None if self.led_astray(body, l)? => Why::Off,
                 None => {
-                    self.leave_led(body, l)?;
                     let c = l.points[l.next];
                     l.check -= 1;
                     if l.check > 0 {
@@ -5592,22 +5592,32 @@ impl<'a> View<'a> {
         (past, led)
     }
 
-    /// Moves `body` on past a point of its line `l` that only leads it round something lying there, once a straight
-    /// walk to the point after it has no more underfoot than the way by it ([`Line::led`]). Asked once in [`LEAVE`] calls.
-    fn leave_led(&self, body: &Body, l: &mut Line) -> Result<(), Refusal> {
-        let led = l.next + 1 < l.points.len() && l.led.contains(&l.points[l.next]);
-        if !led || !l.check.is_multiple_of(LEAVE) {
-            return Ok(());
+    /// Keeps `body` on its line `l` round what lies there, asked once in [`LEAVE`] calls. It moves on past a point that
+    /// only leads it round something once a straight walk to the point after it has no more underfoot than the way by
+    /// it ([`Line::led`]). Whether the line no longer serves: pushed aside, it would walk along something that its line
+    /// goes beside.
+    fn led_astray(&self, body: &Body, l: &mut Line) -> Result<bool, Refusal> {
+        if !l.check.is_multiple_of(LEAVE) {
+            return Ok(false);
         }
         let p = [body.pose.position.x, body.pose.position.z];
-        let (by, on) = (l.points[l.next], l.points[l.next + 1]);
-        let pieces = self.lying_about(body, &[p, by, on]);
+        let (from, by) = (l.points[l.next - 1], l.points[l.next]);
+        let on = l.points.get(l.next + 1).copied();
+        let pieces = self.lying_about(body, &[p, by, on.unwrap_or(by)]);
+        if pieces.is_empty() {
+            return Ok(false);
+        }
         let underfoot = |way: &[[i64; 2]]| super::lying::underfoot(&pieces, way);
-        if underfoot(&[p, on]) <= underfoot(&[p, by, on]) && self.clear(body, on, 0)? {
+        if let Some(on) = on.filter(|_| l.led.contains(&by))
+            && underfoot(&[p, on]) <= underfoot(&[p, by, on])
+            && self.clear(body, on, 0)?
+        {
             l.points[l.next] = p;
             l.next += 1;
+            return Ok(false);
         }
-        Ok(())
+        let along = |a: [i64; 2]| super::lying::runs_along(&pieces, a, by);
+        Ok(along(p) && !along(from))
     }
 
     /// Whether `body`, were it at `from`, walks straight to `to` on the surface it stands on (x and z, µm): the
