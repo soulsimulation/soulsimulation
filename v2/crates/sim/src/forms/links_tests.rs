@@ -546,6 +546,7 @@ impl Bench {
             floor: id(1),
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         };
         let stand = at(Vec3::new(0, place.height, 0)).stand().expect("a stand");
         let mut slots = crate::slots::Slots::new();

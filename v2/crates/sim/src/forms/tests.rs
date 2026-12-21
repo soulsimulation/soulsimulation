@@ -1458,6 +1458,7 @@ fn i4187_a_new_act_waits_for_a_seat_taken_or_left_then_starts() {
             floor: fixture(1),
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         };
         let stand = at.stand().expect("a stand point");
         let mut slots = crate::slots::Slots::new();
@@ -1614,6 +1615,7 @@ fn e13_a_body_in_a_seat_of_the_thing_acts_without_an_approach_walk() {
             floor: fixture(1),
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         };
         let stand = at.stand().expect("a stand point");
         let mut slots = crate::slots::Slots::new();
@@ -2157,6 +2159,7 @@ fn i6822_a_seated_body_asked_to_sit_elsewhere_rises_first() {
         floor: fixture(1),
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     };
     let to = at.stand().expect("a stand point");
     assert_ne!(
@@ -2840,6 +2843,7 @@ fn seat_bench() -> (Bench, Id, Id, u64, Vec3) {
         floor: fixture(1),
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     };
     let stand = at.stand().expect("a stand point");
     let mut slots = crate::slots::Slots::new();

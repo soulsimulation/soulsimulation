@@ -12,7 +12,7 @@ import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-vi
 import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesCut, REACH, type Gesture, type SeatMove } from './take-gestures.ts';
 import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { markOf, type Talk } from './take-speech.ts';
-import { holdLineAt, onLineAt, type HoldClimb } from './take-holds.ts';
+import { holdLineAt, ladderClimbs, onLineAt, type HoldClimb } from './take-holds.ts';
 
 import { DT, TICK_US } from './tick.ts';
 export { DT, TICK_US };
@@ -164,6 +164,9 @@ export function ladderAt(ladders: readonly Ladder[], p: readonly number[]): { li
  *  the foot, not past the face). */
 type Climb = { ladder: Ladder; from: number; to: number; off: number; facing: number; on: string };
 
+/** A climb as its heading is drawn: from when to when the body is on the ladder, and the way it faces. */
+type Turned = Pick<Climb, 'from' | 'off' | 'facing'>;
+
 /** How high (mm) off the ladder's bottom a body is before it is drawn on the rungs: at its foot it stands. */
 const OFF_FOOT = 20;
 
@@ -172,8 +175,9 @@ const onLadder = (l: Ladder, o: { up: number; across: number }) => o.up > OFF_FO
 
 /** E205: the climbs in a body's samples. A run of samples on one ladder's line is a climb only when one of them is on
  *  its rungs (at the foot, clear of its bottom and its top): a body that walks past a foot, or stands on the floor at
- *  the face, is not climbing. The climb's top is the highest it rose at the foot; it is left at the face. */
-function climbsOf(s: readonly WorldSample[], ladders: readonly Ladder[]): Climb[] {
+ *  the face, is not climbing. The climb's top is the highest it rose at the foot; it is left at the face.
+ *  #5563: only the fallback for a stream whose world gives no line of holds: where it does (`held`), nothing is inferred. */
+function climbsOf(s: readonly WorldSample[], ladders: readonly Ladder[], held: readonly { from: number; off: number }[] = []): Climb[] {
   const out: Climb[] = [];
   if (!ladders.length) return out;
   let run: { l: Ladder; from: number; to: number; off: number; rungs: boolean; top: number } | null = null;
@@ -187,7 +191,7 @@ function climbsOf(s: readonly WorldSample[], ladders: readonly Ladder[]): Climb[
     run = null;
   };
   for (const x of s) {
-    if (x.seat) { close(); continue; }
+    if (x.seat || held.some((h) => h.from <= x.at && x.at <= h.off)) { close(); continue; }
     const l: Ladder | undefined = run && onLine(run.l, x.p) ? run.l : ladders.find((c) => onLine(c, x.p));
     if (!l) { close(); continue; }
     if (run && run.l !== l) close();
@@ -217,8 +221,8 @@ function climbAt(climbs: readonly Climb[], s: readonly WorldSample[], t: number)
 /** The heading a climb draws at t, or null: from the run's start the body turns to face the ladder (at TURN_RATE, as a
  *  standing body turns to the world's facing), and once off it turns from there to `ordinary`, its heading as drawn
  *  without the climb, so neither stepping onto the rungs nor off them turns it in one picture. */
-function climbHeading(climbs: readonly Climb[], s: readonly WorldSample[], t: number, heading: number, ordinary: number): number | null {
-  let c: Climb | undefined;
+function climbHeading(climbs: readonly Turned[], s: readonly WorldSample[], t: number, heading: number, ordinary: number): number | null {
+  let c: Turned | undefined;
   for (const x of climbs) if (x.from <= t) c = x;
   if (!c) return null;
   if (t <= c.off) {
@@ -471,7 +475,10 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let consume: ConsumeMove | undefined;
     let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined;
     // E205: its climbs, drawn on the rungs (frame-gait.ts) while its place is on a ladder's line
-    const climbs = climbsOf(b.samples, ladders);
+    // #5563: where the world gives the ladder's rungs and what is on them, they are drawn as every line of holds is; the
+    // body turns to the ladder and back the same way in both.
+    const held = ladderClimbs(b.holdClimbs), climbs = climbsOf(b.samples, ladders, held);
+    const turned: Turned[] = [...climbs, ...held.flatMap((h) => h.facing === null ? [] : [{ from: h.from, off: h.off, facing: h.facing }])].sort((a, c) => a.from - c.from);
     let on: string | null | undefined, way = 1, holdKey: string | undefined;
     for (let k = 0; k <= ticks; k++) {
       const t = (fromTick + k) * TICK_US;
@@ -533,7 +540,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const held = holdState(b, byNode, t), nextHold = held ? JSON.stringify(held) : null;
       if (k < ticks && nextHold !== (hold ?? null)) { changes.push([k, b.entity, 'handHold', held]); hold = nextHold; }
       // E205: on a ladder and just off it, the drawing turns to face it and back (climbHeading)
-      const climbed = climbs.length && !seatHere ? climbHeading(climbs, b.samples, t, b.heading, drawn) : null;
+      const climbed = turned.length && !seatHere ? climbHeading(turned, b.samples, t, b.heading, drawn) : null;
       track.push([k, Math.round(p[0]), Math.round(p[1]), Math.round(p[2]), Math.round((climbed ?? drawn) * ANG_Q)]);
       if (k === 0) { changes.push([0, b.entity, 'present', true], [0, b.entity, 'level', 0]); if (b.look) changes.push([0, b.entity, 'body', b.look]); if (b.size) changes.push([0, b.entity, 'bodySize', b.size]); }
       // #5064: a juggle is one record on the body from its start until its hands are down (juggle.ts draws the balls

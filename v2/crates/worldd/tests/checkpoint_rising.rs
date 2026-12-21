@@ -100,6 +100,7 @@ fn world(placed: &Placed, at: i64) -> Result<Bodies, Refusal> {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     let refused = b.seat_placed(placed, &Default::default(), at);
     assert!(refused.is_empty(), "seated again: {refused:?}");

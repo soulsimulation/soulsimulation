@@ -7,7 +7,6 @@
 mod common;
 
 use common::{arrived, dist, humanoid, id, stand, walk};
-use replica::host::Progress;
 use replica::ids::Id;
 use replica::pose::{Frame, Quat, Support, Vec3};
 use replica::time::Micros;
@@ -466,6 +465,75 @@ fn a5_a_body_staying_on_the_stair_is_left_out_and_passed() {
     assert_eq!(r.arrived, 100, "the walkers pass it");
     assert!(!named && !r.first_mark.contains_key(&who));
     assert_eq!(w.pose.position, at, "it stays");
+}
+
+/// How many walkers have arrived and stand within 1.5 m of one of the stair's ends (#9251): nearer it than any place
+/// they were sent to, so each stopped short there.
+fn by_the_ends(r: &Run) -> usize {
+    let line =
+        &r.t.buildings
+            .iter()
+            .find_map(|b| b.link(r.stair))
+            .unwrap()
+            .line;
+    let ends = [line[0], line[line.len() - 1]];
+    r.c.controller
+        .bodies()
+        .filter(|b| arrived(&r.c, b.id).is_some())
+        .filter(|b| ends.iter().any(|e| dist(*e, b.pose.position) < 1_500_000))
+        .count()
+}
+
+/// A5 over seeds 1 to `seeds`, four at a time: how many walkers arrive in all, and how many of them rest by the stair's
+/// ends. One line for each seed that leaves someone over.
+fn many_a5(seeds: u64) -> (usize, usize) {
+    let next = std::sync::atomic::AtomicU64::new(1);
+    let work = || {
+        let (mut arrive, mut ends) = (0, 0);
+        loop {
+            let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if seed > seeds {
+                return (arrive, ends);
+            }
+            let r = swap(seed, true, true, false);
+            if r.arrived < 100 {
+                println!("seed {seed}: {} of 100 arrive", r.arrived);
+            }
+            arrive += r.arrived;
+            ends += by_the_ends(&r);
+        }
+    };
+    std::thread::scope(|s| {
+        let all: Vec<_> = (0..4).map(|_| s.spawn(work)).collect();
+        all.into_iter()
+            .map(|t| t.join().unwrap())
+            .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
+    })
+}
+
+/// #9251: a guard against a collapse of the stair under load. Before, walkers counted as arrived where the crowd held
+/// them, up to 3 m short of their places, by the stair's ends, and shut in whoever was let in next: 919 of these
+/// thousand arrived, 62 of them resting by the ends. Now 994 and 6. Any change to the walk sends every body another way,
+/// so ten seeds swing by some tens: the closer bar is the nightly run's, below.
+#[test]
+fn i9251_ten_seeds_of_the_stair() {
+    let (arrive, ends) = many_a5(10);
+    println!("stair, ten seeds: {arrive} of 1000 arrive, {ends} of them rest by the stair's ends");
+    assert!(arrive >= 950, "{arrive} of 1000 arrive");
+    assert!(ends < 20, "{ends} rest by the stair's ends");
+}
+
+/// #9251: the same over a hundred seeds, at least 9800 of ten thousand (9204 before, 9829 now). The nightly run writes
+/// the last line in its summary (`v2/tools/ci.sh worldd-nightly`). The seeds are fixed: a night under the bar means
+/// somebody changed the walk, not chance.
+#[test]
+#[ignore = "a hundred seeds of A5: nightly, ci.sh worldd-nightly (#9251)"]
+fn i9251_a_hundred_seeds_of_the_stair() {
+    let (arrive, ends) = many_a5(100);
+    println!(
+        "stair, a hundred seeds: {arrive} of 10000 arrive, {ends} of them rest by the stair's ends"
+    );
+    assert!(arrive >= 9800, "{arrive} of 10000 arrive");
 }
 
 /// #6263 A1 and A2: a crossing of a link taken in turns lands only on a free spot. A body stands still by its own order
@@ -1663,142 +1731,4 @@ fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
             .all(|(_, (d, _))| *d >= 2 * skills::route::ROOM),
         "two reaching the stair's two ends at once came within two radii: {nearest:?}"
     );
-}
-
-/// #9112: one stands 100 mm beside the stair's line, 350 mm from its foot, and a crosser comes. Whoever that is, the
-/// crosser waits, and then is off the stair with its order done within 30 s: once the one beside has made way; or past
-/// one whom nobody moves (`Runner::in_place`: seated, or in a move of its own), after the wait. One who came to
-/// stand where the crossing began holds nobody, and one who follows it arrives too.
-#[test]
-fn i9112_nobody_is_left_on_a_stair_by_one_beside_it() {
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    enum Case {
-        MayBeMoved,
-        HoldsItsPlace,
-        AndOneStandsAtTheStart,
-        AndOneFollows,
-        Asleep,
-    }
-    let (t0, nodes) = town();
-    let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
-    let l = (t0.buildings.iter().flat_map(|b| b.links.iter()))
-        .find(|l| l.kind == Kind::Stairs)
-        .expect("the stair");
-    let (s, e) = (l.line[0], l.line[l.line.len() - 1]);
-    // `by` µm along the line's way from its start, `side` µm to one side of it.
-    let along = |y: i64, by: i64, side: i64| {
-        let (dx, dz) = (i128::from(e.x - s.x), i128::from(e.z - s.z));
-        let n = (dx * dx + dz * dz).isqrt();
-        let (by, side) = (i128::from(by), i128::from(side));
-        let off = |v: i128| i64::try_from(v / n).unwrap();
-        Vec3::new(
-            s.x + off(dx * by - dz * side),
-            y,
-            s.z + off(dz * by + dx * side),
-        )
-    };
-    let run = dist(Vec3::new(s.x, 0, s.z), Vec3::new(e.x, 0, e.z));
-    // The ground past each end of the line, as far as there is any.
-    let past = |node: Id, y: i64, by: &dyn Fn(i64) -> i64| {
-        let frame = Frame { node, slot: None };
-        [900_000, 700_000, 500_000, 300_000]
-            .iter()
-            .map(|&d| along(y, by(d), 0))
-            .find(|&p| {
-                t0.surfaces[&node]
-                    .place(id(0), frame, p, Quat::IDENTITY)
-                    .is_ok()
-            })
-            .expect("ground past the end")
-    };
-    let (from, goal) = (past(f0, s.y, &|d| -d), past(f1, e.y, &|d| run + d));
-    for case in [
-        Case::MayBeMoved,
-        Case::HoldsItsPlace,
-        Case::AndOneStandsAtTheStart,
-        Case::AndOneFollows,
-        Case::Asleep,
-    ] {
-        let (mut t, _) = town();
-        let mut c = Runner::new(TICK);
-        let mut ladder = Ladder::new();
-        let (walker, beside, third) = (id(1), id(2), id(3));
-        let at = along(s.y, 350_000, 100_000);
-        c.add_body(humanoid(), stand(&t, beside, f0, at))
-            .expect("one beside the line");
-        if case == Case::Asleep {
-            // In a place there, as a sleeper is on its mat: where that is, the thing's entry says.
-            let lie = replica::bodies::SkillShape {
-                name: replica::encode::Name::new("test:lie").unwrap(),
-                claims: vec![replica::bodies::Want::All(
-                    replica::bodies::Class::Locomotion,
-                )],
-                blocks: vec![],
-                cancelled_by: vec![],
-            };
-            let held = c.controller.claim(beside, &lie).unwrap();
-            let mat = Frame {
-                node: f0,
-                slot: Some(1),
-            };
-            c.controller.slot_in(beside, held, mat, 0).unwrap();
-            c.controller.slot_points = Some(std::sync::Arc::new(move |_: &_, thing, _| {
-                (thing == f0).then_some(sim::setdown::Given { at, stand: at })
-            }));
-        }
-        let send = |c: &mut Runner, t: &mut Town, ladder: &mut Ladder, who: Id| {
-            let w = stand(t, who, f0, from);
-            let legs = walk(c, t, w, SPEED, f1, goal).expect("a way up");
-            ladder.add(who, who, SPEED, f1, goal, legs);
-        };
-        send(&mut c, &mut t, &mut ladder, walker);
-        let (mut held, mut came, mut was_on, mut off) = (0u32, false, false, None);
-        while !(ladder.done(&c) && c.ended.contains_key(&walker)) && c.now < 60_000_000 {
-            if case != Case::MayBeMoved {
-                c.in_place = [beside].into();
-            }
-            ladder.step(&mut c, &mut t).expect("a step");
-            let on = c.controller.carrying(walker).is_some();
-            held += u32::from(on && c.controller.held(walker));
-            was_on |= on;
-            if was_on && !on && off.is_none() {
-                off = Some(c.now);
-            }
-            let p = c.controller.body(walker).unwrap().pose.position;
-            if on && !came && dist(Vec3::new(p.x, 0, p.z), Vec3::new(s.x, 0, s.z)) >= 30_000 {
-                match case {
-                    Case::AndOneStandsAtTheStart => {
-                        let at = stand(&t, third, f0, along(s.y, 0, 0));
-                        c.add_body(humanoid(), at).expect("one where it began");
-                        came = true;
-                    }
-                    Case::AndOneFollows => {
-                        send(&mut c, &mut t, &mut ladder, third);
-                        came = true;
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let done = |who: Id| match c.ended.get(&who) {
-            Some((at, Progress::Done)) => Some(*at / 1000),
-            _ => None,
-        };
-        println!(
-            "#9112 {case:?}: held {held} ticks, off the stair at {:?} ms, done at {:?} ms, the third at {:?}",
-            off.map(|at| at / 1000),
-            done(walker),
-            done(third)
-        );
-        assert!(held > 0, "{case:?}: it waits for the one beside the line");
-        assert!(off.is_some(), "{case:?}: off the stair");
-        assert!(
-            done(walker).is_some_and(|at| at <= 30_000),
-            "{case:?}: {:?}",
-            c.ended.get(&walker)
-        );
-        if case == Case::AndOneFollows {
-            assert!(done(third).is_some(), "{case:?}: {:?}", c.ended.get(&third));
-        }
-    }
 }

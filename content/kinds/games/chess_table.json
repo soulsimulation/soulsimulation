@@ -41,7 +41,7 @@
   },
   "slots": {
     "white_seat": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 460, -580], "stand": "white_stand"},
-    "black_seat": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 460, 580], "stand": "black_stand"}
+    "black_seat": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 460, 580], "yaw_mdeg": 180000, "stand": "black_stand"}
   },
   "geometry": {"bounds_mm": [700, 2800, 1600],
     "solids_mm": [

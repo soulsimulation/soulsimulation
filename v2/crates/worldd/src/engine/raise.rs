@@ -67,6 +67,40 @@ use super::{
 };
 use crate::assembly::{Carrier, Ready, Step, out_of_reach};
 
+/// #9142: where each of a crew that raises the lying part `part` starts, in `crew`'s order: the first lifts and asks,
+/// the second foots it, the others lift at the places [`Spec::places`] gives as many (#9152).
+pub(super) fn crew_places(
+    geo: &Raise,
+    grips: &[grips::Grip],
+    part: Id,
+    crew: &[(Id, replica::kinds::sizes::Size)],
+) -> R<Vec<Vec3>> {
+    let mut heights: Vec<i64> = grips.iter().map(|g| g.at.y).collect();
+    heights.sort();
+    let places = geo
+        .spec
+        .places(crew.len().saturating_sub(1), &heights)
+        .ok_or_else(|| {
+            refusal(
+                "raise.crew-no-places",
+                format!(
+                    "{} takes {} to raise, and has no places for as many",
+                    show(part),
+                    crew.len()
+                ),
+            )
+        })?;
+    let mut places = places.into_iter();
+    Ok(crew
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &(_, size))| match i {
+            1 => Some(geo.footer_for(size)),
+            _ => Some(geo.place_at(places.next()?, geo.spec.height, size)),
+        })
+        .collect())
+}
+
 /// Check both sides before asking either worker to walk or taking the part.
 pub(super) fn check_sides(crew: &[(Id, replica::kinds::sizes::Size)]) -> R<()> {
     for &(body, size) in crew {

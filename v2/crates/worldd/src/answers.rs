@@ -2048,6 +2048,7 @@ struct Clock {
     held_back: Vec<(Id, R<Option<buildsafe::PreparedMaps>>)>,
     /// Crews' takes and seatings with their maps, committed (or refused) at the next tick (0.135 A2).
     seated: Vec<PartChecked>,
+    ground_writes: GroundWrites,
     /// The crews' lifts of one tick prepared and written together, as one part with one map (#7128): each such
     /// part's lifts, by the activity of its first.
     together: BTreeMap<Id, Vec<crate::assembly::Ready>>,
@@ -2638,9 +2639,48 @@ type PartChecked = (
     crate::assembly::Ready,
     Result<Option<PartMaps>, crate::setdown::PartRefusal>,
 );
+/// A fallback landing can be written without a new walker map (#7128).
+/// The ordinary map stamp cannot order it against a ground put in the same
+/// batch. Keep the successful revisions of just these two kinds of writes.
+#[derive(Default)]
+struct GroundWrites {
+    put: u64,
+    unmapped: u64,
+}
+
+#[derive(Clone, Copy)]
+enum GroundCheck {
+    Put(u64),
+    UnmappedLanding(u64),
+}
+
+impl GroundWrites {
+    fn current(&self, check: GroundCheck) -> R<()> {
+        let stale = match check {
+            GroundCheck::Put(basis) => basis < self.unmapped,
+            GroundCheck::UnmappedLanding(basis) => basis < self.put,
+        };
+        if stale {
+            return Err(Refusal {
+                name: "edit.stale",
+                detail: "a ground placement changed since the check".into(),
+            });
+        }
+        Ok(())
+    }
+
+    fn written(&mut self, check: GroundCheck, version: u64) {
+        match check {
+            GroundCheck::Put(_) => self.put = version,
+            GroundCheck::UnmappedLanding(_) => self.unmapped = version,
+        }
+    }
+}
+
 /// A crew's seating made ready off the clock (0.135 A2): the walkers' maps prepared from it, and G2's guard on it with
 /// the Souls' bodies of the copy it was judged on (BUILDSAFE: no Soul buried, cut off or in a part's way).
 pub struct PartMaps {
+    ground_check: Option<GroundCheck>,
     /// None for a lift or landing whose own holder has no place on its prepared ground (#7128): written without them.
     maps: Option<buildsafe::PreparedMaps>,
     guard: sim::edit::safety::Guard,
@@ -2742,6 +2782,40 @@ fn set_down_on_the_clock(refused: &crate::setdown::PartRefusal) -> bool {
 /// ([`crate::assembly::Ready::holders`]). A body that joins the crew later is judged.
 fn crew_holders(r: &crate::assembly::Ready) -> BTreeSet<Id> {
     r.holders.iter().copied().collect()
+}
+
+/// A loose ground put, by a member runner or by a Soul. The part leaves its crew
+/// for the ground without a slot. A seated joint, lift, probe or holder retirement
+/// has its own rules. As for a one-handed set-down, judge the final solids on
+/// the checker's copy, after the body guard and before preparing the commit.
+fn ground_put_clear(
+    copy: &Replica,
+    ground: Id,
+    r: &crate::assembly::Ready,
+    part: &Part,
+) -> R<Option<GroundCheck>> {
+    use sim::edit::safety;
+    if !r.step.seating()
+        || !part.effects.iter().any(|e| {
+            matches!(&e.body, Body::Transfer(TransferRec::Leave { node, pose, .. })
+            if *node != r.activity && pose.frame.node == ground && pose.frame.slot.is_none())
+        })
+    {
+        return Ok(None);
+    }
+    let found =
+        safety::overlaps(copy.tree(), copy.header(), ground, part).map_err(|_| Refusal {
+            name: "part.unsafe-check",
+            detail: "the solids at this place could not be checked".into(),
+        })?;
+    if safety::refused(&found, |_| false).is_some() {
+        // A shared wait must not disclose another object's identity or position.
+        return Err(Refusal {
+            name: safety::OVERLAPS,
+            detail: "another solid occupies this place. Put the part on clear ground".into(),
+        });
+    }
+    Ok(Some(GroundCheck::Put(copy.version())))
 }
 
 /// A form's arguments from an intent's parameter 1: `[[name as bytes, id or slot number], ...]`, a thing by its id
@@ -3310,7 +3384,8 @@ fn left_tried_again(planned: &R<sim::setdown::SetDown>) -> bool {
 }
 
 /// Whether refusal `reason` says that something is not there (`thing-missing`, `order-target-gone`, `role-unknown`): all
-/// that a request gets for an id that never was, and so for a hidden one (#9226).
+/// that a request gets for an id that never was, and so for a hidden one (#9226). An id its asker gave is said back in
+/// it, so its words name no other thing than those its asker gave ([`Clock::names_only_given`]).
 fn says_not_there(reason: &str) -> bool {
     ["missing", "gone", "unknown"]
         .iter()
@@ -3330,12 +3405,34 @@ impl Clock {
 
     /// `answer` as its asker is sent it, who gave the ids `given` in its request ([`Clock::given`]).
     fn frame(&self, answer: &Answer, given: &[Id]) -> Vec<u8> {
+        debug_assert!(
+            self.names_only_given(answer, given),
+            "a refusal that says something is not there names a thing nobody asked for: {answer:?}, asked for {given:?}"
+        );
         let unsaid = self.unsaid(answer, given);
         let answer = unsaid.as_ref().unwrap_or(answer);
         encode(&Value::Map(
             [(1, self.version()), (2, answer.to_value())].into(),
         ))
         .unwrap_or_default()
+    }
+
+    /// Whether a Soul's refusal that says something is not there names only ids that Soul gave, or its own (#9226). With
+    /// another in its words, a holder's or a support's, an asker that sent its guesses along would have the right one
+    /// said back, where every other refusal keeps a hidden id from it.
+    fn names_only_given(&self, answer: &Answer, given: &[Id]) -> bool {
+        let Answer::Refused {
+            actor: Actor::Soul(soul),
+            reason,
+            detail: Some(words),
+            ..
+        } = answer
+        else {
+            return true;
+        };
+        let own = self.life.as_ref().and_then(|l| l.life.body_of(*soul));
+        !says_not_there(reason.as_str())
+            || crate::closed::says_only(words, given.iter().copied().chain([*soul]).chain(own))
     }
 
     /// #9226: a refusal as its Soul may be told it, where its words or its list of changed nodes name a thing or a body
@@ -3396,10 +3493,11 @@ impl Clock {
     }
 
     /// The ids the asker of request `sequence` under `key` gave in it (#9226): those of `intent`, the request as it is
-    /// kept, or of the one arriving now where it is answered without it. None in a world with nothing closed.
+    /// kept, or of the one arriving now where it is answered without it. None in a world with nothing closed, but where
+    /// what a refusal names is checked ([`Clock::names_only_given`]).
     fn given(&self, key: &[u8], sequence: u64, intent: Option<&Value>) -> Vec<Id> {
         let mut out = Vec::new();
-        if self.closed.is_empty() {
+        if self.closed.is_empty() && !cfg!(debug_assertions) {
             return out;
         }
         if let Some(i) = intent {
@@ -3667,7 +3765,7 @@ impl Clock {
             }
             Seen::Fresh => {}
         }
-        if !self.closed.is_empty() {
+        if !self.closed.is_empty() || cfg!(debug_assertions) {
             let mut ids = Vec::new();
             replica::unnamed::ids(&intent.to_value(), &mut |id| ids.push(id));
             self.arriving = Some((key.clone(), sequence, ids));
@@ -4890,8 +4988,8 @@ impl Clock {
                 self.end(id, |c| c.refused(actor, sequence, &r));
             } else if let Some(e) = self.engine.as_mut() {
                 let bodies = self.bodies.as_ref();
-                let at = |b| Some(bodies?.runner.controller.body(b)?.pose.position);
-                e.member_refused(self.replica.tree(), id, &r, now, &at);
+                let c = bodies.map(|b| &b.runner.controller);
+                e.member_refused(self.replica.tree(), id, &r, now, c);
             }
         }
         let mut together = Vec::new();
@@ -5114,6 +5212,16 @@ impl Clock {
                 }
                 .into());
             }
+            let ground_check = checked
+                .as_ref()
+                .ok()
+                .and_then(|pm| pm.as_ref()?.ground_check);
+            if let (Some(check), Ok(Some(pm))) = (ground_check, &mut checked)
+                && let Err(e) = self.ground_writes.current(check)
+            {
+                kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                checked = Err(e.into());
+            }
             // G2's guard, judged again against the bodies as they stand now (lookups only), as a set-down's is.
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies) {
                 let mut bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
@@ -5289,6 +5397,9 @@ impl Clock {
             match done {
                 Ok(part) => {
                     self.unsealed = true;
+                    if let Some(check) = ground_check {
+                        self.ground_writes.written(check, self.replica.version());
+                    }
                     // A lift or landing written without prepared maps (its holder's place left in its footprint)
                     // goes to the walkers whole, as an ordinary part does.
                     let town = town.or_else(|| {
@@ -5330,8 +5441,8 @@ impl Clock {
                         self.end(id, |c| c.refused(actor, sequence, &e));
                     } else if let (Some(g), Some(id)) = (self.engine.as_mut(), r.answer_intent()) {
                         let bodies = self.bodies.as_ref();
-                        let at = |b| Some(bodies?.runner.controller.body(b)?.pose.position);
-                        g.member_refused(self.replica.tree(), id, &e, now, &at);
+                        let c = bodies.map(|b| &b.runner.controller);
+                        g.member_refused(self.replica.tree(), id, &e, now, c);
                     }
                 }
             }
@@ -8218,6 +8329,7 @@ impl Clock {
             let (mut taken, walked) = b.take_places_by(&todo, &joins);
             e.build_places_taken(
                 self.replica.tree(),
+                b,
                 &todo[regular..],
                 &joins,
                 &mut taken,
@@ -12732,6 +12844,7 @@ pub fn start<S: Storage + 'static>(
         held: BTreeMap::new(),
         held_back: Vec::new(),
         seated: Vec::new(),
+        ground_writes: GroundWrites::default(),
         together: BTreeMap::new(),
         alone: BTreeSet::new(),
         ways,
@@ -13851,6 +13964,8 @@ fn edit_checker(
                                         unsafe_bodies = error.unsafe_bodies;
                                         return Err(error.reason);
                                     }
+                                    let mut ground_check =
+                                        ground_put_clear(&copy, t.ground, &r, &p)?;
                                     let p = Arc::new(p);
                                     let refused = |e: Refused| Refusal {
                                         name: e.name,
@@ -13888,7 +14003,14 @@ fn edit_checker(
                                         }
                                         Err(e) => return Err(refused(e)),
                                     };
+                                    if maps.is_none()
+                                        && r.step == crate::assembly::Step::GenericLanding
+                                    {
+                                        ground_check =
+                                            Some(GroundCheck::UnmappedLanding(copy.version()));
+                                    }
                                     Ok(Some(PartMaps {
+                                        ground_check,
                                         maps,
                                         guard,
                                         class_guards,
@@ -19089,6 +19211,7 @@ mod commit_verdict_tests {
             })
             .collect();
         let maps = PartMaps {
+            ground_check: None,
             maps: None,
             guard: guard(),
             class_guards: prepared.iter().map(|s| (*s, guard())).collect(),
@@ -19096,6 +19219,24 @@ mod commit_verdict_tests {
             holders: BTreeSet::new(),
         };
         (maps, who)
+    }
+
+    #[test]
+    fn i9320_a_put_and_an_unmapped_landing_recheck_in_either_order() {
+        use GroundCheck::{Put, UnmappedLanding};
+        for (first, second, fresh) in [
+            (Put(7), UnmappedLanding(7), UnmappedLanding(10)),
+            (UnmappedLanding(7), Put(7), Put(10)),
+        ] {
+            let mut writes = GroundWrites::default();
+            writes.current(first).unwrap();
+            writes.current(second).unwrap();
+            writes.written(first, 10);
+            let stale = writes.current(second).unwrap_err();
+            assert!(prepared_again(stale.name));
+            assert!(!set_down_on_the_clock(&stale.into()));
+            writes.current(fresh).unwrap();
+        }
     }
 
     #[test]

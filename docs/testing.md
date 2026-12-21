@@ -120,6 +120,14 @@ depend on the machine, and nothing judges it.
 - A walking or crowd pull request quotes the gate's table before and after the change.
 - A walking issue is filed only for a gate FAIL, or for a Soul stuck on a real or served world.
 
+## The stair under load
+
+Every night (on `v2-worldd-nightly`) `i9251_a_hundred_seeds_of_the_stair` (`v2/crates/sim/tests/turns.rs`) has a hundred
+walkers change places over one stair while one more stands on it, a hundred times. The run's summary says how many of
+the ten thousand arrive and how many rest by the stair's ends; the leg fails under 9800. Every pull request runs ten of
+the seeds, as a guard against a collapse only (950 of a thousand): ten seeds swing by some tens with any change to the
+walk.
+
 ## Bundle gate
 
 `tools/test-harness/bundle-budget/` measures the web build's code chunks (keyed by name without the content hash, raw
@@ -374,7 +382,8 @@ each every second or seventh chosen test) and `v2-facts-tools` (the tools' crate
 `needs … facts`, chosen by that reason and checked by count; a measure starts its reason `a measure:` and stays out, and
 a test that fails is set aside as `fails: #<issue>, …` with its issue open. Each writes "facts tests: N ran, M set aside"
 to the job summary. On those runs only, `v2-worldd-slots` runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
-for their own world each, one at a time (about 14 minutes; #5695; on `v2-worldd` they took it past 45 minutes, #6793).
+for their own world each, one at a time (about 14 minutes; #5695; on `v2-worldd` they took it past 45 minutes, #6793), and `v2-speed-bars` asserts the
+wall-clock bounds in release (a miss warns; on `v2-client` their build took it to 45 minutes, #5540).
 `v2-wasm` compares WASM with native answers. `v2-client` drives the pinned client through pairing, movement and
 owner messages. It also tests the served-set switch, calendar, climbing, ground walking and speech
 (`v2/client/served/`). The [client repository's served-world suite](https://github.com/soulsimulation/soul/blob/main/served/e2e/world.test.mjs)
