@@ -104,10 +104,10 @@ pub const CROWD_AT: i64 = 1_500_000;
 /// A walker without leave keeps this far from a narrow link's near end, µm: its mouth is for the walker let in.
 pub const KEEP: i64 = 400_000;
 /// Somebody who waits for nothing has been in a link's mouth this many ticks in a row: held there by those who wait
-/// round its end, who back away from it (#9193). One not held is out of the mouth in half a second.
+/// round its end, who back away from it to [`QUEUE`] (#9193). One not held is out of the mouth in half a second. Measured
+/// over 200 seeds of a hundred walkers changing places over a stair with nobody staying on it: 8910 of 20 000 across, 7575
+/// when they back away to 0.7 m only, 6864 when they do not.
 pub const SHUT_IN: u32 = 20;
-/// They back away to this far from the link's end, µm (#9193).
-pub const BACK_OFF: i64 = 700_000;
 /// A walker without leave stands behind a waiting body for the same link this near and nearer the end, µm.
 pub const BEHIND: i64 = 700_000;
 /// A granted standing spot is reached within this, µm (N9).
@@ -1006,7 +1006,7 @@ impl Skill for Route {
                 Some((was, k)) if was == id => (id, k.saturating_add(1)),
                 _ => (id, 1),
             });
-            let shut_in = gap < BACK_OFF && self.shut_in.is_some_and(|(_, k)| k >= SHUT_IN);
+            let shut_in = gap < QUEUE && self.shut_in.is_some_and(|(_, k)| k >= SHUT_IN);
             if shut_in {
                 (self.aside, self.apart_step) = (None, None);
                 let half = self.speed / 2;

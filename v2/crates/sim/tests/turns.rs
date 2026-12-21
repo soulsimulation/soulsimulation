@@ -1906,7 +1906,8 @@ fn i9193_those_who_wait_let_one_through_who_comes_off_the_stair() {
     let off = stand(&t, id(1), f1, at(-3_205, -129));
     walk(&mut c, &mut t, off, SPEED, f1, at(-3_200, -4_600)).expect("a plan");
     let mut ticks = 0;
-    while arrived(&c, id(1)).is_none() && ticks < 1_200 {
+    // Without their backing away it takes 28 s.
+    while arrived(&c, id(1)).is_none() && ticks < 300 {
         c.tick(&mut t).expect("a tick");
         ticks += 1;
     }
@@ -1920,7 +1921,10 @@ fn i9193_those_who_wait_let_one_through_who_comes_off_the_stair() {
         println!("  {k} at ({}, {})", q.x / 1000, q.z / 1000);
         assert!(!c.ended.contains_key(&id(k)), "{k} waits on");
     }
-    assert!(arrived(&c, id(1)).is_some(), "it is shut in");
+    assert!(
+        arrived(&c, id(1)).is_some(),
+        "15 s after it came off it is shut in at {p:?}"
+    );
     assert!(
         dist(p, Vec3::new(p.x, p.y, -4_600_000)) <= 400_000,
         "at its place: {p:?}"
