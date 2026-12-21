@@ -147,7 +147,7 @@ tests_worldd_long() { tests_worldd_files WORLDD_LONG tests-worldd-long; }
 tests_worldd_slow() { tests_worldd_files WORLDD_SLOW tests-worldd-slow; }
 tests_worldd_edit() {
   local bad=0
-  SERVED_ECHO=1 T8776=1 step trial-walk-off cargo test -p worldd --locked --test edit_served -- --nocapture member_wait::a_body_on_a_carriers || bad=1
+  SERVED_ECHO=1 T8776=1 step trial-walk-off cargo test -p worldd --locked --test edit_served -- --nocapture member_wait || bad=1
   step trial-set-in cargo test -p worldd --locked --test edit_served -- explicit_put || bad=1
   step trial-place cargo test -p worldd --locked --test carry_served -- place_taken || bad=1
   return $bad
