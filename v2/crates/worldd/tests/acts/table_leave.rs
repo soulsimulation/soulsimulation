@@ -65,13 +65,6 @@ pub(super) fn seated(r: &Replica, body: Id) -> bool {
         == Some(wheel())
 }
 
-/// The table's seat `body` sits in, by its slot's number.
-pub(super) fn wheel_seat(r: &Replica, body: Id) -> Option<u64> {
-    let t = r.tree();
-    let n = t.handle(body).and_then(|h| t.node(h)).expect("the body");
-    (n.parent() == Some(wheel())).then(|| n.slot()).flatten()
-}
-
 /// Who holds the table's link `ty`, of the first three players.
 pub(super) fn holders(r: &Replica, ty: &str) -> Vec<usize> {
     (0..3)

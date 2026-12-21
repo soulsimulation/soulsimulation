@@ -200,7 +200,7 @@ export function expand(s, {from} = {}) {
     const join = r.join ?? {}, leave = r.leave ?? {};
     const arg = seated ? 'seat' : 'place';
     // A member who stays where it is takes no place: its join is the link alone, its leave the unlink alone. One given a
-    // place as it joins (#8139) is walked there; its leave is the unlink alone too, for it may sit elsewhere by then.
+    // place as it joins (#8139) is walked there; its leave is the unlink alone too, for it may be elsewhere by then.
     const taken = r.places.slots ?? (stays ? r.join?.slots : undefined), walks = !stays || taken !== undefined;
     forms[`join_${name}`] = {
       who: 'anyone',
