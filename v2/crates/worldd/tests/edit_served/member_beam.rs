@@ -301,6 +301,43 @@ fn direct_fit(y: &mut Yard, child: Id, site: Id, stock: Id, slot: u64) {
     let put = BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slot))]);
     y.hands[0].send("part:put", child, put);
 }
+/// #8550: a crew too far off is told where its part would be admitted from. It walks there by that place alone and puts
+/// its part again: the beam, which fits exactly between its two ends' supports, goes in from there.
+#[test]
+fn a_put_from_the_place_the_world_names_is_admitted() {
+    let (mut y, _, child, site, stock, slot) = one_part("ms-named", false);
+    y.ok(0, "part:take", child, Yard::part(stock), "stock taken");
+    y.walk(&[(0, (-5_450, 850))], "too far off to put it");
+    let put = BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slot))]);
+    let far = y.act(0, "part:put", child, put.clone(), "put from too far off");
+    assert_eq!(far.reason, "part.out-of-reach", "{far:?}");
+    let named: Vec<i64> = far
+        .detail
+        .split(worldd::assembly::ADMITTED_AT)
+        .nth(1)
+        .unwrap_or_else(|| panic!("the refusal names the place: {}", far.detail))
+        .split(|c: char| !(c.is_ascii_digit() || c == '-'))
+        .filter(|w| !w.is_empty())
+        .take(2)
+        .map(|w| w.parse().unwrap())
+        .collect();
+    // The one who leads goes as far as the part has to; the other walks with it.
+    let node = where_is(&y.w, stock).2;
+    let feet = body_at(&y.w, body_of(&y.w, y.w.souls[0]));
+    let to = [
+        (feet.x - node.x) / 1000 + named[0] - y.x,
+        (feet.z - node.z) / 1000 + named[1] - y.z,
+    ];
+    y.walk(&[(0, (to[0], to[1]))], "to the named place");
+    let got = y.act(0, "part:put", child, put, "put from the named place");
+    eprintln!("named {named:?}, held at {node:?}, the second put {got:?}");
+    assert_eq!(got.kind, 1, "{got:?}");
+    let copy = served_copy(&y.w).0;
+    assert_eq!(
+        worldd::assembly::in_slot(copy.tree(), site, slot),
+        Some(stock)
+    );
+}
 #[test]
 fn direct_child_leave_waits_for_the_fitting_commit() {
     leave_during_fit("ms-direct", false, true);

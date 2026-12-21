@@ -80,7 +80,8 @@
 //!   part tries the feed: the crew stands in line beside the bay, the part pointing at its slot; the set-in first
 //!   raises it straight up to the slot's height, then slides it level to the slot along its track, over the top of
 //!   what it will rest on. If that load sweep is blocked, one alternative first leg aligns the node's position and
-//!   turn to the slot's lengthwise line at its current longitudinal position while raising it. An admitted original
+//!   turn to the slot's lengthwise line at its current longitudinal position while raising it; if that is no way
+//!   either, a second brings it square before its slot and slides it in sideways. An admitted original
 //!   feed keeps its complete plan; no alternative is tried for a reach, support or carrier-walk refusal. Both legs are swept at the part's own height against the ground's fixed geometry and
 //!   every other part seated in the bay, each by its kind's bounds (a beam, too low to be cut out of a walker's ground,
 //!   is still met: `crate::engine`, `sim::activity::carry::node_way`; touching the top of a bearer is not meeting
@@ -2577,7 +2578,8 @@ const FEED_COS: i128 = 966;
 
 /// The feed of a part from its crew's node at `from` to `to` (see the module's notes): raised straight up to `to`'s
 /// height, then slid level. A blocked load sweep may instead align position and turn to the target's lengthwise
-/// line during the first leg. An admitted original feed retains its complete plan. Each leg is swept by
+/// line during the first leg, or, where that is no way either, bring the part square before its place. An admitted
+/// original feed retains its complete plan. Each leg is swept by
 /// `feed.clear`; every carrier reaches its hold through the timed first leg (each hand of an authored pair); on the
 /// slide each stands within reach, or walks beside the part (`feed.walk`), or lets go where its reach ends, the part
 /// borne from then on (`feed.bears`) and another carrier holding it to the end. Else refused by name, saying why.
@@ -2646,8 +2648,10 @@ fn fed_stating<T>(
         if blocked.name != WAY_BLOCKED {
             return Err(blocked);
         }
-        // One deterministic existing waypoint: project the current node onto the
-        // target's lengthwise line, preserving its longitudinal position there.
+        // Two deterministic waypoints, each turned as the part is seated, in this order: the current node projected
+        // onto the target's lengthwise line, its longitudinal position kept (then slid in along its own length); and
+        // the current node moved along that line's direction until it is square before the place (#8550: a part that
+        // fits exactly between two others goes in only straight, never from a little to one side).
         let (x, z) = (i128::from(from.0.x - to.0.x), i128::from(from.0.z - to.0.z));
         let along = x * i128::from(b.x) + z * i128::from(b.z);
         let norm = i128::from(b.x).pow(2) + i128::from(b.z).pow(2);
@@ -2659,18 +2663,31 @@ fn fed_stating<T>(
             i64::try_from(along * i128::from(axis) / norm)
                 .map_err(|e| refusal("part-pose", format!("{e:?}")))
         };
-        via = (
-            to.0.plus(Vec3::new(project(b.x)?, 0, project(b.z)?))
-                .map_err(pose)?,
-            to.1,
-        );
-        out_of_reach(carriers, via)?;
-        for leg in [[from, via], [via, to]] {
-            if let Err(blocked) = (feed.clear)(t, leg[0], leg[1]) {
-                *unfed = (blocked.name == WAY_BLOCKED).then_some(Unfed::Load(leg));
-                return Err(blocked);
+        let off = Vec3::new(project(b.x)?, 0, project(b.z)?);
+        let in_line = (to.0.plus(off).map_err(pose)?, to.1);
+        let square = Vec3::new(from.0.x, to.0.y, from.0.z);
+        let square = (square.minus(off).map_err(pose)?, to.1);
+        let lined = |via, unfed: &mut Option<Unfed>| {
+            out_of_reach(carriers, via)?;
+            for leg in [[from, via], [via, to]] {
+                if let Err(blocked) = (feed.clear)(t, leg[0], leg[1]) {
+                    *unfed = (blocked.name == WAY_BLOCKED).then_some(Unfed::Load(leg));
+                    return Err(blocked);
+                }
             }
-        }
+            Ok(())
+        };
+        via = match lined(in_line, unfed) {
+            Ok(()) => in_line,
+            // Neither: refused for the first, as a put with no such way always was.
+            Err(first) => match lined(square, &mut None) {
+                Ok(()) => {
+                    *unfed = None;
+                    square
+                }
+                Err(_) => return Err(first),
+            },
+        };
         // Translation uses its full 3D displacement. Rotation alone still takes
         // the existing minimum set-in time; it cannot become an instantaneous turn.
         rise = if from == via {
@@ -6650,6 +6667,75 @@ mod tests {
             "{along:?}"
         );
         assert_eq!(at(0).position, Vec3::ZERO);
+    }
+
+    /// #8550: a part that fits exactly between two others, held a little to one side of its place: neither the straight
+    /// way in nor one along its own length is clear, so it is brought square before its place first and goes in
+    /// sideways. Where that is no way either, the refusal is the one it had: the way along its length.
+    #[test]
+    fn a_part_that_fits_exactly_is_brought_square_before_its_place() {
+        let c = |n, z: i64| Carrier {
+            hands: None,
+            body: Id::new(replica::ids::Scope([1; 16]), n).expect("an id"),
+            feet: Vec3::new(-2_000_000, 0, z),
+            reach: 2_060_000,
+            grip: Vec3::new(0, 0, z),
+        };
+        let crew = [c(1, 1_197_000), c(2, -1_197_000)];
+        // Its length lies along z (a quarter turn); it is held 1.96 m off and 91 mm to one side.
+        let turn = Quat::new(759_250_125, 0, 759_250_125, 0).expect("a turn");
+        let from = (Vec3::new(-1_961_000, HEIGHT, 91_000), turn);
+        let to = (Vec3::new(0, 500_000, 0), turn);
+        // What stands at its two ends reaches 63 mm out of its place, with no play.
+        let between_two = |_: &(), a: (Vec3, Quat), b: (Vec3, Quat)| {
+            let n = 1_000;
+            let met = (0..=n).any(|k| {
+                let p = between(a, b, (0, n), k).unwrap().0;
+                p.x > -63_000 && p.z != 0
+            });
+            match met {
+                true => Err(refusal(WAY_BLOCKED, "an end")),
+                false => Ok(()),
+            }
+        };
+        let feed = Feed {
+            most: 3_720_000,
+            half_length: 1_410_000,
+            place: 1_697_000,
+            clear: &between_two,
+            straight: &between_two,
+            planned: &|_, _, _, _| None,
+            meets: &|_, _, _| false,
+            bears: &|_, _| true,
+            walk: &|_, _, _, _| true,
+            radius: &|_| sim::ground::HUMAN_RADIUS,
+            reads: &|_| UNREAD,
+        };
+        let f = fed(&(), &crew, from, to, &feed).expect("brought square");
+        let square = Vec3::new(-1_961_000, 500_000, 0);
+        assert!(dist(f.via.0, square) < 1_000, "{:?}", f.via.0);
+        assert_eq!(f.via.1, turn);
+        // From the line of its place it keeps the way it had: raised or lowered where it is, then slid in.
+        let straight = (Vec3::new(-1_961_000, HEIGHT, 0), turn);
+        let f = fed(&(), &crew, straight, to, &feed).expect("straight in");
+        assert_eq!(f.via.0, square);
+        // Its place shut: refused as before, for the way along its own length, whose turn its crew cannot reach.
+        let shut = |_: &(), _: (Vec3, Quat), b: (Vec3, Quat)| match b == to {
+            true => Err(refusal(WAY_BLOCKED, "shut")),
+            false => Ok(()),
+        };
+        let r = fed(
+            &(),
+            &crew,
+            from,
+            to,
+            &Feed {
+                clear: &shut,
+                ..feed
+            },
+        )
+        .expect_err("shut");
+        assert_eq!(r.name, "part.out-of-reach");
     }
 
     /// FOR-FABLE 6: a 2x4 fed west over a beam, its crew in line east of the bay. It is raised, then slid; the carrier

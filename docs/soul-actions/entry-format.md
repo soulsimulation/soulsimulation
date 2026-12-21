@@ -324,7 +324,8 @@ standing reach above its feet. No carrier is exempt, at any step:
   it will rest on. The world first tries raising it straight up to the slot's height, then sliding it level to the
   slot, over the top of the near beam and onto both. An admitted feed keeps that complete plan. If either load sweep
   is blocked, it tries one first leg that also aligns the node's position and turn to the slot's lengthwise line at
-  its current longitudinal position, then slides level along that line. The first leg takes time even when it only
+  its current longitudinal position, then slides level along that line. If that is no way in either, it tries one
+  that brings the part square before the slot and slides it in sideways (a part that fits exactly between two others). The first leg takes time even when it only
   turns, and both hands of every carrier remain within reach while the carriers stand. A reach, support or
   carrier-walk refusal does not select another path. Both legs are checked against everything fixed on the ground at the part's own
   height before anyone moves (`part.way-blocked`, naming where and what; sliding on a top is not meeting it). The
