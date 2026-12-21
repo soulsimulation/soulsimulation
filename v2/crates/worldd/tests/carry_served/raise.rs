@@ -379,7 +379,13 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
                 phases(&dir, carry)
             );
             assert_eq!(g.last(), Some(&("souls:raise".to_owned(), 2)), "{g:?}");
-            assert!(g.iter().all(|g| g.0 != "souls:released"), "{g:?}");
+            // (The carry that brought the upright here let go before the raise began.)
+            assert!(
+                g.iter()
+                    .skip_while(|g| g.0 != "souls:raise")
+                    .all(|g| g.0 != "souls:released"),
+                "{g:?}"
+            );
             assert!(
                 phases(&dir, carry)
                     .iter()
@@ -452,8 +458,12 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
             g.last().map(|g| g.0.clone()),
             Some("souls:released".to_owned())
         );
+        // (Counted from the raise: the carry that brought the upright here let go before it began.)
         assert_eq!(
-            g.iter().filter(|g| g.0 == "souls:released").count(),
+            g.iter()
+                .skip_while(|g| g.0 != "souls:raise")
+                .filter(|g| g.0 == "souls:released")
+                .count(),
             1,
             "{g:?}"
         );
