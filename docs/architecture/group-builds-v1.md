@@ -44,6 +44,10 @@ leader cannot walk its lifted part on says so on the build within 10 s, and afte
 and passes its place over. A walk held up is asked again from where the crew stands; when that is the same walk, held up by what
 does not leave by itself (a seated part, another floor, one of the crew), it is given up; held up by a body that is not of the crew, the crew holds up to 10 s and walks on
 once that body has gone by.
+A lift that has begun and that a body then holds says whose body it is after 5 s, and is counted as a refused put is
+(#9219): after a minute the world ends the lift, the part goes back down where it was taken up, its place is passed over
+until that body has moved, and the build goes on elsewhere. While someone stands where it would come down, the crew
+holds it and the build names them. An ordinary carry says whom its lift waits for and keeps its part.
 The exact policy boundary, affected files and estimate must amend the task before implementation; this contract
 prescribes no new policy field or API.
 

@@ -645,7 +645,8 @@ impl sim::controller::Joint for CarryJoint<'_> {
             .map(|m| m.body)
             .chain(carry.sides.iter().map(|s| s.0));
         if !carry_room::avoids(&self.loads, key, self.live, controller, path, crew) {
-            lift_held(&mut e.lift_holds, key, at);
+            // Another crew's load, no body of its own to name.
+            lift_held(&mut e.lift_holds, key, None, at);
             carry.hold_lift(at);
             return false;
         }
@@ -703,7 +704,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 .node_at(f, k)
                 .and_then(|node| carry.step_samples(at, node))
         });
-        if !carry_room::clear(
+        if let Err(by) = carry_room::met(
             self.live,
             controller,
             path,
@@ -713,7 +714,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
             (&e.loads, &e.grips),
             places_at,
         ) {
-            lift_held(&mut e.lift_holds, key, at);
+            lift_held(&mut e.lift_holds, key, by, at);
             carry.hold_lift(at);
             return false;
         }
@@ -906,7 +907,7 @@ pub struct Engine {
     /// then, and where: its place is tried again once that body has moved.
     led_near: BTreeMap<Id, Option<(Id, Vec3)>>,
     /// #9201: each carry whose begun lift a body holds: since when, and the last tick it was held at.
-    lift_holds: BTreeMap<Id, (Micros, Micros)>,
+    lift_holds: LiftHolds,
     /// The last reported reason a joined build waits, cleared when it changes.
     build_waits: BTreeMap<Id, steps::BuildWait>,
     /// The active ordinary place walk that clears a joined crew's loaded approach.
@@ -1869,20 +1870,24 @@ fn walks_beside(fx: &sim::activity::carry::Fixed, a: Vec3, b: Vec3, radius: i64)
     })
 }
 
-/// The radius of `body`'s size class, mm, as the controller has its build (#7584): what a seating's check, a step aside
-/// and a walk beside a part judge it by, as the walkers' map cuts round its class; standard for one with no build.
-/// #9201: carry `crew`'s begun lift is held by a body at `at`: one wait while it is held tick after tick.
-fn lift_held(holds: &mut BTreeMap<Id, (Micros, Micros)>, crew: Id, at: Micros) {
-    let h = holds.entry(crew).or_insert((at, at));
+/// #9201: carry `crew`'s begun lift is held at `at`, by body `by` when that is known: one wait while it is held tick
+/// after tick.
+fn lift_held(holds: &mut LiftHolds, crew: Id, by: Option<Id>, at: Micros) {
+    let h = holds.entry(crew).or_insert((at, at, by));
     if at - h.1 > LIFT_HELD_GAP {
         h.0 = at;
     }
-    h.1 = at;
+    (h.1, h.2) = (at, by);
 }
+
+/// Each crew whose begun lift is held: since when, when it last was, and by which body.
+type LiftHolds = BTreeMap<Id, (Micros, Micros, Option<Id>)>;
 
 /// A lift held again within this much world time is the same wait, µs.
 const LIFT_HELD_GAP: Micros = 500_000;
 
+/// The radius of `body`'s size class, mm, as the controller has its build (#7584): what a seating's check, a step aside
+/// and a walk beside a part judge it by, as the walkers' map cuts round its class; standard for one with no build.
 fn class_radius(c: &Controller, body: Id) -> i64 {
     body_class(c, body).radius_mm()
 }
@@ -6183,15 +6188,46 @@ impl Engine {
         Ok(())
     }
 
+    /// The body that holds carry `crew`'s begun lift, when it is known (#9219).
+    pub(super) fn lift_held_by(&self, crew: Id) -> Option<Id> {
+        self.lift_holds.get(&crew)?.2
+    }
+
     /// #9201: for how long a body has held carry `crew`'s begun lift, when one holds it now.
     pub(super) fn lift_held_for(&self, crew: Id, now: Micros) -> Option<Micros> {
-        let (since, last) = *self.lift_holds.get(&crew)?;
+        let (since, last, _) = *self.lift_holds.get(&crew)?;
         // Broken off already (its landing judged, or waiting for its commit), it is held no more.
         (self.carries.get(&crew).is_some_and(Carry::lifting)
             && !self.judging(crew, now)
             && !self.carry_landings.contains_key(&crew)
             && now - last <= LIFT_HELD_GAP)
             .then_some(now - since)
+    }
+
+    /// #9219: ends carry `crew`'s begun lift, held for `why`: broken off as every break-off of the world is
+    /// ([`Engine::kept_over`]), so its load goes down where it was taken up, never onto a body. While one stands there it
+    /// is kept, the lift over, and goes down once that ground is clear.
+    pub(super) fn end_lift(&mut self, c: &Controller, tree: &mut Tree, crew: Id, now: Micros) {
+        let why = "souls:lift-held";
+        let world = (now, Actor::World, Cause::World);
+        let Some(carry) = self.carries.remove(&crew) else {
+            return;
+        };
+        let Some(mut carry) = self.kept_over(c, tree, carry, None, why, world) else {
+            return;
+        };
+        if let Err(r) = self.broke_off(&mut carry, tree, now, None, why, None) {
+            eprintln!("worldd: a held lift was not set down: {r}");
+        }
+        self.carries.insert(crew, carry);
+        self.collect(None);
+    }
+
+    /// The bodies kept off a crew whose load is kept held, as they stand where it would come down (#9219): none while its
+    /// landing is judged.
+    pub(super) fn kept_from(&self, crew: Id) -> Option<BTreeSet<Id>> {
+        self.kept.get(&crew)?;
+        Some(self.waiting_said.get(&crew).cloned().unwrap_or_default())
     }
 
     /// The bodies outside `activity`'s crew standing where its load would rest if member `body` left now (#7250): its
@@ -7500,29 +7536,32 @@ impl Engine {
                     let places_at = &*places_at
                         .get_or_insert_with(|| carry_room::places_at(tr, c, Some(&*points), now));
                     let done = match self.fixed.get(&carry.ground) {
-                        // A new lift, or a tick without controller motion, can still move material.
-                        Some(_)
-                            if carry
+                        Some((_, _, g, _)) => {
+                            // A new lift, or a tick without controller motion, can still move material.
+                            let next = carry
                                 .node_at(f, k)
-                                .and_then(|node| carry.step_samples(now, node))
-                                .is_ok_and(|s| {
-                                    !carry_room::clear(
-                                        tr,
-                                        c,
-                                        &|id| Some([*c.body(id)?; 2]),
-                                        carry,
-                                        ends,
-                                        Some(&s),
-                                        (&self.loads, &self.grips),
-                                        places_at,
-                                    )
-                                }) =>
-                        {
-                            lift_held(&mut self.lift_holds, activity, now);
-                            carry.hold_lift(now);
-                            Ok(())
+                                .and_then(|node| carry.step_samples(now, node));
+                            let met = next.map_or(Ok(()), |s| {
+                                carry_room::met(
+                                    tr,
+                                    c,
+                                    &|id| Some([*c.body(id)?; 2]),
+                                    carry,
+                                    ends,
+                                    Some(&s),
+                                    (&self.loads, &self.grips),
+                                    places_at,
+                                )
+                            });
+                            match met {
+                                Ok(()) => carry.step(tr, now, f, k, g),
+                                Err(by) => {
+                                    lift_held(&mut self.lift_holds, activity, by, now);
+                                    carry.hold_lift(now);
+                                    Ok(())
+                                }
+                            }
                         }
-                        Some((_, _, g, _)) => carry.step(tr, now, f, k, g),
                         None => Err(refusal("carry-geometry", show(carry.ground))),
                     };
                     match done {
@@ -7548,13 +7587,16 @@ impl Engine {
                 // with the interval from the lift's start to this first blocked write.
                 if let Some(start) = carry.lift_wait() {
                     self.activities.next = tr.next();
-                    if let Err(r) = self.activities.carry_track(
+                    // #9219: naming the body, as the world shows it.
+                    let by = self.lift_holds.get(&activity).and_then(|h| h.2);
+                    let by = by.map(|id| shown_as(tr, Some(&self.closed), id));
+                    if let Err(r) = self.activities.carry_track_naming(
                         tr,
                         activity,
                         board,
                         "souls:lift-waiting",
                         (start, now),
-                        Some("souls:body-in-way"),
+                        (Some("souls:body-in-way"), by),
                         (now, Actor::World, Cause::World),
                     ) {
                         eprintln!("worldd: a lift's wait was not said: {r}");

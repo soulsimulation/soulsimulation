@@ -1062,28 +1062,8 @@ impl Engine {
             }
             let c = &b.runner.controller;
             if child.is_some_and(|a| self.working(c, a, now)) {
-                // #9201: a begun lift a body holds is said on the build too, past [`SETTLING_SAID`]; no fact stated,
-                // the carry's own word says the same (`souls:lift-waiting`).
-                if let Some(a) = child
-                    && self
-                        .lift_held_for(a, now)
-                        .is_some_and(|t| t >= SETTLING_SAID)
-                {
-                    let part = self.carries.get(&a).map_or(a, |k| k.board);
-                    let held = refusal(
-                        "member.lift-held",
-                        format!(
-                            "{}'s lift of {} waits for a body to stand clear of it",
-                            show(a),
-                            show(part)
-                        ),
-                    );
-                    self.build_wait(
-                        &mut tree,
-                        activity,
-                        Some(BuildWait::Refused(held, None)),
-                        now,
-                    );
+                if let Some(a) = child {
+                    self.lift_waits(&mut tree, c, (activity, a), now);
                 }
                 continue;
             }
@@ -1261,7 +1241,8 @@ impl Engine {
             let short = child
                 .and_then(|a| self.asm.as_ref()?.short(a))
                 .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested))
-                .or(led.map(|r| BuildWait::Refused(r, None)));
+                .or(led.map(|r| BuildWait::Refused(r, None)))
+                .or_else(|| self.kept_lift(&tree, (activity, child?)).flatten());
             self.build_wait(&mut tree, activity, short, now);
             for (m, (node, point, facing)) in free.iter().zip(places) {
                 let key = (activity, m.body);
@@ -1968,6 +1949,106 @@ impl Engine {
             }
             false
         });
+    }
+
+    /// Crew `crew` of build `parent` lifts its part, or its part goes down. A lift a body holds is said on the build past
+    /// [`SETTLING_SAID`], naming the body (#9201), and is counted as a put refused for one is, in the same count (#9219,
+    /// [`crate::assembly::Assembly::stalls`]): held for that long, the world ends it, the part goes down where it was
+    /// taken up and its place is passed over until that body has moved. A lift that goes on ends the count, so one held
+    /// by whoever only goes by costs nothing. An ordinary carry is never ended here: it is no build's.
+    fn lift_waits(
+        &mut self,
+        tree: &mut Tree,
+        c: &Controller,
+        (parent, crew): (Id, Id),
+        now: Micros,
+    ) {
+        use crate::assembly::{STALLED_CLEARABLE, Stall};
+        // A lift ended already whose part cannot go down yet: its carry is still on the lift's track.
+        if let Some(kept) = self.kept_lift(tree, (parent, crew)) {
+            if kept.is_some() {
+                self.build_wait(tree, parent, kept, now);
+            }
+            return;
+        }
+        let Some(held) = self.lift_held_for(crew, now) else {
+            if self.carries.get(&crew).is_some_and(Carry::lifting)
+                && let Some(asm) = self.asm.as_mut()
+            {
+                asm.unstalled(crew);
+            }
+            return;
+        };
+        let part = self.carries.get(&crew).map_or(crew, |k| k.board);
+        let by = self.lift_held_by(crew);
+        let members = self.activities.members(parent).unwrap_or_default();
+        let member = members.iter().any(|m| Some(m.body) == by);
+        let joins = members.iter().map(|m| m.intent).collect();
+        let why = |words: &dyn Fn(String) -> String| {
+            let name = "member.lift-held";
+            match by {
+                Some(by) => crate::assembly::in_the_way(name, tree, &self.closed, by, words),
+                None => refusal(name, words("something".to_owned())).into(),
+            }
+        };
+        let (crew_id, part) = (show(crew), show(part));
+        let ended = why(&|who| {
+            let s = held / 1_000_000;
+            format!("{crew_id}'s lift of {part} was held by {who} for {s} s and is set down again")
+        });
+        let waits = why(&|who| {
+            let next = match by {
+                Some(_) if !member => format!(" Next, {who} moves away."),
+                _ => String::new(),
+            };
+            format!("{crew_id}'s lift of {part} waits for {who} to stand clear of it.{next}")
+        });
+        let cause = match by {
+            Some(_) => Stall::Body,
+            None => Stall::Unstated,
+        };
+        let goal = goal_of(tree, crew);
+        let Some(asm) = self.asm.as_mut() else { return };
+        // The part has not left where it lay, so it has no distance from its place.
+        let up = asm.stalls(crew, now, (cause, STALLED_CLEARABLE), i64::MAX, 0);
+        if up && let Some(place) = goal {
+            // As for a put (#8717 part 2): one of the build's own members is not waited for.
+            let stood = by
+                .filter(|_| !member)
+                .and_then(|id| c.body(id))
+                .map(|m| m.pose.position);
+            let tested = ended.tested;
+            asm.unstalled(crew);
+            let said = asm.skip(tree, place, ended, joins, stood, now);
+            self.end_lift(c, tree, crew, now);
+            self.build_wait(tree, parent, Some(BuildWait::Refused(said, tested)), now);
+        } else if held >= SETTLING_SAID {
+            let wait = BuildWait::Refused(waits.refusal, waits.tested);
+            self.build_wait(tree, parent, Some(wait), now);
+        }
+    }
+
+    /// What build `parent` says while its crew `crew`, its carry broken off, still holds its part (#9219): who stands
+    /// where the part would come down. None when the crew is not kept so; nothing to say while its landing is judged.
+    fn kept_lift(&self, tree: &Tree, (parent, crew): (Id, Id)) -> Option<Option<BuildWait>> {
+        let on = self.kept_from(crew)?.first().copied();
+        let part = self.carries.get(&crew).map_or(crew, |k| k.board);
+        let members = self.activities.members(parent).unwrap_or_default();
+        Some(on.map(|on| {
+            let name = replica::edit::BURIES;
+            let said = crate::assembly::in_the_way(name, tree, &self.closed, on, |who| {
+                let next = match members.iter().any(|m| m.body == on) {
+                    true => String::new(),
+                    false => format!(" Next, {who} moves away."),
+                };
+                format!(
+                    "{} still holds {}: set down here, it would come to rest on {who} or shut {who} in.{next}",
+                    show(crew),
+                    show(part)
+                )
+            });
+            BuildWait::Refused(said.refusal, said.tested)
+        }))
     }
 
     /// A refused step of build `activity` as its wait (#8717): with what it was tested against, when one of the
@@ -4274,6 +4355,51 @@ fn an_activity_nodes_fields_each_take_their_own_number_with_the_worlds_own() {
     let mut seen = std::collections::BTreeSet::new();
     let twice: Vec<u64> = all.iter().copied().filter(|f| !seen.insert(*f)).collect();
     assert_eq!(twice, Vec::<u64>::new(), "{all:?}");
+}
+
+#[cfg(test)]
+mod kept_lift_tests {
+    use super::*;
+    use replica::ids::Scope;
+
+    /// #9219: a crew whose held lift was ended and whose part cannot go down says on its build who stands where the part
+    /// would rest, not whose body held the lift; nothing while that landing is being judged; a crew not kept says
+    /// neither.
+    #[test]
+    fn a_crew_that_cannot_put_its_part_down_says_who_stands_where_it_would_rest() {
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let (parent, crew, under, holder) = (id(2), id(3), id(4), id(5));
+        let tree = Tree::start(id(1), Name::new("souls:place").unwrap());
+        let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
+        let rules = replica::tree::Rules {
+            kinds: BTreeMap::new(),
+            souls: BTreeSet::new(),
+            audiences: BTreeMap::new(),
+            plain: Default::default(),
+            lends: Default::default(),
+        };
+        let header = replica::effects::Header::read(&fixture).unwrap();
+        let mut e = Engine::new(header, rules, Vec::new(), Scope([8; 16]));
+        e.lift_holds.insert(crew, (0, 1, Some(holder)));
+        assert!(
+            e.kept_lift(&tree, (parent, crew)).is_none(),
+            "its lift waits"
+        );
+        e.kept.insert(crew, ("souls:lift-held", None));
+        assert!(
+            matches!(e.kept_lift(&tree, (parent, crew)), Some(None)),
+            "its landing is judged"
+        );
+        e.waiting_said.insert(crew, BTreeSet::from([under]));
+        let Some(Some(BuildWait::Refused(r, tested))) = e.kept_lift(&tree, (parent, crew)) else {
+            panic!("it says so")
+        };
+        assert_eq!(tested, Some(sim::activity::Tested::Body(under)));
+        assert_eq!(
+            r.detail,
+            "07:3 still holds 07:3: set down here, it would come to rest on 07:4 or shut 07:4 in. Next, 07:4 moves away."
+        );
+    }
 }
 
 #[cfg(test)]
