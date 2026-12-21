@@ -285,8 +285,11 @@ pub struct Seated {
 }
 
 /// The parts seated on `ground` ([`Seated`]): every node riding a slot its parent gives a point for, not carried and
-/// with no boxes of its own or only its kind's bounds box, as a live place gives it ([`bounds_box`], #6022), whose
-/// kind `loads` states. Keep low boxes too, as the load can hang below its carriers’ walking height.
+/// whose kind `loads` states: that join makes it a seated part, whatever its boxes (#8550). It is read by the boxes it
+/// records (a live place gives it one, #6022), which stay its own when its kind changes size, and by its kind's bounds
+/// where it records none; an empty list says it has none. Of a part of several boxes only those lower than a step count
+/// (a frame's posts stand in the walkers' own ground). Keep low boxes too, as the load can hang below its carriers’
+/// walking height.
 fn seated(
     tree: &Tree,
     loads: &BTreeMap<String, Load>,
@@ -317,34 +320,42 @@ fn seated(
             let Some(l) = loads.for_kind(n.kind().as_str()) else {
                 continue;
             };
-            // A part placed live keeps its kind's bounds box as its boxes (#6022): still a seated part here, so a
-            // crew walk is held up before it. Any other boxes (an empty list, a creator's thin box) mean what they say.
-            if n.fields().get(&F_SOLIDS).is_some_and(|s| !bounds_box(s, l)) {
-                continue;
-            }
             let x = xform_to(tree, c, gh)?;
-            let (m, e) = (l.middle, l.half);
-            let corner = |sx: i64, sz: i64| {
-                x.point(Vec3::new(m.x + sx * e.x, m.y, m.z + sz * e.z))
-                    .map(|p| [p.x, p.z])
-                    .map_err(|e| format!("{e:?}"))
-            };
-            let q = [
-                corner(1, 1)?,
-                corner(1, -1)?,
-                corner(-1, -1)?,
-                corner(-1, 1)?,
-            ];
-            let mid = x.point(m).map_err(|e| format!("{e:?}"))?;
-            let (y0, y1) = (mid.y - e.y, mid.y + e.y);
-            // #8766: on a floor, from the floor's own surface, as its fixed geometry is ([`Fixed::level`]).
-            let g = level.unwrap_or_else(|| Terrain::ground(terrain.as_ref(), mid.x, mid.z, y0));
-            if y1 <= g {
-                continue;
+            let boxes: Vec<(sim::activity::carry::Quad, [i64; 2])> =
+                if n.fields().contains_key(&F_SOLIDS) {
+                    let own = replica::kinds::solid::now(n.fields(), x.pos, x.rot)?;
+                    let one = own.len() == 1;
+                    own.into_iter()
+                        .filter(|b| one || b.y1 - b.y0 < replica::kinds::place::FLAT * 1000)
+                        .map(|b| (b.ring, [b.y0, b.y1]))
+                        .collect()
+                } else {
+                    let (m, e) = (l.middle, l.half);
+                    let corner = |sx: i64, sz: i64| {
+                        x.point(Vec3::new(m.x + sx * e.x, m.y, m.z + sz * e.z))
+                            .map(|p| [p.x, p.z])
+                            .map_err(|e| format!("{e:?}"))
+                    };
+                    let q = [
+                        corner(1, 1)?,
+                        corner(1, -1)?,
+                        corner(-1, -1)?,
+                        corner(-1, 1)?,
+                    ];
+                    let mid = x.point(m).map_err(|e| format!("{e:?}"))?.y;
+                    vec![(q, [mid - e.y, mid + e.y])]
+                };
+            for (q, [y0, y1]) in boxes {
+                // #8766: on a floor, from the floor's own surface, as its fixed geometry is ([`Fixed::level`]).
+                let [mx, mz] = [0, 1].map(|k| q.iter().map(|p| p[k]).sum::<i64>() / 4);
+                let g = level.unwrap_or_else(|| Terrain::ground(terrain.as_ref(), mx, mz, y0));
+                if y1 <= g {
+                    continue;
+                }
+                quads.push(q);
+                heights.push([y0 - g, y1 - g]);
+                parts.push((n.id(), holder, [y0, y1]));
             }
-            quads.push(q);
-            heights.push([y0 - g, y1 - g]);
-            parts.push((n.id(), holder, [y0, y1]));
         }
     }
     Ok(Seated {
@@ -353,29 +364,18 @@ fn seated(
     })
 }
 
-/// Whether a node's boxes (field 12's rows, `[cx, cz, hx, hz, yaw, y0, y1]` mm) are exactly its kind's bounds box, the
-/// one row a creator's live place adds for a thin load (`sim::ground::scene::solids_for_entry`, #6022):
-/// `[0, 0, w/2, d/2, 0, 0, h]` of `load`'s bounds. Used by [`seated`] alone.
-fn bounds_box(solids: &Value, load: &Load) -> bool {
-    let Value::Array(rows) = solids else {
-        return false;
-    };
-    let mm = |v: &Value| match v {
-        Value::Uint(u) => i64::try_from(*u).ok(),
-        Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n),
-        _ => None,
-    };
-    let want = [
-        0,
-        0,
-        load.half.x / 1000,
-        load.half.z / 1000,
-        0,
-        0,
-        2 * load.half.y / 1000,
-    ];
-    matches!(&rows[..], [Value::Array(r)] if r.len() == 7
-        && r.iter().zip(want).all(|(v, w)| mm(v) == Some(w)))
+impl Seated {
+    /// The part and its holder that a body of radius `r` meets as it moves from `p` to `q`: a box within a body's
+    /// height that it does not meet at `p`, or comes nearer.
+    fn met(&self, p: [i64; 2], q: [i64; 2], r: i64) -> Option<(Id, Id)> {
+        let band = [sim::ground::BODY_LOW * 1000, sim::ground::BODY_HIGH * 1000];
+        let boxes = self.fixed.quads.iter().zip(&self.fixed.heights);
+        boxes.zip(&self.parts).find_map(|((quad, [lo, hi]), part)| {
+            let (dp, dq) = (quad_distance(quad, p), quad_distance(quad, q));
+            let meets = *lo < band[1] && *hi > band[0] && dq < r && (dp >= r || dq < dp);
+            meets.then_some((part.0, part.1))
+        })
+    }
 }
 
 /// `fixed` with the boxes of the parts seated on its ground (#5571): what a carried load must not meet.
@@ -12534,7 +12534,6 @@ impl Engine {
                 _ => led.goal.map(|g| [g.x, g.z]),
             }
         };
-        let band = [sim::ground::BODY_LOW * 1000, sim::ground::BODY_HIGH * 1000];
         for (k, m) in members.iter().enumerate() {
             let body = c.body(m.body)?;
             let r = class_radius(c, m.body) * 1000;
@@ -12567,16 +12566,8 @@ impl Engine {
                 continue;
             }
             let q = [p[0] + ahead[0] as i64, p[1] + ahead[1] as i64];
-            for (n, quad) in seated.fixed.quads.iter().enumerate() {
-                let [lo, hi] = seated.fixed.heights[n];
-                if !(lo < band[1] && hi > band[0]) {
-                    continue;
-                }
-                let (dp, dq) = (quad_distance(quad, p), quad_distance(quad, q));
-                if dq < r && (dp >= r || dq < dp) {
-                    let (part, holder, _) = seated.parts[n];
-                    return Some((m.body, part, holder));
-                }
+            if let Some((part, holder)) = seated.met(p, q, r) {
+                return Some((m.body, part, holder));
             }
         }
         None
@@ -14115,46 +14106,6 @@ mod aside_tests {
     }
 }
 
-#[cfg(test)]
-mod bounds_box_tests {
-    use super::*;
-
-    /// #6022: a rack beam seated live carries its bounds box (`[[0, 0, 25, 1371, 0, 0, 102]]`), and only that makes
-    /// [`seated`] read it by its kind's bounds. A thin box a creator gives (half its length) means what it says, and
-    /// so does an empty list.
-    #[test]
-    fn only_the_bounds_box_a_live_place_gives_is_read_by_the_kinds_bounds() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../content/kinds/construction/rack_beam.json");
-        let entry = replica::rules::json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let load = Load::of(&entry).unwrap();
-        let rows = |r: &[[u64; 7]]| {
-            Value::Array(
-                r.iter()
-                    .map(|r| Value::Array(r.iter().map(|n| Value::Uint(*n)).collect()))
-                    .collect(),
-            )
-        };
-        let live = sim::ground::scene::solids_for_entry(&entry)
-            .unwrap()
-            .unwrap();
-        assert_eq!(live, rows(&[[0, 0, 25, 1371, 0, 0, 102]]));
-        assert!(bounds_box(&live, &load), "the box a live place gives");
-        assert!(
-            !bounds_box(&rows(&[[0, 0, 25, 500, 0, 0, 102]]), &load),
-            "a creator's thin box"
-        );
-        assert!(!bounds_box(&rows(&[]), &load), "an empty list");
-        assert!(
-            !bounds_box(
-                &rows(&[[0, 0, 25, 1371, 0, 0, 102], [0, 0, 25, 1371, 0, 0, 102]]),
-                &load
-            ),
-            "two boxes"
-        );
-    }
-}
-
 /// Why the world takes a Soul out of an activity ([`Engine::leave_for_world`]).
 #[derive(Clone, Copy)]
 enum WorldLeave {
@@ -14924,6 +14875,69 @@ mod seated_floor_tests {
                 .heights
                 .contains(&[UP + 850_000, UP + 950_000])
         );
+    }
+
+    /// #8550: a part joined to its holder is met by a carrier's body whatever box it records: its kind's bounds, those
+    /// its kind had before it changed size, a creator's own, or none. It is met where its own box is. One that records
+    /// an empty list has no box, and of one of several boxes a tall one is left to the walkers' ground.
+    #[test]
+    fn a_seated_part_whose_recorded_box_is_not_its_kinds_is_still_met_by_a_carriers_body() {
+        let met = |solids: Option<&str>| {
+            let with = solids.map(|s| format!(r#""solids": {s}, "name": "part""#));
+            let facts = FACTS.replace(
+                r#""name": "part""#,
+                &with.unwrap_or(r#""name": "part""#.into()),
+            );
+            let im = import_eden::load(&facts).unwrap();
+            let (tree, upper) = (&im.tree, im.nodes["e_hall/floor-1"]);
+            let part = im.nodes["e_part"];
+            // Its holder is the topmost thing on the floor that holds it: the stand's room.
+            let up = |n: Id| {
+                tree.node(tree.handle(n).unwrap())
+                    .unwrap()
+                    .parent()
+                    .unwrap()
+            };
+            let room = up(im.nodes["e_stand"]);
+            assert_eq!(up(room), upper);
+            let node = tree.node(tree.handle(part).unwrap()).unwrap();
+            let kind = node.kind();
+            let load = Load {
+                half: Vec3::new(1_000_000, 50_000, 50_000),
+                ..Load::board()
+            };
+            let loads = BTreeMap::from([(plain(kind.as_str()).to_owned(), load)]);
+            let s = fixed_seated(tree, &loads, upper).unwrap().1;
+            // A body of radius 0.25 m walks at the part's middle, and at a point 0.8 m along it, from a metre south.
+            [3_000_000, 3_800_000].map(|x| {
+                let got = s.met([x, 2_000_000], [x, 2_800_000], 250_000);
+                assert!(got.is_none_or(|g| g == (part, room)), "{got:?}");
+                got.is_some()
+            })
+        };
+        assert_eq!(
+            met(None),
+            [true, true],
+            "no box recorded: its kind's bounds"
+        );
+        assert_eq!(
+            met(Some("[[0, 0, 1000, 50, 0, 0, 100]]")),
+            [true, true],
+            "its kind's"
+        );
+        assert_eq!(
+            met(Some("[[0, 0, 961, 50, 0, 0, 100]]")),
+            [true, true],
+            "its kind's before"
+        );
+        assert_eq!(
+            met(Some("[[0, 0, 300, 50, 0, 0, 100]]")),
+            [true, false],
+            "a creator's own"
+        );
+        assert_eq!(met(Some("[]")), [false, false], "none");
+        let two = "[[0, 0, 300, 50, 0, 0, 100], [800, 0, 50, 50, 0, 0, 900]]";
+        assert_eq!(met(Some(two)), [true, false], "a low box and a tall one");
     }
 }
 
