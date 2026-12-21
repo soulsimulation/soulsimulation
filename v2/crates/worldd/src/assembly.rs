@@ -5383,7 +5383,15 @@ impl Assembly {
         }
         (s.paused, s.paused_by, s.blocked, s.halted) = (None, None, None, false);
         s.checked = (now, here);
-        let out = (s.ground, s.by, s.due, s.walks.clone());
+        // A turn during the slide restarts its walkers here, from their current feet.
+        // Before the slide, leave them to slides() at its recorded start. Never start both.
+        s.walked = s.via.is_some_and(|(_, at)| at <= now);
+        let walks = if s.walked {
+            s.walks.clone()
+        } else {
+            Vec::new()
+        };
+        let out = (s.ground, s.by, s.due, walks);
         self.setting.insert(activity, s);
         Some(out)
     }

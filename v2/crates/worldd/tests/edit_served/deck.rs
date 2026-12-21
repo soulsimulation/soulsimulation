@@ -1269,6 +1269,75 @@ fn a_part_fed_out_whose_due_carrier_asks_to_walk_off_is_refused_and_the_part_com
     k.leave(due, c);
 }
 
+/// Once the 2x4's middle is past the near beam, setting it down would leave it overhanging
+/// a single support. Block the walker there. The part must return along its track, restore
+/// both joints and free the crew, even when the obstruction stays (#7793).
+#[test]
+fn i7793_a_blocked_part_past_its_support_goes_back_into_its_seat() {
+    let mut k = Bay::serve_env("deck-fed-back-in", 4, true, &[("WORLDD_WAY_REFUSES", "1")]);
+    let (j, dz, seat, (hx, hz)) = fed_in(&mut k);
+    k.walk(&[(0, Bay::at(hx + 900, hz - 1_300))], "beside the feed");
+    let high = k.high;
+    let (mut k, c, j, before, _) = fed_out_from_there(k, j, dz, seat, high, FED_HALF);
+    let (walker, due) = walker_and_due(&k, c);
+    let from = std::time::Instant::now();
+    loop {
+        let samples = node_samples(&k.w, c);
+        if let Some(first) = samples.get(before)
+            && (samples.last().unwrap().x - first.x).abs() > 690_000
+        {
+            break;
+        }
+        assert!(
+            from.elapsed() < Duration::from_secs(12),
+            "still over the bay"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    k.hands[0].walk_to(k.w.ground, Bay::at(hx + 900, hz));
+    let got = socket_end(&mut k.hands[0].s);
+    assert_eq!(got.kind, 1, "the blocker arrived: {got:?}");
+    let blocked = std::time::Instant::now();
+    loop {
+        let part = where_is(&k.w, j);
+        if part == seat {
+            break;
+        }
+        let elapsed = blocked.elapsed();
+        assert_eq!(part.0, Some(c), "held until seated at {elapsed:?}");
+        assert!(
+            elapsed < Duration::from_secs(85),
+            "not seated: {:?}, last sample {:?}",
+            where_is(&k.w, j),
+            node_samples(&k.w, c).last()
+        );
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    assert!(blocked.elapsed() >= Duration::from_secs(50));
+    let track = node_samples(&k.w, c).split_off(before);
+    let first = track.first().expect("a withdrawal");
+    let far = track.iter().map(|p| (p.x - first.x).abs()).max().unwrap();
+    println!(
+        "turned back in at {far} µm, seated after {:?}",
+        blocked.elapsed()
+    );
+    assert!(
+        (632_000..1_790_000).contains(&far),
+        "beyond the near support: {far}"
+    );
+    assert!(
+        track.iter().all(|p| (p.y - first.y).abs() <= 1_000),
+        "level all the way back"
+    );
+    assert!(
+        track.windows(2).all(|p| (p[0].x - p[1].x).abs() < 100_000),
+        "no jump"
+    );
+    assert_eq!(joints_at(&k.w, j), 2, "both joins restored");
+    k.leave(walker, c);
+    k.leave(due, c);
+}
+
 /// #7793 (from the read of #9146, and the film's sheet of plywood): the one who walks a 2x4 out cannot go on, because
 /// another Soul came to stand on its way. The 2x4 waits, held, for a minute at most; then the world sets it down
 /// where it is and says why. Neither waits for the other for good, and both carriers' leaves are answered.
