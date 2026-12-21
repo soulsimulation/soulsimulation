@@ -1683,13 +1683,16 @@ fn way_is_ground(
         let at = |u: i64, v: i64| u + (i128::from(v - u) * i128::from(k) / i128::from(n)) as i64;
         floor.holds([at(a.x, b.x), at(a.z, b.z)])
     };
-    // Its ends, then ever finer between them (#9186), each step once: a way that is stopped is mostly found so in a few.
+    coarse_to_fine(n).all(holds)
+}
+
+/// Every step from 0 to `n` (1 or more) once, its ends first and then ever finer between them (#9186): a way that is
+/// stopped is mostly found so in a few.
+pub(crate) fn coarse_to_fine(n: i64) -> impl Iterator<Item = i64> {
     let strides = (0..=n.ilog2()).rev().map(|j| 1_i64 << j);
-    holds(n)
-        && holds(0)
-        && strides
-            .flat_map(|s| (s..n).step_by(2 * s as usize))
-            .all(holds)
+    [n, 0]
+        .into_iter()
+        .chain(strides.flat_map(move |s| (s..n).step_by(2 * s as usize)))
 }
 
 /// The holds said for a part being fed in or on its way back (FOR-FABLE 6): of `full`, its holds at the put, each of a

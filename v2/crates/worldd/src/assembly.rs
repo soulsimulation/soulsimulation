@@ -9505,6 +9505,16 @@ mod tests {
         }
     }
 
+    /// #9186: a way asked coarse to fine still asks every step of it, each once.
+    #[test]
+    fn a_way_asked_coarse_to_fine_misses_no_step() {
+        for n in 1..=300 {
+            let mut asked: Vec<i64> = crate::engine::coarse_to_fine(n).collect();
+            asked.sort_unstable();
+            assert_eq!(asked, (0..=n).collect::<Vec<_>>());
+        }
+    }
+
     /// #9186: a search carried over ticks tries at most [`TRIES`] places in each, ends with the answer it would have in
     /// one go whether it finds a place or none, tries nothing more while what it read stands, and begins again when
     /// that changes. One begun again in the middle, as after a restart, ends the same.
