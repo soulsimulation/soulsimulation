@@ -853,6 +853,98 @@ fn i9110_the_one_who_offered_from_afar_is_told_at_the_accept_and_the_acceptor_in
     assert_eq!(told(&k).len(), 1, "nothing more is said once it holds");
 }
 
+/// #9152: two members whose walks end in one tick both hold. Souls 5 and 6 form frame 2's hold crew from 2 m out on
+/// either side, the same way off: both are told where to stand, and no hold is written. They walk to their points at
+/// once, the same distance at the same pace. The crew's holds name both, in one write. Before, each walk's end wrote
+/// its holds on its own copy of the tree.
+#[test]
+fn i9152_two_members_whose_walks_end_together_both_hold() {
+    use sim::activity::carry::grips::{GRIPS, Holds};
+    let (mut k, _) = Bay::down_to("i9152-walk-in-two", 4);
+    let _first = k.holders(0, (2, 3));
+    let z = outside(FRAME_Z[1]);
+    k.walk(
+        &[
+            (4, Bay::at(-BESIDE - 2_000, z)),
+            (5, Bay::at(BESIDE + 2_000, z)),
+        ],
+        "Souls 5 and 6 two metres out on either side of frame 2",
+    );
+    let pair = [body_of(&k.w, k.w.souls[4]), body_of(&k.w, k.w.souls[5])];
+    let got = k.hands[4].act(
+        "activity:offer",
+        k.frames[1],
+        BTreeMap::from([
+            (1, pinned_activity(&k.w, "mars:carry_activity")),
+            (2, Value::Text(Name::new("mars:front").unwrap())),
+            (3, Value::Array(vec![pair[1].to_value()])),
+        ]),
+    );
+    let entries = got.entries.clone();
+    k.ok(got, "a holder's crew offered from afar");
+    let crew = created_by(&k.w, &entries, "mars:carry_activity@");
+    let got = k.hands[5].act("activity:accept", crew, BTreeMap::new());
+    k.ok(got, "Soul 6 accepts from afar");
+    let writes = |k: &Bay| -> Vec<Vec<Id>> {
+        logged(&k.w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&crew.to_value()))
+            .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
+            .map(|h| h.holds.iter().map(|x| x.body).collect())
+            .collect()
+    };
+    let told: Vec<(Id, Vec3)> = logged(&k.w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| {
+            ev.name.as_str() == "souls:hold-out-of-reach"
+                && ev.fields.get(&1) == Some(&crew.to_value())
+        })
+        .map(|ev| {
+            let Some(Value::Array(p)) = ev.fields.get(&5) else {
+                panic!("its point: {ev:?}")
+            };
+            let n = |v: &Value| match v {
+                Value::Uint(i) => i64::try_from(*i).unwrap(),
+                Value::Nint(i) => -i64::try_from(*i).unwrap() - 1,
+                _ => panic!("a point's number: {v:?}"),
+            };
+            assert_eq!(ev.fields.get(&6), None, "their hands are free");
+            (
+                replica::effects::read_id(&ev.fields[&3]).unwrap(),
+                v3(n(&p[0]), n(&p[1]), n(&p[2])),
+            )
+        })
+        .collect();
+    assert_eq!(told.len(), 2, "each told of itself: {told:?}");
+    assert!(
+        writes(&k).is_empty(),
+        "nobody in reach, no hold: {:?}",
+        writes(&k)
+    );
+    let to = |b: Id| told.iter().find(|t| t.0 == b).expect("told").1;
+    k.walk(
+        &[(4, to(pair[0])), (5, to(pair[1]))],
+        "both to the points the world named, at once",
+    );
+    let w = writes(&k);
+    println!("#9152 holds written as the two walked in: {w:?}");
+    let last = w.last().expect("the crew says its holds");
+    assert!(
+        pair.iter().all(|b| last.contains(b)) && last.len() == 2,
+        "both hold: {w:?}"
+    );
+    assert_eq!(
+        w.len(),
+        1,
+        "their walks ended in one tick: one write names both"
+    );
+    k.beams_off(true);
+}
+
 /// #9110: a member that accepts from afar holds nothing until its own walk ends within reach. Soul 6 accepts frame
 /// 2's hold crew from 2 m beyond where a holder stands: it is a member, no hold names it, and the world says so on
 /// the crew with the point to stand at (`souls:hold-out-of-reach`). It walks to that point: at its walk's end its
