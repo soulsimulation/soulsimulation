@@ -13,7 +13,11 @@ jobs:
       - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
       - name: Strewn yards and slopes, as written, then with the rule off
         run: |
-          run() { (cd v2 && timeout 1200 cargo test -q -p sim --release --test walkable_tops --locked -- --nocapture --test-threads=1 r2_9235 2>&1 | grep -E '^#R2|panicked|^test result|^error|^ *-->' | cut -c1-900); }
-          echo "== as written"; run || true
-          (cd v2 && python3 r2-control.py)
-          echo "== the rule off"; run || true
+          run() { (cd v2 && timeout 1200 cargo test -q -p sim --release --test walkable_tops --locked -- --nocapture --test-threads=1 $1 2>&1 | grep -E '^#R2|panicked|^test result|^error|^ *-->' | cut -c1-1500 | head -80); }
+          echo "== as written"; run r2_9235_where || true
+          for w in astray short; do
+            git checkout -q v2/crates/sim/src; (cd v2 && python3 r2-control.py $w)
+            echo "== $w"; run r2_9235_where || true; run r2_9235_past || true
+          done
+          git checkout -q v2/crates/sim/src; (cd v2 && python3 r2-control.py slope)
+          echo "== slope"; run r2_9235_on_a_slope || true

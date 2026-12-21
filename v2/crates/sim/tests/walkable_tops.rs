@@ -1559,3 +1559,25 @@ fn r2_9235_past_a_body_among_stock() {
     }
     println!("\n#R2 20 pieces and 4 bodies in the way, 80 walks: {not} not there; mean {} ticks, most {most}", sum / 80);
 }
+
+/// TRIAL (a reader's, never merged): where a walker that never arrives goes.
+#[test]
+fn r2_9235_where_it_goes() {
+    let sheet = |z: i64| Placed { name: "sheet".into(), entry: load_box("sheet", [2_440, 18, 1_220]), at: [0, z] };
+    let (mut t, ground, _) = yard(&[sheet(800), sheet(-800)], [-20_000, -20_000, 20_000, 20_000]);
+    let me = stood(&t, ground, id(2), -4_000, 0).expect("a body");
+    let mut c = Runner::new(TICK);
+    walk(&mut c, &mut t, me, SPEED, ground, Vec3::new(4_000_000, 0, 0)).expect("the walk starts");
+    let other = stood(&t, ground, id(3), -600, 0).expect("room");
+    c.add_body(common::humanoid(), other).unwrap();
+    let mut said = Vec::new();
+    for k in 0..600 {
+        if c.runs.is_empty() { said.push(format!("there at {k}")); break; }
+        c.tick(&mut t).unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+        if (k > 30 && k < 60) || k % 60 == 0 {
+            let p = c.controller.body(id(2)).unwrap().pose.position;
+            said.push(format!("{k}:{},{}", p.x / 1000, p.z / 1000));
+        }
+    }
+    println!("\n#R2 one at -600, sheets at 800: {}", said.join(" "));
+}
