@@ -204,6 +204,8 @@ struct Round {
     points: u32,
     /// Its first side was shut on the way: it goes back round by the other.
     turned: bool,
+    /// Where the walker stood as it began, and stands again when no way on is found round the body.
+    from: Vec3,
 }
 
 /// N7's walk along `legs` (planned by the world for the intent), at free speed `speed`, ticks of `tick`.
@@ -1657,7 +1659,7 @@ impl Skill for Route {
             && let Some(b) = self.retry.take()
         {
             let mut way = self.way_round(host, (p, aim), b, &near, wait, space);
-            if !wait && vr() < 7 && self.tries(b.id) < if vr() >= 2 { most() } else { 99 } {
+            if !wait && vr() != 7 && vr() != 8 && self.tries(b.id) < if vr() >= 2 { most() } else { 99 } {
                 way = self.or_round(host, way, (p, aim), &b, &near, space);
             }
             if let Some((s, false, exit)) = way {
@@ -1731,7 +1733,7 @@ impl Skill for Route {
                             self.giving = Some((b.id, 0, 0));
                         } else if let Some((s, back, exit)) = match wait {
                             true => way,
-                            false if vr() >= 2 && (self.tries(b.id) >= most() || (matches!(vr(), 4 | 6 | 8) && self.tries(b.id) == 0)) => way,
+                            false if vr() >= 2 && (self.tries(b.id) >= most() || (matches!(vr(), 4 | 6 | 8 | 9) && self.tries(b.id) == 0)) => way,
                             false => self.or_round(host, way, (p, aim), b, &near, space),
                         } {
                             // #7557: stepping back again from the same body at rest on its last leg, no nearer its
@@ -1830,7 +1832,7 @@ fn vr() -> u8 {
 fn most() -> u32 {
     match vr() {
         5 => 1,
-        4 | 6 | 8 => TRIES + 1,
+        4 | 6 | 8 | 9 => TRIES + 1,
         _ => TRIES,
     }
 }
@@ -2080,6 +2082,9 @@ impl Route {
         if !clear && let Some(t) = self.tried.1.iter_mut().find(|t| t.0 == r.at.id) {
             t.2 = if vr() == 0 { TRIES } else { t.2 + 1 };
         }
+        if vr() >= 9 && !clear && clear_by(p, r.from, near, spacing) && reaches(host, r.from) {
+            return Some((r.from, DETOUR_TICKS));
+        }
         None
     }
 
@@ -2186,6 +2191,7 @@ impl Round {
             side: Round::side(p, aim, s),
             points: 0,
             turned: false,
+            from: p,
         }
     }
 
