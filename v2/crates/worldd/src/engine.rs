@@ -2061,7 +2061,7 @@ fn named(tree: &Tree, in_way: &BTreeSet<Id>) -> String {
 
 /// The bodies outside `holders` that stand inside `outline` (a load's on the plan, in `ground`'s frame), each by its
 /// own class's radius (#7129: where a load would land on a body that does not hold it): those on `ground`, and (#9122)
-/// those on another node that stand there beside the carriers' floor at `level` ([`beside`]: just inside a doorway),
+/// those on another node that stand there beside the carriers' floor at `level` ([`beside_in`]: just inside a doorway),
 /// each read in `ground`'s frame.
 fn under(
     c: &Controller,
@@ -2070,10 +2070,11 @@ fn under(
     outline: &sim::activity::carry::Quad,
     holders: &[Id],
 ) -> BTreeSet<Id> {
+    let on = (&Onto::of(on.0), on.1);
     c.ids()
         .filter(|id| !holders.contains(id))
         .filter(|id| {
-            let Some(p) = beside(tree, c, on, *id) else {
+            let Some(p) = beside_in(tree, c, on, *id) else {
                 return false;
             };
             let r = c
@@ -2172,7 +2173,32 @@ fn stands(c: &Controller, body: Id) -> R<(Id, Vec3)> {
 /// has it; one on another node (through a doorway, on another floor, in a place of a thing) carried from that node's
 /// frame into `ground`'s. A carry reads every body so, its members and the bodies round it: positions of two nodes are
 /// never compared as they are written. None for a body with no feet or whose node is not in `ground`'s tree.
+///
+/// A body in a slot is read at its slot's point plus its own, the slot's turn left out: right only for a slot that
+/// is not turned against its node.
 fn feet_on(tree: &Tree, ground: Id, m: &sim::mover::Body) -> Option<Vec3> {
+    feet_in(tree, &Onto::of(ground), m)
+}
+
+/// A ground and its move to the root, built once at the first body read on another node: for a call that reads many
+/// bodies in one ground's frame ([`feet_in`]).
+struct Onto {
+    ground: Id,
+    at: std::cell::OnceCell<Option<sim::ground::scene::Xform>>,
+}
+
+impl Onto {
+    fn of(ground: Id) -> Onto {
+        Onto {
+            ground,
+            at: std::cell::OnceCell::new(),
+        }
+    }
+}
+
+/// [`feet_on`] in `on`'s ground, its move to the root built once for every body read through the same `on`.
+fn feet_in(tree: &Tree, on: &Onto, m: &sim::mover::Body) -> Option<Vec3> {
+    let ground = on.ground;
     let p = feet(m)?;
     if sim::index::place_of(m).0 == ground {
         return Some(p);
@@ -2185,7 +2211,9 @@ fn feet_on(tree: &Tree, ground: Id, m: &sim::mover::Body) -> Option<Vec3> {
         }
         None => p,
     };
-    crate::swing::into_frame(tree, frame.node, p, ground)
+    let read = || sim::ground::scene::xform_to(tree, tree.handle(ground)?, tree.root()).ok();
+    let at = on.at.get_or_init(read);
+    crate::swing::into(tree, frame.node, p, at.as_ref()?)
 }
 
 /// [`feet_on`] for the body `body` of `c`, `body-unknown` when it has none or cannot be read there.
@@ -2212,10 +2240,13 @@ fn level_of(carry: &Carry, here: Option<(Vec3, replica::pose::Quat)>) -> i64 {
 
 /// Where body `id` stands on the plan of `ground` (#9122, [`feet_on`]) when it is beside what is carried at `level`
 /// there: any body on `ground` itself, and one on another node within [`NEAR_LEVEL`] of `level`.
-fn beside(tree: &Tree, c: &Controller, (ground, level): (Id, i64), id: Id) -> Option<[i64; 2]> {
+///
+/// The ground's move to the root is built once for every body read through the same `on`.
+fn beside_in(tree: &Tree, c: &Controller, (on, level): (&Onto, i64), id: Id) -> Option<[i64; 2]> {
     let m = c.body(id)?;
-    let p = feet_on(tree, ground, m)?;
-    (sim::index::place_of(m).0 == ground || (p.y - level).abs() < NEAR_LEVEL).then_some([p.x, p.z])
+    let p = feet_in(tree, on, m)?;
+    (sim::index::place_of(m).0 == on.ground || (p.y - level).abs() < NEAR_LEVEL)
+        .then_some([p.x, p.z])
 }
 
 impl Engine {
@@ -10416,7 +10447,7 @@ impl Engine {
         None
     }
 
-    /// Every body on `on`'s ground, or beside its level on another node (#9122, [`beside`]), but crew `activity`'s
+    /// Every body on `on`'s ground, or beside its level on another node (#9122, [`beside_in`]), but crew `activity`'s
     /// carriers, as it may be named ([`shown_as`]), and where it stands on that ground's plan, µm (#8998).
     fn others_on(
         &self,
@@ -10427,9 +10458,10 @@ impl Engine {
     ) -> Vec<(Id, [i64; 2])> {
         let crew = self.activities.members(activity).unwrap_or(&[]);
         let closed = Some(&self.closed);
+        let on = (&Onto::of(on.0), on.1);
         c.ids()
             .filter(|id| !crew.iter().any(|m| m.body == *id))
-            .filter_map(|id| Some((shown_as(tree, closed, id), beside(tree, c, on, id)?)))
+            .filter_map(|id| Some((shown_as(tree, closed, id), beside_in(tree, c, on, id)?)))
             .collect()
     }
 
@@ -10447,10 +10479,11 @@ impl Engine {
     ) -> Vec<[i64; 2]> {
         let crew = self.activities.members(activity).unwrap_or(&[]);
         let closed = crate::closed::Closed::of(self.entries.obj().unwrap_or(&[]));
+        let on = (&Onto::of(on.0), on.1);
         c.ids()
             .filter(|id| !crew.iter().any(|m| m.body == *id))
             .filter(|id| !closed.hides_from(tree, *id, viewer))
-            .filter_map(|id| beside(tree, c, on, id))
+            .filter_map(|id| beside_in(tree, c, on, id))
             .collect()
     }
 
@@ -12472,8 +12505,9 @@ mod one_frame_tests {
             !under_at(f.y + 3 * M).contains(&by),
             "a load a storey up is not over it"
         );
-        assert_eq!(beside(tree, &c, (ground, f.y), above), None);
-        let at = beside(tree, &c, (ground, f.y), by).expect("beside the carry");
+        let on = Onto::of(ground);
+        assert_eq!(beside_in(tree, &c, (&on, f.y), above), None);
+        let at = beside_in(tree, &c, (&on, f.y), by).expect("beside the carry");
         let there = x.point(near).unwrap();
         assert!(
             (at[0] - there.x).abs() <= 10 && (at[1] - there.z).abs() <= 10,
