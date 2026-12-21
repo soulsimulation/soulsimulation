@@ -172,30 +172,17 @@ tests_worldd_edit() {
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
 # or a facts file CI lacks.
-tests_worldd_nightly() { # TRIAL BRANCH ONLY: never merged
-  echo "== fmt"; cargo fmt --all -- --check || true
-  echo "== lints"; cargo clippy -p sim -p skills -p worldd --all-targets --locked -- -D warnings 2>&1 | grep -aE "^(error|warning)" -A12 | head -150 || true
-  own() { cargo test -p worldd --locked --test acts -- i9248 --nocapture 2>&1 | grep -aE "#9248|test result|panicked|^error|FAILED" -A3 || true; }
-  stair() { cargo test -p sim --release --locked --test turns -- trial_945 --nocapture 2>&1 | grep -aE "STAYER|^error" -A3 || true; }
-  echo "== own"; own
-  cat >> crates/sim/tests/turns.rs <<'P'
-
-#[test]
-fn trial_945() {
-    let runs: Vec<_> = (0..4u64)
-        .map(|k| std::thread::spawn(move || (1..=100u64).filter(|s| s % 4 == k).map(|s| (s, swap(s, true, true, false).arrived)).collect::<Vec<_>>()))
-        .collect();
-    let mut all: Vec<_> = runs.into_iter().flat_map(|t| t.join().unwrap()).collect();
-    all.sort_unstable();
-    println!("STAYER seeds {:?}", all.iter().map(|(_, n)| *n).collect::<Vec<_>>());
-    println!("STAYER first ten {}, all {}", all[..10].iter().map(|(_, n)| *n).sum::<usize>(), all.iter().map(|(_, n)| *n).sum::<usize>());
-}
-P
-  echo "== stair, this branch"; date -u; stair
-  echo "== stair, with 9272 as well"; patch -s -p2 < trial/l6.patch; date -u; stair
-  echo "== own, with 9272 as well"; own
-  cargo test -p sim -p skills --locked --test unstick --test pair_spacing 2>&1 | grep -aE "test result|panicked|FAILED|^error" -A4 || true
-  echo "== stair, main"; patch -s -R -p2 < trial/l6.patch; patch -s -R -p2 < trial/mine.patch; date -u; stair; date -u
+tests_worldd_nightly() {
+  local attrs names
+  # None marked is nothing to run (#7578 removed the last one); marked tests whose names are not read is a fault.
+  attrs=$(cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | grep -c '#\[ignore = "nightly' || true)
+  [[ $attrs -gt 0 ]] || { echo "v2: no edit_served test is marked nightly; nothing to run"; return 0; }
+  names=$(grep -h -A3 '#\[ignore = "nightly' crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs |
+    sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
+  [[ $(printf '%s\n' "$names" | grep -c .) == "$attrs" ]] ||
+    { echo "v2: $attrs edit_served tests marked nightly, but their names were not all read" >&2; return 1; }
+  # shellcheck disable=SC2086 # one filter per name
+  step tests-worldd-nightly nightly_tests $names
 }
 # The tests named in the arguments. One that measures writes its row to the log as it ends, passed or not
 # (`nightly row: `, member_variants.rs, #6503), under the heading said first here, and nightly-report.mjs puts the rows in

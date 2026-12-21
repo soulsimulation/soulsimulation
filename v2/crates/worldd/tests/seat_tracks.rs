@@ -1291,7 +1291,7 @@ fn a_walk_ended_blocked_inside_anothers_room_steps_back_out_of_it() {
     let was = place(&b);
     // Its leg's end lay past the other body, the way it was walking.
     let goal = Vec3::new(start().x + 1_500_000, 0, start().z);
-    let (from, to) = b.step_out_blocked(body(), goal, &[]).expect("stepped out");
+    let (from, to) = b.step_out_blocked(body(), goal).expect("stepped out");
     assert_eq!((from.x, from.z), was, "from where it stood");
     let tick_walk = sim::gaits::WALK.speed * TICK / 1_000_000 + 1_000;
     let mut last = was;
@@ -1334,7 +1334,7 @@ fn a_walk_ended_blocked_inside_anothers_room_steps_back_out_of_it() {
     );
     // Out of the room already: it stays where it is.
     assert!(
-        b.step_out_blocked(body(), goal, &[]).is_none(),
+        b.step_out_blocked(body(), goal).is_none(),
         "one with room is not moved"
     );
 }

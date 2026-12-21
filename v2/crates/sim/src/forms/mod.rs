@@ -415,32 +415,6 @@ struct FormRun {
     kinds: BTreeMap<Id, Name>,
 }
 
-impl FormRun {
-    /// Whether its body comes to rest where the walk in progress ends (#9248): its form's last step, in no long form,
-    /// with nothing taken in hand or put down from there.
-    fn rests(&self) -> bool {
-        self.long.is_none()
-            && self.runner.last_walk()
-            && !self.effects.iter().any(|e| {
-                matches!(
-                    e,
-                    form_runner::Effect::Take { .. } | form_runner::Effect::Put { .. }
-                )
-            })
-    }
-}
-
-/// How a run whose last walk got there goes on ([`Forms::settle`], #9248).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Settle {
-    /// Its body stays where the walk ended.
-    Here,
-    /// The world is carrying its body to a place with room: it goes on there.
-    Stepping,
-    /// There is no such place: the run ends refused, and nothing of it is done.
-    Full(Refusal),
-}
-
 /// Whether a put of loose `thing` is within `body`'s reach where it stands now (#7235), or the words of why not: the
 /// measure, as far as its Soul may be told it ([`Geometry::reach_told`], #8799). `None` where it is not measured.
 fn in_hand<G: Geometry>(geometry: &G, body: Id, thing: Id) -> Option<Result<(), String>> {
@@ -1066,15 +1040,6 @@ pub struct Forms {
     /// Runs whose rise ended while the world still carries their body out of the seat (E11d, a climb out): each is
     /// woken by how its move ended once the body stands on the floor ([`Forms::tick`]).
     landing: BTreeMap<RunId, Name>,
-    /// Whether the caller sees to the room a body stands with once its form's last walk got there (#9248): such a run is
-    /// kept for [`Forms::take_rested`] until [`Forms::settle`] says. Off, each goes on in the tick its walk ends.
-    pub apart: bool,
-    /// Those runs since the caller last took them.
-    rested: Vec<RunId>,
-    /// The bodies whose run ended in the tick its walk got there, since the caller last took them.
-    walk_ended: Vec<Id>,
-    /// Those stepped to a place with room ([`Settle::Stepping`]): each goes on once the world has carried its body there.
-    settling: BTreeSet<RunId>,
     /// Runs whose sit a body moving across its way holds (P4e, `place-way-crossing`): node, slot, lie and stand, asked
     /// again each tick ([`Forms::tick`]) until it starts or is refused.
     seat_way: BTreeMap<RunId, (Id, u64, bool, bool)>,
@@ -4237,7 +4202,6 @@ impl Forms {
         self.planning.remove(&run);
         self.committing.remove(&run);
         self.landing.remove(&run);
-        self.settling.remove(&run);
         self.seat_way.remove(&run);
         self.still_way.remove(&run);
         self.still_told.remove(&run);
@@ -4386,20 +4350,6 @@ impl Forms {
                 self.wake(w, run, Woke::Moved(how), now);
             }
         }
-        let settled: Vec<RunId> = self
-            .settling
-            .iter()
-            .filter(|run| {
-                self.runs
-                    .get(run)
-                    .is_none_or(|fr| !w.controller.carried(fr.body))
-            })
-            .copied()
-            .collect();
-        for run in settled {
-            self.settling.remove(&run);
-            self.wake(w, run, Woke::Walked(Progress::Done), now);
-        }
         for (run, (node, slot, lie, stand)) in std::mem::take(&mut self.seat_way) {
             if self.runs.contains_key(&run) {
                 let sit = Next::Sit {
@@ -4524,66 +4474,7 @@ impl Forms {
             {
                 fr.walked = true;
             }
-            // #9248: there, and nothing more to do with its body: the caller sees that it stands apart first.
-            let there = self.apart && p == Progress::Done;
-            if there && self.runs.get(&run).is_some_and(FormRun::rests) {
-                self.rested.push(run);
-                continue;
-            }
             self.wake(w, run, Woke::Walked(p), now);
-            if there && !self.runs.contains_key(&run) {
-                self.walk_ended.push(body);
-            }
-        }
-    }
-
-    /// The bodies whose run ended as its walk got there since the last call ([`Forms::apart`], #9248): what was to
-    /// follow was refused, so each stays where the walk left it.
-    pub fn take_walk_ended(&mut self) -> Vec<Id> {
-        std::mem::take(&mut self.walk_ended)
-    }
-
-    /// The runs whose last walk got there since the last call ([`Forms::apart`]), each with its body and its thing. The
-    /// caller settles every one in the same tick ([`Forms::settle`]).
-    pub fn take_rested(&mut self) -> Vec<(RunId, Id, Id)> {
-        std::mem::take(&mut self.rested)
-            .into_iter()
-            .filter_map(|run| self.runs.get(&run).map(|fr| (run, fr.body, fr.node)))
-            .collect()
-    }
-
-    /// The types of the links run `run` gives its body to its thing (a role joined): none once it has ended.
-    pub fn links_made(&self, run: RunId) -> Vec<Name> {
-        self.runs
-            .get(&run)
-            .into_iter()
-            .flat_map(|fr| &fr.effects)
-            .filter_map(|e| match e {
-                form_runner::Effect::Link {
-                    ty,
-                    soul: false,
-                    next: None,
-                    ..
-                } => Some(ty.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Run `run`, one of [`Forms::take_rested`]'s, goes on as `how` says.
-    pub fn settle<G: Geometry, R: Reach>(
-        &mut self,
-        w: &mut World<'_, G, R>,
-        run: RunId,
-        how: Settle,
-        now: Micros,
-    ) {
-        match how {
-            Settle::Here => self.wake(w, run, Woke::Walked(Progress::Done), now),
-            Settle::Stepping => {
-                self.settling.insert(run);
-            }
-            Settle::Full(r) => self.end_refused(w, run, r, now),
         }
     }
 
