@@ -70,7 +70,7 @@ try {
   const put = () => act(a, 'part:put', cid(crew), { 1: row, 2: number('sheet_1_2') });
   let got = await put();
   say('from its pile', got);
-  const p = /at \((-?\d+), (-?\d+)\) mm/.exec(String(got.detail));
+  const p = /fed with the crew's node at x=(-?\d+) z=(-?\d+) mm/.exec(String(got.detail));
   if (got.ok === true || !p) throw Error('no place named');
   say('walks', await Promise.all([[a, -1.264], [b, 1.264]].map(async ([s, o]) => (await s.cli('walk', `${p[1] / 1000 + o},${p[2] / 1000}`, '--wait')).ok)));
   for (const s of [c, d]) must(await act(s, 'activity:join', cid(crew), { 1: 'mars:stay' }), 'join apart');
