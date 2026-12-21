@@ -30,6 +30,10 @@ const PASSING: i64 = skills::route::ROOM + skills::route::SLACK - 1_000;
 /// How many of the 110 meetings of standard bodies came inside [`ROOM`] on the line before the turn. Not a goal: #8875 is
 /// to bring it to none.
 const CLOSE: usize = 71;
+/// How near the replayed meeting may come, µm, and for how many ticks inside [`ROOM`] (#9192): the strip the two meet
+/// on leaves their centres 318 mm, one on each edge, so the bar is what that ground allows, not the room.
+const STRIP: i64 = 300_000;
+const BRUSH: i64 = 5;
 /// How many ticks after the one going up the one coming down sets out, every second: before it, so that they meet at the
 /// foot, to after it, at the top.
 const STARTS: [i64; 10] = [-80, -60, -40, -20, 0, 20, 40, 60, 80, 100];
@@ -187,7 +191,8 @@ fn meetings(
             ticks * TICK / 1_000_000
         );
         close.fetch_add(usize::from(inside > 0), Ordering::Relaxed);
-        if met < floor || both != [true; 2] {
+        // One meeting replayed is held to its time inside the room as well: a few ticks, never a stand there.
+        if met < floor || both != [true; 2] || (only.is_some() && inside > BRUSH) {
             out.push(format!(
                 "{what}, {size:?}, {start} ticks: {} mm apart at the nearest, arrived {both:?}, {:?}",
                 met / 1000,
@@ -247,8 +252,9 @@ fn i8772_two_bodies_meet_on_a_cottages_stair() {
 
 /// #9192: the meeting that stood for good once a turned step was refused (#8875, PR 9145), replayed: `cliff-house-25`,
 /// medium bodies, the one coming down setting out 100 ticks after the one going up. Each asks a step along the upper
-/// floor's wall that the wall turns toward the other. Both arrive, and neither comes inside the walk's room: the one
-/// that has no right of way gives it, and the other passes.
+/// floor's wall that the wall turns toward the other. Both arrive: the one bound for the link the other came out of
+/// gives way, steps to the edge of the strip and stands, and the other passes along the far edge, no nearer than the
+/// strip allows ([`STRIP`]; 278 mm and 1.8 s inside the room on main).
 #[test]
 #[ignore = "needs Eden's exported facts file"]
 fn i9192_a_meeting_between_a_wall_and_a_body_is_replayed() {
@@ -261,6 +267,6 @@ fn i9192_a_meeting_between_a_wall_and_a_body_is_replayed() {
         .find(|c| c.0 == "cliff-house-25")
         .expect("the cottage");
     let close = AtomicUsize::new(0);
-    let out = meetings(&text, *cottage, Size::Medium, &close, (Some(100), ROOM));
+    let out = meetings(&text, *cottage, Size::Medium, &close, (Some(100), STRIP));
     assert!(out.is_empty(), "{out:#?}");
 }

@@ -53,11 +53,14 @@
 //!   It walks on once that one is past, or has stood [`GIVE`] ticks without taking the way (a body with no walk),
 //!   or after [`GIVE_MOST`] ticks in all; it does not give way to that body again while it stays near.
 //! - **Right of way** (#9192). Who gives way is settled between parties (`Host::party`: bodies that hold each other, or
-//!   carry one load) by a strict order ([`crate::right_of_way`]): one carried across a link or let in by it, then one
-//!   that carries a load, then one with a walk, then the lowest id. The one that gives way walks back along its own
-//!   last 3 m ([`TRAIL`]) to the first place with room beside the other's line, steps in and stands there until that
-//!   party has passed whole; with no such place it stands where its way back ends, and is squeezed past unless it
-//!   carries a load. The one that goes first waits for it ([`FIRSTS`]). A step is judged once, by the guard; only the
+//!   carry one load) by a strict order ([`crate::right_of_way`]): one carried across a link, or just out of the link
+//!   the other is bound for, then one that carries a load, then one with a walk, then the lowest id. Both sides must
+//!   be able to work out the same answer from what they both see: a walk's own grant for the link ahead is not in the
+//!   order, since the other cannot see it and may hold one too. The one that gives way walks back along its own
+//!   last 3 m ([`TRAIL`]), never into the mouth of the link it landed from, to the first place with room beside the
+//!   other's line, steps in and stands there until that party has passed whole; with no such place it steps to the
+//!   edge of the ground beside the line and stands on it, and is squeezed past unless it carries a load, as wide of
+//!   it as the ground leaves. The one that goes first waits for it ([`FIRSTS`]). A step is judged once, by the guard; only the
 //!   step the ground turns is judged again, as the mover would take it, and [`WALLED`] ticks of such steps refused
 //!   for one body start the same answers: a way round (for a walker waiting its turn, once a body a leg, away from
 //!   its link by [`ROUND_MOST`] at most), then right of way. The push away from a body is not added toward ground
@@ -170,6 +173,8 @@ pub const STANDING: u32 = 10;
 pub const DETOUR_TICKS: u32 = 60;
 /// A way round's point is reached within this, µm.
 pub const AT_DETOUR: i64 = 100_000;
+/// A giver's place at the edge of the ground is reached within this, µm (#9192).
+const AT_EDGE: i64 = 500;
 /// How far beyond two radii a way round passes a body at rest, µm.
 pub const PASS: i64 = 100_000;
 /// A walker the mover slid along a ground edge is taken to walk along it this many ticks.
@@ -222,6 +227,8 @@ enum Aside {
     /// Stepping in to the place with room it found.
     In,
     /// Standing: in that place, or where its way back ended.
+    /// To the edge of the ground beside its line: no place with room was found.
+    Edge,
     Stood,
 }
 
@@ -1257,18 +1264,32 @@ impl Skill for Route {
         if self.giving.is_some()
             && let Some(mut g) = self.gave.take()
         {
+            // The edge is stood at, not near: a squeeze past it has the whole width.
+            let at = if g.aside == Aside::Edge {
+                AT_EDGE
+            } else {
+                AT_DETOUR
+            };
             let there = self.detour.is_none_or(|(s, l, left)| {
-                l != self.leg || left == 0 || len([s.x - p.x, s.z - p.z]) <= AT_DETOUR
+                l != self.leg || left == 0 || len([s.x - p.x, s.z - p.z]) <= at
             });
             if there {
                 let next = match g.aside {
                     Aside::Back(k) => match self.room_beside(host, p, &g, &near, space) {
                         Some(s) => Some((s, Aside::In)),
+                        // Never back into the mouth of the link it landed from: the other may be bound there.
                         None => (self.trail.len().checked_sub(k + 1))
                             .and_then(|i| self.trail.get(i))
-                            .map(|t| (*t, Aside::Back(k + 1))),
+                            .filter(|t| {
+                                self.landed
+                                    .is_none_or(|l| len([t.x - l.x, t.z - l.z]) > MOUTH / 2)
+                            })
+                            .map(|t| (*t, Aside::Back(k + 1)))
+                            .or_else(|| {
+                                edge_beside(host, p, &g, &near, space).map(|s| (s, Aside::Edge))
+                            }),
                     },
-                    Aside::In | Aside::Stood => None,
+                    Aside::In | Aside::Edge | Aside::Stood => None,
                 };
                 (self.detour, g.aside) = match next {
                     Some((s, aside)) => (Some((s, self.leg, DETOUR_TICKS)), aside),
@@ -1285,6 +1306,8 @@ impl Skill for Route {
                 if l == self.leg
                     && left > 0
                     && (len([s.x - p.x, s.z - p.z]) > AT_DETOUR
+                        || (len([s.x - p.x, s.z - p.z]) > AT_EDGE
+                            && (self.gave.as_ref()).is_some_and(|g| g.aside == Aside::Edge))
                         || (self.out && inside)
                         || (self.stepping && in_room)) =>
             {
@@ -1472,7 +1495,12 @@ impl Skill for Route {
                         want = [0, 0];
                     }
                     let still = stands && crawls(n);
-                    Some((to, if still { stood + 1 } else { 0 }, all + 1))
+                    // The time it walks back is not time the other failed to pass in.
+                    Some((
+                        to,
+                        if still { stood + 1 } else { 0 },
+                        all + u32::from(stands),
+                    ))
                 }
                 Some(_) => {
                     self.vain.push(to);
@@ -1593,7 +1621,37 @@ impl Skill for Route {
                                 }) && reaches(host, *q)
                             })
                     })
-                    .map_or((2, None), |(k, q)| (k, Some(q)))
+                    .map_or((2, None), |(k, q)| {
+                        // #9192: under the passing distance it passes as wide of that body as the ground leaves:
+                        // between this try and the wider one that left no way, halved eight times.
+                        if k == 0 {
+                            return (k, Some(q));
+                        }
+                        let t = tries(apart(b));
+                        let on = (q.x - b.position.x) * r[0] + (q.z - b.position.z) * r[1];
+                        let side = if on > 0 { 1 } else { -1 };
+                        let at = |out: i64| {
+                            Vec3::new(
+                                b.position.x + r[0] * side * out / l,
+                                p.y,
+                                b.position.z + r[1] * side * out / l,
+                            )
+                        };
+                        let (mut lo, mut hi) = (t[k] + SLACK, t[k - 1] + SLACK);
+                        for _ in 0..8 {
+                            let mid = (lo + hi) / 2;
+                            let m = at(mid);
+                            let ok = clear_by(p, m, &near, |n| {
+                                if n.id == b.id { 0 } else { clearance(n, k) }
+                            }) && reaches(host, m);
+                            if ok {
+                                lo = mid;
+                            } else {
+                                hi = mid;
+                            }
+                        }
+                        (k, Some(at(lo)))
+                    })
                 }
             };
         if let Some(q) = by.filter(|_| turn == 0 && want != [0, 0]) {
@@ -1602,6 +1660,22 @@ impl Skill for Route {
             let l = len(v);
             if l > stride {
                 want = v.map(|v| v * self.speed / l);
+            } else if k > 0
+                && let Some(b) = beside
+            {
+                // #9192: at that point, under the passing distance, it walks on no nearer that body: the part of its
+                // step toward it is left out until it is past.
+                let d = [b.position.x - p.x, b.position.z - p.z];
+                let toward =
+                    i128::from(want[0]) * i128::from(d[0]) + i128::from(want[1]) * i128::from(d[1]);
+                let dd = (i128::from(d[0]) * i128::from(d[0])
+                    + i128::from(d[1]) * i128::from(d[1]))
+                .max(1);
+                if toward > 0 {
+                    want = [0, 1].map(|i| {
+                        want[i] - i64::try_from(i128::from(d[i]) * toward / dd).unwrap_or(0)
+                    });
+                }
             }
         }
         if k > 0 {
@@ -1962,14 +2036,42 @@ impl Skill for Route {
                         let head_on =
                             came(b) || near.iter().any(|n| theirs.with.contains(&n.id) && came(n));
                         let lowest = |of: &[Id], id: Id| of.iter().copied().fold(id, std::cmp::min);
+                        // Let in by a link: its own grant; or it landed from a link and still stands in its mouth, the
+                        // other coming toward where it landed. The other: carried now, or first seen where this
+                        // walk's own link ends and still in that mouth: it came out of it. Read so only until this
+                        // one has waited FIRSTS times for the other to give way: then by what both surely see.
+                        let waited = self
+                            .firsts
+                            .filter(|(i, _)| *i == b.id)
+                            .map_or(0, |(_, k)| k);
+                        let by_link = waited < FIRSTS;
+                        let landed_here = by_link
+                            && self.landed.is_some_and(|l| {
+                                len([p.x - l.x, p.z - l.z]) < MOUTH
+                                    && self.seen.iter().any(|(i, at)| {
+                                        *i == b.id
+                                            && i128::from(b.position.x - at.x)
+                                                * i128::from(l.x - b.position.x)
+                                                + i128::from(b.position.z - at.z)
+                                                    * i128::from(l.z - b.position.z)
+                                                > 0
+                                    })
+                            });
+                        let from_link = by_link
+                            && leg.link.is_some()
+                            && len([b.position.x - leg.to.x, b.position.z - leg.to.z]) < MOUTH
+                            && self.seen.iter().any(|(i, at)| {
+                                *i == b.id && len([at.x - leg.to.x, at.z - leg.to.z]) <= AT_GOAL
+                            });
                         let me = Standing {
-                            crossing: granted,
+                            // Not its own grant for the link ahead: the other cannot see that, and has one too.
+                            crossing: landed_here,
                             carries: mine.load,
                             walks: true,
                             id: lowest(&mine.with, body),
                         };
                         let them = Standing {
-                            crossing: host.field(b.id, F_CROSSING).is_some(),
+                            crossing: host.field(b.id, F_CROSSING).is_some() || from_link,
                             carries: theirs.load,
                             walks: head_on,
                             id: lowest(&theirs.with, b.id),
@@ -2383,6 +2485,49 @@ impl Route {
         }
         None
     }
+}
+
+/// The place at the edge of the ground beside the line of the party this walk gives way to (#9192), from where it
+/// stands at `p`: square to the line, as far out as a straight walk reaches, up to that party's room; the farther of
+/// the two sides, its own on a tie. None when neither side has a step.
+fn edge_beside(
+    host: &mut dyn Host,
+    p: Vec3,
+    g: &Gave,
+    near: &[Near],
+    spacing: impl Fn(&Near) -> i64 + Copy,
+) -> Option<Vec3> {
+    let l = len(g.dir).max(1);
+    let r = [-g.dir[1], g.dir[0]];
+    let room = (near.iter())
+        .filter(|n| g.theirs.contains(&n.id))
+        .map(spacing)
+        .max()
+        .unwrap_or(UNKNOWN);
+    let right = i128::from(p.x - g.line.x) * i128::from(r[0])
+        + i128::from(p.z - g.line.z) * i128::from(r[1])
+        >= 0;
+    let own = if right { 1 } else { -1 };
+    let at = |out: i64| Vec3::new(p.x + r[0] * out / l, p.y, p.z + r[1] * out / l);
+    // How far out that side is reached: halved ten times, to under a thousandth of the room.
+    let mut far = |side: i64| {
+        if reaches(host, at(side * room)) {
+            return room;
+        }
+        let (mut lo, mut hi) = (0, room);
+        for _ in 0..10 {
+            let mid = (lo + hi) / 2;
+            if reaches(host, at(side * mid)) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    };
+    let (a, b) = (far(own), far(-own));
+    let (side, out) = if b > a { (-own, b) } else { (own, a) };
+    (out > AT_EDGE).then(|| at(side * out))
 }
 
 /// Whether the ground turns the step `v` of a walker at `p` (#9192): the mover's preview `q` of it is not where the
