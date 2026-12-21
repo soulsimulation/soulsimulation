@@ -10,8 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: ten-row, ref: 6021b18e6d73c27a7070cc54d5faf58a02016988, what: tenrow }
-          - { name: ten-control, ref: 3ba0e0f5ccd0ac594f3a96c79545af2c5df6ecdd, what: tenrow }
+          - { name: unit, ref: 35fd4e7acfb4f2940e866385f08c79e5399b3450, what: unit }
+          - { name: lifts, ref: 35fd4e7acfb4f2940e866385f08c79e5399b3450, what: lifts }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -39,6 +39,9 @@ jobs:
       - if: matrix.what == 'unit'
         working-directory: v2
         run: cargo clippy -p worldd -p sim --all-targets --locked -- -D warnings && cargo test -p worldd -p sim --locked --lib --bins
+      - if: matrix.what == 'lifts'
+        working-directory: v2
+        run: cargo test -p worldd --locked --test edit_served -- i8486 --nocapture --test-threads 2
       - if: matrix.what == 'clear'
         working-directory: v2
         run: cargo test -p sim --locked --lib carry::clear -- --nocapture; cargo test -p worldd --locked --test carry_served
