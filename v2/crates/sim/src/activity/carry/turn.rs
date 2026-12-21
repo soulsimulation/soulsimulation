@@ -134,15 +134,32 @@ pub fn search(
 ) -> (R<Vec<Ends>>, usize) {
     crate::commit::off_clock();
     let mut tried = 0usize;
-    let r = search_counted(load, fixed, (front, back), to, budget, &mut tried);
+    let r = search_counted(load, fixed, (front, back), (to, None), budget, &mut tried);
     (r, tried)
+}
+
+/// [`turn_way`] to a whole pose (#7793): the way ends with the front within [`STEP`] of `to`'s and the back within
+/// [`STEP`] of its own, so the load is turned at its end as it is to be laid. None when both carriers walk straight
+/// there, the load and their bodies clear of `fixed` all the way.
+pub fn way_between(
+    load: &Load,
+    fixed: &Fixed,
+    from: Ends,
+    to: Ends,
+    budget: usize,
+) -> R<Option<Vec<Ends>>> {
+    crate::commit::off_clock();
+    if way(fixed, load, from, to, &[]).is_ok() && bodies_clear(fixed, from, to) {
+        return Ok(None);
+    }
+    search_counted(load, fixed, from, (to.0, Some(to.1)), budget, &mut 0).map(Some)
 }
 
 fn search_counted(
     load: &Load,
     fixed: &Fixed,
     (front, back): Ends,
-    to: Xz,
+    (to, back_to): (Xz, Option<Xz>),
     budget: usize,
     tried: &mut usize,
 ) -> R<Vec<Ends>> {
@@ -171,8 +188,13 @@ fn search_counted(
         off_segment(c, back, front).min(off_segment(c, front, to)) <= band
     };
     let fits = |e: Ends| way(fixed, &fat, e, e, &[]).is_ok() && bodies_clear(fixed, e, e);
-    let goal = |e: Ends| len([e.0[0] - to[0], e.0[1] - to[1]]) <= STEP;
-    let guess = |e: Ends| GREED * len([e.0[0] - to[0], e.0[1] - to[1]]);
+    // How far the farther of the ends asked for has to go.
+    let left = |e: Ends| {
+        let off = |p: Xz, t: Xz| len([p[0] - t[0], p[1] - t[1]]);
+        off(e.0, to).max(back_to.map_or(0, |t| off(e.1, t)))
+    };
+    let goal = |e: Ends| left(e) <= STEP;
+    let guess = |e: Ends| GREED * left(e);
 
     let start: State = (0, 0, 0);
     let first = (front, back);
