@@ -2042,6 +2042,156 @@ fn join_place(c: &Controller, slots: &Slots, body: Id) -> Option<(Id, [i64; 2])>
     })
 }
 
+/// How far apart two points of one floor are on the plan (x, z µm).
+fn plan_gap(a: [i64; 2], b: [i64; 2]) -> i128 {
+    let (dx, dz) = (
+        i128::from(b[0]) - i128::from(a[0]),
+        i128::from(b[1]) - i128::from(a[1]),
+    );
+    (dx * dx + dz * dz).isqrt()
+}
+
+/// The assembly an activity works on, for a join's reach (#9184): the activity's own node is on it, and the structure
+/// rule reads its kind as an assembly's. Its places are its slots' points, filled or open, on the floor it stands on.
+struct WorkSite {
+    id: Id,
+    /// The nearest node above it a body stands on.
+    floor: Id,
+    /// Each place's point in `floor`'s frame, µm.
+    places: Vec<Vec3>,
+}
+
+impl WorkSite {
+    /// `activity`'s, or None when it works on none, or on one with no place on a floor. One walk up to the floor and
+    /// one pass over the assembly's slots.
+    fn of(
+        tree: &Tree,
+        asm: Option<&crate::assembly::Assembly>,
+        town: &sim::walk::town::Town,
+        activity: Id,
+    ) -> Option<WorkSite> {
+        let id = tree.node(tree.handle(activity)?)?.parent()?;
+        let h = tree.handle(id)?;
+        let n = tree.node(h)?;
+        asm.filter(|a| a.is_assembly(n.kind().as_str()))?;
+        let mut floor = n.parent()?;
+        while !town.surfaces.contains_key(&floor) {
+            floor = tree.node(tree.handle(floor)?)?.parent()?;
+        }
+        let places: Vec<Vec3> = sim::ground::scene::slot_points(tree, h, tree.handle(floor)?)
+            .ok()?
+            .into_iter()
+            .map(|(_, p)| p)
+            .collect();
+        (!places.is_empty()).then_some(WorkSite { id, floor, places })
+    }
+
+    /// The place nearest the point `p` of the floor (x, z µm) on the plan, and how far it is; the first listed of two.
+    fn nearest(&self, p: [i64; 2]) -> Option<(i128, Vec3)> {
+        self.places
+            .iter()
+            .map(|q| (plan_gap([q.x, q.z], p), *q))
+            .min_by_key(|(d, _)| *d)
+    }
+
+    /// How far one standing at `(on, p)` is from the nearest place, µm: 0 on a part of the assembly itself (a floor laid
+    /// in it), None on any other floor than the assembly's.
+    fn gap(&self, tree: &Tree, (on, p): (Id, [i64; 2])) -> Option<i128> {
+        if on == self.floor {
+            return self.nearest(p).map(|(d, _)| d);
+        }
+        let mut at = on;
+        while at != self.id {
+            at = tree.node(tree.handle(at)?)?.parent()?;
+        }
+        Some(0)
+    }
+
+    /// Where `body`, at `from`, may stand to join within `most` µm of a place: round the place nearest it, on the side
+    /// it comes from first, half of `most` off, then nearer and farther; where a walk of its own may end
+    /// ([`sim::walk::town::Town::walk_spot`]) and nobody stands now. None when no such place is found.
+    fn stand(
+        &self,
+        town: &sim::walk::town::Town,
+        c: &Controller,
+        body: Id,
+        from: Option<(Id, [i64; 2])>,
+        most: i64,
+    ) -> Option<Stand> {
+        /// The eighths of `most` tried, in order: at least a quarter of it is left for a walk that ends short.
+        const EIGHTHS: [i64; 6] = [4, 3, 5, 2, 6, 1];
+        /// Sixteen ways round, the nearest to straight first: (cos, sin) in thousandths.
+        const WAYS: [(i64, i64); 16] = [
+            (1000, 0),
+            (924, 383),
+            (924, -383),
+            (707, 707),
+            (707, -707),
+            (383, 924),
+            (383, -924),
+            (0, 1000),
+            (0, -1000),
+            (-383, 924),
+            (-383, -924),
+            (-707, 707),
+            (-707, -707),
+            (-924, 383),
+            (-924, -383),
+            (-1000, 0),
+        ];
+        let here = from.filter(|f| f.0 == self.floor).map(|f| f.1);
+        let (gap, near) = match here {
+            Some(p) => self.nearest(p)?,
+            None => (0, *self.places.first()?),
+        };
+        // The unit way from that place to the body, in millionths; along the floor's x when there is none.
+        let way = match here {
+            Some(p) if gap > 0 => {
+                let unit = |to: i64, at: i64| {
+                    i64::try_from((i128::from(to) - i128::from(at)) * 1_000_000 / gap).ok()
+                };
+                (unit(p[0], near.x)?, unit(p[1], near.z)?)
+            }
+            _ => (1_000_000, 0),
+        };
+        let walker = c.body(body)?;
+        // The height to look for ground at: the body's own on its floor, else the lowest place's.
+        let level = match here.and_then(|_| feet(walker)) {
+            Some(f) if walker.pose.frame.node == self.floor => f.y,
+            _ => self.places.iter().map(|p| p.y).min()?,
+        };
+        let taken: Vec<[i64; 2]> = c
+            .bodies()
+            .filter(|b| b.id != body)
+            .map(sim::index::place_of)
+            .filter(|(on, _)| *on == self.floor)
+            .map(|(_, p)| p)
+            .collect();
+        let room = i128::from(2 * replica::kinds::sizes::Size::Large.radius_mm() * 1000);
+        EIGHTHS.iter().find_map(|k| {
+            let r = most / 8 * k;
+            WAYS.iter().find_map(|(cos, sin)| {
+                let (x, z) = (way.0 * cos - way.1 * sin, way.0 * sin + way.1 * cos);
+                let off =
+                    |u: i64| i64::try_from(i128::from(u) * i128::from(r) / 1_000_000_000).ok();
+                let p = Vec3::new(
+                    near.x.checked_add(off(x)?)?,
+                    level,
+                    near.z.checked_add(off(z)?)?,
+                );
+                let clear = taken.iter().all(|t| plan_gap(*t, [p.x, p.z]) > room);
+                let at = town.walk_spot(walker, self.floor, p).filter(|_| clear)?;
+                Some(Stand {
+                    on: self.floor,
+                    at: [at.x, at.y, at.z],
+                    again: true,
+                    carried: false,
+                })
+            })
+        })
+    }
+}
+
 /// Where a carry with no sample is found, for [`Carry::release`]: the node's pose, and its carriers' floor when known.
 type Here = ((Vec3, replica::pose::Quat), Option<i64>);
 
@@ -3244,30 +3394,61 @@ impl Engine {
                     return Err(refusal("carry-lifted", show(activity)));
                 }
                 // #5372: anyone may join an open activity at a place or `any`, standing within its role's distance of
-                // the opener, on one floor, as a dance's accept is checked.
+                // the opener, on one floor, as a dance's accept is checked. #9184: one that works on an assembly is
+                // joined from near the assembly too, whichever is nearer: its opener walks about with the work.
                 if let Some((opener, most)) = e.join_reach(activity, &role, now).filter(|_| !resent)
                     && opener != a.body
                 {
                     // E106: one in a seat or a standing slot (a lecture's speaker at its lectern) is on the floor its
                     // seat stands on.
-                    let at = |b: Id| join_place(&*c, &*slots, b);
-                    let apart = match (at(opener), at(a.body)) {
-                        (Some((n0, p0)), Some((n1, p1))) if n0 == n1 => {
-                            let (dx, dz) = (i128::from(p1[0] - p0[0]), i128::from(p1[1] - p0[1]));
-                            Some((dx * dx + dz * dz).isqrt())
-                        }
+                    let from = join_place(&*c, &*slots, a.body);
+                    let to = join_place(&*c, &*slots, opener);
+                    let apart = match (to, from) {
+                        (Some((n0, p0)), Some((n1, p1))) if n0 == n1 => Some(plan_gap(p0, p1)),
                         _ => None,
                     };
-                    if apart.is_none_or(|d| d > i128::from(most)) {
-                        return Err(refusal(
+                    let far = |d: Option<i128>| d.is_none_or(|d| d > i128::from(most));
+                    let site = far(apart)
+                        .then(|| WorkSite::of(&tree, self.asm.as_ref(), town, activity))
+                        .flatten();
+                    let beside = site.as_ref().and_then(|s| s.gap(&tree, from?));
+                    if far(apart) && far(beside) {
+                        let gap = |d: Option<i128>| {
+                            d.map_or("not on one floor".into(), |d| format!("{d} µm"))
+                        };
+                        let Some(site) = site else {
+                            return Err(refusal(
+                                "together.too-far",
+                                format!(
+                                    "{}: {} from its opener {}, its places are within {most} µm of it: walk over first",
+                                    show(activity),
+                                    gap(apart),
+                                    show(opener),
+                                ),
+                            ));
+                        };
+                        let words = format!(
+                            "{}: {} from {}, {} from its opener {}, joined within {most} µm of either; next: ",
+                            show(activity),
+                            gap(beside),
+                            show(site.id),
+                            gap(apart),
+                            show(opener),
+                        );
+                        let bare = "walk nearer to it, then join again";
+                        let Some(stand) = site.stand(town, c, a.body, from, most) else {
+                            return Err(refusal("together.too-far", format!("{words}{bare}")));
+                        };
+                        let t = Told::at(
                             "together.too-far",
-                            format!(
-                                "{}: {} from its opener {}, its places are within {most} µm of it: walk over first",
-                                show(activity),
-                                apart.map_or("not on one floor".into(), |d| format!("{d} µm")),
-                                show(opener),
-                            ),
-                        ));
+                            &words,
+                            (stand, stand.on == town.ground),
+                            ", then join again",
+                            bare,
+                            Some(site.id),
+                        );
+                        self.told = t.place;
+                        return Err(t.refusal);
                     }
                 }
                 e.join(
