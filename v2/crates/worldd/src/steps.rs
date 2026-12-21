@@ -4645,7 +4645,8 @@ impl Engine {
             else {
                 return Err(r);
             };
-            let (at, face) = match hint.approach {
+            let (hint, mut across) = (hint.approach.clone(), false);
+            let (at, face) = match hint {
                 crate::assembly::Approach::Passage(w) => {
                     return Ok(Some(ApproachWalk::Passage(w, r)));
                 }
@@ -4654,10 +4655,24 @@ impl Engine {
                     (at, sim::activity::carry::yaw_toward([d.x, d.z])?)
                 }
                 crate::assembly::Approach::Feed(at, q) => {
+                    across = !crate::assembly::turned_as_seated(turn, q)?;
                     guide(self.carries.get(&crew).ok_or_else(stale)?, at, q)?
                 }
             };
             if apart(front, at) <= skills::route::AT_SPOT {
+                // #9172: a crew's walk turns its load a quarter turn at most ([`Engine::turn_of`]), so a crew that set
+                // out facing the other way arrives with it still across. It turns the load where it stands, and is
+                // led on from there.
+                if across {
+                    let axis = face
+                        .rotate(Vec3::new(1_000_000, 0, 0))
+                        .map_err(|_| invalid_station())?;
+                    let v = [axis.x, 0, axis.z].map(replica::sky::int).to_vec();
+                    act(self, Verb::Turn, BTreeMap::from([(3, Value::Array(v))]))?;
+                    if self.turning_crew(&b.runner.controller, crew) {
+                        return Ok(None);
+                    }
+                }
                 return Err(r);
             }
             (at, face)
