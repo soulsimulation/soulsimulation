@@ -265,7 +265,9 @@ pub fn origin_laid(
 /// walks a few centimetres off its place still stands on ground when the part is seated beside it (at [`REACH`],
 /// 0.35 m, a rack beam seated at hip height left a side carrier 10 mm of ground), and 0.25 m inside [`GRIP_REACH`].
 pub const SIDE_REACH: i64 = 450_000;
-/// The farthest a carrier may stand from its grip on the plan at the lift, µm: a touch's reach (0.134).
+/// The farthest a carrier may stand from where it holds its load on the plan, µm: a touch's reach (0.134). The one reach
+/// for a carrier's hands (#6502): a lift, a take and a turn refuse beyond it, and a walking crew's [`STRETCH`] is
+/// derived from it.
 pub const GRIP_REACH: i64 = 700_000;
 /// How many grips a load has between its ends, at most, that carriers take (0.135 C5): a crew of six, less its front
 /// and its back.
@@ -2530,8 +2532,11 @@ pub struct Staged {
 }
 
 /// How far the carriers may drift from their span at the lift before the carry breaks off, µm (0.135 C3): a partner
-/// who stops (or whose connection is gone) while the other walks on.
-pub const STRETCH: i64 = 1_000_000;
+/// who stops (or whose connection is gone) while the other walks on. Derived from the one reach (#6502): the load rides
+/// midway between its ends, so each end is moved off its hold by half the drift, and an end that stood [`REACH`] from
+/// its hold at the lift is [`GRIP_REACH`] from it when the carry breaks off. One that stood farther off, or a side, can
+/// pass that sooner: a turn refuses it.
+pub const STRETCH: i64 = 2 * (GRIP_REACH - REACH);
 
 fn sample(node: Id, at: Micros, frame: Id, position: Vec3, orientation: Quat) -> Change {
     Change::Motion(HandOff {
