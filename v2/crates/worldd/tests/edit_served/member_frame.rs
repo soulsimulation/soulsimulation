@@ -722,6 +722,7 @@ fn held_bent(tag: &str, leaving: bool) {
     assert_eq!(where_is(w, part).0, Some(site));
     assert_eq!(tree_members(w, child), Some(1));
 
+    let stood = super::two_bays::part_pose(w, part).pos;
     let walk = |h: &mut Hand, x: i64, z: i64| {
         h.crew = None;
         h.walk_to(w.ground, v3(x * 1000, 0, z * 1000));
@@ -772,6 +773,11 @@ fn held_bent(tag: &str, leaving: bool) {
         assert!(pending().is_empty());
         ok(socket_end(&mut b.hands[1].s));
         assert_eq!(where_is(w, part).0, Some(w.ground));
+        // #9172: its crew laid the bent down with its foot where it was.
+        let laid = super::two_bays::part_pose(w, part);
+        assert!(flat(laid.pos, stood) < 1_000, "{laid:?} {stood:?}");
+        let up = laid.point(Vec3::new(0, M, 0)).unwrap().y - laid.pos.y;
+        assert!(up.abs() < M / 50, "it lies: {up}");
         pass(w, Duration::from_secs(1));
         assert!(
             logged(w)[n..]

@@ -289,30 +289,57 @@ fn live_custom_plan_carries_and_seats_first_part() {
 /// to the creator's own plan, and the build brings the part to its place, raises it there and holds it seated.
 #[test]
 fn i9172_a_creators_own_part_that_names_a_foot_is_raised_into_their_plan() {
-    let mut live = Live::start("live-foot");
+    let phases = raised_into_the_plan("live-foot", false);
+    assert!(!phases.iter().any(|p| p == "souls:lower"), "{phases:?}");
+}
+
+/// #9172: somebody walks under the part on its way up and stays, so the raise is given up and the part stops held over
+/// them. They walk off, and with no command from anybody the build lays the part down with its foot where it was, raises
+/// it again and holds it seated.
+#[test]
+fn i9172_a_raise_given_up_over_a_body_is_laid_down_and_raised_once_the_body_leaves() {
+    let phases = raised_into_the_plan("live-foot-under", true);
+    let order = ["souls:raise-held", "souls:lowered", "souls:raised"]
+        .map(|p| phases.iter().position(|q| q == p).unwrap_or(usize::MAX));
+    assert!(
+        order[0] < order[1] && order[1] < order[2] && order[2] < usize::MAX,
+        "{phases:?}"
+    );
+}
+
+/// The build of a creator's own plan with their own part that names a foot, from two joins to its seat; `under` when a
+/// Soul who did not join walks under the part on its way up and stands there until it is stopped held. Every phase the
+/// world published of the part's carries.
+fn raised_into_the_plan(tag: &str, under: bool) -> Vec<String> {
+    let mut live = Live::start(tag);
     let post = lying_post();
     live.define(&post);
     live.define(PLAN);
     let got = live.edit(vec![
         live.loose(1, PLAN, 0, 0),
-        live.loose(2, &post, 0, -4500),
-        live.loose(3, &parts()[1], -1350, 0),
+        live.loose(2, &post, 0, -5_500),
+        live.loose(3, &parts()[1], -1_350, 0),
     ]);
     assert_eq!(got.kind, 1, "staging {got:?}");
     let (site, post) = (got.names[&1], got.names[&2]);
     let w = &live.w;
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let foot = v3(x * 1000, 0, (z - 1_500) * 1000);
     // The height of a metre of the part's own up: 0 lying, a metre standing.
     let up = || {
-        let x = super::two_bays::part_pose(w, post);
-        x.point(Vec3::new(0, M, 0)).unwrap().y - x.pos.y
+        let at = super::two_bays::part_pose(w, post);
+        at.point(Vec3::new(0, M, 0)).unwrap().y - at.pos.y
     };
     assert!(up().abs() < M / 100, "it lies where it is put: {}", up());
-    let mut opener = Hand::new(&live.socket, w, w.souls[2]);
-    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
-    opener.walk_to(w.ground, v3((x - 10_000) * 1000, 0, (z - 7_500) * 1000));
-    assert_eq!(socket_end(&mut opener.s).kind, 1);
+    let mut other = Hand::new(&live.socket, w, w.souls[2]);
+    let walk = |h: &mut Hand, dx: i64, dz: i64| {
+        h.walk_to(w.ground, v3((x + dx) * 1000, 0, (z + dz) * 1000));
+        let got = socket_end(&mut h.s);
+        assert_eq!(got.kind, 1, "{got:?}");
+    };
+    walk(&mut other, -5_000, -5_000);
     let pin = pinned_activity(w, "mars:carry_activity");
-    let got = opener.act("activity:propose", site, BTreeMap::from([(1, pin)]));
+    let got = other.act("activity:propose", site, BTreeMap::from([(1, pin)]));
     assert_eq!(got.kind, 1, "propose {got:?}");
     let parent = created_by(w, &got.entries, "mars:carry_activity@");
     let mut hands = [0, 1].map(|i| Hand::new(&live.socket, w, w.souls[i]));
@@ -320,20 +347,40 @@ fn i9172_a_creators_own_part_that_names_a_foot_is_raised_into_their_plan() {
         let got = h.act("activity:join", parent, BTreeMap::new());
         assert_eq!(got.kind, 1, "join {got:?}");
     }
-    let start = world_tick(w);
-    while in_slot(served_copy(w).0.tree(), site, 1) != Some(post) {
-        assert!(
-            world_since(w, start) < Duration::from_secs(60),
-            "the part is not in its place: {:?}",
-            phases_of(w, post)
-        );
-        pass(w, Duration::from_millis(250));
+    let wait = |what: &str, secs: u64, done: &dyn Fn() -> bool| {
+        let start = world_tick(w);
+        while !done() {
+            assert!(
+                world_since(w, start) < Duration::from_secs(secs),
+                "{what}: {:?}",
+                phases_of(w, post)
+            );
+            pass(w, Duration::from_millis(100));
+        }
+    };
+    let said = |phase: &str| phases_of(w, post).iter().any(|p| p == phase);
+    if under {
+        wait("set down at its place", 60, &|| said("souls:released"));
+        walk(&mut other, 0, -4_600);
+        wait("on its way up", 30, &|| said("souls:raise") && up() > M / 5);
+        walk(&mut other, 0, -2_400);
+        wait("stopped held", 60, &|| said("souls:raise-held"));
+        let held = up();
+        pass(w, Duration::from_secs(3));
+        assert_eq!(up(), held, "it does not move while they stand there");
+        walk(&mut other, -5_000, -5_000);
+        wait("laid down", 30, &|| said("souls:lowered"));
+        let at = super::two_bays::part_pose(w, post);
+        assert!(flat(at.pos, foot) < 1_000, "its foot where it was: {at:?}");
     }
+    wait("in its place", 60, &|| {
+        in_slot(served_copy(w).0.tree(), site, 1) == Some(post)
+    });
     assert_eq!(up(), M, "it stands");
     let phases = phases_of(w, post);
     assert_eq!(phases.last().unwrap(), "souls:raised", "{phases:?}");
-    assert!(phases.iter().any(|p| p == "souls:raise"), "{phases:?}");
     assert!(!phases.iter().any(|p| p == "souls:fit"), "{phases:?}");
+    phases
 }
 
 /// Every phase the world published of the carries of `part`, in order.
