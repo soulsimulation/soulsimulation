@@ -10,10 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: spans, ref: f4788cfbf0b82664b49f277bd0363f01b17b0b81, what: spans }
-          - { name: rows, ref: agent/9239-once-a-search, what: rows }
-          - { name: rows-before, ref: 44eda958f12d90f48e751ff3b55d972519ffdec3, what: rows }
-          - { name: unit, ref: agent/9239-once-a-search, what: unit }
+          - { name: ten-a, ref: 6ccb3d8306303c3bb54e22ac3241622651f2ac63, what: ten }
+          - { name: ten-b, ref: 6ccb3d8306303c3bb54e22ac3241622651f2ac63, what: ten }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -94,3 +92,7 @@ jobs:
           run() { for t in $2; do rm -f /tmp/n9239.* /tmp/t9239.*; timeout 900 cargo test --release -q -p worldd --locked --test edit_served -- --ignored $t 2>&1 | grep "^| " | cut -c1-200 || true; python3 /tmp/p.py "$1 $t"; done; }
           for i in 1 2 3; do run "as-is $i" "variant_1_ variant_5_every"; done
           export T9239_NONE=1; for i in 1 2 3; do run "forced-none $i" "variant_1_ variant_4_"; done
+      - if: matrix.what == 'ten'
+        working-directory: v2
+        run: |
+          for t in "" "" --release; do timeout 2400 cargo test $t -p worldd --locked --test edit_served -- --ignored ten_crews_that --nocapture 2>&1 | grep -A5 "^error\|^ten-\|^alone\|^beside\|^among\|panicked\|^test " | cut -c1-900 || true; done
