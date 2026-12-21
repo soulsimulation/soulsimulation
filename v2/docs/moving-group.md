@@ -81,7 +81,9 @@ The check (`Scene::check`) refuses, group by group: `group-no-leave-rule`, `grou
 **Walking hand in hand (0.135 R1)** is `pair-side-by-side` for a hold of two: the first member to walk leads, and the
 other walks to its place, the width of the kind's two stands to the side it stood on, square to the way the leader
 last walked, by its own `souls:follow` order with a place beside (`skills::close::Follow::beside`). The place is a
-target: a walker more than 1.5 m from it for 2 s lets go (`souls:follow-lost-place`). Its leave rule is the hold's:
+target: a walker more than 1.5 m from it for 2 s lets go (`souls:follow-lost-place`). When the leader goes through a
+doorway or up a stair onto another floor, the world walks the other after it by a planned walk, as it walks a follower
+along a trail (#7183), and the place is kept again on that floor (#9121). Its leave rule is the hold's:
 either member's leave, the other's own walk or act, or a restart (moves are not stored) ends it for both.
 
 **Carrying together** is `carried-load` with every carrier a walker: when a lifted carry's front walks, it leads,
