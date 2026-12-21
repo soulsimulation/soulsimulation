@@ -860,7 +860,8 @@ impl Engine {
                         let next = match next {
                             Ok(next) => next,
                             Err(r) => {
-                                let off = self.member_under_clearance(&tree, b, a, r, &mut free)?;
+                                let off =
+                                    self.member_under_clearance(&tree, b, (a, now), r, &mut free)?;
                                 return Ok((None, off));
                             }
                         };
@@ -1168,7 +1169,7 @@ impl Engine {
         &self,
         tree: &Tree,
         b: &crate::bodies::Bodies,
-        crew: Id,
+        (crew, now): (Id, Micros),
         why: Refusal,
         free: &mut [&Member],
     ) -> R<Stations> {
@@ -1186,7 +1187,13 @@ impl Engine {
         let h = stands_on(tree, c, k.ground, h.body)?;
         let outline = k.landing(f, h)?;
         let holders: Vec<Id> = hands.iter().map(|m| m.body).collect();
-        let there = under(c, tree, (k.ground, (f.y + h.y) / 2), &outline, &holders);
+        let points = self.slot_points();
+        let places = carry_room::PlacesNow {
+            points: &*points,
+            now,
+        };
+        let on = (k.ground, (f.y + h.y) / 2);
+        let there = under(c, tree, on, &outline, &holders, places);
         for i in 0..free.len() {
             let m = free[i];
             let idle = there.contains(&m.body)
