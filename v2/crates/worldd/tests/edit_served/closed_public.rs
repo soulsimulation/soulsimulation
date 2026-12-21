@@ -143,48 +143,41 @@ fn watch(socket: &Path, soul: Id, body: Id) -> Seen {
 }
 
 /// The public stream's folder, and its pointer once it shows the world past `t`: a part ends after `t`, or nothing
-/// happens until after it. Waited on as long as the pointer moves on (#9104: on a loaded machine its parts' syncs and
-/// the world's hand-over lag), and refused once it has stood still for 60 s: then it says how far behind it is, and the
-/// served world has said what holds it back (`worldd: the public stream is held back: ...`, shown with the test's
-/// output).
+/// happens until after it. Refused after 60 s, saying how far behind the pointer stands; the served world has said
+/// what holds it back (`worldd: the public stream is held back: ...`, #9104), shown with the test's output.
 fn stream_past(w: &Seeded, t: i64) -> (PathBuf, Pointer, Vec<u8>) {
     let world =
         json::parse(&std::fs::read_to_string(w.dir.join("views/world.json")).unwrap()).unwrap();
     let dir = w
         .dir
         .join(world.get("stream").and_then(json::Value::str).unwrap());
-    let (mut end, mut reach) = (Instant::now() + Duration::from_secs(60), None);
+    let end = Instant::now() + Duration::from_secs(60);
     loop {
         let raw = std::fs::read(dir.join("pointer")).unwrap_or_default();
         let read = Pointer::read(&raw);
-        let to = read
-            .as_ref()
-            .ok()
-            .and_then(|p| p.newest_to.max(p.quiet_until));
-        if to.is_some_and(|to| to > t) {
+        if let Ok(p) = &read
+            && p.newest_to.max(p.quiet_until).is_some_and(|to| to > t)
+        {
             return (dir, read.unwrap(), raw);
         }
-        if to > reach {
-            (end, reach) = (Instant::now() + Duration::from_secs(60), to);
+        if Instant::now() >= end {
+            // How far its parts and its still time reach, from `t`, and how long ago (ms of the machine's clock) it
+            // was written.
+            let ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as i64;
+            let behind = read.as_ref().map(|p| {
+                (
+                    p.newest_to.map(|n| n - t),
+                    p.quiet_until.map(|q| q - t),
+                    ms - p.anchor_wall_ms as i64,
+                )
+            });
+            panic!(
+                "the public stream reaches {t}: (newest_to - t, quiet_until - t, ms since written) = {behind:?}"
+            );
         }
-        // What it says when it stands still: how far its parts and its still time reach, from `t`, and how long ago (ms
-        // of the machine's clock) it was written.
-        let ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as i64;
-        let behind = read.as_ref().map(|p| {
-            (
-                p.newest_to.map(|n| n - t),
-                p.quiet_until.map(|q| q - t),
-                ms - p.anchor_wall_ms as i64,
-            )
-        });
-        assert!(
-            Instant::now() < end,
-            "the public stream stood still for 60 s short of {t}: (newest_to - t, quiet_until - t, ms since written) = \
-             {behind:?}"
-        );
         std::thread::sleep(Duration::from_millis(100));
     }
 }

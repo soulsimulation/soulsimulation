@@ -1201,16 +1201,18 @@ impl Writer {
 /// How long, in world time, the public pointer may stand still before the world says what holds it (#9104).
 pub const HELD_SAY_US: Micros = 10_000_000;
 
-/// Why a still world's public pointer does not move on (#9104), as [`PublicWriter::idle`] finds it: each but the last
-/// clears with time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Why a still world's public pointer does not move on (#9104), as [`PublicWriter::quiet_now`] finds it: each but the
+/// last clears with time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Hold {
-    /// A half second is open: its time, or how far the world has handed its records (`reached`), not yet past.
+    /// A half second is open, its records or chunks not yet in a part.
     Open,
+    /// The world has not handed past the last quiet time (`reached`, #6893), so the next is not due.
+    NotHanded,
     /// The part writer has a step waiting or at hand (#8092).
     Writing,
     /// The published state is not the world's public state, with nothing open or waiting: no record will make them
-    /// one, so the pointer stays where it is until the next part (`stream-still-differs`).
+    /// one, so the pointer stays where it is until the next part.
     Differs,
 }
 
@@ -1218,39 +1220,39 @@ impl Hold {
     pub fn name(self) -> &'static str {
         match self {
             Hold::Open => "stream-open",
+            Hold::NotHanded => "stream-not-handed",
             Hold::Writing => "stream-writing",
             Hold::Differs => "stream-still-differs",
         }
     }
 }
 
-/// Since when, in world time, the public pointer has stood still, and what was last said of it (#9104).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Since when, in world time, the public pointer has stood still, at which part count, and the reasons already said
+/// (#9104).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HeldBack {
-    /// World time it stood still from, and the newest part's end then.
-    since: Option<(Micros, Option<Micros>)>,
-    said: Option<Hold>,
+    since: Option<(Micros, u64)>,
+    said: std::collections::BTreeSet<Hold>,
 }
 
 impl HeldBack {
-    /// The pointer moved on (a quiet pointer written, or a newer part): nothing holds it.
+    /// The pointer moved on (a quiet pointer written): nothing holds it.
     pub fn moved(&mut self) {
         *self = HeldBack::default();
     }
 
-    /// Held by `why` at world time `now`, the newest part ending at `newest`: the words to say, once per reason, when it
-    /// has stood still for [`HELD_SAY_US`].
-    pub fn held(&mut self, why: Hold, now: Micros, newest: Option<Micros>) -> Option<String> {
-        if self.since.is_some_and(|(_, n)| n != newest) {
+    /// Held by `why` at world time `now`, `parts` published: the words to say when it has stood still for
+    /// [`HELD_SAY_US`], each reason once until it moves on. A new part is a move.
+    pub fn held(&mut self, why: Hold, now: Micros, parts: u64) -> Option<String> {
+        if self.since.is_some_and(|(_, p)| p != parts) {
             self.moved();
         }
-        let (since, _) = *self.since.get_or_insert((now, newest));
-        if now.saturating_sub(since) < HELD_SAY_US || self.said == Some(why) {
+        let (since, _) = *self.since.get_or_insert((now, parts));
+        if now.saturating_sub(since) < HELD_SAY_US || !self.said.insert(why) {
             return None;
         }
-        self.said = Some(why);
         Some(format!(
-            "worldd: the public stream is held back: {} for {} ms of world time, its newest part ending at {newest:?}",
+            "worldd: the public stream is held back: {} for {} ms of world time, {parts} parts published",
             why.name(),
             now.saturating_sub(since) / 1000
         ))
@@ -5405,7 +5407,8 @@ impl<S: ObjectStore> PublicWriter<S> {
                 .quiet_from
                 .is_some_and(|q| quiet < q.saturating_add(PUBLIC_QUIET_EVERY_US))
         {
-            return Ok(false);
+            // Due again only once the world hands past it: a world whose hand stands still holds it here.
+            return Ok(self.held_by(Hold::NotHanded, world));
         }
         // #8092: none while the part writer has a step waiting or at hand. Each is synced, and on a disk whose sync takes
         // longer than PUBLIC_QUIET_EVERY_US they queued faster than they were written, every one but the newest already
@@ -5426,7 +5429,13 @@ impl<S: ObjectStore> PublicWriter<S> {
             let current = self.shown(self.canonical.tree())?;
             if !same_but_version(self.player.state(), &current) {
                 lap.mark(11);
-                return Ok(self.held_by(Hold::Differs, world));
+                // Chunks not yet in a part are a part to come, not a difference that stays.
+                let why = if self.chunks.is_empty() {
+                    Hold::Differs
+                } else {
+                    Hold::Open
+                };
+                return Ok(self.held_by(why, world));
             }
             self.still_at = Some(at);
         }
@@ -5440,7 +5449,7 @@ impl<S: ObjectStore> PublicWriter<S> {
     /// [`PublicWriter::quiet_now`] held by `why` at world time `now`: said once it has stood still a while (#9104), so
     /// a stuck stream is seen. → false, nothing written.
     fn held_by(&mut self, why: Hold, now: Micros) -> bool {
-        if let Some(words) = self.held_back.held(why, now, self.last_to) {
+        if let Some(words) = self.held_back.held(why, now, self.player.next()) {
             eprintln!("{words}");
         }
         false
