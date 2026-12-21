@@ -35,6 +35,7 @@ pub mod removal;
 pub mod said;
 pub mod setdown;
 pub mod shipping;
+pub mod slides;
 pub mod start;
 pub mod stock;
 pub mod swing;
