@@ -216,6 +216,24 @@ fn variant_shade_one_leaves_while_carrying_and_a_fifth_joins() {
     );
 }
 
+/// #9278 on a plan that is no rack: the stock lies 2.5 m off, and a Soul that never joined stands in the way of the left
+/// rail between its stock and its place. The rail is set down for it; once it has gone the crew brings the rail in from
+/// where it was set down, beside the frames that stand, and the build goes on to its end.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_shade_a_stranger_stands_in_a_rails_way() {
+    run(
+        "the shade, a stranger in a rail's way",
+        "vs8",
+        Variant {
+            plan: SHADE,
+            stock: Stock::Off(2_500, 0),
+            stranger: Some((-2_300, 0, 40)),
+            ..PLAIN
+        },
+    );
+}
+
 /// The shade's stock laid out as a site list lays it: its bents lie on the ground and are raised (#9133), where the
 /// listed stock stands them up.
 #[test]
