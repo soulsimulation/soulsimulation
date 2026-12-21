@@ -1908,7 +1908,8 @@ impl Engine {
         for u in &mut marks {
             let version = b.town.versions.of(u.node);
             match &u.near {
-                Some(near) => u.again |= idle && near.moved(version, at),
+                Some(near) => { let was = u.again; u.again |= idle && near.moved(version, at);
+                    if u.again && !was { eprintln!("#T again {} to ({},{}): version {} -> {}, moved {:?}", show(u.body), u.at.x/1000, u.at.z/1000, near.version, version, near.stood.iter().filter(|(i,p)| at(*i).is_none_or(|q| apart(q,*p) > skills::route::AT_SPOT)).map(|(i,_)| show(*i)).collect::<Vec<_>>()); } }
                 None => {
                     let Some(feet) = at(u.body) else { continue };
                     let stood = c
@@ -1919,6 +1920,9 @@ impl Engine {
                         .collect();
                     u.near = Some(Near { version, stood });
                     u.by = self.shuts_in(tree, c, u, feet);
+                    eprintln!("#T off {} at ({},{}) could not come to ({},{}) by {:?}; walkable {}; near {:?}", show(u.body), feet.x/1000, feet.z/1000, u.at.x/1000, u.at.z/1000, u.by.map(show),
+                        c.body(u.body).is_some_and(|m| b.town.may_walk_to(m, u.at)),
+                        u.near.as_ref().map(|n| n.stood.iter().map(|(i,p)| (show(*i), p.x/1000, p.z/1000, self.activities.holder(*i).map(show))).collect::<Vec<_>>()));
                 }
             }
         }
@@ -2025,6 +2029,7 @@ impl Engine {
         {
             return Err(off_place(u.body, u.node, u.at, u.by));
         }
+        eprintln!("#T order {:?} reach {:?} was {:?} places {:?}", order.iter().map(|m| show(m.body)).collect::<Vec<_>>(), reach, first, work.as_ref().map(|(j, ps)| (j.map(|(p,s)| (show(p), s)), ps.iter().map(|p| (p.1.x/1000, p.1.z/1000)).collect::<Vec<_>>())).map_err(|r| r.detail.clone()));
         *free = order;
         work
     }
