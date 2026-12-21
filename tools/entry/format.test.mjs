@@ -258,16 +258,19 @@ test('E301.4: a place\'s joins, a join point\'s brace and brace_levels are accep
   refused(flat, 'state.brace_levels', 'from 1');
 });
 
-test('#9133: a kind held standing names its foot and how many raise it; the library\'s do', () => {
+test('#9133: a kind held standing that is raised names both its foot and how many raise it', () => {
   const kinds = new Map(F.loadDir(root + 'content/kinds').map(p => JSON.parse(readFileSync(p, 'utf8'))).map(e => [e.kind, e]));
   const standing = [...kinds.values()].filter(e => e.state?.hold_crew !== undefined && e.links === undefined).map(e => e.kind).sort();
   assert.deepEqual(standing, ['mars:rack_upright', 'mars:rack_upright_12ft', 'mars:rack_upright_6m', 'mars:timber_bent'], 'held standing');
   for (const k of standing) assert.deepEqual(F.validateEntry(kinds.get(k)), [], k);
+  // the timber bent says neither yet (#9172): it is put and carried standing, and passes
+  assert.equal(kinds.get('mars:timber_bent').points.foot, undefined);
+  assert.equal(kinds.get('mars:timber_bent').state.raise_crew, undefined);
   // a part a plan joins to it (the timber rail: it declares its joining link) is not held standing
   assert.deepEqual(F.validateEntry(kinds.get('mars:timber_rail')), []);
   const footless = copy(kinds.get('mars:rack_upright_12ft')); delete footless.points.foot;
-  refused(footless, 'points.foot', 'held standing names its foot');
-  const crewless = copy(kinds.get('mars:timber_bent')); delete crewless.state.raise_crew;
+  refused(footless, 'points.foot', 'names its foot');
+  const crewless = copy(kinds.get('mars:rack_upright_6m')); delete crewless.state.raise_crew;
   refused(crewless, 'state.raise_crew', 'how many raise');
   const one = copy(kinds.get('mars:rack_upright_12ft')); one.state.raise_crew.default = 1;
   refused(one, 'state.raise_crew', '2 or more');
