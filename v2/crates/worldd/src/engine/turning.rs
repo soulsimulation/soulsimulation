@@ -112,15 +112,7 @@ pub(super) fn near_chord(a: Vec3, b: Vec3, p: Vec3, room: i64) -> bool {
 ///
 /// #9122: each body is read in `ground`'s frame, whatever node it stands on: one on another node beside the crew's
 /// level (just inside a doorway) counts, one a storey up or down does not.
-///
-/// #9224: one in a place is where the thing's entry puts it, too (`seats`); where that is not known, it is left out.
-fn check_turn_room(
-    tree: &Tree,
-    c: &Controller,
-    ground: Id,
-    paths: &[(Id, Vec<Vec3>)],
-    seats: super::carry_room::Seats<'_>,
-) -> R<()> {
+fn check_turn_room(tree: &Tree, c: &Controller, ground: Id, paths: &[(Id, Vec<Vec3>)]) -> R<()> {
     let points = paths.iter().flat_map(|(_, path)| path.iter());
     let (mut lo, mut hi) = ([i64::MAX; 2], [i64::MIN; 2]);
     for p in points {
@@ -132,7 +124,7 @@ fn check_turn_room(
         [room(lo[0], -LANDING_ROOM), room(lo[1], -LANDING_ROOM)],
         [room(hi[0], LANDING_ROOM), room(hi[1], LANDING_ROOM)],
     );
-    let on = super::Onto::seated(ground, seats);
+    let on = super::Onto::of(ground);
     let level = paths.iter().find_map(|(_, path)| path.first()).map(|p| p.y);
     for other in c.ids() {
         if paths.iter().any(|(b, _)| *b == other) {
@@ -517,12 +509,7 @@ impl Engine {
                 )
             })
             .collect();
-        let points = self.slot_points();
-        let seats = super::carry_room::Seats {
-            points: &*points,
-            now,
-        };
-        check_turn_room(tree, c, ground, &paths, seats)?;
+        check_turn_room(tree, c, ground, &paths)?;
         // #8419: replay the supported steps in lockstep before installing the first one. A carrier
         // already at its endpoint stands there for the remaining steps.
         let [first, second, ..] = members.as_slice() else {
@@ -534,7 +521,7 @@ impl Engine {
             .map(|(_, p, q)| (*p, *q))
             .ok_or_else(|| refusal("carry-not-lifted", show(activity)))?;
         // #9097: where each place a body is held in is, read once for the whole turn.
-        let places_at = super::carry_room::places_at(tree, c, Some(&*points), now);
+        let places_at = super::carry_room::places_at(tree, c, Some(&*self.slot_points()), now);
         for i in 1..previews.values().map(Vec::len).max().unwrap_or(0) {
             let path = |id| {
                 if let Some(trace) = previews.get(&id) {
