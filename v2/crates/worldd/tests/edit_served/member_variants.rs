@@ -328,15 +328,16 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         entries.join("humanoid.json"),
     )
     .unwrap();
-    // The four, the one who proposes the build, and one more: a ring of six beside the stock, a metre round this point.
+    // Six Souls are born in a ring a metre round this point: the four beside the stock, then the one who proposes the
+    // build and one more, who first walk out of the way.
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
-    let ring = [
+    let people = [
         (-3000, -5000),
         (-3500, -4134),
         (-4500, -4134),
         (-5000, -5000),
-        (-4500, -5866),
-        (-3500, -5866),
+        (-10_000, -7_500),
+        (-10_000, -5_500),
     ];
     let w = seed_entries(
         &d,
@@ -357,7 +358,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
 
     // The plan and its stock.
     let mut rows = match v.stock {
-        Stock::FromPlan => from_plan(&root, &plan_file, &ring),
+        Stock::FromPlan => from_plan(&root, &plan_file, &people),
         _ => staging(slots, &root, n == 13),
     };
     if v.stock == Stock::Off {
@@ -395,7 +396,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         let off = flat(body_at(&w, body_of(&w, hand.soul)), to);
         assert!(off <= sim::orders::ARRIVED, "{what}: {off} µm short");
     };
-    go(&mut hands[4], point(-10_000, -7_500), "the one who proposes");
+    go(&mut hands[4], point(people[4].0, people[4].1), "the one who proposes");
     if v.far {
         for (k, hand) in hands[..4].iter_mut().enumerate() {
             let to = point(15_000, k as i64 * 1_500 - 2_250);
@@ -403,7 +404,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         }
     }
     if !v.bystander {
-        go(&mut hands[5], point(-10_000, -5_500), "the sixth, out of the way");
+        go(&mut hands[5], point(people[5].0, people[5].1), "the sixth, out of the way");
     }
     if v.bystander {
         // The first place's part, as the world lies it: where its entry stands the carrier at its far end.
