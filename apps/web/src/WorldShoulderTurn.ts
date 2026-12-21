@@ -107,6 +107,14 @@ export class WorldShoulderTurn {
       }
     }
   }
+  look(souls: readonly ShoulderSoul[], dt: number) {
+    const w = globalThis as unknown as {__look?: unknown[]}; const l = (w.__look ??= []);
+    for (const s of souls) for (const o of souls) if (o.id !== s.id && l.length < 3000) {
+      const d = Math.hypot(o.p[0] - s.p[0], o.p[2] - s.p[2]); if (d > .6) continue;
+      const b = s.root ? this.find(s.root) : null, a = b?.arms, e = (i: number) => a?.[i]?.[0].getWorldPosition(new THREE.Vector3()), u = e(0), v = e(1);
+      l.push([Math.round(performance.now()), s.id.slice(-4), +d.toFixed(2), +s.yaw.toFixed(2), s.activity, s.size ?? '-', s.owned ? 'OWNED' : '', s.offscreen ? 'OFF' : '', s.root ? !!b?.torso : 'NOROOT', +dt.toFixed(3), JSON.stringify(this.drawn.get(s.id) ?? null), u && v ? Math.round(Math.atan2(u.z - v.z, u.x - v.x) * 57.3) : null, JSON.stringify((s as unknown as {dbg?: unknown}).dbg ?? null)]);
+    }
+  }
   /** Undo this frame's turns (call right after the draw, before idle life's restore). */
   restore() {for (let i = this.saved.length - 1; i >= 0; i--) {const {o, q} = this.saved[i]; o.quaternion.copy(q);} this.saved.length = 0;}
   forget(ids: ReadonlySet<string>) {for (const m of [this.drawn, this.going]) for (const id of m.keys()) if (!ids.has(id)) m.delete(id);}

@@ -73,7 +73,7 @@ export default async function steps(page, { mark }) {
   for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, -120); await page.waitForTimeout(120); }
   await page.waitForTimeout(1200);
   mark('Nell stands in the gate');
-  for (const [name, to] of SOUTH) { mark(`${name} walks past her`); await pass(name, to); await page.waitForTimeout(400); }
+  for (const [name, to] of SOUTH) { mark(`${name} walks past her`); await pass(name, to); await page.waitForTimeout(400); const l = await page.evaluate(() => { const l = globalThis.__look ?? []; globalThis.__look = []; return l; }); log(`${name} look rows`, l.length); for (let i = 0; i < l.length; i += Math.max(1, Math.floor(l.length / 60))) log('look', l[i]); }
   await page.waitForTimeout(1000);
   close();
 }
