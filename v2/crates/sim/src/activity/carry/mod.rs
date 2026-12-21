@@ -97,10 +97,12 @@
 
 pub mod grips;
 pub mod raise;
+pub mod room;
 #[cfg(test)]
 mod tall_tests;
 #[cfg(test)]
 mod tests;
+pub mod trail;
 pub mod turn;
 
 use std::collections::{BTreeMap, BTreeSet};
