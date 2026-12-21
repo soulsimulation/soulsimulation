@@ -2832,6 +2832,19 @@ impl Engine {
             return Err(missing());
         }
         let (ground, _) = stands(c, free.first().ok_or_else(missing)?.body)?;
+        // The wait is read on the parent. Check everyone who could read it before naming
+        // the plan or a part, including the case where a standing part needs holders.
+        let visible = |part| {
+            if members
+                .iter()
+                .any(|m| replica::who_may::private_to(tree, part, m.soul).is_some())
+            {
+                Err(refusal("object.private", ""))
+            } else {
+                Ok(())
+            }
+        };
+        visible(plan)?;
         let unread = || refusal("member.plan-unread", show(plan));
         let gh = tree.handle(ground).ok_or_else(missing)?;
         let asm = self
@@ -2848,6 +2861,7 @@ impl Engine {
             .collect();
         let consider = |slot: u64| -> R<Work> {
             let part = crate::assembly::in_slot(tree, plan, slot).ok_or_else(unread)?;
+            visible(part)?;
             let ph = tree.handle(part).ok_or_else(unread)?;
             let n = tree.node(ph).ok_or_else(unread)?;
             if claims.contains(&part) {
@@ -2858,9 +2872,6 @@ impl Engine {
                 .get(plain(n.kind().as_str()))
                 .ok_or_else(|| refusal("member.part-not-carried", show(part)))?;
             let hands = free.get(..load.crew as usize).ok_or_else(missing)?;
-            if hands.iter().any(|h| private(tree, plan, part, h.soul)) {
-                return Err(refusal("object.private", ""));
-            }
             if hands.len() != 2 {
                 return Err(refusal(
                     "member.part-by-more",
@@ -2971,6 +2982,7 @@ impl Engine {
             if !asm.structure().stands(k) {
                 continue;
             }
+            visible(part)?;
             let (held, formed) = self.member_holders(tree, activity, part);
             if held >= self.hold_count(k) {
                 continue;
@@ -5482,6 +5494,15 @@ impl Engine {
             .map(|k| k.board)
             .or_else(|| named_load(tree, crew))
             .ok_or_else(stale)?;
+        if self
+            .activities
+            .members(parent)
+            .ok_or_else(stale)?
+            .iter()
+            .any(|h| private(tree, plan, stock, h.soul))
+        {
+            return Err(refusal("object.private", ""));
+        }
         if hands.iter().any(|h| {
             self.follower_join(tree, h.body, h.soul) != Some((crew, h.intent)) || c.carried(h.body)
         }) {

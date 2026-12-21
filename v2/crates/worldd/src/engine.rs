@@ -1094,6 +1094,20 @@ pub const HEADING_MOST: i64 = 1 << 40;
 /// what the search's own square of a carrier is wider than a body.
 const BODY_CLOSE: i64 = turn::BODY_HALF - sim::ground::HUMAN_RADIUS * 1000;
 
+fn lay_body_half(size: replica::kinds::sizes::Size) -> i64 {
+    size.radius_mm() * 1000 - BODY_CLOSE
+}
+
+#[test]
+fn i7793_a_lay_route_accounts_for_each_bystanders_width() {
+    for size in replica::kinds::sizes::Size::ALL {
+        assert_eq!(
+            turn::BODY_HALF + lay_body_half(size),
+            (sim::ground::HUMAN_RADIUS + size.radius_mm()) * 1000,
+        );
+    }
+}
+
 /// How near a pose of a carry's way (0.135 R2) its front's walk must go to turn the crew to that pose, µm: half the
 /// way's lattice step.
 pub const WAY_POSE_NEAR: i64 = turn::STEP / 2;
@@ -3934,7 +3948,7 @@ impl Engine {
             };
             // As wide as a body is less what the search keeps a carrier's own clear by, so one a body stands close to
             // is not walled in.
-            let r = class_radius(c, m.id) - BODY_CLOSE;
+            let r = lay_body_half(body_class(c, m.id));
             quads.push([
                 [p.x - r, p.z - r],
                 [p.x + r, p.z - r],

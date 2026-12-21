@@ -5448,11 +5448,14 @@ impl Assembly {
             .and_then(|h| tree.node(h))
             .and_then(|n| n.place())
             .map(|p| (p.position, p.orientation))?;
-        let (s, ..) = self.returning.remove(&activity)?;
-        self.held_back.remove(&activity);
+        let ground = self.returning.get(&activity)?.0.ground;
         let owners = (Owner::Mover, Owner::Mover);
-        match self.hand_off(tree, now, activity, s.ground, owners, here, Vec3::ZERO) {
-            Ok(effects) => Some((s, effects, here)),
+        match self.hand_off(tree, now, activity, ground, owners, here, Vec3::ZERO) {
+            Ok(effects) => {
+                let (s, ..) = self.returning.remove(&activity)?;
+                self.held_back.remove(&activity);
+                Some((s, effects, here))
+            }
             Err(r) => {
                 eprintln!("worldd: a crew's held way back was not given up: {r}");
                 None
