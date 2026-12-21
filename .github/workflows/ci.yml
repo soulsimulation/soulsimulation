@@ -723,7 +723,7 @@ jobs:
   # the runs one after another. Release programs, as on soul.game: a debug world does not keep real time (old-page.mjs).
   client-builds:
     needs: scope
-    if: needs.scope.outputs.any == 'true' && (github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+    if: needs.scope.outputs.any == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     # The pinned `soul` client's download, as smoke's (#7312).
