@@ -6767,7 +6767,8 @@ impl Clock {
     /// with no run to read is put down from its own stand point at once. A thing taken off the ride meanwhile only has
     /// its course ended. One no place fits rides on with its seat and is tried again half a minute on; one walkers would go
     /// round is left on the seat (its put needs the walkers' maps made again, off the clock), and asked again only as
-    /// often. Each put is written as it is chosen, so the next thing's place is chosen clear of it.
+    /// often. Each put is written as it is chosen, so the next thing's place is chosen clear of it. Where the seat stands
+    /// is judged by the clock, as the leave that left it there was (#9166), not at a tick the world owes.
     fn left_put(&mut self, now: Micros) {
         use replica::schedule::{F_COURSE, course::Course};
         // After a restart: every thing on a course that is one of its parent's seats' own.
@@ -6778,6 +6779,7 @@ impl Clock {
             return;
         }
         let riding = self.aboard.clone().unwrap_or_default();
+        let clock = self.opened(now);
         let mut done = Vec::new();
         let mut waits = Vec::new();
         for (thing, (ride, slot, wait)) in riding {
@@ -6851,18 +6853,20 @@ impl Clock {
                 .bodies
                 .as_ref()
                 .filter(|_| on_course)
-                .and_then(|b| b.slots.off_at(ride, slot, now));
+                .and_then(|b| b.slots.off_at(ride, slot, clock));
             let (floor, local) = match registered {
                 Some(None) => continue,
                 Some(Some(at)) => at,
                 // A seat the places hold no run of: as the tree and its entry have it; with no run to read at all,
                 // at its own stand point.
                 None => {
-                    if on_course && own.is_some() && !sim::setdown::rests(tree, frame, &points, now)
+                    if on_course
+                        && own.is_some()
+                        && !sim::setdown::rests(tree, frame, &points, clock)
                     {
                         continue;
                     }
-                    let stand = sim::setdown::way_off(tree, frame, &points, now)
+                    let stand = sim::setdown::way_off(tree, frame, &points, clock)
                         .or_else(|| Some(points(ride, slot)?.stand));
                     let floor = tree
                         .handle(ride)
