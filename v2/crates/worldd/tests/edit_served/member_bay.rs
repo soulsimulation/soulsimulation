@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use worldd::assembly::in_slot;
 
 #[test]
+#[ignore = "nightly: trial"]
 fn a1_v1_thirteen_places_with_east_final_sheet_preparation_after_four_joins() {
     build(
         "a1",
@@ -37,6 +38,7 @@ fn i8143_a_two_span_timber_trellis_after_four_joins() {
 /// The first lifter keeps the seated frame steady while two other workers
 /// take their next assignment close to the lifter's old pickup.
 #[test]
+#[ignore = "nightly: trial"]
 fn a_retained_holder_does_not_keep_its_old_pickup() {
     run_build(
         "held-pickup",
