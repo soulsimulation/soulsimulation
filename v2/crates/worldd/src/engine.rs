@@ -5229,11 +5229,11 @@ impl Engine {
             return Vec::new();
         };
         // #8784: a carry's own ground (its carriers' floor, whose frame its node's pose is read in), else the node's.
-        let Some(ground) = self.carries.get(&activity).map(|k| k.ground).or_else(|| {
-            tree.handle(activity)
-                .and_then(|n| tree.node(n))
-                .and_then(|n| n.parent())
-        }) else {
+        let Some(ground) = tree
+            .handle(activity)
+            .and_then(|n| tree.node(n))
+            .and_then(|n| n.parent())
+        else {
             return Vec::new();
         };
         let grips = tree
