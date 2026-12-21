@@ -468,6 +468,41 @@ fn a5_a_body_staying_on_the_stair_is_left_out_and_passed() {
     assert_eq!(w.pose.position, at, "it stays");
 }
 
+/// How many walkers have arrived and stand by one of the stair's ends, off every place they were sent to (#9251).
+fn by_the_ends(r: &Run) -> usize {
+    r.c.controller
+        .bodies()
+        .filter(|b| b.pose.position.z.abs() < 1_500_000 && arrived(&r.c, b.id).is_some())
+        .count()
+}
+
+/// #9251: A5 again, with a seed whose walkers shut the stair before: they counted as arrived where the crowd held them,
+/// up to 3 m short of their places, by the stair's ends. SEED_LEFT of the hundred never arrived.
+#[test]
+fn i9251_nobody_ends_a_walk_where_it_shuts_the_stair() {
+    let r = swap(1, true, true, false);
+    println!("{}", r.line("A5, a seed that left many over"));
+    assert_eq!(r.arrived, 100, "all arrive");
+    assert_eq!(by_the_ends(&r), 0, "nobody rests by the stair's ends");
+}
+
+/// #9251: A5 over ten seeds. Of a thousand walkers, at least 990 arrive and fewer than five of them rest by the stair's
+/// ends. The nightly run writes the last line in its summary (`v2/tools/ci.sh crowd-gate`).
+#[test]
+#[ignore = "ten seeds of A5: nightly, ci.sh crowd-gate (#9251)"]
+fn i9251_ten_seeds_of_the_stair() {
+    let (mut arrive, mut ends) = (0, 0);
+    for seed in 1..=10 {
+        let r = swap(seed, true, true, false);
+        println!("seed {seed}: {} of 100 arrive", r.arrived);
+        arrive += r.arrived;
+        ends += by_the_ends(&r);
+    }
+    println!("stair, ten seeds: {arrive} of 1000 arrive, {ends} of them rest by the stair's ends");
+    assert!(arrive >= 990, "{arrive} of 1000 arrive");
+    assert!(ends < 5, "{ends} rest by the stair's ends");
+}
+
 /// #6263 A1 and A2: a crossing of a link taken in turns lands only on a free spot. A body stands still by its own order
 /// where the stair lands a walker, and the stair's end has no other spot: the walker is not let in (the owner counts the
 /// body in the end's room, review of #6263) and waits at the stair's foot, never carried; once that body walks off, the

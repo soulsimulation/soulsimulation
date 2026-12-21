@@ -128,7 +128,7 @@ pub const CROWDED: i64 = 3_000_000;
 pub const BESIDE: i64 = 3 * ROOM + SLACK;
 /// How much farther than its passage (`Host::in_passage`) the ground of a link reaches from its ends, µm: where those
 /// stand who wait for it. The crowd ends a walk short there only within [`BESIDE`] of its goal (#9251).
-pub const AT_LINK: i64 = 1_300_000;
+pub const QUEUE_GROUND: i64 = 2_300_000;
 /// How far apart the points a walk looks at for room to stand are, µm, out to [`RANGE`] (#7557): the nearest point
 /// outside every room at rest, sixteen ways round, one ring at a time.
 pub const OUT_STEP: i64 = 25_000;
@@ -861,10 +861,11 @@ impl Skill for Route {
         self.kept_off
             .retain(|id| rooms.iter().any(|(i, ..)| i == id));
         // #9251: how far from its goal the crowd may end it short. On the ground where those stand who wait for a link
-        // ([`AT_LINK`] farther from its ends than its passage), only beside its goal: one that stopped short there
+        // ([`QUEUE_GROUND`] farther from its ends than its passage), only beside its goal: one that stopped short there
         // would shut in whoever is let in next. Beside is as near as a body standing on the goal lets it.
-        let queue =
-            leg.link.is_none() && self.leg + 1 == self.legs.len() && host.in_passage(p, AT_LINK);
+        let queue = leg.link.is_none()
+            && self.leg + 1 == self.legs.len()
+            && host.in_passage(p, QUEUE_GROUND);
         let (crowded, short_within) = if queue {
             let beside = near
                 .iter()

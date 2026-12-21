@@ -270,6 +270,19 @@ tests_facts() {
   [[ $ran == "$n" ]] || { echo "v2: facts-$crate: $n tests chosen, $ran ran" >&2; return 1; }
 }
 
+# A hundred walkers change places over one stair, ten seeds (#9251), on the crowd gate's leg: one line of totals in the
+# run's summary. The leg fails for it only after the gate's own table is written.
+stair_seeds() {
+  local log rc=0
+  log=$(mktemp)
+  step stair-seeds bash -c 'set -o pipefail
+    cargo test -p sim --release --locked --test turns -- --ignored --exact i9251_ten_seeds_of_the_stair --nocapture 2>&1 | tee "$1"' _ "$log" || rc=1
+  grep -q "^test result: ok\. 1 passed; 0 failed;" "$log" || rc=1
+  if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then grep -a "^stair, ten seeds:" "$log" >>"$GITHUB_STEP_SUMMARY" || rc=1; fi
+  rm -f "$log"
+  return $rc
+}
+
 # The crowd gate (#8114; docs/testing.md#crowd-gate), daily and manual full runs only, on a leg of its own: with one
 # more thing to do, two of the facts legs were cut off at 45 minutes on 20 Dec. The table goes to the run's summary and
 # the report is kept (ci.yml). Its bars are not all met on main yet, so run.sh's own verdict fails nothing here; the leg
@@ -682,7 +695,9 @@ for k in 0 1 2 3 4 5 6; do if on "facts-worldd-$k" && [[ -n $full ]]; then tests
 if on facts-tools && [[ -n $full ]]; then for c in templates import-world import-eden bench; do tests_facts "$c" 0/1 --release; done
   # an edited world's import by the runbook's command, with the crate built above (#8840)
   step import-world-runbook node --test tools/import-world/test/import-world.test.ts; fi
+if on crowd-gate && [[ -n $full ]]; then stair_seeds || stair_failed=1; fi
 if on crowd-gate && [[ -n $full ]]; then crowd_gate; fi
+[[ -z ${stair_failed:-} ]] || { echo "ci.sh: the stair's ten seeds are under their bars (#9251)" >&2; exit 1; }
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served

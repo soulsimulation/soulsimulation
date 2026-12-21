@@ -32,6 +32,8 @@ struct Ground {
     second: Option<Near>,
     apart: Option<i64>,
     width: i64,
+    /// Where a link ends on this ground, if one does (#9251).
+    link: Option<Vec3>,
     fields: BTreeMap<u64, Value>,
     now: Micros,
 }
@@ -49,6 +51,7 @@ impl Ground {
             },
             apart,
             width: i64::MAX,
+            link: None,
             fields: BTreeMap::new(),
             now: 0,
         }
@@ -90,6 +93,9 @@ impl Host for Ground {
     fn apart(&self, other: Id) -> Option<i64> {
         assert!(other == self.other.id || self.second.is_some_and(|n| n.id == other));
         self.apart
+    }
+    fn in_passage(&self, at: Vec3, more: i64) -> bool {
+        self.link.is_some_and(|l| gap(at, l) < 700_000 + more)
     }
     fn set_timer(&mut self, _: Micros, _: Name) -> Id {
         unreachable!()
@@ -326,5 +332,66 @@ fn a_place_beyond_a_narrow_gap_is_approached_from_the_open_side() {
         }
         assert!(gap(g.at, goal) <= ON_SPOT, "{:?}", g.at);
         assert!(!g.fields.contains_key(&F_SHORT));
+    }
+}
+
+/// #9251: a body at rest shuts the only way, 1.7 m short of the goal. Away from any link the walk ends there, as near as
+/// the crowd allows. On the ground where those stand who wait for a link it does not: it would shut in whoever is let in
+/// next.
+#[test]
+fn i9251_the_crowd_ends_no_walk_short_where_a_links_queue_stands() {
+    let min = Size::Standard.apart_mm(Size::Standard) * 1000;
+    for (link, short) in [
+        (None, true),
+        (Some(x(-1_000_000)), false),
+        (Some(x(-6_000_000)), true),
+    ] {
+        let mut route = sent(x(2_800_000));
+        let mut g = Ground::new(1, x(0), x(1_100_000), Some(min));
+        (g.width, g.link) = (50_000, link);
+        let mut end = Progress::Going;
+        for _ in 0..240 {
+            end = route.step(&mut g);
+            if end != Progress::Going {
+                break;
+            }
+            g.now += TICK;
+        }
+        let ended = end == Progress::Done && g.fields.contains_key(&F_SHORT);
+        assert_eq!(ended, short, "{link:?}: {end:?} at {:?}", g.at);
+    }
+}
+
+/// #9251: its goal taken by a body at rest, a walk ends beside it, at a link too, however large the two are.
+#[test]
+fn i9251_a_walk_whose_goal_is_taken_ends_beside_it_at_a_link_too() {
+    for (a, b) in [
+        (Size::Standard, Size::Standard),
+        (Size::Medium, Size::Medium),
+        (Size::Large, Size::Large),
+    ] {
+        let min = a.apart_mm(b) * 1000;
+        let goal = x(2_000_000);
+        for spot_within in [ON_SPOT, AT_SPOT] {
+            let mut route = sent(goal);
+            route.spot_within = spot_within;
+            let mut g = Ground::new(1, x(0), goal, Some(min));
+            (g.width, g.link) = (50_000, Some(x(1_500_000)));
+            let mut end = Progress::Going;
+            for _ in 0..240 {
+                end = route.step(&mut g);
+                if end != Progress::Going {
+                    break;
+                }
+                g.now += TICK;
+            }
+            assert_eq!(
+                end,
+                Progress::Done,
+                "{a:?} {b:?} {spot_within}: at {:?}",
+                g.at
+            );
+            assert!(g.fields.contains_key(&F_SHORT));
+        }
     }
 }
