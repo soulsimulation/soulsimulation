@@ -147,7 +147,7 @@ pub(super) fn place(
         .set_read_timeout(Some(Duration::from_secs(60)))
         .unwrap();
     let mut basis = 0;
-    for seq in 1..=20 {
+    for seq in 1..=200 {
         let bytes = edit_batch_intent(w, author.1, seq, basis, ops.to_vec());
         maker
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
@@ -155,7 +155,8 @@ pub(super) fn place(
         maker.write_all(&bytes).unwrap();
         clock_sent(&maker, clock_of(&w.dir).as_ref(), author.0, seq);
         let got = socket_end(&mut maker);
-        if got.reason == "edit.stale" {
+        if got.reason == "edit.stale" || got.reason == "edit.body-stale" {
+            std::thread::sleep(std::time::Duration::from_millis(700));
             basis = got.version;
             continue;
         }
