@@ -1071,6 +1071,8 @@ pub struct Forms {
     pub apart: bool,
     /// Those runs since the caller last took them.
     rested: Vec<RunId>,
+    /// The bodies whose run ended in the tick its walk got there, since the caller last took them.
+    walk_ended: Vec<Id>,
     /// Those stepped to a place with room ([`Settle::Stepping`]): each goes on once the world has carried its body there.
     settling: BTreeSet<RunId>,
     /// Runs whose sit a body moving across its way holds (P4e, `place-way-crossing`): node, slot, lie and stand, asked
@@ -4529,7 +4531,16 @@ impl Forms {
                 continue;
             }
             self.wake(w, run, Woke::Walked(p), now);
+            if p == Progress::Done && self.apart && !self.runs.contains_key(&run) {
+                self.walk_ended.push(body);
+            }
         }
+    }
+
+    /// The bodies whose run ended as its walk got there since the last call ([`Forms::apart`], #9248): what was to
+    /// follow was refused, so each stays where the walk left it.
+    pub fn take_walk_ended(&mut self) -> Vec<Id> {
+        std::mem::take(&mut self.walk_ended)
     }
 
     /// The runs whose last walk got there since the last call ([`Forms::apart`]), each with its body and its thing. The

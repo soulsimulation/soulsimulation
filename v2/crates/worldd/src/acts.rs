@@ -5557,7 +5557,6 @@ impl Acts {
         forms.zone(header.clone());
         let timed_defaults = Arc::new(sim::timed::defaults_of(&kinds));
         forms.timed(Arc::clone(&timed_defaults));
-        forms.apart = true;
         Acts {
             turning: Default::default(),
             defer_solids: false,
@@ -6183,6 +6182,7 @@ impl Acts {
     ) -> T {
         self.forms.defer_solids = self.defer_solids && bodies.is_some();
         self.forms.asks_arrivals = true;
+        self.forms.apart = true;
         let context = self.forms.planning_context();
         let walks = self.forms.walks();
         let approaches = self.forms.approaches();
@@ -7620,6 +7620,15 @@ impl Acts {
                 }
                 stopped.push((body, to));
             }
+        }
+        // #9248: one whose act ended as its walk did (its next move refused: what it walked to is out of its reach) too,
+        // away from the nearest it is inside.
+        if let Some(b) = bodies.as_deref() {
+            let ended = self.forms.take_walk_ended().into_iter();
+            stopped.extend(ended.filter_map(|body| {
+                let at = b.runner.controller.body(body)?.pose.position;
+                Some((body, [at.x, at.z]))
+            }));
         }
         // #7637: a walk ended blocked inside another body's room steps back out of it (`Bodies::step_out_blocked`),
         // recorded by the ladder as a step aside, as a timed-out walk's is.
