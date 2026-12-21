@@ -1,24 +1,35 @@
-# TRIAL, never merged: the nightly crowd-gate leg with the stair's hundred seeds (#9251), started by hand on this branch.
+# TRIAL, never merged: the crowd gate's tick time at two commits on one machine, in turn (#9251), started by hand.
 name: ci
 on:
   workflow_dispatch:
+    inputs:
+      a: { required: true }
+      b: { required: true }
 permissions:
   contents: read
 jobs:
-  gate:
+  ticks:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, path: a, ref: '${{ inputs.a }}' }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: b, ref: '${{ inputs.b }}' }
       - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { package_json_file: a/package.json }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 22 }
-      - run: pnpm install --frozen-lockfile
-      - name: The leg
-        env: { V2_FULL: '1', CARGO_PROFILE_DEV_DEBUG: line-tables-only }
-        run: v2/tools/ci.sh crowd-gate
-      - name: What the summary says
-        if: always()
-        run: cat "$GITHUB_STEP_SUMMARY" || true
+      - run: cd a && pnpm install --frozen-lockfile && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
+      - name: Both, in turn, three times
+        run: |
+          export EDEN_FACTS=$PWD/a/.local/import-eden/eden-2026.facts.json CARGO_TARGET_DIR=
+          unset CARGO_TARGET_DIR
+          for k in 1 2 3; do for w in a b; do
+            s=$SECONDS
+            (cd $w && v2/tools/bench/crowd-gate/run.sh --fast) > out.$w.$k 2>&1 || true
+            echo "RUN $w $k took $((SECONDS - s)) s"
+            grep -aiE "tick|crowd-gate" out.$w.$k | sed "s/^/OUT $w $k /"
+          done; done
+          sed 's/^/FULL a /' out.a.3; sed 's/^/FULL b /' out.b.3
