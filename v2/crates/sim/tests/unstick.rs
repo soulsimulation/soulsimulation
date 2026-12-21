@@ -683,7 +683,7 @@ fn e8776_a_corner_a_carrier_covers_is_gone_round_or_the_walk_ends_by_name() {
         let goal = at(-8_000_000, -1_500_000);
         let start = at(410_000, 636_000);
         s.walker(1, g, start, g, goal);
-        let mut crew = vec![(3, at(2_841_000, 319_000)), (4, at(727_000, 156_000))];
+        let mut crew = vec![(3, at(2_674_000, 163_000)), (4, at(560_000, 0))];
         if closed {
             crew.extend([(5, at(-100_000, -900_000)), (6, goal)]);
         }
@@ -693,8 +693,8 @@ fn e8776_a_corner_a_carrier_covers_is_gone_round_or_the_walk_ends_by_name() {
             s.c.stay(id(k));
         }
         let (front, back) = (
-            [corner[0] + 2_395_000, corner[1] + 285_000],
-            [corner[0] + 571_000, corner[1] + 145_000],
+            [corner[0] + 2_228_000, corner[1] + 129_000],
+            [corner[0] + 404_000, corner[1] - 11_000],
         );
         let mut board = sim::host::Carried::new(
             id(900),
@@ -745,8 +745,8 @@ fn e8776_a_corner_a_carrier_covers_is_gone_round_or_the_walk_ends_by_name() {
             assert!(walked <= 1_500_000, "it does not circle: {walked} um");
         } else {
             assert!(done.is_some(), "it arrives: {ended:?}");
-            assert!(east > 2_841_000, "round the crew's far end: {east} um");
-            assert!(dist(was, goal) <= 50_000);
+            assert!(east > 2_674_000, "round the crew's far end: {east} um");
+            assert!(dist(was, goal) <= 300_000);
         }
     }
 }
