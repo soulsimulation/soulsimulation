@@ -1,0 +1,89 @@
+{
+  "schema": "souls-rehearsal/1",
+  "name": "games",
+  "issue": 8138,
+  "title": "Chess between two, and a round at the card table for four",
+  "judge": [
+    "at least four of six are members within 10 minutes, each with at most two commands after it knew",
+    "at least ten half-moves of chess with the pieces drawn moving, and one dealt round of cards with four turns in order",
+    "after it ends no Soul is a member or stuck"
+  ],
+  "ahead_min": 15,
+  "lasts_min": 10,
+  "after_min": 2.5,
+  "things": {"chess": {"kind": "eden:chess_table", "near": [107.5, 11.5]}, "cards": {"kind": "eden:card_table", "near": [107.0, 7.0]}},
+  "event": {
+    "programme": {
+      "title": "Games night: chess, and a round of cards",
+      "parts": [{"title": "Chess", "place": "chess", "in_min": 15, "for_min": 10}, {"title": "Cards", "place": "cards", "in_min": 15, "for_min": 10}]
+    }
+  },
+  "homes": [["Juno", "Pip", "Wren"], ["Ash", "Moss", "Tove"]],
+  "seats": [
+    {
+      "soul": "Juno",
+      "lines": [{"say": "Juno: you're playing chess against Ash at the games night tonight"}],
+      "stand_in": [
+        {"at_s": -60, "do": ["join", "{chess}", "white"]},
+        {"at_s": 15, "do": ["act", "begin:{chess}", "--wait"], "again": ["not-permitted"]},
+        {
+          "at_s": 20,
+          "until_s": 580,
+          "turns": [
+            ["act", "move_white:{chess}", "from=12", "to=28", "promotion=0", "--wait"],
+            ["act", "move_white:{chess}", "from=6", "to=21", "promotion=0", "--wait"],
+            ["act", "move_white:{chess}", "from=5", "to=33", "promotion=0", "--wait"],
+            ["act", "move_white:{chess}", "from=33", "to=24", "promotion=0", "--wait"],
+            ["act", "move_white:{chess}", "from=11", "to=19", "promotion=0", "--wait"],
+            ["act", "move_white:{chess}", "from=10", "to=18", "promotion=0", "--wait"]
+          ]
+        }
+      ]
+    },
+    {
+      "soul": "Pip",
+      "lines": [{"say": "Pip: there's a games night tonight, with a round of cards; go and play if you like"}],
+      "stand_in": [
+        {"at_s": -50, "do": ["join", "{cards}"]},
+        {"at_s": 20, "do": ["act", "deal:{cards}", "--wait"]},
+        {"at_s": 25, "until_s": 520, "turns": [["act", "play_card:{cards}", "--wait"]]}
+      ]
+    },
+    {
+      "soul": "Wren",
+      "lines": [{"say": "Wren: there's a games night tonight, with a round of cards; go and play if you like"}],
+      "stand_in": [{"at_s": -42, "do": ["join", "{cards}"]}, {"at_s": 25, "until_s": 520, "turns": [["act", "play_card:{cards}", "--wait"]]}]
+    },
+    {
+      "soul": "Ash",
+      "lines": [{"say": "Ash: you're playing chess against Juno at the games night tonight"}],
+      "stand_in": [
+        {"at_s": -55, "do": ["join", "{chess}", "black"]},
+        {
+          "at_s": 20,
+          "until_s": 580,
+          "turns": [
+            ["act", "move_black:{chess}", "from=52", "to=36", "promotion=0", "--wait"],
+            ["act", "move_black:{chess}", "from=57", "to=42", "promotion=0", "--wait"],
+            ["act", "move_black:{chess}", "from=48", "to=40", "promotion=0", "--wait"],
+            ["act", "move_black:{chess}", "from=62", "to=45", "promotion=0", "--wait"],
+            ["act", "move_black:{chess}", "from=61", "to=34", "promotion=0", "--wait"],
+            ["act", "move_black:{chess}", "from=51", "to=43", "promotion=0", "--wait"]
+          ]
+        }
+      ]
+    },
+    {
+      "soul": "Moss",
+      "lines": [{"say": "Moss: there's a games night tonight, with a round of cards; go and play if you like"}],
+      "stand_in": [{"at_s": -34, "do": ["join", "{cards}"]}, {"at_s": 25, "until_s": 520, "turns": [["act", "play_card:{cards}", "--wait"]]}]
+    },
+    {
+      "soul": "Tove",
+      "lines": [{"say": "Tove: there's a games night tonight, with a round of cards; go and play if you like"}],
+      "stand_in": [{"at_s": -26, "do": ["join", "{cards}"]}, {"at_s": 25, "until_s": 520, "turns": [["act", "play_card:{cards}", "--wait"]]}]
+    }
+  ],
+  "scripted": [],
+  "camera": {"from": [113.0, 4.2, 12.8], "at": [107.0, 0.6, 9.0], "fov": 60}
+}

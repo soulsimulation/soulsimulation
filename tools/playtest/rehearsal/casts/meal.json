@@ -1,0 +1,67 @@
+{
+  "schema": "souls-rehearsal/1",
+  "name": "meal",
+  "issue": 9134,
+  "title": "Six Souls share a meal; a late guest takes a freed place",
+  "judge": [
+    "at least four of the first five seats are members within 10 minutes of their line, each with at most two commands after it knew",
+    "the cook serves, every seated diner eats from its own bowl, and a roll passes from one diner's hand to another's",
+    "the one who leaves is let go at once, and the late guest takes the freed place with no place-way-taken",
+    "two minutes after the end no Soul is a member or stuck"
+  ],
+  "ahead_min": 15,
+  "lasts_min": 12,
+  "after_min": 2.5,
+  "things": {"meal": {"kind": "eden:shared_meal"}},
+  "event": {"text": "Dinner tonight at the meal table. All welcome.", "place": "meal"},
+  "homes": [["Juno", "Pip", "Wren"], ["Ash", "Moss", "Tove"]],
+  "seats": [
+    {
+      "soul": "Juno",
+      "lines": [{"say": "Juno: you're cooking dinner tonight at the meal table"}],
+      "stand_in": [
+        {"at_s": -60, "do": ["join", "{meal}", "cook"]},
+        {"at_s": 40, "do": ["act", "serve:{meal}", "--wait"]},
+        {"at_s": 60, "do": ["act", "lay_bread:{meal}", "--wait"]}
+      ]
+    },
+    {
+      "soul": "Pip",
+      "lines": [{"say": "Pip: there's dinner tonight; go if you like"}, {"say": "Pip: you need to go now", "at_min": 5}],
+      "stand_in": [
+        {"at_s": -55, "do": ["join", "{meal}", "diner"]},
+        {"at_s": 90, "do": ["act", "take_bread:{meal}", "--wait"]},
+        {"at_s": 100, "do": ["act", "pass_bread:{meal}", "place={meal}/bread_west_b", "--wait"]}
+      ]
+    },
+    {
+      "soul": "Wren",
+      "lines": [{"say": "Wren: there's dinner tonight; go if you like"}],
+      "stand_in": [
+        {"at_s": -45, "do": ["join", "{meal}", "diner"]},
+        {"at_s": 120, "do": ["act", "take_bread:{meal}", "--wait"]},
+        {"at_s": 130, "do": ["act", "pass_bread:{meal}", "place={meal}/bread_west_c", "--wait"]}
+      ]
+    },
+    {
+      "soul": "Ash",
+      "lines": [{"say": "Ash: there's dinner tonight; go if you like"}],
+      "stand_in": [{"at_s": -35, "do": ["join", "{meal}", "diner"]}, {"at_s": 150, "do": ["act", "take_bread:{meal}", "--wait"]}]
+    },
+    {
+      "soul": "Moss",
+      "lines": [{"say": "Moss: there's dinner tonight; go if you like"}],
+      "stand_in": [{"at_s": -25, "do": ["join", "{meal}", "diner"]}]
+    },
+    {
+      "soul": "Tove",
+      "lines": [{"say": "Tove: there's dinner tonight; go if you like", "at_min": 5}],
+      "stand_in": [{"at_s": 330, "do": ["join", "{meal}", "diner"]}]
+    }
+  ],
+  "scripted": [
+    {"soul": "Dov", "part": "a diner, so that the six places are full", "steps": [{"at_s": 0, "do": ["join", "{meal}", "diner"]}]},
+    {"soul": "Eli", "part": "a diner, so that the six places are full", "steps": [{"at_s": 8, "do": ["join", "{meal}", "diner"]}]}
+  ],
+  "camera": {"from": [21.8, 4.2, 2.0], "at": [26.8, 0.9, 6.0], "fov": 50}
+}

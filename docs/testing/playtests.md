@@ -232,6 +232,28 @@ still list the conversation after the interruption and neither does after both l
 `defect` or a `script gap`. It writes `steps.md`, `steps.json` (no ids) and `rehearsal-private.json` (every answer;
 private). Three Soul clients, about three minutes.
 
+### A group scene from its cast
+
+`tools/playtest/rehearsal/rehearse.mjs` rehearses one of the group scenes of #6391 on a local Eden: the meal (#9134), the
+dance (#8136), chess and cards (#8138), the band (#8139), the conference (#8137). A cast file
+(`tools/playtest/rehearsal/casts/<scene>.json`, format and rules in `cast.mjs`) names the event, two homes of three Souls,
+the one line each owner says, and any scripted member with its part.
+
+```sh
+node tools/playtest/rehearsal/rehearse.mjs meal --ahead 2          # dry: fake chats follow the cast's script, no model
+node tools/playtest/rehearsal/rehearse.mjs meal --live --max-usd 3 # live seats: only when a person said to run it
+```
+
+- **Dry** checks the scene and the kit end to end (pairing, the event, each line at its time, the film, the table). It
+  says nothing of what an agent would choose, and its table says so in its first line.
+- **Live** seats are fresh Claude Code sessions, each with its own work folder and only the client's commands allowed,
+  signed in with this machine's login. Nothing wakes them but their own listener. It starts only below a load average of
+  8, and a run that reached 8 is not counted.
+- The machine is needed quiet for `ahead_min + lasts_min + after_min` (25 to 34 minutes), after about 5 minutes to set up.
+
+The run folder (`.local/rehearsal/<cast>-<time>/`, private) holds `table.md`, `film.mp4` (one take, real speed) and every
+seat's chat. `table.md` names no id, path or address.
+
 ## A run
 
 `run` executes eight steps. Each writes `receipts/<n>-<step>.json`. A failed step stops the run and leaves

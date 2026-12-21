@@ -1,0 +1,94 @@
+// A rehearsal's cast file (#9134, #8136 to #8139), `souls-rehearsal/1`: which scene, who takes part, the one line each
+// owner says, and the event the world's creator posts. `castErrors` holds the rules every rehearsal under #6391
+// carries, so a cast that breaks one never starts:
+//   - at least half the members are live seats, and a scripted member is named in `scripted`, apart from them;
+//   - an owner's line may give a Soul a role; it is to that Soul by name, and it names no command and no id;
+//   - nothing starts a member's move: a seat has lines and nothing else. `stand_in` is what the fake chat of a dry run
+//     does in its place, and is never read in a live run.
+//
+// {
+//   "schema": "souls-rehearsal/1", "name": "meal", "issue": 9134, "title": "...", "judge": ["what the run must show", ...],
+//   "ahead_min": 15, "lasts_min": 12, "after_min": 2.5,       // the event is posted this long ahead; how long it lasts
+//                                                             // (its parts together); how long the kit watches after it
+//   "things": {"meal": {"kind": "eden:shared_meal", "near": [x, z]?}},          // the first is where a member is counted
+//   "event": {"text": "...", "place": "meal", "at": [x, y, z]?},                // or "programme": {title, parts: [{title, place, in_min, for_min}]}
+//   "homes": [["Juno", "Pip", "Wren"], ["Ash", "Moss", "Tove"]],                // one owner's homes, three Souls each
+//   "seats": [{"soul": "Juno", "lines": [{"say": "Juno: ...", "at_min": -15?}], "stand_in": [step, ...]}],
+//   "scripted": [{"soul": "Dov", "part": "a diner", "steps": [step, ...], "after": false?}],
+//   "camera": {"from": [x, y, z], "at": [x, y, z], "fov": 55}
+// }
+// A line's `at_min` counts from the event's start (default: as it is posted). A step is one command of the Soul's client,
+// `{"at_s": 5, "do": ["act", "serve:{meal}"]}` (seconds from the event's start, `{name}` a thing's id), again while the
+// world says `again` (codes); `{"at_s": 5, "until_s": 400, "turns": [[...], ...]}` sends the next command each time its
+// listener says the turn is its. A scripted Soul with `after` acts once the take is over (a check, not a member).
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const SCHEMA = 'souls-rehearsal/1';
+export const CASTS = join(dirname(fileURLToPath(import.meta.url)), 'casts');
+/** Words an owner's line never has: a command of the client, an id, a role's or a form's own name with a colon or a dash. */
+const COMMANDS = /\b(whatson|soul\.mjs|--\w+|act|inspect|pending|listener|join_\w+|\w+_\w+)\b|[0-9a-f]{12,}|[a-z]+:[a-z0-9{]/;
+const num = (v) => Number.isFinite(v);
+
+const stepErrors = (steps, where, things) => (steps ?? []).flatMap((s, i) => {
+  const at = `${where}[${i}]`, words = s.do ? [s.do] : s.turns ?? [];
+  return [
+    ...(num(s.at_s) ? [] : [`${at}: at_s, seconds from the event's start`]),
+    ...(!!s.do === !!s.turns || !words.length || !words.every((w) => Array.isArray(w) && w.length && w.every((x) => typeof x === 'string')) ? [`${at}: "do", one command's words, or "turns", a list of them`] : []),
+    ...(s.turns && !num(s.until_s) ? [`${at}: "turns" needs until_s`] : []),
+    ...words.flat().flatMap((w) => [...String(w).matchAll(/\{(\w+)\}/g)].filter((m) => !(m[1] in things)).map((m) => `${at}: no thing named ${m[1]}`)),
+  ];
+});
+
+/** Why a cast cannot be run, in words (empty when it can). */
+export function castErrors(c) {
+  const why = [], things = c?.things ?? {}, seats = c?.seats ?? [], scripted = c?.scripted ?? [];
+  if (c?.schema !== SCHEMA) return [`schema: ${SCHEMA}`];
+  if (!/^[a-z][a-z0-9-]*$/.test(c.name ?? '') || !Number.isInteger(c.issue) || !c.title) why.push('name, issue and title');
+  if (!(Array.isArray(c.judge) && c.judge.length)) why.push('judge: what the run must show');
+  for (const k of ['ahead_min', 'lasts_min', 'after_min']) if (!(c[k] > 0)) why.push(`${k}: minutes`);
+  if (!Object.keys(things).length || !Object.values(things).every((t) => t.kind)) why.push('things: each with its kind');
+  const places = c.event?.programme ? c.event.programme.parts.map((p) => p.place) : [c.event?.place];
+  if (!!c.event?.text === !!c.event?.programme || !places.every((p) => p in things)) why.push('event: a text and its place, or a programme; each place one of the things');
+  if (c.event?.programme && Math.max(...c.event.programme.parts.map((p) => p.in_min + p.for_min)) !== c.ahead_min + c.lasts_min) why.push('event: the programme ends at ahead_min + lasts_min');
+  const homed = (c.homes ?? []).flat(), names = seats.map((s) => s.soul), all = [...names, ...scripted.map((s) => s.soul)];
+  if (new Set(all).size !== all.length || !all.every((n) => /^[A-Z][a-z]+$/.test(n ?? ''))) why.push('each Soul once, by a plain name');
+  if (homed.length !== names.length || !names.every((n) => homed.includes(n)) || (c.homes ?? []).some((h) => h.length > 3)) why.push('homes: every live seat in one, three at most in each');
+  const members = scripted.filter((s) => !s.after);
+  if (seats.length < members.length) why.push(`at least half the members are live seats: ${seats.length} live, ${members.length} scripted`);
+  if (!scripted.every((s) => s.part && s.steps?.length)) why.push('scripted: each says its part, and its steps');
+  for (const s of seats) {
+    if (!s.lines?.length) why.push(`${s.soul}: an owner's line`);
+    for (const l of s.lines ?? []) {
+      if (!String(l.say).startsWith(`${s.soul}: `)) why.push(`${s.soul}: a line starts "${s.soul}: "`);
+      if (COMMANDS.test(String(l.say).slice(s.soul.length + 1))) why.push(`${s.soul}: a line names no command and no id: "${l.say}"`);
+      if (l.at_min !== undefined && !num(l.at_min)) why.push(`${s.soul}: at_min, minutes from the event's start`);
+    }
+    if (!s.stand_in?.length) why.push(`${s.soul}: stand_in, for the dry run`);
+    why.push(...stepErrors(s.stand_in, `${s.soul} stand_in`, things));
+  }
+  for (const s of scripted) why.push(...stepErrors(s.steps, `${s.soul} steps`, things));
+  const v = (p) => Array.isArray(p) && p.length === 3 && p.every(num);
+  if (!v(c.camera?.from) || !v(c.camera?.at) || !(c.camera?.fov > 5)) why.push('camera: from, at, fov');
+  return why;
+}
+
+/** A cast by its name (one of casts/) or its file, checked. */
+export function readCast(nameOrFile) {
+  const file = existsSync(nameOrFile) ? nameOrFile : join(CASTS, `${nameOrFile}.json`);
+  if (!existsSync(file)) throw Error(`no cast ${nameOrFile}: ${castNames().join(', ')}, or a file`);
+  const cast = JSON.parse(readFileSync(file, 'utf8')), why = castErrors(cast);
+  if (why.length) throw Error(`${file}: ${why.join('; ')}`);
+  return cast;
+}
+export const castNames = () => readdirSync(CASTS).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort();
+
+/** The cast with other times, for a dry run: the event `ahead` minutes off (a programme's parts moved with it). */
+export function soon(cast, ahead) {
+  const shift = ahead - cast.ahead_min, p = cast.event.programme;
+  return { ...cast, ahead_min: ahead, event: p ? { ...cast.event, programme: { ...p, parts: p.parts.map((x) => ({ ...x, in_min: x.in_min + shift })) } } : cast.event };
+}
+
+/** Minutes the machine must be quiet for: from the first line to the last look (setting the world up comes before). */
+export const quietMinutes = (cast) => cast.ahead_min + cast.lasts_min + cast.after_min + (cast.scripted?.some((s) => s.after) ? 2 : 0);

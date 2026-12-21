@@ -1,0 +1,49 @@
+{
+  "schema": "souls-rehearsal/1",
+  "name": "band",
+  "issue": 8139,
+  "title": "A band of three plays a tune, and three listen",
+  "judge": [
+    "at least four of six are members within 10 minutes, each with at most two commands after it knew",
+    "a tune is called and heard, and the players are drawn playing",
+    "two minutes after the end no Soul is a member or stuck"
+  ],
+  "ahead_min": 15,
+  "lasts_min": 7,
+  "after_min": 2.5,
+  "things": {"band": {"kind": "eden:band"}},
+  "event": {"text": "The band plays tonight in the music room. Come and listen.", "place": "band"},
+  "homes": [["Juno", "Pip", "Wren"], ["Ash", "Moss", "Tove"]],
+  "seats": [
+    {
+      "soul": "Juno",
+      "lines": [{"say": "Juno: you're leading the band tonight, and the tunes are yours to choose"}],
+      "stand_in": [
+        {"at_s": -60, "do": ["join", "{band}", "leader"]},
+        {"at_s": 15, "do": ["act", "call_tune:{band}", "tune=waltz", "--wait"]},
+        {"at_s": 25, "do": ["act", "count_in:{band}", "--wait"]},
+        {"at_s": 180, "do": ["act", "call_tune:{band}", "tune=low_tide", "--wait"], "again": ["not-permitted"]},
+        {"at_s": 190, "do": ["act", "count_in:{band}", "--wait"]}
+      ]
+    },
+    {"soul": "Pip", "lines": [{"say": "Pip: you're playing in the band tonight"}], "stand_in": [{"at_s": -50, "do": ["join", "{band}", "player"]}]},
+    {"soul": "Wren", "lines": [{"say": "Wren: you're playing in the band tonight"}], "stand_in": [{"at_s": -40, "do": ["join", "{band}", "player"]}]},
+    {
+      "soul": "Ash",
+      "lines": [{"say": "Ash: there's a band playing tonight; go and listen if you like"}],
+      "stand_in": [{"at_s": -30, "do": ["join", "{band}", "listener"]}]
+    },
+    {
+      "soul": "Moss",
+      "lines": [{"say": "Moss: there's a band playing tonight; go and listen if you like"}],
+      "stand_in": [{"at_s": -20, "do": ["join", "{band}", "listener"]}]
+    },
+    {
+      "soul": "Tove",
+      "lines": [{"say": "Tove: there's a band playing tonight; go and listen if you like"}],
+      "stand_in": [{"at_s": -10, "do": ["join", "{band}", "listener"]}]
+    }
+  ],
+  "scripted": [],
+  "camera": {"from": [98.9, 2.3, 59.0], "at": [101.5, 0.7, 59.0], "fov": 70}
+}

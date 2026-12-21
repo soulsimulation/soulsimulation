@@ -1,0 +1,224 @@
+#!/usr/bin/env node
+// A group scene rehearsed on a local Eden from its cast file (cast.mjs; casts/ has the meal #9134, the dance #8136,
+// chess and cards #8138, the band #8139 and the conference #8137). The world's creator posts the event, each seat's
+// owner says its line, and nothing else is sent to a seat: what it does is its own.
+//
+//   node tools/playtest/rehearsal/rehearse.mjs <cast> [--ahead <min>] [--no-film]              a dry run: no model
+//   node tools/playtest/rehearsal/rehearse.mjs <cast> --live --max-usd <n> [--model sonnet]     the counted run
+//
+// Dry (the default): each seat's chat is `stand-in-chat.mjs`, a fake that carries out its cast's `stand_in` steps
+// through the Soul's own client. It takes the real app's place on the same pipes, so a dry run checks the whole of a
+// live one: the pairing, two homes of three Souls, the event, each line at its time, the film, the table. It says
+// nothing of what an agent would choose.
+// Live: each seat is a fresh Claude Code session in the seat's own home with the served skill and only the client's
+// commands allowed (#8238, `first-day/agent.mjs`), its own work folder outside any checkout, and no wake from the kit.
+// A refusal by its own permissions ends it with nothing typed back. It spends the machine owner's subscription, so it
+// runs only when a person said so. It does not start at a load average of 8 or more, and a run that reached 8 is
+// written `counted: false`.
+//
+// Written to `.local/rehearsal/<cast>-<time>/` (private: local addresses and chats): run.json, table.md (what the issue
+// gets), film.mp4 (one take from the page, real speed, from before the start to after the end), seats/<Soul>.jsonl.
+// Needs what eden-showcase/showcase.mjs needs. Loopback only; every world mind is fake.
+import { spawn } from 'node:child_process';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { loadavg } from 'node:os';
+import { join } from 'node:path';
+import { isMain } from '../../lib/is-main.mjs';
+import { REPO_ROOT } from '../../lib/paths.mjs';
+import { hideSignIn, liveSession, naiveFolder, personEnv, seatSettings, walkHome } from '../../first-day/agent.mjs';
+import { sleep } from '../lib/clock.mjs';
+import { quietMinutes, readCast, soon } from './cast.mjs';
+import { runSteps } from './steps.mjs';
+import { seatRow, tableOf } from './table.mjs';
+
+/** The machine is quiet below this 1-minute load average (#6391): a run that reached it does not count. */
+export const QUIET = 8;
+/** The app's flags for a seat: its own `~/.claude` (the served skill is there), auto mode, no other server. */
+const FLAGS = ['--setting-sources', 'user', '--strict-mcp-config', '--permission-mode', 'auto', '--output-format', 'stream-json', '--verbose'];
+const STAND_IN = join(REPO_ROOT, 'tools/playtest/rehearsal/stand-in-chat.mjs');
+const MIN = 60_000;
+
+/** One owner's home with its Souls paired as a person pairs them: the client the world serves, one approval each. */
+async function homeOf({ eden, names, index, live, log }) {
+  const home = walkHome(REPO_ROOT, undefined, live ? {} : { keychains: null }), at = join(home, '.souls'), page = eden.world.page.replace(/\/*$/, '/');
+  const env = { ...personEnv(process.env, { home }), BRAIN_MODE: 'fake' };
+  // (a home with one Soul knows no name put first, so the kit's own commands name the Soul by the flag)
+  const cli = (...words) => new Promise((ok) => {
+    const sent = Date.now();
+    const p = spawn(process.execPath, [join(at, 'soul.mjs'), ...words], { cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    const t = setTimeout(() => p.kill('SIGKILL'), 150_000);
+    for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { out += d; });
+    p.on('close', () => { clearTimeout(t); if (Date.now() - sent > 20_000) log(`"${words[0]}" took ${Math.round((Date.now() - sent) / 1000)} s`); for (const l of out.trim().split('\n').reverse()) { try { return ok(JSON.parse(l)); } catch { /* not an answer */ } } ok({ ok: false, code: 'no-json', raw: out.slice(-300) }); });
+  });
+  mkdirSync(at, { recursive: true, mode: 0o700 });
+  writeFileSync(join(at, 'soul.mjs'), Buffer.from(await (await fetch(`${page}soul.mjs`)).arrayBuffer()));
+  eden.run.home(at, () => cli('quit'));
+  for (const [k, name] of names.entries()) {
+    const asked = await cli('pair', page, '--name', name, ...(k ? ['--another'] : []));
+    if (asked.step === 'approve') {
+      const res = await fetch(new URL('/v1/pair/approve', eden.world.world.directory), { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code: asked.code, confirm: true, test_person: `rehearsal-owner-${index}` }) });
+      if (res.status !== 200) throw Error(`${name}: the approval answered ${res.status}`);
+    } else if (asked.ok === false) throw Error(`${name}: pair answered ${JSON.stringify(asked).slice(0, 300)}`);
+    await cli('start', '--soul', name);
+    let here = false, last = null;
+    for (let until = Date.now() + 120_000; !here && Date.now() < until; await sleep(1000)) { const s = last = await cli('status', '--soul', name); here = !!s.connected && !s.syncing && !!s.body; }
+    if (!here) throw Error(`${name}: the paired Soul did not arrive: ${JSON.stringify(last).slice(0, 500)}`);
+    log(`${name} is in the world`);
+  }
+  const skill = live || index === 0 ? await cli('skill', 'install') : null;
+  if (skill?.ok === false) throw Error(`the served skill: ${JSON.stringify(skill).slice(0, 300)}`);
+  if (live) seatSettings({ home, world: page });
+  return { home, env, cli };
+}
+
+/** The cast's things in this world: name → id, each the one of its kind nearest to its `near`. */
+export function thingsIn(nodes, things) {
+  const out = {};
+  for (const [name, t] of Object.entries(things)) {
+    const far = (n) => (t.near && n.at ? Math.hypot(n.at[0] - t.near[0], n.at[2] - t.near[1]) : 0);
+    const n = nodes.filter((x) => String(x.kind).split('@')[0] === t.kind).sort((a, b) => far(a) - far(b))[0];
+    if (!n) throw Error(`no ${t.kind} in this world`);
+    out[name] = String(n.id);
+  }
+  return out;
+}
+
+/** Posts the cast's event. → its start (this machine's clock) */
+async function post({ eden, cast, things, dir }) {
+  const from = Date.now(), p = cast.event.programme;
+  let a;
+  if (p) {
+    const file = join(dir, 'programme.json');
+    writeFileSync(file, JSON.stringify({ title: p.title, parts: p.parts.map((x) => ({ ...x, place: things[x.place] })) }));
+    a = await eden.god('event', '--programme', file);
+  } else {
+    const st = await eden.god('status'), us = Number.isSafeInteger(st?.worldUs) ? st.worldUs : from * 1000;
+    a = await eden.god('event', things[cast.event.place], cast.event.text, '--when', `${us + cast.ahead_min * 60_000_000}us`, '--for', String(cast.lasts_min), ...(cast.event.at ? ['--at', cast.event.at.join(',')] : []));
+  }
+  if (a?.ok === false) throw Error(`the event was refused: ${JSON.stringify(a).slice(0, 400)}`);
+  return from + cast.ahead_min * MIN;
+}
+
+/** One seat's chat: every event it prints kept with its time, its lines sent at theirs. */
+function chatOf({ seat, home, startAt, endAt, live, model, capUsd, things, dir, log }) {
+  const file = join(dir, 'seats', `${seat.soul}.jsonl`), events = [], cwd = naiveFolder(REPO_ROOT);
+  const keep = (e) => { const row = JSON.parse(hideSignIn(JSON.stringify({ ...e, at: Date.now() }))); events.push(row); appendFileSync(file, JSON.stringify(row) + '\n'); };
+  let usd = 0;
+  const seen = (e) => {
+    keep(e);
+    if (e.type === 'result' && Number.isFinite(e.total_cost_usd)) { usd = e.total_cost_usd; if (live && usd >= capUsd) { log(`${seat.soul}: its $${capUsd} are spent; its chat ends`); chat.close(); } }
+  };
+  let env = home.env, bin = 'claude';
+  if (!live) {
+    const brief = join(dir, 'seats', `${seat.soul}.stand-in.json`);
+    writeFileSync(brief, JSON.stringify({ soul: seat.soul, startAt, endAt, things, steps: seat.stand_in }));
+    bin = STAND_IN; env = { ...env, REHEARSAL_STAND_IN: brief };
+  }
+  const chat = liveSession({ cwd, model: live ? model : null, bin, env, flags: FLAGS, onBetween: seen });
+  const lines = (async () => {
+    for (const l of seat.lines) {
+      await sleep(Math.max(0, (l.at_min === undefined ? 0 : startAt + l.at_min * MIN - Date.now())));
+      keep({ type: 'owner', text: l.say });
+      log(`${seat.soul}'s owner: ${l.say}`);
+      const r = await chat.say(l.say, { onEvent: (e) => { seen(e); }, maxSec: Math.max(60, Math.round((endAt - Date.now()) / 1000) + 120) });
+      if (r.refused) { keep({ type: 'refused', refused: r.refused }); log(`${seat.soul}: refused by its own app; the seat ends`); return; }
+    }
+  })();
+  return { seat, events, lines, usd: () => usd, close: () => chat.close() };
+}
+
+export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 0, film = true, log = (s) => console.error(s) }) {
+  const quiet = quietMinutes(cast), dir = join(REPO_ROOT, '.local/rehearsal', `${cast.name}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  mkdirSync(join(dir, 'seats'), { recursive: true });
+  const t0 = Date.now(), say = (s) => log(`${cast.name}: [${Math.round((Date.now() - t0) / 1000)} s] ${s}`);
+  const run = { cast: cast.name, issue: cast.issue, mode: live ? `live (${model})` : 'dry: fake chats, no model', startedAt: new Date(t0).toISOString(), quietMinutes: quiet, load: [], scripted: [], watched: [], after: {}, seats: [] };
+  const save = () => writeFileSync(join(dir, 'run.json'), JSON.stringify(run, null, 1));
+  const { startEden } = await import('../activities/measure.mjs');
+  const eden = await startEden({ dir, n: 0, dress: false, log: say });
+  const chats = [], timers = [];
+  eden.run.onStop(() => { for (const t of timers) clearInterval(t); for (const c of chats) c.close(); });
+  try {
+    run.client = eden.release.version ?? null;
+    const things = thingsIn((await eden.god('describe')).nodes ?? [], cast.things), first = Object.keys(cast.things)[0];
+    run.things = things;
+    const homes = [], homeFor = {};
+    for (const names of cast.homes) { const h = await homeOf({ eden, names, index: homes.length, live, log: say }); homes.push(h); for (const n of names) homeFor[n] = h; }
+    const theirs = ['Looker', ...(cast.scripted ?? []).map((s) => s.soul)];   // the kit's own Souls: one that only looks
+    for (let k = 0; k < theirs.length; k += 3) { const names = theirs.slice(k, k + 3), h = await homeOf({ eden, names, index: homes.length, live: false, log: say }); homes.push(h); for (const n of names) homeFor[n] = h; }
+    const load = () => run.load.push({ at: Date.now(), one: Math.round(loadavg()[0] * 100) / 100 });
+    // the count starts once the world is up: its own start is the busiest minute of the run
+    for (let until = Date.now() + 10 * MIN; live && loadavg()[0] >= QUIET && Date.now() < until;) await sleep(5000);
+    load();
+    if (live && run.load[0].one >= QUIET) throw Error(`the machine is busy (load average ${run.load[0].one}; under ${QUIET} for ${quiet} minutes): no seat was started`);
+    timers.push(setInterval(load, 15_000));
+
+    const startAt = await post({ eden, cast, things, dir }), endAt = startAt + cast.lasts_min * MIN;
+    Object.assign(run, { startAt, endAt });
+    say(`the event is posted; it starts in ${cast.ahead_min} min and lasts ${cast.lasts_min}`);
+    const looker = (id) => homeFor.Looker.cli('inspect', id, '--soul', 'Looker');
+    // a thing's state and who holds what there, by name
+    const stateOf = async (id) => { const a = await looker(id); return { state: a.state ?? null, held: Object.fromEntries(Object.entries(a.linked ?? {}).map(([k, l]) => [k, l.map((x) => x.name ?? 'someone')])) }; };
+    let looking = false, was = '';
+    timers.push(setInterval(async () => {
+      if (looking) return;
+      looking = true;
+      try {
+        const state = {};
+        for (const [name, id] of Object.entries(things)) state[name] = await stateOf(id);
+        if (JSON.stringify(state) !== was) { was = JSON.stringify(state); run.watched.push({ s: Math.round((Date.now() - startAt) / 1000), ...state }); save(); }
+      } finally { looking = false; }
+    }, 5000));
+
+    const capUsd = live ? maxUsd / cast.seats.length : 0;
+    for (const seat of cast.seats) chats.push(chatOf({ seat, home: homeFor[seat.soul], startAt, endAt, live, model, capUsd, things, dir, log: say }));
+    const scripted = (s) => runSteps({ steps: s.steps, startAt: s.after ? endAt + cast.after_min * MIN : startAt, endAt: s.after ? Infinity : endAt, things, run: (words) => homeFor[s.soul].cli(...words, '--soul', s.soul) })
+      .then((did) => { run.scripted.push({ soul: s.soul, part: s.part, did: did.map((d) => ({ s: Math.round((d.at - startAt) / 1000), did: d.words.map((w) => w.replace(/\{(\w+)\}/, '$1')).join(' '), code: d.code, tries: d.tries })) }); save(); });
+    const members = Promise.all((cast.scripted ?? []).filter((s) => !s.after).map(scripted));
+    const filming = film ? (async () => {
+      await sleep(Math.max(0, startAt - 90_000 - Date.now()));   // the page takes up to a minute to load
+      const { capture } = await import('../../launch-video/capture.mjs'), { cameraShot } = await import('../../launch-video/scene.mjs');
+      const seconds = cast.lasts_min * 60 + 45, shot = cameraShot({ fixed: { position: cast.camera.from, target: cast.camera.at, fov: cast.camera.fov } }, seconds, 16 / 9);
+      const side = await capture({ url: eden.world.page, out: join(dir, 'film.mp4'), seconds, size: '1280x720', fps: 30, mbps: 8, hour: '12:00', shot, preset: 'veryfast', onReady: () => startAt - 15_000, log: say });
+      const { slowBySecond: _each, ...pacing } = side.pacing ?? {};
+      run.film = { seconds, pacing, volume: side.volume ?? null };
+    })().catch((e) => { run.film = { failed: String(e.message).split('\n')[0] }; say(`the film: ${run.film.failed}`); }) : null;
+
+    await sleep(Math.max(0, endAt + cast.after_min * MIN - Date.now()));
+    for (const { soul } of [...cast.seats, ...(cast.scripted ?? []).filter((s) => !s.after)]) {
+      const l = await homeFor[soul].cli('look', '--soul', soul);
+      run.after[soul] = { doing: l.doing ?? l.code ?? null, holding: l.holding ?? null };
+    }
+    run.left = {};
+    for (const [name, id] of Object.entries(things)) run.left[name] = await stateOf(id);
+    run.loadMax = Math.max(...run.load.map((x) => x.one));
+    run.counted = live && run.loadMax < QUIET;
+    for (const c of chats) c.close();
+    await members;
+    for (const c of chats) run.seats.push({ ...seatRow({ soul: c.seat.soul, events: c.events, things, title: cast.event.text ?? cast.event.programme.title, endAt }), usd: Math.round(c.usd() * 1000) / 1000, doingAfter: run.after[c.seat.soul]?.doing });
+    save();
+    await Promise.all((cast.scripted ?? []).filter((s) => s.after).map(scripted));
+    if (cast.scripted?.some((s) => s.after)) { const state = {}; for (const [name, id] of Object.entries(things)) state[name] = await stateOf(id); run.afterCheck = state; }
+    await filming;
+    save();
+    const table = tableOf(run, { member: first });
+    writeFileSync(join(dir, 'table.md'), table + '\n');
+    return { dir, run, table };
+  } finally { save(); await eden.stop(); }
+}
+
+async function main() {
+  const argv = process.argv.slice(2), opt = (k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
+  const known = ['--ahead', '--live', '--max-usd', '--model', '--no-film'], odd = argv.filter((w) => w.startsWith('--') && !known.includes(w));
+  if (!argv[0] || argv[0].startsWith('--') || odd.length) { console.error('usage: rehearse.mjs <cast> [--ahead <min>] [--no-film] [--live --max-usd <n> [--model <m>]]'); return 2; }
+  const live = argv.includes('--live'), maxUsd = Number(opt('max-usd') ?? 0);
+  if (live && !(maxUsd > 0)) { console.error('--live needs --max-usd: what the seats may spend together'); return 2; }
+  if (live && opt('ahead')) { console.error('--ahead is for a dry run: a counted run posts the event as long ahead as its cast says'); return 2; }
+  const cast = opt('ahead') ? soon(readCast(argv[0]), Number(opt('ahead'))) : readCast(argv[0]);
+  const { dir, table } = await rehearse({ cast, live, maxUsd, model: opt('model') ?? 'sonnet', film: !argv.includes('--no-film') });
+  console.log(table);
+  console.error(`run ${dir}`);
+  return 0;
+}
+if (isMain(import.meta.url)) main().then((c) => process.exit(c), (e) => { console.error(`rehearse: ${e.stack ?? e.message}`); process.exit(1); });

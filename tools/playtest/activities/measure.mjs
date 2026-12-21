@@ -174,7 +174,7 @@ export async function startEden({ dir, n = 8, dress = true, named = null, log })
       log(`${seat.name} wears ${presets[k]} (${end})`);
       seat.phase = null;
     }
-    return { world, god, seats, served, release, yard, stop: run.stop };
+    return { world, god, seats, served, release, yard, run, stop: run.stop };
   } catch (e) { await run.stop(); throw e; }
 }
 
