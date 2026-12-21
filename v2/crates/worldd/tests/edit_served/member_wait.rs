@@ -1639,6 +1639,8 @@ fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
         .collect();
     edit_more(w, &b.socket, b.author, &gone);
     until("the build is finished", 600, &|| all.clone().all(&filled));
+}
+
 /// The stool in the world, if there is one.
 fn stool_in(w: &Seeded) -> Option<Id> {
     let nodes = served_copy(w).0.tree().to_state().nodes;
