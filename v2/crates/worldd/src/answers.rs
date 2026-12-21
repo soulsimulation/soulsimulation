@@ -2510,7 +2510,7 @@ fn check_reservation(edit: &Edit, start: &Minter, end: u64) -> Result<(), Refuse
         return Err(Refused {
             op: None,
             name: "edit.stale",
-            detail: "the expanded edit needs more names than reserved, send it again".into(),
+            detail: "the expanded edit needs more names than reserved".into(),
         });
     }
     Ok(())
@@ -2609,33 +2609,36 @@ enum Private {
     Hidden(Id),
 }
 
-/// What an act prepared while the world changed under it says when nothing more is known (#8744): why, and its next step.
-const STALE: &str =
-    "the world changed where the act was checked while it was prepared; next: ask again";
-/// The next step of an act refused as prepared on a world that has moved on (#8744).
+/// Why an act prepared while the world changed under it is refused, when nothing more is known (#8744).
+const STALE: &str = "the world changed where the act was checked while it was prepared";
+/// The next step of an act refused because the bodies it was prepared on moved (`edit.body-stale`): it is prepared
+/// again from the world as it is, so asking again is enough (#8744).
 const ASK_AGAIN: &str = "; next: ask again";
+/// The next step of an act refused because what it was planned on changed (`edit.stale`): the same intent, sent again
+/// with the same row hash or basis, is refused the same way, so it is looked at again first (#8744).
+const LOOK_AGAIN: &str = "; next: look again (describe), then ask again";
 
 /// The words refusal `name` is answered with, from `detail` ([`replica::intents::answer_detail`]): one refused because
-/// the world changed while it was prepared (`edit.stale`, `edit.body-stale`) always ends with its next step, within the
-/// answer's [`replica::intents::DETAIL_MOST`] bytes, its why cut short to fit and the step kept (#8744). With no words of
-/// its own it says [`STALE`].
+/// the world changed while it was prepared always ends with its next step ([`ASK_AGAIN`] for `edit.body-stale`,
+/// [`LOOK_AGAIN`] for `edit.stale`), within the answer's [`replica::intents::DETAIL_MOST`] bytes, its why cut short to
+/// fit (at a character's edge) and the step kept (#8744). With no words of its own its why is [`STALE`].
 fn said(name: &str, detail: &str) -> Option<String> {
     let words = replica::intents::answer_detail(detail);
-    if !matches!(name, "edit.stale" | "edit.body-stale") {
-        return words;
-    }
-    let Some(why) = words else {
-        return Some(STALE.to_owned());
+    let step = match name {
+        "edit.body-stale" => ASK_AGAIN,
+        "edit.stale" => LOOK_AGAIN,
+        _ => return words,
     };
-    if why.contains("next: ") {
+    let why = words.unwrap_or_else(|| STALE.to_owned());
+    if why.ends_with(&step[2..]) {
         return Some(why);
     }
-    let room = replica::intents::DETAIL_MOST - ASK_AGAIN.len();
+    let room = replica::intents::DETAIL_MOST - step.len();
     let mut cut = why.len().min(room);
     while !why.is_char_boundary(cut) {
         cut -= 1;
     }
-    Some(format!("{}{ASK_AGAIN}", why[..cut].trim_end()))
+    Some(format!("{}{step}", why[..cut].trim_end()))
 }
 
 /// Whether a crew's part refused `name` at its commit is prepared again from the world as it is then (`Engine::retry`),
@@ -4476,8 +4479,13 @@ impl Clock {
                 && let Err(r) = b.check_map(maps)
             {
                 keep(&mut checked);
-                // #8744: with its words, which say why and the next step
-                self.end(id, |c| c.edit_refusal(actor, sequence, &r));
+                // #8744: a stale one with its words, which say why and the next step; any other by its name, as before.
+                if matches!(r.name, "edit.stale" | "edit.body-stale") {
+                    self.end(id, |c| c.edit_refusal(actor, sequence, &r));
+                } else {
+                    let name = r.name;
+                    self.end(id, |c| c.refusal(actor, sequence, name));
+                }
                 continue;
             }
             // #8921: the hiding rule asked again at the commit, of what its words named: a thing shut away since its
@@ -18641,25 +18649,41 @@ mod commit_verdict_tests {
         );
     }
 
-    /// #7584: a landing whose retries have run out (`Engine::retry` false, so its refusal stands) is set down on the
-    /// clock unjudged only for a reason no body check would change; still stale or of an unchecked class, or with bodies
-    /// in its way, its carriers keep holding.
     /// #8744: a refusal for a world that changed while the act was prepared always says its next step, last, within
     /// the answer's bytes: with no words of its own, with old words that named none, and with words too long to fit.
     /// Words that already say a next step, and any other refusal's, are as they were.
     #[test]
     fn i8744_a_stale_refusal_always_ends_with_its_next_step() {
-        assert_eq!(said("edit.body-stale", "").as_deref(), Some(STALE));
+        assert_eq!(
+            said("edit.body-stale", "").as_deref(),
+            Some(format!("{STALE}{ASK_AGAIN}").as_str())
+        );
+        assert_eq!(
+            said("edit.stale", "").as_deref(),
+            Some(format!("{STALE}{LOOK_AGAIN}").as_str())
+        );
         assert_eq!(
             said("edit.stale", "the prepared map changed").as_deref(),
-            Some("the prepared map changed; next: ask again")
+            Some("the prepared map changed; next: look again (describe), then ask again")
         );
-        let long = "x".repeat(400);
-        let cut = said("edit.stale", &long).unwrap();
-        assert!(
-            cut.ends_with(ASK_AGAIN) && cut.len() <= replica::intents::DETAIL_MOST,
-            "{cut}"
+        // Words that only mention a step part way are not taken for ending with it.
+        assert_eq!(
+            said("edit.body-stale", "next: ask again was said before").as_deref(),
+            Some("next: ask again was said before; next: ask again")
         );
+        for long in [
+            "x".repeat(400),
+            "é".repeat(200),
+            format!("x{}", "汉".repeat(150)),
+        ] {
+            for (name, step) in [("edit.stale", LOOK_AGAIN), ("edit.body-stale", ASK_AGAIN)] {
+                let cut = said(name, &long).unwrap();
+                assert!(
+                    cut.ends_with(step) && cut.len() <= replica::intents::DETAIL_MOST,
+                    "{cut}"
+                );
+            }
+        }
         let moved = sim::controller::BODY_MOVED;
         assert_eq!(said("edit.body-stale", moved).as_deref(), Some(moved));
         assert!(moved.len() <= replica::intents::DETAIL_MOST && moved.ends_with("next: ask again"));
@@ -18667,6 +18691,9 @@ mod commit_verdict_tests {
         assert_eq!(said("out-of-reach", "far").as_deref(), Some("far"));
     }
 
+    /// #7584: a landing whose retries have run out (`Engine::retry` false, so its refusal stands) is set down on the
+    /// clock unjudged only for a reason no body check would change; still stale or of an unchecked class, or with bodies
+    /// in its way, its carriers keep holding.
     #[test]
     fn a_landing_past_its_retries_is_never_set_down_unjudged_for_a_stale_map_or_an_unchecked_class()
     {
