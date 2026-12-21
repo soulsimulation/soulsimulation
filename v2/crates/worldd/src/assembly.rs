@@ -5187,16 +5187,17 @@ impl Assembly {
             _ => None,
         };
         let until = match (thing, stood) {
-            (Some((t, _)), _) if timed => format!(
+            // The assembly itself is not waited for to be moved: it is what is being built.
+            (Some((t, _)), _) if timed && t != plan => format!(
                 "{} is moved, a minute has passed or a member joins",
                 show(t)
             ),
-            (Some((t, _)), _) => format!("{} is moved or a member joins", show(t)),
+            (Some((t, _)), _) if !timed => format!("{} is moved or a member joins", show(t)),
             (None, Some((body, _))) => format!(
                 "{} has moved, a minute has passed or a member joins",
                 show(body)
             ),
-            (None, None) => "a minute has passed or a member joins".to_owned(),
+            _ => "a minute has passed or a member joins".to_owned(),
         };
         // A minute says that the place is worth another try, whether or not a body named has moved (#9185): it may
         // sleep where it stands.
@@ -5534,13 +5535,29 @@ mod tests {
         };
         assert!(!again(&mut w, TRIED_AGAIN_AFTER));
         assert!(again(&mut w, 1 + TRIED_AGAIN_AFTER), "a minute has passed");
-        short(&mut w, None, 2 * TRIED_AGAIN_AFTER);
+        short(&mut w, Some(plan), 2 * TRIED_AGAIN_AFTER);
+        let said = w
+            .asm
+            .skipped(plan, slot)
+            .expect("passed over again")
+            .clone();
+        let words = &said.refusal.detail;
+        assert!(
+            words.contains("until a minute has passed or a member joins:"),
+            "{words}"
+        );
+        assert!(
+            words.ends_with(&format!("it met {}", show(plan))),
+            "{words}"
+        );
+        assert!(again(&mut w, 3 * TRIED_AGAIN_AFTER), "a minute has passed");
+        short(&mut w, None, 4 * TRIED_AGAIN_AFTER);
         let said = w.asm.skipped(plan, slot).expect("passed over again");
         assert_eq!(said.tested, None, "it names nothing it does not know");
         assert!(
             said.refusal
                 .detail
-                .ends_with("lifted for it 3 times and set down on the way")
+                .ends_with("lifted for it 4 times and set down on the way")
         );
     }
 
