@@ -1825,6 +1825,26 @@ struct Material<'a> {
     parts: &'a [Option<Id>],
 }
 
+/// How high the underside of `load` is with its crew's node at `at` and at `place`, mm over `floor`: where it met
+/// something, and where it is seated. A part met at the height it is seated at would be one it rests on.
+fn undersides(
+    load: &Load,
+    floor: i64,
+    at: (Vec3, replica::pose::Quat),
+    place: (Vec3, replica::pose::Quat),
+) -> String {
+    let under = |p| {
+        sim::activity::carry::outline_at(load, p, floor)
+            .map(|(_, band)| band[0] / 1000)
+            .unwrap_or(0)
+    };
+    format!(
+        "its underside {} mm up, {} mm where it is seated",
+        under(at),
+        under(place)
+    )
+}
+
 /// What a part met on its way is called: the part box `k` of `fixed` is, a seated one by [`installed`]'s list, a
 /// thing with boxes of its own by its bounds ([`owner_of`]); else where the box is.
 fn met_words(fixed: &Fixed, m: &Material, k: usize) -> String {
@@ -1879,20 +1899,12 @@ fn way_out(
         reach: &reach,
     };
     let blocked = match sim::assembly::out(&ask) {
-        Ok(way) => {
-            eprintln!(
-                "worldd: TEMP way out {} legs {} held {}",
-                show(part),
-                way.legs.len(),
-                way.held
-            );
-            return Ok(way);
-        }
+        Ok(way) => return Ok(way),
         Err(b) => *b,
     };
     let words = match (blocked.met, blocked.reach, blocked.pose) {
         (Some((k, at)), _, _) => format!(
-            "would pass through {} on its way out, {} mm up",
+            "would pass through {} on its way out, {}",
             met_words(
                 fixed,
                 &Material {
@@ -1904,7 +1916,7 @@ fn way_out(
                 },
                 k
             ),
-            (at.0.y - floor) / 1000
+            undersides(&held, floor, at, taken.from)
         ),
         (None, Some(r), _) | (None, None, Some(r)) => r.detail,
         (None, None, None) => "has no way out".to_owned(),
@@ -3918,7 +3930,7 @@ impl Engine {
                                 Some((k, at)) => Err(crate::assembly::way_blocked(
                                     None,
                                     format!(
-                                        "would pass through {} on its way in, {} mm up",
+                                        "would pass through {} on its way in, {}",
                                         met_words(
                                             fx,
                                             &Material {
@@ -3930,7 +3942,7 @@ impl Engine {
                                             },
                                             k
                                         ),
-                                        (at.0.y - floor) / 1000
+                                        undersides(&load, floor, at, place)
                                     ),
                                 )
                                 .refusal),

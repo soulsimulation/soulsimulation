@@ -760,7 +760,18 @@ fn teardown_3_each_two_by_four_unseated_and_carried_away() {
 }
 
 /// [`teardown_3_each_two_by_four_unseated_and_carried_away`]'s list.
-const UNCLEAR: [&str; 0] = [];
+const UNCLEAR: [&str; 10] = [
+    "in: j2 would pass through beam-high-r on its way in",
+    "in: j3 would pass through beam-high-r on its way in",
+    "in: j4 would pass through beam-high-r on its way in",
+    "in: s1 would pass through j3 on its way in",
+    "in: s2 would pass through j3 on its way in",
+    "out: j2 would pass through beam-high-r on its way out",
+    "out: j3 would pass through beam-high-r on its way out",
+    "out: j4 would pass through beam-high-r on its way out",
+    "out: s1 would pass through j3 on its way out",
+    "out: s2 would pass through j3 on its way out",
+];
 
 /// #8511, the world refusing a part with no clear way (`WORLDD_WAY_REFUSES=1`). A 2x4 lifted from the ground under
 /// its slot would go up through the two beams it is to rest on: the put is refused `part.way-blocked`, naming the

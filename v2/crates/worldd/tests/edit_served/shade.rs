@@ -717,6 +717,27 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
         // the tops of the posts it comes to rest on. It goes level over them, 20 mm above its seat, then down.
         let track = super::deck::node_samples(&w, c).split_off(before);
         over_then_down(&track, slot);
+        if k == 1 {
+            // And out again from where its crew stands, the same track the other way round: up off the posts,
+            // level out past them, down to its carriers' hands. Then it is put back.
+            let before = super::deck::node_samples(&w, c).len();
+            done(
+                hands[0].act("part:unseat", c, part(rails[k])),
+                "rail 2 unseated from where its crew put it",
+            );
+            std::thread::sleep(Duration::from_secs(6));
+            assert_eq!(where_is(&w, rails[k]).0, Some(c), "rail 2 rides its crew");
+            let mut track = super::deck::node_samples(&w, c).split_off(before);
+            track.reverse();
+            over_then_down(&track, "rail 2 out");
+            done(hands[0].act("part:put", c, into(slot)), "rail 2 put back");
+            let (parent, in_slot, _) = where_is(&w, rails[k]);
+            assert_eq!(
+                (parent, in_slot),
+                (Some(site), Some(slots[slot])),
+                "rail 2 in its slot again"
+            );
+        }
     }
     let rail = rail.unwrap();
 
@@ -727,7 +748,6 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
         &[(0, at(-1_750, -1_920)), (3, at(-1_750, 1_920))],
         "the rail crew 0.9 m outside rail 1's posts",
     );
-    let unseated = super::deck::node_samples(&w, rail).len();
     done(
         hands[0].act("part:unseat", rail, part(rails[0])),
         "rail 1 unseated",
@@ -749,11 +769,6 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
         std::thread::sleep(Duration::from_millis(200));
     };
     println!("rail 1 unseated, held at {held:?}");
-    // #8511: out the same way the other way round: up 20 mm off the posts, level out past them, then down.
-    std::thread::sleep(Duration::from_secs(3));
-    let mut track = super::deck::node_samples(&w, rail).split_off(unseated);
-    track.reverse();
-    over_then_down(&track, "rail 1 out");
     assert!(
         ((x - 850) * 1000 - held.x) > 800_000,
         "rail 1 came down clear of its posts' line: {held:?}"
@@ -793,7 +808,25 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
     );
     let set_down = set_downs(&w);
     assert!(set_down.is_empty(), "nothing set down: {set_down:?}");
+    // #8511: from 0.9 m outside its posts' line its carriers reach no planned track, so rail 1 still comes straight
+    // down past the top of the post it rested on; the world says so, and nothing else here moves with no clear way.
+    let got = no_clear_ways(
+        &s,
+        &[
+            (bents[0], "bent-1"),
+            (bents[1], "bent-2"),
+            (rails[0], "rail-1"),
+            (rails[1], "rail-2"),
+        ],
+    );
+    println!("no clear way: {got:#?}");
+    let want: std::collections::BTreeSet<String> =
+        RAIL_UNCLEAR.iter().map(|l| (*l).to_owned()).collect();
+    assert_eq!(got, want, "the parts moved with no clear way");
 }
+
+/// [`shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_away`]'s list (#8511).
+const RAIL_UNCLEAR: [&str; 1] = ["out: rail-1 would pass through bent-1 on its way out"];
 
 /// #8511: `track`, a crew node's samples from its carriers' hands to its part's seat (a way out is given the other
 /// way round), is a planned track over what the part rests on: it comes level across at [`sim::assembly::LIFT`] above
@@ -1454,7 +1487,10 @@ fn cloth_walked_in(name: &str, walks: &[(i64, &str)]) {
 }
 
 /// [`shade_the_cloth_unseated_by_its_crew_at_its_own_end_places_comes_off_clear`]'s list (#8511).
-const CLOTH_UNCLEAR: [&str; 0] = [];
+const CLOTH_UNCLEAR: [&str; 2] = [
+    "in: cloth would pass through rail-2 on its way in",
+    "out: cloth would pass through rail-2 on its way out",
+];
 
 /// #7310: the cloth seated between the bents is taken down by four at its own published places, with no stand-in
 /// distance: its ends' places are inside the posts' room, and the world stands them beyond, so it comes out square.

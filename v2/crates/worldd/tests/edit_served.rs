@@ -503,7 +503,8 @@ fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &s
                 // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.
                 // A stream that stops, or is held back, while the world goes on is always shown (#9104): a wait on it
                 // says nothing of why.
-                if l.starts_with("worldd: TEMP") || l.starts_with("worldd: no clear way") {
+                // #8511: each part moved with no clear way, as the world says it.
+                if l.starts_with("worldd: no clear way") {
                     println!("served: {l}");
                 }
                 if l.starts_with("worldd: k18d-edit-stage ")

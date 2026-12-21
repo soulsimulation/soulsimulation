@@ -3845,7 +3845,6 @@ impl Assembly {
                     };
                     match legs {
                         Some(legs) => {
-                            eprintln!("worldd: TEMP way in {} legs {}", show(part), legs.len());
                             planned = Some((legs, r));
                             Ok(w)
                         }
