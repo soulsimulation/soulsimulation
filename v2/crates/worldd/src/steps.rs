@@ -773,9 +773,11 @@ impl Engine {
         ) else {
             return Err(why);
         };
-        let outline = k.landing(stands(c, f.body)?.1, stands(c, h.body)?.1)?;
+        let f = stands_on(tree, c, k.ground, f.body)?;
+        let h = stands_on(tree, c, k.ground, h.body)?;
+        let outline = k.landing(f, h)?;
         let holders: Vec<Id> = hands.iter().map(|m| m.body).collect();
-        let there = under(c, k.ground, &outline, &holders);
+        let there = under(c, tree, (k.ground, (f.y + h.y) / 2), &outline, &holders);
         for i in 0..free.len() {
             let m = free[i];
             let idle = there.contains(&m.body)
