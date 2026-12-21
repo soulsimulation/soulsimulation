@@ -33,6 +33,8 @@ enum Layout {
     Current,
     TwoPosts,
     Neighbour,
+    /// The plan's other upright is of a length nobody has here: the loose one has one place to go, and no other.
+    OnePlace,
     /// Its fourth joist and its second sheet are not there yet, and a body has an act of its own that takes a while.
     JoistLater,
 }
@@ -60,6 +62,14 @@ fn prepare_in(
         } else {
             let child = r#"{"build":{"kind":"mars:carry_activity","most":1}}"#;
             set(&mut e, "children", json::parse(child).unwrap());
+            if layout == Layout::OnePlace {
+                let mut places = e.get("slots").unwrap().clone();
+                let mut other = places.get("upright_b").unwrap().clone();
+                let longer = json::parse(r#"["mars:rack_upright_6m"]"#).unwrap();
+                set(&mut other, "kinds", longer);
+                set(&mut places, "upright_b", other);
+                set(&mut e, "slots", places);
+            }
         }
         std::fs::write(path, e.to_json()).unwrap();
     }
@@ -1122,4 +1132,136 @@ fn a_frame_raised_while_the_world_catches_up_30_s_is_raised_once() {
 )]
 fn a_frame_raised_while_the_world_catches_up_10_min_is_raised_once() {
     raised_once_while_catching_up("ms-catch600", Duration::from_secs(600));
+}
+
+/// #8500: somebody who is no member of a build stands close behind the foot of the frame its crew raises, where the
+/// frame passes only as it comes to stand, and stays. The build says it waits, naming that body; its wait over, the
+/// frame is laid down again, once: it is not taken up again while that body stands there, the build saying its place is
+/// passed over and for whom. The body gone, the frame is raised and seated.
+#[test]
+fn i8500_a_build_does_not_raise_again_under_a_body_that_stays() {
+    let (mut y, site, stock, _) = prepare_in(
+        "i8500-stays",
+        "upright_a",
+        (-3_200, -1_508),
+        2,
+        None,
+        false,
+        Layout::OnePlace,
+    );
+    let build = join(&mut y, site, &[0, 1], 2);
+    until(&y.w, || phase(&y.w, stock, "souls:set-down"));
+    let (stranger, ground) = (body_of(&y.w, y.hands[2].soul), y.w.ground);
+    // The frame as it lies at its place: its foot, and the way its top lies from there.
+    until(&y.w, || where_is(&y.w, stock).0 == Some(ground));
+    let lies = served_copy(&y.w).0;
+    let lies = lies
+        .tree()
+        .node(lies.tree().handle(stock).unwrap())
+        .unwrap()
+        .place()
+        .unwrap();
+    let along = lies.orientation.rotate(v3(0, M, 0)).unwrap();
+    assert!(along.y.abs() < M / 10, "it lies: {along:?}");
+    let behind = |mm: i64| {
+        v3(
+            lies.position.x - along.x * mm / 1000,
+            0,
+            lies.position.z - along.z * mm / 1000,
+        )
+    };
+    y.hands[2].walk_to(ground, behind(1_200));
+    let t0 = world_tick(&y.w);
+    while !phase(&y.w, stock, "souls:raise") {
+        pass(&y.w, Duration::from_millis(100));
+        assert!(
+            world_since(&y.w, t0) < Duration::from_secs(60),
+            "never raised"
+        );
+    }
+    let got = socket_end(&mut y.hands[2].s);
+    assert_eq!(got.kind, 1, "behind the frame's foot: {got:?}");
+    // A standard body's radius is 280 mm and half the frame's thickness 38 mm: here it is clear of the frame lying
+    // down and in the way of it standing up.
+    y.hands[2].walk_to(ground, behind(300));
+    let words = |y: &Yard| -> Vec<String> {
+        track_words(&y.w, 0, stock)
+            .into_iter()
+            .map(|w| w.0)
+            .skip_while(|w| w != "souls:raise")
+            .collect()
+    };
+    until(&y.w, || phase(&y.w, stock, "souls:raise-waits"));
+    pass(&y.w, Duration::from_secs(1));
+    // What the build's node says now: its reason, its words and the body it names.
+    let said = |y: &Yard| -> Option<(String, String, Option<Id>)> {
+        let live = served_copy(&y.w).0;
+        let node = live.tree().node(live.tree().handle(build)?)?;
+        let Some(Value::Map(f)) = node.fields().get(&sim::activity::F_MEMBER_WAIT) else {
+            return None;
+        };
+        let text = |k: u64| match f.get(&k) {
+            Some(Value::Bytes(b)) => String::from_utf8(b.clone()).unwrap(),
+            _ => String::new(),
+        };
+        let body = f.get(&5).map(|v| replica::effects::read_id(v).unwrap());
+        (!f.is_empty()).then(|| (text(2), text(3), body))
+    };
+    let first = said(&y).expect("the build says why it waits");
+    println!("#8500 the build waits: {first:?}");
+    assert_eq!(
+        (first.0.as_str(), first.2),
+        ("raise.arc-blocked", Some(stranger))
+    );
+    let t0 = world_tick(&y.w);
+    while !phase(&y.w, stock, "souls:lowered") {
+        pass(&y.w, Duration::from_millis(500));
+        assert!(
+            world_since(&y.w, t0) < Duration::from_secs(60),
+            "never laid down: {:?}, the build says {:?}",
+            words(&y),
+            said(&y)
+        );
+    }
+    pass(&y.w, Duration::from_secs(5));
+    let from = logged_all(&y.w).len();
+    pass(&y.w, Duration::from_secs(40));
+    // While nothing changes the build writes nothing: its wait was said when its part lay.
+    let again = logged_all(&y.w)[from..]
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|v| v.name.as_str() == "souls:member-waiting")
+        .count();
+    assert_eq!(again, 0, "a wait written again though nothing changed");
+    let once = words(&y);
+    let passed = said(&y).expect("the build says why it goes no further");
+    println!("#8500 45 s on: {once:?}; the build says {passed:?}");
+    assert_eq!(
+        once,
+        [
+            "souls:raise",
+            "souls:raise-waits",
+            "souls:lower",
+            "souls:lowered"
+        ],
+        "raised and laid down once"
+    );
+    assert_eq!(
+        (passed.0.as_str(), passed.2),
+        ("raise.arc-blocked", Some(stranger))
+    );
+    assert!(passed.1.contains("is passed over until"), "{passed:?}");
+    y.hands[2].walk_to(ground, behind(3_000));
+    let t0 = world_tick(&y.w);
+    while where_is(&y.w, stock).0 != Some(site) {
+        pass(&y.w, Duration::from_millis(500));
+        assert!(
+            world_since(&y.w, t0) < Duration::from_secs(60),
+            "never seated: {:?}, the build says {:?}",
+            words(&y),
+            said(&y)
+        );
+    }
+    assert!(phase(&y.w, stock, "souls:raised"));
 }
