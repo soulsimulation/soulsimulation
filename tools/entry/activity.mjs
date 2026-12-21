@@ -88,10 +88,10 @@ export function shortErrors(s) {
     if (!(isInt(r.most) && r.most > 0)) err(`${p}.most`, 'how many the role takes (its link\'s most), a whole number above zero');
     const pl = r.places;
     const sits = pl?.in === 'this' && pl.posture !== undefined;
-    const ownSlots = () => {
-      if (!(isObj(pl.slots) && Object.keys(pl.slots).length)) { err(`${p}.places.slots`, 'the activity\'s own slots for the role: {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}'); return; }
-      for (const [slot, d] of Object.entries(pl.slots)) {
-        const sp = `${p}.places.slots.${slot}`;
+    const ownSlots = (of = pl.slots, at = `${p}.places.slots`) => {
+      if (!(isObj(of) && Object.keys(of).length)) { err(at, 'the activity\'s own slots for the role: {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}'); return; }
+      for (const [slot, d] of Object.entries(of)) {
+        const sp = `${at}.${slot}`;
         if (!NAME.test(slot)) err(sp, 'a slot\'s name is lower-case letters, digits and "_"');
         if (!isObj(d)) { err(sp, 'an object: {"at_mm", "stand", "yaw_mdeg"}'); continue; }
         only(d, ['at_mm', 'stand', 'yaw_mdeg', ...(sits ? ['stand_mm', 'hands_at'] : [])], sp, err);
@@ -124,12 +124,14 @@ export function shortErrors(s) {
       if (!(isInt(pl.within_mm) && pl.within_mm > 0)) err(`${p}.places.within_mm`, 'how near the activity a member is, whole millimetres above zero');
       // #6484: no posture is a member who stays where it is (a band's player at its instrument): joined by a link alone
       if (pl.posture !== undefined && pl.posture !== 'sit') err(`${p}.places.posture`, '"sit" for a seat near the activity, left out for a member who stays where it is, or give "slots" for standing places near it');
+      // #8139: such a member may be given a place of the activity's own to stand at as it joins, and stays a member away from it
+      if (r.join?.slots !== undefined && pl.posture === undefined) ownSlots(r.join.slots, `${p}.join.slots`);
     } else err(`${p}.places.in`, '"this" (the activity\'s own slots) or "here" (standing places or seats near it)');
     for (const side of ['join', 'leave']) {
       const x = r[side];
       if (x === undefined) continue;
       if (!isObj(x)) { err(`${p}.${side}`, `an object: {${EXTRA.map((k) => `"${k}"`).join(', ')}}`); continue; }
-      only(x, EXTRA, `${p}.${side}`, err);
+      only(x, side === 'join' && pl?.in === 'here' && pl.posture === undefined ? [...EXTRA, 'slots'] : EXTRA, `${p}.${side}`, err);
       for (const k of ['needs', 'steps', 'effects']) if (x[k] !== undefined && !Array.isArray(x[k])) err(`${p}.${side}.${k}`, `a list, added after the ${k} the tool writes`);
       if (x.events !== undefined) {
         if (!isObj(x.events)) err(`${p}.${side}.events`, 'an object: {"link", "place"}');
@@ -159,7 +161,10 @@ export function expand(s, {from} = {}) {
   const links = {}, points = {}, slots = {}, entryRoles = {}, forms = {}, howtos = {}, howtoText = {};
   const anyShape = roles.some(([, r]) => r.places.shape !== undefined);
   // Two or more roles with places of their own (the activity's, or standing places near it) share the entry's slots.
-  const shares = roles.filter(([, r]) => r.places.slots !== undefined).length > 1;
+  const shares = roles.filter(([, r]) => (r.places.slots ?? r.join?.slots) !== undefined).length > 1;
+  // #8139: the places a role is walked to as it joins, when it may leave them and stay a member. Its places are not the
+  // role's (`places`: near the activity), so a client that reads only those takes the first free of the thing's: these come first.
+  const first = {};
   roles.forEach(([name, r], i) => {
     links[name] = {n: i + 1, from: 'body', most: r.most, audience: {rule: 'everyone'}};
     const role = {};
@@ -185,21 +190,28 @@ export function expand(s, {from} = {}) {
       }
       role.places = standing ? {in: 'here', slots: Object.keys(r.places.slots), within_mm: r.places.within_mm} : {in: 'this', slots: Object.keys(r.places.slots), ...(own && {posture: 'sit'})};
     }
+    for (const [slot, d] of Object.entries((stays && r.join?.slots) || {})) {
+      const stand = d.stand ?? `by_${slot}`;
+      points[stand] = {role: 'stand', at_mm: d.at_mm, ...(d.yaw_mdeg !== undefined && {yaw_mdeg: d.yaw_mdeg})};
+      first[slot] = {admits: 'body', most: 1, at_mm: d.at_mm, stand};
+    }
     entryRoles[name] = role;
     if (standing) return; // joined through the activity's offer and accept: no join or leave form
     const join = r.join ?? {}, leave = r.leave ?? {};
     const arg = seated ? 'seat' : 'place';
-    // A member who stays where it is takes no place: its join is the link alone, its leave the unlink alone.
+    // A member who stays where it is takes no place: its join is the link alone, its leave the unlink alone. One given a
+    // place as it joins (#8139) is walked there; its leave is the unlink alone too, for it may be elsewhere by then.
+    const taken = r.places.slots ?? (stays ? r.join?.slots : undefined), walks = !stays || taken !== undefined;
     forms[`join_${name}`] = {
       who: 'anyone',
       starts: 'act',
       // Where another role has places of the activity's own too, this role's are its only choices (#7036).
-      ...(!stays && {takes: {[arg]: seated ? {type: 'slot', select: {of: 'free_slots', in: 'parent', anchor: 'this', order: 'nearest', rank: 1}} : {type: 'slot', ...(shares && {of: Object.keys(r.places.slots)}), select: {of: 'free_slots', in: 'this', anchor: 'me', order: 'nearest', rank: 1}}}}),
-      needs: [...(stays ? [] : [{need: 'slot_free', slot: {arg}}]), ...(join.needs ?? [])],
-      steps: [...(stays ? [] : [{step: 'walk_to', point: {arg}}]), ...(seated || own ? [{step: 'sit', slot: {arg}}] : []), ...(join.steps ?? [])],
+      ...(walks && {takes: {[arg]: seated ? {type: 'slot', select: {of: 'free_slots', in: 'parent', anchor: 'this', order: 'nearest', rank: 1}} : {type: 'slot', ...(shares && {of: Object.keys(taken)}), select: {of: 'free_slots', in: 'this', anchor: 'me', order: 'nearest', rank: 1}}}}),
+      needs: [...(!walks ? [] : [{need: 'slot_free', slot: {arg}}]), ...(join.needs ?? [])],
+      steps: [...(!walks ? [] : [{step: 'walk_to', point: {arg}}]), ...(seated || own ? [{step: 'sit', slot: {arg}}] : []), ...(join.steps ?? [])],
       effects: [
         {change: 'link', link: name, from: 'actor', event: join.events?.link ?? `joined_as_${name}`},
-        ...(stays ? [] : [{change: 'reparent', what: 'actor', into: {arg}, event: join.events?.place ?? (seated || own ? 'sat_down' : 'took_place')}]),
+        ...(!walks ? [] : [{change: 'reparent', what: 'actor', into: {arg}, event: join.events?.place ?? (seated || own ? 'sat_down' : 'took_place')}]),
         ...(join.effects ?? []),
       ],
     };
@@ -230,7 +242,7 @@ export function expand(s, {from} = {}) {
     ...(s.state !== undefined && {state: s.state}),
     links: {...links, ...s.links},
     points: {...points, ...s.points},
-    slots: {...slots, ...s.slots},
+    slots: {...first, ...slots, ...s.slots},
     geometry: s.geometry,
     roles: entryRoles,
     forms: {...forms, ...s.forms},
@@ -335,11 +347,13 @@ export function casesOf(entry, {written = new Set()} = {}) {
   const roles = Object.entries(entry.roles).filter(([n]) => !NOT_ROLES.includes(n));
   const rules = [], effects = [];
   const base = (seated) => ({room: {loose: ['b1', 't1', ...(seated ? ['c1'] : [])]}, t1: {kind: entry.kind}, ...(seated && {c1: {kind: 'eden:chair'}}), b1: body()});
+  // A role's own places on the thing: those its places name, or those its join walks it to (#8139).
+  const ownOf = (n, r) => (Array.isArray(r.places.slots) ? r.places.slots : entry.forms[`join_${n}`]?.takes?.place?.of ?? null);
   for (const [name, role] of roles) {
     if (!entry.forms[`join_${name}`]) continue; // a standing place: no form, so no case
-    const stays = role.places.in === 'here' && role.places.posture === undefined && role.places.slots === undefined;
-    const seated = role.places.in === 'here' && !stays, join = `join_${name}`, leave = `leave_${name}`;
-    const slot = seated ? 'seat' : stays ? null : role.places.slots[0];
+    const mine = ownOf(name, role), stays = role.places.in === 'here' && role.places.posture === undefined && !mine;
+    const seated = role.places.in === 'here' && !stays && !mine, join = `join_${name}`, leave = `leave_${name}`;
+    const slot = seated ? 'seat' : stays ? null : mine[0];
     const holder = seated ? 'c1' : 't1';
     const args = seated ? {seat: {node: 'c1', slot: 'seat'}} : stays ? undefined : {place: slot};
     const rule = (n, form, nodes, expect, act = {this: 't1', form, ...(form === join && args && {args})}) => rules.push({name: `${local}/${n}`, act, state: {actor: 'b1', nodes}, asker: {sees: ['public']}, expect});
@@ -348,11 +362,11 @@ export function casesOf(entry, {written = new Set()} = {}) {
     rule(`${join}_every_need_met`, join, base(seated), {verdict: 'yes'});
     if (!stays) rule(`${join}_its_place_is_taken`, join, {...base(seated), [holder]: {...base(seated)[holder], slots: {[slot]: ['b2']}}, b2: body()}, {verdict: 'no', reason: 'slot_taken', need: 0, detail: {node: holder, slot}});
     // #7036: another role's own place is not this role's choice.
-    const other = seated || stays ? undefined : roles.find(([n, o]) => n !== name && Array.isArray(o.places.slots))?.[1].places.slots[0];
+    const other = seated || stays ? undefined : roles.filter(([n]) => n !== name).map(([n, o]) => ownOf(n, o)).find(Boolean)?.[0];
     if (other) {
       rule(`${join}_refused_another_role_s_place`, join, base(false), {verdict: 'no', reason: 'bad_input', need: -1, detail: {what: 'not_a_choice', arg: 'place', value: other}, fix: null}, {this: 't1', form: join, args: {place: other}});
       // Its own places all held and its place left out: none is chosen for it, though another role's are free.
-      const held = base(false), own = role.places.slots;
+      const held = base(false), own = mine;
       held.t1.slots = Object.fromEntries(own.map((s, k) => [s, [`h${k + 1}`]]));
       own.forEach((_, k) => { held[`h${k + 1}`] = body(); });
       rule(`${join}_refused_when_its_own_places_are_held`, join, held, {verdict: 'no', reason: 'slot_taken', need: -1, detail: {node: 't1', arg: 'place', free: 0}, fix: null}, {this: 't1', form: join});

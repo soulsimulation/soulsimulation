@@ -8,15 +8,18 @@
     "tune": { "n": 28, "type": "enum", "values": ["none", "waltz", "harbour_lights", "low_tide", "night_train", "paper_lanterns", "open_window"], "default": "none", "audience": { "rule": "everyone" } },
     "playing": { "n": 29, "type": "bool", "default": false, "audience": { "rule": "everyone" } }
   },
-  "geometry": { "bounds_mm": [500, 1250, 900] },
+  "geometry": { "bounds_mm": [1000, 1250, 2800], "solids_mm": [[0, 0, 250, 450, 0, 0, 1250]] },
   "roles": {
-    "leader": { "need": "replaceable", "leads": ["player", "listener"], "most": 1,
+    "leader": { "need": "replaceable", "leads": ["player", "seated_player", "listener"], "most": 1,
       "places": { "in": "this", "slots": { "at_the_stand": { "at_mm": [0, 0, -500], "stand": "behind_the_stand", "yaw_mdeg": 0 } } },
       "join": { "events": { "link": "took_the_lead", "place": "stood_at_the_stand" } }, "leave": { "events": { "link": "gave_up_the_lead", "place": "left_the_stand" } },
       "howto": { "lead": "Take the stand, call a tune, count in; end the tune or give up the lead to go." } },
-    "player": { "need": "optional", "open": true, "most": 12, "part": { "act": "play_music", "while": { "field": "playing", "is": true }, "on_beat": true }, "places": { "in": "here", "within_mm": 12000 },
-      "join": { "events": { "link": "joined_the_band" } }, "leave": { "events": { "link": "left_the_band" } },
-      "howto": { "play_along": "Sit at an instrument and play it, then join the band as a player; leave the band to go." } },
+    "player": { "need": "optional", "open": true, "most": 2, "part": { "act": "play_music", "while": { "field": "playing", "is": true }, "on_beat": true }, "places": { "in": "here", "within_mm": 12000 },
+      "join": { "slots": { "in_front": { "at_mm": [-150, 0, 750], "yaw_mdeg": 0 }, "behind": { "at_mm": [-600, 0, -1500], "yaw_mdeg": 0 } }, "events": { "link": "joined_the_band", "place": "stood_in_the_band" } }, "leave": { "events": { "link": "left_the_band" } },
+      "howto": { "play_along": "Join as a player: you are walked to a place at the stand and play from there. To play sitting at an instrument, join as a seated player. Leave the band to go." } },
+    "seated_player": { "need": "optional", "open": false, "most": 10, "part": { "act": "play_music", "while": { "field": "playing", "is": true }, "on_beat": true }, "places": { "in": "here", "within_mm": 12000 },
+      "join": { "events": { "link": "joined_the_band_seated" } }, "leave": { "events": { "link": "left_the_band_seated" } },
+      "howto": { "play_from_a_seat": "Sit at an instrument, then join as a seated player: you stay where you are and play along. You may join first and sit down after. Leave the band to go." } },
     "listener": { "need": "optional", "most": 60, "places": { "in": "here", "posture": "sit", "within_mm": 12000 },
       "join": { "events": { "link": "sat_in_to_listen" } }, "leave": { "events": { "link": "stopped_listening" } },
       "howto": { "listen": "Sit down near the band to listen; stop listening to go." } },
@@ -34,7 +37,9 @@
     "shape": { "round": 4, "palette": { "metal": "#2f3338", "paper": "#f3efe2" }, "tags": ["music", "band", "stand"], "shapes": [
       { "kind": "cyl", "at": [0, 15, 0], "r": 200, "h": 30, "segments": 12, "tint": "metal" }, { "kind": "cyl", "at": [0, 560, 0], "r": 14, "h": 1060, "segments": 8, "tint": "metal" },
       { "kind": "box", "at": [0, 1120, -20], "size": [480, 300, 16], "tint": "metal" }, { "kind": "box", "at": [0, 1125, -32], "size": [420, 270, 4], "tint": "paper" } ] },
-    "table": [{ "do": "sound", "sound": "tune", "field": "playing", "at": { "true": 700, "false": 0 }, "tune_from": "tune", "link": "player", "reach_mm": 24000 }]
+    "table": [
+      { "do": "sound", "sound": "tune", "field": "playing", "at": { "true": 700, "false": 0 }, "tune_from": "tune", "link": "player", "reach_mm": 24000 },
+      { "do": "sound", "sound": "tune", "field": "playing", "at": { "true": 700, "false": 0 }, "tune_from": "tune", "link": "seated_player", "reach_mm": 24000 } ]
   },
   "text": { "end_the_tune_first": "end the tune first", "already_playing": "the band is playing already", "not_playing": "the band is not playing", "call_a_tune_first": "call a tune first" }
 }

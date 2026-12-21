@@ -1633,6 +1633,8 @@ mod shared_meal;
 
 #[path = "act_while_walked.rs"]
 mod act_while_walked;
+#[path = "band_places.rs"]
+mod band_places;
 #[path = "played_card.rs"]
 mod played_card;
 #[path = "table_leave.rs"]

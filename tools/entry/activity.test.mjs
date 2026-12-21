@@ -157,17 +157,38 @@ test('#6760: standing places on open ground expand to their hand-written entries
 test('#6484: a member who stays where it is (no posture, no slots) joins by the link alone, and its cases pass', () => {
   const s = JSON.parse(readFileSync(join(ACTIVITIES_DIR, 'band.json'), 'utf8'));
   const e = expand(s);
-  assert.deepEqual(e.roles.player.places, {in: 'here', within_mm: 12000});
-  assert.equal(e.forms.join_player.takes, undefined);
-  assert.deepEqual(e.forms.join_player.steps, []);
-  assert.deepEqual(e.forms.join_player.effects.map((x) => x.change), ['link']);
-  assert.deepEqual(e.forms.leave_player.effects.map((x) => x.change), ['unlink']);
+  assert.deepEqual(e.roles.seated_player.places, {in: 'here', within_mm: 12000});
+  assert.equal(e.forms.join_seated_player.takes, undefined);
+  assert.deepEqual(e.forms.join_seated_player.steps, []);
+  assert.deepEqual(e.forms.join_seated_player.effects.map((x) => x.change), ['link']);
+  assert.deepEqual(e.forms.leave_seated_player.effects.map((x) => x.change), ['unlink']);
   assert.deepEqual(validateEntry(e), []);
   const {rules} = casesOf(e);
-  assert.ok(rules.cases.some((c) => c.name === 'band/join_player_every_need_met' && c.act.args === undefined));
-  assert.ok(!rules.cases.some((c) => c.name === 'band/join_player_its_place_is_taken'));
-  delete s.roles.player.places.within_mm;
-  assert.ok(shortErrors(s).some((x) => x.path === 'roles.player.places.within_mm'));
+  assert.ok(rules.cases.some((c) => c.name === 'band/join_seated_player_every_need_met' && c.act.args === undefined));
+  assert.ok(!rules.cases.some((c) => c.name === 'band/join_seated_player_its_place_is_taken'));
+  delete s.roles.seated_player.places.within_mm;
+  assert.ok(shortErrors(s).some((x) => x.path === 'roles.seated_player.places.within_mm'));
+});
+
+test('#8139: a role near the activity may be given a place to stand as it joins: walked there and put in it, a member still when it leaves it', () => {
+  const s = JSON.parse(readFileSync(join(ACTIVITIES_DIR, 'band.json'), 'utf8'));
+  const e = expand(s), join_ = e.forms.join_player;
+  assert.deepEqual(e.roles.player.places, {in: 'here', within_mm: 12000}, 'its places stay near the activity: it may leave the one it was given');
+  assert.deepEqual(join_.takes.place.of, ['in_front', 'behind']);
+  assert.deepEqual(e.forms.join_leader.takes.place.of, ['at_the_stand'], 'another role with a place of its own takes only that');
+  assert.deepEqual(join_.steps, [{step: 'walk_to', point: {arg: 'place'}}]);
+  assert.deepEqual(join_.effects.map((x) => x.change), ['link', 'reparent']);
+  assert.deepEqual(e.forms.leave_player.steps, [], 'it may be elsewhere by then: its leave moves nothing');
+  assert.deepEqual(e.forms.leave_player.effects.map((x) => x.change), ['unlink']);
+  assert.deepEqual(Object.keys(e.slots), ['in_front', 'behind', 'at_the_stand'], 'the places a join gives come first');
+  const at = join_.takes.place.of.map((n) => e.points[e.slots[n].stand].at_mm);
+  assert.ok(Math.hypot(at[0][0] - at[1][0], at[0][2] - at[1][2]) >= 1000, 'two players stand a metre or more apart');
+  const names = casesOf(e).rules.cases.map((c) => c.name);
+  for (const n of ['every_need_met', 'its_place_is_taken', 'refused_another_role_s_place', 'refused_when_its_own_places_are_held']) assert.ok(names.includes(`band/join_player_${n}`), n);
+  s.roles.player.join.slots = {};
+  assert.ok(shortErrors(s).some((x) => x.path === 'roles.player.join.slots'));
+  s.roles.listener.join.slots = {spot: {at_mm: [0, 0, 0]}};
+  assert.ok(shortErrors(s).some((x) => x.path.startsWith('roles.listener.join')), 'a seated member is given its seat, not a place');
 });
 
 test('#8301: the activity\'s own seats: a sitting slot facing its way, got onto from its stand point on the floor', () => {
