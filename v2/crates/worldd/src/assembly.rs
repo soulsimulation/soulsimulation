@@ -1215,6 +1215,8 @@ pub(crate) enum Stall {
     Loose,
     /// For a body in the way (part 2): it may walk off, so it is waited for longer.
     Body,
+    /// A shorter wait carried over from a Follow applies to this blocker alone.
+    PutBody(Id),
     /// For a reason that states neither. What would clear it is not known, so it is waited for as long as a body is.
     Unstated,
 }
@@ -1239,7 +1241,7 @@ impl Stall {
         match tested {
             Some(Tested::AtRest { loose: false, .. }) => (Stall::AtRest, STALLED_AT_REST),
             Some(Tested::AtRest { loose: true, .. }) => (Stall::Loose, STALLED_CLEARABLE),
-            Some(Tested::Body(_)) => (Stall::Body, STALLED_CLEARABLE),
+            Some(Tested::Body(body)) => (Stall::PutBody(body), STALLED_CLEARABLE),
             None => (Stall::Unstated, STALLED_CLEARABLE),
         }
     }
@@ -1388,9 +1390,43 @@ fn rested(tree: &Tree, thing: Id) -> Option<Rested> {
 
 /// A crew that holds its part and has a carrier still on its way to its place by it (#8717): since when, and what the
 /// build says of that once it says it.
+#[derive(Default)]
 struct Settling {
+    // One count per follower. A carrier who arrives or takes its own act drops out.
+    gaps: BTreeMap<Id, (i64, Micros)>,
+    orders: BTreeMap<Id, (Id, Vec3)>,
+    // A failed order is checked once, even if nobody was in its way.
+    failures: BTreeMap<Id, Option<(Id, Vec3)>>,
+    said: Option<SettlingWait>,
+}
+
+struct SettlingWait {
+    mover: Id,
     since: Micros,
-    said: Option<Stated>,
+    near: Option<(Id, Vec3)>,
+    statement: Stated,
+}
+
+impl Settling {
+    fn observe(&mut self, gaps: &[(Id, i64)], nearer: i64, now: Micros) -> Option<(Id, Micros)> {
+        self.gaps
+            .retain(|body, _| gaps.iter().any(|(id, _)| id == body));
+        for &(id, gap) in gaps {
+            let best = self.gaps.entry(id).or_insert((gap, now));
+            if gap <= best.0 - nearer {
+                *best = (gap, now);
+            }
+        }
+        let first = self.gaps.iter().map(|(&id, &(_, since))| (since, id)).min();
+        if self
+            .said
+            .as_ref()
+            .is_some_and(|w| Some((w.since, w.mover)) != first)
+        {
+            self.said = None;
+        }
+        first.map(|(since, id)| (id, now - since))
+    }
 }
 
 /// The one place a way that is not clear is refused ([`WAY_BLOCKED`], #8717), with what it was tested against
@@ -6299,29 +6335,119 @@ impl Assembly {
         self.stated.remove(&activity);
     }
 
-    /// Crew `activity` holds its part and a carrier of it is not yet at its place by it (#8717): for how long now.
-    pub(crate) fn settling(&mut self, activity: Id, now: Micros) -> Micros {
-        let s = self.sent.entry(activity).or_insert(Settling {
-            since: now,
-            said: None,
-        });
-        now - s.since
+    /// The carrier that has waited longest without coming nearer, and for how long (#9242).
+    pub(crate) fn settling(
+        &mut self,
+        activity: Id,
+        gaps: &[(Id, Id, i64, Vec3)],
+        nearer: i64,
+        now: Micros,
+    ) -> Option<(Id, Micros)> {
+        let s = self.sent.entry(activity).or_default();
+        s.failures
+            .retain(|order, _| gaps.iter().any(|g| g.1 == *order));
+        s.orders.clear();
+        let current: Vec<_> = gaps
+            .iter()
+            .map(|&(body, order, gap, goal)| {
+                s.orders.insert(body, (order, goal));
+                (body, gap)
+            })
+            .collect();
+        s.observe(&current, nearer, now)
     }
 
-    /// What the build says while crew `activity` has not settled.
-    pub(crate) fn say_short(&mut self, activity: Id, said: Stated) {
+    pub(crate) fn last_follow(&self, activity: Id, body: Id) -> Option<(Id, i64, Vec3)> {
+        let s = self.sent.get(&activity)?;
+        let &(order, goal) = s.orders.get(&body)?;
+        Some((order, s.gaps.get(&body)?.0, goal))
+    }
+
+    /// Record who stood across the remaining step when the observed order failed.
+    /// A put may be judged later, after somebody else has come along.
+    pub(crate) fn failed_follow(
+        &mut self,
+        activity: Id,
+        failed: impl Fn(Id, Id) -> bool,
+        in_way: impl Fn(Id, Vec3) -> Option<(Id, Vec3)>,
+    ) {
+        let Some(s) = self.sent.get_mut(&activity) else {
+            return;
+        };
+        if s.said.is_some() {
+            return;
+        }
+        for (&body, &(order, goal)) in &s.orders {
+            if failed(body, order) {
+                s.failures
+                    .entry(order)
+                    .or_insert_with(|| in_way(body, goal));
+            }
+        }
+    }
+
+    pub(crate) fn say_short(
+        &mut self,
+        activity: Id,
+        mover: Id,
+        near: Option<(Id, Vec3)>,
+        said: Stated,
+    ) {
         if let Some(s) = self.sent.get_mut(&activity) {
-            s.said = Some(said);
+            s.said = Some(SettlingWait {
+                mover,
+                since: s.gaps[&mover].1,
+                near,
+                statement: said,
+            });
         }
     }
 
     pub(crate) fn short(&self, activity: Id) -> Option<&Stated> {
-        self.sent.get(&activity).and_then(|s| s.said.as_ref())
+        Some(&self.sent.get(&activity)?.said.as_ref()?.statement)
     }
 
-    /// Crew `activity`'s carriers all stand: nothing is said of their settling any more.
     pub(crate) fn settled(&mut self, activity: Id) {
         self.sent.remove(&activity);
+    }
+
+    /// A put refused by the very body the crew just waited beside continues that wait, provided
+    /// the body has not moved off. An unrelated refusal keeps its own limit (#8717).
+    pub(crate) fn after_follow(
+        &mut self,
+        activity: Id,
+        tested: Option<Tested>,
+        at: impl Fn(Id) -> Option<Vec3>,
+        limit: Micros,
+        now: Micros,
+    ) -> bool {
+        let Some(s) = self.sent.remove(&activity) else {
+            return false;
+        };
+        let Some(Tested::Body(blocker)) = tested else {
+            return false;
+        };
+        let same = |(id, was)| blocker == id && !moved_off(was, at(id));
+        // An order can fail before the five-second notice. Only count its wait if
+        // the same body stood across its remaining path when that order failed.
+        let since = match s.said {
+            Some(w) => w.near.filter(|p| same(*p)).map(|_| w.since),
+            None => s
+                .orders
+                .iter()
+                .filter_map(|(body, (order, _))| {
+                    let seen = (*s.failures.get(order)?)?;
+                    same(seen).then_some(s.gaps[body].1)
+                })
+                .min(),
+        };
+        let Some(since) = since else { return false };
+        let Some(stall) = self.stalls.stalled.get_mut(&activity) else {
+            return false;
+        };
+        stall.since = stall.since.min(since);
+        stall.bound = stall.bound.min(limit);
+        stall.up(now)
     }
 
     /// Crew `activity`, carrying its part `distance` µm on the plan from its place, was refused its put at `now` for
@@ -6343,6 +6469,7 @@ impl Assembly {
     /// Crew `activity`'s put was let begin at `now` (#8717): once its time is up, that is the last one asked. It ends no
     /// count: one turned back each time is never seated.
     pub(crate) fn let_begin(&mut self, activity: Id, now: Micros) {
+        self.settled(activity);
         self.stalls.let_begin(activity, now);
     }
 
@@ -6678,6 +6805,107 @@ mod tests {
         }
     }
 
+    #[test]
+    fn i9242_carriers_each_keep_their_own_progress_toward_their_place() {
+        let mut mint = Minter::new(replica::ids::Scope([0x59; 16]));
+        let (back, side) = (mint.mint().unwrap(), mint.mint().unwrap());
+        let mut watch = Settling::default();
+        let mut at = |now, gaps: &[(Id, i64)]| watch.observe(gaps, 100_000, now);
+        assert_eq!(at(0, &[(side, 300_000)]), Some((side, 0)));
+        assert_eq!(at(5, &[(back, 500_000), (side, 450_000)]), Some((side, 5)));
+        assert_eq!(
+            at(29, &[(back, 400_000), (side, 201_000)]),
+            Some((side, 29))
+        );
+        assert_eq!(
+            at(30, &[(back, 400_000), (side, 201_000)]),
+            Some((side, 30))
+        );
+        assert_eq!(at(31, &[(back, 400_000), (side, 200_000)]), Some((back, 2)));
+        assert_eq!(at(32, &[(side, 200_000)]), Some((side, 1)));
+        assert_eq!(at(33, &[]), None);
+    }
+
+    #[test]
+    fn i9242_only_a_put_blocked_by_the_same_body_continues_the_wait() {
+        let mut w = PutWorld::resting(
+            sim::ground::scene::GROUND,
+            Vec3::new(8_000_000, 0, 3_000_000),
+            [1_000_000, 0],
+            Rests::Floor,
+        );
+        let crew = w.ground;
+        let [mover, body] = w.bodies;
+        for (id, pos, continues) in [
+            (body, Vec3::ZERO, true),
+            (mover, Vec3::ZERO, false),
+            (body, Vec3::new(MOVED_OFF, 0, 0), false),
+        ] {
+            let asm = &mut w.asm;
+            asm.unstalled(crew);
+            asm.settling(crew, &[(mover, crew, 300_000, Vec3::ZERO)], 100_000, 0);
+            asm.say_short(
+                crew,
+                mover,
+                Some((body, Vec3::ZERO)),
+                way_blocked(None, String::new()),
+            );
+            let tested = Some(Tested::Body(id));
+            let cause = Stall::of(tested);
+            let sec = 1_000_000;
+            assert!(!asm.stalls(crew, 8 * sec, cause, 900_000, 50_000));
+            assert!(!asm.after_follow(crew, tested, |_| Some(pos), 30 * sec, 8 * sec));
+            assert!(!asm.stalls(crew, 30 * sec - 1, cause, 900_000, 50_000));
+            assert_eq!(
+                asm.stalls(crew, 30 * sec, cause, 900_000, 50_000),
+                continues
+            );
+        }
+    }
+
+    #[test]
+    fn i9242_a_follow_that_failed_before_the_notice_keeps_its_time() {
+        let mut w = PutWorld::resting(
+            sim::ground::scene::GROUND,
+            Vec3::new(8_000_000, 0, 3_000_000),
+            [1_000_000, 0],
+            Rests::Floor,
+        );
+        let crew = w.ground;
+        let [mover, body] = w.bodies;
+        let asm = &mut w.asm;
+        let sec = 1_000_000;
+        for (failed, seen, put, continues) in [
+            (true, Some(body), body, true),
+            (false, Some(body), body, false),
+            (true, None, body, false),
+            (true, Some(body), mover, false),
+        ] {
+            asm.unstalled(crew);
+            asm.settling(
+                crew,
+                &[(mover, crew, 300_000, Vec3::ZERO)],
+                100_000,
+                2 * sec,
+            );
+            let ended = |b, o| failed && (b, o) == (mover, crew);
+            asm.failed_follow(crew, ended, |_, _| seen.map(|id| (id, Vec3::ZERO)));
+            asm.failed_follow(crew, ended, |_, _| panic!("already checked"));
+            let tested = Some(Tested::Body(put));
+            let cause = Stall::of(tested);
+            assert!(!asm.stalls(crew, 5 * sec, cause, 900_000, 50_000));
+            assert!(!asm.after_follow(crew, tested, |_| Some(Vec3::ZERO), 30 * sec, 5 * sec));
+            assert!(!asm.stalls(crew, 32 * sec - 1, cause, 900_000, 50_000));
+            assert_eq!(
+                asm.stalls(crew, 32 * sec, cause, 900_000, 50_000),
+                continues
+            );
+            let other = Stall::of(Some(Tested::Body(mover)));
+            assert!(!asm.stalls(crew, 65 * sec - 1, other, 900_000, 50_000));
+            assert!(asm.stalls(crew, 65 * sec, other, 900_000, 50_000));
+        }
+    }
+
     /// #8717 part 1b, the count: ten seconds from the first refusal for what is at rest; a crew that keeps coming
     /// nearer its place is never interrupted, however long it takes; coming back to where it has been, another refusal
     /// of the same cause, or a pass with no put asked does not start it again; another cause does.
@@ -6817,7 +7045,10 @@ mod tests {
             thing: Some(thing),
             loose: false,
         });
-        assert_eq!(Stall::of(body_in_the_way), (Stall::Body, STALLED_CLEARABLE));
+        assert_eq!(
+            Stall::of(body_in_the_way),
+            (Stall::PutBody(body), STALLED_CLEARABLE)
+        );
         assert_eq!(Stall::of(loose), (Stall::Loose, STALLED_CLEARABLE));
         assert_eq!(Stall::of(fixed), (Stall::AtRest, STALLED_AT_REST));
         assert_eq!(Stall::of(None), (Stall::Unstated, STALLED_CLEARABLE));
