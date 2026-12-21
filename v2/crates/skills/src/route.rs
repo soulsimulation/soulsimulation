@@ -54,17 +54,18 @@
 //!   or after [`GIVE_MOST`] ticks in all; it does not give way to that body again while it stays near.
 //! - **Right of way** (#9192). Who gives way is settled between parties (`Host::party`: bodies that hold each other, or
 //!   carry one load) by a strict order ([`crate::right_of_way`]): one carried across a link, or just out of the link
-//!   the other is bound for, then one that carries a load, then one with a walk, then the lowest id. Both sides must
-//!   be able to work out the same answer from what they both see: a walk's own grant for the link ahead is not in the
-//!   order, since the other cannot see it and may hold one too. The one that gives way walks back along its own
-//!   last 3 m ([`TRAIL`]), never to where that way began (a link's mouth, the place it set out from), to the first place with room beside the
-//!   other's line, steps in and stands there until that party has passed whole; with no such place it steps to the
-//!   edge of the ground beside the line and stands on it, and is squeezed past unless it carries a load, as wide of
-//!   it as the ground leaves. The one that goes first waits for it ([`FIRSTS`]). A step is judged once, by the guard; only the
-//!   step the ground turns is judged again, as the mover would take it, and [`WALLED`] ticks of such steps refused
-//!   for one body start the same answers: a way round (for a walker waiting its turn, once a body a leg, away from
-//!   its link by [`ROUND_MOST`] at most), then right of way. The push away from a body is not added toward ground
-//!   the walker cannot stand on.
+//!   the other is bound for, then one that carries a load, then one with a walk, then the lowest id. Both sides must be
+//!   able to work out the same answer from what they both see: a walk's own grant for the link ahead is not in the
+//!   order, since the other cannot see it and may hold one too. The one that gives way walks back along its own last 3
+//!   m ([`TRAIL`]), never to where that way began (a link's mouth, the place it set out from), to the first place with
+//!   room beside the other's line, steps in and stands there until that party has passed whole; with no such place it
+//!   steps to the edge of the ground beside the line and stands on it, and is squeezed past unless it carries a load,
+//!   as wide of it as the ground leaves. The one that goes first waits for it ([`FIRSTS`]). A step is judged once, by
+//!   the guard; only the step the ground turns is judged again, as the mover would take it, and [`WALLED`] ticks of
+//!   such steps refused for one body start the same answers: a way round (for a walker waiting its turn, once a body a
+//!   leg, away from its link by [`ROUND_MOST`] at most), then right of way, and only then a squeeze past a body that
+//!   stands. One its link has let in asks at once: its turn is short. The push away from a body is not added toward
+//!   ground the walker cannot stand on.
 //! - **N10's ladder** (T9c #3127) reaches the walk by fields the world sets on its body: [`F_SHOULDER`] (no body
 //!   pushes it, and it may squeeze past the still bodies it names), [`F_ROUTE`] (a new route, walked from its first
 //!   leg) and [`F_HELD`] (the world walks it out to legal ground: it stands and clears its mark). Ending the walk by
@@ -2103,7 +2104,8 @@ impl Skill for Route {
                 .min_by_key(|n| (dist(n), n.id));
             // #9192: the body its turned steps were refused for, half a second long, wherever it stands and whether it
             // stands: between a wall and that body there is no step, so the answers below start at once.
-            let walled = (self.walled.filter(|(_, k)| *k >= WALLED))
+            // One its link has let in asks at once: its turn is short.
+            let walled = (self.walled.filter(|(_, k)| granted || *k >= WALLED))
                 .and_then(|(id, _)| near.iter().find(|n| n.id == id));
             let blocker = walled.or(blocker);
             // Held: it gains less than a quarter of its free speed toward its aim this tick.
