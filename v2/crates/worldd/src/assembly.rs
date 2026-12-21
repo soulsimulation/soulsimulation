@@ -2000,6 +2000,14 @@ pub struct Feed<'a, T> {
     pub place: i64,
     /// Whether the part's node may go from one pose to another without meeting anything (`part.way-blocked`).
     pub clear: &'a dyn Fn(&T, (Vec3, Quat), (Vec3, Quat)) -> R<()>,
+    /// Whether the part's node may go straight from its carriers' hands (first) into its place (second), #8511: the
+    /// way out of the place judged the other way round (`sim::assembly::straight`), so what the part is seated in
+    /// there is not in its way (`part.way-blocked`).
+    pub straight: &'a dyn Fn(&T, (Vec3, Quat), (Vec3, Quat)) -> R<()>,
+    /// The planned track from the hands (first) into the place (second) when the straight way is blocked
+    /// (`sim::assembly::into`: a rise, across, a lowering), the poses after the hands, the last one the place; the
+    /// reach test is asked at each turn. None when no such track is clear.
+    pub planned: &'a PlannedWay<'a, T>,
     /// Whether the part, its node there, rests on a fixed part under it.
     pub bears: &'a dyn Fn(&T, (Vec3, Quat)) -> bool,
     /// Whether a carrier may walk the straight way beside the part: ground it stands on, through no part of the
@@ -2008,6 +2016,10 @@ pub struct Feed<'a, T> {
     /// A body's radius, mm: its size class's (#7584), so a step aside keeps the room of the two bodies it passes.
     pub radius: &'a dyn Fn(Id) -> i64,
 }
+
+/// [`Feed::planned`]: what it reads, the hands' pose, the place's, and the reach test of a turn.
+pub type PlannedWay<'a, T> = dyn Fn(&T, (Vec3, Quat), (Vec3, Quat), &dyn Fn((Vec3, Quat)) -> R<()>) -> Option<Vec<(Vec3, Quat)>>
+    + 'a;
 
 /// A fed set-in, admitted: its turn (the node raised, and how long that takes), how long its slide takes, who walks
 /// beside the slide and who lets go when (µs after the slide starts).
@@ -3793,16 +3805,42 @@ impl Assembly {
             Some(r) => Err(r),
             None => ways_turning(&rest, ends, from.0, end.0, (from.1, end.1), walkable),
         };
+        let rests = bay && !s.stands(pk.as_str()) && !joins.is_empty();
         // #8511: a part goes into a place of an assembly on a way clear of installed material: the straight set-in is
         // swept as a feed's legs are (`feed.clear`), and one that is blocked is not taken (a resting part is fed
         // instead, below).
+        // A blocked straight way with no feed to try is refused after the checks of the place itself (its support,
+        // its crew), which say more.
+        let mut swept = None;
+        // A blocked straight way whose crew all stand (nobody walks beside the part) goes on the planned track
+        // instead: up, across and down, every carrier reaching its grip at each turn.
+        let mut planned = None;
         let straight = match (straight, feed.filter(|_| bay)) {
-            (Ok(w), Some(feed)) => (feed.clear)(&*tree, from, end).map(|()| w),
+            (Ok(w), Some(feed)) => match (feed.straight)(&*tree, from, end) {
+                Ok(()) => Ok(w),
+                Err(r) => {
+                    let reach = |at| out_of_reach(&rest, at);
+                    let legs = match w.is_empty() {
+                        true => (feed.planned)(&*tree, from, end, &reach),
+                        false => None,
+                    };
+                    match legs {
+                        Some(legs) => {
+                            planned = Some((legs, r));
+                            Ok(w)
+                        }
+                        None if rests => Err(r),
+                        None => {
+                            swept = Some(r);
+                            Ok(w)
+                        }
+                    }
+                }
+            },
             (straight, _) => straight,
         };
         // FOR-FABLE 6: a part that rests on others, its straight set-in not admitted, is fed over them when it can be
         // (judged where its carriers stand: a feed walks nobody to a place first).
-        let rests = bay && !s.stands(pk.as_str()) && !joins.is_empty();
         let mut feeding = None;
         let mut unwalked = None;
         let mut walks = match (straight, feed.filter(|_| rests)) {
@@ -3983,6 +4021,9 @@ impl Assembly {
                 &|b| radius_of(around, b),
             )
             .map_err(|r| next_put(r, activity, &target))?;
+        if let Some(r) = swept {
+            return Err(r);
+        }
         // #5528: the crew's own carriers hold the part and the set-in track is theirs: none counts as standing where
         // it goes. One that would end there is walked to its place beside the part (`places`, as a crew walk keeps
         // it); one whose place is there too, or that cannot walk or reach from it, is stepped just clear below (#5612).
@@ -4203,6 +4244,23 @@ impl Assembly {
             }
         }
         let via = feeding.as_ref().map(|f| (f.via, now + f.rise));
+        // #8511: a planned track's turns, each leg at a set-in's pace. Its crew stands: a walk found since (a
+        // carrier stepped to its place or clear of the part) is not timed to a track of several legs, so it is refused.
+        let (via, pre, span) = match planned {
+            Some((_, r)) if !walks.is_empty() => return Err(r),
+            Some((legs, _)) => {
+                let (mut at, mut here, mut stops) = (now, from, Vec::new());
+                for leg in &legs {
+                    at += set_in_time(dist(here.0, leg.0));
+                    stops.push((*leg, at));
+                    here = *leg;
+                }
+                stops.pop();
+                let via = stops.pop();
+                (via, stops.pop(), at - now)
+            }
+            None => (via, None, span),
+        };
         let lets = feeding
             .as_ref()
             .map(|f| f.lets.iter().map(|(b, t)| (*b, now + f.rise + t)).collect())
@@ -4251,7 +4309,7 @@ impl Assembly {
                 holding: rest.iter().map(|c| c.body).collect(),
                 walks: walks.clone(),
                 via,
-                pre: None,
+                pre,
                 fed: lets,
                 walked,
                 asides,
@@ -5427,6 +5485,8 @@ mod tests {
             half_length: 914_000,
             place: 1_082_000,
             clear: &clear,
+            straight: &clear,
+            planned: &|_, _, _, _| None,
             bears: &borne,
             walk: &ground,
             radius: &|_| sim::ground::HUMAN_RADIUS,
@@ -5870,6 +5930,8 @@ mod tests {
                     half_length: 914_000,
                     place: 1_082_000,
                     clear: &|_, _, _| Ok(()),
+                    straight: &|_, _, _| Ok(()),
+                    planned: &|_, _, _, _| None,
                     bears: &|_, _| true,
                     walk: &|_: &(), _, _, p| p.z > 0 && p.z <= width,
                     radius: &radius,
@@ -5977,6 +6039,8 @@ mod tests {
             half_length: 900_000,
             place: 1_000_000,
             clear: &|_, _, _| Ok(()),
+            straight: &|_, _, _| Ok(()),
+            planned: &|_, _, _, _| None,
             bears: &|_, _| true,
             walk: &open,
             radius: &|_| sim::ground::HUMAN_RADIUS,
@@ -8342,6 +8406,8 @@ mod tests {
             half_length: 1_397_000,
             place: 1_697_000,
             clear: &|_: &(), _, _| Ok(()),
+            straight: &|_, _, _| Ok(()),
+            planned: &|_, _, _, _| None,
             bears: &|_: &(), _| true,
             walk: &|_: &(), _, _, _| true,
             radius: &|_| sim::ground::HUMAN_RADIUS,

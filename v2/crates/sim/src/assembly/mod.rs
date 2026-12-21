@@ -9,6 +9,11 @@
 //! what was in the way ([`Blocked`]). No kind is named and no assembly is exempt: what a part rests on is passed only
 //! because touching is not meeting.
 //!
+//! What a part is seated in ([`seated_in`]: a box it is already inside where it sits, as a rail is inside the bounds
+//! of the post it is notched into) it may leave, as a carry's first step may leave what its load began in: such a box
+//! is passed until the part is first clear of it, and counts like any other from then on. A track is always judged
+//! in the direction out of the place, so going in is the same track and the same judgment.
+//!
 //! The candidates, tried in this order, the first clear one taken:
 //! 1. straight from the place to the hands;
 //! 2. up by [`LIFT`] (or to the hands' height when that is higher), across level, then down;
@@ -23,7 +28,7 @@
 use replica::effects::Refusal;
 use replica::pose::{Quat, Vec3};
 
-use crate::activity::carry::{Fixed, Load, SWEEP_STEP, between, outline_at};
+use crate::activity::carry::{Fixed, Load, SWEEP_STEP, between, outline_at, overlap};
 
 /// A carry node's position and turn on its ground, µm.
 pub type Pose = (Vec3, Quat);
@@ -57,15 +62,41 @@ pub struct Blocked {
     pub pose: Option<Refusal>,
 }
 
+/// Whether `load`, its node at `at`, is inside box `k` of `fixed`: their outlines overlap and their heights meet
+/// (touching is neither).
+fn inside(fixed: &Fixed, load: &Load, floor: i64, at: Pose, k: usize) -> Result<bool, Refusal> {
+    let (q, band) = outline_at(load, at, floor)?;
+    let [lo, hi] = fixed.heights[k];
+    Ok(lo < band[1] && hi > band[0] && overlap(&q, &fixed.quads[k]))
+}
+
+/// The boxes of `fixed` that `load` is inside with its node at `place`: what it is seated in, by index.
+pub fn seated_in(
+    fixed: &Fixed,
+    load: &Load,
+    floor: i64,
+    place: Pose,
+) -> Result<Vec<usize>, Refusal> {
+    let mut out = Vec::new();
+    for k in 0..fixed.quads.len() {
+        if inside(fixed, load, floor, place, k)? {
+            out.push(k);
+        }
+    }
+    Ok(out)
+}
+
 /// The first box of `fixed` that `load` meets as its node goes straight from `a` to `b`, its turn blended, and the
 /// node's pose there: its outline at every [`SWEEP_STEP`], at the height it has there, against every box it does not
-/// pass over or under. The same reading as `carry::node_way`, naming the box by its index.
+/// pass over or under. The same reading as `carry::node_way`, naming the box by its index. `passed`: the boxes it is
+/// still inside from its place ([`seated_in`]), not met; each is dropped at the first sample clear of it.
 pub fn meets(
     fixed: &Fixed,
     load: &Load,
     floor: i64,
     a: Pose,
     b: Pose,
+    passed: &mut Vec<usize>,
 ) -> Result<Option<(usize, Pose)>, Refusal> {
     let d = |p: i64, q: i64| i128::from(p - q).pow(2);
     let far = (d(a.0.x, b.0.x) + d(a.0.y, b.0.y) + d(a.0.z, b.0.z)).isqrt();
@@ -78,8 +109,16 @@ pub fn meets(
     let n = i64::try_from((far + swing) / i128::from(SWEEP_STEP) + 1).unwrap_or(i64::MAX);
     for k in 0..=n {
         let at = between(a, b, (0, n), k)?;
+        let mut still = Vec::with_capacity(passed.len());
+        for &p in passed.iter() {
+            if inside(fixed, load, floor, at, p)? {
+                still.push(p);
+            }
+        }
+        *passed = still;
+        let but: Vec<_> = passed.iter().map(|p| fixed.quads[*p]).collect();
         let (q, band) = outline_at(load, at, floor)?;
-        if let Some(f) = fixed.hit_but(&q, band, &[]) {
+        if let Some(f) = fixed.hit_but(&q, band, &but) {
             let index = fixed
                 .quads
                 .iter()
@@ -89,6 +128,19 @@ pub fn meets(
         }
     }
     Ok(None)
+}
+
+/// Whether the straight way out of `place` to `hands` is clear ([`meets`], from what the part is seated in): the
+/// judgment of a straight set-in, which is that way the other way round.
+pub fn straight(
+    fixed: &Fixed,
+    load: &Load,
+    floor: i64,
+    place: Pose,
+    hands: Pose,
+) -> Result<Option<(usize, Pose)>, Refusal> {
+    let mut passed = seated_in(fixed, load, floor, place)?;
+    meets(fixed, load, floor, place, hands, &mut passed)
 }
 
 /// The track of a part leaving its place ([`Ask`]): the poses its node goes through after `place`, the last one
@@ -113,14 +165,22 @@ pub fn out(ask: &Ask) -> Result<Vec<Pose>, Blocked> {
         reach: None,
         pose: None,
     };
+    let seated = match seated_in(ask.fixed, ask.load, ask.floor, place) {
+        Ok(k) => k,
+        Err(r) => {
+            blocked.pose = Some(r);
+            return Err(blocked);
+        }
+    };
     'next: for mut legs in candidates {
         legs.dedup();
         if legs.first() == Some(&place) {
             legs.remove(0);
         }
         let mut from = place;
+        let mut passed = seated.clone();
         for to in &legs {
-            match meets(ask.fixed, ask.load, ask.floor, from, *to) {
+            match meets(ask.fixed, ask.load, ask.floor, from, *to, &mut passed) {
                 Ok(None) => {}
                 Ok(Some(met)) => {
                     blocked.met.get_or_insert(met);
@@ -233,8 +293,8 @@ mod tests {
         ]);
         let l = board();
         let (place, hands) = (at(0, 1_910_000, 0), at(0, HEIGHT, 1_300_000));
-        let straight = meets(&f, &l, FLOOR, place, hands).unwrap();
-        assert!(straight.is_some(), "the straight way meets a rail");
+        let met = straight(&f, &l, FLOOR, place, hands).unwrap();
+        assert!(met.is_some(), "the straight way meets a rail");
         let legs = out(&ask(&f, &l, place, hands, ANY)).unwrap();
         assert_eq!(
             legs,
@@ -244,7 +304,10 @@ mod tests {
         // Every interval of the planned track is clear, and so is the same track going in.
         let mut from = place;
         for to in &legs {
-            assert_eq!(meets(&f, &l, FLOOR, from, *to).unwrap(), None);
+            assert_eq!(
+                meets(&f, &l, FLOOR, from, *to, &mut Vec::new()).unwrap(),
+                None
+            );
             from = *to;
         }
         assert_eq!(
@@ -270,6 +333,39 @@ mod tests {
             into(&ask(&f, &l, place, hands, ANY)).unwrap_err().met,
             b.met
         );
+    }
+
+    #[test]
+    fn a_part_seated_inside_a_box_may_leave_it_and_not_come_back_through_it() {
+        // A rail notched into a post's bounds: the board's end is 100 mm inside a tall box where it sits. Lowered
+        // straight down it stays inside that box, which is not in its way; a second box below it is.
+        let post = (
+            [
+                [1_100_000, 200_000],
+                [1_100_000, -200_000],
+                [900_000, -200_000],
+                [900_000, 200_000],
+            ],
+            [0, 2_500_000],
+        );
+        let f = fixed(&[post]);
+        let l = board();
+        let (place, hands) = (at(0, 1_910_000, 0), at(0, HEIGHT, 0));
+        assert_eq!(seated_in(&f, &l, FLOOR, place).unwrap(), vec![0]);
+        assert_eq!(out(&ask(&f, &l, place, hands, ANY)), Ok(vec![hands]));
+        let f = fixed(&[post, rail(0, [1_400_000, 1_500_000])]);
+        let b = out(&ask(&f, &l, place, hands, ANY)).unwrap_err();
+        assert_eq!(b.met.map(|m| m.0), Some(1), "the box below, not the post");
+        // Drawn clear of the post and then pushed back into it: the post counts once the part has left it.
+        let mut passed = vec![0];
+        let aside = at(-300_000, 1_910_000, 0);
+        assert_eq!(
+            meets(&f, &l, FLOOR, place, aside, &mut passed).unwrap(),
+            None
+        );
+        assert!(passed.is_empty(), "clear of the post");
+        let back = meets(&f, &l, FLOOR, aside, place, &mut passed).unwrap();
+        assert_eq!(back.map(|m| m.0), Some(0));
     }
 
     #[test]
@@ -306,7 +402,7 @@ mod tests {
             rail(1_200_000, [0, 2_400_000]),
         ]);
         let (place, hands) = (at(0, 2_402_000, 0), at(0, HEIGHT, 1_700_000));
-        assert!(meets(&f, &cloth, FLOOR, place, hands).unwrap().is_some());
+        assert!(straight(&f, &cloth, FLOOR, place, hands).unwrap().is_some());
         let legs = out(&ask(&f, &cloth, place, hands, ANY)).unwrap();
         assert_eq!(legs.len(), 3);
         assert_eq!(legs[0].0.y, 2_422_000);

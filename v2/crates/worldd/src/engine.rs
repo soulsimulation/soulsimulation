@@ -3772,6 +3772,43 @@ impl Engine {
                             None => Err(refusal("carry-geometry", show(ground))),
                         }
                     };
+                    // #8511: the straight set-in, judged as the way out of its place the other way round.
+                    let straight =
+                        |t: &Tree,
+                         hands: (Vec3, replica::pose::Quat),
+                         place: (Vec3, replica::pose::Quat)| {
+                            let Some(fx) = geometry(t) else {
+                                return Err(refusal("carry-geometry", show(ground)));
+                            };
+                            match sim::assembly::straight(fx, &load, floor, place, hands)? {
+                                None => Ok(()),
+                                Some((k, at)) => Err(refusal(
+                                    "part.way-blocked",
+                                    format!(
+                                        "at ({}, {}) mm, {} mm up, it meets the box at ({}, {}) mm",
+                                        at.0.x / 1000,
+                                        at.0.z / 1000,
+                                        (at.0.y - floor) / 1000,
+                                        fx.quads.get(k).map_or(0, |q| q[0][0] / 1000),
+                                        fx.quads.get(k).map_or(0, |q| q[0][1] / 1000)
+                                    ),
+                                )),
+                            }
+                        };
+                    let planned = |t: &Tree,
+                                   hands: (Vec3, replica::pose::Quat),
+                                   place: (Vec3, replica::pose::Quat),
+                                   reach: &dyn Fn((Vec3, replica::pose::Quat)) -> R<()>| {
+                        let ask = sim::assembly::Ask {
+                            fixed: geometry(t).as_ref()?,
+                            load: &load,
+                            floor,
+                            place,
+                            hands,
+                            reach,
+                        };
+                        sim::assembly::into(&ask).ok().filter(|legs| legs.len() > 1)
+                    };
                     let bears = |t: &Tree, at: (Vec3, replica::pose::Quat)| {
                         geometry(t).as_ref().is_some_and(|fx| {
                             sim::activity::carry::node_bears(fx, &load, floor, at).unwrap_or(false)
@@ -3791,6 +3828,8 @@ impl Engine {
                         half_length: load.half_length,
                         place: load.places()[1],
                         clear: &clear,
+                        straight: &straight,
+                        planned: &planned,
                         bears: &bears,
                         walk: &walk,
                         radius: &radius,

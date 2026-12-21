@@ -115,6 +115,8 @@ fn check_feed(
             half_length: load.half_length,
             place: load.places()[1],
             clear: &clear,
+            straight: &|_, _, _| Ok(()),
+            planned: &|_, _, _, _| None,
             bears: &bears,
             walk: &walk,
             radius: &|_| sim::ground::HUMAN_RADIUS,
