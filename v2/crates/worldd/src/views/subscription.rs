@@ -89,12 +89,26 @@ type R<T> = Result<T, Refusal>;
 type Readers = Option<Arc<BTreeSet<Id>>>;
 /// A tick's entries of each body: its index in the part (an entry of several bodies is in each one's list, and is sent
 /// once, in log order, by it), encoded once, whether `sampled` keeps it in any second, and who may read it.
-type ByBody = BTreeMap<Id, Vec<(u32, Arc<[u8]>, bool, Readers)>>;
+type ByBody = BTreeMap<Id, Vec<(u32, Copies, bool, Readers)>>;
+/// An entry encoded once for all who are told the same of it (#9226): what everyone is, none when nothing of it is
+/// left for them, and what each Soul is that is told more, as the entry names its own hidden body.
+#[derive(Clone)]
+struct Copies {
+    told: Option<Arc<[u8]>>,
+    own: Vec<(Id, Option<Arc<[u8]>>)>,
+}
+
+impl Copies {
+    fn of(&self, s: &Sub) -> Option<&Arc<[u8]>> {
+        let own = self.own.iter().find(|(soul, _)| s.audiences.contains(soul));
+        own.map_or(self.told.as_ref(), |(_, b)| b.as_ref())
+    }
+}
 /// An utterance of a tick: its entry encoded once, its hearers, who may read it, its words' reference (none for
 /// an offer, addressed like speech: C2), its speaker (none for an offer or an activity's news) and the node its line
 /// was said to (#8719; none when it names no one).
 type Utterance = (
-    Arc<[u8]>,
+    Copies,
     BTreeSet<Id>,
     Readers,
     Option<Id>,
@@ -1101,8 +1115,13 @@ impl Hub {
                     bodies.push((b, true));
                 }
             }
+            // #9226: what its values and events name in a closed container is told to nobody it is hidden from.
+            let named = self
+                .inside
+                .named(e, kept_inside.as_deref().unwrap_or_default());
+            let copies = |wrap: &dyn Fn(&Effect) -> Value| self.copies(e, &named, wrap);
             if !bodies.is_empty() {
-                let bytes = bytes_of(map(vec![(1, Value::Uint(1)), (2, e.to_value())]))?;
+                let bytes = copies(&|e| map(vec![(1, Value::Uint(1)), (2, e.to_value())]))?;
                 for (body, keep) in bodies {
                     by_body.entry(body).or_default().push((
                         index,
@@ -1186,7 +1205,7 @@ impl Hub {
                         }
                     };
                     if !hearers.is_empty() {
-                        let b = bytes_of(e.to_value())?;
+                        let b = copies(&Effect::to_value)?;
                         said.push((b, hearers, said_to, Some(s.words), Some(speaker), to));
                     }
                 } else if let Some(to) = replica::activity::addressed(ev.name.as_str(), &ev.fields)
@@ -1195,7 +1214,7 @@ impl Hub {
                     // An offer to each body asked, its decline to the asker, its lapse to the asker and those it names (E8,
                     // C2): addressed like speech.
                     said.push((
-                        bytes_of(e.to_value())?,
+                        copies(&Effect::to_value)?,
                         to,
                         readers.clone(),
                         None,
@@ -1206,7 +1225,7 @@ impl Hub {
             }
             if !members.is_empty() {
                 said.push((
-                    bytes_of(e.to_value())?,
+                    copies(&Effect::to_value)?,
                     members,
                     readers.clone(),
                     None,
@@ -1248,7 +1267,7 @@ impl Hub {
                         .iter()
                         .any(|sc| matches!(sc, Scope::Follow(b) if *b == sp))
                 });
-                if hears {
+                if hears && let Some(bytes) = bytes.of(s) {
                     // Its words as this subscriber may read them (T8 rule 6): none when it may not, or none are kept. A
                     // member reads an activity's words as its audience (E26a).
                     let reader: Vec<Id> = s
@@ -1303,6 +1322,44 @@ impl Hub {
             self.serve(i, second, new_second, &by_body)?;
         }
         Ok(())
+    }
+
+    /// Entry `e` as each is told it, `wrap` making the item sent (#9226): as it is when it names nothing hidden
+    /// (`named`, [`crate::closed::Inside::named`]); else without that, but for the Soul of a hidden body it names, told
+    /// of its own, and for the one who says a line, whose copy says who heard it as before (#8962).
+    fn copies(
+        &self,
+        e: &Effect,
+        named: &BTreeSet<Id>,
+        wrap: &dyn Fn(&Effect) -> Value,
+    ) -> R<Copies> {
+        if named.is_empty() {
+            let told = Some(bytes_of(wrap(e))?);
+            return Ok(Copies {
+                told,
+                own: Vec::new(),
+            });
+        }
+        let encoded = |e: Option<Effect>| e.map(|e| bytes_of(wrap(&e))).transpose();
+        let soul_of = |body: &Id| match self.body_owners.get(body) {
+            Some(owners) if owners.len() == 1 => owners.values().next().copied(),
+            _ => None,
+        };
+        let said = e.events.iter().flatten().any(|ev| ev.name.as_str() == SAID);
+        let speaker = soul_of(&e.envelope.node).filter(|_| said);
+        let mut own = Vec::new();
+        for soul in named.iter().filter_map(soul_of).collect::<BTreeSet<Id>>() {
+            if Some(soul) != speaker {
+                own.push((soul, encoded(self.inside.told(e, named, Some(soul)))?));
+            }
+        }
+        if let Some(speaker) = speaker {
+            own.push((speaker, encoded(Some(e.clone()))?));
+        }
+        Ok(Copies {
+            told: encoded(self.inside.told(e, named, None))?,
+            own,
+        })
     }
 
     /// Of `hearers`, who hears a line `speaker` says in an entry about the nodes `about` in closed containers (#8937):
@@ -1463,6 +1520,9 @@ impl Hub {
                 if !s.sees(readers) {
                     continue;
                 }
+                let Some(bytes) = bytes.of(s) else {
+                    continue;
+                };
                 let o = || Out {
                     kind: Kind::Entry,
                     bytes: bytes.clone(),
