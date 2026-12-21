@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-21 (#9172): a new revision of one Engine v2 entry: mars:timber_bent (content/kinds/carpentry/timber_bent.json) gains a foot (a contact point at its origin) and state.raise_crew 2, so it lies where it is put and two raise it. No finding changes; old revisions keep their bytes.",
+  "findings": []
+}

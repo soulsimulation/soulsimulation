@@ -67,6 +67,7 @@ relax budgets, samples or gap checks to make a sweep pass.
 | `stair-foot-20261221.json` | `core-house@5` and `core-hall@5` (#9188): their @4 with room for a medium body at the foot of the stair; three triangle counts, one as before and two of new random samples |
 | `kit-state-defaults-20261210.json` | kit parts gated on a state field now drawn by the def's default (#7680): construction-view draw overruns one higher |
 | `standing-parts-raise-20261220.json` | `mars:rack_upright_6m` (#9133): it names its foot and how many raise it (four); no finding changes |
+| `bent-raise-20261221.json` | `mars:timber_bent` (#9172): it names its foot and that two raise it, so it lies where it is put; no finding changes |
 
 Known findings are documented, not fixed: published revisions are immutable so existing worlds keep their geometry.
 Repair a range or budget in a new revision and pin what remains.

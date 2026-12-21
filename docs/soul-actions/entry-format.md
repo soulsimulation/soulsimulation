@@ -168,7 +168,7 @@ and laid down again (`part:raise`, `part:lower`); `state.raise_crew`'s default i
 none). A kind *held standing* (it states `state.hold_crew` and declares no joining link of its own: other parts join to
 it, as to a frame or a bent, while a beam or a rail joins down to others) that says one of the two must say both
 (#9133): the entry check refuses a `foot` contact point (`points.foot`) without an int `state.raise_crew` whose
-default is 2 or more, and the reverse. One that says neither (the timber bent, until #9172) is put and carried
+default is 2 or more, and the reverse. One that says neither is put and carried
 standing, and no crew can lay it down. A raise takes the crew its entry says (#9152), and no more than
 the part has grips and places for: one foots it, one lifts at each post's top, and a third lifts the asker's post at the
 grip nearest the middle of its length (the 6 m upright's four). Of the others, the one standing nearest the footer's

@@ -1985,7 +1985,7 @@ fn holds_said(w: &Seeded, crew: Id, from: usize) -> Vec<Holds> {
 }
 
 /// Where `part` is on the ground now, seated, standing loose or riding its crew's node.
-fn part_pose(w: &Seeded, part: Id) -> sim::ground::scene::Xform {
+pub(super) fn part_pose(w: &Seeded, part: Id) -> sim::ground::scene::Xform {
     let (copy, _) = served_copy(w);
     let t = copy.tree();
     sim::ground::scene::xform_to(t, t.handle(part).unwrap(), t.handle(w.ground).unwrap())

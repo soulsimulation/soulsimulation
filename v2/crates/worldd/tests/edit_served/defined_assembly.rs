@@ -23,7 +23,39 @@ const PLAN: &str = r#"{
   "loose":{"ever":true}
 }"#;
 
+/// A post that stands where it is put, and a span. [`lying_post`] is the post that lies there and is raised.
 fn parts() -> [String; 2] {
+    let [post, span] = shipped_parts();
+    let mut e = json::parse(&post).unwrap();
+    without(&mut e, "points", "foot");
+    without(&mut e, "state", "raise_crew");
+    [e.to_json(), span]
+}
+
+/// The shipped bent under a creator's own name, with the foot and the raise crew its entry states (#9172).
+fn lying_post() -> String {
+    let [post, _] = shipped_parts();
+    post
+}
+
+fn without(e: &mut json::Value, section: &str, key: &str) {
+    let json::Value::Obj(top) = e else {
+        panic!("an entry")
+    };
+    let json::Value::Obj(fields) = &mut top.iter_mut().find(|(k, _)| k == section).unwrap().1
+    else {
+        panic!("its {section}")
+    };
+    let n = fields.len();
+    fields.retain(|(k, _)| k != key);
+    assert_eq!(
+        fields.len(),
+        n - 1,
+        "the shipped bent states {section}.{key}"
+    );
+}
+
+fn shipped_parts() -> [String; 2] {
     let read = |file: &str| {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/carpentry");
         std::fs::read_to_string(path.join(file))
@@ -251,6 +283,71 @@ fn live_custom_plan_carries_and_seats_first_part() {
     assert_eq!(got.kind, 1, "staging {got:?}");
     let (site, post, span) = (got.names[&1], got.names[&2], got.names[&3]);
     witness_first_seat(&mut live, site, post, span, structure);
+}
+
+/// #9172: a creator's own kind names a foot, so the world lays it down where they put it. Two Souls each send one join
+/// to the creator's own plan, and the build brings the part to its place, raises it there and holds it seated.
+#[test]
+fn i9172_a_creators_own_part_that_names_a_foot_is_raised_into_their_plan() {
+    let mut live = Live::start("live-foot");
+    let post = lying_post();
+    live.define(&post);
+    live.define(PLAN);
+    let got = live.edit(vec![
+        live.loose(1, PLAN, 0, 0),
+        live.loose(2, &post, 0, -4500),
+        live.loose(3, &parts()[1], -1350, 0),
+    ]);
+    assert_eq!(got.kind, 1, "staging {got:?}");
+    let (site, post) = (got.names[&1], got.names[&2]);
+    let w = &live.w;
+    // The height of a metre of the part's own up: 0 lying, a metre standing.
+    let up = || {
+        let x = super::two_bays::part_pose(w, post);
+        x.point(Vec3::new(0, M, 0)).unwrap().y - x.pos.y
+    };
+    assert!(up().abs() < M / 100, "it lies where it is put: {}", up());
+    let mut opener = Hand::new(&live.socket, w, w.souls[2]);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    opener.walk_to(w.ground, v3((x - 10_000) * 1000, 0, (z - 7_500) * 1000));
+    assert_eq!(socket_end(&mut opener.s).kind, 1);
+    let pin = pinned_activity(w, "mars:carry_activity");
+    let got = opener.act("activity:propose", site, BTreeMap::from([(1, pin)]));
+    assert_eq!(got.kind, 1, "propose {got:?}");
+    let parent = created_by(w, &got.entries, "mars:carry_activity@");
+    let mut hands = [0, 1].map(|i| Hand::new(&live.socket, w, w.souls[i]));
+    for h in &mut hands {
+        let got = h.act("activity:join", parent, BTreeMap::new());
+        assert_eq!(got.kind, 1, "join {got:?}");
+    }
+    let start = world_tick(w);
+    while in_slot(served_copy(w).0.tree(), site, 1) != Some(post) {
+        assert!(
+            world_since(w, start) < Duration::from_secs(60),
+            "the part is not in its place: {:?}",
+            phases_of(w, post)
+        );
+        pass(w, Duration::from_millis(250));
+    }
+    assert_eq!(up(), M, "it stands");
+    let phases = phases_of(w, post);
+    assert_eq!(phases.last().unwrap(), "souls:raised", "{phases:?}");
+    assert!(phases.iter().any(|p| p == "souls:raise"), "{phases:?}");
+    assert!(!phases.iter().any(|p| p == "souls:fit"), "{phases:?}");
+}
+
+/// Every phase the world published of the carries of `part`, in order.
+fn phases_of(w: &Seeded, part: Id) -> Vec<String> {
+    logged(w)
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|v| v.name.as_str() == "souls:carry-track" && v.fields[&2] == part.to_value())
+        .filter_map(|v| match &v.fields[&3] {
+            Value::Text(word) => Some(word.as_str().to_owned()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn witness_first_seat(
