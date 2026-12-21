@@ -983,14 +983,11 @@ pub(super) fn named_place(detail: &str, words: &str) -> (i64, i64) {
     (num("x="), num("z="))
 }
 
-/// #8511, the world refusing a part with no clear way (`WORLDD_WAY_REFUSES=1`). A 2x4 fed over the near beam is
-/// seated on both 1.8 m beams. Its crew under its ends, the unseat is refused, naming the beam it would pass through
-/// and where one of its crew stands to feed it out; it stays seated with both its joins. Each walks where it is
-/// told, and the 2x4 is fed out (#9169): level off the beams, one holding it and walking it out, the other taking
-/// hold as it comes within reach, then down into their hands.
-#[test]
-fn a_part_with_no_clear_way_out_is_refused_naming_what_it_would_pass_through_then_fed_out() {
-    let mut k = Bay::serve_env("deck-way-refused", 4, true, &[("WORLDD_WAY_REFUSES", "1")]);
+/// A 2x4 fed into the standing bay and seated, then asked out by its crew of two (Souls 3 and 4), each walked to
+/// where the world tells it, until the unseat is taken: the bay, the crew, the 2x4, and how many samples of the
+/// crew's node and words of its holds were written before.
+fn feed_out_asked(tag: &str) -> (Bay, Id, Id, usize, usize) {
+    let mut k = Bay::serve_env(tag, 4, true, &[("WORLDD_WAY_REFUSES", "1")]);
     k.frame();
     k.walk(
         &[(0, Bay::at(-4_000, -1_000)), (1, Bay::at(-4_000, 1_000))],
@@ -1086,6 +1083,73 @@ fn a_part_with_no_clear_way_out_is_refused_naming_what_it_would_pass_through_the
         println!("asked again: {} {}", got.kind, got.detail);
     }
     k.ok(got, "the 2x4 fed out");
+    (k, c, j, before, words_before)
+}
+
+/// #9169: a member's leave while its crew's 2x4 is half-way out. The leave is kept until the 2x4 is in its carriers'
+/// hands and answered then; the carry breaks off there and the 2x4 is set down on the ground, never left in the air.
+#[test]
+fn a_part_fed_out_with_a_leave_half_way_comes_into_its_crews_hands_first() {
+    let (mut k, c, j, _, _) = feed_out_asked("deck-fed-out-leave");
+    std::thread::sleep(Duration::from_secs(4));
+    let (parent, _, at) = where_is(&k.w, j);
+    assert_eq!(parent, Some(c), "half-way out the 2x4 rides its crew: {at:?}");
+    let t0 = std::time::Instant::now();
+    k.leave(3, c);
+    let waited = t0.elapsed();
+    let (parent, _, at) = where_is(&k.w, j);
+    println!("left half-way: answered after {waited:?}; the 2x4 under {parent:?} at {at:?}");
+    assert!(
+        waited > Duration::from_secs(4),
+        "the leave waits for the 2x4 to be in its carriers' hands: {waited:?}"
+    );
+    std::thread::sleep(Duration::from_secs(8));
+    let (parent, _, at) = where_is(&k.w, j);
+    println!("after the leave: the 2x4 under {parent:?} at {at:?}");
+    assert!(
+        parent != Some(c) && parent != Some(k.bay) && at.y < 300_000,
+        "set down on the ground: under {parent:?} at {at:?}"
+    );
+    k.leave(2, c);
+}
+
+/// #9169: the world stopped while a 2x4 is half-way out, and served again. Where the 2x4 is then, and that its crew's
+/// next step is answered.
+#[test]
+fn a_part_fed_out_with_a_restart_half_way_is_borne_or_held_and_its_crew_goes_on() {
+    let (mut k, c, j, _, _) = feed_out_asked("deck-fed-out-restart");
+    std::thread::sleep(Duration::from_secs(4));
+    let (parent, _, before) = where_is(&k.w, j);
+    assert_eq!(parent, Some(c), "half-way out the 2x4 rides its crew: {before:?}");
+    let socket = k.w.dir.with_file_name("r");
+    k.hands.clear();
+    k._s = super::serve_env(&k.w, &socket, None, &[("WORLDD_WAY_REFUSES", "1")]);
+    k._s.line("listening ", 120);
+    k.hands = k.w.souls.iter().map(|s| Hand::new(&socket, &k.w, *s)).collect();
+    std::thread::sleep(Duration::from_secs(3));
+    let (parent, slot, at) = where_is(&k.w, j);
+    println!("restarted half-way: the 2x4 was at {before:?}; now under {parent:?} slot {slot:?} at {at:?}");
+    let got = k.hands[3].act("activity:leave", c, BTreeMap::new());
+    println!("restarted half-way: Soul 4's leave: {got:?}");
+    let got = k.hands[2].act("activity:leave", c, BTreeMap::new());
+    println!("restarted half-way: Soul 3's leave: {got:?}");
+    std::thread::sleep(Duration::from_secs(8));
+    let (parent, slot, at) = where_is(&k.w, j);
+    println!("restarted half-way: after the leaves the 2x4 is under {parent:?} slot {slot:?} at {at:?}");
+    assert!(
+        parent != Some(c),
+        "MEASURE: the 2x4 is not left with a crew nobody is in: {parent:?} {at:?}"
+    );
+}
+
+/// #8511, the world refusing a part with no clear way (`WORLDD_WAY_REFUSES=1`). A 2x4 fed over the near beam is
+/// seated on both 1.8 m beams. Its crew under its ends, the unseat is refused, naming the beam it would pass through
+/// and where one of its crew stands to feed it out; it stays seated with both its joins. Each walks where it is
+/// told, and the 2x4 is fed out (#9169): level off the beams, one holding it and walking it out, the other taking
+/// hold as it comes within reach, then down into their hands.
+#[test]
+fn a_part_with_no_clear_way_out_is_refused_naming_what_it_would_pass_through_then_fed_out() {
+    let (k, c, j, before, words_before) = feed_out_asked("deck-way-refused");
     std::thread::sleep(Duration::from_secs(12));
     assert_eq!(where_is(&k.w, j).0, Some(c), "the 2x4 rides its crew");
     // Sample by sample: level at its seat's height while it slides off the beams, then straight down into its
