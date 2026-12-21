@@ -150,17 +150,24 @@ tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --tes
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
 # or a facts file CI lacks.
-tests_worldd_nightly() {
-  local attrs names
-  # None marked is nothing to run (#7578 removed the last one); marked tests whose names are not read is a fault.
-  attrs=$(cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | grep -c '#\[ignore = "nightly' || true)
-  [[ $attrs -gt 0 ]] || { echo "v2: no edit_served test is marked nightly; nothing to run"; return 0; }
-  names=$(grep -h -A3 '#\[ignore = "nightly' crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs |
-    sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
-  [[ $(printf '%s\n' "$names" | grep -c .) == "$attrs" ]] ||
-    { echo "v2: $attrs edit_served tests marked nightly, but their names were not all read" >&2; return 1; }
-  # shellcheck disable=SC2086 # one filter per name
-  step tests-worldd-nightly cargo test -p worldd --locked --test edit_served -- --ignored $names
+tests_worldd_nightly() { # TRIAL BRANCH ONLY: never merged
+  local k F="#8774|bare_sheet|wide_door|test result|panicked|assert|^error|^Diff|FAILED|failed" bad=0
+  echo "== fmt"; cargo fmt --all -- --check || true
+  run() {
+    cargo test -p sim --locked --test unstick -- i8774_ --nocapture 2>&1 | grep -aE "$F" -A8 || true
+    cargo test -p worldd --locked --lib -- i8774_ carry_room --nocapture 2>&1 | grep -aE "$F" -A8 || true
+    cargo test -p worldd --locked --test edit_served -- i8774_a_soul_under --nocapture 2>&1 | grep -aE "$F" -A3 || true
+  }
+  echo "== with the change"; for k in 1 2 3; do run; done
+  echo "== the whole of three suites"
+  cargo test -p sim --locked --test unstick 2>&1 | grep -aE "test result|FAILED|^error" || true
+  cargo test -p worldd --locked --test carry_served 2>&1 | grep -aE "test result|FAILED|^error" || true
+  cargo test -p worldd --locked --test edit_served -- deck_ carry_ 2>&1 | grep -aE "test result|FAILED|^error" || true
+  echo "== walks see its points again"
+  sed -i 's/within(&ring, p, 0))/within(\&ring, p, 0) \&\& false)/' crates/sim/src/host/mod.rs; git diff --stat; run
+  git checkout crates/sim/src/host/mod.rs
+  echo "== the load holds it again"
+  sed -i 's/ || self.leaves(walker))/)/' crates/worldd/src/engine/carry_room.rs; git diff --stat; run
 }
 # The served slot exits (#5669, #5695): each test a served world of its own, one at a time, about 14 minutes in all.
 # Daily and manual full runs only, on a leg of its own (worldd-slots): on the worldd leg, after its 30 minutes of tests,
