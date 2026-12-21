@@ -10,9 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: change with the longer way, ref: bd4bf79003cdc8b657b45eb76ec4cdb04d05fad1, what: loop }
-          - { name: main with the longer way, ref: fae0a8191a49d8860c428cc4aa9daf52d4c237a5, what: loop }
-          - { name: main with a shorter way, ref: 20990a16946aaf02090d51e845265bde0cb16d44, what: loop }
+          - { name: trace, ref: a6bd4e4af94a5d1d8129d9a73888a6eda16646ad, what: trace }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -34,4 +32,4 @@ jobs:
       - if: matrix.what == 'trace'
         working-directory: v2
         run: |
-          cargo test -p worldd --locked --test edit_served -- --ignored variant_1_the_joins variant_shade_a_plan_that_is --nocapture 2>&1 | grep "T9239\|^error\|^  *-->\|\.\.\. \|panicked\|test result\|^| " || true
+          cargo test -p worldd --locked --test edit_served -- --ignored variant_1_the_joins variant_shade_a_plan_that_is --nocapture 2>&1 | grep "T9239\|^error\|^  *-->\|\.\.\. \|panicked\|test result\|^| " || true; for f in /tmp/t9239.*; do echo "FILE $f"; cat "$f"; done
