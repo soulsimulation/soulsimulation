@@ -816,11 +816,7 @@ fn family() -> Family {
 }
 
 /// A hold: two roles, each taking its body's hands.
-fn hold() -> ActivityKind {
-    hold_with(false)
-}
-
-/// [`hold`]; with `stay`, a third role, `test:stay` (#5434: apart from the crew where the structure is told so).
+/// With `stay`, a third role, `test:stay` (#5434: apart from the crew where the structure is told so).
 fn hold_with(stay: bool) -> ActivityKind {
     let role = |r: &str| {
         Value::Map(BTreeMap::from([
