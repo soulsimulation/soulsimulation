@@ -491,6 +491,8 @@ pub struct Orders {
     sequence: u64,
     tree: Tree,
     minter: Minter,
+    /// Each body's last ended order: its intent and the reason it ended by (#8776). Not kept over a restart.
+    ended: BTreeMap<Id, (Id, String)>,
 }
 
 /// #9143: the head of a line for a role has sent the act that takes it: its order is done, and until the role's link
@@ -564,7 +566,13 @@ impl Orders {
             sequence: 0,
             tree: Tree::start(root, named("souls:orders")),
             minter,
+            ended: BTreeMap::new(),
         }
+    }
+
+    /// The last order that ended on `body`: its intent, and the reason it ended by.
+    pub fn ended(&self, body: Id) -> Option<(Id, &str)> {
+        self.ended.get(&body).map(|(i, r)| (*i, r.as_str()))
     }
 
     /// The open order on `body`, if any.
@@ -1108,6 +1116,7 @@ impl Orders {
         let Some(o) = self.open.remove(&body) else {
             return;
         };
+        self.ended.insert(body, (o.order.intent, reason.to_owned()));
         self.runs
             .retain(|r| !(r.body == body && r.driver == o.driver));
         let _ = c.release(body, o.driver);
