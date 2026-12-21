@@ -264,6 +264,9 @@ pub struct Setting {
     /// A fed set-in's turn ([`Feed`]): the node raised to here, at this time, before it slides to `end`. None for a
     /// straight set-in.
     pub via: Option<((Vec3, Quat), Micros)>,
+    /// A turn of the track before `via`, and when the node is there (#8511): the third leg of a part's way out of its
+    /// place ([`Assembly::withdraw`]), which runs this track backwards. None for every set-in.
+    pub(crate) pre: Option<((Vec3, Quat), Micros)>,
     /// The carriers a fed set-in's slide takes out of reach, and when each lets go (the part borne from then on).
     pub fed: Vec<(Id, Micros)>,
     /// Whether the walks beside a fed part's slide have been started ([`Assembly::slides`]).
@@ -1655,6 +1658,22 @@ pub(crate) fn admitted_clear_from(
     })
 }
 
+/// What [`Assembly::withdraw`] runs: the part and the place it leaves (`from`), the crew's node where the part was
+/// seated (`place`), its planned track from there into its carriers' hands (`legs`), who asked, the crew's ground,
+/// reach and span, and its carriers, held to their reach on the way.
+#[derive(Clone, Debug)]
+pub struct Withdrawal {
+    pub part: Id,
+    pub from: Frame,
+    pub place: (Vec3, Quat),
+    pub legs: Vec<(Vec3, Quat)>,
+    pub by: (Id, Id),
+    pub ground: Id,
+    pub reach: i64,
+    pub span: i64,
+    pub holding: Vec<Id>,
+}
+
 /// A take, written (#5067): the crew's node's pose where the part was taken (`from`: the part did not move), its pose
 /// between its carriers at carrying height (`to`: where its carry's track takes it), where the part lay on the crew's
 /// ground (`lay`), and each carrier with its hold in the node's frame.
@@ -1763,13 +1782,21 @@ impl Setting {
     }
 
     pub(crate) fn legs(&self) -> impl Iterator<Item = (Vec3, Quat)> {
-        self.via.map(|v| v.0).into_iter().chain([self.end])
+        self.pre
+            .map(|v| v.0)
+            .into_iter()
+            .chain(self.via.map(|v| v.0))
+            .chain([self.end])
     }
 
     /// Where its node is on its way in at `at`: on the straight track, or a fed part's two legs.
     fn on(&self, at: Micros) -> (Vec3, Quat) {
         let way = match self.via {
-            Some((via, tm)) if at <= tm => between(self.start, via, (self.t0, tm), at),
+            Some((via, tm)) if at <= tm => match self.pre {
+                Some((pre, tp)) if at <= tp => between(self.start, pre, (self.t0, tp), at),
+                Some((pre, tp)) => between(pre, via, (tp, tm), at),
+                None => between(self.start, via, (self.t0, tm), at),
+            },
             Some((via, tm)) => between(via, self.end, (tm, self.due), at),
             None => between(self.start, self.end, (self.t0, self.due), at),
         };
@@ -4224,6 +4251,7 @@ impl Assembly {
                 holding: rest.iter().map(|c| c.body).collect(),
                 walks: walks.clone(),
                 via,
+                pre: None,
                 fed: lets,
                 walked,
                 asides,
@@ -4749,6 +4777,69 @@ impl Assembly {
         )?;
         self.returning.insert(activity, (s, now + span, here, now));
         Ok(effects)
+    }
+
+    /// A part's way out of its place (#8511): crew `activity` has just taken `w.part` where it was seated, its node at
+    /// `w.place`, and `w.legs` is the planned track from there into its carriers' hands (`sim::assembly::out`: two or
+    /// three legs, the last pose their hands'). It runs on the track a refused set-in goes back on ([`Assembly::stop`]):
+    /// the same samples, body checks, holds and hand-back to the crew's carry ([`Assembly::returned`]), so a part leaves
+    /// its place exactly as one that was never seated comes back from it. Each leg takes a set-in's time.
+    pub(crate) fn withdraw(
+        &mut self,
+        tree: &mut Tree,
+        now: Micros,
+        activity: Id,
+        w: Withdrawal,
+    ) -> R<Vec<Effect>> {
+        // The way in, which the way back replays: from the hands through the turns to the place.
+        let Some((&hands, turns)) = w.legs.split_last() else {
+            return Err(refusal("part-pose", "a way out with no legs"));
+        };
+        let mut at = now;
+        let mut from = hands;
+        let mut stops = Vec::new();
+        for turn in turns.iter().rev() {
+            at += set_in_time(dist(from.0, turn.0));
+            stops.push((*turn, at));
+            from = *turn;
+        }
+        let due = at + set_in_time(dist(from.0, w.place.0));
+        let via = stops.pop();
+        let pre = stops.pop();
+        if !stops.is_empty() {
+            return Err(refusal("part-pose", "a way out of more than three legs"));
+        }
+        let s = Setting {
+            part: w.part,
+            checked: (due, w.place),
+            blocked: None,
+            explicit: false,
+            target: Target {
+                to: w.from,
+                place: Vec3::ZERO,
+                turn: Quat::IDENTITY,
+                at: w.place.0,
+                joins: Vec::new(),
+                hold: false,
+            },
+            due,
+            by: w.by,
+            ground: w.ground,
+            reach: w.reach,
+            start: hands,
+            t0: now,
+            end: w.place,
+            span: w.span,
+            via,
+            pre,
+            fed: Vec::new(),
+            walked: true,
+            asides: Vec::new(),
+            paused: None,
+            holding: w.holding,
+            walks: Vec::new(),
+        };
+        self.stop(tree, now, activity, s)
     }
 
     /// The crews' nodes back where their set-in started by `now`, written on `tree`: each handed from its return track

@@ -745,6 +745,9 @@ pub struct Engine {
     asm: Option<crate::assembly::Assembly>,
     /// Each take waiting for its commit: the crew's ground, its node's pose and its audience, to start its carry.
     taking: BTreeMap<Id, Taking>,
+    /// Each unseat waiting for its commit whose part leaves its place on a planned track of more than one leg (#8511,
+    /// [`way_out`]): the place it leaves, the track, and its crew's reach.
+    ways_out: BTreeMap<Id, WayOut>,
     /// The crews whose take is on its track into their hands (#5067): their holds are said in the phase `souls:lift`
     /// until the track ends (`souls:lifted`), then `souls:carry`, the part in their hands.
     take_lifting: BTreeSet<Id>,
@@ -1693,6 +1696,9 @@ fn bay_fixed(
     installed(tree, loads, ground, bay, but, floor).map(|(fixed, _)| fixed)
 }
 
+/// A planned way out of a place ([`way_out`]): the place left, the track from it, and the crew's reach.
+type WayOut = (replica::pose::Frame, Vec<(Vec3, replica::pose::Quat)>, i64);
+
 /// [`bay_fixed`], and which part each of its boxes is (#8511): none for the ground's own boxes, which come first.
 fn installed(
     tree: &Tree,
@@ -1740,7 +1746,8 @@ fn installed(
 /// swept against the ground's boxes and every other part seated in its assembly; the one reach test is
 /// [`crate::assembly::out_of_reach`]. With no clear way the unseat is refused `part.way-blocked`, naming the part of
 /// its own assembly it would meet (the assembly the asker's crew is working on) or where the box is, and the part
-/// keeps its seat and its joins. `next` is the crew's leave, which is always answered.
+/// keeps its seat and its joins. `next` is the crew's leave, which is always answered. Returns the track: one leg is
+/// the take's own straight track, more are run by [`crate::assembly::Assembly::withdraw`] once the take is committed.
 fn way_out(
     tree: &Tree,
     loads: &BTreeMap<String, Load>,
@@ -1749,7 +1756,7 @@ fn way_out(
     load: &Load,
     taken: &crate::assembly::Taken,
     slot: (Vec3, replica::pose::Quat),
-) -> R<()> {
+) -> R<Vec<(Vec3, replica::pose::Quat)>> {
     let held = load.held_at(slot.0, slot.1)?;
     let floor = taken.to.0.y - held.carried;
     let bay = tree
@@ -1769,17 +1776,7 @@ fn way_out(
         reach: &reach,
     };
     let blocked = match sim::assembly::out(&ask) {
-        // The straight way: the take's own track.
-        Ok(legs) if legs.len() == 1 => return Ok(()),
-        // A track of more legs is clear, and nothing runs it yet: the straight way's refusal, saying so.
-        Ok(legs) => sim::assembly::Blocked {
-            met: sim::assembly::meets(&fixed, &held, floor, taken.from, taken.to)?,
-            reach: None,
-            pose: Some(refusal(
-                "part.way-blocked",
-                format!("a way of {} legs is clear", legs.len()),
-            )),
-        },
+        Ok(legs) => return Ok(legs),
         Err(b) => b,
     };
     let next = format!("next: carry leave {}", show(crew));
@@ -2470,6 +2467,7 @@ impl Engine {
             withdraw_kept: BTreeMap::new(),
             taking: BTreeMap::new(),
             take_lifting: BTreeSet::new(),
+            ways_out: BTreeMap::new(),
             joining: None,
             library: crate::moves::library().unwrap_or_else(|r| {
                 eprintln!("worldd: no moves for activities: {r}");
@@ -4153,10 +4151,11 @@ impl Engine {
                     };
                     hands_free(c, &tree, &self.rules, part, needs(&check.carriers))?;
                     // #8511: a seated part leaves its place on a way clear of installed material, or stays seated.
+                    self.ways_out.remove(&activity);
                     if a.verb == Verb::Unseat
                         && let Some(l) = admitted.as_ref()
                     {
-                        way_out(
+                        let legs = way_out(
                             &tree,
                             &self.loads,
                             ground,
@@ -4165,6 +4164,14 @@ impl Engine {
                             &check,
                             slot,
                         )?;
+                        let from = tree
+                            .handle(part)
+                            .and_then(|h| tree.node(h))
+                            .and_then(|n| Some((n.parent()?, n.slot())));
+                        if let (true, Some((node, slot))) = (legs.len() > 1, from) {
+                            let frame = replica::pose::Frame { node, slot };
+                            self.ways_out.insert(activity, (frame, legs, reach));
+                        }
                     }
                     let taken = asm.take(
                         &mut tree,
@@ -9168,6 +9175,66 @@ impl Engine {
             match self.unkeep(&mut tree, p, r.activity, ask) {
                 Ok(()) => self.collect(Some((intent, soul))),
                 Err(e) => eprintln!("worldd: a kept hold did not end at a take: {e}"),
+            }
+        }
+        // #8511: a part whose way out of its place has more than one leg leaves on the track a refused set-in goes
+        // back on, and is handed to its crew's carry where that ends ([`Engine::came_back`]).
+        let way = self.ways_out.remove(&r.activity).filter(|_| written);
+        if let (Some((frame, legs, reach)), Some(part)) = (way, part) {
+            let holding: Vec<Id> = self
+                .activities
+                .members(r.activity)
+                .map(|m| m.iter().map(|m| m.body).collect())
+                .unwrap_or_default();
+            let mut tree = live.frozen();
+            let word = (now, Actor::Soul(soul), Cause::Intent(intent));
+            let started = self.asm.as_mut().map(|asm| {
+                let w = crate::assembly::Withdrawal {
+                    part,
+                    from: frame,
+                    place: from,
+                    legs,
+                    by: (intent, soul),
+                    ground,
+                    reach,
+                    span,
+                    holding,
+                };
+                let effects = asm.withdraw(&mut tree, now, r.activity, w);
+                let until = asm
+                    .tracks(now)
+                    .into_iter()
+                    .find(|t| t.activity == r.activity)
+                    .map(|t| t.until);
+                (effects, until)
+            });
+            match started {
+                Some((Ok(effects), until)) => {
+                    self.send(vec![((intent, soul), effects)]);
+                    if let Some(l) = self.held_load(live, part, admitted) {
+                        self.set_held.insert(r.activity, (l, None, false));
+                    }
+                    self.grip(&mut tree, r.activity, part, &sides, grips::RETURN, word);
+                    if let Err(e) = regrip(
+                        &mut self.activities,
+                        &mut tree,
+                        r.activity,
+                        grips::RETURN,
+                        until,
+                        word,
+                    ) {
+                        eprintln!(
+                            "worldd: the grips of {} were not said: {e}",
+                            show(r.activity)
+                        );
+                    }
+                    self.set_sides.insert(r.activity, sides);
+                    self.collect(Some((intent, soul)));
+                    return;
+                }
+                // Never left where it was with no track: the take's own straight track, as before.
+                Some((Err(e), _)) => eprintln!("worldd: a part's way out did not start: {e}"),
+                None => {}
             }
         }
         let Some(asm) = self.asm.as_mut() else {

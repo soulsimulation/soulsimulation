@@ -2,8 +2,8 @@
 //! leaves its place on a planned track of at most three straight legs (a rise, a level slide, a lowering; the same
 //! legs the other way round going in). Every leg is swept against installed material, the ground's fixed boxes and
 //! every seated part but the one that moves, at each [`SWEEP_STEP`] of the way and at the height the part has there;
-//! touching is not meeting, so a part slides on the top of what bears it. At each turn of the track every carrier
-//! reaches its grip (the caller's reach test: one reach number, read in one place).
+//! touching is not meeting, so a part slides on the top of what bears it. At each turn of the track and at its end in
+//! the hands every carrier reaches its grip (the caller's reach test: one reach number, read in one place).
 //!
 //! Planning writes nothing and reads no tree: boxes, a load, two poses and a reach test go in; the legs come out, or
 //! what was in the way ([`Blocked`]). No kind is named and no assembly is exempt: what a part rests on is passed only
@@ -133,8 +133,9 @@ pub fn out(ask: &Ask) -> Result<Vec<Pose>, Blocked> {
             }
             from = *to;
         }
-        // On a straight leg a carrier who stands is farthest from its hold at one end or the other.
-        for at in std::iter::once(&place).chain(&legs) {
+        // On a straight leg a carrier who stands is farthest from its hold at one end or the other. The place itself
+        // is the caller's to judge: its take or its put does.
+        for at in &legs {
             if let Err(r) = (ask.reach)(*at) {
                 blocked.reach.get_or_insert(r);
                 continue 'next;
