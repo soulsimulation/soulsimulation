@@ -356,7 +356,7 @@ fn ten_crews_that_wait_and_one_build_that_goes_on() {
     let waits: Vec<i64> = among.waits.iter().flatten().copied().collect();
     let longest = waits.iter().copied().max().unwrap_or(0);
     if waits.len() < CREWS {
-        let others: BTreeSet<&String> = (among.waits.iter().zip(&among.others))
+        let others: std::collections::BTreeSet<&String> = (among.waits.iter().zip(&among.others))
             .filter(|(w, _)| w.is_none())
             .flat_map(|(_, said)| said)
             .collect();
