@@ -1,0 +1,149 @@
+//! #9184: a build is joined from beside its site, wherever its opener has walked to; one too far from both is told where
+//! to stand, and joins from there.
+use super::member_bay::{field, number, pinned, place, slot_kind, staging};
+use super::member_unloaded::flat;
+use super::*;
+
+#[test]
+fn i9184_a_rack_bay_is_joined_from_beside_it() {
+    joined_from_the_site(
+        "9184-bay",
+        "construction/deck_single",
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    );
+}
+
+#[test]
+fn i9184_a_timber_shade_is_joined_from_beside_it() {
+    joined_from_the_site(
+        "9184-shade",
+        "carpentry/shade_site",
+        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+    );
+}
+
+/// How far from the opener or the site a join of this build is taken, µm: twice the 4 m its roles state.
+const MOST: i64 = 8_000_000;
+
+fn joined_from_the_site(tag: &str, file: &str, hash: &str) {
+    let d = scratch(tag);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let kinds = root.join("content/kinds");
+    let plan = pinned(&kinds.join(format!("{file}.json")), hash);
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let entries = d.join("entries");
+    std::fs::create_dir(&entries).unwrap();
+    for group in ["construction", "carpentry"] {
+        for f in std::fs::read_dir(kinds.join(group)).unwrap() {
+            let f = f.unwrap();
+            if f.path().extension().is_some_and(|x| x == "json") {
+                std::fs::copy(f.path(), entries.join(f.file_name())).unwrap();
+            }
+        }
+    }
+    std::fs::copy(
+        kinds.join("body/humanoid.json"),
+        entries.join("humanoid.json"),
+    )
+    .unwrap();
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &testworld::generate(1, 0).unwrap().text,
+        3,
+        (x / 1000 - 4, z / 1000 - 5),
+        Some(&entries),
+    );
+    let author = creator(0xe3);
+    static_creator(&w, author.0);
+    let socket = d.join("s");
+    let server = serve_clocked(&w, &socket);
+    server.line("listening ", 120);
+    // The empty site and every part of the plan, loose beside it.
+    let (_, rules) = served_copy(&w);
+    let ground = |k: &str, dx, dz| on_ground(&w, &rules, k, ((x + dx) * 1000, (z + dz) * 1000));
+    let mut ops = vec![ground(field(&plan, "kind"), 0, 0)];
+    for (label, dx, dz, yaw) in staging(slots, &root, slots.len() == 13) {
+        let admits = slot_kind(&slots[number(slots, &label) as usize - 1].1);
+        let mut op = ground(admits, dx, dz);
+        let Op::Place { name, at, .. } = &mut op else {
+            unreachable!()
+        };
+        *name = ops.len() as u64 + 1;
+        at.orientation = Quat::from_yaw_mdeg(yaw).unwrap();
+        ops.push(op);
+    }
+    let site = place(&w, &socket, author, &ops)[&1];
+    let (copy, _) = served_copy(&w);
+    let t = copy.tree();
+    let places =
+        sim::ground::scene::slot_points(t, t.handle(site).unwrap(), t.handle(w.ground).unwrap())
+            .unwrap();
+    let from_site = |p: Vec3| places.iter().map(|(_, q)| flat(*q, p)).min().unwrap();
+
+    // The opener joins beside the site, then walks off from it.
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let pin = pinned_activity(&w, "mars:carry_activity");
+    let got = hands[0].act("activity:propose", site, BTreeMap::from([(1, pin)]));
+    assert_eq!(got.kind, 1, "{got:?}");
+    let build = created_by(&w, &got.entries, "mars:carry_activity@");
+    let got = hands[0].act("activity:join", build, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{got:?}");
+    let walk = |h: &mut Hand, to: Vec3| {
+        h.walk_to(w.ground, to);
+        let got = socket_end(&mut h.s);
+        assert_eq!(got.kind, 1, "a walk to {to:?}: {got:?}");
+        let at = body_at(&w, body_of(&w, h.soul));
+        assert!(flat(at, to) <= 300_000, "walked to {at:?}, not {to:?}");
+        at
+    };
+    let along = |dx: i64| v3((x + dx) * 1000, 0, (z - 5000) * 1000);
+    let opener = walk(&mut hands[0], along(-15_000));
+    let away = walk(&mut hands[2], along(-30_000));
+    assert!(from_site(opener) > MOST && from_site(away) > MOST && flat(opener, away) > MOST);
+
+    // 1: a Soul beside the site, farther than the distance from the opener, joins.
+    let got = hands[1].act("activity:join", build, BTreeMap::new());
+    assert_eq!(got.kind, 1, "a join from beside the site: {got:?}");
+    let beside = body_at(&w, body_of(&w, hands[1].soul));
+    assert!(from_site(beside) <= MOST, "{beside:?}");
+    assert!(flat(beside, opener) > MOST, "{beside:?}, opener {opener:?}");
+
+    // 2: one far from both is refused, with a point beside the site to stand at; from there it joins and is given work.
+    let got = hands[2].act("activity:join", build, BTreeMap::new());
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "together.too-far"),
+        "{got:?}"
+    );
+    let stand = got.stand.expect("the refusal names a place to stand");
+    assert_eq!(
+        (stand.on, stand.again, stand.carried),
+        (w.ground, true, false)
+    );
+    let clause = stand.clause(true);
+    assert!(got.detail.contains(&clause), "{clause}: {}", got.detail);
+    let to = v3(stand.at[0], stand.at[1], stand.at[2]);
+    assert!(from_site(to) <= MOST, "{to:?}");
+    let at = walk(&mut hands[2], to);
+    assert!(from_site(at) <= MOST, "{at:?}");
+    let before = logged(&w).len();
+    let got = hands[2].act("activity:join", build, BTreeMap::new());
+    assert_eq!(got.kind, 1, "a join from the named place: {got:?}");
+    let me = body_of(&w, hands[2].soul).to_value();
+    let from = world_tick(&w);
+    let given = || {
+        logged(&w)[before..]
+            .iter()
+            .flat_map(|p| &p.effects)
+            .flat_map(|e| e.events.iter().flatten())
+            .any(|v| v.name.as_str() == "souls:member-step" && v.fields.get(&2) == Some(&me))
+    };
+    while !given() {
+        assert!(
+            world_since(&w, from) < Duration::from_secs(180),
+            "the joined Soul is given no work"
+        );
+        pass(&w, Duration::from_secs(1));
+    }
+}

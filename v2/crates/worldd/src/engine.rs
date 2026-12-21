@@ -589,9 +589,10 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 .into_iter()
                 .filter(|&id| controller.body(id).is_some());
             let clear = carry_room::avoids(&self.loads, key, self.live, controller, path, moving);
-            let Some(sweep) = fit_room::Fit::new(self.live, controller, key, load, places_at)
-                .advance(path, step, at, !reversing && clear)
-            else {
+            let Some(sweep) = fit_room::Fit::new(
+                self.live, controller, key, load, places_at, &e.closed,
+            )
+            .advance(path, step, at, !reversing && clear) else {
                 return false;
             };
             self.loads.insert(key, (ground, Some(sweep)));
@@ -1655,6 +1656,7 @@ pub(crate) fn start_wide_return(
 pub(crate) fn guard_wide_passes(
     asm: &mut crate::assembly::Assembly,
     c: &mut Controller,
+    tree: &Tree,
     town: &sim::walk::town::Town,
     back: bool,
     now: Micros,
@@ -1668,26 +1670,27 @@ pub(crate) fn guard_wide_passes(
                 continue;
             }
             let size = body_class(c, w.body);
-            let clear = level_pass(c, town, ground, w)
-                && c.body(w.body)
-                    .filter(|m| sim::index::place_of(m).0 == ground)
-                    .and_then(feet)
-                    .is_some_and(|from| {
-                        c.bodies().all(|other| {
-                            pair.iter().any(|p| p.body == other.id)
-                                || sim::index::place_of(other).0 != ground
-                                || crate::assembly::pass_clear(
-                                    from,
-                                    w.to,
-                                    other.pose.position,
-                                    size.apart_mm(body_class(c, other.id)),
-                                )
-                        })
-                    });
-            if clear {
+            let level = level_pass(c, town, ground, w);
+            let from = c
+                .body(w.body)
+                .filter(|m| sim::index::place_of(m).0 == ground)
+                .and_then(feet);
+            let in_way = from.and_then(|from| {
+                c.bodies().find(|other| {
+                    !pair.iter().any(|p| p.body == other.id)
+                        && sim::index::place_of(other).0 == ground
+                        && !crate::assembly::pass_clear(
+                            from,
+                            w.to,
+                            other.pose.position,
+                            size.apart_mm(body_class(c, other.id)),
+                        )
+                })
+            });
+            if level && from.is_some() && in_way.is_none() {
                 continue;
             }
-            blocked = Some(w.body);
+            blocked = Some((*w, level, from, in_way.map(|o| o.id)));
         }
         if blocked.is_none() && back {
             let mut pending = asm.resume_return(activity);
@@ -1711,7 +1714,9 @@ pub(crate) fn guard_wide_passes(
             }
             continue;
         }
-        let Some(body) = blocked else { continue };
+        let Some((walk, level, from, in_way)) = blocked else {
+            continue;
+        };
         let mut stopped = Vec::new();
         for w in pair {
             let size = body_class(c, w.body);
@@ -1730,13 +1735,22 @@ pub(crate) fn guard_wide_passes(
         if back {
             asm.pause_return(activity, now, stopped);
         } else {
-            asm.refuse_set_in(
-                activity,
-                refusal(
-                    "part.way-blocked",
-                    format!("{} needs room to pass", show(body)),
-                ),
-            );
+            // #8717: what stops the pass is stated as the put states it: what is at rest, else the body in the way.
+            let room = body_class(c, walk.body).radius_mm() + sim::ground::CUT_ROOM;
+            let met = from.filter(|_| !level).and_then(|from| {
+                let meets = |fx: &sim::activity::carry::Fixed| {
+                    !crate::assembly::walk_clear(fx, from, walk.to, room)
+                };
+                crate::assembly::met_at_rest(tree, ground, &meets)
+            });
+            let body = in_way.map(|id| {
+                let shown = shown_as(tree, Some(&asm.closed), id);
+                (id, (shown != id).then_some(shown))
+            });
+            // Of a walker who is no longer on that ground nothing is stated.
+            let fixed = !level && from.is_some();
+            let why = crate::assembly::pass_stated(walk.body, fixed, met, from.is_some(), body);
+            asm.refuse_set_in(activity, why);
         }
     }
 }
@@ -2042,6 +2056,156 @@ fn join_place(c: &Controller, slots: &Slots, body: Id) -> Option<(Id, [i64; 2])>
         Some(p) => (p.floor, [p.point.x, p.point.z]),
         None => sim::index::place_of(m),
     })
+}
+
+/// How far apart two points of one floor are on the plan (x, z µm).
+fn plan_gap(a: [i64; 2], b: [i64; 2]) -> i128 {
+    let (dx, dz) = (
+        i128::from(b[0]) - i128::from(a[0]),
+        i128::from(b[1]) - i128::from(a[1]),
+    );
+    (dx * dx + dz * dz).isqrt()
+}
+
+/// The assembly an activity works on, for a join's reach (#9184): the activity's own node is on it, and the structure
+/// rule reads its kind as an assembly's. Its places are its slots' points, filled or open, on the floor it stands on.
+struct WorkSite {
+    id: Id,
+    /// The nearest node above it a body stands on.
+    floor: Id,
+    /// Each place's point in `floor`'s frame, µm.
+    places: Vec<Vec3>,
+}
+
+impl WorkSite {
+    /// `activity`'s, or None when it works on none, or on one with no place on a floor. One walk up to the floor and
+    /// one pass over the assembly's slots.
+    fn of(
+        tree: &Tree,
+        asm: Option<&crate::assembly::Assembly>,
+        town: &sim::walk::town::Town,
+        activity: Id,
+    ) -> Option<WorkSite> {
+        let id = tree.node(tree.handle(activity)?)?.parent()?;
+        let h = tree.handle(id)?;
+        let n = tree.node(h)?;
+        asm.filter(|a| a.is_assembly(n.kind().as_str()))?;
+        let mut floor = n.parent()?;
+        while !town.surfaces.contains_key(&floor) {
+            floor = tree.node(tree.handle(floor)?)?.parent()?;
+        }
+        let places: Vec<Vec3> = sim::ground::scene::slot_points(tree, h, tree.handle(floor)?)
+            .ok()?
+            .into_iter()
+            .map(|(_, p)| p)
+            .collect();
+        (!places.is_empty()).then_some(WorkSite { id, floor, places })
+    }
+
+    /// The place nearest the point `p` of the floor (x, z µm) on the plan, and how far it is; the first listed of two.
+    fn nearest(&self, p: [i64; 2]) -> Option<(i128, Vec3)> {
+        self.places
+            .iter()
+            .map(|q| (plan_gap([q.x, q.z], p), *q))
+            .min_by_key(|(d, _)| *d)
+    }
+
+    /// How far one standing at `(on, p)` is from the nearest place, µm: 0 on a part of the assembly itself (a floor laid
+    /// in it), None on any other floor than the assembly's.
+    fn gap(&self, tree: &Tree, (on, p): (Id, [i64; 2])) -> Option<i128> {
+        if on == self.floor {
+            return self.nearest(p).map(|(d, _)| d);
+        }
+        let mut at = on;
+        while at != self.id {
+            at = tree.node(tree.handle(at)?)?.parent()?;
+        }
+        Some(0)
+    }
+
+    /// Where `body`, at `from`, may stand to join within `most` µm of a place: round the place nearest it, on the side
+    /// it comes from first, half of `most` off, then nearer and farther; where a walk of its own may end
+    /// ([`sim::walk::town::Town::walk_spot`]) and nobody stands now. None when no such place is found.
+    fn stand(
+        &self,
+        town: &sim::walk::town::Town,
+        c: &Controller,
+        body: Id,
+        from: Option<(Id, [i64; 2])>,
+        most: i64,
+    ) -> Option<Stand> {
+        /// The eighths of `most` tried, in order: at least a quarter of it is left for a walk that ends short.
+        const EIGHTHS: [i64; 6] = [4, 3, 5, 2, 6, 1];
+        /// Sixteen ways round, the nearest to straight first: (cos, sin) in thousandths.
+        const WAYS: [(i64, i64); 16] = [
+            (1000, 0),
+            (924, 383),
+            (924, -383),
+            (707, 707),
+            (707, -707),
+            (383, 924),
+            (383, -924),
+            (0, 1000),
+            (0, -1000),
+            (-383, 924),
+            (-383, -924),
+            (-707, 707),
+            (-707, -707),
+            (-924, 383),
+            (-924, -383),
+            (-1000, 0),
+        ];
+        let here = from.filter(|f| f.0 == self.floor).map(|f| f.1);
+        let (gap, near) = match here {
+            Some(p) => self.nearest(p)?,
+            None => (0, *self.places.first()?),
+        };
+        // The unit way from that place to the body, in millionths; along the floor's x when there is none.
+        let way = match here {
+            Some(p) if gap > 0 => {
+                let unit = |to: i64, at: i64| {
+                    i64::try_from((i128::from(to) - i128::from(at)) * 1_000_000 / gap).ok()
+                };
+                (unit(p[0], near.x)?, unit(p[1], near.z)?)
+            }
+            _ => (1_000_000, 0),
+        };
+        let walker = c.body(body)?;
+        // The height to look for ground at: the body's own on its floor, else the lowest place's.
+        let level = match here.and_then(|_| feet(walker)) {
+            Some(f) if walker.pose.frame.node == self.floor => f.y,
+            _ => self.places.iter().map(|p| p.y).min()?,
+        };
+        let taken: Vec<[i64; 2]> = c
+            .bodies()
+            .filter(|b| b.id != body)
+            .map(sim::index::place_of)
+            .filter(|(on, _)| *on == self.floor)
+            .map(|(_, p)| p)
+            .collect();
+        let room = i128::from(2 * replica::kinds::sizes::Size::Large.radius_mm() * 1000);
+        EIGHTHS.iter().find_map(|k| {
+            let r = most / 8 * k;
+            WAYS.iter().find_map(|(cos, sin)| {
+                let (x, z) = (way.0 * cos - way.1 * sin, way.0 * sin + way.1 * cos);
+                let off =
+                    |u: i64| i64::try_from(i128::from(u) * i128::from(r) / 1_000_000_000).ok();
+                let p = Vec3::new(
+                    near.x.checked_add(off(x)?)?,
+                    level,
+                    near.z.checked_add(off(z)?)?,
+                );
+                let clear = taken.iter().all(|t| plan_gap(*t, [p.x, p.z]) > room);
+                let at = town.walk_spot(walker, self.floor, p).filter(|_| clear)?;
+                Some(Stand {
+                    on: self.floor,
+                    at: [at.x, at.y, at.z],
+                    again: true,
+                    carried: false,
+                })
+            })
+        })
+    }
 }
 
 /// Where a carry with no sample is found, for [`Carry::release`]: the node's pose, and its carriers' floor when known.
@@ -3247,30 +3411,61 @@ impl Engine {
                     return Err(refusal("carry-lifted", show(activity)));
                 }
                 // #5372: anyone may join an open activity at a place or `any`, standing within its role's distance of
-                // the opener, on one floor, as a dance's accept is checked.
+                // the opener, on one floor, as a dance's accept is checked. #9184: one that works on an assembly is
+                // joined from near the assembly too, whichever is nearer: its opener walks about with the work.
                 if let Some((opener, most)) = e.join_reach(activity, &role, now).filter(|_| !resent)
                     && opener != a.body
                 {
                     // E106: one in a seat or a standing slot (a lecture's speaker at its lectern) is on the floor its
                     // seat stands on.
-                    let at = |b: Id| join_place(&*c, &*slots, b);
-                    let apart = match (at(opener), at(a.body)) {
-                        (Some((n0, p0)), Some((n1, p1))) if n0 == n1 => {
-                            let (dx, dz) = (i128::from(p1[0] - p0[0]), i128::from(p1[1] - p0[1]));
-                            Some((dx * dx + dz * dz).isqrt())
-                        }
+                    let from = join_place(&*c, &*slots, a.body);
+                    let to = join_place(&*c, &*slots, opener);
+                    let apart = match (to, from) {
+                        (Some((n0, p0)), Some((n1, p1))) if n0 == n1 => Some(plan_gap(p0, p1)),
                         _ => None,
                     };
-                    if apart.is_none_or(|d| d > i128::from(most)) {
-                        return Err(refusal(
+                    let far = |d: Option<i128>| d.is_none_or(|d| d > i128::from(most));
+                    let site = far(apart)
+                        .then(|| WorkSite::of(&tree, self.asm.as_ref(), town, activity))
+                        .flatten();
+                    let beside = site.as_ref().and_then(|s| s.gap(&tree, from?));
+                    if far(apart) && far(beside) {
+                        let gap = |d: Option<i128>| {
+                            d.map_or("not on one floor".into(), |d| format!("{d} µm"))
+                        };
+                        let Some(site) = site else {
+                            return Err(refusal(
+                                "together.too-far",
+                                format!(
+                                    "{}: {} from its opener {}, its places are within {most} µm of it: walk over first",
+                                    show(activity),
+                                    gap(apart),
+                                    show(opener),
+                                ),
+                            ));
+                        };
+                        let words = format!(
+                            "{}: {} from {}, {} from its opener {}, joined within {most} µm of either; next: ",
+                            show(activity),
+                            gap(beside),
+                            show(site.id),
+                            gap(apart),
+                            show(opener),
+                        );
+                        let bare = "walk nearer to it, then join again";
+                        let Some(stand) = site.stand(town, c, a.body, from, most) else {
+                            return Err(refusal("together.too-far", format!("{words}{bare}")));
+                        };
+                        let t = Told::at(
                             "together.too-far",
-                            format!(
-                                "{}: {} from its opener {}, its places are within {most} µm of it: walk over first",
-                                show(activity),
-                                apart.map_or("not on one floor".into(), |d| format!("{d} µm")),
-                                show(opener),
-                            ),
-                        ));
+                            &words,
+                            (stand, stand.on == town.ground),
+                            ", then join again",
+                            bare,
+                            Some(site.id),
+                        );
+                        self.told = t.place;
+                        return Err(t.refusal);
                     }
                 }
                 e.join(
@@ -3846,6 +4041,10 @@ impl Engine {
                             None => Err(refusal("carry-geometry", show(ground))),
                         }
                     };
+                    let meets = |fx: &sim::activity::carry::Fixed, a, b| {
+                        sim::activity::carry::node_way(fx, &load, floor, a, b)
+                            .is_err_and(|r| r.name == crate::assembly::WAY_BLOCKED)
+                    };
                     let bears = |t: &Tree, at: (Vec3, replica::pose::Quat)| {
                         geometry(t).as_ref().is_some_and(|fx| {
                             sim::activity::carry::node_bears(fx, &load, floor, at).unwrap_or(false)
@@ -3865,6 +4064,7 @@ impl Engine {
                         half_length: load.half_length,
                         place: load.places()[1],
                         clear: &clear,
+                        meets: &meets,
                         bears: &bears,
                         walk: &walk,
                         radius: &radius,
@@ -3934,8 +4134,9 @@ impl Engine {
                         }),
                         now,
                     );
-                    asm.check_fit(activity, |s| {
-                        fit_room::Fit::new(&tree, bodies, activity, &load, &places_at).preview(s)
+                    asm.check_fit(activity, |s, closed| {
+                        fit_room::Fit::new(&tree, bodies, activity, &load, &places_at, closed)
+                            .preview(s)
                     })?;
                     if asm.feeding(activity)
                         && let Some(h) = holds_on(&tree, activity)
@@ -6206,7 +6407,7 @@ impl Engine {
                         };
                         carry_room::places_at(tr, c, Some(&points), now)
                     });
-                    fit_room::Fit::new(tr, c, key, load, places_at).advance(
+                    fit_room::Fit::new(tr, c, key, load, places_at, &self.closed).advance(
                         &|id| Some([*c.body(id)?; 2]),
                         step,
                         now,
@@ -6254,15 +6455,28 @@ impl Engine {
                     .filter(|m| m.pose.frame.slot.is_none() && sim::index::place_of(m).0 == ground)
                     .and_then(feet);
                 if !at.is_some_and(|at| way_is_ground(c, town, ground, w.body, at, w.to)) {
-                    let why = refusal(
-                        "part.way-blocked",
+                    // #8717: judged against the walkers' ground alone, never a body; nothing is stated of a carrier
+                    // who is no longer on it.
+                    let tested = at.map(|at| {
+                        let room = class_radius(c, w.body) + sim::ground::CUT_ROOM;
+                        let meets = |fx: &sim::activity::carry::Fixed| {
+                            !crate::assembly::walk_clear(fx, at, w.to, room)
+                        };
+                        let met = crate::assembly::met_at_rest(tr, ground, &meets);
+                        sim::activity::Tested::AtRest {
+                            thing: met.map(|m| m.0),
+                            loose: met.is_some_and(|m| m.1),
+                        }
+                    });
+                    let why = crate::assembly::way_blocked(
+                        tested,
                         format!(
                             "{} could not step {} mm off its part's line: no ground there now",
                             show(w.body),
                             apart(w.from, w.to) / 1000
                         ),
                     );
-                    eprintln!("worldd: {}", why.detail);
+                    eprintln!("worldd: {}", why.refusal.detail);
                     if !back && let Some(s) = self.asm.as_mut() {
                         s.refuse_set_in(activity, why);
                     }
@@ -6278,7 +6492,7 @@ impl Engine {
                 }
             }
             if let Some(asm) = self.asm.as_mut() {
-                guard_wide_passes(asm, c, town, false, now);
+                guard_wide_passes(asm, c, tr, town, false, now);
             }
             let tracks: Vec<_> = self
                 .asm
@@ -6417,7 +6631,7 @@ impl Engine {
             }
         }
         if let Some(asm) = self.asm.as_mut() {
-            guard_wide_passes(asm, c, town, true, now);
+            guard_wide_passes(asm, c, live, town, true, now);
         }
         // #5067, E209: the holders of a part just held standing walk to their stances beside its ends and
         // face it once there.
@@ -11022,7 +11236,7 @@ fn in_the_way(
 
 /// `id`, or the outermost container of a kind in `closed` it is in (#8998, the hiding rule: a body in a closed container
 /// is never named, the container is).
-fn shown_as(tree: &Tree, closed: Option<&BTreeSet<String>>, id: Id) -> Id {
+pub(crate) fn shown_as(tree: &Tree, closed: Option<&BTreeSet<String>>, id: Id) -> Id {
     let node = |n: Id| {
         let n = tree.node(tree.handle(n)?)?;
         Some((plain(n.kind().as_str()).to_owned(), n.parent()))
