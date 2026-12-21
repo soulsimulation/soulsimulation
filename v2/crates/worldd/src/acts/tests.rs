@@ -83,7 +83,7 @@ fn i7943_a_member_near_the_thing_keeps_its_tie_off_its_seat() {
     };
     for (path, form, want) in [
         ("celebration/party.json", "join_the_party", Some(6_000_000)),
-        ("games/card_game.json", "sit_in_to_play", Some(6_000_000)),
+        ("hall/screen_lecture.json", "attend", Some(12_000_000)),
     ] {
         let e = entry(path);
         let t = tie_of(&e, form, &taken(&e, form), node, node).expect("a tie");
