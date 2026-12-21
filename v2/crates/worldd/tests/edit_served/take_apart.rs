@@ -19,6 +19,7 @@ struct Yard {
     /// The creator of the yard, and the number of its next edit.
     author: (Id, Actor),
     edits: u64,
+    obstruction: Option<(Id, Id)>,
 }
 
 fn at(dx: i64, dz: i64) -> Vec3 {
@@ -67,6 +68,10 @@ fn open(w: &Seeded, hands: &mut [Hand], site: Id, kind: &str) -> Id {
 
 impl Yard {
     fn built(tag: &str) -> Yard {
+        Self::prepare(tag, false)
+    }
+
+    fn prepare(tag: &str, cover: bool) -> Yard {
         let d = scratch(tag);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let kinds = root.join("content/kinds");
@@ -170,6 +175,16 @@ impl Yard {
             .collect();
         walk_all(&mut hands, w.ground, &four, "the four west of the bay");
         let bodies = w.souls.iter().map(|s| body_of(&w, *s)).collect();
+        // Stage the obstruction while the four stand still. An edit checked before a body moves and
+        // committed after it moves must be refused, and would test the edit guard instead of the pile.
+        let obstruction = cover.then(|| {
+            let (_, beam, lay) = beams.iter().find(|b| b.0 == "beam_1_high_r").unwrap();
+            let sheet = on_ground(&w, &rules, "mars:plywood_sheet", (lay.x, lay.z));
+            (
+                *beam,
+                edit_from(&w, &socket, author, 100, &[sheet], false)[&1],
+            )
+        });
         let apart = open(&w, &mut hands, site, "mars:take_apart_activity");
         Yard {
             w,
@@ -180,7 +195,8 @@ impl Yard {
             bodies,
             apart,
             author,
-            edits: 100,
+            edits: 200,
+            obstruction,
         }
     }
 
@@ -243,13 +259,10 @@ impl Yard {
         }
     }
 
-    /// A sheet put down over where `beam` lay, and wide of it: once its crew has tried every place beside it, the
-    /// take-down tells all its members which beam it cannot lay. The sheet.
-    fn covered(&mut self, beam: Id, crew: Id) -> Id {
-        let lay = self.beams.iter().find(|b| b.1 == beam).unwrap().2;
-        let (_, rules) = served_copy(&self.w);
-        let sheet = on_ground(&self.w, &rules, "mars:plywood_sheet", (lay.x, lay.z));
-        let sheet = self.edit(sheet)[&1];
+    /// Wait for the members to be told which beam cannot be laid, after all adjacent places were tried.
+    fn covered(&self, beam: Id, crew: Id) -> Id {
+        let (covered, sheet) = self.obstruction.expect("a sheet on the pile");
+        assert_eq!(beam, covered, "the crew took the obstructed beam");
         let from = world_tick(&self.w);
         let leader = who(&self.w, crew)[0];
         let mut stood = (body_at(&self.w, leader), from);
@@ -420,10 +433,10 @@ fn i7793_two_who_carry_a_beam_out_leave_and_one_who_holds_is_told_its_leave_goes
 }
 
 /// A sheet lies where a beam lay: its crew tries beside it, says that it cannot lay the beam down, and holds it. The
-/// sheet gone, the beam comes down there with nobody asking. Another beam's ground taken so, its crew can leave.
+/// sheet gone, the beam comes down there with nobody asking. With the sheet left in place, the crew can leave.
 #[test]
 fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_can_leave() {
-    let mut y = Yard::built("take-apart-taken");
+    let mut y = Yard::prepare("take-apart-taken", true);
     let (beam, crew, _) = y.in_hands(0);
     let sheet = y.covered(beam, crew);
     y.edit(Op::Remove {
@@ -447,10 +460,23 @@ fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_c
     );
     assert!(off <= 1_000, "{off} mm from where it lay");
 
-    let (beam, crew, ks) = y.in_hands(1);
-    y.covered(beam, crew);
+    assert_eq!(
+        where_is(&y.w, beam).0,
+        Some(y.w.ground),
+        "the obstructed beam came down"
+    );
+    drop(y);
+
+    let mut y = Yard::prepare("take-apart-still-taken", true);
+    let (beam, crew, ks) = y.in_hands(0);
+    let sheet = y.covered(beam, crew);
     y.leave(&ks);
     pass(&y.w, Duration::from_secs(3));
     let on = where_is(&y.w, beam).0;
     assert_eq!(on, Some(y.w.ground), "the beam is down:{}", y.seen());
+    assert_eq!(
+        where_is(&y.w, sheet).0,
+        Some(y.w.ground),
+        "the sheet was never moved"
+    );
 }
