@@ -1518,34 +1518,64 @@ impl Engine {
                     )
                 })
             });
-            // The route may still be tried. Name a body only if it is on a carrier's actual destination now.
-            let stopped = led.or(stood).map(|mut r| {
-                if let Some(a) = child
-                    && let Some(way) = self.lay_ways.get(&a)
-                    && let Some(carry) = self.carries.get(&a)
-                    && let Some(hands) = self.activities.members(a)
-                {
-                    for (h, [x, z]) in hands.iter().zip([way.to.0, way.to.1]) {
-                        let at = Vec3::new(x, 0, z);
-                        let kept =
-                            self.kept_off(&tree, b, (activity, h.body), (carry.ground, at), now);
-                        if let Some(who) = kept.by
-                            && !hands.iter().any(|m| m.body == who.body)
-                            && apart(who.stood, at)
-                                < body_class(c, h.body).apart_mm(body_class(c, who.body)) * 1000
-                        {
-                            r.detail += &format!(
-                                "; {} stands where {} needs to stand to lay {} down",
-                                show(who.body),
-                                show(h.body),
-                                show(carry.board)
-                            );
-                            return BuildWait::Refused(r, kept.tested());
-                        }
-                    }
+            // The route search can reject a place before any walker is sent. If the crew
+            // has to try beside the pile, say who occupies its original positions while
+            // that is still true. This reports the obstruction without delaying a detour.
+            let held_up = led.or(stood);
+            let occupied = child.filter(|_| out).and_then(|a| {
+                let tries = self.lay_tries.get(&a)?;
+                if tries.tried == 0 && held_up.is_none() {
+                    return None;
                 }
-                BuildWait::Refused(r, None)
+                let positions = tries.pile?;
+                let carry = self.carries.get(&a)?;
+                let hands = self.activities.members(a)?;
+                let who = c
+                    .ids()
+                    .filter_map(|id| {
+                        let body = c.body(id)?;
+                        if hands.iter().any(|h| h.body == id) {
+                            return None;
+                        }
+                        let (g, [x, z]) = feet_of(&tree, &self.entries, &body.pose, now);
+                        if g != carry.ground {
+                            return None;
+                        }
+                        let p = Vec3::new(x, 0, z);
+                        let h = hands
+                            .iter()
+                            .zip(positions)
+                            .find(|(h, at)| {
+                                apart(*at, p)
+                                    < body_class(c, h.body).apart_mm(body_class(c, id)) * 1000
+                            })?
+                            .0;
+                        (shown_as(&tree, Some(&self.closed), id) == id
+                            && !members
+                                .iter()
+                                .any(|m| replica::who_may::private_to(&tree, id, m.soul).is_some()))
+                        .then_some((id, h.body))
+                    })
+                    .min()?;
+                Some((who.0, who.1, carry.board))
             });
+            let stopped = match (held_up, occupied) {
+                (why, Some((who, hand, part))) => {
+                    let mut r = why
+                        .unwrap_or_else(|| refusal("member.lay-beside", "trying beside the pile"));
+                    r.detail += &format!(
+                        "; {} stands where {} needs to stand to lay {} at its pile",
+                        show(who),
+                        show(hand),
+                        show(part)
+                    );
+                    Some(BuildWait::Refused(
+                        r,
+                        Some(sim::activity::Tested::Body(who)),
+                    ))
+                }
+                (why, None) => why.map(|r| BuildWait::Refused(r, None)),
+            };
             let short = child
                 .and_then(|a| self.asm.as_ref()?.short(a))
                 .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested))
@@ -2474,6 +2504,14 @@ impl Engine {
             {
                 let at = |body| stands_at(&tree, &self.entries, c?, body, now);
                 asm.turned_back(crew, now, r.clone(), &at);
+            }
+            // A checked ground put was refused after its track ended. Its old place
+            // is occupied. Try the next one once the same crew has its load back.
+            if r.name == sim::edit::safety::OVERLAPS
+                && let Some(tries) = self.lay_tries.get(&crew)
+                && tries.tried < LAY_BESIDE.len()
+            {
+                self.next_lay_place(crew, tries.tried, Some(r.clone()));
             }
             let wait = self.refused_wait(&tree, parent, r.clone());
             self.build_wait(&mut tree, parent, Some(wait), now);
@@ -5647,7 +5685,9 @@ impl Engine {
         // Where it lay, or beside it: a place the crew is not getting to in ten seconds (another part lies there
         // now, or beside it) is given up for the next one across the part's line, 250 mm further each side in turn.
         // All given up, the first is tried again once something that was there has moved or gone, or a minute on.
-        let tried = self.lay_tries.entry(crew).or_default().tried;
+        let tries = self.lay_tries.entry(crew).or_default();
+        tries.pile = Some([at, behind]);
+        let tried = tries.tried;
         let Some(off) = LAY_BESIDE.get(tried).copied() else {
             let c = &b.runner.controller;
             let round = self.lies_round(tree, c, ground, lay.position, &hands);
