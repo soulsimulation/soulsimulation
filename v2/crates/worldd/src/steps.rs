@@ -4053,14 +4053,9 @@ impl Engine {
             // (one of it is kept from its place in the carry): the crew sets the part down where it is. The engine
             // judges where it lands as for any crew, and a refusal is the build's wait. Never a crew standing with
             // a part in hand and no word.
-            // Counted while none of the crew moves: from the sum of where its members stand.
-            let all = hands
-                .iter()
-                .filter_map(|h| stands(c, h.body).ok())
-                .fold(Vec3::ZERO, |a, (_, p)| Vec3::new(a.x + p.x, 0, a.z + p.z));
             if !asked
                 && self.carries.contains_key(&crew)
-                && self.takes_held_up(crew, Vec3::ZERO, all, now)
+                && self.takes_held_up(crew, Vec3::ZERO, front, now)
             {
                 let a = at_member(&m, crew, Verb::SetDown, BTreeMap::new());
                 let c = &mut b.runner.controller;

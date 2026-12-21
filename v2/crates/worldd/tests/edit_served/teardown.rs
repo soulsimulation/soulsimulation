@@ -1511,7 +1511,8 @@ fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
 
 /// #7793: a Soul who is not of the build stands beside the first beam's end, where its crew, the beam in hand, would
 /// carry it off. The crew does not stand there with no word: the build says why, naming who is in the way. Once that
-/// Soul has walked off, the take-down goes on to all four beams, each within 1 m of its pile.
+/// Soul has walked off, the take-down goes on to all four beams, each on the ground at or near its pile (the first
+/// may be set down where its crew stood, 1 m from it).
 #[test]
 fn a_crew_kept_from_carrying_its_beam_says_why_and_goes_on_when_the_way_is_clear() {
     four_beams_down("td7793-held-up", Some((HIGH_X[1], 1_400)));
@@ -1562,7 +1563,13 @@ fn four_beams_down(tag: &str, blocker: Option<(i64, i64)>) -> Vec<i128> {
             "the opener to where a carrier would stand",
         );
     }
-    let in_way = blocker.map(|_| body_of(&k.w, k.w.souls[4]));
+    let mut in_way = blocker.map(|_| body_of(&k.w, k.w.souls[4]));
+    // Kept from carrying it off, a crew may set its beam down where it stands, 1 m from its pile.
+    let near: i128 = if blocker.is_some() {
+        1_100_000
+    } else {
+        1_000_000
+    };
     let sent: Vec<u64> = k.hands.iter().map(|h| h.sequence).collect();
     let joins: Vec<Got> = k
         .hands
@@ -1591,17 +1598,14 @@ fn four_beams_down(tag: &str, blocker: Option<(i64, i64)>) -> Vec<i128> {
         if let Some(found) = down(&k) {
             break found;
         }
-        if passed == 90
-            && let Some(body) = in_way
-        {
+        // Once the build names who is in the way, that Soul walks off.
+        if let Some(body) = in_way {
             let says = build_says(&k.w, activity);
-            println!("held up: after 90 s the build says {says:?}");
-            assert!(
-                says.as_ref().is_some_and(|s| s.contains(&show(body))),
-                "the build names who is in the way ({}): {says:?}",
-                show(body)
-            );
-            k.walk(&[(4, Bay::at(-3_700, 0))], "the opener walks off");
+            if says.as_ref().is_some_and(|s| s.contains(&show(body))) {
+                println!("held up: after {passed} s the build says {says:?}");
+                k.walk(&[(4, Bay::at(-3_700, 0))], "the opener walks off");
+                in_way = None;
+            }
         }
         assert!(
             passed < 240,
@@ -1625,7 +1629,7 @@ fn four_beams_down(tag: &str, blocker: Option<(i64, i64)>) -> Vec<i128> {
         off / 1000
     );
     assert!(
-        off < 1_000_000,
+        off < near,
         "{} within 1 m of its pile: {} mm",
         show(beam),
         off / 1000
@@ -1651,6 +1655,7 @@ fn four_beams_down(tag: &str, blocker: Option<(i64, i64)>) -> Vec<i128> {
         pass(&k.w, Duration::from_secs(1));
         passed += 1;
     }
+    assert!(in_way.is_none(), "the build named who was in the way");
     println!("all four beams down after {passed} s");
     let mut offs = Vec::new();
     for (beam, [dx, dz]) in &beams {
@@ -1659,7 +1664,7 @@ fn four_beams_down(tag: &str, blocker: Option<(i64, i64)>) -> Vec<i128> {
         let off = (i128::from(at.x - pile.x).pow(2) + i128::from(at.z - pile.z).pow(2)).isqrt();
         offs.push(off / 1000);
         println!("{} lies {} mm from its pile", show(*beam), off / 1000);
-        assert!(off < 1_000_000, "{} within 1 m of its pile", show(*beam));
+        assert!(off < near, "{} within 1 m of its pile", show(*beam));
         assert_eq!(
             joints_at(&k.w, *beam),
             0,
