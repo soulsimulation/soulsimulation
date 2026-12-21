@@ -55,17 +55,154 @@ fn led_held_up(leader: Id, goal: Vec3, secs: Micros) -> Refusal {
 /// #8774: how long a body on the part a crew is about to take, whom the build does not walk off, is given to go by
 /// before the place is passed over, µs of world time.
 const CROSSING: Micros = 5_000_000;
-fn off_place(body: Id, node: Id, at: Vec3) -> Refusal {
-    refusal(
-        "member.place-unreachable",
-        format!(
-            "{} could not reach the working place at ({}, {}) mm on {}. Next, leave and rejoin once the place is clear, or let another worker join.",
-            show(body),
-            at.x / 1000,
-            at.z / 1000,
-            show(node)
+/// How long a working place a body kept a member off is left before it is tried again though that body has not moved,
+/// µs of world time (#9185): only while its build has nothing else to do.
+const STATION_AGAIN: Micros = 60_000_000;
+
+/// Where `body` stands over the ground now, µm: one in a seat at that seat's point where the seat is, so a chair carried
+/// off with its sitter takes the sitter along (#9185).
+fn stands_at(tree: &Tree, entries: &Json, c: &Controller, body: Id, now: Micros) -> Option<Vec3> {
+    let (_, [x, z]) = feet_of(tree, entries, &c.body(body)?.pose, now);
+    Some(Vec3::new(x, 0, z))
+}
+
+/// What kept a member off its working place once the walk to it was given up (#9185), and when it is tried again: as
+/// soon as the body it names has moved, and by [`Until`].
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct KeptOff {
+    /// The body on the place, standing or in a seat there, else the one across the straight way to it. None when the
+    /// world sees none, or only one in a closed container, which is never named.
+    by: Option<InTheWay>,
+    until: Until,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct InTheWay {
+    body: Id,
+    /// Where it stood or sat, over the ground ([`stands_at`]).
+    stood: Vec3,
+    /// A member of the build: the world walks it, and nobody is asked to.
+    member: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Until {
+    /// No walk leads there over the ground: something at rest is there, a seat as well as a wall. Tried again once the
+    /// ground there has changed so that one does ([`leads_to`]); until then it is stated once, whatever else on that
+    /// ground changes.
+    Ground,
+    /// A walk does lead there: tried again at this time at the latest.
+    At(Micros),
+}
+
+impl KeptOff {
+    /// Whether what kept it has changed: the body it names has moved off or is gone, by the rule a passed-over place
+    /// is tried again by ([`crate::assembly::moved_off`]), or the ground `leads` there now.
+    fn changed(&self, leads: impl FnOnce() -> bool, body_at: impl Fn(Id) -> Option<Vec3>) -> bool {
+        let moved = self
+            .by
+            .is_some_and(|w| crate::assembly::moved_off(w.stood, body_at(w.body)));
+        moved || (self.until == Until::Ground && leads())
+    }
+
+    /// Whether its time is up.
+    fn due(&self, now: Micros) -> bool {
+        matches!(self.until, Until::At(again) if now >= again)
+    }
+
+    /// The body it names, as the fact a refusal was tested against.
+    fn tested(&self) -> Option<sim::activity::Tested> {
+        self.by.map(|w| sim::activity::Tested::Body(w.body))
+    }
+}
+
+/// A working place of a build that a member was kept off (#9185): the build does what needs another place meanwhile. In
+/// memory only: after a restart the place is simply tried. `body` was kept off it; `joins`: the build's members then,
+/// of whom another may reach it.
+pub(super) struct StationOff {
+    body: Id,
+    node: Id,
+    at: Vec3,
+    kept: KeptOff,
+    joins: BTreeSet<Id>,
+    said: Refusal,
+}
+
+/// Whether the ground leads `body` to `at` on `node` for its size, by the map as it is now: two lookups in it. Yes of a
+/// body that is gone, for the next one to find out.
+fn leads_to(b: &crate::bodies::Bodies, body: Id, node: Id, at: Vec3) -> bool {
+    b.runner
+        .controller
+        .body(body)
+        .is_none_or(|m| m.pose.frame.node == node && b.town.may_walk_to(m, at))
+}
+
+fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
+    let place = format!(
+        "{} could not reach the working place at ({}, {}) mm on {}",
+        show(body),
+        at.x / 1000,
+        at.z / 1000,
+        show(node)
+    );
+    const WAIT: &str = "The builders have nothing to do for this: the place is tried again";
+    let detail = match (kept.by, kept.until) {
+        (Some(w), until) => {
+            let by = show(w.body);
+            let or = match until {
+                Until::Ground => "the ground there has changed",
+                Until::At(_) => "a minute on",
+            };
+            let next = match w.member {
+                true => String::new(),
+                false => format!(" Next, {by} moves away."),
+            };
+            format!("{place}: {by} is in the way. {WAIT} once {by} has moved, or {or}.{next}")
+        }
+        (None, Until::Ground) => format!(
+            "{place}: no ground leads there for it. {WAIT} once the ground there has changed or a member joins or leaves. Next, clear the place, or let another worker join."
         ),
-    )
+        (None, Until::At(_)) => {
+            format!("{place}, though the ground leads there. {WAIT} a minute on.")
+        }
+    };
+    refusal("member.place-unreachable", detail)
+}
+
+/// The work `choose` gives without the working places in `off` (#9185): one that needs such a place is passed over
+/// for the next, a part and its place at a time (what `choose` is told to avoid). With nothing else to do, a place
+/// whose time is up is tried again; else the first such place's reason is the build's.
+fn around_stations(
+    off: &[StationOff],
+    now: Micros,
+    choose: impl Fn(&BTreeSet<(u64, Id)>) -> R<Work>,
+) -> R<Work> {
+    let without = |late: bool| {
+        let (mut avoid, mut said) = (BTreeSet::new(), None);
+        loop {
+            let work = match choose(&avoid) {
+                Ok(work) => work,
+                Err(r) => return Err(said.unwrap_or(r)),
+            };
+            let kept = off.iter().find(|s| {
+                !(late && s.kept.due(now))
+                    && work.1.iter().any(|(n, p, _)| (*n, *p) == (s.node, s.at))
+            });
+            match (kept, work.0) {
+                (Some(s), Some((part, slot))) if avoid.insert((slot, part)) => {
+                    said.get_or_insert_with(|| s.said.clone());
+                }
+                _ => return Ok(work),
+            }
+        }
+    };
+    without(false).or_else(|r| {
+        if off.iter().any(|s| s.kept.due(now)) {
+            without(true)
+        } else {
+            Err(r)
+        }
+    })
 }
 
 /// Whether `effects` put a thing into a place of another, or take one out of the world or from where it was, or say
@@ -120,6 +257,61 @@ fn clear_place(
 }
 
 impl Engine {
+    /// What kept `body`, a member of `build`, off its place `at` on `node` as its walk there was given up (#9185), read
+    /// once then: whether the ground leads there for its size, then the bodies over that ground: the nearest on the place
+    /// within the room the two keep, else, where the ground leads there, the nearest within that room of the straight way.
+    /// Where it does not, only one in a seat there is named: it is the seat that shuts the place, and nobody on their feet.
+    fn kept_off(
+        &self,
+        tree: &Tree,
+        b: &crate::bodies::Bodies,
+        (build, body): (Id, Id),
+        (node, at): (Id, Vec3),
+        now: Micros,
+    ) -> KeptOff {
+        let c = &b.runner.controller;
+        let from = c
+            .body(body)
+            .filter(|_| leads_to(b, body, node, at))
+            .map(|m| m.pose.position);
+        let size = body_class(c, body);
+        let members = self.activities.members(build).unwrap_or_default();
+        // One in a seat too, which [`Controller::bodies`] leaves out.
+        let over: Vec<(Id, Vec3, i64)> = c
+            .ids()
+            .filter_map(|id| c.body(id))
+            .filter(|o| o.id != body && (from.is_some() || o.pose.frame.slot.is_some()))
+            .filter_map(|o| {
+                let (floor, [x, z]) = feet_of(tree, &self.entries, &o.pose, now);
+                let room = size.apart_mm(body_class(c, o.id)) * 1000;
+                (floor == node).then_some((o.id, Vec3::new(x, 0, z), room))
+            })
+            .collect();
+        let nearest = |to: Vec3, met: &dyn Fn(Vec3, i64) -> bool| {
+            over.iter()
+                .filter(|(id, p, room)| {
+                    met(*p, *room) && shown_as(tree, Some(&self.closed), *id) == *id
+                })
+                .min_by_key(|(id, p, _)| (apart(*p, to), *id))
+                .map(|&(id, stood, _)| InTheWay {
+                    body: id,
+                    stood,
+                    member: members.iter().any(|m| m.body == id),
+                })
+        };
+        let on_it = nearest(at, &|p, room| apart(p, at) < room);
+        KeptOff {
+            by: on_it.or_else(|| {
+                let from = from?;
+                nearest(from, &|p, room| turning::near_chord(from, at, p, room))
+            }),
+            until: match from {
+                Some(_) => Until::At(now + STATION_AGAIN),
+                None => Until::Ground,
+            },
+        }
+    }
+
     /// Read this tick's already written effects as well as the committed world, without a second world state: the
     /// forms' first, as they are written ([`Engine::forms_wrote`]).
     pub(crate) fn member_tree(&self, live: &Tree) -> R<Tree> {
@@ -304,7 +496,9 @@ use replica::pose::Quat;
 /// The membership scope whose joins formed this crew. It grants no authority by itself.
 pub const F_MEMBER_ACTIVITY: u64 = 158;
 
-type Stations = Vec<(Id, Vec3, Quat)>;
+/// Where one stands: the ground, the point on it and the way it faces.
+type Spot = (Id, Vec3, Quat);
+type Stations = Vec<Spot>;
 type Work = (Option<(Id, u64)>, Stations);
 type Carried<'a> = (&'a Carry, &'a [Member], (Id, u64));
 
@@ -392,6 +586,23 @@ mod led_tests {
         assert_eq!(nearer.2, 31 * sec, "100 mm nearer starts the count again");
         let other = led_seen(stall, Vec3::new(0, 0, 5_000_000), 2_000_000, 31 * sec);
         assert_eq!(other.2, 31 * sec, "another goal starts the count again");
+    }
+
+    /// A place is passed over with the joins of everyone in the build, one in a role apart from its crew too: were that
+    /// one left out, it would count as a member that has joined since, and the place be tried again on every pass.
+    #[test]
+    fn i9201_a_member_apart_from_the_crew_is_no_new_join() {
+        let (mut e, _, _, act) = super::super::turning::support_tests::fixture(None, 400_000);
+        let act = act.target.unwrap();
+        let all = e.activities.everyone(act).unwrap().to_vec();
+        assert!(all.len() > 1);
+        e.activities
+            .set_apart([all[1].role.clone()].into_iter().collect());
+        assert!(e.activities.members(act).unwrap().len() < all.len());
+        assert_eq!(
+            e.build_joins(act),
+            all.iter().map(|m| m.intent).collect::<BTreeSet<_>>()
+        );
     }
 }
 
@@ -542,7 +753,25 @@ pub(super) enum BuildWait {
         body: Id,
         node: Id,
         at: Vec3,
+        kept: KeptOff,
     },
+}
+
+impl BuildWait {
+    /// What the build says of it, and what that was tested against where it says so.
+    fn said(&self) -> (Refusal, Option<sim::activity::Tested>) {
+        match self {
+            BuildWait::Refused(r, tested) => (r.clone(), *tested),
+            BuildWait::Held(_, _, r) => (r.clone(), None),
+            BuildWait::Off {
+                body,
+                node,
+                at,
+                kept,
+                ..
+            } => (off_place(*body, *node, *at, kept), kept.tested()),
+        }
+    }
 }
 
 pub(super) struct JoinedClearance {
@@ -617,7 +846,7 @@ impl Engine {
     ) -> Option<(Id, Vec3)> {
         let (ground, ways) = self.carried_way(tree, crew)?;
         let (way, half) = *ways.first()?;
-        let members = self.activities.members(parent).unwrap_or_default();
+        let members = self.activities.everyone(parent).unwrap_or_default();
         c.bodies()
             .filter(|o| o.pose.frame.node == ground && o.pose.frame.slot.is_none())
             .filter(|o| !members.iter().any(|m| m.body == o.id))
@@ -737,6 +966,13 @@ impl Engine {
         self.step_clears = steps;
     }
 
+    /// The joins of everyone in build `parent`, one in a role apart from its crew too (#5434): what a place is passed
+    /// over with. It is tried again once the build has a join that is not among these, and that reading is of everyone.
+    fn build_joins(&self, parent: Id) -> BTreeSet<Id> {
+        let all = self.activities.everyone(parent).unwrap_or_default();
+        all.iter().map(|m| m.intent).collect()
+    }
+
     /// The plan is the actual parent. An activity of the same kind on open ground is an ordinary crew.
     fn build_parent(&self, tree: &Tree, activity: Id) -> Option<Id> {
         let plan = tree.node(tree.handle(activity)?)?.parent()?;
@@ -786,6 +1022,7 @@ impl Engine {
         }
         self.build_waits.retain(|a, _| active(a));
         self.joined_clearances.retain(|a, _| active(a));
+        self.stations_off.retain(|a, _| active(a));
         if candidates.is_empty() {
             return;
         }
@@ -866,28 +1103,8 @@ impl Engine {
             }
             let c = &b.runner.controller;
             if child.is_some_and(|a| self.working(c, a, now)) {
-                // #9201: a begun lift a body holds is said on the build too, past [`SETTLING_SAID`]; no fact stated,
-                // the carry's own word says the same (`souls:lift-waiting`).
-                if let Some(a) = child
-                    && self
-                        .lift_held_for(a, now)
-                        .is_some_and(|t| t >= SETTLING_SAID)
-                {
-                    let part = self.carries.get(&a).map_or(a, |k| k.board);
-                    let held = refusal(
-                        "member.lift-held",
-                        format!(
-                            "{}'s lift of {} waits for a body to stand clear of it",
-                            show(a),
-                            show(part)
-                        ),
-                    );
-                    self.build_wait(
-                        &mut tree,
-                        activity,
-                        Some(BuildWait::Refused(held, None)),
-                        now,
-                    );
+                if let Some(a) = child {
+                    self.lift_waits(&mut tree, c, (activity, a), now);
                 }
                 continue;
             }
@@ -895,8 +1112,18 @@ impl Engine {
             // or a minute on where its reason names nothing.
             if let Some(asm) = self.asm.as_mut() {
                 let joins = members.iter().map(|m| m.intent).collect();
-                let body_at = |id| c.body(id).map(|m| m.pose.position);
+                let body_at = |id| stands_at(&tree, &self.entries, c, id, now);
                 asm.retry_skipped(&tree, plan, &joins, &body_at, now);
+            }
+            // #9185: a working place a member was kept off is worth a try again once what kept it has changed, or a
+            // member has joined or left.
+            if let Some(off) = self.stations_off.get_mut(&activity) {
+                let joins: BTreeSet<Id> = members.iter().map(|m| m.intent).collect();
+                off.retain(|s| {
+                    let leads = || leads_to(b, s.body, s.node, s.at);
+                    let at = |id| stands_at(&tree, &self.entries, c, id, now);
+                    joins == s.joins && !s.kept.changed(leads, at)
+                });
             }
             let work = match child {
                 Some(a) => self
@@ -975,7 +1202,10 @@ impl Engine {
                     }),
                 None => {
                     self.joined_clearances.remove(&activity);
-                    self.build_stations(&tree, (c, now), plan, &kind, &members, &free)
+                    let off = self.stations_off.get(&activity);
+                    around_stations(off.map_or(&[][..], Vec::as_slice), now, |avoid| {
+                        self.build_stations(&tree, (c, now), plan, &kind, (&members, &free), avoid)
+                    })
                 }
             };
             let c = &b.runner.controller;
@@ -989,7 +1219,25 @@ impl Engine {
             };
             // A member at its station is still working for this scope, even without a pending walk.
             assigned.extend(free.iter().take(places.len()).map(|m| m.body));
-            if let Some(BuildWait::Off { join, node, at, .. }) = self.build_waits.get(&activity)
+            if let Some(BuildWait::Off {
+                join,
+                body,
+                node,
+                at,
+                kept,
+            }) = self.build_waits.get(&activity)
+                // A build with nothing in its hands goes by the places it was kept off, which a join opens again too.
+                && match child {
+                    Some(_) => {
+                        let leads = || leads_to(b, *body, *node, *at);
+                        let stands = |id| stands_at(&tree, &self.entries, c, id, now);
+                        !kept.changed(leads, stands) && !kept.due(now)
+                    }
+                    None => self.stations_off.get(&activity).is_some_and(|off| {
+                        off.iter()
+                            .any(|s| (s.node, s.at) == (*node, *at) && !s.kept.due(now))
+                    }),
+                }
                 && free
                     .iter()
                     .zip(&places)
@@ -1036,7 +1284,8 @@ impl Engine {
             let short = child
                 .and_then(|a| self.asm.as_ref()?.short(a))
                 .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested))
-                .or(led.map(|r| BuildWait::Refused(r, None)));
+                .or(led.map(|r| BuildWait::Refused(r, None)))
+                .or_else(|| self.kept_lift(&tree, (activity, child?)).flatten());
             self.build_wait(&mut tree, activity, short, now);
             for (m, (node, point, facing)) in free.iter().zip(places) {
                 let key = (activity, m.body);
@@ -1122,11 +1371,52 @@ impl Engine {
         Ok(vec![])
     }
 
-    /// #8774: a part a crew of this build is about to take is not taken from under anyone (`part.stood-on`). A member
-    /// of the build who stands on it idle, having joined once and been told to decide nothing, is given the nearest
-    /// clear place beside it to walk to, as for a landing. Anybody else, a member at other work or asleep among them, is
-    /// given [`CROSSING`] to go by. Then the place is passed over, naming who is on the part, and its crew let go, so
-    /// the build works on its other places until a stranger has moved, or for a minute where it is a member's.
+    /// Whether the build itself sends its member `m` out of the way of `part`: it stands with nothing in hand, and its
+    /// Soul may know of the part. It joined once and was told to decide nothing, so nothing else sends it anywhere.
+    fn may_send(&self, tree: &Tree, c: &Controller, (plan, part): (Id, Id), m: &Member) -> bool {
+        // One who sits or sleeps there is not got up.
+        c.input(m.body)
+            .is_some_and(|v| v.stance == sim::controller::Stance::Stand)
+            && c.claims(m.body)
+                .is_some_and(|held| clearance_hands_free(tree, &self.rules, m.body, held))
+            && !private(tree, plan, part, m.soul)
+    }
+
+    /// The first of `free` who is `there`, in the way of `part`, whom the build sends off itself ([`Engine::may_send`])
+    /// and who has a place to walk to that `cut` does not take: brought to the front of `free`, with the nearest such
+    /// place. Where none of them has one, the first of them alone. The one step for a part about to be lifted (#9257, #8774: a floor among them) and one set down (#9197).
+    fn send_off(
+        &self,
+        tree: &Tree,
+        b: &crate::bodies::Bodies,
+        (ground, plan, part): (Id, Id, Id),
+        free: &mut [&Member],
+        there: impl Fn(Id) -> bool,
+        cut: impl Fn(Id, Vec3) -> R<bool>,
+    ) -> R<Option<(Id, Option<Spot>)>> {
+        let c = &b.runner.controller;
+        let mut stuck = None;
+        for i in 0..free.len() {
+            let m = free[i];
+            if !there(m.body) || !self.may_send(tree, c, (plan, part), m) {
+                continue;
+            }
+            if let Some(place) = clear_place(b, ground, m.body, |p| cut(m.body, p))? {
+                free.swap(i, 0);
+                return Ok(Some((m.body, Some(place))));
+            }
+            stuck.get_or_insert((m.body, None));
+        }
+        Ok(stuck)
+    }
+
+    /// A part a crew of this build is about to take, with an idle member of the build on it (#8774) or where it would
+    /// rise (#9257): the member is sent off ([`Engine::send_off`]) and the part taken once it is clear. A part with a
+    /// floor is taken from under nobody (`part.stood-on`): anybody else on it, a member at other work or asleep among
+    /// them, is given [`CROSSING`] to go by, and so is an idle one with nowhere to walk to. A walk off that never gets
+    /// there ends too. Then the place is passed over,
+    /// naming who is there, and its crew let go, so the build works on its other places until a stranger has moved, or
+    /// for a minute where it is a member. Anybody else where a part without a floor would rise is named by the lift.
     fn member_stock_clearance(
         &mut self,
         tree: &mut Tree,
@@ -1147,41 +1437,46 @@ impl Engine {
         let Some(ground) = lies
             .filter(|n| n.slot().is_none())
             .and_then(|n| n.parent())
-            .filter(|_| !self.carries.contains_key(&crew))
+            // (its crew has it: in a carry, or in a raise, one stopped on its way among them)
+            .filter(|_| !self.carries.contains_key(&crew) && !self.raising.contains_key(&crew))
         else {
             return Ok(vec![]);
         };
         let floors = floors_held(tree, stock, ground);
         let passed = |a: &crate::assembly::Assembly| a.skipped(plan, slot).is_some();
-        if floors.is_empty() || self.asm.as_ref().is_none_or(passed) {
+        if self.asm.as_ref().is_none_or(passed) {
             return Ok(vec![]);
         }
-        let mut clear = None;
-        for (i, member) in free.iter().enumerate() {
-            let id = member.body;
-            let radius = class_radius(c, id);
-            // One already on its way off goes on until its whole body is clear.
-            let room = match walking.contains(&(parent, id)) {
-                true => radius * 1000,
-                false => 0,
+        // Where the part passes as it is lifted: none where that is not known, as on another floor than its crew's.
+        let front = self.activities.members(crew).and_then(|m| m.first());
+        let rise = || {
+            let n = tree.node(tree.handle(stock)?)?;
+            let at = n.place()?;
+            let (on, feet) = stands(c, front?.body).ok()?;
+            let load = self.loads.get(plain(n.kind().as_str()))?;
+            let way = lift_room::rise(load, (at.position, at.orientation), feet.y)?;
+            let way = carry_room::Sweep::new(load, load.held().ok()?, way)?;
+            (on == ground).then_some(way)
+        };
+        let rise = rise();
+        // (nobody free is in a place)
+        let places_at = carry_room::PlacesAt::new();
+        let met = |id, at| {
+            rise.as_ref()
+                .is_some_and(|way| !lift_room::clear_at(tree, c, ground, way, &places_at, id, at))
+        };
+        let there = |id: Id| {
+            let Some(m) = c.body(id).filter(|m| m.pose.frame.node == ground) else {
+                return false;
             };
-            let Some(body) = c.body(id).filter(|m| m.pose.frame.node == ground) else {
-                continue;
-            };
-            let at = body.pose.position;
-            // One who sits or sleeps there is not got up.
-            let upright = c
-                .input(id)
-                .is_some_and(|v| v.stance == sim::controller::Stance::Stand);
-            if !stood_on(&floors, at, room) || !upright {
-                continue;
-            }
-            let on = |p| Ok(stood_on(&floors, p, radius * 1000));
-            clear = clear_place(b, ground, id, on)?.map(|place| (i, id, place));
-            if clear.is_some() {
-                break;
-            }
-        }
+            // One already on its way off goes on until its whole body is clear; any other who walks goes by.
+            let sent = walking.contains(&(parent, id));
+            let room = if sent { class_radius(c, id) * 1000 } else { 0 };
+            stood_on(&floors, m.pose.position, room)
+                || (sent || m.linear == Vec3::ZERO) && met(id, None)
+        };
+        let cut = |id, p| Ok(stood_on(&floors, p, class_radius(c, id) * 1000) || met(id, Some(p)));
+        let sent = self.send_off(tree, b, (ground, plan, stock), free, there, cut)?;
         let bodies = |ms: Option<&[Member]>| {
             let members = ms.unwrap_or_default();
             members.iter().map(|m| m.body).collect::<Vec<_>>()
@@ -1192,10 +1487,11 @@ impl Engine {
             bodies(self.activities.everyone(parent)),
         );
         let others = c.ids().filter(|id| !hands.contains(id));
-        let feet = others.filter_map(|id| stands(c, id).ok().map(|(node, at)| (id, node, at)));
-        let on = clear
-            .map(|(_, id, _)| id)
-            .or_else(|| on_floor_of(tree, stock, feet));
+        let foot = |id| stands(c, id).ok().map(|(node, at)| (id, node, at));
+        let on = sent
+            .map(|(id, _)| id)
+            .or_else(|| on_floor_of(tree, stock, others.filter_map(foot)));
+        let clear = sent.and_then(|(_, place)| place);
         let asm = self.asm.as_mut().ok_or_else(invalid_station)?;
         let Some(on) = on else {
             // Its hands are empty until the take, so nothing else is counted of this crew yet.
@@ -1209,11 +1505,13 @@ impl Engine {
             None => (Stall::Body, CROSSING),
         };
         let up = asm.stalls(crew, now, cause, i64::MAX, 0);
-        if let Some((i, _, place)) = clear.filter(|_| !up) {
-            free.swap(i, 0);
+        if let Some(place) = clear.filter(|_| !up) {
             return Ok(vec![place]);
         }
-        let refusal = sim::structure::on_part(tree, stock, on, false);
+        let refusal = match on_floor_of(tree, stock, foot(on).into_iter()) {
+            Some(_) => sim::structure::on_part(tree, stock, on, false),
+            None => part_blocked(tree, &self.closed, on, stock),
+        };
         if !up {
             return Err(refusal);
         }
@@ -1226,8 +1524,7 @@ impl Engine {
             refusal,
             tested: seen.then_some(Tested::Body(on)),
         };
-        let joins = self.activities.everyone(parent).unwrap_or_default();
-        let joins = joins.iter().map(|m| m.intent).collect();
+        let joins = self.build_joins(parent);
         // Nothing sends a member off it, so its move is not waited for.
         let stood = c
             .body(on)
@@ -1243,10 +1540,9 @@ impl Engine {
     }
 
     /// #9197: crew `crew`'s set-down was refused `why`. Where that is for a body the part would come down on, and the body
-    /// is a member of the build who stands there idle, nothing else sends it off: it joined once and was told to decide
-    /// nothing. It is given the nearest place clear of the part to walk to, and the set-down is asked again on the next
-    /// pass. For anybody else there, a member at other work, asleep or holding something among them, or with no clear
-    /// place, `why` stands.
+    /// is a member of the build who stands there idle, it is sent off ([`Engine::send_off`]), and the set-down is asked
+    /// again on the next pass. For anybody else there, a member at other work, asleep or holding something among them, or
+    /// with no clear place, `why` stands.
     fn member_under_clearance(
         &self,
         tree: &Tree,
@@ -1276,28 +1572,16 @@ impl Engine {
         };
         let on = (k.ground, (f.y + h.y) / 2);
         let there = under(c, tree, on, &outline, &holders, places);
-        for i in 0..free.len() {
-            let m = free[i];
-            let idle = there.contains(&m.body)
-                && !private(tree, plan, k.board, m.soul)
-                && c.input(m.body)
-                    .is_some_and(|v| v.stance == sim::controller::Stance::Stand)
-                && c.claims(m.body)
-                    .is_some_and(|held| clearance_hands_free(tree, &self.rules, m.body, held));
-            if !idle {
-                continue;
-            }
-            let r = class_radius(c, m.body) * 1000;
-            let cut = |p: Vec3| {
-                let feet = [[-r, -r], [r, -r], [r, r], [-r, r]].map(|[x, z]| [p.x + x, p.z + z]);
-                Ok(sim::activity::carry::overlap(&outline, &feet))
-            };
-            if let Some(place) = clear_place(b, k.ground, m.body, cut)? {
-                free.swap(i, 0);
-                return Ok(vec![place]);
-            }
+        let cut = |id, p: Vec3| {
+            let r = class_radius(c, id) * 1000;
+            let feet = [[-r, -r], [r, -r], [r, r], [-r, r]].map(|[x, z]| [p.x + x, p.z + z]);
+            Ok(sim::activity::carry::overlap(&outline, &feet))
+        };
+        let there = |id| there.contains(&id);
+        match self.send_off(tree, b, (k.ground, plan, k.board), free, there, cut)? {
+            Some((_, Some(place))) => Ok(vec![place]),
+            _ => Err(why),
         }
-        Err(why)
     }
 
     /// Let a joined idle member clear a suspended part's translation before it walks.
@@ -1383,7 +1667,7 @@ impl Engine {
             && old.ground == ground
             && present(old.join)
         {
-            if matches!(self.build_waits.get(&parent), Some(BuildWait::Off { join, body, node, at })
+            if matches!(self.build_waits.get(&parent), Some(BuildWait::Off { join, body, node, at, .. })
                 if (*join, *body, *node, *at) == (old.join, old.body, old.ground, old.point))
             {
                 let key = (old.join, old.ground, old.point);
@@ -1640,6 +1924,7 @@ impl Engine {
     pub(crate) fn build_places_taken(
         &mut self,
         live: &Tree,
+        b: &crate::bodies::Bodies,
         places: &[Place],
         joins: &BTreeMap<(Id, Id), Id>,
         taken: &mut crate::bodies::Taken,
@@ -1674,6 +1959,24 @@ impl Engine {
                 return true;
             };
             if let Ok(mut tree) = self.member_tree(live) {
+                let parent = member_parent(&tree, key.0);
+                let build = parent.unwrap_or(key.0);
+                let kept = self.kept_off(&tree, b, (build, key.1), (node, at), now);
+                // #9185: a build does what needs another place meanwhile. A crew with its part has no other.
+                if parent.is_none() {
+                    let members = self.activities.members(build).unwrap_or_default();
+                    let joins = members.iter().map(|m| m.intent).collect();
+                    let off = self.stations_off.entry(key.0).or_default();
+                    off.retain(|s| (s.node, s.at) != (node, at));
+                    off.push(StationOff {
+                        body: key.1,
+                        node,
+                        at,
+                        joins,
+                        said: off_place(key.1, node, at, &kept),
+                        kept: kept.clone(),
+                    });
+                }
                 self.build_wait(
                     &mut tree,
                     key.0,
@@ -1682,12 +1985,113 @@ impl Engine {
                         body: key.1,
                         node,
                         at,
+                        kept,
                     }),
                     now,
                 );
             }
             false
         });
+    }
+
+    /// Crew `crew` of build `parent` lifts its part, or its part goes down. A lift a body holds is said on the build past
+    /// [`SETTLING_SAID`], naming the body (#9201), and is counted as a put refused for one is, in the same count (#9219,
+    /// [`crate::assembly::Assembly::stalls`]): held for that long, the world ends it, the part goes down where it was
+    /// taken up and its place is passed over until that body has moved. A lift that goes on ends the count, so one held
+    /// by whoever only goes by costs nothing. An ordinary carry is never ended here: it is no build's.
+    fn lift_waits(
+        &mut self,
+        tree: &mut Tree,
+        c: &Controller,
+        (parent, crew): (Id, Id),
+        now: Micros,
+    ) {
+        use crate::assembly::{STALLED_CLEARABLE, Stall};
+        // A lift ended already whose part cannot go down yet: its carry is still on the lift's track.
+        if let Some(kept) = self.kept_lift(tree, (parent, crew)) {
+            if kept.is_some() {
+                self.build_wait(tree, parent, kept, now);
+            }
+            return;
+        }
+        let Some(held) = self.lift_held_for(crew, now) else {
+            if self.carries.get(&crew).is_some_and(Carry::lifting)
+                && let Some(asm) = self.asm.as_mut()
+            {
+                asm.unstalled(crew);
+            }
+            return;
+        };
+        let part = self.carries.get(&crew).map_or(crew, |k| k.board);
+        let by = self.lift_held_by(crew);
+        let members = self.activities.members(parent).unwrap_or_default();
+        let member = members.iter().any(|m| Some(m.body) == by);
+        let joins = members.iter().map(|m| m.intent).collect();
+        let why = |words: &dyn Fn(String) -> String| {
+            let name = "member.lift-held";
+            match by {
+                Some(by) => crate::assembly::in_the_way(name, tree, &self.closed, by, words),
+                None => refusal(name, words("something".to_owned())).into(),
+            }
+        };
+        let (crew_id, part) = (show(crew), show(part));
+        let ended = why(&|who| {
+            let s = held / 1_000_000;
+            format!("{crew_id}'s lift of {part} was held by {who} for {s} s and is set down again")
+        });
+        let waits = why(&|who| {
+            let next = match by {
+                Some(_) if !member => format!(" Next, {who} moves away."),
+                _ => String::new(),
+            };
+            format!("{crew_id}'s lift of {part} waits for {who} to stand clear of it.{next}")
+        });
+        let cause = match by {
+            Some(_) => Stall::Body,
+            None => Stall::Unstated,
+        };
+        let goal = goal_of(tree, crew);
+        let Some(asm) = self.asm.as_mut() else { return };
+        // The part has not left where it lay, so it has no distance from its place.
+        let up = asm.stalls(crew, now, (cause, STALLED_CLEARABLE), i64::MAX, 0);
+        if up && let Some(place) = goal {
+            // As for a put (#8717 part 2): one of the build's own members is not waited for.
+            let stood = by
+                .filter(|_| !member)
+                .and_then(|id| c.body(id))
+                .map(|m| m.pose.position);
+            let tested = ended.tested;
+            asm.unstalled(crew);
+            let said = asm.skip(tree, place, ended, joins, stood, now);
+            self.end_lift(c, tree, crew, now);
+            self.build_wait(tree, parent, Some(BuildWait::Refused(said, tested)), now);
+        } else if held >= SETTLING_SAID {
+            let wait = BuildWait::Refused(waits.refusal, waits.tested);
+            self.build_wait(tree, parent, Some(wait), now);
+        }
+    }
+
+    /// What build `parent` says while its crew `crew`, its carry broken off, still holds its part (#9219): who stands
+    /// where the part would come down. None when the crew is not kept so; nothing to say while its landing is judged.
+    fn kept_lift(&self, tree: &Tree, (parent, crew): (Id, Id)) -> Option<Option<BuildWait>> {
+        let on = self.kept_from(crew)?.first().copied();
+        let part = self.carries.get(&crew).map_or(crew, |k| k.board);
+        let members = self.activities.members(parent).unwrap_or_default();
+        Some(on.map(|on| {
+            let name = replica::edit::BURIES;
+            let said = crate::assembly::in_the_way(name, tree, &self.closed, on, |who| {
+                let next = match members.iter().any(|m| m.body == on) {
+                    true => String::new(),
+                    false => format!(" Next, {who} moves away."),
+                };
+                format!(
+                    "{} still holds {}: set down here, it would come to rest on {who} or shut {who} in.{next}",
+                    show(crew),
+                    show(part)
+                )
+            });
+            BuildWait::Refused(said.refusal, said.tested)
+        }))
     }
 
     /// A refused step of build `activity` as its wait (#8717): with what it was tested against, when one of the
@@ -1700,6 +2104,10 @@ impl Engine {
                 .filter(|&a| a == activity || member_parent(tree, a) == Some(activity))
                 .find_map(|a| asm.tested(a, &r))
                 .or_else(|| asm.skipped_fact(&r))
+        });
+        let tested = tested.or_else(|| {
+            let off = self.stations_off.get(&activity)?;
+            off.iter().find(|s| s.said == r)?.kept.tested()
         });
         BuildWait::Refused(r, tested)
     }
@@ -1722,12 +2130,13 @@ impl Engine {
         if self.build_waits.get(&activity) == next.as_ref() && (next.is_some() || !kept()) {
             return;
         }
-        let (reason, tested) = match &next {
-            Some(BuildWait::Refused(r, tested)) => (r.clone(), *tested),
-            Some(BuildWait::Held(_, _, r)) => (r.clone(), None),
-            Some(BuildWait::Off { body, node, at, .. }) => (off_place(*body, *node, *at), None),
-            None => (refusal("", ""), None),
-        };
+        let said = next.as_ref().map(BuildWait::said);
+        // The same words over the same fact are not said twice, whatever holds them.
+        if said.is_some() && self.build_waits.get(&activity).map(BuildWait::said) == said {
+            self.build_waits.extend(next.map(|wait| (activity, wait)));
+            return;
+        }
+        let (reason, tested) = said.unwrap_or_else(|| (refusal("", ""), None));
         self.activities.next = tree.next();
         if self
             .activities
@@ -1751,7 +2160,7 @@ impl Engine {
         id: Id,
         r: &Refusal,
         now: Micros,
-        body_at: &dyn Fn(Id) -> Option<Vec3>,
+        c: Option<&Controller>,
     ) {
         let Ok(mut tree) = self.member_tree(live) else {
             return;
@@ -1769,7 +2178,8 @@ impl Engine {
             if let Some(asm) = self.asm.as_mut()
                 && asm.held.contains_key(&crew)
             {
-                asm.turned_back(crew, now, r.clone(), body_at);
+                let at = |body| stands_at(&tree, &self.entries, c?, body, now);
+                asm.turned_back(crew, now, r.clone(), &at);
             }
             let wait = self.refused_wait(&tree, parent, r.clone());
             self.build_wait(&mut tree, parent, Some(wait), now);
@@ -1789,8 +2199,8 @@ impl Engine {
         (c, now): (&Controller, Micros),
         plan: Id,
         kind: &Name,
-        members: &[Member],
-        free: &[&Member],
+        (members, free): (&[Member], &[&Member]),
+        avoid: &BTreeSet<(u64, Id)>,
     ) -> R<Work> {
         let missing = || refusal("member.crew-missing", "waiting for the required members");
         let roles = &self
@@ -1837,16 +2247,12 @@ impl Engine {
             .collect();
         // Who stands where each loose part would rise from where it lies, asked once a pass for the parts that come to
         // be chosen: the check its lift is held by, over the bodies near it. Those that are to lift it leave, and one
-        // walking goes by. A member with nothing in hand counts as anybody does, but for one on a floor the part itself
-        // holds (true): it is walked off, and anybody else there named, once a crew has the part (#8774).
+        // walking goes by. Whom the build itself sends off ([`Self::may_send`], #9257), and anybody on a floor the part
+        // itself holds (#8774), is seen to once a crew has the part (true).
         let in_way = |part: Id, pose: (Vec3, Quat), load: &Load| -> Option<(Id, bool)> {
-            let from = load.lying(pose).ok()?;
-            let up = (
-                Vec3::new(from.0.x, origin.y + load.carried, from.0.z),
-                from.1,
-            );
+            let way = lift_room::rise(load, pose, origin.y)?;
             let lifters = free.get(..load.crew as usize).unwrap_or(free);
-            let near: Vec<Id> = lift_room::near_rise(tree, c, ground, load, from.0)
+            let near: Vec<Id> = lift_room::near_rise(tree, c, ground, load, way[0].0)
                 .into_iter()
                 .filter(|id| {
                     !lifters.iter().any(|m| m.body == *id)
@@ -1864,18 +2270,16 @@ impl Engine {
             let points = self.slot_points();
             let places_at =
                 carry_room::places_of(tree, c, near.iter().copied(), Some(&*points), now);
-            lift_room::body_in_rise(
-                tree,
-                c,
-                ground,
-                load,
-                [from, up],
-                &places_at,
-                near.into_iter(),
-            )
-            .ok()?
-            .map(|who| (who, false))
-            .or_else(|| Some((*on.first()?, true)))
+            let (idle, near): (Vec<Id>, Vec<Id>) = near.into_iter().partition(|id| {
+                let mut idle = free.iter().skip(lifters.len());
+                idle.any(|m| m.body == *id && self.may_send(tree, c, (plan, part), m))
+            });
+            let met = |ids: Vec<Id>| {
+                lift_room::body_in_rise(tree, c, ground, load, way, &places_at, ids.into_iter())
+            };
+            let (other, idle) = (met(near).ok()?, met(idle).ok()?);
+            let sent = idle.or_else(|| on.first().copied()).map(|who| (who, true));
+            other.map(|who| (who, false)).or(sent)
         };
         let mut over: BTreeMap<Id, Option<(Id, bool)>> = BTreeMap::new();
         Self::select_candidate(&ready, |slot| {
@@ -1898,6 +2302,10 @@ impl Engine {
                     let n = tree.node(*h)?;
                     let k = plain(n.kind().as_str());
                     if n.slot().is_some() || !allowed.contains(k) || claims.contains(&n.id()) {
+                        return None;
+                    }
+                    // #9185: no part whose crew's place for it is kept off, while another part will do.
+                    if avoid.contains(&(slot, n.id())) {
                         return None;
                     }
                     let load = self.loads.get(k)?;
@@ -2643,14 +3051,139 @@ mod station_tests {
     }
 
     #[test]
-    fn blocked_place_names_the_worker_and_the_need_for_a_new_join() {
+    fn blocked_place_names_the_worker_and_that_the_ground_must_change() {
         let id = |n| Id::new(Scope([7; 16]), n).unwrap();
-        let r = off_place(id(6), id(1), Vec3::new(67_000_000, 0, -26_081_000));
+        let at = Vec3::new(67_000_000, 0, -26_081_000);
+        let kept = KeptOff {
+            by: None,
+            until: Until::Ground,
+        };
+        let r = off_place(id(6), id(1), at, &kept);
         assert_eq!(r.name, "member.place-unreachable");
         assert_eq!(
             r.detail,
-            "07:6 could not reach the working place at (67000, -26081) mm on 07:1. Next, leave and rejoin once the place is clear, or let another worker join."
+            "07:6 could not reach the working place at (67000, -26081) mm on 07:1: no ground leads there for it. The builders have nothing to do for this: the place is tried again once the ground there has changed or a member joins or leaves. Next, clear the place, or let another worker join."
         );
+    }
+
+    /// #9185: a place a body stands in the way of says who, that the builders have nothing to do, and asks nobody to
+    /// join again.
+    #[test]
+    fn a_place_a_body_stands_in_the_way_of_names_that_body_and_asks_no_builder_for_anything() {
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let at = Vec3::new(67_000_000, 0, -26_081_000);
+        let kept = |by, until| KeptOff { by, until };
+        let there = |member| {
+            Some(InTheWay {
+                body: id(9),
+                stood: at,
+                member,
+            })
+        };
+        let place = "07:6 could not reach the working place at (67000, -26081) mm on 07:1";
+        let wait = "The builders have nothing to do for this: the place is tried again";
+        for (kept, said) in [
+            (
+                kept(there(false), Until::At(0)),
+                format!(
+                    "{place}: 07:9 is in the way. {wait} once 07:9 has moved, or a minute on. Next, 07:9 moves away."
+                ),
+            ),
+            (
+                kept(there(true), Until::At(0)),
+                format!("{place}: 07:9 is in the way. {wait} once 07:9 has moved, or a minute on."),
+            ),
+            (
+                kept(there(false), Until::Ground),
+                format!(
+                    "{place}: 07:9 is in the way. {wait} once 07:9 has moved, or the ground there has changed. Next, 07:9 moves away."
+                ),
+            ),
+            (
+                kept(None, Until::At(0)),
+                format!("{place}, though the ground leads there. {wait} a minute on."),
+            ),
+        ] {
+            let r = off_place(id(6), id(1), at, &kept);
+            assert_eq!((r.name, r.detail), ("member.place-unreachable", said));
+        }
+    }
+
+    /// #9185: a place nothing leads to is tried again once the ground leads there, never by the clock; one a body is in
+    /// the way of once that body is [`crate::assembly::moved_off`] or gone, and at its time.
+    #[test]
+    fn a_kept_off_station_is_tried_again_once_the_ground_or_the_body_has_changed() {
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let at = Vec3::new(1_000_000, 0, 0);
+        let wall = KeptOff {
+            by: None,
+            until: Until::Ground,
+        };
+        assert!(!wall.changed(|| false, |_| None) && !wall.due(Micros::MAX));
+        assert!(wall.changed(|| true, |_| None));
+        let by = Some(InTheWay {
+            body: id(9),
+            stood: at,
+            member: false,
+        });
+        for until in [Until::Ground, Until::At(60)] {
+            let sat = KeptOff { by, until };
+            assert!(!sat.changed(|| false, |_| Some(at)));
+            assert!(sat.changed(|| false, |_| Some(Vec3::new(1_200_000, 0, 0))));
+            assert!(sat.changed(|| false, |_| None));
+        }
+        let stands = KeptOff {
+            by,
+            until: Until::At(60),
+        };
+        assert!(!stands.changed(|| true, |_| Some(at)));
+        assert!(!stands.due(59) && stands.due(60));
+    }
+
+    /// #9185: work that needs a kept-off place gives way to the next part, then to the next place; with nothing else to
+    /// do its reason is the build's, and once its time is up it is tried again. A place whose time is up never comes
+    /// before other work.
+    #[test]
+    fn a_kept_off_station_gives_way_to_other_work_and_is_tried_again_when_its_time_is_up() {
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let ground = id(1);
+        let v = |x: i64| Vec3::new(x, 0, 0);
+        let off = |x: i64, again: Micros| StationOff {
+            body: id(3),
+            node: ground,
+            at: v(x),
+            kept: KeptOff {
+                by: None,
+                until: Until::At(again),
+            },
+            joins: BTreeSet::new(),
+            said: refusal("member.place-unreachable", x.to_string()),
+        };
+        // Parts 11 and 12, for places 1 and 2, in that order; a part's station is at its own number.
+        let choose = |avoid: &BTreeSet<(u64, Id)>| {
+            [(1, 11), (1, 12), (2, 11), (2, 12)]
+                .into_iter()
+                .find(|&(slot, part)| !avoid.contains(&(slot, id(part))))
+                .map(|(slot, part)| {
+                    let at = i64::try_from(part).unwrap();
+                    (
+                        Some((id(part), slot)),
+                        vec![(ground, v(at), Quat::IDENTITY)],
+                    )
+                })
+                .ok_or_else(|| refusal("member.part-missing", ""))
+        };
+        let job = |off: &[StationOff], now| around_stations(off, now, choose).map(|w| w.0);
+        assert_eq!(job(&[], 0).unwrap(), Some((id(11), 1)));
+        assert_eq!(job(&[off(11, 60)], 0).unwrap(), Some((id(12), 1)));
+        assert_eq!(job(&[off(11, 60)], 60).unwrap(), Some((id(12), 1)));
+        let both = [off(11, 60), off(12, 90)];
+        let said = job(&both, 59).unwrap_err();
+        assert_eq!(
+            (said.name, said.detail.as_str()),
+            ("member.place-unreachable", "11")
+        );
+        assert_eq!(job(&both, 60).unwrap(), Some((id(11), 1)));
     }
 
     /// #9070 (R88): for each shipped part with `crew.carry_mm`, laid as it is carried, the world's build stands its
@@ -2963,6 +3496,7 @@ mod station_tests {
             y0: 0,
             y1: 600_000,
             loose: false,
+            lying: false,
         };
         let mut pieces = vec![
             wall(-1_600_000, -1_500_000, 0, 1_100_000),
@@ -3870,6 +4404,51 @@ fn an_activity_nodes_fields_each_take_their_own_number_with_the_worlds_own() {
 }
 
 #[cfg(test)]
+mod kept_lift_tests {
+    use super::*;
+    use replica::ids::Scope;
+
+    /// #9219: a crew whose held lift was ended and whose part cannot go down says on its build who stands where the part
+    /// would rest, not whose body held the lift; nothing while that landing is being judged; a crew not kept says
+    /// neither.
+    #[test]
+    fn a_crew_that_cannot_put_its_part_down_says_who_stands_where_it_would_rest() {
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let (parent, crew, under, holder) = (id(2), id(3), id(4), id(5));
+        let tree = Tree::start(id(1), Name::new("souls:place").unwrap());
+        let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
+        let rules = replica::tree::Rules {
+            kinds: BTreeMap::new(),
+            souls: BTreeSet::new(),
+            audiences: BTreeMap::new(),
+            plain: Default::default(),
+            lends: Default::default(),
+        };
+        let header = replica::effects::Header::read(&fixture).unwrap();
+        let mut e = Engine::new(header, rules, Vec::new(), Scope([8; 16]));
+        e.lift_holds.insert(crew, (0, 1, Some(holder)));
+        assert!(
+            e.kept_lift(&tree, (parent, crew)).is_none(),
+            "its lift waits"
+        );
+        e.kept.insert(crew, ("souls:lift-held", None));
+        assert!(
+            matches!(e.kept_lift(&tree, (parent, crew)), Some(None)),
+            "its landing is judged"
+        );
+        e.waiting_said.insert(crew, BTreeSet::from([under]));
+        let Some(Some(BuildWait::Refused(r, tested))) = e.kept_lift(&tree, (parent, crew)) else {
+            panic!("it says so")
+        };
+        assert_eq!(tested, Some(sim::activity::Tested::Body(under)));
+        assert_eq!(
+            r.detail,
+            "07:3 still holds 07:3: set down here, it would come to rest on 07:4 or shut 07:4 in. Next, 07:4 moves away."
+        );
+    }
+}
+
+#[cfg(test)]
 mod kept_leave_tests {
     use super::*;
     use replica::effects::{Body, Change, ChangeRec, Envelope, Rest};
@@ -4393,8 +4972,9 @@ impl Engine {
                     body,
                     node,
                     at,
+                    kept,
                 }) if *join == m.intent => {
-                    given_up = Some((*at, off_place(*body, *node, *at)));
+                    given_up = Some((*at, off_place(*body, *node, *at, kept)));
                 }
                 _ => {}
             }
@@ -4515,11 +5095,7 @@ impl Engine {
             self.led_stalls.remove(&crew);
             self.led.remove(&crew);
             let near = self.led_near.remove(&crew).flatten();
-            let joins = self
-                .activities
-                .members(parent)
-                .map(|ms| ms.iter().map(|m| m.intent).collect())
-                .unwrap_or_default();
+            let joins = self.build_joins(parent);
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             asm.settled(crew);
             asm.set_down_short(stock, now);
@@ -4686,7 +5262,7 @@ impl Engine {
                     }
                     (_, Some((_, stood))) => stood,
                     (Some(sim::activity::Tested::Body(body)), None) => {
-                        b.runner.controller.body(body).map(|m| m.pose.position)
+                        stands_at(tree, &self.entries, &b.runner.controller, body, now)
                     }
                     _ => None,
                 };
@@ -4702,7 +5278,8 @@ impl Engine {
             else {
                 return Err(r);
             };
-            let (at, face) = match hint.approach {
+            let (hint, mut across) = (hint.approach.clone(), false);
+            let (at, face) = match hint {
                 crate::assembly::Approach::Passage(w) => {
                     return Ok(Some(ApproachWalk::Passage(w, r)));
                 }
@@ -4711,17 +5288,41 @@ impl Engine {
                     (at, sim::activity::carry::yaw_toward([d.x, d.z])?)
                 }
                 crate::assembly::Approach::Feed(at, q) => {
+                    across = !crate::assembly::turned_as_seated(turn, q)?;
                     guide(self.carries.get(&crew).ok_or_else(stale)?, at, q)?
                 }
             };
             if apart(front, at) <= skills::route::AT_SPOT {
+                // #9172: a crew's walk turns its load a quarter turn at most ([`Engine::turn_of`]), so a crew that set
+                // out facing the other way arrives with it still across. It turns the load where it stands, and is
+                // led on from there.
+                if across {
+                    let axis = face
+                        .rotate(Vec3::new(1_000_000, 0, 0))
+                        .map_err(|_| invalid_station())?;
+                    let v = [axis.x, 0, axis.z].map(replica::sky::int).to_vec();
+                    act(self, Verb::Turn, BTreeMap::from([(3, Value::Array(v))]))?;
+                    if self.turning_crew(&b.runner.controller, crew) {
+                        return Ok(None);
+                    }
+                }
                 return Err(r);
             }
             (at, face)
         };
         match self.build_waits.get(&crew) {
-            Some(BuildWait::Off { join, node, at, .. })
-                if (*join, *node, *at) == (m.intent, ground, point) =>
+            // #9185: tried again once what stood in the way has moved, and a minute on while it has not.
+            Some(BuildWait::Off {
+                join,
+                node,
+                at,
+                kept,
+                ..
+            }) if (*join, *node, *at) == (m.intent, ground, point)
+                && !(kept.changed(
+                    || leads_to(b, m.body, ground, point),
+                    |id| stands_at(tree, &self.entries, &b.runner.controller, id, now),
+                ) || kept.due(now)) =>
             {
                 return Ok(None);
             }

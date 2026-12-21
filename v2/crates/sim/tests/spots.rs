@@ -779,6 +779,40 @@ fn c8_the_boxes_give_the_same_passages() {
     assert!(inside > 0 && checked > inside);
 }
 
+/// #9251: a view's passages, and the ground 1.6 m round their ends, are the same with the buildings' boxes as without
+/// them: by the test of every building for the passage itself, and for the ground by each link's own ends.
+#[test]
+fn i9251_the_boxes_give_the_same_ground_round_the_passages() {
+    use sim::walk::town::{ground_boxes, in_passage};
+    const MORE: i64 = 1_600_000;
+    let (mut t, _) = town();
+    let (all, open) = (t.buildings.clone(), t.ground);
+    let ends: Vec<_> = (all.iter().flat_map(|b| &b.links))
+        .filter(|l| l.nodes[0] != l.nodes[1])
+        .flat_map(|l| l.ends.iter().flatten().filter(|e| e.floor == open))
+        .collect();
+    let view = t.view();
+    let (mut checked, mut round) = (0, 0);
+    for r in ground_boxes(&all, open).iter().flatten() {
+        for x in ((r[0] - 3_000_000)..=(r[2] + 3_000_000)).step_by(100_000) {
+            for z in ((r[1] - 3_000_000)..=(r[3] + 3_000_000)).step_by(100_000) {
+                let p = Vec3::new(x, 0, z);
+                let full = in_passage(&all, &[], open, open, p);
+                assert_eq!(view.in_passage(open, p), full, "at {p:?}");
+                let near = ends
+                    .iter()
+                    .any(|e| sim::spots::to_segment(p, e.a, e.b) < sim::spots::CLEAR + MORE);
+                let ground = view.in_passage_by(open, p, MORE);
+                assert_eq!(ground, full || near, "round it at {p:?}");
+                checked += 1;
+                round += usize::from(ground && !full);
+            }
+        }
+    }
+    println!("#9251: {checked} points, {round} on the ground round a passage");
+    assert!(round > 0 && checked > round);
+}
+
 /// #5003's Eden audit: a doorway's passage is its ends' and its line's, not a disc of its width. A point at an end, on
 /// the room's side, is in the passage and at the doorway's mouth; one between the ends is in the doorway, no mouth; and
 /// one 1.5 m out past an end is in neither, though the doorway be 11.6 m wide (a market pavilion's open side, whose

@@ -10,7 +10,9 @@ use replica::ids::{Id, Scope};
 use replica::kinds::sizes::Size;
 use replica::pose::{ControllerInput, Vec3};
 use replica::time::Micros;
-use skills::route::{AT_SPOT, DETOUR_AFTER, Leg, ON_SPOT, ROOM, Route, SLACK, STANDING};
+use skills::route::{
+    AT_SPOT, DETOUR_AFTER, Leg, ON_SPOT, QUEUE_GROUND, ROOM, Route, SLACK, STANDING,
+};
 
 const TICK: Micros = 50_000;
 const SPEED: i64 = 1_400_000;
@@ -32,6 +34,12 @@ struct Ground {
     second: Option<Near>,
     apart: Option<i64>,
     width: i64,
+    /// Where the ground ends behind the walk.
+    wall: i64,
+    /// Where a link ends on this ground, if one does (#9251).
+    link: Option<Vec3>,
+    /// How many times the walk has asked whether a point is in the way of it.
+    asked: std::cell::Cell<usize>,
     fields: BTreeMap<u64, Value>,
     now: Micros,
 }
@@ -49,6 +57,9 @@ impl Ground {
             },
             apart,
             width: i64::MAX,
+            wall: i64::MIN,
+            link: None,
+            asked: std::cell::Cell::new(0),
             fields: BTreeMap::new(),
             now: 0,
         }
@@ -74,7 +85,7 @@ impl Host for Ground {
     fn ask(&self, q: &Ask) -> Option<Answer> {
         match q {
             Ask::Toward { to, .. } => Some(Answer::Point(Vec3::new(
-                to.x,
+                to.x.max(self.wall),
                 0,
                 to.z.clamp(-self.width, self.width),
             ))),
@@ -91,6 +102,10 @@ impl Host for Ground {
         assert!(other == self.other.id || self.second.is_some_and(|n| n.id == other));
         self.apart
     }
+    fn in_passage(&self, at: Vec3, more: i64) -> bool {
+        self.asked.set(self.asked.get() + 1);
+        self.link.is_some_and(|l| gap(at, l) < 700_000 + more)
+    }
     fn set_timer(&mut self, _: Micros, _: Name) -> Id {
         unreachable!()
     }
@@ -101,7 +116,7 @@ impl Host for Ground {
     fn step_position(&self, input: ControllerInput, dt: Micros) -> Option<Vec3> {
         let v = input.velocity;
         Some(Vec3::new(
-            self.at.x + v.x * dt / 1_000_000,
+            (self.at.x + v.x * dt / 1_000_000).max(self.wall),
             0,
             (self.at.z + v.z * dt / 1_000_000).clamp(-self.width, self.width),
         ))
@@ -327,4 +342,112 @@ fn a_place_beyond_a_narrow_gap_is_approached_from_the_open_side() {
         assert!(gap(g.at, goal) <= ON_SPOT, "{:?}", g.at);
         assert!(!g.fields.contains_key(&F_SHORT));
     }
+}
+
+/// #9251: a body at rest shuts the only way, 1.7 m short of the goal. Away from any link the walk ends there, as near as
+/// the crowd allows. On the ground where those stand who wait for a link it does not: it would shut in whoever is let in
+/// next.
+#[test]
+fn i9251_the_crowd_ends_no_walk_short_where_a_links_queue_stands() {
+    let min = Size::Standard.apart_mm(Size::Standard) * 1000;
+    for (link, short) in [
+        (None, true),
+        (Some(x(-1_000_000)), false),
+        (Some(x(-6_000_000)), true),
+    ] {
+        let mut route = sent(x(2_800_000));
+        let mut g = Ground::new(1, x(0), x(1_100_000), Some(min));
+        (g.width, g.link) = (50_000, link);
+        let mut end = Progress::Going;
+        for _ in 0..240 {
+            end = route.step(&mut g);
+            if end != Progress::Going {
+                break;
+            }
+            g.now += TICK;
+        }
+        let ended = end == Progress::Done && g.fields.contains_key(&F_SHORT);
+        assert_eq!(ended, short, "{link:?}: {end:?} at {:?}", g.at);
+    }
+}
+
+/// #9251: its goal taken by a body at rest, on it or 300 mm short of it on the walk's side, a walk ends beside that body
+/// where a link's queue stands too, outside its room, however large the two are.
+#[test]
+fn i9251_a_walk_whose_goal_is_taken_ends_beside_it_at_a_link_too() {
+    for size in [Size::Standard, Size::Medium, Size::Large] {
+        let min = size.apart_mm(size) * 1000;
+        let goal = x(2_600_000);
+        for (off, spot_within) in [
+            (0, ON_SPOT),
+            (0, AT_SPOT),
+            (300_000, AT_SPOT),
+            (300_000, ON_SPOT),
+        ] {
+            let mut route = sent(goal);
+            route.spot_within = spot_within;
+            let mut g = Ground::new(1, x(-1_000_000), x(goal.x - off), Some(min));
+            // The goal lies just beyond the queue's ground, the walk's end on it.
+            (g.width, g.link) = (50_000, Some(x(0)));
+            let mut end = Progress::Going;
+            for _ in 0..400 {
+                end = route.step(&mut g);
+                if end != Progress::Going {
+                    break;
+                }
+                g.now += TICK;
+            }
+            let what = format!("{size:?}, {off} um off, {spot_within}: at {:?}", g.at);
+            assert_eq!(end, Progress::Done, "{what}");
+            assert!(g.fields.contains_key(&F_SHORT), "{what}");
+            assert!(gap(g.at, g.other.position) >= min - 20_000, "{what}");
+            assert!(g.in_passage(g.at, QUEUE_GROUND), "{what}");
+        }
+    }
+}
+
+/// #9251: held in the way of a link by a body at rest it cannot pass, with nowhere clear to go, its goal clear of it: a
+/// walk never ends there, stepping back or not, for the 25 s the world's ladder has to end its order by name. It looks
+/// for room now and then, not at every tick.
+#[test]
+fn i9251_a_walk_held_in_a_links_way_never_ends_there_stepping_back() {
+    let min = Size::Standard.apart_mm(Size::Standard) * 1000;
+    let mut wrong = Vec::new();
+    // Where it stands, and its goal: on the queue's ground, beyond it within 3 m, and farther.
+    for at in [200_000, 500_000] {
+        for (goal, spot) in [2_100_000, 2_800_000, 5_000_000]
+            .into_iter()
+            .flat_map(|g| [(g, false), (g, true)])
+        {
+            let mut route = sent(x(goal));
+            route.spot_within = AT_SPOT;
+            if !spot {
+                route = Route::new(std::mem::take(&mut route.legs), SPEED, TICK);
+            }
+            let mut g = Ground::new(1, x(at), x(950_000), Some(min));
+            (g.width, g.link) = (0, Some(x(0)));
+            g.wall = 100_000;
+            let what = format!("from {at} to {goal}, its own spot {spot}");
+            let mut ticks = 0;
+            while ticks < 500 {
+                ticks += 1;
+                let end = route.step(&mut g);
+                if end != Progress::Going {
+                    if g.in_passage(g.at, 0) {
+                        wrong.push(format!(
+                            "{what}: {end:?} in the way, {:?}, tick {ticks}",
+                            g.at
+                        ));
+                    }
+                    break;
+                }
+                g.now += TICK;
+            }
+            let asked = g.asked.get() / ticks;
+            if asked > 45 {
+                wrong.push(format!("{what}: {asked} asks a tick"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

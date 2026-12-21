@@ -10473,10 +10473,12 @@ fn apart_mm(a: Vec3, b: Vec3) -> i64 {
     ((i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() / 1000) as i64
 }
 
-/// A frame a creator places live stands on its two posts, as a seeded one does (its import's solids, one box a post),
-/// not on one box its whole width: a Soul walks through it, between the posts, to its middle and out the other side.
+/// A frame a creator places live on the open ground lies on its face, as a load comes to rest, 2.4 m long and no higher
+/// than a stride. A Soul sent straight across its middle, over a panel 1.07 m wide, walks round its end instead and
+/// arrives (#8555). (It never stood here since a load placed is laid; between a standing frame's posts there is no way:
+/// its braces are solid, #8319.)
 #[test]
-fn a_soul_walks_between_the_posts_of_a_live_placed_frame() {
+fn a_soul_walks_round_the_end_of_a_live_placed_frame_that_lies() {
     let d = scratch("liveposts");
     let (facts, _) = yard_world(&d);
     let w = seed_entries(&d, &facts, 1, (52, -20), Some(&d.join("entries")));
@@ -10510,20 +10512,21 @@ fn a_soul_walks_between_the_posts_of_a_live_placed_frame() {
     let frame = got.names[&1];
     let (copy, _) = served_copy(&w);
     let t = copy.tree();
-    let solids = t
-        .node(t.handle(frame).unwrap())
-        .unwrap()
-        .fields()
-        .get(&12)
-        .cloned();
+    let lies =
+        sim::ground::scene::xform_to(t, t.handle(frame).unwrap(), t.handle(w.ground).unwrap())
+            .unwrap();
     drop(copy);
-    println!("the live-placed frame's solids: {solids:?}");
+    let up = lies.rot.rotate(Vec3::new(0, M, 0)).unwrap();
+    println!("the live-placed frame at {lies:?}, its posts along {up:?}");
+    assert!(
+        up.y.abs() < M / 100 && up.x.abs() > M * 99 / 100,
+        "the frame lies, its posts along x: {up:?}"
+    );
     let mut hand = Hand::new(&socket, &w, w.souls[0]);
-    // To 3 m in front of the frame, then straight through it to 3 m behind: its way crosses the frame's line between
-    // the posts (572 mm either side of its middle, 38 mm thick), not round an end of one box 1219 mm wide.
+    // To 3 m in front of the frame, then to 3 m behind it: its way crosses the frame's line past an end of it.
     for (at, what) in [
         (v3(x, 0, z - 3_000_000), "in front of the frame"),
-        (v3(x, 0, z + 3_000_000), "through it, out behind"),
+        (v3(x, 0, z + 3_000_000), "round it, out behind"),
     ] {
         hand.walk_to(w.ground, at);
         let end = socket_end(&mut hand.s);
@@ -10552,10 +10555,23 @@ fn a_soul_walks_between_the_posts_of_a_live_placed_frame() {
         (crossed - x) / 1000
     );
     assert!(
-        (crossed - x).abs() < 572_000 - 38_000,
-        "between the posts: {} mm from the middle",
+        (1_219_000..1_800_000).contains(&(crossed - x).abs()),
+        "round the near end: {} mm from the middle",
         (crossed - x) / 1000
     );
+    // All the way, not at that crossing alone: never over the frame, 2.438 by 1.067 m.
+    let over = way
+        .windows(2)
+        .flat_map(|p| {
+            (0..=50).map(|k| {
+                [
+                    p[0].x + (p[1].x - p[0].x) * k / 50,
+                    p[0].z + (p[1].z - p[0].z) * k / 50,
+                ]
+            })
+        })
+        .find(|p| (p[0] - x).abs() < 1_219_000 && (p[1] - z).abs() < 533_000);
+    assert_eq!(over, None, "the Soul's way goes over the frame");
     let p = body_at(&w, body);
     assert!(p.z > z + 2_500_000, "out behind the frame: {p:?}");
 }

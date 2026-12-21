@@ -52,6 +52,8 @@ enum Stock {
     Off(i64, usize),
     /// Laid out from the plan by `tools/playtest/rack-bay/layout-stock.mjs`.
     FromPlan,
+    /// Where the fixture lists it, but for this place's piece, this many mm from the plan.
+    But(&'static str, i64, i64),
 }
 
 struct Variant {
@@ -71,8 +73,6 @@ struct Variant {
     /// A Soul that never joins waits at the first point (mm from the plan). Once a crew has lifted this part, it walks
     /// to the second, into that crew's way, stays there for a minute and goes (#9242).
     walks_in: Option<(&'static str, [(i64, i64); 2])>,
-    /// One piece of the stock lies here (mm from the plan), not where the plan's fixture lists it.
-    lies: Option<(&'static str, (i64, i64))>,
     /// A Soul that never joins stands where a carrier must. It moves off once the world has said for 15 s why it waits.
     bystander: bool,
 }
@@ -86,7 +86,6 @@ const PLAIN: Variant = Variant {
     change: false,
     stranger: None,
     walks_in: None,
-    lies: None,
     bystander: false,
 };
 
@@ -227,14 +226,14 @@ fn variant_shade_somebody_walks_into_a_rails_way_for_a_minute() {
     let v = Variant {
         plan: SHADE,
         walks_in: Some(("rail_l", [(-1_800, 3_500), (-1_800, 963)])),
-        lies: Some(("rail_l", (-5_000, 0))),
+        stock: Stock::But("rail_l", -5_000, 0),
         ..PLAIN
     };
     run("the shade, somebody in the way", "vs11", v);
 }
 
 #[test]
-#[ignore = "gap: #9185"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_7_a_bystander_stands_where_a_carrier_must() {
     let bystander = true;
     run("bystander", "v7", Variant { bystander, ..PLAIN });
@@ -273,14 +272,31 @@ fn variant_shade_one_leaves_while_carrying_and_a_fifth_joins() {
 /// The shade's stock laid out as a site list lays it: its bents lie on the ground and are raised (#9133), where the
 /// listed stock stands them up.
 #[test]
-#[ignore = "gap: #9172"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_shade_from_stock_laid_out_from_the_plan() {
+    shade_from_plan("vl");
+}
+
+pub(super) fn shade_from_plan(tag: &str) {
     let v = Variant {
         plan: SHADE,
         stock: Stock::FromPlan,
         ..PLAIN
     };
-    run("the shade, stock from the plan", "vl", v);
+    run("the shade, stock from the plan", tag, v);
+}
+
+/// #9172: the shade's cloth lies behind it, so that its crew brings it in along the line it is fed on: two of them walk on
+/// under the frames, between their posts.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_shade_its_cloth_lies_behind_it() {
+    let v = Variant {
+        plan: SHADE,
+        stock: Stock::But("cloth", 0, 6000),
+        ..PLAIN
+    };
+    run("the shade, its cloth behind it", "vb", v);
 }
 
 /// What came of somebody walking into a crew's way (#9242), in ticks of the world.
@@ -571,9 +587,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             (r.1, r.2) = (r.1 + dx, r.2 + dz);
         }
     }
-    if let Some((part, (dx, dz))) = v.lies {
-        let r = rows.iter_mut().find(|r| r.0 == part).expect("the piece");
-        (r.1, r.2) = (dx, dz);
+    if let Stock::But(place, dx, dz) = v.stock {
+        let row = rows.iter_mut().find(|r| r.0 == place).expect("its place");
+        (row.1, row.2) = (dx, dz);
     }
     assert_eq!(rows.iter().map(|r| &r.0).collect::<BTreeSet<_>>().len(), n);
     eprintln!("{name}: stock {rows:?}");

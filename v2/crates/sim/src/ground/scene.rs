@@ -114,6 +114,9 @@ pub struct Solid {
     /// A box of a thing whose kind can be carried (#5916), as its kind's record says at each read
     /// ([`replica::kinds::defined::carried_of`], #5983): never a top a body stands on.
     pub loose: bool,
+    /// A loose one that rides no slot: it lies by itself, where a hand put it down (#8555). A part seated in what is
+    /// built is no such thing, however low.
+    pub lying: bool,
 }
 
 /// A doorway at this node: the link, its centre, a metre along its wall (`along`) and through it (`across`), its
@@ -1401,6 +1404,7 @@ fn solids_with_tops(
         return Ok(());
     }
     let loose = replica::kinds::defined::carried_of(tree, node.kind().as_str(), fields);
+    let lying = loose && node.slot().is_none();
     out.extend(
         replica::kinds::solid::now(fields, x.pos, x.rot)?
             .into_iter()
@@ -1409,6 +1413,7 @@ fn solids_with_tops(
                 y0: b.y0,
                 y1: b.y1,
                 loose,
+                lying,
             }),
     );
     if let Some(tops) = tops.as_deref_mut() {
@@ -1420,6 +1425,7 @@ fn solids_with_tops(
                     y0: b.y0,
                     y1: b.y1,
                     loose,
+                    lying,
                 }),
         );
     }
@@ -1439,6 +1445,7 @@ fn solids_with_tops(
             y0: y0 + lift,
             y1: y1 + lift,
             loose,
+            lying,
         };
         if let Some(tops) = tops {
             tops.push(infill.clone());
