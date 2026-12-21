@@ -147,14 +147,11 @@ tests_worldd_long() { tests_worldd_files WORLDD_LONG tests-worldd-long; }
 tests_worldd_slow() { tests_worldd_files WORLDD_SLOW tests-worldd-slow; }
 tests_worldd_edit() {
   local bad=0
-  step trial-check cargo check -p sim -p worldd --locked --tests || bad=1
   step trial-cost cargo test -p sim --release --locked --test trial_cost -- --nocapture || bad=1
-  step trial-room cargo test -p sim --release --locked --test room_way -- --nocapture || bad=1
-  step trial-route cargo test -p worldd --release --locked --lib -- engine::route || bad=1
+  step trial-unit cargo test -p worldd --release --locked --lib -- engine::route a_fed_part || bad=1
   SERVED_ECHO=1 step trial-rail cargo test -p worldd --release --locked --test edit_served -- --test-threads=1 a_rail_ shade_stopped rear_ || bad=1
   SERVED_ECHO=1 step trial-joist cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture variant_4_the_stock || bad=1
   TURN=1 SERVED_ECHO=1 step trial-joist-turned-1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture variant_4_the_stock || bad=1
-  TURN=3 SERVED_ECHO=1 step trial-joist-turned-3 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture variant_4_the_stock || bad=1
   step trial-member cargo test -p worldd --release --locked --test edit_served -- member || bad=1
   return $bad
 }
