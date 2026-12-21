@@ -4262,6 +4262,48 @@ mod on_its_own_floor {
         }
     }
 
+    /// A shelf one micrometre above the recorded underside still counts.
+    /// Farther in, going down would increase penetration, unlike leaving
+    /// the floor-to-ceiling wall below (#8766).
+    #[test]
+    fn i9306_a_release_never_descends_through_a_shelf_it_already_touches() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let ground = im.nodes[HIGH];
+        let fixed = Fixed::of(&im.tree, ground).unwrap();
+        let transfer = Id::new(im.nodes["world"].scope(), 999_998).unwrap();
+        for (x, depth, can_rest) in [
+            (3 * M, 1, true),
+            (3 * M, 20_000, false),
+            (3 * M + 400_000, 1, false),
+        ] {
+            let h = 300_000 - depth;
+            let (f, b) = crew(true, x, UP, 3 * M);
+            let mut board = held(&im, HIGH, true, [x, UP, 3 * M]);
+            let (_, mut p, turn) = board.track.pop().unwrap();
+            p.y = UP + h;
+            let here = Some(((p, turn), Some(UP)));
+            assert_eq!(
+                board.release_borne(&fixed, here),
+                can_rest,
+                "x={x} depth={depth}"
+            );
+            if can_rest {
+                let mut recovered = board.planning_copy();
+                recovered
+                    .release(&im.tree, 2, ground, here, "souls:world-restarted")
+                    .unwrap();
+                assert_eq!(recovered.hoist.unwrap().rest.1.y, UP + 300_000);
+            }
+            board.load.carried = h;
+            let result = board.set_down(&im.tree, 2, ground, f, b, None, transfer);
+            assert_eq!(result.is_ok(), can_rest, "x={x} depth={depth}: {result:?}");
+            assert_eq!(
+                board.hoist.map(|h| h.rest.1.y),
+                can_rest.then_some(UP + 300_000)
+            );
+        }
+    }
+
     /// A carry that stands in a wall (main let one through upstairs; the world then restarted, or the carry is found
     /// there): its first step reads what it stands in, so it may come out of the wall and never go deeper, and it may
     /// be set down where it is.
