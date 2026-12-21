@@ -164,12 +164,6 @@ function segmentDistance(q, a, b) {
   return Math.hypot(...[0, 1, 2].map(i => v[i] - u[i] * t));
 }
 
-/** #9130: `looks.shape.faces`, each a flat face that shows words. `shows` is one of the entry's own text fields, or
- *  `{"link", "field", "else"}`: text field `field` of the thing at the end of this thing's own link `link` (a display
- *  that follows a source), and, while it follows nothing, its own text field `else`. Nothing is copied: the words are
- *  kept once, on the source, and who changes them is the source's forms. A display's own words are never written
- *  while it follows: each form that sets `else` to words needs the link unlinked, so a viewer the source is hidden
- *  from (who is shown no link) sees the face off, never old words. */
 /** #8654: a face that draws a live board from a template (`shows: {"board": {...}}`): whose turn it is, rows of words
  *  and number, a list of a link's holders. It reads only fields and links of this entry whose audience is everyone, so
  *  what is kept from some (a hand of cards) can never be drawn; its words are keys of the text table. */
@@ -221,6 +215,12 @@ function board(b, p, state, links, text, err) {
   }
 }
 
+/** #9130: `looks.shape.faces`, each a flat face that shows words. `shows` is one of the entry's own text fields, or
+ *  `{"link", "field", "else"}`: text field `field` of the thing at the end of this thing's own link `link` (a display
+ *  that follows a source), and, while it follows nothing, its own text field `else`. Nothing is copied: the words are
+ *  kept once, on the source, and who changes them is the source's forms. A display's own words are never written
+ *  while it follows: each form that sets `else` to words needs the link unlinked, so a viewer the source is hidden
+ *  from (who is shown no link) sees the face off, never old words. */
 function faces(entry, state, links, forms, err) {
   const list = entry.looks?.shape?.faces;
   if (list === undefined) return;

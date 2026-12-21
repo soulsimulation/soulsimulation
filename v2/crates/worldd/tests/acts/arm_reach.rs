@@ -668,7 +668,7 @@ fn ringed_close() -> Result<Bodies, replica::effects::Refusal> {
 }
 
 /// A refusal's words in an answer frame (its field 8).
-fn words_in(frame: &[u8]) -> String {
+pub(crate) fn words_in(frame: &[u8]) -> String {
     let Ok(Value::Map(m)) = decode(frame).map(|d| d.value) else {
         return String::new();
     };

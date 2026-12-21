@@ -74,6 +74,11 @@ put sent again goes on with that search. A build's crew that was refused after a
 it stands where it was, and the search itself is made again only when its place, the ground, the boxes about the place or
 its carriers changed. A restart begins the search again and ends at the same answer.
 
+Where no place has a straight way from where the crew stands, and the part cannot be fed in from either end, the crew of a
+build comes round (#9202): the same search goes over the places once more and takes the first whose last metre is clear,
+straight on toward the part's place. The crew is sent to where that metre begins, by its ordinary walk, and from there the
+place has a straight way like any other. A Soul's own put is still told only of a place with a straight way to it.
+
 ## Restart and recovery
 
 Restart must preserve identities, valid support, bodies, geometry/map agreement, pending authority and
