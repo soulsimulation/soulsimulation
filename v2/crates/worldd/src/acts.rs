@@ -7558,6 +7558,7 @@ impl Acts {
                 let run = forms.run_of(body).unwrap_or(0);
                 watch.walk(body, [run, step as u64]);
                 trodden(&mut came, body, run, node, here);
+                if tick % 40 == 0 && tick <= 1000 { eprintln!("#9248 t{tick} {} here {here:?} aim {aim:?} to {to:?} made {}", body.counter(), made_way.contains(&(body, step))); }
                 if !watch.seen(body, here, aim, to, now) {
                     continue;
                 }
