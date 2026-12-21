@@ -3,14 +3,16 @@
 
 use std::collections::BTreeMap;
 
-use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
+use replica::effects::{
+    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest, TransferRec,
+};
 use replica::encode::{Name, Value, decode};
 use replica::ids::{Hash, Id, Purpose, Scope as IdScope};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::views::Level;
 use replica::world_model::Audience;
 
-use super::NAMED_MOST;
+use super::{NAMED_MOST, Private};
 use crate::views::subscription::{Hub, Kind, Request, Scope};
 
 const M: i64 = 1_000_000;
@@ -450,6 +452,115 @@ fn a_public_thing_in_a_private_room_is_not_told_nor_is_the_room_near() {
     assert!(
         w.notices(near).is_empty(),
         "no notice tells of the private room"
+    );
+}
+
+/// The world's own entry of transfer record `t`.
+fn transfer(w: &mut World, t: TransferRec) -> Effect {
+    let mut e = w.effect(Actor::World, Cause::World, Audience::Everyone, Vec::new());
+    e.body = Body::Transfer(t);
+    e
+}
+
+/// `node` leaves for `x` on node `to`, by transfer `t`.
+fn leave(t: Id, node: Id, to: Id, x: i64) -> TransferRec {
+    TransferRec::Leave {
+        transfer: t,
+        node,
+        lineage: IdScope([0x88; 16]),
+        zone: id(1),
+        pose: on(to, x),
+    }
+}
+
+/// #9105: a refused arrival puts a thing back where it was. One that left a private room is under it again, so a
+/// creator's removal of it is not told; one that would have gone into the room is in the open again, and is.
+#[test]
+fn a_thing_whose_arrival_was_refused_is_private_again_only_where_it_was() {
+    let mut w = World::new(Hub::new());
+    let near = w.body(id(10), 0);
+    let (room, light, chair) = (id(50), id(51), id(52));
+    let made = |node, kind: &str, parent, audience| Change::Create {
+        node,
+        kind: pinned(kind),
+        pose: on(parent, 3 * M),
+        audience,
+        fields: BTreeMap::new(),
+    };
+    let private = Audience::Of(id(77));
+    for (audience, change) in [
+        (private, made(room, "n8824:room", id(1), private)),
+        (
+            Audience::Everyone,
+            made(light, "n8824:light", room, Audience::Everyone),
+        ),
+        (
+            Audience::Everyone,
+            made(chair, "n8824:chair", id(1), Audience::Everyone),
+        ),
+    ] {
+        let e = w.effect(Actor::World, Cause::World, audience, vec![change]);
+        w.tick(vec![e]);
+    }
+    for (t, node, to) in [(id(60), light, id(1)), (id(61), chair, room)] {
+        let out = transfer(&mut w, leave(t, node, to, 4 * M));
+        w.tick(vec![out]);
+        let back = TransferRec::Return {
+            transfer: t,
+            reason: Name::new("n9105:full").unwrap(),
+        };
+        let back = transfer(&mut w, back);
+        w.tick(vec![back]);
+    }
+    assert!(w.notices(near).is_empty(), "no creator has done anything");
+    let mut removed = |n: u64, node: Id| {
+        w.edit(
+            intent(n),
+            vec![(Audience::Everyone, vec![Change::Remove { node }])],
+        );
+        w.notices(near)
+            .iter()
+            .flat_map(|m| ids(m, 6))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(removed(1, light), vec![], "back in the private room");
+    assert_eq!(removed(2, chair), vec![chair], "back in the open");
+}
+
+/// #9105: a departure the other zone confirms frees what is kept of the thing and of all it holds.
+#[test]
+fn a_confirmed_departure_lets_go_of_the_subtree() {
+    let mut w = World::new(Hub::new());
+    let (cart, crate_, jar, t) = (id(50), id(51), id(52), id(60));
+    let private = Audience::Of(id(77));
+    let made = |node, parent, audience| Change::Create {
+        node,
+        kind: pinned("n8824:thing"),
+        pose: on(parent, M),
+        audience,
+        fields: BTreeMap::new(),
+    };
+    let mut p = Private::default();
+    let e = w.effect(
+        Actor::World,
+        Cause::World,
+        Audience::Everyone,
+        vec![
+            made(cart, id(1), Audience::Everyone),
+            made(crate_, cart, Audience::Everyone),
+            made(jar, crate_, private),
+        ],
+    );
+    p.apply(&e);
+    p.apply(&transfer(&mut w, leave(t, cart, id(2), M)));
+    assert!(p.hides(jar) && p.parent.len() == 3, "in flight, kept");
+    p.apply(&transfer(&mut w, TransferRec::Settle { transfer: t }));
+    assert!(
+        p.private.is_empty()
+            && p.parent.is_empty()
+            && p.children.is_empty()
+            && p.transfers.is_empty(),
+        "nothing kept of it"
     );
 }
 
