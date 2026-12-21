@@ -81,7 +81,9 @@ The check (`Scene::check`) refuses, group by group: `group-no-leave-rule`, `grou
 **Walking hand in hand (0.135 R1)** is `pair-side-by-side` for a hold of two: the first member to walk leads, and the
 other walks to its place, the width of the kind's two stands to the side it stood on, square to the way the leader
 last walked, by its own `souls:follow` order with a place beside (`skills::close::Follow::beside`). The place is a
-target: a walker more than 1.5 m from it for 2 s lets go (`souls:follow-lost-place`). Its leave rule is the hold's:
+target: a walker more than 1.5 m from it for 2 s lets go (`souls:follow-lost-place`). When the leader goes through a
+doorway or up a stair onto another floor, the world walks the other after it by a planned walk, as it walks a follower
+along a trail (#7183), and the place is kept again on that floor (#9121). Its leave rule is the hold's:
 either member's leave, the other's own walk or act, or a restart (moves are not stored) ends it for both.
 
 **Carrying together** is `carried-load` with every carrier a walker: when a lifted carry's front walks, it leads,
@@ -129,6 +131,15 @@ is not done yet, nor is a crew taking a part out of its place on a floor (`crew-
 step would stand it, whatever node it stands on, and the bodies round it, those on its floor and those on another
 node within 1.5 m of its carriers' level (just inside a doorway), each carried into that frame. Positions written on
 two nodes are never compared as they are written.
+
+**Handover (#9123).** At the tick every one of a carry's carriers (its ends and its sides) stands on another floor
+than the one it works on, the carry is handed over to that floor: its track, the place it was last stopped at, its way
+and the outlines it began in are said in the new floor's frame in one transform, so nothing moves in the world; what it
+keeps from its carriers (span, sides' places, the hold off them) is no frame's and stays. The floor is kept on its node
+at once, so a set-down, a break-off and a restart land on that floor. Not while the node is on a lift's or a
+set-down's track. A member's step onto another floor is one the joint may take (a floor that stays put, level with the
+crew within 0.25 m), but the door stays held (`souls:crew-held-up`) until a crew's other members can follow through
+it (#9177): until then no served crew is split, and none is handed over.
 A load a restart set down (#5665) leaves no walk running: the front's walk, sent again by its gateway after the
 restart, is refused (`in-a-crew` while the load goes down, `crew.load-set-down` once it is down), each saying the load
 was set down by the world, with `try: activity:leave <crew>`; the crew's own next lift, take, put or set-down ends that.
