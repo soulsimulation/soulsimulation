@@ -151,6 +151,14 @@ fn a_build_goes_on_when_a_bystander_leaves_a_builders_station() {
     station_kept("station-goes", DECK, "sheet_1_2", true, 0);
 }
 
+/// #9185: a Soul sits on a stool that stands where a carrier must stand, so the ground itself leads nowhere there. The
+/// build names the sitter and asks nobody to join again. The sitter gets up and goes, the stool is taken away, and the
+/// build finishes with the joins it had.
+#[test]
+fn a_build_goes_on_when_a_sitter_and_its_stool_are_gone_from_a_builders_station() {
+    station_kept("station-stool", DECK, "sheet_1_2", true, 0);
+}
+
 /// #9185: the same Soul never leaves: the deck is built but for the place that needs that station.
 #[test]
 fn a_build_fills_every_other_place_while_a_bystander_stays_on_a_station() {
@@ -1398,6 +1406,8 @@ struct Building {
     _server: Served,
     site: Id,
     parent: Id,
+    socket: PathBuf,
+    author: (Id, Actor),
     /// The Soul who opened the build and is no member of it.
     opener: Hand,
     _crew: [Hand; 4],
@@ -1411,7 +1421,7 @@ fn building(
     (file, slots): (&str, &[(String, json::Value)]),
     change: impl FnOnce(&Path),
     preset: Option<&str>,
-    before: impl FnOnce(&Seeded, &BTreeMap<String, Id>, &mut Hand),
+    before: impl FnOnce(&Seeded, &BTreeMap<String, Id>, &mut Hand, &dyn Fn(&[Op])),
 ) -> Building {
     use std::fs;
     let d = scratch(tag);
@@ -1478,7 +1488,9 @@ fn building(
     let got = opener.act("activity:propose", site, BTreeMap::from([(1, pin)]));
     assert_eq!(got.kind, 1, "{got:?}");
     let parent = created_by(&w, &got.entries, "mars:carry_activity@");
-    before(&w, &stock, &mut opener);
+    before(&w, &stock, &mut opener, &|ops| {
+        edit_more(&w, &socket, author, ops);
+    });
     let mut crew = [0, 1, 2, 3].map(|n| Hand::new(&socket, &w, w.souls[n]));
     for hand in &mut crew {
         hand.send("activity:join", parent, BTreeMap::new());
@@ -1491,15 +1503,27 @@ fn building(
         _server: server,
         site,
         parent,
+        socket,
+        author,
         opener,
         _crew: crew,
     }
 }
 
+/// The stool in the world, if there is one.
+fn stool_in(w: &Seeded) -> Option<Id> {
+    let nodes = served_copy(w).0.tree().to_state().nodes;
+    let mut stools = nodes
+        .into_iter()
+        .filter(|(_, n)| n.kind.as_str().starts_with("eden:stool@"));
+    stools.next().map(|(id, _)| id)
+}
+
 /// #9185: a Soul who is no member of the build stands at one end of loose part `label`, where a carrier of it must
 /// stand. The build says so and names that Soul, asks nobody to join again, and goes on with what needs another place.
 /// `goes`: the Soul walks off 15 s after it was first named, and the build finishes. Else it never does: every place but
-/// `short` of them is filled, the build still names it, and the place is tried again about once a minute.
+/// `short` of them is filled, the build still names it, and the place is tried again about once a minute. With a `tag`
+/// that ends in `-stool` it sits there on a stool, which is taken away once it has gone.
 pub(super) fn station_kept(
     tag: &str,
     (file, hash): (&str, &str),
@@ -1510,12 +1534,17 @@ pub(super) fn station_kept(
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let plan = pinned(&kinds.join(file), hash);
     let slots = plan.get("slots").unwrap().obj().unwrap();
+    let stool = tag.ends_with("-stool");
+    let with_stool = |entries: &Path| {
+        let to = entries.join("stool.json");
+        std::fs::copy(kinds.join("seating/stool.json"), to).unwrap();
+    };
     let mut b = building(
         tag,
         (file, slots),
-        |_| {},
+        with_stool,
         None,
-        |w, stock, opener| {
+        |w, stock, opener, edit| {
             let live = served_copy(w).0;
             let tree = live.tree();
             let n = tree.node(tree.handle(stock[label]).unwrap()).unwrap();
@@ -1532,6 +1561,21 @@ pub(super) fn station_kept(
             let axis = load.lies_along(pose.orientation).unwrap().unwrap();
             let [dx, dz] = Load::stand_at([0, 0], axis, [load.places()[1], 0]);
             let at = Vec3::new(middle.x + dx, 0, middle.z + dz);
+            if stool {
+                // Clear of the part's end, its front away from it, near enough to shut the working place.
+                let [dx, dz] = Load::stand_at([0, 0], axis, [load.places()[1] + 210_000, 0]);
+                let (_, rules) = served_copy(w);
+                let mut op = on_ground(w, &rules, "eden:stool", (middle.x + dx, middle.z + dz));
+                let Op::Place { at, .. } = &mut op else {
+                    unreachable!()
+                };
+                let yaw = (axis[0] as f64).atan2(axis[1] as f64).to_degrees() * 1000.0;
+                at.orientation = Quat::from_yaw_mdeg(yaw.round() as i64).unwrap();
+                edit(&[op]);
+                let got = opener.act("eden:sit", stool_in(w).unwrap(), BTreeMap::new());
+                assert_eq!(got.kind, 1, "{tag}: it sits down: {got:?}");
+                return;
+            }
             opener.walk_to(w.ground, at);
             assert_eq!(socket_end(&mut opener.s).kind, 1, "{tag}: to the station");
             let stands = body_at(w, body_of(w, opener.soul));
@@ -1541,7 +1585,7 @@ pub(super) fn station_kept(
     let (w, parent) = (&b.w, b.parent);
     let by = body_of(w, b.opener.soul);
     let stands = body_at(w, by);
-    let named = format!("{} stands in the way", replica::world_model::show(by));
+    let named = format!("{} is in the way", replica::world_model::show(by));
     let filled = || {
         let live = served_copy(w).0;
         (1..=slots.len() as u64)
@@ -1585,10 +1629,19 @@ pub(super) fn station_kept(
     if goes {
         pass(w, Duration::from_secs(15));
         assert_eq!(body_at(w, by), stands, "{tag}: nobody moved it");
+        if stool {
+            b.opener.send_to("eden:rise", None, BTreeMap::new());
+            let got = socket_end(&mut b.opener.s);
+            assert_eq!(got.kind, 1, "{tag}: it gets up: {got:?}");
+        }
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         let off = Vec3::new((x - 10_000) * 1000, 0, (z - 7_500) * 1000);
         b.opener.walk_to(w.ground, off);
         assert_eq!(socket_end(&mut b.opener.s).kind, 1);
+        if let Some(node) = stool_in(w) {
+            let node = Ref::Node(node);
+            edit_more(w, &b.socket, b.author, &[Op::Remove { node }]);
+        }
         until("the build is finished", 300, &mut || {
             filled() == slots.len()
         });
@@ -1648,7 +1701,7 @@ pub(super) fn turned_back(tag: &str, file: &str, hash: &str, part: &str, places:
         );
         std::fs::write(&part, near).unwrap();
     };
-    let b = building(tag, (file, slots), nearer, Some("tall"), |_, _, _| {});
+    let b = building(tag, (file, slots), nearer, Some("tall"), |_, _, _, _| {});
     let (w, site, parent) = (&b.w, b.site, b.parent);
 
     // The places a crew works on now.
