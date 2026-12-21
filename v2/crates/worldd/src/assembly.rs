@@ -1977,7 +1977,7 @@ impl Sought {
 }
 
 /// What a search tries, in order; how many of the tick's tries one of them counts for; and how many it leaves to another
-/// search of the same crew.
+/// search of the same crew, in every tick but the one it begins in.
 struct Tries<'a> {
     spots: &'a dyn Fn(&Sought) -> Vec<[i64; 2]>,
     weight: usize,
@@ -5871,12 +5871,13 @@ impl Assembly {
         let s = searches.get_mut(&activity)?;
         // The crew may have walked since, its places by the part the same.
         s.sought.stood = stood;
+        let leave = if same { tries.leave } else { 0 };
         while s.found.is_none() {
             let Some(&p) = s.spots.get(s.next) else {
                 s.found = Some(None);
                 break;
             };
-            if !turns.take(activity, now) || turns.left < tries.weight + tries.leave {
+            if !turns.take(activity, now) || turns.left < tries.weight + leave {
                 return None;
             }
             turns.left -= tries.weight;

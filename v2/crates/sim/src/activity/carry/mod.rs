@@ -1013,9 +1013,50 @@ impl Load {
                 i128::from(line[0]) * i128::from(d[0]) + i128::from(line[1]) * i128::from(d[1]);
             i64::try_from(dot / i128::from(len(line).max(1))).unwrap_or(0)
         };
-        let stood: Vec<i64> = sides.iter().map(|(_, at)| along_of(*at)).collect();
-        for ((who, at), k) in sides.iter().zip(pair_sides(&own, &stood)) {
-            let Some(k) = k else { continue };
+        // Which side of the line each stands on, and each grip lies on, as it is held (`grips::assign`'s measure).
+        let side_of = |at: Xz| {
+            let d = [at[0] - mid[0], at[1] - mid[1]];
+            let cross =
+                i128::from(line[0]) * i128::from(d[1]) - i128::from(line[1]) * i128::from(d[0]);
+            i64::try_from(cross / i128::from(len(line).max(1))).unwrap_or(0)
+        };
+        let held = self.held().map_err(NoLift::Refused)?;
+        let lies = |k: usize| -> i64 {
+            names
+                .get(k + 1)
+                .and_then(|g| held.1.rotate(g.at).ok())
+                .map_or(0, |p| p.z + held.0.z)
+        };
+        let own_at: Vec<(i64, i64)> = own.iter().enumerate().map(|(k, a)| (*a, lies(k))).collect();
+        let stood: Vec<(i64, i64)> = sides
+            .iter()
+            .map(|(_, at)| (along_of(*at), side_of(*at)))
+            .collect();
+        let paired = pair_sides_across(&own_at, &stood);
+        for ((who, at), k) in sides.iter().zip(paired.iter().copied()) {
+            // A side with no grip on the side it stands while one is free on the other holds nothing where it is:
+            // refused, with the place beside the free grip (a load with fewer grips than sides was refused above).
+            let Some(k) = k else {
+                let Some(free) = (0..own.len()).find(|j| !paired.contains(&Some(*j))) else {
+                    continue;
+                };
+                let sign = if own_at[free].1 < 0 { -1 } else { 1 };
+                let off = sign * (self.half_width + SIDE_REACH);
+                let to = Load::stand_at(middle, a, [own[free], off]);
+                return Err(NoLift::OffGrip(OffGrip {
+                    name: "carry-grip-out-of-reach",
+                    words: format!(
+                        "the side carrier {} has no grip on the side of the load it stands on: each grip there is \
+                         another carrier's; {} on its other side is free, held from ({}, {}) mm",
+                        replica::world_model::show(*who),
+                        Load::grip_name(names, free + 1),
+                        to[0] / 1000,
+                        to[1] / 1000,
+                    ),
+                    who: Holder::Side(*who),
+                    to,
+                }));
+            };
             let along = own[k];
             let u = scale(a, self.hold_along(along), l);
             let grip = [middle[0] + u[0], middle[1] + u[1]];
@@ -1320,7 +1361,8 @@ fn len(d: Xz) -> i64 {
 /// along `grips`' measure. `grips`: where each of those grips lies along the load, in its own order (from its own −
 /// end: `side 1` first); `sides`: where each side carrier stands along it, from the same origin, in join order. Each
 /// side's grip as its index in `grips`; with more sides than grips, the sides the pairing leaves out hold none.
-/// [`Load::check_sides`] and [`grips::assign`] both pair by it, so the lift checks the hold it says.
+/// [`Load::check_sides`] and [`grips::assign`] both pair by it ([`pair_sides_across`]), so the lift checks the hold it
+/// says.
 pub fn pair_sides(grips: &[i64], sides: &[i64]) -> Vec<Option<usize>> {
     let mut g: Vec<usize> = (0..grips.len()).collect();
     g.sort_by_key(|k| (grips[*k], *k));
@@ -1367,6 +1409,42 @@ pub fn pair_sides(grips: &[i64], sides: &[i64]) -> Vec<Option<usize>> {
             j += 1;
         } else {
             i += 1;
+        }
+    }
+    out
+}
+
+/// A grip that lies within this of its load's centre line across the carry is on the line (a beam's): a side carrier
+/// on either side may hold it. One farther off lies at an edge (a sheet's side grip).
+pub const ON_LINE: i64 = 10_000;
+
+/// [`pair_sides`] for a load whose grips between its ends may lie off its centre line (a sheet's, one on each long
+/// edge at the same place along it): a grip off the line goes only to a side carrier on its own side, one on the line
+/// to either. `grips` and `sides` as there, each with where it lies across the carry from the load's centre line
+/// (µm, signed: a grip's own place, a carrier's where it stands). With every grip on the line it is [`pair_sides`]
+/// itself. Otherwise the carriers on the − side are paired first, with the − grips and those on the line, then the +
+/// side's with the + grips and the line's the first left.
+pub fn pair_sides_across(grips: &[(i64, i64)], sides: &[(i64, i64)]) -> Vec<Option<usize>> {
+    let along = |v: &[(i64, i64)]| v.iter().map(|p| p.0).collect::<Vec<_>>();
+    if grips.iter().all(|g| g.1.abs() <= ON_LINE) {
+        return pair_sides(&along(grips), &along(sides));
+    }
+    let mut out = vec![None; sides.len()];
+    let mut taken = vec![false; grips.len()];
+    for minus in [true, false] {
+        let who: Vec<usize> = (0..sides.len())
+            .filter(|k| (sides[*k].1 < 0) == minus)
+            .collect();
+        let free: Vec<usize> = (0..grips.len())
+            .filter(|k| !taken[*k] && (grips[*k].1.abs() <= ON_LINE || (grips[*k].1 < 0) == minus))
+            .collect();
+        let g: Vec<i64> = free.iter().map(|k| grips[*k].0).collect();
+        let s: Vec<i64> = who.iter().map(|k| sides[*k].0).collect();
+        for (w, k) in who.iter().zip(pair_sides(&g, &s)) {
+            if let Some(k) = k {
+                out[*w] = Some(free[k]);
+                taken[free[k]] = true;
+            }
         }
     }
     out

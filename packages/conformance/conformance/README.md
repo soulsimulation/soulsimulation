@@ -64,6 +64,7 @@ relax budgets, samples or gap checks to make a sweep pass.
 | `books-20261105.json` | `core-lectern@2` and `core-notebook-stand@1` (#428): `core-lectern@1`'s geometry, so its draw overruns |
 | `switchable-lamps-20261117.json` | `core-house@4` and `core-church@4` (#2953): their @3 with the floor lamps they furnish on `core/floor-lamp@2`; re-pins the house's triangle overruns |
 | `spiral-landings-20261219.json` | `core-tower@4` and `core-lighthouse@4` (#8772): their @3 with a gap between spiral flights; re-pins the lighthouse's two findings |
+| `stair-foot-20261221.json` | `core-house@5` and `core-hall@5` (#9188): their @4 with room for a medium body at the foot of the stair; three triangle counts, one as before and two of new random samples |
 | `kit-state-defaults-20261210.json` | kit parts gated on a state field now drawn by the def's default (#7680): construction-view draw overruns one higher |
 | `standing-parts-raise-20261220.json` | `mars:rack_upright_6m` (#9133): it names its foot and how many raise it (four); no finding changes |
 
