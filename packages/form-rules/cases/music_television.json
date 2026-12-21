@@ -489,6 +489,75 @@
       "reason": "already_linked",
       "says": "follows_notice"
     }
+  },
+  {
+    "name": "television_show_words",
+    "act": {
+      "this": "t1",
+      "form": "show",
+      "args": {
+        "words": "w_soup"
+      }
+    },
+    "state": {
+      "actor": "b1",
+      "nodes": {
+        "room": {
+          "loose": [
+            "b1",
+            "t1"
+          ]
+        },
+        "b1": {
+          "hands": {
+            "left": null,
+            "right": null
+          }
+        },
+        "t1": {
+          "kind": "eden:television"
+        }
+      }
+    },
+    "asker": {
+      "sees": "all"
+    },
+    "expect": {
+      "verdict": "yes"
+    }
+  },
+  {
+    "name": "television_clear",
+    "act": {
+      "this": "t1",
+      "form": "clear"
+    },
+    "state": {
+      "actor": "b1",
+      "nodes": {
+        "room": {
+          "loose": [
+            "b1",
+            "t1"
+          ]
+        },
+        "b1": {
+          "hands": {
+            "left": null,
+            "right": null
+          }
+        },
+        "t1": {
+          "kind": "eden:television"
+        }
+      }
+    },
+    "asker": {
+      "sees": "all"
+    },
+    "expect": {
+      "verdict": "yes"
+    }
   }
 ]
 }
