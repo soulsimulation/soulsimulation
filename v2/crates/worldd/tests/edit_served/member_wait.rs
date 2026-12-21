@@ -108,9 +108,10 @@ fn i9197_an_idle_member_in_the_way_of_the_part_is_walked_off_and_the_part_seated
     }
 }
 
-/// #8717, #9197, that member is at an act of its own: nothing sends it anywhere, so its move is not waited for. The build
-/// says the place is passed over until a minute has passed, and takes the part up again a minute on, with that member
-/// still where it stood.
+/// #8717, the body beside the way is a member of the build and none of the crew that holds the part: it joins while they
+/// wait, an apple in its hand. The world walks a member with empty hands out of a crew's way, and this one it leaves
+/// where it stands, so its move is not waited for: the build says the place is passed over until a minute has passed,
+/// and takes the part up again a minute on, with that member still where it stood.
 #[test]
 fn a_member_outside_the_crew_who_stays_in_the_way_has_the_place_tried_again_a_minute_later() {
     let clear = waits("member-wait-clear-m", None);
@@ -297,24 +298,12 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     }
     fs::write(entries.join("yard_block.json"), BLOCK).unwrap();
     fs::write(entries.join("yard_post.json"), POST).unwrap();
+    fs::copy(kinds.join("food/apple.json"), entries.join("apple.json")).unwrap();
     fs::copy(
         kinds.join("body/humanoid.json"),
         entries.join("humanoid.json"),
     )
     .unwrap();
-    if tag.ends_with("-member-stays") {
-        // An act of 200 s: longer than that test.
-        let file = entries.join("humanoid.json");
-        let mut e = json::parse(&fs::read_to_string(&file).unwrap()).unwrap();
-        let mut forms = e.get("forms").unwrap().clone();
-        let steps = vec![r#"{"step":"wait","us":10000000}"#; 20].join(",");
-        let busy = format!(
-            r#"{{"who":"anyone","starts":"act","needs":[],"steps":[{steps}],"effects":[]}}"#
-        );
-        super::member_steps::set(&mut forms, "busy", json::parse(&busy).unwrap());
-        super::member_steps::set(&mut e, "forms", forms);
-        fs::write(file, e.to_json()).unwrap();
-    }
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
         &d,
@@ -432,6 +421,17 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         *name = target + 2;
         ops.push(thing);
     }
+    // What the member who stays holds: within its reach where it will stand, on the side away from the crew's way.
+    let holds = tag.ends_with("-member-stays");
+    if let (true, Some(at)) = (holds, beside) {
+        let (dx, dz) = ((at.x - x * 1000) / 1000, (at.z - z * 1000) / 1000);
+        let mut apple = ground("eden:apple", dx, dz - 400);
+        let Op::Place { name, .. } = &mut apple else {
+            unreachable!()
+        };
+        *name = target + 2;
+        ops.push(apple);
+    }
     let ids = place(&w, &socket, author, &ops);
     let site = ids[&1];
     let stock = ids[&(target + 1)];
@@ -493,6 +493,12 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     assert_eq!(got.kind, 1, "the stranger's walk: {got:?}");
     let stranger = body_of(&w, stranger_hand.soul);
     assert!(flat(body_at(&w, stranger), stranger_at) <= sim::orders::ARRIVED);
+    if holds {
+        let apple = ids[&(target + 2)];
+        let got = stranger_hand.act("eden:take", apple, BTreeMap::new());
+        assert_eq!(got.kind, 1, "SETUP: {got:?}");
+        assert_eq!(where_is(&w, apple).0, Some(stranger), "SETUP: in its hand");
+    }
     let stood = body_at(&w, stranger);
     let joiners = 4;
     for hand in crew.iter_mut().take(joiners) {
@@ -814,7 +820,6 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 if tag.ends_with("-member-stays") {
                     let got = stranger_hand.act("activity:join", parent, BTreeMap::new());
                     assert_eq!(got.kind, 1, "{got:?}");
-                    stranger_hand.send("eden:busy", stranger, BTreeMap::new());
                     let passed =
                         passed_over_in(&w, parent, stock, &mut || world_since(&w, blocked_at), tag);
                     assert!(
@@ -826,7 +831,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     assert_eq!((passed.tested, passed.body), (Some(1), Some(stranger)));
                     let from = world_tick(&w);
                     while where_is(&w, stock).0 == Some(w.ground) {
-                        assert_eq!(body_at(&w, stranger), stood, "nothing sent it anywhere");
+                        assert_eq!(body_at(&w, stranger), stood, "it stays where it stood");
                         assert!(
                             world_since(&w, from) < Duration::from_secs(90),
                             "{tag}: taken up again a minute on: {:?}",
@@ -1438,7 +1443,8 @@ fn passed_over_in(
         }
         assert!(
             since() < Duration::from_secs(80),
-            "{tag}: set down and passed over within the minute: down {down}, {now:?}"
+            "{tag}: set down and passed over within the minute: the part is in {:?}, {now:?}",
+            where_is(w, stock)
         );
     }
 }

@@ -263,12 +263,26 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
                     };
                     only(o, &["floor", "stage", "ends"], &p)?;
                     if let Some(f) = v.get("floor") {
-                        let n = f.str().unwrap_or("now");
-                        if n == "now"
-                            || (r.get(n).is_none()
-                                && links.and_then(|l| l.get(n)).and_then(Json::obj).is_none())
-                        {
-                            return at(format!("{p}.floor"), "names a role or a link of this kind");
+                        let link =
+                            |n: &str| links.and_then(|l| l.get(n)).filter(|l| l.obj().is_some());
+                        let named = f.str().is_some_and(|n| {
+                            n != "now" && (r.get(n).is_some() || link(n).is_some())
+                        });
+                        // #8648: `{"held": "<link>"}`, whoever holds the one thing at that link's end.
+                        let held = f.obj().filter(|o| o.len() == 1).is_some()
+                            && f.get("held")
+                                .and_then(Json::str)
+                                .and_then(link)
+                                .is_some_and(|l| {
+                                    l.get("from").and_then(Json::str) == Some("thing")
+                                        && l.get("most") == Some(&Json::Int(1))
+                                });
+                        if !named && !held {
+                            return at(
+                                format!("{p}.floor"),
+                                "names a role or a link of this kind, or is {\"held\": \"<link>\"}, a link \
+                                 of most 1 from a thing: whoever holds that thing has the floor",
+                            );
                         }
                     }
                     for (k, ty, why) in [
@@ -1988,7 +2002,8 @@ mod tests {
         let toast = |roles: &str, more: &str| {
             format!(
                 r#"{{"format": "souls-entry/1", "kind": "yard:toast", "owner": "thing",
-                    "links": {{"host": {{"n": 1, "from": "body", "most": 1}}, "guest": {{"n": 2, "from": "body", "most": 2}}}},
+                    "links": {{"host": {{"n": 1, "from": "body", "most": 1}}, "guest": {{"n": 2, "from": "body", "most": 2}},
+                              "mic": {{"n": 3, "from": "thing", "most": 1}}, "mics": {{"n": 4, "from": "thing", "most": 2}}}},
                     "slots": {{"head": {{"admits": "body", "most": 1, "at_mm": [0, 0, -900]}}}},
                     "geometry": {{"bounds_mm": [3000, 100, 3000]}},
                     "forms": {{"wave": {{"who": "anyone", "starts": "act", "needs": [], "steps": [], "effects": []}}}},
@@ -2003,6 +2018,13 @@ mod tests {
             "{:?}",
             read(toast(good, "").as_bytes(), &|_| false).err()
         );
+        for floor in [r#""host""#, r#""mic""#, r#"{"held": "mic"}"#] {
+            let roles = format!(r#"{{"now": {{"floor": {floor}}}}}"#);
+            assert!(
+                read(toast(&roles, "").as_bytes(), &|_| false).is_ok(),
+                "{floor}"
+            );
+        }
         let refused = |text: String| {
             read(text.as_bytes(), &|_| false)
                 .err()
@@ -2053,6 +2075,15 @@ mod tests {
             ),
             (r#"{"lasts_s": 0}"#, "roles.lasts_s"),
             (r#"{"now": {"floor": "nobody"}}"#, "roles.now.floor"),
+            // #8648: a floor that goes with a held thing names one link of most 1 from a thing, and nothing else
+            (r#"{"now": {"floor": {"held": "none"}}}"#, "roles.now.floor"),
+            (r#"{"now": {"floor": {"held": "host"}}}"#, "roles.now.floor"),
+            (r#"{"now": {"floor": {"held": "mics"}}}"#, "roles.now.floor"),
+            (r#"{"now": {"floor": {"held": 1}}}"#, "roles.now.floor"),
+            (
+                r#"{"now": {"floor": {"held": "mic", "or": "host"}}}"#,
+                "roles.now.floor",
+            ),
             (
                 r#"{"Host": {"need": "required", "places": {"in": "this", "slots": ["head"]}}}"#,
                 "roles.Host",

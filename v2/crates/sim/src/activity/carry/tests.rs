@@ -4304,3 +4304,96 @@ mod on_its_own_floor {
         assert!(floors > 0 && boxes > 0);
     }
 }
+
+/// #8784: a pose said in a floor's frame is said in its building's parent's frame by the floor's move there
+/// ([`super::onto`]: turned, then carried), and read back where it was ([`super::back_onto`]); a point on the floor's
+/// x axis lands along the turned axis, off the floor's origin.
+#[test]
+fn a_pose_on_a_turned_floor_is_said_in_its_parents_frame_and_read_back() {
+    let parent = Id::new(Scope([0x84; 16]), 1).expect("an id");
+    let x = Xform {
+        pos: Vec3::new(-60_000_000, 3_000_000, 12_000_000),
+        rot: Quat::from_yaw_mdeg(90_000).unwrap(),
+    };
+    let floor = Id::new(Scope([0x84; 16]), 2).expect("an id");
+    let p = Vec3::new(2_000_000, 0, 0);
+    let q = Quat::from_yaw_mdeg(30_000).unwrap();
+    let pose = Pose {
+        frame: Frame {
+            node: floor,
+            slot: None,
+        },
+        position: p,
+        orientation: q,
+        support: Support::Surface {
+            surface: floor,
+            height: 0,
+        },
+    };
+    let out = super::onto(&x, parent, pose).unwrap();
+    assert_eq!(out.frame.node, parent);
+    assert_eq!(
+        out.support,
+        Support::Surface {
+            surface: parent,
+            height: 0
+        }
+    );
+    let turned = x.rot.rotate(p).unwrap();
+    assert_eq!(out.position, x.pos.plus(turned).unwrap());
+    assert_eq!(out.position.y, 3_000_000, "at the floor's height");
+    assert!(
+        (out.position.x + 60_000_000).abs() <= 2
+            && ((out.position.z - 12_000_000).abs() - 2_000_000).abs() <= 2,
+        "2 m along the turned axis: {:?}",
+        out.position
+    );
+    let (back, bq) = super::back_onto(&x, out.position, out.orientation).unwrap();
+    let near = |a: i64, b: i64| (a - b).abs() <= 2;
+    assert!(
+        near(back.x, p.x) && near(back.y, p.y) && near(back.z, p.z),
+        "read back where it was: {back:?}"
+    );
+    let (a, b) = (bq.parts(), q.parts());
+    let dot: i128 = (0..4).map(|i| i128::from(a[i]) * i128::from(b[i])).sum();
+    let one: i128 = b.iter().map(|v| i128::from(*v).pow(2)).sum();
+    assert!(
+        dot.abs() * 1000 >= one * 999,
+        "turned back as it was: {bq:?} {q:?}"
+    );
+}
+
+/// #8784: a carry keeps the floor it works on on its crew's node, with whatever it writes first and however it began;
+/// one that works on the node's own ground says nothing where none is kept, and clears one another carry left, so a
+/// restart never sets a load down on a floor an earlier carry worked on.
+#[test]
+fn a_carry_keeps_its_floor_on_its_node_and_clears_one_another_carry_left() {
+    let (mut tree, mut carry, _, _) = to_lift();
+    let w = testworld::generate(1, 40).expect("a world");
+    let floor = import_eden::load(&w.text).expect("the world loads").nodes["building/floor-0"];
+    let activity = carry.activity;
+    let said = |t: &Tree| match t
+        .node(t.handle(activity).unwrap())
+        .unwrap()
+        .fields()
+        .get(&super::F_FLOOR)
+    {
+        Some(Value::Array(v)) => Some(v.clone()),
+        _ => None,
+    };
+    carry.keep_floor(&mut tree, 0).unwrap();
+    assert_eq!(said(&tree), None, "on its node's own ground, none kept");
+    let mut inside = Carry::new(
+        activity,
+        carry.board,
+        floor,
+        Audience::Everyone,
+        carry.log.header.clone(),
+        carry.log.rules.clone(),
+    );
+    inside.keep_floor(&mut tree, 1_000).unwrap();
+    assert_eq!(said(&tree), Some(vec![floor.to_value()]), "on a floor");
+    assert!(inside.floor_entry(&tree).is_none(), "said once");
+    carry.keep_floor(&mut tree, 2_000).unwrap();
+    assert_eq!(said(&tree), Some(Vec::new()), "the one left is cleared");
+}
