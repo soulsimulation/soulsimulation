@@ -1711,3 +1711,54 @@ fn i9252_a_walker_goes_round_the_one_who_holds_a_frame() {
         assert!(took <= 176, "{from:?} to {to:?}: {took} ticks");
     }
 }
+
+#[test]
+
+fn trial_sweep() {
+    for hx in [1_060, 1_120, 1_180] {
+    let mut y = Yard::serve_edited(&format!("sweep{hx}"), 3, |_, facts| {
+        let mut facts = json::parse(&facts).unwrap();
+        let json::Value::Obj(top) = &mut facts else {
+            panic!("facts");
+        };
+        let Some((_, json::Value::Arr(things))) = top.iter_mut().find(|(k, _)| k == "things")
+        else {
+            panic!("things");
+        };
+        things.retain(|thing| {
+            let id = thing.get("id").and_then(json::Value::str).unwrap_or("");
+            ["deck-bay", "deck-frame-1"].contains(&id)
+                || !["deck-", "two-by-four", "plywood-sheet"]
+                    .iter()
+                    .any(|&prefix| id.starts_with(prefix))
+        });
+        // 4 m square, its corner 600 mm from the holder, slantwise.
+        let house = format!(
+            r#"{{"id":"house","def":"testworld-box@1","ref":"testworld-box@1","parent":null,"pose":[{},0,{},0],
+                "scale_ppm":1000000,"solids":[[0,0,2000,2000,0,0,1980,1,0]]}}"#,
+            testworld::SITE_X + 636 - 2_000,
+            testworld::YARD_Z - 1_872 - 2_000
+        );
+        things.push(json::parse(&house).unwrap());
+        facts.to_json()
+    });
+    let held = [(1, (hx, -1_448)), (2, (-1_060, -1_448))];
+    y.walk(&held, "beside the frame's posts");
+    let hold = y.crew(1, &[2]);
+    let frame = y.id("deck-frame-1");
+    y.ok(1, "part:take", hold, Yard::part(frame), "the frame taken");
+    let p = y.slot_in("upright_a", &[]);
+    y.ok(1, "part:put", hold, p, "the frame stood in its place");
+    for a in [(1_000, -4_500), (2_000, -5_000), (3_600, -5_500), (3_600, -3_500), (3_600, -2_200)] {
+        for b in [(-2_500, -400), (-1_500, 400), (0, 600), (0, -700), (800, 800)] {
+            for (from, to) in [(a, b), (b, a)] {
+                y.walk(&[(0, from)], "to the start");
+                let t = world_tick(&y.w);
+                y.walk(&[(0, to)], "past the holder");
+                let took = world_tick(&y.w) - t;
+                println!("SWEEP {hx} {from:?} {to:?} {took}");
+            }
+        }
+    }
+    }
+}
