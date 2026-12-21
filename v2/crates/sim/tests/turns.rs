@@ -1802,3 +1802,62 @@ fn i9112_nobody_is_left_on_a_stair_by_one_beside_it() {
         }
     }
 }
+
+fn trial_seeds(from: u64) {
+    for seed in from..from + 10 {
+        for ladder in [false, true] {
+            let r = swap(seed, true, false, ladder);
+            println!("SEED {seed} {ladder} arrived {} {}", r.arrived, r.line("swap"));
+        }
+    }
+}
+
+#[test]
+fn trial_seeds_0() {
+    trial_seeds(1);
+}
+
+#[test]
+fn trial_seeds_1() {
+    trial_seeds(11);
+}
+
+#[test]
+fn trial_seeds_2() {
+    trial_seeds(21);
+}
+
+#[test]
+fn trial_seeds_3() {
+    trial_seeds(31);
+}
+
+#[test]
+fn trial_seeds_4() {
+    trial_seeds(41);
+}
+
+#[test]
+fn trial_seeds_5() {
+    trial_seeds(51);
+}
+
+#[test]
+fn trial_seeds_6() {
+    trial_seeds(61);
+}
+
+#[test]
+fn trial_seeds_7() {
+    trial_seeds(71);
+}
+
+#[test]
+fn trial_seeds_8() {
+    trial_seeds(81);
+}
+
+#[test]
+fn trial_seeds_9() {
+    trial_seeds(91);
+}
