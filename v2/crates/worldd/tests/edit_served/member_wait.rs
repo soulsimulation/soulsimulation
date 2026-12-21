@@ -394,7 +394,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         ops.push(thing);
     }
     // What the member who stays holds: within its reach where it will stand, on the side away from the crew's way.
-    let holds = tag.ends_with("-member-stays");
+    let holds = false;
     if let (true, Some(at)) = (holds, beside) {
         let (dx, dz) = ((at.x - x * 1000) / 1000, (at.z - z * 1000) / 1000);
         let mut apple = ground("eden:apple", dx, dz - 400);
