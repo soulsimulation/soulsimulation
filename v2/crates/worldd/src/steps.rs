@@ -4599,7 +4599,8 @@ impl Engine {
                 if !asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
                     return Err(refused);
                 }
-                act(self, Verb::SetDown, BTreeMap::new())?;
+                let down = at_member(&m, crew, Verb::SetDown, BTreeMap::new());
+                self.act(tree, c, &mut b.slots, &b.town, &down, now)?;
                 if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
                     return Err(refused);
                 }
