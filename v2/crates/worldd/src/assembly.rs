@@ -1887,6 +1887,9 @@ impl Sought {
     }
 }
 
+/// One try of a search ([`admitted_at`]): a place, and the check that refused the last one.
+type TryAt<'a> = dyn Fn([i64; 2], &std::cell::Cell<usize>) -> Option<Vec3> + 'a;
+
 /// A put's search, carried over ticks (#9186). In memory alone: after a restart it begins again and ends the same.
 #[derive(Debug)]
 struct Search {
@@ -5266,7 +5269,7 @@ impl Assembly {
         activity: Id,
         sought: Sought,
         reads: &dyn Fn() -> Option<Reads>,
-        try_at: &dyn Fn([i64; 2], &std::cell::Cell<usize>) -> Option<Vec3>,
+        try_at: &TryAt,
     ) -> Option<Option<Vec3>> {
         let same = searches
             .get(&activity)
