@@ -5061,6 +5061,11 @@ impl Engine {
             }
             return Ok(Some(ApproachWalk::Lead(m, ground, goal, face)));
         }
+        let failed = |body, order| {
+            b.orders.ended(body).is_some_and(|(ended, why)| {
+                order == ended && matches!(why, skills::close::NO_WAY | skills::close::LOST_PLACE)
+            })
+        };
         let occupied = |body| busy(crew, body) || b.asking(body) || b.moving(body).is_some();
         let waiting = hands.iter().any(|h| {
             occupied(h.body)
@@ -5082,7 +5087,14 @@ impl Engine {
                             occupied(h.body),
                         )
                     {
-                        gaps.push((h.body, gap));
+                        gaps.push((h.body, order.intent, gap));
+                    } else if !occupied(h.body)
+                        && b.orders.open(h.body).is_none()
+                        && let Some((order, gap)) =
+                            self.asm.as_ref().and_then(|a| a.last_follow(crew, h.body))
+                        && failed(h.body, order)
+                    {
+                        gaps.push((h.body, order, gap));
                     }
                 }
             }
@@ -5284,6 +5296,7 @@ impl Engine {
                 crew,
                 tested,
                 |id| c.body(id).map(|p| p.pose.position),
+                failed,
                 LED_GIVEN_UP,
                 now,
             );
