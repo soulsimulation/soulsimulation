@@ -5914,6 +5914,11 @@ impl Assembly {
             .and_then(|s| s.tested)
     }
 
+    /// Keeps what `stated`, said of crew `activity` outside a put, was tested against (#9202): its refusal, as it is.
+    pub(crate) fn keep_stated(&mut self, activity: Id, stated: Stated) -> Refusal {
+        Self::state(&mut self.stated, activity, stated)
+    }
+
     /// Forgets what crew `activity`'s last refusal was tested against, before its next put is asked (#8717).
     pub(crate) fn unstate(&mut self, activity: Id) {
         self.stated.remove(&activity);

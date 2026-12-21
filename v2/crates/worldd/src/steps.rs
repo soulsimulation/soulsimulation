@@ -4923,7 +4923,11 @@ impl Engine {
         if let Some((_, why)) = given_up {
             act(self, Verb::SetDown, BTreeMap::new())?;
             if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
-                return Err(why);
+                let near = self.led_near.get(&crew).copied().flatten();
+                let tested = near.map(|(body, _)| sim::activity::Tested::Body(body));
+                let refusal = why;
+                let asm = self.asm.as_mut().ok_or_else(stale)?;
+                return Err(asm.keep_stated(crew, crate::assembly::Stated { refusal, tested }));
             }
             self.led_stalls.remove(&crew);
             self.led.remove(&crew);
