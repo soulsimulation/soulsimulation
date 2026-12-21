@@ -93,13 +93,15 @@ export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, joine
   // The middle frame lies toward -z before its near neighbour stands. Each loose frame is
   // brought to its foot when called for, not laid among all the other frames at the start.
   // Brace bay 1 before the last frame arrives, freeing its holders for the next bay.
+  // A frame raised after the one behind it (-z) lies the other way, toward +z: the usual lay runs through that frame.
+  const raise = i => place(`frame_${i}`, frame, [0, 0, frameZ(i)], slots[`frame_${i - 1}`] ? {approach_mdeg: 180000} : {});
   if (bays === 2) {
-    for (const i of [2, 1]) place(`frame_${i}`, frame, [0, 0, frameZ(i)]);
+    for (const i of [2, 1]) raise(i);
   } else {
-    for (let i = 1; i <= bays + 1; i++) place(`frame_${i}`, frame, [0, 0, frameZ(i)]);
+    for (let i = 1; i <= bays + 1; i++) raise(i);
   }
   for (let b = 1; b <= bays; b++) {
-    if (bays === 2 && b === 2) place('frame_3', frame, [0, 0, frameZ(3)]);
+    if (bays === 2 && b === 2) raise(3);
     for (const [level, y] of [['low', low], ['high', deckMm]]) for (const side of ['l', 'r']) {
       place(`beam_${b}_${level}_${side}`, beam, [side === 'l' ? -BAY.side : BAY.side, y, mid(b)], {joins: [
         {to: `frame_${b}`, own: ends[-1], its: seat(frame, 'front', side, y)},

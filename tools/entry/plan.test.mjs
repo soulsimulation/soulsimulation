@@ -150,6 +150,16 @@ test('joined rows and the library rows use the published build child and keep ev
   }
 });
 
+test('a frame raised after the one behind it is laid the other way, clear of it (#7767)', () => {
+  for (const {bays} of P.ROWS) {
+    const slots = Object.entries(P.deckRow({bays, kinds}).slots).filter(([k]) => k.startsWith('frame_'));
+    slots.forEach(([k, s], i) => {
+      const behind = slots.slice(0, i).some(([, p]) => p.at_mm[2] === s.at_mm[2] - 2896);
+      assert.equal(s.approach_mdeg, behind ? 180000 : undefined, `${bays} bays, ${k}`);
+    });
+  }
+});
+
 test('the served two-bay build stages its loose parts where the stock layout puts them (#7767)', () => {
   const stock = layoutStock(entry('mars:deck_row_2'), [0, 0, 0], {kindEntries: kinds});
   assert.equal(stock.ok, true, JSON.stringify(stock));
