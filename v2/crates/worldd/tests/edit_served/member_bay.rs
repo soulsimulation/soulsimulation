@@ -1221,6 +1221,7 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
                             };
                             let at = Vec3::new(n(0), n(1), n(2));
                             let old = parking.replace(at);
+                            eprintln!("PICK {} at {at:?} old {old:?} opener {:?} idle {:?} crew {:?}", world_tick(&w), body_at(&w, body_of(&w, opener.soul)), feet[3], &feet[..3]);
                             if !reserved {
                                 assert!(old.is_none());
                             } else if !refused {
@@ -1263,6 +1264,7 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
                                 panic!("carry phase")
                             };
                             phase = track_phase.as_str().to_string();
+                            eprintln!("PHASE {} {phase}", world_tick(&w));
                             match phase.as_str() {
                                 "souls:lift" => lift = true,
                                 "souls:lifted" => lifted = true,
@@ -1300,6 +1302,7 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
             opened = true;
         }
         if reserved && lift && !sent {
+            eprintln!("SENT {} from {:?}", world_tick(&w), body_at(&w, body_of(&w, opener.soul)));
             opener.walk_to(w.ground, contested);
             sent = true;
         }
