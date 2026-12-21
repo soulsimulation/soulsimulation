@@ -308,7 +308,12 @@ fn point_hands(dir: &Path, body: Id) -> Vec<String> {
             let Some(Value::Array(limbs)) = r.get(&4) else {
                 panic!("limbs: {r:?}")
             };
-            hands.extend(limbs.iter().map(text).filter(|l| l.starts_with("souls:hand")));
+            hands.extend(
+                limbs
+                    .iter()
+                    .map(text)
+                    .filter(|l| l.starts_with("souls:hand")),
+            );
         }
     }
     hands
