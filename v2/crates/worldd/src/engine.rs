@@ -1693,24 +1693,8 @@ fn bay_fixed(
     but: Id,
     floor: i64,
 ) -> Option<Fixed> {
-    installed(tree, loads, ground, bay, but, floor).map(|(fixed, _)| fixed)
-}
-
-/// A planned way out of a place ([`way_out`]): the place left, the track from it, and the crew's reach.
-type WayOut = (replica::pose::Frame, Vec<(Vec3, replica::pose::Quat)>, i64);
-
-/// [`bay_fixed`], and which part each of its boxes is (#8511): none for the ground's own boxes, which come first.
-fn installed(
-    tree: &Tree,
-    loads: &BTreeMap<String, Load>,
-    ground: Id,
-    bay: Id,
-    but: Id,
-    floor: i64,
-) -> Option<(Fixed, Vec<Option<Id>>)> {
     let fixed = Fixed::of(tree, ground).ok()?;
     let (mut quads, mut heights) = (fixed.quads, fixed.heights);
-    let mut parts = vec![None; quads.len()];
     let (bh, gh) = (tree.handle(bay)?, tree.handle(ground)?);
     for &c in tree.children(bh)?.iter() {
         let n = tree.node(c)?;
@@ -1736,9 +1720,37 @@ fn installed(
         let y = x.point(m).ok()?.y;
         quads.push(q);
         heights.push([y - h.y - floor, y + h.y - floor]);
-        parts.push(Some(n.id()));
     }
-    Some((Fixed::with_heights(quads, heights), parts))
+    Some(Fixed::with_heights(quads, heights))
+}
+
+/// A planned way out of a place ([`way_out`]): the place left, the track from it, and the crew's reach.
+type WayOut = (replica::pose::Frame, Vec<(Vec3, replica::pose::Quat)>, i64);
+
+/// Installed material on `ground` as a part going into or out of a place meets it (#8511), and which part each box
+/// is: the ground's own boxes first (every thing with boxes of its own: a frame's posts, a sheet, a wall), named
+/// none, then each seated part that has none, by its kind's bounds ([`seated`]), but `but`, the part that moves.
+/// The one reading a carry's steps take ([`fixed_seated`]), so a standing frame is its posts, never the slab of
+/// its bounds.
+fn installed(
+    tree: &Tree,
+    loads: &BTreeMap<String, Load>,
+    ground: Id,
+    but: Id,
+) -> Option<(Fixed, Vec<Option<Id>>)> {
+    let fixed = Fixed::of(tree, ground).ok()?;
+    let seated = seated(tree, loads, ground, fixed.level()).ok()?;
+    let mut parts = vec![None; fixed.quads.len()];
+    let (mut quads, mut heights) = (Vec::new(), Vec::new());
+    for (k, (id, _, _)) in seated.parts.iter().enumerate() {
+        if *id == but {
+            continue;
+        }
+        quads.push(seated.fixed.quads[k]);
+        heights.push(seated.fixed.heights[k]);
+        parts.push(Some(*id));
+    }
+    Some((fixed.with(&quads, &heights), parts))
 }
 
 /// The way of a seated part out of its place into its crew's hands, judged before anything is written (#8511,
@@ -1759,16 +1771,13 @@ fn way_out(
 ) -> R<Vec<(Vec3, replica::pose::Quat)>> {
     let held = load.held_at(slot.0, slot.1)?;
     let floor = taken.to.0.y - held.carried;
-    let bay = tree
-        .handle(part)
-        .and_then(|h| tree.node(h))
-        .and_then(|n| n.parent())
-        .ok_or_else(|| refusal("part-missing", show(part)))?;
-    let (fixed, parts) = installed(tree, loads, ground, bay, part, floor)
+    let (fixed, parts) = installed(tree, loads, ground, part)
         .ok_or_else(|| refusal("carry-geometry", show(ground)))?;
+    let fixed = fixed.seen_from(floor);
+    let fixed = &*fixed;
     let reach = |at| crate::assembly::out_of_reach(&taken.carriers, at);
     let ask = sim::assembly::Ask {
-        fixed: &fixed,
+        fixed,
         load: &held,
         floor,
         place: taken.from,
@@ -3772,12 +3781,22 @@ impl Engine {
                             None => Err(refusal("carry-geometry", show(ground))),
                         }
                     };
-                    // #8511: the straight set-in, judged as the way out of its place the other way round.
+                    // #8511: the straight set-in, judged as the way out of its place the other way round, against
+                    // installed material as a carry's steps read it.
+                    let material = std::cell::OnceCell::new();
+                    let installed_at = |t: &Tree| {
+                        material
+                            .get_or_init(|| {
+                                installed(t, loads, ground, activity)
+                                    .map(|(fx, _)| fx.seen_from(floor).into_owned())
+                            })
+                            .as_ref()
+                    };
                     let straight =
                         |t: &Tree,
                          hands: (Vec3, replica::pose::Quat),
                          place: (Vec3, replica::pose::Quat)| {
-                            let Some(fx) = geometry(t) else {
+                            let Some(fx) = installed_at(t) else {
                                 return Err(refusal("carry-geometry", show(ground)));
                             };
                             match sim::assembly::straight(fx, &load, floor, place, hands)? {
@@ -3800,7 +3819,7 @@ impl Engine {
                                    place: (Vec3, replica::pose::Quat),
                                    reach: &dyn Fn((Vec3, replica::pose::Quat)) -> R<()>| {
                         let ask = sim::assembly::Ask {
-                            fixed: geometry(t).as_ref()?,
+                            fixed: installed_at(t)?,
                             load: &load,
                             floor,
                             place,
