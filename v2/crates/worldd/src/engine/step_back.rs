@@ -19,6 +19,9 @@ use std::collections::BTreeSet;
 
 /// How far apart the points of a step back are tried, µm.
 const BY: i64 = 10_000;
+/// How far beyond a body's radius it stands from the outline, µm: the part's own sweep down ([`super::fit_room`]) rounds
+/// its room out by less.
+const OFF: i64 = 2_000;
 /// The ways a step back is tried: straight off the part's edge, then turned 15°, 30° and 45° either way, as cosine and
 /// sine in millionths.
 const TURNS: [(i64, i64); 7] = [
@@ -79,7 +82,7 @@ pub(super) fn steps_back(
     let mut steps = Vec::new();
     for (k, (carrier, to)) in stands.iter().enumerate() {
         let who = carrier.body;
-        let room = class_radius(on.c, who) * 1000;
+        let room = class_radius(on.c, who) * 1000 + OFF;
         let short = room - quad_distance(outline, [to.x, to.z]);
         if short <= 0 {
             continue;
