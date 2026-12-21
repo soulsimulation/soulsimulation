@@ -349,3 +349,17 @@ test('#8295: with no captured palette the ground is the default, as is a scene b
   streamed.says();
   assert.equal(streamed.shown(), undefined, 'the stream\'s own palette is not a captured one');
 });
+
+test('#9129: a thing the world\'s own scene draws shows the slide of its deck that its count names', async () => {
+  const { wordsOf, forgetAllText } = await import('../gen-mesh/kits/slide.ts');
+  forgetAllText();
+  // the build's state table: the deck's text field (34) names the int field (35) that says which slide
+  const kinds = { 'eden:talk': { slide: [34, 'text', null, [], 35], shown: [35, 'int', 0] } } as Parameters<typeof thingState>[1];
+  const deck = 'Tides\n---\nSprings\n---\nNeaps';
+  const at = (shown: number | undefined, text: string | null = deck) => thingState({ ...node('a.1', 'eden:talk@ab', 'e_talk', shown === undefined ? {} : { 35: shown }), texts: { 34: text } } as Parameters<typeof thingState>[0], kinds);
+  at(1); assert.equal(wordsOf('e_talk', 'slide'), 'Tides');
+  at(3); assert.equal(wordsOf('e_talk', 'slide'), 'Neaps');
+  at(4); assert.equal(wordsOf('e_talk', 'slide'), null, 'past the end: an empty face');
+  at(undefined, 'One slide'); assert.equal(wordsOf('e_talk', 'slide'), 'One slide', 'no count: the text as one slide');
+  forgetAllText();
+});
