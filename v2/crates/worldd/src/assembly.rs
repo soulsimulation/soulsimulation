@@ -680,7 +680,12 @@ pub fn ways_turning(
             {
                 false
             }
-            _ => walkable(c.body, c.feet, beside),
+            // One walks beside the part only where it reaches its hold from there (#9131): a walk beside a part that
+            // ends above its walker's reach is no way of holding it. One that does not is judged as one who stands.
+            _ => {
+                let there = Carrier { feet: beside, ..*c };
+                walkable(c.body, c.feet, beside) && out_of_reach(&[there], (to, turn)).is_ok()
+            }
         };
         if walks_it {
             walks.push(Walk {
@@ -7114,6 +7119,40 @@ mod tests {
             .expect("2.5 m either side: refused");
         assert_eq!(r.name, "part.grip-out-of-reach");
         assert!(r.detail.contains("next: stand at"), "{}", r.detail);
+    }
+
+    /// A carrier walks beside a part on its way in only where it reaches its hold from there. Two 1.4 m bodies (they
+    /// reach 1.65 m) hold a board at 1.2 m; its place is 1 m east and 2 m up, 0.35 m above their reach. Refused
+    /// `part.grip-out-of-reach`, and no place nearby is named as one it would be admitted from. On main both were let
+    /// walk beside it, the set-in was admitted and went back part way, and a refusal elsewhere promised that place.
+    #[test]
+    fn one_who_would_walk_beside_a_part_must_reach_its_hold_where_the_way_ends() {
+        let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
+        let c = |n, z: i64, reach: i64| Carrier {
+            hands: None,
+            body: id(n),
+            feet: Vec3::new(0, 0, z + if z > 0 { 350_000 } else { -350_000 }),
+            reach,
+            grip: Vec3::new(0, 0, z),
+        };
+        let (ends, turn) = ([id(1), id(2)], Quat::IDENTITY);
+        let (from, to) = (
+            Vec3::new(0, 1_200_000, 0),
+            Vec3::new(1_000_000, 2_000_000, 0),
+        );
+        let open = |_: Id, _: Vec3, _: Vec3| true;
+        let short = [c(1, 900_000, 1_648_000), c(2, -900_000, 1_648_000)];
+        let r = ways(&short, ends, from, to, turn, &open).expect_err("above their reach");
+        assert_eq!(r.name, "part.grip-out-of-reach");
+        assert_eq!(
+            admitted_from(&short, ends, (from, turn), (to, turn), &open),
+            None,
+            "no place is promised"
+        );
+        // Two who reach 2.06 m walk beside it as before.
+        let tall = [c(1, 900_000, 2_060_000), c(2, -900_000, 2_060_000)];
+        let w = ways(&tall, ends, from, to, turn, &open).expect("admitted");
+        assert_eq!(w.len(), 2, "both walk beside it");
     }
 
     /// #5067: on a set-in track that moves the part on the plan, its side carriers walk beside it and its front and its
