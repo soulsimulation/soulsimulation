@@ -920,9 +920,9 @@ type Crosser = (Id, Id, Vec3, Size);
 /// The bodies the world carries across a link, where each stands now (#9252). One may stand still there, held for one
 /// beside its line (#9112), and neither where it lands nor the index of the bodies near names that place.
 fn crossers(runner: &Runner) -> Vec<Crosser> {
-    let c = &runner.controller;
-    c.bodies()
-        .filter(|b| c.carrying(b.id).is_some())
+    runner
+        .controller
+        .crossers()
         .map(|b| (b.id, node_of(b), b.pose.position, size_of(runner, b.id)))
         .collect()
 }
