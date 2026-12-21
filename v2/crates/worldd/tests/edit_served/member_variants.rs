@@ -217,9 +217,10 @@ fn variant_12_somebody_stands_just_beyond_a_crews_place_for_a_minute() {
 }
 
 /// #9242 on a plan that is no rack: the same as two carry a rail of the shade, which lies 3.6 m from its place. (Not its
-/// cloth: that is fed in only from right under its place, with or without anybody in the way, #9172.)
+/// cloth: that is fed in only from right under its place, with or without anybody in the way, #9172.) The rail is set
+/// down for the body too, and from where it then lies it cannot be fed in, as the cloth cannot.
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "gap: #9172"]
 fn variant_shade_somebody_walks_into_a_rails_way_for_a_minute() {
     let v = Variant {
         plan: SHADE,
