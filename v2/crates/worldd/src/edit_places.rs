@@ -126,6 +126,70 @@ pub fn point_of(tree: &Tree, entries: &Json, thing: Id, slot: u64) -> Option<sim
         })
 }
 
+/// #9283: supply only a missing holds field. A saved list, even an empty one, can be an
+/// intentional edit. Its origin cannot be inferred from the ladder's position.
+pub fn holds_of(tree: &Tree, entries: &Json, link: Id) -> Option<Vec<Vec3>> {
+    use replica::encode::Value;
+    let (ty, ends, owner, _) = tree.link(link)?;
+    if ty.as_str() != "eden:ladder" || owner != replica::world_model::End::First {
+        return None;
+    }
+    let floor = tree.node(tree.handle(ends[0])?)?;
+    let Value::Array(rows) = floor.fields().get(&sim::links::F_STAIRS)? else {
+        return None;
+    };
+    let id = link.to_value();
+    let mut rows = rows.iter().filter_map(|r| match r {
+        Value::Array(row) if row.first() == Some(&id) => Some(row),
+        _ => None,
+    });
+    let row = rows.next()?;
+    if row.len() != 7 || rows.next().is_some() || row[1] != Value::Text(ty.clone()) {
+        return None;
+    }
+    let thing = tree.node(tree.handle(floor.parent()?)?)?;
+    let entry = entry_of(tree, entries, thing.kind().as_str(), thing.fields())?;
+    missing_rungs(&entry, row)
+}
+
+fn missing_rungs(entry: &Json, row: &[replica::encode::Value]) -> Option<Vec<Vec3>> {
+    use replica::encode::Value;
+    let int = |v: &Value| match v {
+        Value::Uint(n) => i64::try_from(*n).ok(),
+        Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n),
+        _ => None,
+    };
+    let [_, _, to, width, bottom, top, Value::Array(path)] = row else {
+        return None;
+    };
+    let (width, bottom, top) = (int(width)?, int(bottom)?, int(top)?);
+    let point = |v: &Value| {
+        let Value::Array(p) = v else { return None };
+        let [x, z] = p.as_slice() else { return None };
+        Some([int(x)?, int(z)?])
+    };
+    let [a, b, c] = path.as_slice() else {
+        return None;
+    };
+    let path = [point(a)?, point(b)?, point(c)?];
+    let (_, ways, half) = import_eden::entry_ways(entry).ok()??;
+    let mut matched = ways.ladders.iter().enumerate().filter(|(_, l)| {
+        let [foot, face] = l.path(half);
+        (l.width, l.bottom, l.top, [foot, foot, face]) == (width, bottom, top, path)
+    });
+    let (i, ladder) = matched.next()?;
+    if matched.next().is_some() || ladder.holds.is_empty() {
+        return None;
+    }
+    // The import assigns the upper level from all floors and ways together.
+    let (_, stairs) = import_eden::way_rows(&ways, half, "thing");
+    if stairs.get(ways.stairs.len() + i)?.get("to")? != &Json::Int(i128::from(int(to)?)) {
+        return None;
+    }
+    let um = |[x, y, z]: [i64; 3]| Vec3::new(x * 1000, y * 1000, z * 1000);
+    Some(ladder.holds.iter().copied().map(um).collect())
+}
+
 /// Each place's slot with its line of holds and its grips ([`declared`]).
 type Lines = Vec<(u64, Vec<Vec3>, Vec<Vec3>)>;
 
@@ -1090,6 +1154,60 @@ mod ground_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn i9283_only_an_absent_rung_field_with_one_matching_ladder_takes_holds() {
+        use replica::encode::Value;
+        let ladder = r#"{"face":"front","bottom_mm":0,"top_mm":1200,"width_mm":800,"run_mm":600,"holds_mm":[[0,400,500],[0,800,500]]}"#;
+        let shape = |ladders: &str| {
+            replica::rules::json::parse(&format!(
+                r#"{{"kind":"test:loft","geometry":{{"bounds_mm":[2000,2000,1000],"ladders":[{ladders}]}}}}"#
+            )).unwrap()
+        };
+        let entry = shape(ladder);
+        let mut next = 2;
+        let mut row = import_eden::placed::way_ops(&entry, Ref::New(1), FLOOR, &mut next)
+            .unwrap()
+            .into_iter()
+            .find_map(|op| match op {
+                Op::Link { row, .. } => Some(row),
+                _ => None,
+            })
+            .unwrap();
+        row.insert(0, Value::Uint(1));
+        assert!(missing_rungs(&entry, &row).is_none(), "a recorded copy");
+        row[7] = Value::Array(vec![]);
+        assert!(missing_rungs(&entry, &row).is_none(), "explicitly empty");
+        row.pop();
+        assert_eq!(
+            missing_rungs(&entry, &row),
+            Some(vec![
+                Vec3::new(0, 400_000, 500_000),
+                Vec3::new(0, 800_000, 500_000)
+            ])
+        );
+        let twice = shape(&format!("{ladder},{ladder}"));
+        assert_eq!(
+            import_eden::entry_ways(&twice)
+                .unwrap()
+                .unwrap()
+                .1
+                .ladders
+                .len(),
+            2
+        );
+        assert!(missing_rungs(&twice, &row).is_none(), "ambiguous");
+        for k in 2..=5 {
+            let mut other = row.clone();
+            other[k] = Value::Uint(900);
+            assert!(missing_rungs(&entry, &other).is_none(), "field {k}");
+        }
+        let Value::Array(path) = &mut row[6] else {
+            panic!("a path")
+        };
+        path.reverse();
+        assert!(missing_rungs(&entry, &row).is_none(), "other direction");
+    }
 
     /// #3826: a seat in a room is placed on the room's floor. Rooms are not map patches: a seat placed on the room
     /// had no standing place round it, and an ordinary walk to it was refused `spot-none-near`.
