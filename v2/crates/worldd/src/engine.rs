@@ -1910,6 +1910,11 @@ fn way_out(
         }
         Err(b) => *b,
     };
+    let other = blocked
+        .reach
+        .as_ref()
+        .or(blocked.pose.as_ref())
+        .map(|r| r.detail.clone());
     let words = match (blocked.met, blocked.reach, blocked.pose) {
         (Some((k, at)), _, _) => format!(
             "would pass through {} on its way out, {}",
@@ -1928,6 +1933,11 @@ fn way_out(
         ),
         (None, Some(r), _) | (None, None, Some(r)) => r.detail,
         (None, None, None) => "has no way out".to_owned(),
+    };
+    // What stopped the other tracks, after what the straight one would pass through.
+    let words = match (words.starts_with("would pass through"), other) {
+        (true, Some(other)) => format!("{words}; by another way: {other}"),
+        _ => words,
     };
     // Until a part can be fed out with its crew walking beside it ([`crate::assembly::way_refuses`]): as before,
     // straight, and the world says so.
