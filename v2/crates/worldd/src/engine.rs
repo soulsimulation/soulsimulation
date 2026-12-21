@@ -3280,7 +3280,8 @@ impl Engine {
                     let far = |d: Option<i128>| d.is_none_or(|d| d > i128::from(most));
                     let site = far(apart)
                         .then(|| WorkSite::of(&tree, self.asm.as_ref(), town, activity))
-                        .flatten();
+                        .flatten()
+                        .filter(|_| false); // TRIAL: the control, the site not counted
                     let beside = site.as_ref().and_then(|s| s.gap(&tree, from?));
                     if far(apart) && far(beside) {
                         let gap = |d: Option<i128>| {

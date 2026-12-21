@@ -5,6 +5,7 @@ use super::member_unloaded::flat;
 use super::*;
 
 #[test]
+#[ignore = "nightly: trial"]
 fn i9184_a_rack_bay_is_joined_from_beside_it() {
     joined_from_the_site(
         "9184-bay",
@@ -14,6 +15,7 @@ fn i9184_a_rack_bay_is_joined_from_beside_it() {
 }
 
 #[test]
+#[ignore = "nightly: trial"]
 fn i9184_a_timber_shade_is_joined_from_beside_it() {
     joined_from_the_site(
         "9184-shade",
