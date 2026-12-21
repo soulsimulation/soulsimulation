@@ -1444,8 +1444,8 @@ fn i8774_a_soul_under_a_load_held_by_a_small_and_a_large_body_of_one_height_walk
 fn under_held(tag: &str, worn: [Option<&str>; 2], tall: [i64; 2]) {
     // Each load: its name, its bounds, and where along x its carriers stand, mm.
     const LOADS: [(&str, [i64; 3], i64); 2] = [
-        ("bare_sheet", [1829, 19, 1219], 1_264),
         ("wide_door", [2100, 40, 1000], 1_400),
+        ("bare_sheet", [1829, 19, 1219], 1_264),
     ];
     let place = |k: usize| (5_000, [3_500, -3_500][k]);
     let mut y = Yard::serve_edited(tag, 3, |d, facts| {
@@ -1543,6 +1543,9 @@ fn under_held(tag: &str, worn: [Option<&str>; 2], tall: [i64; 2]) {
         assert!(-dz >= wide / 2 + radius, "{name}: {dz} mm from its middle");
         y.walk(&[(2, (x, z - 2_500))], "Soul 3 clear of the put");
         let down = y.ground_at(x, z);
+        for k in 0..3 {
+            println!("WHO {tag} {name}: Soul {} is {}", k + 1, replica::world_model::show(body_of(&y.w, y.w.souls[k])));
+        }
         y.ok(0, "part:put", pair, down, "put down");
         y.leave(0, pair);
         y.leave(1, pair);
