@@ -353,7 +353,7 @@ jobs:
           TESTS: ${{ matrix.tests }}
           # The v2 legs' full-run steps (v2/tools/ci.sh `full`: the nightly tests, the speed bars) on a manual full run
           # too; the daily run sets them by its event.
-          V2_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.pr == '' && '1' || '' }}
+          V2_FULL: '1'
           # The pick-up's and the v2-client leg's download of a `soul` release (v2/client/pin.mjs; the served set's A2
           # bundles the pinned client). Without a token `gh release download` meets the unauthenticated rate limit.
           # This run's own token reads only this repository; while soulsimulation/soul is internal, SOUL_READ_TOKEN
@@ -580,7 +580,7 @@ jobs:
         if: always() && matrix.leg == 'crowd-gate'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: crowd-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          name: crowd-gate-${{ github.run_id }}-${{ strategy.job-index }}
           path: |
             .local/crowd-gate/crowd-gate.json
             .local/crowd-gate/crowd-gate.log
