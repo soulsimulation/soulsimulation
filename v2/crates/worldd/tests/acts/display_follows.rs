@@ -424,8 +424,9 @@ fn i9130_a_television_follows_the_lecture_and_only_the_speaker_changes_what_both
         words("slide", "Not the speaker's"),
     );
     println!("#9130 show_slide at the television: {through:?}");
-    assert!(
-        through.is_err(),
+    assert_eq!(
+        through,
+        Err("form-unknown".into()),
         "a display has no form that writes its source"
     );
     // Its own words are not written while it follows, by anyone: a viewer the source is hidden from sees it off.
