@@ -400,8 +400,14 @@ fn a_follower_beside_its_leader_goes_through_a_doorway_and_back_out_with_it() {
             apart(l.1, f.1)
         );
     }
-    println!("walked through the doorway {pauses} times; at most {} mm a tick", step / 1000);
-    assert_eq!(pauses, 2, "walked after its leader through the doorway, in and out");
+    println!(
+        "walked through the doorway {pauses} times; at most {} mm a tick",
+        step / 1000
+    );
+    assert_eq!(
+        pauses, 2,
+        "walked after its leader through the doorway, in and out"
+    );
     assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
 }
 
