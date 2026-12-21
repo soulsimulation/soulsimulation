@@ -373,6 +373,23 @@ mod led_tests {
         let other = led_seen(stall, Vec3::new(0, 0, 5_000_000), 2_000_000, 31 * sec);
         assert_eq!(other.2, 31 * sec, "another goal starts the count again");
     }
+
+    /// A place is passed over with the joins of everyone in the build, one in a role apart from its crew too: were that
+    /// one left out, it would count as a member that has joined since, and the place be tried again on every pass.
+    #[test]
+    fn i9201_a_member_apart_from_the_crew_is_no_new_join() {
+        let (mut e, _, _, act) = super::super::turning::support_tests::fixture(None, 400_000);
+        let act = act.target.unwrap();
+        let all = e.activities.everyone(act).unwrap().to_vec();
+        assert!(all.len() > 1);
+        e.activities
+            .set_apart([all[1].role.clone()].into_iter().collect());
+        assert!(e.activities.members(act).unwrap().len() < all.len());
+        assert_eq!(
+            e.build_joins(act),
+            all.iter().map(|m| m.intent).collect::<BTreeSet<_>>()
+        );
+    }
 }
 
 /// A stretch on the ground and how far a body stands clear of it, µm (#9201).
@@ -694,6 +711,13 @@ impl Engine {
             true
         });
         self.step_clears = steps;
+    }
+
+    /// The joins of everyone in build `parent`, one in a role apart from its crew too (#5434): what a place is passed
+    /// over with. It is tried again once the build has a join that is not among these, and that reading is of everyone.
+    fn build_joins(&self, parent: Id) -> BTreeSet<Id> {
+        let all = self.activities.everyone(parent).unwrap_or_default();
+        all.iter().map(|m| m.intent).collect()
     }
 
     /// The plan is the actual parent. An activity of the same kind on open ground is an ordinary crew.
@@ -1188,8 +1212,7 @@ impl Engine {
             refusal,
             tested: seen.then_some(Tested::Body(on)),
         };
-        let joins = self.activities.everyone(parent).unwrap_or_default();
-        let joins = joins.iter().map(|m| m.intent).collect();
+        let joins = self.build_joins(parent);
         // Nothing sends a member off it, so its move is not waited for.
         let stood = c
             .body(on)
@@ -4393,7 +4416,7 @@ impl Engine {
         if given_up.is_some() && !self.led_near.contains_key(&crew) {
             let near = self.carried_way(tree, crew).and_then(|(ground, ways)| {
                 let (way, half) = *ways.first()?;
-                let members = self.activities.members(parent).unwrap_or_default();
+                let members = self.activities.everyone(parent).unwrap_or_default();
                 c.bodies()
                     .filter(|o| o.pose.frame.node == ground && o.pose.frame.slot.is_none())
                     .filter(|o| !members.iter().any(|m| m.body == o.id))
@@ -4488,11 +4511,7 @@ impl Engine {
             self.led_stalls.remove(&crew);
             self.led.remove(&crew);
             let near = self.led_near.remove(&crew).flatten();
-            let joins = self
-                .activities
-                .members(parent)
-                .map(|ms| ms.iter().map(|m| m.intent).collect())
-                .unwrap_or_default();
+            let joins = self.build_joins(parent);
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             let reason = crate::assembly::Stated {
                 refusal: why,

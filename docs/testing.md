@@ -318,7 +318,10 @@ green full run; after a red one, one more full run goes ahead if main has moved 
 full run also builds a bay five times and the shade once through real clients (job `client-builds`,
 `tools/playtest/rack-bay/nightly.mjs`, #9120): four released Soul clients with fake minds on a local world each send
 `look`, one `join`, wait, and one `leave`. A run fails on an empty place, a missing joint, a client error or more than
-six minutes, and writes a row with its time, client errors and refusals by code to the run's summary. GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
+six minutes, and writes a row with its time, client errors and refusals by code to the run's summary. The daily run on
+main, red or green, keeps one comment on the "Nightly battery" issue up to date: every bay build of the night, those of
+the engine alone and those of the real clients, in one table, and for how many nights in a row all of them passed
+(#6503). A build set aside as a known gap makes a night not clean. GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
 28 Nov). Cancelled runs say nothing. The merge train's `mainCiState` (used only when the
 merge queue is off) reads the newest completed full run, daily or manual, and a red light push after it still counts.
 The release gate's CI evidence takes the fullest successful run at the exact candidate: a daily or manual run on main,
