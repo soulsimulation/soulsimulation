@@ -345,6 +345,7 @@ fn a_walk_along_a_wall_keeps_its_room_from_a_body_ahead_when_the_wall_turns_its_
         (100_000, 310_000),
         (280_000, 150_000),
         (300_000, 100_000),
+        (310_000, 60_000),
     ] {
         let start = Vec3::new(0, 0, WALL);
         let other = Vec3::new(dx, 0, WALL - dz);
@@ -372,4 +373,64 @@ fn a_walk_along_a_wall_keeps_its_room_from_a_body_ahead_when_the_wall_turns_its_
         }
     }
     println!("#8875 along the wall: nearest {closest} µm");
+}
+
+/// #8875: two walkers, one along the wall and one coming the other way just off it, each guarding against where the
+/// other stood at the tick's start: neither tick ends with the two nearer than both radii and slack, wherever the
+/// wall turns a step.
+#[test]
+fn two_walkers_meeting_along_a_wall_keep_their_room() {
+    const WALL: i64 = 600_000;
+    let room = 2 * ROOM + SLACK;
+    let mut closest = i64::MAX;
+    for (dx, dz) in [(400_000, 60_000), (500_000, 150_000), (450_000, 250_000)] {
+        let mut at = [Vec3::new(0, 0, WALL), Vec3::new(dx, 0, WALL - dz)];
+        let mut moved = [Vec3::ZERO; 2];
+        let mut routes = [
+            Route::new(
+                vec![Leg {
+                    to: Vec3::new(3_000_000, 0, WALL),
+                    link: None,
+                }],
+                SPEED,
+                TICK,
+            ),
+            Route::new(
+                vec![Leg {
+                    to: Vec3::new(-3_000_000, 0, WALL - dz),
+                    link: None,
+                }],
+                SPEED,
+                TICK,
+            ),
+        ];
+        let mut now = 0;
+        for _ in 0..40 {
+            let was = at;
+            for k in 0..2 {
+                let mut g = Ground::new(k as u64 + 1, was[k], was[1 - k], None);
+                g.other.velocity = moved[1 - k];
+                g.width = WALL;
+                g.now = now;
+                let _ = routes[k].step(&mut g);
+                at[k] = g.at;
+            }
+            for k in 0..2 {
+                moved[k] = Vec3::new(
+                    (at[k].x - was[k].x) * 1_000_000 / TICK,
+                    0,
+                    (at[k].z - was[k].z) * 1_000_000 / TICK,
+                );
+            }
+            now += TICK;
+            closest = closest.min(gap(at[0], at[1]));
+            assert!(
+                gap(at[0], at[1]) >= room,
+                "from ({dx}, {dz}): {} µm at {:?}",
+                gap(at[0], at[1]),
+                at
+            );
+        }
+    }
+    println!("#8875 two along the wall: nearest {closest} µm");
 }

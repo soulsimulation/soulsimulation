@@ -577,6 +577,32 @@ fn walk(host: &mut dyn Host, v: [i64; 2]) {
     host.control(walking(v));
 }
 
+/// [`guard`] for a step of its own (out of a link's mouth, aside in a queue), kept in the step the mover takes as an
+/// ordinary walk's is (#8875): with a body within `room` and two strides, the mover's preview is read, and a step it
+/// would turn inside a body's room is turned along the edge or waits. A world that cannot preview walks the step asked.
+fn guard_taken(
+    host: &dyn Host,
+    p: Vec3,
+    want: [i64; 2],
+    tick: Micros,
+    near: &[Near],
+    room: i64,
+) -> [i64; 2] {
+    let step = guard([p.x, p.z], want, tick, near, room, None);
+    let stride = len(step) * tick / 1_000_000;
+    if step == [0, 0]
+        || !near
+            .iter()
+            .any(|n| len([n.position.x - p.x, n.position.z - p.z]) <= room + 2 * stride)
+    {
+        return step;
+    }
+    match host.step_position(walking(step), tick) {
+        Some(q) => surface_step(host, p, step, Some(q), tick, near, |_| room + SLACK),
+        None => step,
+    }
+}
+
 /// A first step against an edge can slide before the walk knows its direction (#8383).
 /// Check the actual displacement against each half-gap. Try the measured slide once,
 /// then wait if the surface still diverts the step into another body.
@@ -584,6 +610,7 @@ fn surface_step(
     host: &dyn Host,
     p: Vec3,
     step: [i64; 2],
+    preview: Option<Vec3>,
     tick: Micros,
     near: &[Near],
     room: impl Fn(&Near) -> i64 + Copy,
@@ -604,7 +631,7 @@ fn surface_step(
             None,
         ) == moved
     };
-    let Some(moved) = actual(step) else {
+    let Some(moved) = preview.map(|q| [q.x - p.x, q.z - p.z]) else {
         return [0, 0];
     };
     if safe(moved) {
@@ -915,14 +942,7 @@ impl Skill for Route {
                 // let in next reaches the end (N8's keep-clear, A2-2).
                 let half = self.speed / 2;
                 let want = [o[0] * half / norm, o[1] * half / norm];
-                let step = guard(
-                    [p.x, p.z],
-                    want,
-                    self.tick,
-                    &near,
-                    2 * self.room + SLACK,
-                    None,
-                );
+                let step = guard_taken(host, p, want, self.tick, &near, 2 * self.room + SLACK);
                 walk(host, step);
                 return Progress::Going;
             }
@@ -982,13 +1002,13 @@ impl Skill for Route {
                     let step = ways
                         .iter()
                         .map(|w| {
-                            guard(
-                                [p.x, p.z],
+                            guard_taken(
+                                host,
+                                p,
                                 [w[0] * half / l, w[1] * half / l],
                                 self.tick,
                                 &near,
                                 2 * self.room + SLACK,
-                                None,
                             )
                         })
                         .find(|s| {
@@ -1043,14 +1063,7 @@ impl Skill for Route {
                 let l = len(o).max(1);
                 let half = self.speed / 2;
                 let want = [-o[1] * side * half / l, o[0] * side * half / l];
-                let step = guard(
-                    [p.x, p.z],
-                    want,
-                    self.tick,
-                    &near,
-                    2 * self.room + SLACK,
-                    None,
-                );
+                let step = guard_taken(host, p, want, self.tick, &near, 2 * self.room + SLACK);
                 self.aside = Some((p, side));
                 walk(host, step);
                 return Progress::Going;
@@ -1389,13 +1402,14 @@ impl Skill for Route {
             self.slide.map(|(t, _)| t),
         );
         if step != [0, 0] && near.iter().any(|n| dist(n) <= clearance(n) + 2 * stride) {
+            let preview = host.step_position(walking(step), self.tick);
             if !spaces.is_empty() {
-                step = surface_step(host, p, step, self.tick, &near, clearance);
-            } else if host.step_position(walking(step), self.tick).is_some() {
+                step = surface_step(host, p, step, preview, self.tick, &near, clearance);
+            } else if preview.is_some() {
                 // #8875: an ordinary walk keeps its half of the gap in the step the mover takes, not only the one asked:
                 // along a wall the mover takes off the part of a step that points into it, which the guard counted as
                 // moving away from a body ahead. A world that cannot preview a step walks the step asked.
-                step = surface_step(host, p, step, self.tick, &near, |n| clearance(n) + SLACK);
+                step = surface_step(host, p, step, preview, self.tick, &near, |n| clearance(n) + SLACK);
             }
         }
         // Held: the guard cut its step to under half (read at the leg's end next tick, A2-2).
