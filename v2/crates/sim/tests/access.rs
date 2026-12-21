@@ -1,0 +1,701 @@
+//! #9119: every floor of every kind has a way up and a way down. A floor is anything a body stands on that is not the
+//! open ground (a building's storey, a deck, a sheet); a link is the only way between two floors (a doorway, stairs, a
+//! ramp, a ladder, a step).
+//!
+//! For every library kind that declares floors (`content/kinds`: its `building.floors` or its `geometry.floors`), each
+//! standing alone on open ground, and for Eden and the Mars campus as exported, a small, a standard and a medium body
+//! are each asked for a route from the open ground to every floor and back ([`sim::walk::town::Town::plan`], the
+//! walk's own planner). Each world is read twice: by its crossings' ends, as worlds are read while
+//! `links::WHOLE_BODY` is off, and with the whole-body room check asked for by name (`Town::new_reading`, #8412). The
+//! sweep reads floors and links alone, never a kind's name, so a kind that declares a floor is swept the day it is
+//! added.
+//!
+//! It prints, by world and kind, the floors, those reached and those cut off, for each size and reading. A floor cut
+//! off fails it unless [`ALLOWED`] holds it with its reason; an entry of that list no floor needs any more fails it too,
+//! so the list only shrinks.
+//!
+//! `cargo test -p sim --release --test access -- --ignored --nocapture`, with Eden's and the Mars campus's exported
+//! facts (as `chiba_crossings.rs` reads them). The library's kinds alone, and the sweep's own test, need no facts.
+
+mod common;
+
+use common::id;
+use import_eden::json::{Json, parse};
+use import_eden::{F_DEF, F_LEVEL, FLOOR, Import};
+use replica::encode::Value;
+use replica::ids::Id;
+use replica::kinds::sizes::{Build, Size};
+use replica::pose::{Frame, Quat, Vec3};
+use replica::tree::Handle;
+use replica::world_model::plain;
+use sim::ground::scene::Scene;
+use sim::ground::{MARGIN, Piece};
+use sim::links::{Building, Kind};
+use sim::routes::ALL;
+use sim::walk::World;
+use sim::walk::town::Town;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// The sizes a floor is reached by. A large and a giant body's room is a question of its own.
+const SIZES: [Size; 3] = [Size::Small, Size::Standard, Size::Medium];
+
+/// How a floor is cut off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Cut {
+    /// It has no place where a body of the size stands.
+    NoPlace,
+    /// No crossing of its thing names it.
+    NoWay,
+    /// It has a crossing, and none a body of the size can take from the open ground.
+    Shut,
+}
+
+/// Floors nobody of some size reaches, and why that is so today.
+struct Allowed {
+    /// "the library", "Eden" or "the Mars campus".
+    world: &'static str,
+    /// The kind of the thing that holds the floor: its definition without its version.
+    kind: &'static str,
+    /// The floors' levels in it.
+    levels: &'static [i64],
+    cut: Cut,
+    /// The most such floors a size and a reading may count: a further one fails.
+    most: usize,
+    sizes: &'static [Size],
+    /// The readings it is cut off in: by the crossings' ends, with the room check.
+    readings: &'static [Reading],
+    why: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Reading {
+    Ends,
+    Room,
+}
+
+const READINGS: [Reading; 2] = [Reading::Ends, Reading::Room];
+
+/// A flat roof, which nobody is meant to reach.
+const ROOF: &str = "a flat roof: it holds no room, and no flight leads to it";
+const LANDING: &str = "a flight's landing 500 mm deep, less than a body and its clearance: its top lands on the floor it meets";
+/// A way walked by a medium body is 900 mm wide or more (twice its 390 mm and the 60 mm clearance).
+const NARROW: &str = "the only way in or up is narrower than the 900 mm a medium body needs";
+const HEAD: &str = "a medium body has no ground at an end of the first flight";
+/// Only while the whole-body room check is asked for: it is off in every world (#9127).
+const SPIRAL: &str = "each spiral flight passes through the first block of the next (#8772)";
+const BESIDE: &str =
+    "a flight has no room for a medium body along it (the room check is off, #9127)";
+
+/// The floors cut off today. Take an entry off when its floors are reached; never add one without its reason.
+#[rustfmt::skip]
+const ALLOWED: &[Allowed] = &[
+    allowed("the library", "mars-stair_flight", &[1], Cut::NoPlace, 1, &SIZES, &READINGS, LANDING),
+    allowed("the library", "eden-house", &[1], Cut::Shut, 1, &[Size::Medium], &READINGS, HEAD),
+    allowed("the library", "eden-tower", &[1, 2], Cut::Shut, 2, &[Size::Medium], &[Reading::Ends], NARROW),
+    allowed("the library", "eden-tower", &[1, 2], Cut::Shut, 2, &SIZES, &[Reading::Room], SPIRAL),
+    allowed("the library", "eden-lighthouse", &[1, 2, 3, 4], Cut::Shut, 4, &SIZES, &[Reading::Room], SPIRAL),
+    allowed("the library", "eden-shop", &[1], Cut::Shut, 1, &[Size::Medium], &[Reading::Room], BESIDE),
+    allowed("the library", "eden-townhouse", &[1, 2], Cut::Shut, 2, &[Size::Medium], &[Reading::Room], BESIDE),
+    allowed("Eden", "core-cottage", &[1, 2, 3], Cut::NoWay, 29, &SIZES, &READINGS, ROOF),
+    allowed("Eden", "core-hall", &[1, 2, 3], Cut::NoWay, 19, &SIZES, &READINGS, ROOF),
+    allowed("Eden", "core-shop", &[1, 2], Cut::NoWay, 3, &SIZES, &READINGS, ROOF),
+    allowed("Eden", "core-townhouse", &[3, 4], Cut::NoWay, 6, &SIZES, &READINGS, ROOF),
+    allowed("Eden", "core-stair-flight", &[1], Cut::NoPlace, 5, &SIZES, &READINGS, LANDING),
+    allowed("Eden", "core-mars-tool-library-stair", &[1], Cut::NoPlace, 2, &SIZES, &READINGS, LANDING),
+    allowed("Eden", "core-tower", &[1, 2, 3, 4], Cut::Shut, 25, &[Size::Medium], &[Reading::Ends], NARROW),
+    allowed("Eden", "core-tower", &[1, 2, 3, 4], Cut::Shut, 28, &SIZES, &[Reading::Room], SPIRAL),
+    allowed("Eden", "core-lighthouse", &[1, 2, 3, 4], Cut::Shut, 4, &SIZES, &[Reading::Room], SPIRAL),
+    allowed("Eden", "core-house", &[1], Cut::Shut, 16, &[Size::Medium], &READINGS, HEAD),
+    allowed("Eden", "core-townhouse", &[1, 2, 3], Cut::Shut, 58, &[Size::Medium], &READINGS, NARROW),
+    allowed("Eden", "core-hall", &[1, 2], Cut::Shut, 16, &[Size::Medium], &[Reading::Ends], HEAD),
+    allowed("Eden", "core-hall", &[1, 2], Cut::Shut, 24, &[Size::Medium], &[Reading::Room], BESIDE),
+    allowed("Eden", "core-shop", &[1, 2], Cut::Shut, 20, &[Size::Medium], &[Reading::Room], BESIDE),
+    allowed("Eden", "core-barn", &[1], Cut::Shut, 1, &[Size::Medium], &[Reading::Room], BESIDE),
+    allowed("Eden", "core-cottage", &[0, 1], Cut::Shut, 2, &[Size::Medium], &READINGS, "one cottage, at x 6 m, z -302 m: a medium body has no ground at an end of its outer door"),
+    allowed("Eden", "core-bridge", &[0], Cut::Shut, 2, &[Size::Medium], &READINGS, "two bridges: a medium body has steps along the deck and none onto it from the ground"),
+    allowed("the Mars campus", "core-mars-tool-library-stair", &[1], Cut::NoPlace, 1, &SIZES, &READINGS, LANDING),
+    allowed("the Mars campus", "core-mars-tool-camp", &[0], Cut::Shut, 1, &[Size::Medium], &READINGS, "all of its steps but one are narrower than the 900 mm a medium body needs"),
+    allowed("the Mars campus", "core-mars-tool-camp", &[2], Cut::NoWay, 1, &[Size::Standard, Size::Medium], &READINGS, "the tool library's loft and terrace: the flight beside it, a thing of its own, meets it for a small body only"),
+    allowed("the Mars campus", "mars-fidelity-chiba", &[4, 5, 7, 8], Cut::Shut, 4, &[Size::Medium], &READINGS, NARROW),
+    allowed("the Mars campus", "mars-fidelity-chiba", &[1, 2, 3, 6], Cut::NoPlace, 4, &[Size::Medium], &READINGS, "strips a medium body with its clearance does not fit on"),
+    allowed("the Mars campus", "mars-fidelity-showers", &[0], Cut::Shut, 1, &[Size::Medium], &READINGS, NARROW),
+];
+
+#[allow(clippy::too_many_arguments)]
+const fn allowed(
+    world: &'static str,
+    kind: &'static str,
+    levels: &'static [i64],
+    cut: Cut,
+    most: usize,
+    sizes: &'static [Size],
+    readings: &'static [Reading],
+    why: &'static str,
+) -> Allowed {
+    Allowed {
+        world,
+        kind,
+        levels,
+        cut,
+        most,
+        sizes,
+        readings,
+        why,
+    }
+}
+
+/// One floor, asked for by one size in one reading.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Asked {
+    kind: String,
+    level: i64,
+    /// Which thing it is on and which of its floors: where the thing stands (mm) and the floor's place among them.
+    at: String,
+    size: Size,
+    reading: Reading,
+    /// None when a body goes there from the open ground and back; else how it is cut off and why.
+    cut_off: Option<(Cut, String)>,
+    /// The parts of the floor walls and things divide it into, and those of them a body reaches.
+    parts: [usize; 2],
+}
+
+/// The middle of a piece's largest triangle: a place a body of its size stands, µm.
+fn middle(p: &Piece) -> Option<(i64, Vec3)> {
+    p.triangles
+        .iter()
+        .map(|t| {
+            let v = t.map(|k| p.vertices[k as usize].map(i64::from));
+            let twice = (v[1][0] - v[0][0]) * (v[2][2] - v[0][2])
+                - (v[1][2] - v[0][2]) * (v[2][0] - v[0][0]);
+            let m = |c: usize| (v[0][c] + v[1][c] + v[2][c]) * 1_000 / 3;
+            (twice.abs(), Vec3::new(m(0), m(1), m(2)))
+        })
+        .max_by_key(|t| t.0)
+}
+
+/// Where the walks start and end: on the widest stretch of the open ground's largest part, where every size stands.
+fn outside(t: &Town) -> Vec3 {
+    let parts = t.map.parts(ALL);
+    let of_ground: Vec<u32> = (0..parts.len() as u32)
+        .filter(|&q| t.map.patch_of(q).node == t.ground)
+        .collect();
+    let mut size: BTreeMap<u32, usize> = BTreeMap::new();
+    for &q in &of_ground {
+        *size.entry(parts[q as usize]).or_default() += 1;
+    }
+    let main = *size.iter().max_by_key(|(_, n)| **n).expect("open ground").0;
+    let mut at: Vec<(i64, Vec3)> = of_ground
+        .iter()
+        .filter(|&&q| parts[q as usize] == main)
+        .filter_map(|&q| middle(t.map.piece(q)))
+        .collect();
+    at.sort_by_key(|(twice, p)| (-twice, p.x, p.z));
+    at.into_iter()
+        .map(|(_, p)| p)
+        .find(|p| SIZES.iter().all(|&s| stand(t, s, t.ground, *p).is_some()))
+        .expect("a place every size stands outside")
+}
+
+/// A body of `size` stood at `at` on `node`, if it may stand there.
+fn stand(t: &Town, size: Size, node: Id, at: Vec3) -> Option<sim::mover::Body> {
+    let build = Build {
+        size,
+        ..Build::STANDARD
+    };
+    t.surfaces_for(size)?
+        .get(&node)?
+        .place_built(id(1), Frame { node, slot: None }, at, Quat::IDENTITY, build)
+        .ok()
+}
+
+/// The floors of `t`'s tree that are walked as floors, each with its thing's kind and place and its level. Not one is
+/// a level no surface makes (the ground's, which a flight's foot names), nor ground cover (a path, a sheet lying on the
+/// ground), which has no crossing: it is walked as the open ground.
+fn floors(t: &Town) -> Vec<(Id, Id, String, String, i64)> {
+    let tree = &t.tree;
+    let mut out = Vec::new();
+    let mut next: Vec<Handle> = vec![tree.handle(t.ground).unwrap()];
+    while let Some(h) = next.pop() {
+        let thing = tree.node(h).unwrap();
+        let kids = tree.children(h).unwrap_or(&[]);
+        next.extend(kids.iter().copied());
+        let mut nth = 0;
+        for &c in kids {
+            let n = tree.node(c).unwrap();
+            if plain(n.kind().as_str()) != FLOOR {
+                continue;
+            }
+            match Scene::of(tree, n.id()) {
+                Err(why)
+                    if why == "a floor with no surfaces" || why.starts_with("ground-cover") =>
+                {
+                    continue;
+                }
+                _ => {}
+            }
+            let def = match thing.fields().get(&F_DEF) {
+                Some(Value::Bytes(d)) => String::from_utf8_lossy(d).into_owned(),
+                _ => plain(thing.kind().as_str()).to_owned(),
+            };
+            let kind = def.split('@').next().unwrap_or_default().to_owned();
+            let level = match n.fields().get(&F_LEVEL) {
+                Some(Value::Uint(l)) => *l as i64,
+                _ => 0,
+            };
+            let p = thing.place().map_or(Vec3::ZERO, |p| p.position);
+            let at = format!("({}, {}) floor {nth}", p.x / 1_000, p.z / 1_000);
+            nth += 1;
+            out.push((n.id(), thing.id(), kind, at, level));
+        }
+    }
+    out
+}
+
+/// Every floor of `im` asked for by each size, in one reading of it.
+fn asked(im: Import, reading: Reading) -> Vec<Asked> {
+    let (mut t, _) = common::town_reading(im, b"souls/access/1", reading == Reading::Room);
+    t.prepare_classes(SIZES).unwrap();
+    let start = outside(&t);
+    t.set_entry(start);
+    let mut out = Vec::new();
+    for (floor, thing, kind, at, level) in floors(&t) {
+        for size in SIZES {
+            let spots: Vec<Vec3> = (t.surfaces_for(size).unwrap().get(&floor).iter())
+                .flat_map(|s| s.pieces())
+                .filter_map(|p| Some(middle(p)?.1))
+                .filter(|p| stand(&t, size, floor, *p).is_some())
+                .collect();
+            let mut why = None;
+            let mut reached = 0;
+            for &p in &spots {
+                match there_and_back(&mut t, size, start, floor, p) {
+                    Ok(()) => reached += 1,
+                    Err(e) => why = why.or(Some(e)),
+                }
+            }
+            let cut_off = if spots.is_empty() {
+                Some((Cut::NoPlace, "no place on it".to_owned()))
+            } else if reached > 0 {
+                None
+            } else {
+                let ways = ways(&t, thing, floor, size, reading);
+                let why = why.unwrap_or_default();
+                Some(if ways.is_empty() {
+                    (Cut::NoWay, format!("{why}; no way of its thing's names it"))
+                } else {
+                    (Cut::Shut, format!("{why}; its ways: {ways}"))
+                })
+            };
+            out.push(Asked {
+                kind: kind.clone(),
+                level,
+                at: at.clone(),
+                size,
+                reading,
+                cut_off,
+                parts: [spots.len(), reached],
+            });
+        }
+    }
+    out
+}
+
+/// A route for a body of `size` from `start` on the open ground to `at` on `floor`, and one back.
+fn there_and_back(
+    t: &mut Town,
+    size: Size,
+    start: Vec3,
+    floor: Id,
+    at: Vec3,
+) -> Result<(), String> {
+    // A part of the floor shut off from the open ground has no route: told by one lookup, not a search of the world.
+    if t.view_for_size(size).unwrap().sealed(floor, at) {
+        return Err("no crossing leads there from the open ground".into());
+    }
+    t.set_class(id(1), size);
+    let ground = t.ground;
+    let out = stand(t, size, ground, start).ok_or("nobody stands at the start")?;
+    let there = stand(t, size, floor, at).ok_or("nobody stands there")?;
+    t.plan(&out, floor, at)
+        .map_err(|e| format!("up: {}: {}", e.name, e.detail))?;
+    t.plan(&there, ground, start)
+        .map_err(|e| format!("down: {}: {}", e.name, e.detail))?;
+    Ok(())
+}
+
+/// The ways that name `floor`, as a body of `size` reads them, each with its width and why it is not crossed; empty
+/// when none does.
+fn ways(t: &Town, thing: Id, floor: Id, size: Size, reading: Reading) -> String {
+    let room = reading == Reading::Room;
+    let Ok(b) = Building::read_checked(&t.tree, thing, None, size.radius_mm(), room) else {
+        return "its thing cannot be read".into();
+    };
+    // What the routes ask of a way that is walked: the body and its clearance.
+    let needs = 2 * (size.radius_mm() + MARGIN);
+    let ways: BTreeSet<String> = (b.links.iter())
+        .filter(|l| l.nodes.contains(&floor) || l.ends.iter().flatten().any(|e| e.floor == floor))
+        .map(|l| {
+            let wide = l.width / 1_000;
+            let why = match l.blocked {
+                _ if l.kind != Kind::Ladder && wide < needs => "link-too-narrow",
+                why => why.unwrap_or("open"),
+            };
+            format!("{:?} {wide} mm {why}", l.kind)
+        })
+        .collect();
+    ways.into_iter().collect::<Vec<_>>().join(", ")
+}
+
+/// Prints a line for each kind of `world`, and one for each floor cut off; returns the floors cut off that `allowed`
+/// does not hold, and the entries of `allowed` for `world` that no floor needed.
+fn judged(world: &str, rows: &[Asked], allowed: &[Allowed]) -> Vec<String> {
+    let mut by: BTreeMap<&str, BTreeMap<(Reading, Size), [usize; 4]>> = BTreeMap::new();
+    // How many floors each entry of the list held, by size and reading.
+    let mut held: BTreeMap<(usize, Size, Reading), usize> = BTreeMap::new();
+    let mut wrong = Vec::new();
+    let mut told: BTreeMap<String, BTreeMap<(Reading, Size), usize>> = BTreeMap::new();
+    for r in rows {
+        let n = by.entry(&r.kind).or_default();
+        let n = n.entry((r.reading, r.size)).or_default();
+        n[0] += 1;
+        n[2] += r.parts[0];
+        n[3] += r.parts[1];
+        let Some((cut, why)) = &r.cut_off else {
+            n[1] += 1;
+            continue;
+        };
+        let what = format!("{} level {}, {cut:?}: {why}", r.kind, r.level);
+        let n = told.entry(what.clone()).or_default();
+        *n.entry((r.reading, r.size)).or_default() += 1;
+        let entry = allowed.iter().position(|a| {
+            a.world == world
+                && a.kind == r.kind
+                && a.levels.contains(&r.level)
+                && a.cut == *cut
+                && a.sizes.contains(&r.size)
+                && a.readings.contains(&r.reading)
+        });
+        let of = format!(
+            "{world}: {what}, {:?}, {:?}, at {}",
+            r.size, r.reading, r.at
+        );
+        match entry {
+            Some(k) => {
+                let n = held.entry((k, r.size, r.reading)).or_default();
+                *n += 1;
+                if *n > allowed[k].most {
+                    wrong.push(format!("cut off, one more than the list holds: {of}"));
+                }
+            }
+            None => wrong.push(format!("cut off: {of}")),
+        }
+    }
+    println!("\n{world}: floors reached and left again, of all; parts of them reached, of all");
+    let head: Vec<String> = READINGS
+        .iter()
+        .flat_map(|r| SIZES.map(|s| format!("{r:?} {s:?}")))
+        .collect();
+    println!("  {:<28} {}", "kind", head.join(" | "));
+    let mut all: BTreeMap<(Reading, Size), [usize; 4]> = BTreeMap::new();
+    let line = |name: &str, of: &BTreeMap<(Reading, Size), [usize; 4]>| {
+        let cells: Vec<String> = READINGS
+            .iter()
+            .flat_map(|&r| SIZES.map(|s| (r, s)))
+            .zip(&head)
+            .map(|(k, h)| {
+                let [floors, reached, parts, there] = of.get(&k).copied().unwrap_or_default();
+                let cell = format!("{reached}/{floors} {there}/{parts}");
+                format!("{cell:<w$}", w = h.len())
+            })
+            .collect();
+        println!("  {name:<28} {}", cells.join(" | "));
+    };
+    for (kind, of) in &by {
+        line(kind, of);
+        for (k, n) in of {
+            let a = all.entry(*k).or_default();
+            (0..4).for_each(|i| a[i] += n[i]);
+        }
+    }
+    line("all", &all);
+    for (what, n) in told {
+        let n: Vec<String> = (n.iter())
+            .map(|((r, s), n)| format!("{r:?} {s:?} {n}"))
+            .collect();
+        println!("  cut off ({}): {what}", n.join(", "));
+    }
+    for (k, a) in allowed.iter().enumerate().filter(|(_, a)| a.world == world) {
+        println!(
+            "  allowed: {} levels {:?}, {:?}, at most {}, {:?}, {:?}: {}",
+            a.kind, a.levels, a.cut, a.most, a.sizes, a.readings, a.why
+        );
+        for &s in a.sizes {
+            for &r in a.readings {
+                if !held.contains_key(&(k, s, r)) {
+                    wrong.push(format!(
+                        "{world}: {} levels {:?}, {:?}, {s:?}, {r:?} are reached now: take it off the list",
+                        a.kind, a.levels, a.cut
+                    ));
+                }
+            }
+        }
+    }
+    wrong
+}
+
+/// `world`, read both ways side by side, and what is wrong with it.
+fn swept(world: &str, load: &(dyn Fn() -> Import + Sync), allowed: &[Allowed]) -> Vec<String> {
+    let rows: Vec<Asked> = std::thread::scope(|s| {
+        let jobs = READINGS.map(|r| s.spawn(move || asked(load(), r)));
+        jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+    });
+    judged(world, &rows, allowed)
+}
+
+fn ints(v: &[i64]) -> Json {
+    Json::Arr(v.iter().map(|&n| Json::Int(n)).collect())
+}
+
+fn text(t: &str) -> Json {
+    Json::Str(t.to_owned())
+}
+
+fn obj(kv: Vec<(&str, Json)>) -> Json {
+    Json::Obj(kv.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+}
+
+/// The definition's name of the thing [`alone`] makes of the entry `e`.
+fn def_of(e: &Json) -> String {
+    let kind = e.get("kind").and_then(Json::str).expect("a kind");
+    plain(kind).replace(':', "-")
+}
+
+/// A thing of the kind the entry `e` describes, alone on 80 m of open ground: with its `building` section's rows and
+/// doors as a building placed live gets them, and what its `geometry` declares as the importer gives it.
+fn alone(e: &Json) -> Import {
+    let kind = e.get("kind").and_then(Json::str).expect("a kind");
+    let def = format!("{}@1", def_of(e));
+    let thing = |id: &str, def: &str, parent: Json, pose: Json, more: Vec<(String, Json)>| {
+        let Json::Obj(mut o) = obj(vec![
+            ("id", text(id)),
+            ("def", text(def)),
+            ("ref", text(def)),
+            ("parent", parent),
+            ("pose", pose),
+            ("scale_ppm", Json::Int(1_000_000)),
+            ("name", text(id)),
+        ]) else {
+            unreachable!()
+        };
+        o.extend(more);
+        Json::Obj(o)
+    };
+    let half = 40_000;
+    let square = Json::Arr(vec![
+        ints(&[-half, -half]),
+        ints(&[half, -half]),
+        ints(&[half, half]),
+        ints(&[-half, half]),
+    ]);
+    let of = |v: &Json, keys: &[&str]| -> Vec<(String, Json)> {
+        (keys.iter())
+            .filter_map(|k| Some(((*k).to_owned(), v.get(k)?.clone())))
+            .collect()
+    };
+    let building = e.get("building").cloned().unwrap_or(Json::Obj(Vec::new()));
+    let rows = of(
+        &building,
+        &["solids", "floors", "rooms", "openings", "stairs"],
+    );
+    let mut things = vec![
+        thing(
+            "square",
+            "access-square@1",
+            Json::Null,
+            ints(&[0; 4]),
+            vec![("shape".into(), obj(vec![("area", square.clone())]))],
+        ),
+        thing("it", &def, Json::Null, ints(&[0; 4]), rows),
+    ];
+    let mut pairs = Vec::new();
+    for (k, d) in (building.get("doors").map(Json::arr).unwrap_or(&[]).iter()).enumerate() {
+        let name = format!("door-{k}");
+        let mut more = of(d, &["solids"]);
+        let open = d.get("open").cloned().unwrap_or(Json::Bool(true));
+        more.push(("door".into(), obj(vec![("open", open.clone())])));
+        let pose = d.get("pose").expect("a door's pose").clone();
+        things.push(thing(&name, "access-door@1", text("it"), pose, more));
+        pairs.push(obj(vec![
+            ("door", text(&name)),
+            ("thing", text("it")),
+            ("opening", d.get("opening").expect("its opening").clone()),
+            ("open", open),
+        ]));
+    }
+    let row = |r: &str, n: &str, form: &str| {
+        obj(vec![
+            ("ref", text(r)),
+            ("hash", text(&"ab".repeat(32))),
+            ("name", text(n)),
+            ("form", text(form)),
+        ])
+    };
+    let facts = obj(vec![
+        ("format", text("souls/import-eden/1")),
+        ("world", text("access")),
+        (
+            "kinds",
+            Json::Arr(vec![
+                row("access-square@1", "test:square", "area"),
+                row("access-door@1", "eden:door", "point"),
+                row(&def, kind, "point"),
+            ]),
+        ),
+        ("things", Json::Arr(things)),
+        ("doors", Json::Arr(pairs)),
+        (
+            "places",
+            Json::Arr(vec![obj(vec![
+                ("id", text("square.area")),
+                ("of", text("area")),
+                ("kind", text("square")),
+                ("name", text("the square")),
+                ("polygon", square),
+            ])]),
+        ),
+        ("bake", Json::Obj(Vec::new())),
+        ("byRef", Json::Obj(Vec::new())),
+    ]);
+    let (mut out, mut entry) = (String::new(), String::new());
+    testworld::write(&facts, &mut out);
+    testworld::write(e, &mut entry);
+    import_eden::load_with(&out, &[("it".into(), entry)])
+        .unwrap_or_else(|why| panic!("{kind} loads: {why}"))
+}
+
+/// The library's entries that declare floors, by file.
+fn with_floors() -> Vec<(String, Json)> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let mut out = Vec::new();
+    let mut next = vec![root.clone()];
+    while let Some(d) = next.pop() {
+        for f in std::fs::read_dir(d).unwrap() {
+            let f = f.unwrap().path();
+            if f.is_dir() {
+                next.push(f);
+                continue;
+            }
+            if f.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let Ok(e) = parse(&std::fs::read_to_string(&f).unwrap()) else {
+                panic!("{} is not JSON", f.display())
+            };
+            let declares = ["building", "geometry"].iter().any(|k| {
+                let rows = e.get(k).and_then(|g| g.get("floors"));
+                rows.is_some_and(|r| !r.arr().is_empty())
+            });
+            if declares && e.get("kind").is_some() {
+                out.push((f.strip_prefix(&root).unwrap().display().to_string(), e));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// What is wrong with the library's kinds, each alone on open ground.
+fn library() -> Vec<String> {
+    let kinds = with_floors();
+    assert!(
+        kinds.len() >= 17,
+        "the kinds that declare floors: {}",
+        kinds.len()
+    );
+    let rows: Vec<Asked> = (kinds.iter())
+        .flat_map(|(_, e)| READINGS.map(|r| asked(alone(e), r)))
+        .flatten()
+        .collect();
+    let seen: BTreeSet<&str> = rows.iter().map(|r| r.kind.as_str()).collect();
+    for (file, _) in kinds
+        .iter()
+        .filter(|(_, e)| !seen.contains(def_of(e).as_str()))
+    {
+        println!("{file}: alone on the ground it is ground cover, walked as the open ground");
+    }
+    judged("the library", &rows, ALLOWED)
+}
+
+fn exported(file: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../.local/import-eden")
+        .join(file);
+    std::fs::read_to_string(path).expect("export the world's facts first")
+}
+
+#[test]
+fn every_floor_of_every_library_kind_is_reached_and_left() {
+    let wrong = library();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+#[ignore = "needs Eden's and the Mars campus's exported facts files"]
+fn every_floor_of_every_kind_and_world_is_reached_and_left() {
+    let mut wrong = library();
+    for (world, file) in [
+        ("Eden", "eden-2026.facts.json"),
+        ("the Mars campus", "mars-two.facts.json"),
+    ] {
+        let facts = exported(file);
+        let load = || import_eden::load(&facts).expect("the world loads");
+        wrong.extend(swept(world, &load, ALLOWED));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A loft 3 m up, 3 m square, with a ladder up its front, and what else stands there (`solids` rows).
+fn loft(solids: &str) -> Json {
+    parse(&format!(
+        r#"{{"format": "souls-entry/1", "kind": "test:loft", "owner": "thing",
+            "geometry": {{"bounds_mm": [3000, 3000, 3000],
+                          "floors": [{{"top_mm": 3000, "size_mm": [3000, 3000]}}],
+                          "ladders": [{{"face": "front", "bottom_mm": 0, "top_mm": 3000}}]}},
+            "building": {{"solids": [{solids}]}}}}"#
+    ))
+    .unwrap()
+}
+
+/// The sweep finds a floor made unreachable on purpose: a loft whose ladder's foot stands in a wall is cut off for
+/// every size in both readings, and fails unless the list holds it with its reason; without the wall every size goes
+/// up and down, and the same list entry fails as one no floor needs.
+#[test]
+fn a_loft_whose_ladder_stands_in_a_wall_is_found() {
+    let sweep =
+        |solids: &str, allowed: &[Allowed]| swept("a yard", &|| alone(&loft(solids)), allowed);
+    // 5 m wide and 5 m deep, over the ladder's foot 600 mm out from the loft's front. A foot in less than about a metre
+    // of wall is carried out to the ground beyond it, as a flight's foot is out of its own box.
+    let wall = "[0, 4000, 2500, 2500, 0, 0, 2800, 1, 0]";
+    let allowed = [Allowed {
+        world: "a yard",
+        kind: "test-loft",
+        levels: &[1],
+        cut: Cut::Shut,
+        most: 1,
+        sizes: &SIZES,
+        readings: &READINGS,
+        why: "its ladder's foot stands in a wall",
+    }];
+    assert_eq!(sweep("", &[]), Vec::<String>::new(), "the loft is reached");
+    let cut = sweep(wall, &[]);
+    assert_eq!(cut.len(), 6, "every size, both readings: {cut:#?}");
+    assert!(cut.iter().all(|c| c.starts_with("cut off: ")), "{cut:#?}");
+    assert_eq!(sweep(wall, &allowed), Vec::<String>::new(), "allowed");
+    let stale = sweep("", &allowed);
+    assert_eq!(stale.len(), 6, "{stale:#?}");
+    assert!(
+        stale.iter().all(|c| c.contains("take it off")),
+        "{stale:#?}"
+    );
+}
