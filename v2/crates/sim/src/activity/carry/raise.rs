@@ -627,6 +627,37 @@ mod tests {
 
     /// The rack upright states its foot and its raise crew; a beam states neither.
     #[test]
+    fn i9306_the_other_approach_needs_a_clear_turn_and_slide() {
+        use crate::activity::carry::Fixed;
+
+        // A 2 m folding screen, 1 m wide, lying toward +z.
+        let spec = Spec {
+            height: 2 * M,
+            half_width: M / 2,
+            half_thick: 40_000,
+            crew: 2,
+            symmetric: true,
+        };
+        let foot = Vec3::new(0, spec.half_thick, 60_000);
+        let lie = Quat::new(759_250_125, 759_250_125, 0, 0).unwrap();
+        let screen = Raise::up(spec, foot, lie, Vec3::new(M, 0, 2 * M)).unwrap();
+        let clear = |z, band| {
+            let ring = [
+                [-10_000, z],
+                [10_000, z],
+                [10_000, z + 10_000],
+                [-10_000, z + 10_000],
+            ];
+            screen.clear_to(&Fixed::with_heights(vec![ring], vec![band]), Vec3::ZERO)
+        };
+        assert!(clear(-100_000, [0, M]));
+        assert!(!clear(-30_000, [0, 100_000]), "where its foot slides");
+        assert!(!clear(M, [0, 100_000]), "under its middle");
+        assert!(!clear(M, [M, M + 10_000]), "in the turning arc");
+        assert!(clear(M, [3 * M, 4 * M]), "above the arc");
+    }
+
+    #[test]
     fn the_upright_states_its_raise_and_a_beam_none() {
         assert_eq!(
             upright(),
