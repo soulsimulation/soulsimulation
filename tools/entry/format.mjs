@@ -320,7 +320,9 @@ export function validateEntry(entry) {
     // `per`: most_per counted among the things of this kind under one parent (one per Soul per guestbook), not world-wide.
     if (l.per !== undefined && !PER.includes(l.per)) err(`${p}.per`, `one of ${PER.join(', ')}: where most_per is counted`);
     else if (l.per !== undefined && l.most_per === undefined) err(`${p}.per`, 'scopes most_per; declare most_per too');
-    if (l.within_mm !== undefined && !(isInt(l.within_mm) && l.within_mm > 0 && ['body', 'soul'].includes(l.from))) err(`${p}.within_mm`, 'how far from the thing a Soul may be and keep this link, whole millimetres above zero, on a link from a body or a soul');
+    if (l.within_mm !== undefined && !(isInt(l.within_mm) && l.within_mm > 0 && ['body', 'soul'].includes(l.from)
+      && name !== 'owner' && l.audience?.rule === 'everyone'))
+      err(`${p}.within_mm`, 'positive whole millimetres on a public body or Soul link other than owner');
     if (l.while_member !== undefined) {
       const w = l.while_member, at = p + '.while_member';
       if (!isObj(w)) err(at, 'names the roles and fields that keep a link with an activity');

@@ -522,10 +522,12 @@ the kind at one end: `from` says what may be at the other end (`soul`, `body`, `
 `from` ends one of these takes (a slot has one signer; a lecture one speaker), `most_per` how many of these one `from`
 end may be linked to (a Soul signs up to three slots). With `"per": "parent"`, `most_per` is counted among the things of
 this kind under one parent, not across the world: one signature per Soul per guestbook, one vote per poll. The
-`most_per` need reads it (below); a world-wide `most_per` is not read from one thing. `within_mm`, on a link from a `body` or a
-`soul`, says how far from the thing that Soul may be and keep it (#9221): once it is farther, or its client has been away two
-minutes, the world takes the link down and leaves the thing's fields as they are (a question stays up when its asker has
-gone, and is nobody's). It is for a Soul that is about a thing without a place at it; a role's place says its own. A public body link with `most: 1` and `within_mm` can also follow an activity.
+`most_per` need reads it (below); a world-wide `most_per` is not read from one thing. `within_mm` sets a distance limit on a public link
+from a `body` or a `soul`, except the reserved `owner` link. Give a whole number from 1 to 9007199254740991 mm.
+Once the body is farther away, or its client has been away for two minutes, the world takes the link down and
+keeps the words on the stand. A role with a place has its own distance rule.
+
+A public body link with `most: 1` and `within_mm` can also follow an activity.
 For example, a question stand uses
 `"while_member": {"roles":["listener","speaker"],"lead":"speaker"}`.
 When the link is made, the world looks for exactly one matching public role held by that body in a public activity.

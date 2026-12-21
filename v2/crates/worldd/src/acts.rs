@@ -3636,21 +3636,50 @@ mod membership;
 
 /// #9221: a link a body holds only while it is about the thing: its type says how far it may be (`within_mm`, a
 /// question's asker at its stand). The world ends it once the body is farther or its Soul is away.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct AboutLink {
     body: Id,
     node: Id,
     ty: String,
-    membership: Option<membership::Membership>,
-    within: i64,
 }
 
 /// How far from its thing one end of the link `name` of `entry` may be and keep it, µm ([`AboutLink`]); none when its
 /// type says no distance.
 fn link_within(entry: &Json, name: &str) -> Option<i64> {
-    match entry.get("links")?.get(name)?.get("within_mm") {
-        Some(Json::Int(n)) => i64::try_from(*n).ok()?.checked_mul(1000),
+    let def = entry.get("links")?.get(name)?;
+    if name == "owner"
+        || !membership::public(def)
+        || !matches!(def.get("from")?.str()?, "body" | "soul")
+    {
+        return None;
+    }
+    // Same safe integers as the entry checker. Even the largest fits in µm.
+    match def.get("within_mm")? {
+        Json::Int(n) if (1..=9_007_199_254_740_991).contains(n) => {
+            i64::try_from(*n).ok()?.checked_mul(1000)
+        }
         _ => None,
+    }
+}
+
+impl AboutLink {
+    // Re-read the declaration for a held link just as on restart. Keep only
+    // the watched pair and type in memory, never a previous entry's limits.
+    fn current(&self, kinds: &Json, tree: &Tree) -> Option<(i64, Option<membership::Membership>)> {
+        let node = tree.node(tree.handle(self.node)?)?;
+        if node.audience() != replica::world_model::Audience::Everyone {
+            return None;
+        }
+        let entry = entry_as_written(kinds, tree, &node)?;
+        let name = self.ty.split_once(':')?.1;
+        let kind = entry.get("kind")?.str()?;
+        if replica::audience::link_type(kind, name) != self.ty {
+            return None;
+        }
+        Some((
+            link_within(&entry, name)?,
+            membership::Membership::read(&entry, name),
+        ))
     }
 }
 
@@ -3672,12 +3701,11 @@ fn about_links(entry: &Json, form: &str, node: Id, body: Id) -> Vec<AboutLink> {
         })
         .filter_map(|e| {
             let name = e.get("link").and_then(Json::str)?;
+            link_within(entry, name)?;
             Some(AboutLink {
                 body,
                 node,
                 ty: replica::audience::link_type(kind, name),
-                within: link_within(entry, name)?,
-                membership: membership::Membership::read(entry, name),
             })
         })
         .collect()
@@ -5685,32 +5713,13 @@ impl Acts {
                 if target != l.other {
                     continue;
                 }
-                let Some(node) = tree.handle(target).and_then(|h| tree.node(h)) else {
-                    continue;
+                let link = AboutLink {
+                    body,
+                    node: target,
+                    ty: ty.as_str().to_owned(),
                 };
-                let Some(entry) = entry_as_written(&self.kinds, tree, &node) else {
-                    continue;
-                };
-                let Some((_, name)) = ty.as_str().split_once(':') else {
-                    continue;
-                };
-                let Some(kind) = entry.get("kind").and_then(Json::str) else {
-                    continue;
-                };
-                if let Some(within) = link_within(&entry, name)
-                    && replica::audience::link_type(kind, name) == ty.as_str()
-                    && !self
-                        .about
-                        .iter()
-                        .any(|a| a.body == body && a.node == target && a.ty == ty.as_str())
-                {
-                    self.about.push(AboutLink {
-                        body,
-                        node: l.other,
-                        membership: membership::Membership::read(&entry, name),
-                        ty: ty.as_str().to_owned(),
-                        within,
-                    });
+                if link.current(&self.kinds, tree).is_some() && !self.about.contains(&link) {
+                    self.about.push(link);
                 }
             }
         }
@@ -5729,13 +5738,13 @@ impl Acts {
             let Some(link) = held.map(|l| l.link) else {
                 return forms.at_node(a.body) == Some(a.node);
             };
-            let far = !crate::parts::placed_near(tree, a.body, a.node, a.within);
+            let Some((within,membership))=a.current(&self.kinds,tree) else {return false};
+            let far = !crate::parts::placed_near(tree, a.body, a.node, within);
             let why = if far {
                 OUT_OF_REACH
             } else if away.contains(&a.body) {
                 AWAY
-            } else if a
-                .membership
+            } else if membership
                 .as_ref()
                 .is_some_and(|m| m.ended(&self.kinds, tree, a.node, link, a.body))
             {

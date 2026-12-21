@@ -95,3 +95,14 @@ test('#9221 only a single distance-limited public body link can follow an activi
   shared.links.other = { ...shared.links.helper, n: 2 };
   rejects(shared, 'links.other.while_member');
 });
+
+test('#9221 a public distance limit excludes private links, owner and unsafe distances', () => {
+  const make = (name, distance) => ({ ...base(), kind: 'test:sign',
+    links: { [name]: { n: 1, from: 'soul', most: 1, within_mm: distance, audience: { rule: 'everyone' } } } });
+  assert.deepEqual(F.validateEntry(make('helper', Number.MAX_SAFE_INTEGER)), []);
+  for (const n of [0, -1, 0.5, Number.MAX_SAFE_INTEGER + 1]) rejects(make('helper', n), 'links.helper.within_mm');
+  rejects(make('owner', 12000), 'links.owner.within_mm');
+  const hidden = make('helper', 12000);
+  hidden.links.helper.audience = { rule: 'owner' };
+  rejects(hidden, 'links.helper.within_mm');
+});

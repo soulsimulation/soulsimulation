@@ -9,7 +9,7 @@ use replica::tree::Tree;
 use replica::world_model::{Audience, End};
 
 /// The sole public link of this type, its role, and the lead role if different.
-/// Empty when unbound. No entry using this rule may define its own field here.
+/// A tag alone after clearing. No entry using this rule may define its own field here.
 pub(super) const F_WHILE_MEMBER: u64 = 165;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -22,7 +22,7 @@ fn tag() -> Value {
     Value::Text(Name::new("souls:while-member").unwrap())
 }
 
-fn public(def: &Json) -> bool {
+pub(super) fn public(def: &Json) -> bool {
     def.get("audience")
         .and_then(|v| v.get("rule"))
         .and_then(Json::str)
@@ -61,9 +61,17 @@ impl Membership {
         {
             return None;
         }
-        if entry.get("state").and_then(Json::obj).unwrap_or_default().iter()
-            .any(|(_, f)| matches!(f.get("n"),Some(Json::Int(n)) if u64::try_from(*n) == Ok(F_WHILE_MEMBER)))
-            || entry.get("links")?.obj()?.iter().filter(|(_,l)| l.get("while_member").is_some()).count() != 1 {
+        let fields = entry.get("state").and_then(Json::obj).unwrap_or_default();
+        let occupied = fields.iter().any(|(_, f)| match f.get("n") {
+            Some(Json::Int(n)) => u64::try_from(*n) == Ok(F_WHILE_MEMBER),
+            _ => false,
+        });
+        let watched = entry
+            .get("links")?
+            .obj()?
+            .iter()
+            .filter(|(_, l)| l.get("while_member").is_some());
+        if occupied || watched.count() != 1 {
             return None;
         }
         Some(Self {
@@ -166,10 +174,6 @@ impl Membership {
             (Some(false), Some(_)) | (Some(_), Some(false))
         )
     }
-}
-
-fn local(name: &Name) -> Option<&str> {
-    name.as_str().split_once(':').map(|(_, n)| n)
 }
 
 /// Engine data. Store IDs in their ordinary representation, including scope.
@@ -289,26 +293,17 @@ impl Acts {
                 if e.envelope.node != node || e.envelope.audience != Audience::Everyone {
                     continue;
                 }
-                let Some(rule) = self
+                let Some((_, Some(rule))) = self
                     .about
                     .iter()
                     .find(|a| a.body == body && a.node == node && a.ty == ty.as_str())
-                    .and_then(|a| a.membership.as_ref())
+                    .and_then(|a| a.current(&self.kinds, tree))
                 else {
                     continue;
                 };
                 let Some(owner) = tree.handle(node).and_then(|h| tree.node(h)) else {
                     continue;
                 };
-                if owner.audience() != Audience::Everyone {
-                    continue;
-                }
-                let Some(entry) = entry_as_written(&self.kinds, tree, &owner) else {
-                    continue;
-                };
-                if local(ty).and_then(|n| Membership::read(&entry, n)).as_ref() != Some(rule) {
-                    continue;
-                }
                 let old = owner.fields().get(&F_WHILE_MEMBER);
                 // An unfamiliar value can be legacy entry state. Never replace it.
                 let Some(saved) = prior(old) else { continue };
@@ -340,6 +335,42 @@ mod tests {
     use super::*;
     use replica::ids::{COUNTER_LIMIT, Scope};
     use replica::rules::json::parse;
+
+    #[test]
+    fn i9221_distance_uses_the_current_public_declaration() {
+        let id = |n| Id::new(Scope([3; 16]), n).unwrap();
+        let watch = super::super::AboutLink {
+            body: id(2),
+            node: id(1),
+            ty: "test:helper".into(),
+        };
+        let tree = Tree::start(id(1), Name::new("test:sign").unwrap());
+        let entry = r#"{"test:sign":{"kind":"test:sign","links":{"helper":{"from":"body","most":1,"within_mm":15000,"audience":{"rule":"everyone"}}}}}"#;
+        let limits = |s: &str| watch.current(&parse(s).unwrap(), &tree);
+        assert_eq!(limits(entry), Some((15_000_000, None)));
+        assert_eq!(
+            limits(&entry.replace("15000", "9007199254740991")),
+            Some((9_007_199_254_740_991_000, None))
+        );
+        assert_eq!(limits(&entry.replace("15000", "9007199254740992")), None);
+        assert_eq!(limits(&entry.replace("15000", "0")), None);
+        assert_eq!(limits(&entry.replace("everyone", "owner")), None);
+        let changed = entry.replace(
+            r#""most":1"#,
+            r#""most":1,"while_member":{"roles":["guest"],"lead":"host"}"#,
+        );
+        assert!(matches!(limits(&changed), Some((_, Some(_)))));
+        let conflict = changed.replace(r#""links":"#, r#""state":{"legacy":{"n":165}},"links":"#);
+        assert_eq!(limits(&conflict), Some((15_000_000, None)));
+        let alias = super::super::AboutLink {
+            ty: "test:owner".into(),
+            ..watch
+        };
+        assert_eq!(
+            alias.current(&parse(&entry.replace("helper", "owner")).unwrap(), &tree),
+            None
+        );
+    }
 
     #[test]
     fn i9221_public_roles_only_and_no_implicit_choice_or_counter_alias() {
