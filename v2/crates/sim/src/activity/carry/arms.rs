@@ -4,7 +4,7 @@
 //!
 //! - **The arm** ([`reaches`]): [`ARM`] from a shoulder [`SHOULDER_SIDE`] off the body's middle. For a point above its
 //!   shoulders a body stands straight, on its toes ([`SHOULDER_HIGH`]); to one below them it bends and squats, its
-//!   shoulders down to [`SHOULDER_LOW`] and up to [`BEND`] nearer. All are the standard 1.75 m body's, scaled by the
+//!   shoulders down to [`SHOULDER_LOW`] and up to [`BEND`] nearer, no more than the point is below them. All are the standard 1.75 m body's, scaled by the
 //!   body's height; a larger class's bend is longer by what it reaches more, as every reach counted from its edge is.
 //! - **Two hands closer, then one** ([`within`]): a pair with a hand out of reach moves along the line between its two
 //!   points, on the part, to where both are in reach: as little as it can, no closer than [`BREADTH`]. Where that line
@@ -56,12 +56,10 @@ pub fn reaches(feet: Vec3, build: Build, point: Vec3, spare: i64) -> bool {
     let up = point.y - feet.y;
     let out = hypot(point.x - feet.x, point.z - feet.z);
     let (high, low) = (scaled(build, SHOULDER_HIGH), scaled(build, SHOULDER_LOW));
-    let across = if up > high {
-        hypot(out, scaled(build, SHOULDER_SIDE))
-    } else {
-        let bend = scaled(build, BEND) + build.size.reach_more_mm() * 1000;
-        (out - bend).max(0)
-    };
+    // It leans no farther than it comes down: to a point level with its shoulders, or above them, not at all.
+    let bend = scaled(build, BEND) + build.size.reach_more_mm() * 1000;
+    let bend = bend.min((high - up).max(0));
+    let across = hypot((out - bend).max(0), scaled(build, SHOULDER_SIDE));
     let along = (up - high).max(low - up).max(0);
     hypot(across, along) <= scaled(build, ARM) - spare
 }
@@ -224,6 +222,22 @@ mod tests {
                     assert!(reaches(h.feet, h.build, p, 0), "{what}: {p:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_body_leans_no_more_as_a_point_rises_to_its_shoulders() {
+        for h in bodies() {
+            let far = |up: i64| {
+                let mut out = 0;
+                while reaches(h.feet, h.build, Vec3::new(out, up, 0), 0) {
+                    out += 1_000;
+                }
+                out
+            };
+            let high = scaled(h.build, SHOULDER_HIGH);
+            let near = [high - 2_000, high - 1_000, high, high + 1_000].map(far);
+            assert!(near.windows(2).all(|w| (w[0] - w[1]).abs() <= 3_000), "{near:?}");
         }
     }
 
