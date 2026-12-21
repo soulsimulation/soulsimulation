@@ -103,6 +103,11 @@ pub const CROWD: usize = 3;
 pub const CROWD_AT: i64 = 1_500_000;
 /// A walker without leave keeps this far from a narrow link's near end, µm: its mouth is for the walker let in.
 pub const KEEP: i64 = 400_000;
+/// Somebody who waits for nothing has been in a link's mouth this many ticks in a row: held there by those who wait
+/// round its end, who back away from it (#9193). One not held is out of the mouth in half a second.
+pub const SHUT_IN: u32 = 20;
+/// They back away to this far from the link's end, µm (#9193).
+pub const BACK_OFF: i64 = 700_000;
 /// A walker without leave stands behind a waiting body for the same link this near and nearer the end, µm.
 pub const BEHIND: i64 = 700_000;
 /// A granted standing spot is reached within this, µm (N9).
@@ -266,6 +271,8 @@ pub struct Route {
     end_out: bool,
     /// Before this, a walk in the way of a link that found no room to stand looks for none again (#9251).
     look_after: Micros,
+    /// Waiting for a link: the body held in its mouth, and for how many ticks in a row (#9193).
+    shut_in: Option<(Id, u32)>,
     /// Where it last landed from a link.
     landed: Option<Vec3>,
     /// Ticks in all, on this route, a walk to its own spot was held near it by the crowd (A2-4).
@@ -329,6 +336,7 @@ impl Route {
             backs: None,
             end_out: false,
             look_after: Micros::MIN,
+            shut_in: None,
             landed: None,
             crowd: 0,
             kept: 0,
@@ -978,18 +986,30 @@ impl Skill for Route {
                 walk(host, step);
                 return Progress::Going;
             }
-            // #9193: one who waits for nothing stands held in the mouth: come off the link and shut in by those who wait
-            // round its end. Each of them backs straight away from the end while it stands there, those behind first as
-            // the guard lets them, so their half circle opens; out to QUEUE, and nobody comes nearer than that.
-            let shut_in = gap < QUEUE + KEEP
-                && near.iter().any(|n| {
-                    n.velocity == Vec3::ZERO
+            // #9193: one who waits for nothing and was not let in stays in the mouth: come off the link and shut in by
+            // those who wait round its end. Each of them backs straight away from the end while it is there, those
+            // behind first as the guard lets them, so their half circle opens.
+            let let_in = leg.link.and_then(|l| host.read(l)).and_then(|s| {
+                let who = s.fields.get(&F_GRANTED)?;
+                read_id(who).ok()
+            });
+            let held = near
+                .iter()
+                .filter(|n| {
+                    let_in != Some(n.id)
                         && len([n.position.x - leg.to.x, n.position.z - leg.to.z]) < KEEP
                         && mark_of(host, n.id).is_none()
-                });
+                })
+                .map(|n| n.id)
+                .min();
+            self.shut_in = held.map(|id| match self.shut_in {
+                Some((was, k)) if was == id => (id, k.saturating_add(1)),
+                _ => (id, 1),
+            });
+            let shut_in = gap < BACK_OFF && self.shut_in.is_some_and(|(_, k)| k >= SHUT_IN);
             if shut_in {
                 (self.aside, self.apart_step) = (None, None);
-                let half = if gap < QUEUE { self.speed / 2 } else { 0 };
+                let half = self.speed / 2;
                 let o = [p.x - leg.to.x, p.z - leg.to.z];
                 let want = [o[0] * half / gap.max(1), o[1] * half / gap.max(1)];
                 let step = guard(
