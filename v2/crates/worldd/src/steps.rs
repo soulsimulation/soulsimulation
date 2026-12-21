@@ -380,7 +380,8 @@ impl Engine {
             // #8717 part 1b: a passed-over place is tried again when its thing is moved or a member has joined.
             if let Some(asm) = self.asm.as_mut() {
                 let joins = members.iter().map(|m| m.intent).collect();
-                asm.retry_skipped(&tree, plan, &joins);
+                let body_at = |id| c.body(id).map(|m| m.pose.position);
+                asm.retry_skipped(&tree, plan, &joins, &body_at);
             }
             let work = match child {
                 Some(a) => self
@@ -3588,16 +3589,12 @@ impl Engine {
                 .and_then(|(th, gh)| sim::ground::scene::slot_points(tree, th, gh).ok())
                 .and_then(|v| v.into_iter().find(|(k, _)| *k == slot))
                 .map_or(i64::MAX, |(_, p)| apart(actual.0, p));
+            // #8717 part 2: a body in the way, or a thing that can be carried away, is counted the same way for a
+            // minute ([`crate::assembly::STALLED_CLEARABLE`]): the body may walk off or a Soul take the thing. A refusal
+            // that states no fact (`site.occupied` among them) is not counted and waits as before.
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             let tested = asm.tested(crew, &r);
-            let fixed = matches!(
-                tested,
-                Some(sim::activity::Tested::AtRest { loose: false, .. })
-            );
-            let cause = fixed.then_some((
-                crate::assembly::Stall::AtRest,
-                Some(crate::assembly::STALLED_AT_REST),
-            ));
+            let cause = crate::assembly::Stall::of(tested);
             if asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
                 act(self, Verb::SetDown, BTreeMap::new())?;
                 // Taken is not yet going down: where the part would rest is judged off the clock first, and a member's
@@ -3610,9 +3607,16 @@ impl Engine {
                     .members(parent)
                     .map(|ms| ms.iter().map(|m| m.intent).collect())
                     .unwrap_or_default();
+                // Where the body in the way stands now, when the reason names one (#8717 part 2).
+                let stood = match tested {
+                    Some(sim::activity::Tested::Body(body)) => {
+                        b.runner.controller.body(body).map(|m| m.pose.position)
+                    }
+                    _ => None,
+                };
                 let asm = self.asm.as_mut().ok_or_else(stale)?;
                 let reason = crate::assembly::Stated { refusal: r, tested };
-                return Err(asm.skip(tree, (plan, slot), reason, joins));
+                return Err(asm.skip(tree, (plan, slot), reason, joins, stood));
             }
             let Some(hint) = self
                 .asm
