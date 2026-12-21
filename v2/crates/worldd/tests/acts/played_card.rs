@@ -5,7 +5,7 @@
 //! restart. #9210: four who set off for the table together all get their seats, and one who sits in during a round draws its
 //! hand and plays. `cargo test -p worldd --test acts played_card -- --nocapture`.
 use super::table_leave::{
-    Game, Shut, held_by, holders, member, seated, second_table, start_of, table_at,
+    Game, Shut, held_by, holders, loose_hand, member, seated, second_table, start_of, table_at,
 };
 use super::*;
 
@@ -202,6 +202,56 @@ fn i8880_a_player_has_one_hand_and_is_told_how_to_be_dealt_in_again() {
     assert_eq!(cards(&g.now()), (46, 1, [5, 0, 0]), "drawn afresh");
     assert_eq!(held_by(&g.now(), member(0)).len(), 1, "one hand");
     all_there(&g, "sat in again");
+    g.world.stop();
+}
+
+/// #9210: what a Soul took earlier in one tick is in its hands for the needs of its next act in that tick: one that picks up
+/// a table hand and draws holds one, and an act at a thing of no game that needs empty hands is refused after a take. Asked
+/// the other way round both are done: nothing was in hand yet.
+#[test]
+fn i9210_what_was_taken_in_a_tick_is_in_hand_for_the_next_act_of_that_tick() {
+    let mut g = Game::empty(false);
+    g.ok(0, "test:sit_in", 300);
+    let sent = |verb, thing| (0, verb, Some(thing), BTreeMap::new());
+    let a = g.all_said(
+        vec![
+            sent("test:pick_it_up", loose_hand()),
+            sent("test:draw_a_hand", wheel()),
+        ],
+        40,
+    );
+    println!("#9210 a take, then a draw: {a:?}");
+    assert!(a.iter().any(Result::is_ok), "taken: {a:?}");
+    assert!(
+        a.iter()
+            .any(|x| x.as_ref().is_err_and(|e| e.starts_with("holding_kind"))),
+        "the draw: {a:?}"
+    );
+    assert_eq!(held_by(&g.now(), member(0)), [loose_hand()], "one hand");
+    let b = g.all_said(
+        vec![
+            (1, "test:rinse", Some(vessel()), BTreeMap::new()),
+            (1, "test:pick_it_up", Some(vessel()), BTreeMap::new()),
+        ],
+        60,
+    );
+    println!("#9210 empty hands, then a take: {b:?}");
+    assert!(b.iter().all(Result::is_ok), "both: {b:?}");
+    let mut g = Game::empty(false);
+    let c = g.all_said(
+        vec![
+            sent("test:pick_it_up", vessel()),
+            sent("test:rinse", vessel()),
+        ],
+        60,
+    );
+    println!("#9210 a take, then empty hands: {c:?}");
+    assert_eq!(c.iter().filter(|x| x.is_ok()).count(), 1, "{c:?}");
+    assert!(
+        c.iter()
+            .any(|x| x.as_ref().is_err_and(|e| !e.starts_with("thing-reserved"))),
+        "refused for its hands: {c:?}"
+    );
     g.world.stop();
 }
 

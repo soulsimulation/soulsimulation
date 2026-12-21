@@ -19,6 +19,11 @@ pub(super) fn table_at() -> Vec3 {
     Vec3::new(sofa_at().x, 0, sofa_at().z + 4_000_000)
 }
 
+/// #9210: a table hand nobody holds, on the ground off the table.
+pub(super) fn loose_hand() -> Id {
+    id(765)
+}
+
 /// #8934: a second card table of the same kind, 4 m west of the first ([`Game::two_tables`]).
 pub(super) fn second_table() -> Id {
     id(760)
@@ -210,7 +215,15 @@ fn opened(
             ),
     )
     .unwrap();
-    let held = parse(&HAND.replace("\"eden:table_hand\"", "\"test:can\"")).unwrap();
+    // #9210: the hand with a take in no steps, a form only these tests' hand has.
+    const TAKEN: &str = r#""forms": { "pick_it_up": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
+      "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "picked_up" }] } }"#;
+    let held = parse(
+        &HAND
+            .replace("\"eden:table_hand\"", "\"test:can\"")
+            .replace("\"forms\": {}", TAKEN),
+    )
+    .unwrap();
     let Json::Obj(mut rules) = entries() else {
         unreachable!()
     };
@@ -460,6 +473,13 @@ impl Game {
             VESSEL,
             g,
             Vec3::new(at.x - 1_000_000, 0, at.z - 3_500_000),
+        ));
+        // #9210: a table hand lying by it.
+        built.push(create(
+            loose_hand(),
+            CAN,
+            g,
+            Vec3::new(at.x - 1_300_000, 0, at.z - 3_500_000),
         ));
         let mut initial = world_of(zone_place(), built);
         if private_top {
