@@ -1038,12 +1038,20 @@ fn turnover(
             seq += 1;
             act(s, lineage, who(k), seq, verb, Some(table), BTreeMap::new())
         };
+        // Each Soul's body, by the seat it is first found in: the only one seated there that is nobody else's.
+        let bodies = std::cell::RefCell::new(BTreeMap::<u32, Id>::new());
         let seated = |k: u32| {
-            last_row(&dir, |(b, pose, stance)| {
-                *b == who(k) && pose.support == Support::Slot && *stance == Some(Stance::Sit)
+            let mut bodies = bodies.borrow_mut();
+            let (b, pose, _) = last_row(&dir, |(b, pose, stance)| {
+                bodies
+                    .get(&k)
+                    .map_or(!bodies.values().any(|o| o == b), |own| own == b)
+                    && pose.support == Support::Slot
+                    && *stance == Some(Stance::Sit)
             })
-            .map(|(_, pose, _)| pose.frame.slot)
-            .map_err(|e| format!("{k} joined, but is not seated: {e}"))
+            .map_err(|e| format!("{k} joined, but is not seated: {e}"))?;
+            bodies.insert(k, b);
+            Ok::<_, String>(pose.frame.slot)
         };
         for k in 0..seats {
             act_of(&mut s, k, join).map_err(|e| format!("{k} never sat down: {e}"))?;
@@ -1078,7 +1086,7 @@ fn turnover(
                     "{next} was given {given:?}, not the freed {slot:?}"
                 ));
             }
-            let after = stood(who(k))?;
+            let after = stood()?;
             if after != before {
                 return Err(format!("{k} moved from {before:?} to {after:?}"));
             }
