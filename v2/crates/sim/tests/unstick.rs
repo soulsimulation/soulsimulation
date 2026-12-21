@@ -868,6 +868,38 @@ fn s5711_a_step_back_never_crosses_a_wall() {
     }
 }
 
+/// #9248: one just off the ground where the stair's queue stands (#9251), with another in its room on the far side:
+/// straight back is onto that ground, so it steps to its side instead.
+#[test]
+fn i9248_a_step_back_keeps_off_the_ground_where_a_stairs_queue_stands() {
+    use skills::route::QUEUE_GROUND;
+    let (mut s, n) = Scene::new("a step back by the stair's head");
+    let f1 = n["building/floor-1"];
+    // The stair's head is at x -3.259 m, z 0.
+    let head = |z| v(-3_259_000, z);
+    let z = (0..100)
+        .map(|k| k * 50_000)
+        .find(|&z| !s.t.view().in_passage_by(f1, head(z), QUEUE_GROUND))
+        .expect("the ground ends");
+    s.still(300, f1, head(z));
+    s.still(301, f1, head(z + 325_000));
+    let b = *body_of(&s, id(300));
+    let goal = head(z + 2_000_000);
+    let taken = [(head(z + 325_000), Size::Standard)];
+    let straight = sim::unstick::back_out(&s.t, f1, (head(z), Size::Standard), goal, &taken, |to| {
+        s.t.may_walk_to(&b, to)
+    })
+    .expect("a step back");
+    let to =
+        s.l.step_back(&mut s.c, &s.t, id(300), id(10_300), SPEED, goal, None)
+            .expect("a step");
+    println!("#9248 the ground ends at z {z} um; straight back {straight:?}, stepped to {to:?}");
+    let queue = |p| s.t.in_passage_by(&b, f1, p, QUEUE_GROUND);
+    assert!(queue(straight), "SETUP: straight back is on that ground");
+    assert!(!queue(to), "it stepped onto that ground: {to:?}");
+    assert!(dist(to, head(z + 325_000)) >= 560_000 - 1_000, "{to:?}");
+}
+
 /// #6376: the ladder's step back reads each body's class from the controller. A medium walker refused 325 mm short
 /// of a medium body, its goal beyond it, steps straight back to both medium radii from it (780 mm; two standard bodies'
 /// 560 mm left it inside), and stands there.
