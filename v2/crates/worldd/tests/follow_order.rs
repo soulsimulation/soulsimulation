@@ -467,6 +467,52 @@ fn a_follower_beside_a_leader_that_stops_just_inside_a_doorway_comes_to_it() {
     assert!(gap <= 1_500_000, "beside its leader: {gap} µm");
 }
 
+/// #9121: a follower beside a leader that keeps walking catches it up. The leader walks 20 m on past the doorway
+/// without stopping; no later than 8 s after it came through, its follower is within a hand's reach of it (1.5 m,
+/// its place 0.8 m beside it), and stays so for as long as the leader walks. Before, each walk after the leader went
+/// at the leader's own pace to where it had been, so the two stayed metres apart until the leader stood.
+#[test]
+fn a_follower_beside_a_leader_that_keeps_walking_past_a_doorway_catches_it_up() {
+    let (mut b, _, hall) = world(
+        (false, Vec3::new(2 * M, 0, 36 * M)),
+        (false, Vec3::new(1_200_000, 0, 36 * M)),
+        Size::Standard,
+    );
+    let mut walks = Walks::default();
+    let (mut now, mut next) = (0, 1_000);
+    let beside = BTreeMap::from([(3, Value::Uint(800_000))]);
+    worldd::orders::accept(&mut b, &follow(beside), id(2), id(100), now).unwrap();
+    walk(&mut b, 11, hall, Vec3::new(13 * M, 0, -2 * M));
+    let (mut landed, mut caught, mut worst) = (None, None, 0);
+    while now < 120_000_000 && b.moving(id(1)).is_some() {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+        assert_eq!(ended(&b), None, "the follow goes on");
+        let (l, f) = (at(&b, id(1)), at(&b, id(2)));
+        if l.0 == hall && landed.is_none() {
+            landed = Some(now);
+        }
+        let gap = if f.0 == hall { apart(l.1, f.1) } else { i64::MAX };
+        if caught.is_none() && gap <= 1_500_000 && landed.is_some() {
+            caught = Some(now);
+        }
+        if caught.is_some() {
+            worst = worst.max(gap);
+        }
+    }
+    let landed = landed.expect("the leader came into the hall");
+    let caught = caught.expect("the follower came within reach while its leader walked");
+    println!(
+        "the leader walked on for {} ms past the doorway; its follower was within reach {} ms after it, and at \
+         most {} mm from it from then on",
+        (now - landed) / 1000,
+        (caught - landed) / 1000,
+        worst / 1000
+    );
+    assert!(now - landed >= 12_000_000, "the leader walked far on");
+    assert!(caught - landed <= 8_000_000, "within reach in 8 s");
+    assert!(worst <= 1_500_000, "and stays so: {worst} µm");
+}
+
 #[test]
 fn a_follower_beside_a_leader_that_walks_far_on_past_a_doorway_comes_to_it() {
     let (inside, gap) = stops_inside(Vec3::new(13 * M, 0, -2 * M));
