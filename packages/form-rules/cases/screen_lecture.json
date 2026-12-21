@@ -4,80 +4,860 @@
   "cases": [
     {
       "name": "take_the_lectern_every_need_met",
-      "act": { "this": "h1", "form": "take_the_lectern", "args": { "place": { "node": "h1", "slot": "lectern" } } },
-      "state": { "actor": "b1", "nodes": { "h1": { "kind": "eden:screen_lecture" }, "b1": { "hands": {} } } },
-      "asker": { "sees": ["public"] },
-      "expect": { "verdict": "yes", "read": [["h1/slot/lectern", 0], ["h1/link/2", 0]] }
+      "act": {
+        "this": "h1",
+        "form": "take_the_lectern",
+        "args": {
+          "place": {
+            "node": "h1",
+            "slot": "lectern"
+          }
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture"
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes",
+        "read": [
+          [
+            "h1/slot/lectern",
+            0
+          ],
+          [
+            "h1/link/2",
+            0
+          ]
+        ]
+      }
     },
     {
       "name": "take_the_lectern_someone_stands_there",
-      "act": { "this": "h1", "form": "take_the_lectern", "args": { "place": { "node": "h1", "slot": "lectern" } } },
-      "state": { "actor": "b1", "nodes": { "h1": { "kind": "eden:screen_lecture", "slots": { "lectern": ["b2"] } }, "b1": { "hands": {} } } },
-      "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "slot_taken", "need": 0, "detail": { "node": "h1", "slot": "lectern" }, "fix": null }
+      "act": {
+        "this": "h1",
+        "form": "take_the_lectern",
+        "args": {
+          "place": {
+            "node": "h1",
+            "slot": "lectern"
+          }
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "slots": {
+              "lectern": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "slot_taken",
+        "need": 0,
+        "detail": {
+          "node": "h1",
+          "slot": "lectern"
+        },
+        "fix": null
+      }
     },
     {
       "name": "take_the_lectern_refused_to_a_listener",
-      "act": { "this": "h1", "form": "take_the_lectern", "args": { "place": { "node": "h1", "slot": "lectern" } } },
-      "state": { "actor": "b1", "nodes": { "h1": { "kind": "eden:screen_lecture", "links": { "listener": ["b1"] } }, "b1": { "hands": {} } } },
-      "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "already_linked", "need": 1, "detail": { "link": "listener", "count": 1 }, "fix": {"form": "leave"} }
+      "act": {
+        "this": "h1",
+        "form": "take_the_lectern",
+        "args": {
+          "place": {
+            "node": "h1",
+            "slot": "lectern"
+          }
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "links": {
+              "listener": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 1,
+        "detail": {
+          "link": "listener",
+          "count": 1
+        },
+        "fix": {
+          "form": "leave"
+        }
+      }
     },
     {
       "name": "attend_every_need_met",
-      "act": { "this": "h1", "form": "attend", "args": { "seat": { "node": "k1", "slot": "left" } } },
-      "state": { "actor": "b1", "nodes": { "h1": { "kind": "eden:screen_lecture" }, "k1": { "kind": "eden:bench" }, "b1": { "hands": {} } } },
-      "asker": { "sees": ["public"] },
-      "expect": { "verdict": "yes", "read": [["k1/slot/left", 0], ["h1/link/1", 0]] }
+      "act": {
+        "this": "h1",
+        "form": "attend",
+        "args": {
+          "seat": {
+            "node": "k1",
+            "slot": "left"
+          }
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture"
+          },
+          "k1": {
+            "kind": "eden:bench"
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes",
+        "read": [
+          [
+            "k1/slot/left",
+            0
+          ],
+          [
+            "h1/link/1",
+            0
+          ]
+        ]
+      }
     },
     {
       "name": "attend_seat_taken_fixed_by_the_other",
-      "act": { "this": "h1", "form": "attend", "args": { "seat": { "node": "k1", "slot": "left" } } },
-      "state": { "actor": "b1", "nodes": { "h1": { "kind": "eden:screen_lecture" }, "k1": { "kind": "eden:bench", "slots": { "left": ["b3"] } }, "b1": { "hands": {} } } },
-      "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "slot_taken", "need": 0, "detail": { "node": "k1", "slot": "left" }, "fix": { "form": "attend", "args": { "seat": { "node": "k1", "slot": "right" } } } }
+      "act": {
+        "this": "h1",
+        "form": "attend",
+        "args": {
+          "seat": {
+            "node": "k1",
+            "slot": "left"
+          }
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture"
+          },
+          "k1": {
+            "kind": "eden:bench",
+            "slots": {
+              "left": [
+                "b3"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "slot_taken",
+        "need": 0,
+        "detail": {
+          "node": "k1",
+          "slot": "left"
+        },
+        "fix": {
+          "form": "attend",
+          "args": {
+            "seat": {
+              "node": "k1",
+              "slot": "right"
+            }
+          }
+        }
+      }
     },
     {
       "name": "attend_refused_to_the_speaker",
-      "act": { "this": "h1", "form": "attend", "args": { "seat": { "node": "k1", "slot": "left" } } },
-      "state": { "actor": "b1", "nodes": { "h1": { "kind": "eden:screen_lecture", "links": { "speaker": ["b1"] } }, "k1": { "kind": "eden:bench" }, "b1": { "hands": {} } } },
-      "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "already_linked", "need": 1, "detail": { "link": "speaker", "count": 1 }, "fix": {"form": "step_down"} }
+      "act": {
+        "this": "h1",
+        "form": "attend",
+        "args": {
+          "seat": {
+            "node": "k1",
+            "slot": "left"
+          }
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "links": {
+              "speaker": [
+                "b1"
+              ]
+            }
+          },
+          "k1": {
+            "kind": "eden:bench"
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 1,
+        "detail": {
+          "link": "speaker",
+          "count": 1
+        },
+        "fix": {
+          "form": "step_down"
+        }
+      }
     },
     {
       "name": "step_down_every_need_met",
-      "act": { "this": "h1", "form": "step_down" },
-      "state": { "actor": "b1", "nodes": { "h1": { "kind": "eden:screen_lecture", "links": { "speaker": ["b1"] }, "slots": { "lectern": ["b1"] } }, "b1": { "hands": {} } } },
-      "asker": { "sees": ["public"] },
-      "expect": { "verdict": "yes", "read": [] }
+      "act": {
+        "this": "h1",
+        "form": "step_down"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "links": {
+              "speaker": [
+                "b1"
+              ]
+            },
+            "slots": {
+              "lectern": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes",
+        "read": []
+      }
     },
     {
       "name": "leave_every_need_met",
-      "act": { "this": "h1", "form": "leave" },
-      "state": { "actor": "b2", "nodes": { "h1": { "kind": "eden:screen_lecture", "links": { "listener": ["b2"] } }, "b2": { "hands": {} } } },
-      "asker": { "sees": ["public"] },
-      "expect": { "verdict": "yes", "read": [] }
+      "act": {
+        "this": "h1",
+        "form": "leave"
+      },
+      "state": {
+        "actor": "b2",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "links": {
+              "listener": [
+                "b2"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes",
+        "read": []
+      }
     },
     {
       "name": "show_slide_by_the_speaker",
-      "act": { "this": "h1", "form": "show_slide", "args": { "slide": "p_slide_1" } },
-      "state": { "actor": "b1", "nodes": { "h1": { "kind": "eden:screen_lecture", "links": { "speaker": ["b1"] } }, "b1": { "hands": {} } } },
-      "asker": { "sees": ["public"] },
-      "expect": { "verdict": "yes" }
+      "act": {
+        "this": "h1",
+        "form": "show_slide",
+        "args": {
+          "slide": "p_slide_1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "links": {
+              "speaker": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
     },
     {
       "name": "clear_slide_every_need_met",
-      "act": { "this": "h1", "form": "clear_slide" },
-      "state": { "actor": "b1", "nodes": { "h1": { "kind": "eden:screen_lecture", "fields": { "slide": { "text": "p_slide_1" } }, "links": { "speaker": ["b1"] } }, "b1": { "hands": {} } } },
-      "asker": { "sees": ["public"] },
-      "expect": { "verdict": "yes" }
+      "act": {
+        "this": "h1",
+        "form": "clear_slide"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "fields": {
+              "slide": {
+                "text": "p_slide_1"
+              }
+            },
+            "links": {
+              "speaker": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
     },
     {
       "name": "clear_slide_on_a_dark_screen",
-      "act": { "this": "h1", "form": "clear_slide" },
-      "state": { "actor": "b1", "nodes": { "h1": { "kind": "eden:screen_lecture", "links": { "speaker": ["b1"] } }, "b1": { "hands": {} } } },
-      "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "slide", "found": null, "wanted": { "not": null }, "already": true} }
+      "act": {
+        "this": "h1",
+        "form": "clear_slide"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "links": {
+              "speaker": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0,
+        "detail": {
+          "field": "slide",
+          "found": null,
+          "wanted": {
+            "not": null
+          },
+          "already": true
+        }
+      }
+    },
+    {
+      "name": "prepare_deck_by_the_speaker",
+      "act": {
+        "this": "h1",
+        "form": "prepare_deck",
+        "args": {
+          "deck": "p_deck_1",
+          "slides": 4
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "links": {
+              "speaker": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "next_slide_every_need_met",
+      "act": {
+        "this": "h1",
+        "form": "next_slide"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "fields": {
+              "slide": {
+                "text": "p_deck_1"
+              },
+              "shown": 2,
+              "slides_left": 3
+            },
+            "links": {
+              "speaker": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "next_slide_with_no_deck",
+      "act": {
+        "this": "h1",
+        "form": "next_slide"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "links": {
+              "speaker": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "next_slide_on_the_last_slide",
+      "act": {
+        "this": "h1",
+        "form": "next_slide"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "fields": {
+              "slide": {
+                "text": "p_deck_1"
+              },
+              "shown": 4,
+              "slides_left": 1
+            },
+            "links": {
+              "speaker": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 1
+      }
+    },
+    {
+      "name": "previous_slide_every_need_met",
+      "act": {
+        "this": "h1",
+        "form": "previous_slide"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "fields": {
+              "slide": {
+                "text": "p_deck_1"
+              },
+              "shown": 2,
+              "slides_left": 3
+            },
+            "links": {
+              "speaker": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "previous_slide_on_the_first_slide",
+      "act": {
+        "this": "h1",
+        "form": "previous_slide"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "fields": {
+              "slide": {
+                "text": "p_deck_1"
+              },
+              "shown": 1,
+              "slides_left": 4
+            },
+            "links": {
+              "speaker": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "clear_deck_every_need_met",
+      "act": {
+        "this": "h1",
+        "form": "clear_deck"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "fields": {
+              "slide": {
+                "text": "p_deck_1"
+              },
+              "shown": 2,
+              "slides_left": 3
+            },
+            "links": {
+              "speaker": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "clear_deck_on_a_dark_screen",
+      "act": {
+        "this": "h1",
+        "form": "clear_deck"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "links": {
+              "speaker": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "clear_left_screen_with_no_speaker",
+      "act": {
+        "this": "h1",
+        "form": "clear_left_screen"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "fields": {
+              "slide": {
+                "text": "p_deck_1"
+              },
+              "shown": 2,
+              "slides_left": 3
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "clear_left_screen_while_the_speaker_is_there",
+      "act": {
+        "this": "h1",
+        "form": "clear_left_screen"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture",
+            "fields": {
+              "slide": {
+                "text": "p_deck_1"
+              },
+              "shown": 2,
+              "slides_left": 3
+            },
+            "links": {
+              "speaker": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 0
+      }
+    },
+    {
+      "name": "clear_left_screen_on_a_dark_screen",
+      "act": {
+        "this": "h1",
+        "form": "clear_left_screen"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:screen_lecture"
+          },
+          "b1": {
+            "hands": {}
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 1
+      }
     }
   ]
 }

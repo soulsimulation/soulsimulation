@@ -68,6 +68,8 @@ export type Body = {
   said?: Talk[];
   /** Its look as the old page records a body (BODY-v1, take-bodies.ts legacyBodyOf); absent: the default person. */
   look?: Record<string, unknown>;
+  /** #9194: its size class, as its body's catalogue row gives it; absent: standard. */
+  size?: string;
 };
 
 /** K4 (0.135): a thing the take carries beside the bodies, so the camera can follow it and the page can frame a ride with
@@ -533,7 +535,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // E205: on a ladder and just off it, the drawing turns to face it and back (climbHeading)
       const climbed = climbs.length && !seatHere ? climbHeading(climbs, b.samples, t, b.heading, drawn) : null;
       track.push([k, Math.round(p[0]), Math.round(p[1]), Math.round(p[2]), Math.round((climbed ?? drawn) * ANG_Q)]);
-      if (k === 0) { changes.push([0, b.entity, 'present', true], [0, b.entity, 'level', 0]); if (b.look) changes.push([0, b.entity, 'body', b.look]); }
+      if (k === 0) { changes.push([0, b.entity, 'present', true], [0, b.entity, 'level', 0]); if (b.look) changes.push([0, b.entity, 'body', b.look]); if (b.size) changes.push([0, b.entity, 'bodySize', b.size]); }
       // #5064: a juggle is one record on the body from its start until its hands are down (juggle.ts draws the balls
       // and the hands from it and the clock); while its balls are in the air the set is not also drawn in the hand.
       const juggle = walking ? null : juggleAt(b.gestures, t), nextJuggle = juggle ? JSON.stringify(juggle) : null;

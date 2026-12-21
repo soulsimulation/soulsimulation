@@ -183,7 +183,20 @@ function faces(entry, state, links, forms, err) {
     if (!isObj(f)) return err(p, 'a face is an object');
     const s = f.shows;
     if (typeof s === 'string') return own(s, `${p}.shows`);
-    if (!isObj(s)) return err(`${p}.shows`, 'a text field of this entry, or {"link", "field"}: a text field of the thing its link names');
+    if (!isObj(s)) return err(`${p}.shows`, 'a text field of this entry, {"field", "slide"}: one slide of a deck it holds, or {"link", "field"}: a text field of the thing its link names');
+    // #9129: a deck. The text field holds the slides in order, a line `---` between them; the int field says which is
+    // shown (1 the first; 0 or 1 of a text without that line shows it whole). A face that follows this field on
+    // this thing (#9130) draws the same slide: which slide is the source's fact, never the display's.
+    if (!('link' in s)) {
+      only(s, ['field', 'slide'], `${p}.shows`, err);
+      own(s.field, `${p}.shows.field`);
+      const n = typeof s.slide === 'string' ? state[s.slide] : undefined;
+      if (!isObj(n)) err(`${p}.shows.slide`, 'kind.face-no-slide-field: names an int field of this entry\'s state: which slide of the deck is shown');
+      else if (n.type !== 'int' || n.unit !== 'count' || n.min !== 0) err(`${p}.shows.slide`, `kind.face-slide-not-count: "${s.slide}" is the number of the slide shown: an int in unit count with a min of 0`);
+      else if (isObj(state[s.field]) && JSON.stringify(n.audience) !== JSON.stringify(state[s.field].audience)) err(`${p}.shows.slide`, `kind.face-slide-audience: "${s.slide}" is for the same audience as "${s.field}": who reads the deck reads which slide is shown`);
+      list.forEach((g, j) => { if (j < i && isObj(g?.shows) && !('link' in g.shows) && g.shows.field === s.field && g.shows.slide !== s.slide) err(`${p}.shows.slide`, `kind.face-slide-differs: face ${j} shows "${s.field}" by "${g.shows.slide}"; a deck has one slide shown`); });
+      return;
+    }
     only(s, ['link', 'field', 'else'], `${p}.shows`, err);
     const l = typeof s.link === 'string' ? links[s.link] : undefined;
     if (!isObj(l)) err(`${p}.shows.link`, 'kind.face-no-link: names a link of this entry (from "thing", most 1, for everyone): the thing whose field the face shows');

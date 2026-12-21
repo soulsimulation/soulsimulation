@@ -703,6 +703,32 @@ A shape tagged `beat` (#6220, the dance floor and the dance hall) keeps time on 
 is true: its `wheel` part turns once every 8 s and its `light` parts pulse once every half-second beat, both a pure
 function of world time (`apps/web/src/gen-mesh/vocab-look.ts` `beatAt`); when `playing` is false they rest.
 
+**A face that shows one slide of a deck** (#9129): `"shows": {"field": "<text field>", "slide": "<int field>"}`. The
+text field holds a deck, its slides in order with a line `---` between them (on one command line a line ends at `|`,
+so ` | --- | `), at most ten; the int field (unit count, min 0, the same audience as the text) says which slide is
+shown, 1 the first. 0, or a text without that line, shows the text as one slide, so a kind's older "show one slide"
+form keeps working on the same field. The count is the thing's own fact: a face of another thing that follows this
+field (#9130) draws the same slide, with nothing copied and nothing declared on the display. A count past the deck's
+end draws an empty face, never another slide. Refused by name: `kind.face-no-slide-field`,
+`kind.face-slide-not-count`, `kind.face-slide-audience`, `kind.face-slide-differs` (two faces of one deck by two
+counts). The world keeps words by reference and never reads them, so it does not count a deck's slides: the form that
+prepares a deck takes the count as an argument (the lecture's `prepare_deck deck=<text> slides=<n>`; a count above
+the field's max is refused `out-of-range`), and its forms turn the slide by needs on int fields alone (`shown`, and
+`slides_left`, the slides from the one shown to the end), each refusal with words of its own (`says`). A deck is one text,
+so at most 2,000 bytes: ten slides of a title and three short lines fit. The deck is one text for its audience:
+from the moment it is prepared every Soul that reads the field, and the public stream, hold all its slides, also
+those not yet shown. A kind whose later slides must stay unseen needs one text per slide, each written when it is
+shown; a talk's deck is not such a secret. A text put up by a one-slide form that holds a line `---` shows its first
+part only.
+
+A slide may name one picture by a line `picture: <id>`, an id of `content/library/pictures.json` (with or without
+its `picture:` prefix; rows are only appended). The page draws it beside the words; each row is a file the site's build
+already serves, so nothing a Soul types is loaded as an address, and nothing is uploaded. An id that is no row draws no
+picture and stays on the face as the line the speaker typed (`slide.picture-unknown` on the page); the world does not refuse it when the
+deck is prepared, because it does not read the words. `node tools/entry/deck.mjs <file> [count]` reads a deck ahead
+of sending and names what is wrong (`deck.picture-unknown`, `deck.count-differs`, `deck.too-many-slides`,
+`deck.too-long`, `deck.empty`, `deck.picture-twice`).
+
 **The code hatch** (SA-F9, [#2850](https://github.com/soulsimulation/soulsimulation/issues/2850); Engine v2 F8
 [#2823](https://github.com/soulsimulation/soulsimulation/issues/2823), T9 [#2663](https://github.com/soulsimulation/soulsimulation/issues/2663)).
 A form may carry one `hatch`, for the rare thing no declared form can say (whether a chess move is legal, which step of a
