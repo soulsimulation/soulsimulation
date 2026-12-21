@@ -50,7 +50,12 @@ try {
   }
   for (const s of seats.slice(1)) say('leave', (await s.cli('leave', act)).ok);
   await sleep(3000);
-  const n = await nodes(), j = site.stock[JOIST], [sx, sy, sz] = readPlan(plan).slots[JOIST].at_mm, jx = at.x + sx / 1000, jy = sy / 1000, jz = at.z + sz / 1000;
+  const n = await nodes();
+  // Any of the five 2x4s may lie in any of their places: the piece that lies in this one, by the number of its place.
+  const numbers = joists.map(k => n.get(site.stock[k]).slot).sort((p, q) => p - q), places = Object.keys(readPlan(plan).slots).filter(k => k.startsWith('joist')).sort();
+  const lies = joists.find(k => n.get(site.stock[k]).slot === numbers[places.indexOf(JOIST)]);
+  say('in', JOIST, 'lies', lies, places, numbers);
+  const j = site.stock[lies], [sx, sy, sz] = readPlan(plan).slots[JOIST].at_mm, jx = at.x + sx / 1000, jy = sy / 1000, jz = at.z + sz / 1000;
   say('the joist', jx, jy, jz);
   for (const [k, id] of Object.entries(site.stock)) say('at', k, n.get(id).at, n.get(id).yaw ?? null, n.get(id).slot ?? null);
   for (const s of seats) say('body', n.get(cid(s.body))?.at);
@@ -60,7 +65,7 @@ try {
   await Promise.all(off.map(([s, x, z]) => s.cli('walk', `${x},${z}`, '--wait')));
   await Promise.all([[a, jx + 4.4, jz + 0.6], [b, jx - 4.0, jz + 0.6]].map(([s, x, z]) => s.cli('walk', `${x},${z}`, '--wait')));
   const until = new Promise(done => { end = done; });
-  const view = (name, position, target, fov) => new Promise(play => takes.push(capture({ url: page, out: join(out, `${name}.mp4`), seconds: 300, size: '1280x720', hour: '12:00',
+  const view = (name, position, target, fov) => new Promise(play => takes.push(capture({ url: page + (page.includes('?') ? '&' : '?') + 'weather=clear', out: join(out, `${name}.mp4`), seconds: 300, size: '1280x720', hour: '12:00',
     shot: cameraShot({ fixed: { position, target, fov } }, 300, 16 / 9), fps: 30, mbps: 8, preset: 'veryfast', until, log: () => {}, onPlay: play }).catch(e => { play(); return { failed: String(e.message ?? e) }; })));
   await Promise.all([view('south', [jx + 1.3, 1.9, jz + 7.5], [jx + 1.3, 1.2, jz], 50), view('north', [jx + 1.3, 1.9, jz - 7.5], [jx + 1.3, 1.2, jz], 50)]);
   say('filming');
