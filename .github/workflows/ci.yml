@@ -10,8 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: tick-head, ref: e6d5f18942873fb03a7731360a1dcbb94238cc3e, what: tick }
-          - { name: tick-main, ref: c76c3fad4e626bb37b4f49c993f4ef87d411ce67, what: tick }
+          - { name: none, ref: 9e442b3aa4300b64d6f111c82a15867dfa18b355, what: none }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -50,3 +49,25 @@ jobs:
             cargo test --release -p worldd --locked --test edit_served -- --ignored $t 2>&1 | grep "^| \|test result" || true
             cat /tmp/t9239.* | sort -n | awk -v t=$t '{v[NR]=$1} END {print "ROW", t, "ticks", NR, "p50", v[int(NR*.5)], "p99", v[int(NR*.99)], "max", v[NR], v[NR-1], v[NR-2], "us"}'
           done
+      - if: matrix.what == 'none'
+        working-directory: v2
+        run: |
+          cat > /tmp/s.py <<'PY'
+          import glob,sys
+          for f in glob.glob('/tmp/n9239.*'):
+              fed=[];rows=[]
+              for l in open(f):
+                  w=l.split()
+                  if w[0]=='FED': fed.append((int(w[1]),int(w[2])))
+                  else: rows.append((int(w[1]),fed)); fed=[]
+              q=lambda v,p: sorted(v)[min(len(v)-1,int(len(v)*p))] if v else 0
+              for some in (1,0):
+                  v=[u for _,x in rows for u,s in x if s==some]
+                  print('ROW',sys.argv[1],'feed place',('none','found')[some],'calls',len(v),'us p50',q(v,.5),'p99',q(v,.99),'max',max(v or [0]))
+              t=[u for u,_ in rows]
+              print('ROW',sys.argv[1],'builds in a tick: n',len(t),'p50',q(t,.5),'p99',q(t,.99),'max',sorted(t)[-5:],'of the longest, us in fed_from', [sum(u for u,_ in x) for _,x in sorted(rows,key=lambda r:r[0])[-5:]])
+          PY
+          cargo test --release -p worldd --locked --test edit_served --no-run 2>&1 | tail -1
+          run() { for t in variant_1_ variant_5_every variant_4_ variant_shade_a_plan; do rm -f /tmp/n9239.* /tmp/t9239.*; timeout 900 cargo test --release -q -p worldd --locked --test edit_served -- --ignored $t 2>&1 | grep "^| " | cut -c1-200 || true; python3 /tmp/s.py "$1 $t"; done; }
+          run as-is
+          export T9239_NONE=1; run forced-none
