@@ -14,4 +14,4 @@ jobs:
       - name: A part taken by a crew and a thing picked up in the same few ticks, and the new tests
         run: |
           run() { (cd v2 && timeout 2400 cargo test -q -p worldd --test edit_served --locked -- --nocapture --test-threads=2 "$@" 2>&1 | grep -E '^#R2|^#9223|panicked|^test |^error|^ *-->' | cut -c1-900 | head -80); }
-          run r2_9256 i9223
+          run r2_9256
