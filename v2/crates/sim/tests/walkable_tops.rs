@@ -606,23 +606,25 @@ fn beams_laid_out_side_by_side_are_stepped_over_and_a_stride_is_110_mm() {
 /// Walks a body from `from` to `to` (mm) and gives how many ticks its middle was over a box of `things` (each on its
 /// own middle, unturned), and how many the walk took.
 fn over_on_the_way(things: &[Placed], from: [i64; 2], to: [i64; 2]) -> (usize, usize) {
-    over_past(things, from, to, None)
+    over_past(things, from, to, &[], 0)
 }
 
-/// As [`over_on_the_way`], with another body standing at `by`.
+/// As [`over_on_the_way`], with others standing at `by`, on ground that rises `slope` mm a metre.
 fn over_past(
     things: &[Placed],
     from: [i64; 2],
     to: [i64; 2],
-    by: Option<[i64; 2]>,
+    by: &[[i64; 2]],
+    slope: i64,
 ) -> (usize, usize) {
-    let (mut t, ground, _) = yard(things, [-20_000, -20_000, 20_000, 20_000]);
+    let area = [-20_000, -20_000, 20_000, 20_000];
+    let (mut t, ground, _) = yard_on(things, area, slope, Entries::AtImport);
     let me = stood(&t, ground, id(2), from[0], from[1]).expect("a body at the start");
     let mut c = Runner::new(TICK);
-    let goal = Vec3::new(to[0] * 1000, 0, to[1] * 1000);
+    let goal = Vec3::new(to[0] * 1000, to[0] * slope, to[1] * 1000);
     walk(&mut c, &mut t, me, SPEED, ground, goal).expect("the walk starts");
-    if let Some([x, z]) = by {
-        let other = stood(&t, ground, id(3), x, z).expect("room for the other");
+    for (k, [x, z]) in by.iter().enumerate() {
+        let other = stood(&t, ground, id(3 + k as u64), *x, *z).expect("room for the other");
         c.add_body(common::humanoid(), other).unwrap();
     }
     let (mut over, mut ticks) = (0, 0);
@@ -636,7 +638,8 @@ fn over_past(
             (p.x - b.at[0] * 1000).abs() <= w * 500 && (p.z - b.at[1] * 1000).abs() <= d * 500
         }));
     }
-    assert!(arrived(&c, id(2)).is_some(), "{from:?} to {to:?} arrives");
+    let there = arrived(&c, id(2)).is_some();
+    assert!(there, "{from:?} to {to:?} past {by:?} arrives");
     (over, ticks)
 }
 
@@ -672,8 +675,8 @@ fn a_loose_low_thing_is_crossed_but_not_walked_along() {
     }
     // One stands where the way beside the thing begins: the walker goes on by it, and is not held up for that point.
     for x in [-345, 345] {
-        let by = Some([x, -1_215]);
-        let (over, ticks) = over_past(&[at(stud(), [0, 0])], [0, -3_000], [0, 3_000], by);
+        let by = [[x, -1_215]];
+        let (over, ticks) = over_past(&[at(stud(), [0, 0])], [0, -3_000], [0, 3_000], &by, 0);
         assert_eq!(over, 0, "past the one at {x}");
         assert!(ticks * 100 <= bare * 115, "{ticks} ticks, {bare} bare");
     }
@@ -681,10 +684,64 @@ fn a_loose_low_thing_is_crossed_but_not_walked_along() {
     let (over, _) = over_on_the_way(&[at(sheet(), [0, 0])], [0, -3_000], [0, 0]);
     assert!(over > 0, "it stands on the sheet");
     over_on_the_way(&[at(sheet(), [0, 0])], [0, 0], [0, 3_000]);
+    // On ground that rises, across the way and along it, as on the level.
+    for slope in [20, 50, 100] {
+        for x in [-6_000, 6_000] {
+            for (thing, most) in [(stud(), 110), (sheet(), 120)] {
+                let (over, ticks) =
+                    over_past(&[at(thing, [x, 0])], [x, -3_000], [x, 3_000], &[], slope);
+                assert_eq!(over, 0, "at {x}, {slope} mm a metre");
+                assert!(ticks * 100 <= bare * most, "{ticks} ticks, {bare} bare");
+            }
+        }
+    }
     // A thing nobody can carry is ground cover or a top, and is walked on as before.
     let fixed = kit_box("board", [89, 38, 1_830]);
     let (over, _) = over_on_the_way(&[at(fixed, [0, 0])], [0, -3_000], [0, 3_000]);
     assert!(over > 0, "a fixed board is walked along");
+}
+
+/// #8555: somebody stands in a way with low things lying along both sides of it. The walker goes past and arrives, at
+/// most a third later than with nobody and nothing there: it is not led back to where it was pushed aside from, and a
+/// step aside onto what lies there is open to it.
+#[test]
+fn a_walker_gets_past_somebody_between_loose_low_things() {
+    let sheet = |z: i64| Placed {
+        name: "sheet".into(),
+        entry: load_box("sheet", [2_440, 18, 1_220]),
+        at: [0, z],
+    };
+    let stud = |z: i64| Placed {
+        name: "stud".into(),
+        entry: load_box("stud", [1_830, 38, 89]),
+        at: [0, z],
+    };
+    let mut yards = vec![vec![]];
+    for z in [650, 800, 1_000] {
+        yards.push(vec![sheet(z), sheet(-z)]);
+    }
+    for z in [250, 400, 600] {
+        yards.push((0..4).flat_map(|k| [stud(z + 200 * k), stud(-z - 200 * k)]).collect());
+    }
+    let (_, bare) = over_on_the_way(&[], [-4_000, 0], [4_000, 0]);
+    for things in &yards {
+        let mut said = Vec::new();
+        for by in [
+            &[[0, 0]][..],
+            &[[0, 20]],
+            &[[-600, 0]],
+            &[[0, -300], [0, 300]],
+            &[[-500, 0], [500, 0]],
+        ] {
+            for z in [0, 150] {
+                let (_, ticks) = over_past(things, [-4_000, z], [4_000, 0], by, 0);
+                said.push(ticks);
+                assert!(ticks * 3 <= bare * 4, "{ticks} ticks past {by:?}, {bare} bare");
+            }
+        }
+        let first = things.first().map(|t| (&t.name, t.at));
+        println!("{} things, the first {first:?}: {said:?}", things.len());
+    }
 }
 
 /// #5916, slopes: on terrain rising 100 mm a metre, a box is stood on only where it is low all over. A wide box

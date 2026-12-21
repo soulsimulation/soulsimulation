@@ -3582,6 +3582,12 @@ pub const OFF_LINE: i64 = 1_000_000;
 pub const CHECK: u32 = 20;
 /// Whether a walker still goes round what lies there as it should is asked once in this many of its corner calls.
 const LEAVE: u32 = 4;
+/// A straight way no longer than this, µm, is walked straight, whatever lies on it (#8555): a step aside past somebody
+/// (twice [`crate::walk`]'s range of a push, and a little) counts as open only where the walker is sent to it itself.
+const SHORT: i64 = 2_500_000;
+/// How near the points asked for a walk of [`View::walks`] must land and end, µm: a walk up or down a slope covers a
+/// little less level ground than it was sent.
+const ON_POINT: i64 = 5_000;
 
 /// A walker's line of corners toward `to` on `node` (#3167): where the body stood when it was searched for, then
 /// the corners, x and z µm. It ends at `to` (`whole`), or where the route leaves the piece the search began on.
@@ -4937,8 +4943,8 @@ impl<'a> View<'a> {
         let why = match lines.get_mut(body.id) {
             Some(l) if l.node == node && l.to == to => match l.follow(p) {
                 Some(why) => why,
-                None if self.led_astray(body, l)? => Why::Off,
                 None => {
+                    self.leave_led(body, l)?;
                     let c = l.points[l.next];
                     l.check -= 1;
                     if l.check > 0 {
@@ -4979,7 +4985,8 @@ impl<'a> View<'a> {
                     // A straight way that runs along something lying there is the planner's to lead round (#8555).
                     let along = || {
                         let end = [to.x, to.z];
-                        super::lying::runs_along(&self.lying_about(body, &[p, end]), p, end)
+                        dist2_xz(p, end) > sq(SHORT)
+                            && super::lying::runs_along(&self.lying_about(body, &[p, end]), p, end)
                     };
                     if !self.clear(body, [to.x, to.z], 0)? || along() {
                         plans.asked.borrow_mut().push((*body, to));
@@ -5489,7 +5496,10 @@ impl<'a> View<'a> {
         let line = |points: Vec<[i64; 2]>, whole: bool| Line::new(body, to, points, whole);
         if self.clear(body, [to.x, to.z], 0)? {
             let mut points = vec![p, [to.x, to.z]];
-            let (_, led) = self.round_lying(body, &mut points, None);
+            let mut led = Vec::new();
+            if dist2_xz(p, [to.x, to.z]) > sq(SHORT) {
+                (_, led) = self.round_lying(body, &mut points, None);
+            }
             let mut l = line(points, true);
             l.led = led;
             return Ok(l);
@@ -5625,32 +5635,24 @@ impl<'a> View<'a> {
         (past, led)
     }
 
-    /// Keeps `body` on its line `l` round what lies there, asked once in [`LEAVE`] calls. It moves on past a point that
-    /// only leads it round something once a straight walk to the point after it has no more underfoot than the way by
-    /// it ([`Line::led`]). Whether the line no longer serves: pushed aside, it would walk along something that its line
-    /// goes beside.
-    fn led_astray(&self, body: &Body, l: &mut Line) -> Result<bool, Refusal> {
-        if !l.check.is_multiple_of(LEAVE) {
-            return Ok(false);
+    /// Moves `body` on past a point of its line `l` that only leads it round something, once a straight walk to the
+    /// point after it has no more underfoot than the way by it ([`Line::led`]). Asked once in [`LEAVE`] calls.
+    fn leave_led(&self, body: &Body, l: &mut Line) -> Result<(), Refusal> {
+        let by = l.points[l.next];
+        let Some(&on) = l.points.get(l.next + 1) else {
+            return Ok(());
+        };
+        if !l.check.is_multiple_of(LEAVE) || !l.led.contains(&by) {
+            return Ok(());
         }
         let p = [body.pose.position.x, body.pose.position.z];
-        let (from, by) = (l.points[l.next - 1], l.points[l.next]);
-        let on = l.points.get(l.next + 1).copied();
-        let pieces = self.lying_about(body, &[p, by, on.unwrap_or(by)]);
-        if pieces.is_empty() {
-            return Ok(false);
-        }
+        let pieces = self.lying_about(body, &[p, by, on]);
         let underfoot = |way: &[[i64; 2]]| super::lying::underfoot(&pieces, way);
-        if let Some(on) = on.filter(|_| l.led.contains(&by))
-            && underfoot(&[p, on]) <= underfoot(&[p, by, on])
-            && self.clear(body, on, 0)?
-        {
+        if underfoot(&[p, on]) <= underfoot(&[p, by, on]) && self.clear(body, on, 0)? {
             l.points[l.next] = p;
             l.next += 1;
-            return Ok(false);
         }
-        let along = |a: [i64; 2]| super::lying::runs_along(&pieces, a, by);
-        Ok(along(p) && !along(from))
+        Ok(())
     }
 
     /// Whether `body`, were it at `from`, walks straight to `to` on the surface it stands on (x and z, µm): the
@@ -5660,8 +5662,11 @@ impl<'a> View<'a> {
             return false;
         };
         let start = Vec3::new(from[0], body.pose.position.y, from[1]);
+        let at = |b: &Body, p| {
+            dist2_xz([b.pose.position.x, b.pose.position.z], p) <= sq(ON_POINT)
+        };
         s.land(body, start).is_ok_and(|b| {
-            [b.pose.position.x, b.pose.position.z] == from
+            at(&b, from)
                 && Controller::probe(
                     s,
                     &b,
@@ -5669,7 +5674,7 @@ impl<'a> View<'a> {
                     1_000_000,
                     0,
                 )
-                .is_ok_and(|b| [b.pose.position.x, b.pose.position.z] == to)
+                .is_ok_and(|b| at(&b, to))
         })
     }
 
