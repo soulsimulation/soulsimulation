@@ -73,7 +73,7 @@ fn subtree(tree: &Tree, id: Id, out: &mut BTreeSet<Id>) {
     }
 }
 
-fn on_floor(
+pub(crate) fn on_floor(
     tree: &Tree,
     ground: Option<Id>,
     mut node: Id,
