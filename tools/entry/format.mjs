@@ -229,11 +229,11 @@ export function validateEntry(entry) {
   // E101.1: at how many different heights each brace must be joined; absent means 1
   if (state.brace_levels !== undefined && !(isObj(state.brace_levels) && state.brace_levels.type === 'int' && isInt(state.brace_levels.default) && state.brace_levels.default >= 1)) err('state.brace_levels', 'an int field: at how many different heights each brace must be joined, a whole number from 1');
   // #9133: a kind held standing (it states a hold crew and declares no joining link: other parts join to it, a frame, a
-  // bent) is raised and laid down about its foot (`part:raise`, `part:lower`), so it says where its foot is and how many
-  // raise it; one that does not could be set standing and never laid down again.
-  if (state.hold_crew !== undefined && entry.links === undefined) {
-    if (points.foot?.role !== 'contact') err('points.foot', 'a kind held standing names its foot, a contact point at its origin, the point it is raised and laid down about');
-    if (!(isObj(state.raise_crew) && state.raise_crew.type === 'int' && isInt(state.raise_crew.default) && state.raise_crew.default >= 2)) err('state.raise_crew', 'a kind held standing says how many raise and lower it: an int field whose default is 2 or more');
+  // bent) that is raised and laid down about its foot (`part:raise`, `part:lower`) says both where its foot is and how
+  // many raise it. One that says neither is put standing and carried standing, and is not checked here.
+  if (state.hold_crew !== undefined && entry.links === undefined && (points.foot !== undefined || state.raise_crew !== undefined)) {
+    if (points.foot?.role !== 'contact') err('points.foot', 'a kind held standing that says how many raise it names its foot, a contact point at its origin, the point it is raised and laid down about');
+    if (!(isObj(state.raise_crew) && state.raise_crew.type === 'int' && isInt(state.raise_crew.default) && state.raise_crew.default >= 2)) err('state.raise_crew', 'a kind held standing that names its foot says how many raise and lower it: an int field whose default is 2 or more');
   }
   for (const [name, s] of Object.entries(slots)) {
     const p = `slots.${name}`;
