@@ -1696,7 +1696,8 @@ fn test_step() -> Micros {
 type CarryFollow = (Id, engine::Led, bool, [i64; 2], [i64; 2]);
 
 /// #8776: a carrier whose follow ended `souls:no-way`, its crew's front (`front`) standing: it stands and holds.
-/// `place`: the place that follow led to, from the front on the plan. `held`: a body has stood in its way there since.
+/// `place`: the place that follow led to, from the front on the plan. `held`: a body has stood in its way there, or in
+/// the load's, since.
 /// Once none does it is given that place again, once; it waits again if that follow ends the same way.
 struct CarryWait {
     front: Id,
@@ -9707,8 +9708,8 @@ impl Clock {
                     (true, false)
                 }
                 // #8776: its place could not be reached. With the front standing, it stands where it stopped, holding
-                // its end, until a body that stood on its place or in its way there has gone; then it is given the same
-                // place again. (One it could not reach with nobody in its way is not asked again until the front
+                // its end, until a body that stood on its place, or in its way or the load's there, has gone; then it is
+                // given the same place again. (One it could not reach with nobody in its way is not asked again until the front
                 // walks: no order every 3 s.)
                 None => match self.carry_waits.get_mut(&(a, walker)) {
                     Some(w) if !going && w.front == k.front => {
@@ -9717,9 +9718,12 @@ impl Clock {
                         };
                         let to = here.plus(Vec3::new(w.place[0], 0, w.place[1]));
                         // Where a body is could not be read: it waits, and is asked again next tick.
-                        let held = to
-                            .ok()
-                            .and_then(|to| b.runner.follow_way_held(&b.town, walker, to).ok());
+                        // A body in the way of the load stops it as well as one in its own way.
+                        let held = to.ok().and_then(|to| {
+                            let c = &b.runner.controller;
+                            let load = e.carrier_way_held(self.replica.tree(), c, a, walker, to)?;
+                            Some(load || b.runner.follow_way_held(&b.town, walker, to).ok()?)
+                        });
                         w.held |= held == Some(true);
                         if !w.held || held != Some(false) {
                             continue;
@@ -9748,7 +9752,7 @@ impl Clock {
             self.next_intent += 1;
             // Finished where the front stands: from the load's heading now to the turned one, the front at its goal.
             let turn = match (finish, k.led.turn) {
-                _ if exact || again.is_some() => None,
+                _ if exact => None,
                 (true, Some((_, h))) => Some(([here.x, here.z], h)),
                 (_, turn) => turn,
             };
@@ -9759,7 +9763,10 @@ impl Clock {
                 (None, Some(g)) if !finish && k.start != k.place => (k.start, Some([g.x, g.z])),
                 _ => (k.place, None),
             };
-            let at = again.unwrap_or_else(|| engine::on_plan(from, k.heading));
+            // A crew's turn is finished as a turn; a straight walk's place is the one it had.
+            let at = again
+                .filter(|_| turn.is_none())
+                .unwrap_or_else(|| engine::on_plan(from, k.heading));
             let mut ends = at;
             let mut parameters = BTreeMap::from([(4, Value::Array(vec![int(at[0]), int(at[1])]))]);
             if let Some(goal) = beyond {

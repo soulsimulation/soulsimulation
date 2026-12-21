@@ -174,3 +174,119 @@ async fn taken_place(tag: &str, beside: i64) {
     );
     assert_eq!(open_follows(&dir), 0, "no follow left open");
 }
+
+/// #8776: a body in the way of the load, and of neither carrier. The front walks 0.2 m and turns the crew a quarter, so
+/// the back carrier swings round it; a third Soul stands by the front, inside that turn, 0.9 m from the back carrier's
+/// straight way. The beam comes to it, so the crew's step is refused and the back carrier stops half way round. Its
+/// follow ends `souls:no-way`. When that Soul has walked away the back carrier goes on to its place and the turn is
+/// finished, with no command from anyone.
+#[tokio::test(flavor = "multi_thread")]
+async fn i8776_a_body_in_the_loads_way_keeps_a_carrier_waiting_until_it_goes() {
+    let d = scratch("c8776s");
+    let facts = world(&d);
+    let socket = d.join("s");
+    let (dir, souls, served) = seed_and_serve(&d, &facts, (44, -18), &socket, 3);
+    served.line("listening ", 180);
+    let im = import_eden::load(&facts).unwrap();
+    let (ground, beam) = (im.nodes["ground"], im.nodes["yard-beam-4"]);
+    let lineage = im.nodes["world"].scope();
+    let (url, tokens) = gateway(&socket, &souls).await;
+    let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
+    let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
+    let mut c = Soul::connect(&url, souls[2], lineage, &tokens[2]).await;
+    let entry = construction("rack_beam.json");
+    let carry = gather(&mut a, &mut b, &dir, ground, beam, &entry, beam_at(), true).await;
+    a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
+        .await
+        .expect("lifted");
+    let (fb, bb) = (body_of(&dir, souls[0]), body_of(&dir, souls[1]));
+    let lifted = stood(&dir);
+    let span = gap(lifted[&fb], lifted[&bb]);
+    let goal = Vec3::new(lifted[&fb].x + M / 5, 0, lifted[&fb].z);
+    let place = Vec3::new(goal.x - span, 0, goal.z);
+    c.act(
+        "eden:walk",
+        ground,
+        point(Vec3::new(goal.x - 670_000, 0, goal.z - 670_000)),
+    )
+    .await
+    .expect("the third Soul stands inside the turn");
+    let cb = body_of(&dir, souls[2]);
+    let stood_at = stood(&dir)[&cb];
+    let mut turned = point(goal);
+    turned.insert(3, Value::Array(vec![int(M), int(0)]));
+    a.act("eden:walk", ground, turned)
+        .await
+        .expect("the front walks to its goal");
+    let t0 = Instant::now();
+    while !follow_ends(&dir, bb)
+        .iter()
+        .any(|e| e.1 == skills::close::NO_WAY)
+    {
+        let now = stood(&dir);
+        assert!(
+            t0.elapsed() < Duration::from_secs(20),
+            "the back carrier's follow has not ended by name: {:?}; it stands {} mm from its place, {} mm from the \
+             third Soul",
+            follow_ends(&dir, bb),
+            gap(now[&bb], place) / 1000,
+            gap(now[&bb], stood_at) / 1000
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let ends = follow_ends(&dir, bb).len();
+    let then = stood(&dir);
+    // Twice the triangle's area over its base: how far the third Soul is from the back carrier's straight way.
+    let (p, q) = (then[&bb], place);
+    let area = i128::from(q.x - p.x) * i128::from(stood_at.z - p.z)
+        - i128::from(q.z - p.z) * i128::from(stood_at.x - p.x);
+    let beside = (area.abs() / i128::from(gap(p, q).max(1))) as i64;
+    println!(
+        "#8776: the load's way: {:.1} s after the front arrived the back carrier stands {} mm from its place; the \
+         third Soul is {} mm beside its straight way and {} mm from it",
+        t0.elapsed().as_secs_f64(),
+        gap(p, q) / 1000,
+        beside / 1000,
+        gap(p, stood_at) / 1000
+    );
+    assert!(gap(p, q) > 500_000, "stopped short of its place");
+    assert!(
+        beside > 650_000 && gap(p, stood_at) > 650_000,
+        "the third Soul is in the load's way only"
+    );
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let now = stood(&dir);
+    assert!(gap(now[&bb], then[&bb]) < 2_000, "the back carrier stands");
+    assert_eq!(now[&cb], stood_at, "nothing moved the third Soul");
+    assert_eq!(follow_ends(&dir, bb).len(), ends, "no new follow meanwhile");
+    c.act(
+        "eden:walk",
+        ground,
+        point(Vec3::new(goal.x - 4 * M, 0, goal.z - 4 * M)),
+    )
+    .await
+    .expect("the third Soul walks away");
+    let f = stood(&dir)[&fb];
+    let off = close_to(&dir, bb, Vec3::new(f.x - span, 0, f.z), 80_000, 15).await;
+    println!(
+        "#8776: the load's way: the back carrier stands {} mm from its place after the third Soul left",
+        off / 1000
+    );
+    assert!(off <= 80_000, "took its place: {off} µm off");
+    a.act("carry:set-down", carry, BTreeMap::new())
+        .await
+        .expect("the carry still held: set down");
+    for s in [&mut a, &mut b] {
+        s.act("activity:leave", carry, BTreeMap::new())
+            .await
+            .expect("each carrier leaves");
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    drop(served);
+    assert!(
+        broke(&dir).is_empty(),
+        "never broken off: {:?}",
+        broke(&dir)
+    );
+    assert_eq!(open_follows(&dir), 0, "no follow left open");
+}
