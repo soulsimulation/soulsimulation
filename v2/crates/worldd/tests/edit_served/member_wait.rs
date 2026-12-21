@@ -1372,7 +1372,7 @@ const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner"
   "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
 /// A later edit by the creator who staged the world (`place` used the first sequences).
-fn edit_more(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[Op]) {
+pub(super) fn edit_more(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[Op]) {
     let mut maker = connect_socket(socket);
     maker
         .set_read_timeout(Some(Duration::from_secs(60)))

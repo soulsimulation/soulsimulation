@@ -586,6 +586,61 @@ fn private_stock_is_not_assigned() {
     assert!(!phase(&y.w, stock, "souls:lift"));
 }
 
+/// #8143: somebody who did not join stands on the loose sheet nearest to its place. The build takes the other sheet, no
+/// place is passed over for it, and the one who stands there is not moved.
+#[test]
+fn i8143_a_sheet_somebody_stands_on_is_left_for_another() {
+    let (mut y, site, stock, _) = prepared("i8143-on", "s1", 4_700, S1_Z, 2, None, false);
+    let (copy, _) = served_copy(&y.w);
+    let loose = || {
+        let (copy, _) = served_copy(&y.w);
+        let t = copy.tree();
+        let kind = t.node(t.handle(stock).unwrap()).unwrap().kind().clone();
+        let on = t.children(t.handle(y.w.ground).unwrap()).unwrap();
+        on.iter()
+            .filter_map(|h| t.node(*h))
+            .filter(|n| n.slot().is_none() && n.kind() == &kind)
+            .map(|n| n.id())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(loose(), [stock]);
+    let t = copy.tree();
+    let sheet = Op::Place {
+        name: 1,
+        kind: t.node(t.handle(stock).unwrap()).unwrap().kind().clone(),
+        parent: Ref::Node(y.w.ground),
+        at: Spot {
+            slot: None,
+            position: y.at(7_400, S1_Z),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: y.w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let socket = y.w.dir.parent().unwrap().join("s");
+    super::super::member_wait::edit_more(&y.w, &socket, creator(0xe3), &[sheet]);
+    let other = loose().into_iter().find(|id| *id != stock).unwrap();
+    y.walk(&[(2, (4_700, S1_Z))], "Soul 3 onto the nearer sheet");
+    let three = body_of(&y.w, y.w.souls[2]);
+    let stood = body_at(&y.w, three);
+    join(&mut y, site, &[0, 1], 2);
+    let slot = y.slots["s1"];
+    until(&y.w, || {
+        in_slot(served_copy(&y.w).0.tree(), site, slot).is_some()
+    });
+    let (copy, _) = served_copy(&y.w);
+    assert_eq!(in_slot(copy.tree(), site, slot), Some(other));
+    assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground), "the sheet stays");
+    assert_eq!(body_at(&y.w, three), stood, "nobody moves the one on it");
+    for name in ["member.part-blocked", "part.stood-on"] {
+        assert_eq!(reason(&y.w, name), None);
+    }
+}
+
 mod closing {
     use super::super::super::member_unloaded::step_points;
     use super::*;
