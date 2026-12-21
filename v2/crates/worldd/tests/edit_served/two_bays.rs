@@ -1393,13 +1393,21 @@ fn deck_beam_raised(tag: &str) -> (Row, Id, Id) {
 /// [`deck_beam_raised`] before the raise is asked, and two joists that a Soul may take in both hands (`mars:take`): one
 /// lying by the lifter, one by where the raise takes it. The row, the crew, the beam and the joists.
 fn deck_beam_lying(tag: &str) -> (Row, Id, Id, [Id; 2]) {
-    let mut r = Row::serve_with(tag, 2, |entries| {
+    deck_beam_lying_among(tag, 2)
+}
+
+/// [`deck_beam_lying`] in a world of `souls` Souls, those after the crew's two left where they start. A joist has a take
+/// in no steps too (`mars:snatch`), done in the tick it is asked.
+fn deck_beam_lying_among(tag: &str, souls: u64) -> (Row, Id, Id, [Id; 2]) {
+    let mut r = Row::serve_with(tag, souls, |entries| {
         std::fs::write(entries.join("deck_beam.json"), DECK_BEAM).unwrap();
         let joist = DECK_JOIST.trim_end().strip_suffix('}').unwrap();
         let take = r#""take": {"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}],
             "steps": [{"step": "take"}],
             "effects": [{"change": "reparent", "what": "this", "into": "actor_hand", "event": "taken"}]}"#;
-        let joist = format!("{joist}, \"forms\": {{{take}}}}}");
+        let snatch = take.replace("\"take\": {\"who", "\"snatch\": {\"who");
+        let snatch = snatch.replace("[{\"step\": \"take\"}]", "[]");
+        let joist = format!("{joist}, \"forms\": {{{take}, {snatch}}}}}");
         std::fs::write(entries.join("deck_joist.json"), joist).unwrap();
     });
     let spec = Spec::of(&json::parse(DECK_BEAM).unwrap()).unwrap();
@@ -1454,6 +1462,156 @@ fn i8800_a_raise_waits_for_the_lifters_hands() {
         Some(lifter),
         "the joist is still held"
     );
+}
+
+/// What Soul `who` asks, `first` then `then`, both in one tick: how each ended.
+fn in_one_tick(r: &mut Row, who: usize, first: Asked, then: Asked) -> [Got; 2] {
+    // A second connection of the same Soul's, so that both are sent before the world runs on.
+    let socket = peer_of(&r.hands[who].s).expect("its socket");
+    let mut again = Hand::new(&socket, &r.w, r.w.souls[who]);
+    again.sequence = r.hands[who].sequence + 1;
+    r.hands[who].send(first.0, first.1, first.2);
+    again.send(then.0, then.1, then.2);
+    let got = [socket_end(&mut r.hands[who].s), socket_end(&mut again.s)];
+    r.hands[who].sequence = again.sequence;
+    got
+}
+type Asked = (&'static str, Id, BTreeMap<u64, Value>);
+
+/// #9223: a take and a raise asked in one tick: the lifter holds the joist, and the raise is refused with the joist named.
+/// It was so before too: a raise is written a tick or more after it is asked, and its hands are asked again there.
+#[test]
+fn i9223_a_take_and_a_raise_in_one_tick_do_not_share_a_hand() {
+    let (mut r, crew, beam, [joist, _]) = deck_beam_lying("i9223-raise");
+    let lifter = body_of(&r.w, r.w.souls[0]);
+    let lay = where_is(&r.w, beam);
+    let raise = BTreeMap::from([(1, beam.to_value())]);
+    let take = ("mars:snatch", joist, BTreeMap::new());
+    let [took, raised] = in_one_tick(&mut r, 0, take, ("part:raise", crew, raise));
+    r.ok(&took, "the joist is taken");
+    assert_eq!((raised.kind, raised.reason.as_str()), (2, "hands-full"));
+    assert!(raised.detail.contains(&show(joist)), "{}", raised.detail);
+    pass(&r.w, Duration::from_secs(1));
+    assert_eq!(where_is(&r.w, joist).0, Some(lifter), "in its hands");
+    assert_eq!(where_is(&r.w, beam), lay, "the beam lies where it lay");
+}
+
+/// A small thing with no walk boxes, picked up in the tick it is asked.
+const PEG: &str = r#"{"format": "souls-entry/1", "kind": "mars:peg", "owner": "thing", "state": {},
+  "geometry": {"bounds_mm": [30, 30, 30]}, "motion": {"how": "one_hand"}, "loose": {"ever": true},
+  "forms": {"snatch": {"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}], "steps": [],
+    "effects": [{"change": "reparent", "what": "this", "into": "actor_hand", "event": "taken"}]}},
+  "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// Frame 1 of the row stood up and held by Soul 2 alone, Soul 3 in reach of its other end with its hands free, a peg on
+/// the ground by it, and Soul 4 beside it with a joist in its hands, offered to it. The row, the crew, the peg, the joist
+/// and its offer.
+fn beside_a_held_frame(tag: &str) -> (Row, Id, Id, Id, Id) {
+    let mut r = Row::serve_with(tag, 4, |entries| {
+        let joist = DECK_JOIST.trim_end().strip_suffix('}').unwrap();
+        let take = r#""take": {"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}],
+            "steps": [{"step": "take"}],
+            "effects": [{"change": "reparent", "what": "this", "into": "actor_hand", "event": "taken"}]}"#;
+        let joist = format!("{joist}, \"forms\": {{{take}}}}}");
+        std::fs::write(entries.join("deck_joist.json"), joist).unwrap();
+        std::fs::write(entries.join("peg.json"), PEG).unwrap();
+    });
+    let sites = (0..4).map(|s| (s, Row::at(-5_000, -6_000 + 1_200 * s as i64)));
+    r.walk(&sites.collect::<Vec<_>>(), "the four to the site");
+    let (crew, _) = r.raise("frame_1", -1, (0, 1));
+    let by = body_at(&r.w, body_of(&r.w, r.w.souls[0]));
+    r.leave(0, crew, "one holder is enough");
+    let out = |dx: i64, dz: i64| v3(by.x + dx, 0, by.z + dz);
+    r.walk(&[(0, out(3_000_000, 3_000_000))], "Soul 1 away");
+    let laid = vec![
+        r.lying(1, "mars:peg", out(300_000, 300_000), Quat::IDENTITY),
+        r.lying(2, "mars:deck_joist", out(2_500_000, 0), Quat::IDENTITY),
+    ];
+    let got = r.conjure(laid, "a peg and a joist");
+    let (peg, joist) = (got.names[&1], got.names[&2]);
+    r.walk(&[(3, out(1_900_000, 0))], "Soul 4 by the joist");
+    let got = r.hands[3].act("mars:take", joist, BTreeMap::new());
+    r.ok(&got, "Soul 4 takes the joist");
+    r.walk(
+        &[(2, by), (3, out(1_000_000, 0))],
+        "Souls 3 and 4 by the frame",
+    );
+    let give = BTreeMap::from([
+        (1, pinned_activity(&r.w, "mars:carry_activity")),
+        (2, Value::Text(Name::new("mars:front").unwrap())),
+        (
+            3,
+            Value::Array(vec![body_of(&r.w, r.w.souls[2]).to_value()]),
+        ),
+        (4, joist.to_value()),
+    ]);
+    let got = r.hands[3].act("activity:offer", r.w.ground, give);
+    r.ok(&got, "Soul 4 offers it to Soul 3");
+    let events = logged(&r.w);
+    let offer = events
+        .iter()
+        .flat_map(|p| &p.effects)
+        .filter(|e| got.entries.contains(&e.envelope.sequence))
+        .flat_map(|e| e.events.iter().flatten())
+        .find(|ev| ev.name.as_str() == "souls:offer")
+        .map(|ev| replica::effects::read_id(&ev.fields[&1]).unwrap())
+        .expect("the offer");
+    (r, crew, peg, joist, offer)
+}
+
+/// #9223: whether crew `crew`'s holds name Soul 3, and what its own hands hold.
+fn hands_of_3(r: &Row, crew: Id, things: [Id; 2]) -> (bool, Vec<Id>) {
+    let body = body_of(&r.w, r.w.souls[2]);
+    let on = r
+        .holds(crew)
+        .is_some_and(|h| h.holds.iter().any(|x| x.body == body));
+    let held = |t: &Id| where_is(&r.w, *t).0 == Some(body);
+    (on, things.into_iter().filter(held).collect())
+}
+
+/// #9223: what a tick has put into a Soul's hand counts for the hold it is given in that tick. Soul 3 picks up a peg and
+/// joins the crew that holds a frame up, in one tick; it stands in reach. It holds the peg, and no hold of the crew's names
+/// it. Before, its hands were free by the world as it stood before the tick: the hold took both, the peg in one of them.
+#[test]
+fn i9223_a_take_and_a_hold_in_one_tick_do_not_share_a_hand() {
+    let (mut r, crew, peg, joist, _) = beside_a_held_frame("i9223-take");
+    let take = ("mars:snatch", peg, BTreeMap::new());
+    let join = ("activity:join", crew, BTreeMap::new());
+    let [took, joined] = in_one_tick(&mut r, 2, take, join);
+    println!("#9223 a take {took:?}, a join {joined:?}");
+    r.ok(&took, "the peg is taken");
+    r.ok(&joined, "it joins");
+    assert_eq!(hands_of_3(&r, crew, [peg, joist]), (false, vec![peg]));
+}
+
+/// #9223: the same with a joist another Soul passes it, whichever of the two it asks first. The pass first: it holds the
+/// joist, and no hold names it. The join first: its hands are on the frame, and the pass is refused, naming that.
+#[test]
+fn i9223_a_pass_and_a_hold_in_one_tick_do_not_share_a_hand() {
+    let (mut r, crew, peg, joist, offer) = beside_a_held_frame("i9223-pass");
+    let accept = ("activity:accept", offer, BTreeMap::new());
+    let join = ("activity:join", crew, BTreeMap::new());
+    let [passed, joined] = in_one_tick(&mut r, 2, accept, join);
+    println!("#9223 a pass {passed:?}, a join {joined:?}");
+    r.ok(&passed, "the joist is passed");
+    r.ok(&joined, "it joins");
+    assert_eq!(hands_of_3(&r, crew, [peg, joist]), (false, vec![joist]));
+}
+
+#[test]
+fn i9223_a_hold_and_a_pass_in_one_tick_do_not_share_a_hand() {
+    let (mut r, crew, peg, joist, offer) = beside_a_held_frame("i9223-hold");
+    let accept = ("activity:accept", offer, BTreeMap::new());
+    let join = ("activity:join", crew, BTreeMap::new());
+    let [joined, passed] = in_one_tick(&mut r, 2, join, accept);
+    println!("#9223 a join {joined:?}, a pass {passed:?}");
+    r.ok(&joined, "it joins");
+    assert_eq!(hands_of_3(&r, crew, [peg, joist]), (true, vec![]));
+    assert_eq!(
+        (passed.kind, passed.reason.as_str()),
+        (2, "give.no-free-hand")
+    );
+    assert!(passed.detail.contains(&show(crew)), "{}", passed.detail);
 }
 
 /// #8800: the hands that hold a part up are on it, while it turns and once it stands held: the lifter takes nothing up.

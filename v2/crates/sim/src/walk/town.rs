@@ -142,6 +142,14 @@ fn follower_bound(p: Vec3, want: Vec3, tick: Micros, near: &[(Vec3, i64)], round
     Vec3::new(v[0] as i64, 0, v[1] as i64)
 }
 
+/// Whether one of `near` stands in the straight way from `p` to `to`: ahead, and nearer the way than its room.
+pub(crate) fn way_held(p: Vec3, to: Vec3, near: &[(Vec3, i64)]) -> bool {
+    let d = |a: i64, b: i64| i128::from(a) - i128::from(b);
+    near.iter().any(|(q, room)| {
+        d(q.x, p.x) * d(to.x, p.x) + d(q.z, p.z) * d(to.z, p.z) > 0 && to_segment(*q, p, to) < *room
+    })
+}
+
 const FOLLOW_ROOM: i64 = 2 * skills::route::ROOM + skills::route::SLACK;
 
 #[cfg(test)]
@@ -1457,19 +1465,15 @@ impl Town {
         refused
     }
 
-    fn follower_input(
-        &mut self,
+    /// The bodies on `body`'s level that a follower keeps clear of, in its frame, each with the room `room` gives it.
+    fn near_follower(
+        &self,
         controller: &Controller,
-        id: Id,
-        want: Vec3,
+        body: &Body,
         room: &dyn Fn(Id, Id) -> Option<i64>,
-        tick: Micros,
         at: &BTreeMap<Id, Vec3>,
-    ) -> Result<Vec3, Refusal> {
+    ) -> Result<Vec<(Vec3, i64)>, Refusal> {
         let bad = |s: String| refusal("follow.body-check", s);
-        let body = controller
-            .body(id)
-            .ok_or_else(|| bad("no follower body".into()))?;
         let frame = self
             .tree
             .handle(body.pose.frame.node)
@@ -1482,8 +1486,8 @@ impl Town {
             Quat::new(w, -x, -y, -z).map_err(|e| bad(format!("{e:?}")))?
         };
         let mut near = Vec::new();
-        for other in controller.ids().filter(|other| *other != id) {
-            let Some(gap) = room(id, other) else {
+        for other in controller.ids().filter(|other| *other != body.id) {
+            let Some(gap) = room(body.id, other) else {
                 continue;
             };
             // #8844: a body whose place is not known ([`Town::bodies_at`]) is in no follower's way here.
@@ -1502,6 +1506,41 @@ impl Town {
                 near.push((p, gap));
             }
         }
+        Ok(near)
+    }
+
+    /// #8776: whether a body stands in follower `id`'s straight way to `to` (its own frame), so that the guard above
+    /// would stop it short: ahead of it, and nearer that way than `room` gives. A body beside or behind it is not.
+    pub(crate) fn follower_way_held(
+        &self,
+        controller: &Controller,
+        id: Id,
+        to: Vec3,
+        places: (Option<&crate::setdown::SlotPoints>, Micros),
+        room: &dyn Fn(Id, Id) -> Option<i64>,
+    ) -> Result<bool, Refusal> {
+        let body = controller
+            .body(id)
+            .ok_or_else(|| refusal("follow.body-check", "no follower body"))?;
+        let near =
+            self.near_follower(controller, body, room, &self.bodies_at(controller, places))?;
+        Ok(way_held(body.pose.position, to, &near))
+    }
+
+    fn follower_input(
+        &mut self,
+        controller: &Controller,
+        id: Id,
+        want: Vec3,
+        room: &dyn Fn(Id, Id) -> Option<i64>,
+        tick: Micros,
+        at: &BTreeMap<Id, Vec3>,
+    ) -> Result<Vec3, Refusal> {
+        let bad = |s: String| refusal("follow.body-check", s);
+        let body = controller
+            .body(id)
+            .ok_or_else(|| bad("no follower body".into()))?;
+        let near = self.near_follower(controller, body, room, at)?;
         let p = body.pose.position;
         let view = self.view_for(id)?;
         let surface = view
@@ -4868,6 +4907,14 @@ impl<'a> View<'a> {
             s.clear_ns += t1.saturating_sub(t0);
         });
         r
+    }
+
+    /// The corners of `body`'s kept line after the one it aims at, in order (#8776).
+    pub(crate) fn corners_ahead(&self, body: Id) -> Vec<[i64; 2]> {
+        self.lines
+            .borrow_mut()
+            .get_mut(body)
+            .map_or(Vec::new(), |l| l.points[l.next + 1..].to_vec())
     }
 
     /// Check continuous level support for a possible leg around a stationary obstacle.
