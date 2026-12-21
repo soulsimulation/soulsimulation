@@ -5180,6 +5180,7 @@ impl Assembly {
             part: w.part,
             checked: (due, w.place),
             blocked: None,
+            halted: false,
             explicit: false,
             target: Target {
                 to: w.from,
