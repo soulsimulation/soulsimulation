@@ -2033,6 +2033,7 @@ impl Route {
         let Some(Answer::Point(aim)) = host.ask(&Ask::Toward { from, to }) else {
             return None;
         };
+        eprintln!("  ON body {} side {} pts {} p {} {} aim {} {} clear {}", r.at.id.counter(), r.side, r.points, p.x/1000, p.z/1000, aim.x/1000, aim.z/1000, clear_by(p, aim, &[r.at], |_| r.space));
         if clear_by(p, aim, &[r.at], |_| r.space) {
             return None;
         }
@@ -2065,6 +2066,7 @@ impl Route {
 
     /// One more way round `b`, or step back from it, is taken (#9252).
     fn try_round(&mut self, b: &Near) {
+        eprintln!("  TRY body {} det {:?} back {} tried {:?}", b.id.counter(), self.detour.map(|d| (d.0.x/1000, d.0.z/1000)), self.round.is_none(), self.tried.1.iter().map(|t| (t.0.counter(), t.2)).collect::<Vec<_>>());
         self.tried.0 = self.leg;
         match self.tried.1.iter_mut().find(|(i, ..)| *i == b.id) {
             Some(t) => t.2 += 1,

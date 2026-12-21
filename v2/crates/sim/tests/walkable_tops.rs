@@ -627,12 +627,14 @@ fn over_past(
         let other = stood(&t, ground, id(3 + k as u64), *x, *z).expect("room for the other");
         c.add_body(common::humanoid(), other).unwrap();
     }
+    eprintln!("WALK {from:?} {to:?} past {by:?} things {}", things.len());
     let (mut over, mut ticks) = (0, 0);
     while !c.runs.is_empty() && ticks < 4_000 {
         c.tick(&mut t)
             .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
         ticks += 1;
         let p = c.controller.body(id(2)).unwrap().pose.position;
+        if ticks < 700 && ticks % 5 == 0 { eprintln!("T {ticks} at {} {}", p.x / 1000, p.z / 1000); }
         over += usize::from(things.iter().any(|b| {
             let [w, _, d] = bounds(&b.entry).unwrap();
             (p.x - b.at[0] * 1000).abs() <= w * 500 && (p.z - b.at[1] * 1000).abs() <= d * 500
