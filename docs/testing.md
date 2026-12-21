@@ -354,11 +354,9 @@ runs them by that reason, each on a 64 MiB file system `ci.yml` mounts for it, a
 them did not run (#8759). A test over about 5 minutes is
 `#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
 on a leg of its own, `v2-worldd-nightly`, which only those runs have): the real-grips step-out, about 15 minutes (on
-2 Dec, after edit_served's 23 minutes in one job, the nightly tests ran into its 45-minute limit). The rack tests a3
-and a4 (the bay builds, about 6 and 15 to 23 minutes) are `#[ignore = "rack: …"]`: on those runs they run on
-`v2-worldd-rack`, which `ci-ok` does not count and which writes one line per test to the run's summary (passed, or
-failed with the panic's first line); the rack lane brings one back to the blocking set by changing its reason back to
-`nightly:` (#6397). Ten more legs only those runs have, `v2-facts-sim-0` and `-1`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
+2 Dec, after edit_served's 23 minutes in one job, the nightly tests ran into its 45-minute limit). No test
+only reports: a leg that runs a test fails with it, and a red full run comments on the "Nightly battery" issue, naming each
+job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Ten more legs only those runs have, `v2-facts-sim-0` and `-1`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
 each every second or seventh chosen test) and `v2-facts-tools` (the tools' crates' facts tests, #7648), so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;
 #6365), export Eden's (with Eden's map for worldd's, so each thing names its entry), the Mars camp's and the Mars campus's facts files with
 `v2/tools/import-eden/export/export.ts` (so they run the pnpm install) and run every test whose ignore reason starts
