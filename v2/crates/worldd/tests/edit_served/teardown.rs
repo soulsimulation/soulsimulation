@@ -243,11 +243,45 @@ impl Bay {
     }
 
     pub(super) fn serve(tag: &str, souls: u64) -> Bay {
-        Bay::serve_entries(tag, souls, |_| {})
+        Bay::serve_entries(tag, souls, &[], |_| {})
+    }
+
+    /// [`Bay::serve`], the world refusing a part that has no clear way into or out of its place (#8511,
+    /// `WORLDD_WAY_REFUSES`).
+    fn serve_refusing(tag: &str, souls: u64) -> Bay {
+        Bay::serve_entries(tag, souls, &[("WORLDD_WAY_REFUSES", "1")], |_| {})
+    }
+
+    /// What the world said it moved with no clear way since this was last asked (#8511, `worldd: no clear way`):
+    /// each as `in` or `out`, the part's name here, and what it passed through (a part's name here, else the world's
+    /// words), without the height.
+    fn unclear(&self) -> std::collections::BTreeSet<String> {
+        no_clear_ways(
+            &self._s,
+            &[
+                (self.frames[0], "frame-1"),
+                (self.frames[1], "frame-2"),
+                (self.low[0], "beam-low-l"),
+                (self.low[1], "beam-low-r"),
+                (self.high[0], "beam-high-l"),
+                (self.high[1], "beam-high-r"),
+                (self.joists[0], "j2"),
+                (self.joists[1], "j3"),
+                (self.joists[2], "j4"),
+                (self.sheets[0], "s1"),
+                (self.sheets[1], "s2"),
+                (self.flight, "flight"),
+            ],
+        )
     }
 
     /// [`Bay::serve`], with `more` writing the test's own entries into the world's entries folder before it is seeded.
-    fn serve_entries(tag: &str, souls: u64, more: impl FnOnce(&Path)) -> Bay {
+    fn serve_entries(
+        tag: &str,
+        souls: u64,
+        envs: &[(&str, &str)],
+        more: impl FnOnce(&Path),
+    ) -> Bay {
         let d = scratch(tag);
         let (facts, slots) = bay_world(&d, false);
         more(&d.join("entries"));
@@ -264,7 +298,7 @@ impl Bay {
         // tick after the unseat's answer every run. On the wall clock the leave came as late as the machine's load
         // made it, the unseat's track had carried the part further by then, and where it was set down decided
         // whether the next beam's ends could be walked to (`walk.stopped-short`).
-        let s = serve_clocked(&w, &socket);
+        let s = serve_clocked_env(&w, &socket, envs);
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -726,10 +760,75 @@ fn teardown_2_each_sheet_unseated_and_let_go_from_clear_of_the_bay() {
     );
 }
 
+/// Stage 3. It also holds the list of parts this bay, built and taken down by its Souls' own commands, still moves
+/// with no clear way (#8511: the world says each, `worldd: no clear way`, and refuses each once such a part can be
+/// fed with its crew walking). A part that is not on the list fails here.
 #[test]
 fn teardown_3_each_two_by_four_unseated_and_carried_away() {
     let (mut k, _) = Bay::down_to("td3", 3);
     k.joists_off();
+    let got = k.unclear();
+    println!("no clear way: {got:#?}");
+    let want: std::collections::BTreeSet<String> =
+        UNCLEAR.iter().map(|l| (*l).to_owned()).collect();
+    assert_eq!(got, want, "the parts moved with no clear way");
+}
+
+/// [`teardown_3_each_two_by_four_unseated_and_carried_away`]'s list.
+const UNCLEAR: [&str; 10] = [
+    "in: j2 would pass through beam-high-r on its way in",
+    "in: j3 would pass through beam-high-r on its way in",
+    "in: j4 would pass through beam-high-r on its way in",
+    "in: s1 would pass through j3 on its way in",
+    "in: s2 would pass through j3 on its way in",
+    "out: j2 would pass through beam-high-r on its way out",
+    "out: j3 would pass through beam-high-r on its way out",
+    "out: j4 would pass through beam-high-r on its way out",
+    "out: s1 would pass through j3 on its way out",
+    "out: s2 would pass through j3 on its way out",
+];
+
+/// #8511, the world refusing a part with no clear way (`WORLDD_WAY_REFUSES=1`). A 2x4 lifted from the ground under
+/// its slot would go up through the two beams it is to rest on: the put is refused `part.way-blocked`, naming the
+/// beam it would pass through and where it would be fed from, and the 2x4 stays in its crew's hands; the crew's
+/// leave is answered. (Fed from the place named it goes in: `deck.rs`.)
+#[test]
+fn a_part_put_with_no_clear_way_is_refused_naming_what_it_would_pass_through_and_stays_held() {
+    let mut k = Bay::serve_refusing("td-way-refused", SOULS);
+    k.frame();
+    let (j, high) = (k.joists[0], k.high);
+    let c = k.crew_at(
+        (2, 3),
+        (1_082, JOISTS_Z[0]),
+        "Souls 3 and 4 to a 2x4's ends",
+    );
+    let got = k.act(2, "part:take", c, j);
+    k.ok(got, "a 2x4 taken");
+    let got = k.put(2, c, "j2", Some(&high));
+    refused_as(&got, "part.way-blocked", "a 2x4 put from under its slot");
+    assert!(
+        high.iter().any(|b| got
+            .detail
+            .contains(&format!("would pass through {} on its way in", show(*b)))),
+        "the refusal names the beam {high:?}: {got:?}"
+    );
+    assert_eq!(
+        where_is(&k.w, j).0,
+        Some(c),
+        "the 2x4 stays in its crew's hands"
+    );
+    assert!(
+        got.detail
+            .contains("it would be fed with the crew's node at"),
+        "the refusal says where it would be fed from: {got:?}"
+    );
+    k.leave(2, c);
+    k.leave(3, c);
+    assert_eq!(
+        where_is(&k.w, j).0,
+        Some(k.w.ground),
+        "let go of, on the ground"
+    );
 }
 
 #[test]
@@ -1429,7 +1528,7 @@ fn take_apart_entry(entries: &Path) {
 #[test]
 #[ignore = "gap: #5453"]
 fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
-    let mut k = Bay::serve_entries("td5453", 5, take_apart_entry);
+    let mut k = Bay::serve_entries("td5453", 5, &[], take_apart_entry);
     k.frame();
     // The four members stand west of the bay, clear of its parts and piles; the opener behind them.
     let stations: Vec<(usize, Vec3)> = [-1_200, -400, 400, 1_200]

@@ -2053,6 +2053,8 @@ struct Clock {
     /// The closed kinds of the world's entries (#8919: read once, at the start, from the rules the world starts with):
     /// what the creator is told of an edit kept for undo (#8862); the sync thread and the walks have the same.
     closed: Arc<crate::closed::Closed>,
+    /// The closed containers of the world's tree, as its parts apply (#9226): what is hidden now is read from them.
+    containers: crate::closed::Containers,
     /// The world's creator as the edit checker knows it: who may ask for the kept edits (#8862).
     creator: EditsOf,
     /// The build step each open edit is, when it is one.
@@ -3329,7 +3331,7 @@ impl Clock {
         let hidden = |id: Id| self.closed.hidden_from_soul(tree, id, *soul);
         let words = detail
             .as_deref()
-            .and_then(|d| crate::closed::unsaid(tree, d, &hidden))
+            .and_then(|d| crate::closed::unsaid(tree, &self.containers, d, &hidden))
             .and_then(|w| said(reason.as_str(), &w));
         if words.is_none() && !changed.iter().any(|id| hidden(*id)) {
             return None;
@@ -3353,7 +3355,9 @@ impl Clock {
             return None;
         }
         let tree = self.replica.tree();
-        crate::closed::unsaid(tree, words, &|id| self.closed.hides(tree, id))
+        crate::closed::unsaid(tree, &self.containers, words, &|id| {
+            self.closed.hides(tree, id)
+        })
     }
 
     fn refusal(&self, actor: Actor, sequence: u64, reason: &str) -> Answer {
@@ -7190,6 +7194,8 @@ impl Clock {
             .iter()
             .any(|e| !matches!(&e.body, Body::Changes(c) if c.is_empty()));
         let p = applied(&mut self.replica, effects)?;
+        self.containers
+            .applied(&self.closed, self.replica.tree(), &p);
         self.unsealed |= changes;
         self.receipts.index(&p.effects);
         self.effects.extend(p.effects.iter().cloned());
@@ -7249,6 +7255,8 @@ impl Clock {
     /// Applies the world's own part `p` and keeps it for the tick's record and frozen copy; refused, nothing changes.
     fn own_part(&mut self, p: Part) -> R<()> {
         self.replica.apply(&p)?;
+        self.containers
+            .applied(&self.closed, self.replica.tree(), &p);
         self.unsealed = true;
         self.effects.extend(p.effects.iter().cloned());
         self.parts.push(Arc::new(p));
@@ -12453,6 +12461,7 @@ pub fn start<S: Storage + 'static>(
     // #7353: the checker's thread judges a load's landing off the clock before it goes down.
     let judges = edits.is_some();
     let defined_seen = definition_basis(world.tree());
+    let containers = crate::closed::Containers::of(&closed, world.tree());
     let build = move || Clock {
         #[cfg(any(test, debug_assertions))]
         form_committed: cfg.form_committed.take(),
@@ -12522,6 +12531,7 @@ pub fn start<S: Storage + 'static>(
         edited: Vec::new(),
         history: sim::edit::undo::History::default(),
         closed,
+        containers,
         creator: edits_of,
         steps: BTreeMap::new(),
         undone: Vec::new(),

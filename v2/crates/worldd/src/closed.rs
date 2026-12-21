@@ -272,23 +272,84 @@ fn ids_said(words: &str) -> Vec<(std::ops::Range<usize>, Vec<u8>, u64)> {
     out
 }
 
+/// The closed containers of the world's own tree, kept as its parts apply (#9226): what is hidden now is found from
+/// them, never by walking the whole tree for each refusal.
+#[derive(Debug, Default)]
+pub(crate) struct Containers(Vec<Id>);
+
+impl Containers {
+    /// Those of `tree`, read whole once.
+    pub(crate) fn of(closed: &Closed, tree: &Tree) -> Containers {
+        let mut out = Vec::new();
+        if closed.is_empty() {
+            return Containers(out);
+        }
+        let mut todo = vec![tree.root()];
+        while let Some(h) = todo.pop() {
+            todo.extend(tree.children(h).unwrap_or_default());
+            if let Some(n) = tree.node(h)
+                && closed.kinds.contains_key(plain(n.kind().as_str()))
+            {
+                out.push(n.id());
+            }
+        }
+        Containers(out)
+    }
+
+    /// Follows `part`, applied to `tree`: the containers it made. One taken out is let go when the next is made, and
+    /// holds nothing until then.
+    pub(crate) fn applied(&mut self, closed: &Closed, tree: &Tree, part: &Part) {
+        if closed.is_empty() {
+            return;
+        }
+        for e in &part.effects {
+            let changes = match &e.body {
+                Body::Changes(cs) => cs,
+                Body::Transfer(TransferRec::Arrive { carried, .. }) => carried,
+                _ => continue,
+            };
+            for c in changes {
+                if let Change::Create { node, kind, .. } = &c.change
+                    && closed.kinds.contains_key(plain(kind.as_str()))
+                {
+                    self.0.retain(|c| c != node && tree.handle(*c).is_some());
+                    self.0.push(*node);
+                }
+            }
+        }
+    }
+
+    /// Every node in one now, at any depth: those [`Closed::hides`]. One that is in two of them is given twice.
+    fn inside<'a>(&'a self, tree: &'a Tree) -> impl Iterator<Item = Id> + 'a {
+        let mut todo: Vec<Handle> = Vec::new();
+        for c in self.0.iter().filter_map(|c| tree.handle(*c)) {
+            todo.extend(tree.children(c).unwrap_or_default());
+        }
+        std::iter::from_fn(move || {
+            let h = todo.pop()?;
+            todo.extend(tree.children(h).unwrap_or_default());
+            Some(tree.node(h)?.id())
+        })
+    }
+}
+
 /// `words` with each id in them that is of a node `hidden` says is replaced by [`UNSEEN`]; none when they name none.
 /// Said by its scope's first byte an id can be more than one node's: hidden when one of them is (closed, never open, on
-/// a doubt). The tree is walked only for words that say an id.
-pub(crate) fn unsaid(tree: &Tree, words: &str, hidden: &impl Fn(Id) -> bool) -> Option<String> {
+/// a doubt). Only what is in a closed container now (`containers`) is asked of, and only for words that say an id.
+pub(crate) fn unsaid(
+    tree: &Tree,
+    containers: &Containers,
+    words: &str,
+    hidden: &impl Fn(Id) -> bool,
+) -> Option<String> {
     let said = ids_said(words);
     if said.is_empty() {
         return None;
     }
     let mut unseen = vec![false; said.len()];
-    let mut todo = vec![tree.root()];
-    while let Some(h) = todo.pop() {
-        todo.extend(tree.children(h).unwrap_or_default());
-        let Some(id) = tree.node(h).map(|n| n.id()) else {
-            continue;
-        };
+    for id in containers.inside(tree) {
         for (gone, (_, scope, n)) in unseen.iter_mut().zip(&said) {
-            *gone |= id.counter() == *n && id.scope().0.starts_with(scope) && hidden(id);
+            *gone |= !*gone && id.counter() == *n && id.scope().0.starts_with(scope) && hidden(id);
         }
     }
     let mut out = words.to_owned();
@@ -1983,6 +2044,7 @@ mod tests {
             Value::Array(of.iter().map(row).collect())
         };
         let mut index = named::Named::new(&b.tree);
+        let mut containers = Containers::of(&b.closed, &b.tree);
         let first = vec![
             make(crate_, BOX, pose(zone, None)),
             make(hider, BODY, pose(zone, None)),
@@ -1997,6 +2059,7 @@ mod tests {
         let wrote = changes(ring, vec![set(204, members(&[(1, hider), (2, other)]))]);
         let part = b.apply(vec![changes(zone, first), wrote]);
         index.applied(&b.tree, &part);
+        containers.applied(&b.closed, &b.tree, &part);
         let hiding = BTreeSet::from([hider]);
         assert_eq!(index.holders(&b.tree, &hiding), BTreeSet::from([ring]));
         assert!(index.as_read(&b.tree));
@@ -2029,12 +2092,18 @@ mod tests {
         let words = said(show(hider), whole(hider));
         let read = |s: Id| {
             let hidden = |i: Id| b.closed.hidden_from_soul(&b.tree, i, s);
-            unsaid(&b.tree, &words, &hidden)
+            unsaid(&b.tree, &containers, &words, &hidden)
         };
         let unseen = said(UNSEEN.to_owned(), UNSEEN.to_owned());
         assert_eq!(read(soul(2)), Some(unseen));
         assert_eq!(read(soul(1)), None, "its own body");
         assert_eq!(read(soul(3)), None, "seen into");
+        // What is asked of is what is hidden, from the containers followed as from those read whole.
+        for kept in [&containers, &Containers::of(&b.closed, &b.tree)] {
+            let inside: BTreeSet<Id> = kept.inside(&b.tree).collect();
+            assert_eq!(inside, b.closed.hidden(&b.tree));
+            assert!(inside.contains(&hider));
+        }
 
         // The activity's node removed: the index lets go of it.
         let part = b.apply(vec![changes(ring, vec![Change::Remove { node: ring }])]);
