@@ -284,8 +284,12 @@ fn out_of_arm(t: &Tree, crew: Id, bodies: &[Id], feet: &[Vec3]) -> Vec<(String, 
             continue;
         };
         let hands = hold.hands.map(&at);
-        let build = sim::slots::STANDARD_BUILD;
-        if hands.iter().any(|p| !arms::reaches(feet[k], build, *p, 0)) {
+        let holder = arms::Holder {
+            body: hold.body,
+            feet: feet[k],
+            build: sim::slots::STANDARD_BUILD,
+        };
+        if !arms::Reach::new(holder, at(hold.middle())).both(hands, 0) {
             let mm = |p: Vec3| [p.x, p.y, p.z].map(|v| v / 1000);
             let off = hands.map(|p| mm(p.minus(feet[k]).expect("near")));
             out.push((h.phase.clone(), k, format!("{off:?} mm from its feet")));
