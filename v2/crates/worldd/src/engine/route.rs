@@ -333,11 +333,12 @@ impl Engine {
             State::Walking(poses, next, turned) => {
                 let near = |a, b, by| sim::reach::flat(a, b) <= by;
                 while let Some(e) = poses.get(*next) {
-                    let aside = match *next + 1 == poses.len() && !*turned {
-                        true => SQUARE,
-                        false => BACK_NEAR,
-                    };
-                    if !near(e.0, ends.0, AT_SPOT) || !near(e.1, ends.1, aside) {
+                    if !near(e.0, ends.0, AT_SPOT) || !near(e.1, ends.1, BACK_NEAR) {
+                        break;
+                    }
+                    // Askew is by its heading: where the back stands from the front, not where the two stand.
+                    let from = |e: &Ends| [e.1[0] - e.0[0], e.1[1] - e.0[1]];
+                    if *next + 1 == poses.len() && !*turned && !near(from(e), from(&ends), SQUARE) {
                         break;
                     }
                     (*next, *turned) = (*next + 1, false);
