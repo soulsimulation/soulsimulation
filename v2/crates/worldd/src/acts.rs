@@ -8029,7 +8029,11 @@ impl Acts {
                 .min()?;
             Some((at, within))
         });
-        match (b.stand_apart(body, about), about) {
+        let at = |b: &Bodies| b.runner.controller.bodies().map(|m| (m.id.counter(), m.pose.position.x / 1000, m.pose.position.z / 1000, m.linear != Vec3::ZERO)).collect::<Vec<_>>();
+        let was = at(b);
+        let how = b.stand_apart(body, about);
+        eprintln!("#9248 settle {} about {about:?}: {how:?}, held {}, lands {:?}, {was:?}", body.counter(), b.runner.held_to_others(body), b.runner.controller.lands_at(body));
+        match (how, about) {
             (sim::unstick::Rest::Stepping, _) => Settle::Stepping,
             (sim::unstick::Rest::Crowded(by), Some((_, within)))
                 if within <= sim::unstick::BACK_MAX =>
