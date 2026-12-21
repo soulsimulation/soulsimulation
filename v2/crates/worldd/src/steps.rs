@@ -561,6 +561,33 @@ const STEP_CLEAR_WORK: i64 = sim::activity::carry::GRIP_REACH + 500_000;
 const STEP_CLEAR_PITCH: i64 = 250_000;
 const STEP_CLEAR_MOST: i64 = 8_000_000;
 
+/// Two holders going to opposite ends of a standing part. If exactly one new stance would close
+/// the other's direct approach, let the other pass first. Never move a holder already in place.
+fn holder_to_wait(feet: [Vec3; 2], to: [Vec3; 2], room: i64) -> Option<usize> {
+    let closes = |i: usize| {
+        apart(feet[i], to[i]) > crate::bodies::ON_PLACE
+            && apart(feet[1 - i], to[1 - i]) > crate::bodies::ON_PLACE
+            && turning::near_chord(feet[1 - i], to[1 - i], to[i], room)
+    };
+    match (closes(0), closes(1)) {
+        (true, false) => Some(0),
+        (false, true) => Some(1),
+        _ => None,
+    }
+}
+
+#[test]
+fn i7793_two_holders_approaching_a_screen_leave_one_another_room() {
+    let p = |x: i64, z: i64| Vec3::new(x * 1000, 0, z * 1000);
+    let ends = [p(0, -700), p(0, 700)];
+    let wait = |a, b| holder_to_wait([a, b], ends, 560_000);
+    assert_eq!(wait(p(-500, -2100), p(400, -2000)), Some(0));
+    assert_eq!(wait(p(400, 2000), p(-500, 2100)), Some(1));
+    assert_eq!(wait(p(0, -2000), p(0, 2000)), None);
+    assert_eq!(wait(p(-500, -2100), p(1800, -2000)), None);
+    assert_eq!(wait(ends[0], p(400, -2000)), None);
+}
+
 /// A led walk's stall after what is seen `now`: its goal, the nearest its leader has come to it and since when it has
 /// come no nearer. A new goal, or [`LED_NEARER`] nearer than the nearest so far, starts the count again (#9201). A
 /// goal within [`LED_NEARER`] of the first is the same goal: a walk asked again may be given a point a little off.
@@ -1396,14 +1423,61 @@ impl Engine {
                     )
                 })
             });
+            // The route may still be tried. Name a body only if it is on a carrier's actual destination now.
+            let stopped = led.or(stood).map(|mut r| {
+                if let Some(a) = child
+                    && let Some(way) = self.lay_ways.get(&a)
+                    && let Some(carry) = self.carries.get(&a)
+                    && let Some(hands) = self.activities.members(a)
+                {
+                    for (h, [x, z]) in hands.iter().zip([way.to.0, way.to.1]) {
+                        let at = Vec3::new(x, 0, z);
+                        let kept =
+                            self.kept_off(&tree, b, (activity, h.body), (carry.ground, at), now);
+                        if let Some(who) = kept.by
+                            && !hands.iter().any(|m| m.body == who.body)
+                            && apart(who.stood, at)
+                                < body_class(c, h.body).apart_mm(body_class(c, who.body)) * 1000
+                        {
+                            r.detail += &format!(
+                                "; {} stands where {} needs to stand to lay {} down",
+                                show(who.body),
+                                show(h.body),
+                                show(carry.board)
+                            );
+                            return BuildWait::Refused(r, kept.tested());
+                        }
+                    }
+                }
+                BuildWait::Refused(r, None)
+            });
             let short = child
                 .and_then(|a| self.asm.as_ref()?.short(a))
                 .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested))
-                .or(led.or(stood).map(|r| BuildWait::Refused(r, None)))
+                .or(stopped)
                 .or_else(|| self.kept_lift(&tree, (activity, child?)).flatten());
             self.build_wait(&mut tree, activity, short, now);
+            // A take-down may bring both holders from the same side. Only the near holder waits, only
+            // while its stance cuts the other's approach, for at most ten seconds for this pair of places.
+            let wait = if out
+                && job.is_some_and(|(part, _)| self.part_stands(&tree, part))
+                && let ([a, b, ..], [(_, left, _), (_, right, _)]) =
+                    (free.as_slice(), places.as_slice())
+                && let (Some(f), Some(g)) = (c.body(a.body), c.body(b.body))
+            {
+                let room = body_class(c, a.body).apart_mm(body_class(c, b.body)) * 1000;
+                holder_to_wait([f.pose.position, g.pose.position], [*left, *right], room)
+                    .filter(|_| !self.takes_held_up(activity, *left, *right, now))
+                    .map(|i| free[i].body)
+            } else {
+                self.told_walks.remove(&activity);
+                None
+            };
             for (m, (node, point, facing)) in free.iter().zip(places) {
                 let key = (activity, m.body);
+                if wait == Some(m.body) && !walking.contains(&key) {
+                    continue;
+                }
                 if !walking.contains(&key)
                     && c.body(m.body)
                         .is_some_and(|b| apart(b.pose.position, point) <= crate::bodies::ON_PLACE)
@@ -5325,8 +5399,8 @@ impl Engine {
         if let Some(r) = over {
             let mut tr = tree.frozen();
             self.build_wait(&mut tr, crew, None, now);
-            self.lay_way_over(crew, Some(r));
-            return Ok(None);
+            self.lay_way_over(crew, Some(r.clone()));
+            return Err(r);
         }
         if walking.contains(&(crew, m.body))
             && let Some(led) = self
