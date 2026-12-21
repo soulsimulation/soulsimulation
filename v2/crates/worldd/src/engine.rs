@@ -1797,7 +1797,8 @@ fn feed_out(
     let off =
         |a: Vec3, b: Vec3| (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt();
     // The nearest way to being in place: how far its crew is from it, who is told, and how many stand in place.
-    let mut told: Option<(i128, NoLift, usize)> = None;
+    // Nearest: the least to walk for those who hold it at its seat, then for all of them.
+    let mut told: Option<((i128, i128), NoLift, usize)> = None;
     for (fv, kv) in [(at(hi, f.y), at(lo, k.y)), (at(lo, f.y), at(hi, k.y))] {
         let (t, slot) = match check((fv, kv)) {
             Ok(v) => v,
@@ -1878,7 +1879,7 @@ fn feed_out(
             // Where each stands as the way out starts: a walker at its walk's end, by the seated part; one who let
             // go where it stepped off the line, or on the line where it let go; any other where it stood.
             let mut missed: Option<(i128, NoLift)> = None;
-            let (mut total, mut placed) = (0, 0);
+            let (mut total, mut holders, mut placed) = (0, 0, 0);
             for e in &from {
                 let here = if e.body == front { f } else { k };
                 let walks = fed.walks.iter().position(|w| w.body == e.body);
@@ -1902,6 +1903,9 @@ fn feed_out(
                     continue;
                 }
                 total += d;
+                if walks.is_some() {
+                    holders += d;
+                }
                 let who = if e.body == front {
                     Holder::Front
                 } else {
@@ -1930,8 +1934,11 @@ fn feed_out(
                     }));
                 }
                 Some((_, n)) => {
-                    if told.as_ref().is_none_or(|(least, ..)| total < *least) {
-                        told = Some((total, n, placed));
+                    if told
+                        .as_ref()
+                        .is_none_or(|(least, ..)| (holders, total) < *least)
+                    {
+                        told = Some(((holders, total), n, placed));
                     }
                 }
             }
