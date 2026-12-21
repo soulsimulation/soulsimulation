@@ -2690,12 +2690,13 @@ fn i8991_one_aboard_a_hidden_carrier_steers_it_and_one_not_aboard_is_told_it_is_
     use sim::courses::{Course, Shape, Station};
     let (locker, carrier) = (id(150), id(195));
     let locker_at = Vec3::new(at1().x - 2_000_000, 0, at1().z);
-    // Its course in the locker's frame: standing at its home, its boarding stop, for ten minutes, then a lap of a metre.
+    // Its course in the locker's frame: standing at its home, its boarding stop, for thirty days, then a lap of a metre.
+    // (A course is read at the world's time, which is the clock's: with ten minutes, a run could meet it on its lap.)
     let mut course = Course {
         stations: vec![
             Station {
                 at: Vec3::ZERO,
-                dwell: 600_000_000,
+                dwell: 30 * 86_400 * 1_000_000,
             },
             Station {
                 at: Vec3::new(1_000_000, 0, 0),

@@ -2053,6 +2053,8 @@ struct Clock {
     /// The closed kinds of the world's entries (#8919: read once, at the start, from the rules the world starts with):
     /// what the creator is told of an edit kept for undo (#8862); the sync thread and the walks have the same.
     closed: Arc<crate::closed::Closed>,
+    /// The closed containers of the world's tree, as its parts apply (#9226): what is hidden now is read from them.
+    containers: crate::closed::Containers,
     /// The world's creator as the edit checker knows it: who may ask for the kept edits (#8862).
     creator: EditsOf,
     /// The build step each open edit is, when it is one.
@@ -2099,6 +2101,8 @@ struct Clock {
     reopened: BTreeMap<(Vec<u8>, u64), Reopened>,
     /// The reopened act being taken (its key, sequence and id), until it opens or is answered ([`Clock::answered`]).
     reopening: Option<(Vec<u8>, u64, Id)>,
+    /// The newest request to arrive, its key and sequence, and the ids its asker gave in it ([`Clock::given`]).
+    arriving: Option<(Vec<u8>, u64, Vec<Id>)>,
     order_records: Vec<Effect>,
     /// Each body's row of the state hash as last encoded, with the pose it encodes ([`state_hash_kept`]).
     pose_rows: PoseRows,
@@ -2854,6 +2858,9 @@ pub const TIMED_OUT: &str = "act.timed-out";
 /// (`sim::unstick::UNREACHABLE_NEXT`).
 pub const TIMED_OUT_NEXT: &str = "its walk had not arrived by the act's deadline; next: walk again, ask those in the way to make way, or walk by \
      another way";
+/// What a put says when its deadline passes while the world still searches for it (#9186).
+pub const STILL_LOOKING: &str = "the world is still looking for a place its crew can set the part in from; next: stand where you are and ask the \
+     same put again: it goes on from where it is";
 /// How an act its own Soul stopped ends (#3705, a `souls:cancel` naming it), and the walk it drove with it.
 pub const STOPPED: &str = "act.stopped";
 /// How a crew's walk ends when one of its carriers is held up off its place (#5441, `Engine::held_up`): the walk
@@ -3287,6 +3294,14 @@ fn left_tried_again(planned: &R<sim::setdown::SetDown>) -> bool {
     !matches!(planned, Ok(p) if !p.walk)
 }
 
+/// Whether refusal `reason` says that something is not there (`thing-missing`, `order-target-gone`, `role-unknown`): all
+/// that a request gets for an id that never was, and so for a hidden one (#9226).
+fn says_not_there(reason: &str) -> bool {
+    ["missing", "gone", "unknown"]
+        .iter()
+        .any(|end| reason.ends_with(end))
+}
+
 impl Clock {
     fn version(&self) -> Value {
         Version {
@@ -3298,11 +3313,89 @@ impl Clock {
         .to_value()
     }
 
-    fn frame(&self, answer: &Answer) -> Vec<u8> {
+    /// `answer` as its asker is sent it, who gave the ids `given` in its request ([`Clock::given`]).
+    fn frame(&self, answer: &Answer, given: &[Id]) -> Vec<u8> {
+        let unsaid = self.unsaid(answer, given);
+        let answer = unsaid.as_ref().unwrap_or(answer);
         encode(&Value::Map(
             [(1, self.version()), (2, answer.to_value())].into(),
         ))
         .unwrap_or_default()
+    }
+
+    /// #9226: a refusal as its Soul may be told it, where its words or its list of changed nodes name a thing or a body
+    /// kept from that Soul in a closed container: the refusal stands, and says "something you cannot see" for it. None
+    /// when it names none. The world's own rules read every link and every member; what a Soul is told goes by what its
+    /// copy has. Every answer is written here, so no refusal's maker has to ask. An id the Soul gave itself (`given`) is
+    /// said back as given: other words for it than an id that never was gets would tell that the thing is there.
+    fn unsaid(&self, answer: &Answer, given: &[Id]) -> Option<Answer> {
+        let Answer::Refused {
+            actor: Actor::Soul(soul),
+            reason,
+            detail,
+            changed,
+            ..
+        } = answer
+        else {
+            return None;
+        };
+        if self.closed.is_empty() || (detail.is_none() && changed.is_empty()) {
+            return None;
+        }
+        let tree = self.replica.tree();
+        let given = if says_not_there(reason.as_str()) {
+            given
+        } else {
+            &[]
+        };
+        let hidden = |id: Id| self.closed.hidden_from_soul(tree, id, *soul);
+        let words = detail
+            .as_deref()
+            .and_then(|d| crate::closed::unsaid(tree, &self.containers, d, given, &hidden))
+            .and_then(|w| said(reason.as_str(), &w));
+        if words.is_none() && !changed.iter().any(|id| hidden(*id)) {
+            return None;
+        }
+        let mut out = answer.clone();
+        if let Answer::Refused {
+            detail, changed, ..
+        } = &mut out
+        {
+            if words.is_some() {
+                *detail = words;
+            }
+            changed.retain(|id| !hidden(*id));
+        }
+        Some(out)
+    }
+
+    /// `words` as everyone may read them, for an entry of the log: a thing in a closed container is not named (#9226).
+    fn unsaid_to_all(&self, words: &str) -> Option<String> {
+        if self.closed.is_empty() {
+            return None;
+        }
+        let tree = self.replica.tree();
+        crate::closed::unsaid(tree, &self.containers, words, &[], &|id| {
+            self.closed.hides(tree, id)
+        })
+    }
+
+    /// The ids the asker of request `sequence` under `key` gave in it (#9226): those of `intent`, the request as it is
+    /// kept, or of the one arriving now where it is answered without it. None in a world with nothing closed.
+    fn given(&self, key: &[u8], sequence: u64, intent: Option<&Value>) -> Vec<Id> {
+        let mut out = Vec::new();
+        if self.closed.is_empty() {
+            return out;
+        }
+        if let Some(i) = intent {
+            replica::unnamed::ids(i, &mut |id| out.push(id));
+        } else if let Some((k, s, ids)) = &self.arriving
+            && k == key
+            && *s == sequence
+        {
+            out.clone_from(ids);
+        }
+        out
     }
 
     fn refusal(&self, actor: Actor, sequence: u64, reason: &str) -> Answer {
@@ -3379,7 +3472,7 @@ impl Clock {
         answer: &Answer,
         (waiters, stamps): (Vec<Reply>, Stamps),
     ) {
-        let frame = self.frame(answer);
+        let frame = self.frame(answer, &self.given(&key, sequence, intent.as_ref()));
         self.sequences.answered(&key, sequence, frame.clone());
         // #8311: a reopened act refused before it opened is answered under its id.
         let id = match self.reopening.take() {
@@ -3429,7 +3522,7 @@ impl Clock {
         if let Some(id) = id {
             self.receipts.ended(id);
         }
-        let frame = self.frame(answer);
+        let frame = self.frame(answer, &self.given(&key, sequence, intent.as_ref()));
         self.replies.push((waiters, frame, stamps));
     }
 
@@ -3520,9 +3613,10 @@ impl Clock {
         let mut intent = match Intent::read(bytes) {
             Ok(i) => i,
             Err(r) => {
-                let f = self.frame(&Answer::Unread {
+                let unread = Answer::Unread {
                     reason: name(r.name),
-                });
+                };
+                let f = self.frame(&unread, &[]);
                 self.replies.push((vec![reply], f, stamps));
                 return;
             }
@@ -3553,10 +3647,15 @@ impl Clock {
         match self.sequences.seen(&key, sequence) {
             Seen::Kept(f) => return self.replies.push((vec![reply], f, stamps)),
             Seen::Stale => {
-                let f = self.frame(&self.refusal(actor, sequence, "intent.stale-seq"));
+                let f = self.frame(&self.refusal(actor, sequence, "intent.stale-seq"), &[]);
                 return self.replies.push((vec![reply], f, stamps));
             }
             Seen::Fresh => {}
+        }
+        if !self.closed.is_empty() {
+            let mut ids = Vec::new();
+            replica::unnamed::ids(&intent.to_value(), &mut |id| ids.push(id));
+            self.arriving = Some((key.clone(), sequence, ids));
         }
         // #8271: a check-only edit from anyone but a creator is refused here, before a Soul's act asks for its birth or
         // wakes its body: a check writes nothing.
@@ -4687,7 +4786,7 @@ impl Clock {
                     }
                     self.receipts.index(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
-                    self.parts.push(c.part);
+                    self.keep_part(c.part);
                     self.end(id, |k| Answer::Receipt {
                         actor,
                         sequence,
@@ -4884,7 +4983,7 @@ impl Clock {
                 }
                 self.receipts.index(&part.effects);
                 self.effects.extend(part.effects.iter().cloned());
-                self.parts.push(part);
+                self.keep_part(part);
                 for m in members {
                     if let Some(e) = self.engine.as_mut() {
                         e.part_written(&m, true, now, self.replica.tree());
@@ -5186,7 +5285,7 @@ impl Clock {
                     }
                     self.receipts.index(&part.effects);
                     self.effects.extend(part.effects.iter().cloned());
-                    self.parts.push(part);
+                    self.keep_part(part);
                     if let Some(said) = kept.and_then(|id| {
                         let e = self.engine.as_mut()?;
                         e.kept_step_done(self.replica.tree(), id, None, now)
@@ -5475,7 +5574,7 @@ impl Clock {
                     let entries = c.part.effects.iter().map(|e| e.envelope.sequence).collect();
                     self.effects.extend(c.part.effects.iter().cloned());
                     let weather = sets_weather(&c.part);
-                    self.parts.push(c.part);
+                    self.keep_part(c.part);
                     // E209: an undo or redo changes what fills an assembly as an edit does.
                     if let Some(e) = self.engine.as_mut() {
                         e.edited();
@@ -5712,7 +5811,7 @@ impl Clock {
                     self.places_again(touched);
                     self.receipts.index(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
-                    self.parts.push(c.part);
+                    self.keep_part(c.part);
                     // E209: the assemblies' facts, written again at the next tick where the edit changed them.
                     if let Some(e) = self.engine.as_mut() {
                         e.edited();
@@ -5983,7 +6082,7 @@ impl Clock {
                     self.unsealed = true;
                     self.receipts.index(&part.effects);
                     self.effects.extend(part.effects.iter().cloned());
-                    self.parts.push(part);
+                    self.keep_part(part);
                     self.end(id, |c| Answer::Receipt {
                         actor,
                         sequence,
@@ -7127,7 +7226,8 @@ impl Clock {
             }
         }
         if let Some(h) = how {
-            fields.insert(2, Value::Bytes(h.as_bytes().to_vec()));
+            let h = self.unsaid_to_all(h).unwrap_or_else(|| h.to_owned());
+            fields.insert(2, Value::Bytes(h.into_bytes()));
         }
         if let Some(d) = due.and_then(|d| u64::try_from(d).ok()) {
             fields.insert(5, Value::Uint(d));
@@ -7136,6 +7236,7 @@ impl Clock {
             fields.insert(7, Value::Uint(mm));
         }
         if let Some(w) = self.words_next.take() {
+            let w = self.unsaid_to_all(&w).unwrap_or(w);
             fields.insert(8, Value::Bytes(w.into_bytes()));
         }
         if let Some(by) = self.held_next.take() {
@@ -7175,6 +7276,14 @@ impl Clock {
         }
     }
 
+    /// Keeps `part`, applied to the world, for the tick's record and what follows the world by its parts. Every part the
+    /// clock applies comes here, a creator's edit's too, so the closed containers are always those of the world (#9226).
+    fn keep_part(&mut self, part: Arc<Part>) {
+        self.containers
+            .applied(&self.closed, self.replica.tree(), &part);
+        self.parts.push(part);
+    }
+
     /// Applies one entry the world writes itself (a move's, or words', V1b), indexed for receipts and logged with the
     /// tick.
     fn write(&mut self, effect: Effect) -> R<()> {
@@ -7191,7 +7300,7 @@ impl Clock {
         self.unsealed |= changes;
         self.receipts.index(&p.effects);
         self.effects.extend(p.effects.iter().cloned());
-        self.parts.push(Arc::new(p));
+        self.keep_part(Arc::new(p));
         Ok(())
     }
 
@@ -7249,7 +7358,7 @@ impl Clock {
         self.replica.apply(&p)?;
         self.unsealed = true;
         self.effects.extend(p.effects.iter().cloned());
-        self.parts.push(Arc::new(p));
+        self.keep_part(Arc::new(p));
         Ok(())
     }
 
@@ -8655,6 +8764,12 @@ impl Clock {
                 // names where its front goes when its way comes back (0.135 R2).
                 Ok(()) if a.verb.deferred() || waits => {}
                 Ok(()) => self.engine_done.push(a.id),
+                // #9186: a put whose search goes on is asked again at the next tick, and answered when it ends.
+                Err(t) if t.refusal.name == crate::assembly::SEARCHING => {
+                    if let Some(e) = self.engine.as_mut() {
+                        e.ask_again(a);
+                    }
+                }
                 // #8833: with the place to stand its refusal names, when it names one.
                 Err(t) => self.end(a.id, |c| c.told(actor, sequence, a.body, &t)),
             }
@@ -8941,7 +9056,7 @@ impl Clock {
                     self.receipts.index(&c.part.effects);
                     self.forms.effect_timers(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
-                    self.parts.push(c.part);
+                    self.keep_part(c.part);
                     #[cfg(any(test, debug_assertions))]
                     if let (Some(hook), Some(b)) = (&self.form_committed, &self.bodies) {
                         hook(b);
@@ -9064,7 +9179,7 @@ impl Clock {
         }
         self.receipts.index(&part.effects);
         self.effects.extend(part.effects.iter().cloned());
-        self.parts.push(part);
+        self.keep_part(part);
         Ok(())
     }
 
@@ -9672,7 +9787,9 @@ impl Clock {
         // #5441: a crew held up (a carrier half a metre off its place and further off than as the walk began) stops
         // its leader's walk, refused `souls:crew-held-up`, and its carriers' orders, before the carry would break off;
         // the crew keeps holding its load.
-        let held = e.held_up(&b.runner.controller, self.replica.tree(), |x| b.moving(x));
+        let held = e.held_up(&b.runner.controller, self.replica.tree(), now, |x| {
+            b.moving(x)
+        });
         let mut cancel: Vec<sim::orders::Order> = Vec::new();
         let mut held_walks = Vec::new();
         for (a, walk, said) in held {
@@ -10433,7 +10550,15 @@ impl Clock {
                 None => {}
             }
             self.stop_put(id, now);
-            self.end(id, |c| c.refusal(actor, sequence, TIMED_OUT));
+            let detail = match self.engine.as_mut().is_some_and(|e| e.put_late(id)) {
+                true => STILL_LOOKING,
+                false => "",
+            };
+            let why = Refusal {
+                name: TIMED_OUT,
+                detail: detail.to_owned(),
+            };
+            self.end(id, |c| c.refused(actor, sequence, &why));
         }
         // 1. The clock's mapping, when this start applies one (E7b, #3516); then the world node's sky: its timers due
         // in this tick, each at its due time (E6, #3369).
@@ -10503,7 +10628,7 @@ impl Clock {
                     self.unsealed = true;
                     self.receipts.index(&part.effects);
                     self.effects.extend(part.effects.iter().cloned());
-                    self.parts.push(part);
+                    self.keep_part(part);
                     self.end(id, |c| Answer::Receipt {
                         actor,
                         sequence,
@@ -12455,6 +12580,7 @@ pub fn start<S: Storage + 'static>(
     // #7353: the checker's thread judges a load's landing off the clock before it goes down.
     let judges = edits.is_some();
     let defined_seen = definition_basis(world.tree());
+    let containers = crate::closed::Containers::of(&closed, world.tree());
     let build = move || Clock {
         #[cfg(any(test, debug_assertions))]
         form_committed: cfg.form_committed.take(),
@@ -12524,6 +12650,7 @@ pub fn start<S: Storage + 'static>(
         edited: Vec::new(),
         history: sim::edit::undo::History::default(),
         closed,
+        containers,
         creator: edits_of,
         steps: BTreeMap::new(),
         undone: Vec::new(),
@@ -12563,6 +12690,7 @@ pub fn start<S: Storage + 'static>(
         new_opened: Vec::new(),
         reopened,
         reopening: None,
+        arriving: None,
         order_records,
         pose_rows: PoseRows::new(),
         pending: Vec::new(),
