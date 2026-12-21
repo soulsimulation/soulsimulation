@@ -18,7 +18,8 @@
 # its own group, `ci-daily`, and is never cancelled (docs/testing.md#ci-window). GitHub creates scheduled runs hours
 # late under load, and may drop one (#6736: none on 9 Dec, 8 Dec's at 18:47 UTC), so the schedule has two later times
 # as backups; a scheduled run stands down (cancels itself, which tells the merge train nothing) when a full-scope run
-# on main started in the 20 hours before it, so the battery still runs about once a day.
+# on main started in the 20 hours before it, so the battery still runs about once a day. After a red one, one more goes
+# ahead if main has moved, so a fix is proven the same day (#5540).
 name: ci
 on:
   pull_request:
@@ -77,18 +78,19 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 22 }
       # #6736: the schedule's later times are backups. A scheduled run stands down when an earlier full-scope run on
-      # main (scheduled, or by hand with no PR) started in the last 20 hours and was not cancelled: it cancels itself.
-      # Only earlier runs count, so two backups GitHub creates together never both stand down.
+      # main (scheduled, or by hand with no PR) started in the last 20 hours and is green or still going: it cancels
+      # itself. After a red one it runs if main has moved since, once (#5540; release-nightly.mjs standDown).
       - name: One full run a day
         if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          since=$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-          earlier=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&created=>=$since&per_page=100" \
-            --jq "[.workflow_runs[] | select(.id < $GITHUB_RUN_ID and (.event == \"schedule\" or .event == \"workflow_dispatch\") and .conclusion != \"cancelled\") | .id] | first // empty")
-          if [ -n "$earlier" ]; then
-            echo "run $earlier on main is today's full run; this scheduled run stands down"
+          set -o pipefail
+          why=$(for event in schedule workflow_dispatch; do
+            gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --event "$event" --branch main --limit 30 --json databaseId,event,status,conclusion,createdAt,updatedAt,headSha,url || exit 1
+          done | jq -s add | node .github/scripts/release-nightly.mjs stand-down)
+          if [ -n "$why" ]; then
+            echo "$why; this scheduled run stands down"
             gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
             sleep 120
             echo "::error::the cancel did not take"; exit 1
@@ -292,7 +294,7 @@ jobs:
       # them 3 to 7 minutes to restore for nothing (#7648).
       - name: Restore cargo cache
         id: cargo-cache
-        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
+        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools' && matrix.leg != 'crowd-gate') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -569,6 +571,18 @@ jobs:
             ~/.cargo/git/db
             v2/target
           key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+      # #8114: the night's crowd figures (every bar of four scenes) and the gate's log, kept for the next comparison.
+      - name: Keep the crowd gate's table
+        if: always() && matrix.leg == 'crowd-gate'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crowd-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .local/crowd-gate/crowd-gate.json
+            .local/crowd-gate/crowd-gate.log
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 90
       - name: Retain synthetic join failure diagnostics
         if: failure() && matrix.kind == 'v2'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

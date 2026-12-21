@@ -2131,6 +2131,22 @@ impl Activities {
         why: Option<&'static str>,
         by: (Micros, Actor, Cause),
     ) -> R<()> {
+        self.carry_track_naming(tree, activity, load, phase, (t0, t1), (why, None), by)
+    }
+
+    /// [`Activities::carry_track`], naming in field 7 what is in its way when there is something (#9144: the body a
+    /// part given up would be laid down onto).
+    #[allow(clippy::too_many_arguments)]
+    pub fn carry_track_naming(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        load: Id,
+        phase: &'static str,
+        (t0, t1): (Micros, Micros),
+        (why, in_way): (Option<&'static str>, Option<Id>),
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
         let audience = self
             .live
             .get(&activity)
@@ -2145,6 +2161,9 @@ impl Activities {
         ]);
         if let Some(why) = why {
             fields.insert(6, Value::Text(name(why)));
+        }
+        if let Some(in_way) = in_way {
+            fields.insert(7, in_way.to_value());
         }
         let node = if tree.handle(activity).is_some() {
             activity

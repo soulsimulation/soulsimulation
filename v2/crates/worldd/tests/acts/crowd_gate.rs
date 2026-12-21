@@ -3,18 +3,24 @@
 //! Eden is built from its facts (`.local/import-eden/eden-2026.facts.json`, `EDEN_FACTS`; made by
 //! `v2/tools/import-eden`) with every entry in `content/kinds`, as `worldd seed` reads them (C13's stand-point repair,
 //! then the import with the entries), and started with `answers::start` in lockstep: the same seed gives the same log.
-//! Its bodies are standard, medium and large in the ratio 5 : 5 : 1, each placed and added with its own class's build;
-//! the places to sit are registered as `worldd serve` registers them. Giants and the showcase batches are left out.
+//! Its bodies are standard, medium and large in the ratio 5 : 5 : 1 (`gather-50`: 10 : 35 : 5, the presets Souls
+//! mostly wear), each placed and added with its own class's build; the places to sit are registered as `worldd serve`
+//! registers them. Giants and the showcase batches are left out.
 //!
-//! Three scenes, ten minutes of world time each, three fixed seeds a scene:
+//! Four scenes, ten minutes of world time each, three fixed seeds a scene:
 //! - `mingle-24`: each body walks to a thing within 150 m, waits 10 to 20 s, and goes again;
 //! - `event-60`: as mingle, and every 60 to 120 s a third are sent to one meetup point: the bandstand, then the dome;
 //! - `indoors-12`: each body walks to a free seat in a named room (music room, cafe, library) that its class can take
-//!   (the world's `souls-place-classes/1` fact, #7671), sits, rises after 20 to 40 s, and goes again.
+//!   (the world's `souls-place-classes/1` fact, #7671), sits, rises after 20 to 40 s, and goes again;
+//! - `gather-50` (#8114): 50 bodies start within 150 m of the bandstand and stand; at 60 s all are sent to it, stay
+//!   60 s from the last one's answer, and are sent each to a place of its own within 150 m; at 300 s the same again at
+//!   the dome's door. A gathering breaks up at the latest [`GATHER_MAX_TICKS`] after its call.
 //!
 //! At the end every body is sent 5 m away, to a point a short walk reaches (#7351). The measures and their bars are [`BARS`]; a bar changes only with one line
 //! saying why. Each scene prints its table and the run prints `crowd-gate: PASS` or `crowd-gate: FAIL`, with a JSON
-//! report under `.local/crowd-gate/`. Run by `v2/tools/bench/crowd-gate/run.sh` (`--fast`: one seed a scene).
+//! report under `.local/crowd-gate/`. Run by `v2/tools/bench/crowd-gate/run.sh` (`--fast`: one seed a scene), and
+//! nightly on the `v2-crowd-gate` leg. Every bar is read in world time from the log, so a slower machine gives the
+//! same figures; the tick's wall time alone depends on the machine, and is reported as such and judged by nothing.
 //!
 //! The harness is #5605's (`super::crowd_5605`): its lockstep stepper `run_to`, its ladder reader `ladders` and its
 //! seeded mixer `Mix`. Its other helpers are tied to its own test world (walker ids, `test:walk` intents, one radius),
@@ -61,7 +67,8 @@ struct Bars {
 
 fn bars(scene: &str) -> Bars {
     match scene {
-        "event-60" => Bars {
+        // The gathering is a crowd called to one place, as the event is.
+        "event-60" | "gather-50" => Bars {
             stall_s: 45,
             stuck_pct: 5.0,
         },
@@ -191,13 +198,26 @@ fn body_id(k: usize) -> Id {
     Id::new(Scope([0x65; 16]), 1 + k as u64).unwrap()
 }
 
-/// The class of body `k`: standard, medium and large in the ratio 5 : 5 : 1.
-fn class_of(k: usize) -> Size {
-    match k % 11 {
-        0..=4 => Size::Standard,
-        5..=9 => Size::Medium,
-        _ => Size::Large,
-    }
+/// The gathering's calls: the tick every body is sent to the meetup of the same index.
+const GATHER_AT: [i64; 2] = [60 * TPS, 300 * TPS];
+/// How long a gathering stays once its last body has its answer.
+const GATHER_STAY_TICKS: i64 = 60 * TPS;
+/// A gathering breaks up this long after its call though a body has no answer yet: 150 m of walking and the stay.
+const GATHER_MAX_TICKS: i64 = 200 * TPS;
+
+/// The classes of a scene's bodies, by index: standard, medium and large in the ratio 5 : 5 : 1; `gather-50` has 10,
+/// 35 and 5.
+fn sizes_of(scene: &str, n: usize) -> Vec<Size> {
+    (0..n)
+        .map(|k| match (scene, k % 11, k % 10) {
+            ("gather-50", _, 0 | 1) => Size::Standard,
+            ("gather-50", _, 9) => Size::Large,
+            ("gather-50", ..) => Size::Medium,
+            (_, 0..=4, _) => Size::Standard,
+            (_, 5..=9, _) => Size::Medium,
+            _ => Size::Large,
+        })
+        .collect()
 }
 
 fn build_of(size: Size) -> Build {
@@ -291,6 +311,8 @@ struct Places {
     things: Vec<(Id, String, BTreeMap<Size, Vec3>)>,
     /// The meetups: the bandstand (a thing), then the dome (its room, entered through its doors).
     meetups: Vec<(String, Id)>,
+    /// The gathering's meetups: the bandstand, then the dome's door (a thing on the open ground).
+    gatherings: Vec<(String, Id)>,
     /// The seats of the named rooms: `(room name, thing)`, each thing a registered place to sit.
     seats: Vec<(String, Id)>,
     /// The things with a seat a class cannot take, by the world's published fact (#7671, `souls-place-classes/1`): the
@@ -333,8 +355,21 @@ fn not_for(fact: &Json) -> BTreeSet<(String, String)> {
     out
 }
 
-/// Where the bodies start: within 60 m of the bandstand, each on its class's ground and both radii from the others.
-fn starts(town: &Town, ground: Id, centre: Vec3, n: usize, seed: u64) -> Vec<Vec3> {
+/// Where the bodies start: on the square 60 m either way of the bandstand (`gather-50`: within 150 m of it), each on
+/// its class's ground and both radii from the others.
+fn starts(
+    town: &Town,
+    ground: Id,
+    centre: Vec3,
+    scene: &str,
+    sizes: &[Size],
+    seed: u64,
+) -> Vec<Vec3> {
+    let n = sizes.len();
+    let (half, within) = match scene {
+        "gather-50" => (150_000_000i64, 150_000_000i64),
+        _ => (60_000_000, i64::MAX),
+    };
     let mut rng = Mix(seed.wrapping_mul(6523).wrapping_add(n as u64));
     let frame = Frame {
         node: ground,
@@ -346,13 +381,13 @@ fn starts(town: &Town, ground: Id, centre: Vec3, n: usize, seed: u64) -> Vec<Vec
         tries += 1;
         assert!(tries < 200_000, "no room for {n} bodies round {centre:?}");
         let p = Vec3::new(
-            centre.x - 60_000_000 + rng.below(120_000_001) as i64,
+            centre.x - half + rng.below(2 * half as u64 + 1) as i64,
             0,
-            centre.z - 60_000_000 + rng.below(120_000_001) as i64,
+            centre.z - half + rng.below(2 * half as u64 + 1) as i64,
         );
-        let size = class_of(out.len());
-        let apart = |q: &Vec3, j: usize| dist(*q, p) < (size.apart_mm(class_of(j)) + 200) * 1000;
-        if out.iter().enumerate().any(|(j, q)| apart(q, j)) {
+        let size = sizes[out.len()];
+        let apart = |q: &Vec3, j: usize| dist(*q, p) < (size.apart_mm(sizes[j]) + 200) * 1000;
+        if dist(p, centre) > within || out.iter().enumerate().any(|(j, q)| apart(q, j)) {
             continue;
         }
         let Some(s) = town.surfaces_for(size).and_then(|s| s.get(&ground)) else {
@@ -474,6 +509,10 @@ fn places(e: &Eden, town: &Town, seats: &[sim::slots::PlaceAt], fact: &Json) -> 
             .map(|(_, n)| *n);
         meetups.push((format!("{name} (inside)"), room.unwrap_or(e.nodes[&id])));
     }
+    let mut gatherings: Vec<(String, Id)> = meetups.iter().take(1).cloned().collect();
+    for (id, name) in things_named(e, &["eden-dome-door-1"]) {
+        gatherings.push((name, e.nodes[&id]));
+    }
     // The seats of the named rooms: registered places whose thing stands in that building.
     let rooms = things_named(e, &["int-music-room", "int-cafe", "eden-library-1"]);
     let within = |mut node: Id, building: Id| loop {
@@ -502,6 +541,7 @@ fn places(e: &Eden, town: &Town, seats: &[sim::slots::PlaceAt], fact: &Json) -> 
     Places {
         things,
         meetups,
+        gatherings,
         seats: seat_list,
         not_for: not_for(fact),
     }
@@ -518,6 +558,8 @@ struct Served {
     ground: Id,
     lineage: Scope,
     at: Vec<Vec3>,
+    /// Each body's class.
+    sizes: Vec<Size>,
     places: Places,
     /// The town as the scene reads it (a copy of the served one): ground, and the ways a walk would take.
     check: std::cell::RefCell<Town>,
@@ -535,7 +577,8 @@ fn towns(e: &Eden, tree: replica::tree::Tree, next: u64) -> (Town, Town) {
     .expect("Eden's town")
 }
 
-fn serve_eden(e: &Eden, n: usize, seed: u64, tag: &str) -> Served {
+fn serve_eden(e: &Eden, scene: &str, n: usize, seed: u64, tag: &str) -> Served {
+    let sizes = sizes_of(scene, n);
     let t0 = std::time::Instant::now();
     // The import alone: the town is cut from it, as `worldd serve` cuts it from a seeded log with no bodies.
     let mut live = Replica::start(e.header.stored()).expect("a replica");
@@ -557,7 +600,7 @@ fn serve_eden(e: &Eden, n: usize, seed: u64, tag: &str) -> Served {
             Some(town.tree.node(h)?.place()?.position)
         })
         .expect("the bandstand");
-    let at = starts(&town, e.ground, centre, n, seed);
+    let at = starts(&town, e.ground, centre, scene, &sizes, seed);
     println!(
         "crowd-gate {tag}: Eden built in {:.1} s: {} things to walk to, {} meetups, {} seats in the named rooms, {} places to sit",
         t0.elapsed().as_secs_f64(),
@@ -574,6 +617,7 @@ fn serve_eden(e: &Eden, n: usize, seed: u64, tag: &str) -> Served {
     let store = log.close();
     let ground = e.ground;
     let starts = at.clone();
+    let classes = sizes.clone();
     let owns: Vec<(Id, sim::slots::Footprint)> = seats
         .iter()
         .map(|p| (p.thing, p.floor))
@@ -592,7 +636,7 @@ fn serve_eden(e: &Eden, n: usize, seed: u64, tag: &str) -> Served {
         };
         let mut placed = Vec::new();
         for (k, p) in starts.iter().enumerate() {
-            let size = class_of(k);
+            let size = classes[k];
             let s = &town.surfaces_for(size).expect("the class")[&ground];
             placed.push((
                 s.place_built(body_id(k), frame, *p, Quat::IDENTITY, build_of(size))?,
@@ -627,6 +671,7 @@ fn serve_eden(e: &Eden, n: usize, seed: u64, tag: &str) -> Served {
         ground,
         lineage: e.header.lineage,
         at,
+        sizes,
         places,
         check: std::cell::RefCell::new(check),
     }
@@ -819,10 +864,33 @@ fn pick_thing(places: &Places, size: Size, from: Vec3, rng: &mut Mix) -> Option<
     Some((n.clone(), p))
 }
 
+/// Two classes' pairs nearer than their two radii: distinct pairs at rest and the nearest, mm; pair-ticks with one
+/// walking and the nearest, mm.
+#[derive(Clone, Copy)]
+struct Overlap {
+    rest: usize,
+    rest_mm: i64,
+    walk: usize,
+    walk_mm: i64,
+}
+
+impl Default for Overlap {
+    fn default() -> Self {
+        Overlap {
+            rest: 0,
+            rest_mm: i64::MAX,
+            walk: 0,
+            walk_mm: i64::MAX,
+        }
+    }
+}
+
 /// What one scene run measured.
 #[derive(Default)]
 struct Measured {
     seed: u64,
+    /// Each body's class.
+    sizes: Vec<Size>,
     orders: usize,
     /// Bar 1: Souls with an order unanswered 20 s past its expected end, and Souls that could not walk 5 m away.
     unanswered: Vec<(usize, String, i64)>,
@@ -833,6 +901,9 @@ struct Measured {
     stuck: Vec<(String, String, usize, i64)>,
     /// Bar 4: pairs at rest nearer than 540 mm: (a, b, mm, tick).
     rest_pairs: Vec<(usize, usize, i64, i64)>,
+    /// Reported (#8114): bar 4's pairs with a body still under an order when they are first seen: one that waits on
+    /// its way, not one whose walk ended there.
+    rest_waiting: usize,
     /// Bar 5: pair-ticks with a walking body's centre within 300 mm of another's, and the first; not a body under a
     /// sit or rise order, nor a walker squeezing past a still body one radius and slack off (E16, #6719).
     walk_close: usize,
@@ -856,6 +927,11 @@ struct Measured {
     /// Reported: pairs nearer than their two radii, at rest (distinct pairs) and walking (pair-ticks).
     radii_rest: usize,
     radii_walk: usize,
+    /// Reported (#8114): the same by the two bodies' classes, the smaller first.
+    overlaps: BTreeMap<(Size, Size), Overlap>,
+    /// Reported: each gathering's place, its bodies whose walk there was done, and the seconds to its last answer
+    /// (None: a body had none when it broke up).
+    gathered: Vec<(String, usize, Option<f64>)>,
     sits: BTreeMap<String, (usize, usize)>,
     sit_refusals: BTreeMap<String, usize>,
     tick_p99_ms: f64,
@@ -870,17 +946,29 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
         "mingle-24" => 24,
         "event-60" => 60,
         "indoors-12" => 12,
+        "gather-50" => 50,
         other => panic!("no scene {other}"),
     };
     let tag = format!("{scene}-{seed}");
-    let s = serve_eden(e, n, seed, &tag);
+    let s = serve_eden(e, scene, n, seed, &tag);
     let mut rng = Mix(seed.wrapping_mul(0x6523).wrapping_add(n as u64));
     let mut tx = Sender {
         s: &s,
         seq: vec![0; n],
         orders: Vec::new(),
     };
-    let mut doing: Vec<Doing> = (0..n).map(|k| Doing::Idle(1 + (k as i64 % 20))).collect();
+    let gathers = scene == "gather-50";
+    // A gathering's bodies stand until they are called.
+    let first = |k: usize| {
+        if gathers {
+            i64::MAX
+        } else {
+            1 + (k as i64 % 20)
+        }
+    };
+    let mut doing: Vec<Doing> = (0..n).map(|k| Doing::Idle(first(k))).collect();
+    // The gathering now standing or on its way: its orders by body, its call, and the tick all were answered.
+    let mut gathering: Option<(Vec<usize>, i64, Option<i64>)> = None;
     let mut was: Vec<Vec3> = s.at.clone();
     let mut taken: BTreeSet<Id> = BTreeSet::new();
     let mut room_turn: Vec<usize> = (0..n).collect();
@@ -920,10 +1008,47 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
                 doing[k] = Doing::Busy(o);
             }
         }
+        if gathers {
+            if let Some(i) = GATHER_AT.iter().position(|&at| at == t) {
+                let (name, node) = s.places.gatherings[i].clone();
+                let sent = (0..n)
+                    .map(|k| {
+                        let (name, none) = (name.clone(), BTreeMap::new());
+                        let o = tx.send(t, k, Verb::Walk, name, Some(node), none, None);
+                        doing[k] = Doing::Busy(o);
+                        o
+                    })
+                    .collect();
+                gathering = Some((sent, t, None));
+            }
+            // It breaks up a stay after its last answer: each body to a place of its own, none taken by another.
+            if let Some((sent, called, all)) = &mut gathering {
+                if all.is_none() && sent.iter().all(|&o| tx.orders[o].answered.is_some()) {
+                    *all = Some(t);
+                }
+                if all.is_some_and(|a| t >= a + GATHER_STAY_TICKS)
+                    || t >= *called + GATHER_MAX_TICKS
+                {
+                    gathering = None;
+                    let mut own: BTreeSet<String> = BTreeSet::new();
+                    let here = here_all(&s);
+                    for k in 0..n {
+                        let place = (0..64).find_map(|_| {
+                            let (name, p) = pick_thing(&s.places, s.sizes[k], here[k], &mut rng)?;
+                            own.insert(name.clone()).then_some((name, p))
+                        });
+                        let Some((name, p)) = place else { continue };
+                        let (to, none) = (Some(s.ground), None);
+                        let o = tx.send(t, k, Verb::Walk, name, to, point(p), none);
+                        doing[k] = Doing::Busy(o);
+                    }
+                }
+            }
+        }
         for k in 0..n {
             match doing[k] {
                 Doing::Idle(at) if ordering && at <= t => {
-                    let size = class_of(k);
+                    let size = s.sizes[k];
                     if scene == "indoors-12" {
                         // The next room in turn, and a free seat in it its class can take (#7671).
                         let room = &rooms[room_turn[k] % rooms.len().max(1)];
@@ -1008,6 +1133,7 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
                     }
                     Doing::Idle(t + 2 * TPS)
                 }
+                _ if gathers => Doing::Idle(i64::MAX),
                 _ => Doing::Idle(t + wait(&mut rng, 10, 20)),
             };
         }
@@ -1044,7 +1170,7 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
     let mut away_orders = Vec::new();
     for k in 0..n {
         away_from.push(here[k]);
-        let size = class_of(k);
+        let size = s.sizes[k];
         let (node, local) = stands[k].unwrap_or((s.ground, here[k]));
         let rings = |at: Vec3| {
             (0..12)
@@ -1114,6 +1240,23 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
     }
     let there = here_all(&s);
     let mut m = measure(&s, &tx.orders, seed);
+    if gathers {
+        for (at, (name, _)) in GATHER_AT.iter().zip(&s.places.gatherings) {
+            let sent = tx.orders.iter().filter(|o| o.sent == *at);
+            let ends: Vec<_> = sent.map(|o| o.answered.as_ref()).collect();
+            let done = |a: &&Option<&(i64, Result<(), String>)>| matches!(a, Some((_, Ok(()))));
+            // The longest of the answers, when every body had one before the gathering broke up.
+            let last = ends
+                .iter()
+                .map(|a| a.map(|(t, _)| *t))
+                .collect::<Option<Vec<i64>>>()
+                .and_then(|v| v.into_iter().max())
+                .filter(|t| *t < at + GATHER_MAX_TICKS)
+                .map(|t| (t - at) as f64 / TPS as f64);
+            m.gathered
+                .push((name.clone(), ends.iter().filter(done).count(), last));
+        }
+    }
     for k in 0..n {
         let moved = dist(there[k], away_from[k]);
         let ok = away_orders[k]
@@ -1335,6 +1478,7 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
     let end = SCENE_TICKS + SETTLE_TICKS + AWAY_TICKS + 1;
     let mut m = Measured {
         seed,
+        sizes: s.sizes.clone(),
         orders: orders.len(),
         ..Measured::default()
     };
@@ -1349,7 +1493,7 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
     let mut first_moves = Vec::new();
     for o in orders {
         let k = o.body;
-        let size = class_of(k);
+        let size = s.sizes[k];
         let stop = o.answered.as_ref().map_or(end, |(t, _)| *t);
         // Bar 1: an answer within 20 s of the walk's expected end.
         if matches!(o.verb, Verb::Walk) {
@@ -1487,14 +1631,18 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                     continue;
                 }
                 let d = dist(pos[a], pos[b]);
-                let radii = (class_of(a).radius_mm() + class_of(b).radius_mm()) * 1000;
+                let radii = (s.sizes[a].radius_mm() + s.sizes[b].radius_mm()) * 1000;
+                let pair = (s.sizes[a].min(s.sizes[b]), s.sizes[a].max(s.sizes[b]));
                 let still = t - moved_at[a] >= STILL_TICKS && t - moved_at[b] >= STILL_TICKS;
                 if still && !moving[a] && !moving[b] {
                     if d < REST_APART_UM && rest_seen.insert((a, b)) {
                         m.rest_pairs.push((a, b, d / 1000, t));
+                        m.rest_waiting += usize::from(doing(a, t).or(doing(b, t)).is_some());
                     }
                     if d < radii {
-                        radii_rest.insert((a, b));
+                        let o = m.overlaps.entry(pair).or_default();
+                        o.rest += usize::from(radii_rest.insert((a, b)));
+                        o.rest_mm = o.rest_mm.min(d / 1000);
                     }
                 }
                 if moving[a] || moving[b] {
@@ -1554,6 +1702,9 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                     }
                     if d < radii {
                         m.radii_walk += 1;
+                        let o = m.overlaps.entry(pair).or_default();
+                        o.walk += 1;
+                        o.walk_mm = o.walk_mm.min(d / 1000);
                     }
                 }
             }
@@ -1615,7 +1766,7 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                 for o in last.iter().rev().take(2) {
                     println!(
                         "trace rest seed {seed}: body {k} ({}) order {:?} to {} sent {} answered {:?}",
-                        class_of(k).name(),
+                        s.sizes[k].name(),
                         o.verb,
                         o.place,
                         o.sent,
@@ -1656,7 +1807,7 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
     // crossing. A step, a ramp or a stair's flight is a passage, which the class's surface leaves out, and a body
     // crosses one in a few seconds; the harness has no reader of passages, so a shorter stretch is reported only.
     for (k, rows) in tr.iter().enumerate() {
-        let size = class_of(k);
+        let size = s.sizes[k];
         let check = s.check.borrow();
         let surfaces = check.surfaces_for(size);
         let mut off_since: Option<(i64, Vec3)> = None;
@@ -1752,6 +1903,8 @@ struct Line {
     bar: u8,
     what: &'static str,
     value: String,
+    /// The measured figures alone, each the worse the higher (the nightly compares them with main's recorded ones).
+    figures: Vec<f64>,
     limit: String,
     pass: bool,
     fails: Vec<String>,
@@ -1767,7 +1920,7 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
         format!(
             "seed {} body {body} ({}) at {place}, tick {tick}",
             m.seed,
-            class_of(body).name()
+            m.sizes[body].name()
         )
     };
     let mut lines = Vec::new();
@@ -1791,6 +1944,7 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
         bar: 1,
         what: "Souls unanswered 20 s past the walk's end, or not walked 5 m away",
         value: fails.len().to_string(),
+        figures: vec![fails.len() as f64],
         limit: "0".into(),
         pass: fails.is_empty(),
         fails,
@@ -1803,6 +1957,7 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
         bar: 2,
         what: "longest time under a live order with no progress, s",
         value: format!("{stall_s:.1}"),
+        figures: vec![stall_s],
         limit: format!("{}", b.stall_s),
         pass,
         fails: match (pass, worst) {
@@ -1832,6 +1987,7 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
         bar: 3,
         what: "orders ended stuck (goal-unreachable, timed out, no way, no ground), % of orders",
         value: format!("{pct:.2} ({} of {orders})", stuck.len()),
+        figures: vec![pct],
         limit: format!("{}", b.stuck_pct),
         pass,
         fails: if pass {
@@ -1860,6 +2016,7 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
         bar: 4,
         what: "pairs at rest with centres under 540 mm",
         value: fails.len().to_string(),
+        figures: vec![fails.len() as f64],
         limit: "0".into(),
         pass: fails.is_empty(),
         fails,
@@ -1870,6 +2027,7 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
         bar: 5,
         what: "pair-ticks with a walking body's centre under 300 mm from another's (not a body sitting down or rising, nor a walker squeezing past a still body one radius and slack off)",
         value: count.to_string(),
+        figures: vec![count as f64],
         limit: "0".into(),
         pass: count == 0,
         fails: runs
@@ -1899,6 +2057,7 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
         bar: 6,
         what: "walked over measured at the grant, done walks with no hold over 1 s: p99 / max",
         value: format!("{p99:.2} / {max:.2} ({} walks)", ratios.len()),
+        figures: vec![p99, max],
         limit: format!("{WALK_RATIO_P99} / {WALK_RATIO_MAX}"),
         pass,
         fails: match (pass, worst) {
@@ -1928,7 +2087,7 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
             fails.push(format!(
                 "{} ticks off the class's ground, the first body {k} ({}) at ({}, {}) mm: seed {}, tick {t}",
                 m.off_ground,
-                class_of(k).name(),
+                m.sizes[k].name(),
                 p.x / 1000,
                 p.z / 1000,
                 m.seed
@@ -1939,6 +2098,7 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
         bar: 7,
         what: "bodies sunk, walk-outs, ticks off the class's legal ground",
         value: total.to_string(),
+        figures: vec![total as f64],
         limit: "0".into(),
         pass: total == 0,
         fails,
@@ -1961,11 +2121,62 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
                 .collect::<Vec<_>>()
                 .join(", ")
         },
+        figures: vec![fails.len() as f64],
         limit: "same".into(),
         pass: fails.is_empty(),
         fails,
     });
     lines
+}
+
+/// The overlaps by the two bodies' classes over the runs, one line a pair of classes, and each gathering's end.
+fn overlaps(runs: &[Measured]) -> Vec<String> {
+    let mut all: BTreeMap<(Size, Size), Overlap> = BTreeMap::new();
+    for (k, o) in runs.iter().flat_map(|m| &m.overlaps) {
+        let e = all.entry(*k).or_default();
+        e.rest += o.rest;
+        e.rest_mm = e.rest_mm.min(o.rest_mm);
+        e.walk += o.walk;
+        e.walk_mm = e.walk_mm.min(o.walk_mm);
+    }
+    let near = |mm: i64| match mm {
+        i64::MAX => "-".to_owned(),
+        mm => format!("{mm} mm"),
+    };
+    let mut out: Vec<String> = all
+        .iter()
+        .map(|((a, b), o)| {
+            format!(
+                "{} and {} nearer than {} mm: at rest {} pairs (nearest {}), walking {} pair-ticks (nearest {})",
+                a.name(),
+                b.name(),
+                a.apart_mm(*b),
+                o.rest,
+                near(o.rest_mm),
+                o.walk,
+                near(o.walk_mm)
+            )
+        })
+        .collect();
+    let (pairs, waiting) = runs.iter().fold((0, 0), |(p, w), m| {
+        (p + m.rest_pairs.len(), w + m.rest_waiting)
+    });
+    out.push(format!(
+        "bar 4's pairs: {waiting} of {pairs} with a body still under an order"
+    ));
+    for m in runs {
+        for (name, done, last) in &m.gathered {
+            let last = last.map_or("not all before it broke up".into(), |s| {
+                format!("the last after {s:.0} s")
+            });
+            out.push(format!(
+                "seed {}: gathered at {name}: {done} of {} walks done, {last}",
+                m.seed,
+                m.sizes.len()
+            ));
+        }
+    }
+    out
 }
 
 fn reported(runs: &[Measured]) -> String {
@@ -2013,7 +2224,10 @@ fn reported(runs: &[Measured]) -> String {
     )
 }
 
-/// The gate: every scene over its seeds (`CROWD_GATE_SEEDS`, 3; `--fast` gives 1), the first seed of each run twice
+/// The scenes the gate runs, in order.
+const SCENES: [&str; 4] = ["mingle-24", "event-60", "indoors-12", "gather-50"];
+
+/// The gate: every scene over its seeds (`CROWD_GATE_SEEDS`, 3; `--fast` gives 1; from `CROWD_GATE_SEED_FROM`, 0), the first seed of each run twice
 /// for bar 8. Prints a table per scene and `crowd-gate: PASS` or `crowd-gate: FAIL`; writes JSON to
 /// `CROWD_GATE_OUT` (`.local/crowd-gate/`). Run by `v2/tools/bench/crowd-gate/run.sh`.
 #[test]
@@ -2023,9 +2237,13 @@ fn crowd_gate() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(3);
+    let from: u64 = std::env::var("CROWD_GATE_SEED_FROM")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
     let scenes: Vec<String> = std::env::var("CROWD_GATE_SCENES")
         .map(|s| s.split(',').map(str::to_owned).collect())
-        .unwrap_or_else(|_| vec!["mingle-24".into(), "event-60".into(), "indoors-12".into()]);
+        .unwrap_or_else(|_| SCENES.map(str::to_owned).to_vec());
     let out = PathBuf::from(
         std::env::var("CROWD_GATE_OUT")
             .unwrap_or_else(|_| format!("{}/.local/crowd-gate", root_dir())),
@@ -2033,7 +2251,7 @@ fn crowd_gate() {
     std::fs::create_dir_all(&out).unwrap();
     let e = eden();
     println!(
-        "crowd-gate: Eden 2026 from its facts with {} entries; bodies standard : medium : large = 5 : 5 : 1; giants and the showcase batches are not in version 1",
+        "crowd-gate: Eden 2026 from its facts with {} entries; bodies standard : medium : large = 5 : 5 : 1 (gather-50 10 : 35 : 5); giants and the showcase batches are not in version 1",
         e.kinds.len()
     );
     let _ = e.root;
@@ -2042,7 +2260,7 @@ fn crowd_gate() {
     for scene in &scenes {
         let mut runs = Vec::new();
         let mut digests = Vec::new();
-        for seed in 0..seeds {
+        for seed in from..from + seeds {
             if pair_traced().is_some_and(|p| p.0 != seed) {
                 continue;
             }
@@ -2054,7 +2272,7 @@ fn crowd_gate() {
                 m.digest,
                 t0.elapsed().as_secs_f64()
             );
-            if seed == 0 && pair_traced().is_none() {
+            if seed == from && pair_traced().is_none() {
                 let again = run_scene(&e, scene, seed);
                 digests.push((seed, m.digest.clone(), again.digest.clone()));
             }
@@ -2081,26 +2299,47 @@ fn crowd_gate() {
             all_pass &= l.pass;
         }
         println!("{}", reported(&runs));
+        let near = overlaps(&runs);
+        for l in &near {
+            println!("  reported: {l}");
+        }
         let bars_json: Vec<String> = lines
             .iter()
             .map(|l| {
                 format!(
-                    "{{\"bar\": {}, \"what\": {}, \"measured\": {}, \"limit\": {}, \"pass\": {}, \"fails\": [{}]}}",
+                    "{{\"bar\": {}, \"what\": {}, \"measured\": {}, \"figures\": {:?}, \"limit\": {}, \"pass\": {}, \"fails\": [{}]}}",
                     l.bar,
                     json_str(l.what),
                     json_str(&l.value),
+                    l.figures,
                     json_str(&l.limit),
                     l.pass,
                     l.fails.iter().map(|f| json_str(f)).collect::<Vec<_>>().join(", ")
                 )
             })
             .collect();
+        // Each seed's figures alone, bar 1 first: what a seed moves them by (`check.mjs --record`).
+        let by_seed: Vec<String> = runs
+            .iter()
+            .map(|m| {
+                let own = judge(scene, std::slice::from_ref(m), &[]);
+                let figures: Vec<&Vec<f64>> = own.iter().map(|l| &l.figures).collect();
+                format!("{{\"seed\": {}, \"figures\": {figures:?}}}", m.seed)
+            })
+            .collect();
         json_scenes.push(format!(
-            "{{\"scene\": {}, \"seeds\": {}, \"bars\": [{}], \"reported\": {}}}",
+            "{{\"scene\": {}, \"seeds\": {}, \"faults\": {}, \"panicked\": {}, \"bars\": [{}], \"reported\": {}, \"overlaps\": [{}], \"by_seed\": [{}]}}",
             json_str(scene),
             runs.len(),
+            runs.iter().map(|m| m.faults).sum::<u64>(),
+            runs.iter().map(|m| m.panicked).sum::<u64>(),
             bars_json.join(", "),
-            json_str(reported(&runs).trim())
+            json_str(reported(&runs).trim()),
+            near.iter()
+                .map(|l| json_str(l))
+                .collect::<Vec<_>>()
+                .join(", "),
+            by_seed.join(", ")
         ));
     }
     let verdict = if all_pass { "PASS" } else { "FAIL" };
@@ -2117,7 +2356,7 @@ fn crowd_gate() {
 #[ignore = "needs Eden's facts"]
 fn crowd_gate_smoke() {
     let e = eden();
-    let s = serve_eden(&e, 11, 0, "smoke");
+    let s = serve_eden(&e, "smoke", 11, 0, "smoke");
     let mut tx = Sender {
         s: &s,
         seq: vec![0; 11],
@@ -2125,7 +2364,7 @@ fn crowd_gate_smoke() {
     };
     let mut rng = Mix(1);
     for k in 0..11 {
-        if let Some((place, p)) = pick_thing(&s.places, class_of(k), s.at[k], &mut rng) {
+        if let Some((place, p)) = pick_thing(&s.places, s.sizes[k], s.at[k], &mut rng) {
             tx.send(1, k, Verb::Walk, place, Some(s.ground), point(p), None);
         }
     }
@@ -2151,7 +2390,7 @@ fn crowd_gate_smoke() {
         println!(
             "smoke body {} ({}) {:?} to {}: expected {:?} us, answered {:?}",
             o.body,
-            class_of(o.body).name(),
+            s.sizes[o.body].name(),
             o.verb,
             o.place,
             o.expected_us,

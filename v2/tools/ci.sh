@@ -5,7 +5,7 @@
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-slow,
-# worldd-edit, worldd-nightly, worldd-slots, wasm, client, facts-sim-0 to -1, facts-worldd-0 to -6 or facts-tools (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots and the facts legs only in
+# worldd-edit, worldd-nightly, worldd-slots, wasm, client, facts-sim-0 to -1, facts-worldd-0 to -6, facts-tools or crowd-gate (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, crowd-gate and the facts legs only in
 # the daily and manual full runs). No argument
 # (or `all`) runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
@@ -14,7 +14,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules: rust leg; hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit | worldd-nightly | worldd-slots | wasm | client | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit | worldd-nightly | worldd-slots | wasm | client | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | crowd-gate | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 step() {
@@ -247,6 +247,17 @@ tests_facts() {
   [[ $ran == "$n" ]] || { echo "v2: facts-$crate: $n tests chosen, $ran ran" >&2; return 1; }
 }
 
+# The crowd gate (#8114; docs/testing.md#crowd-gate), daily and manual full runs only, on a leg of its own: with one
+# more thing to do, two of the facts legs were cut off at 45 minutes on 20 Dec. The table goes to the run's summary and
+# the report is kept (ci.yml). Its bars are not all met on main yet, so run.sh's own verdict fails nothing here; the leg
+# fails when the run did not finish, a scene or a bar is missing, or a figure is over its recorded limit (check.mjs).
+crowd_gate() {
+  step export-eden-facts bash -c 'cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json'
+  step crowd-gate bash -c 'tools/bench/crowd-gate/run.sh || echo "v2: run.sh ended with $?"'
+  node tools/bench/crowd-gate/check.mjs ../.local/crowd-gate/crowd-gate.json --commit "$(git rev-parse HEAD)" \
+    ${GITHUB_STEP_SUMMARY:+--summary "$GITHUB_STEP_SUMMARY"}
+}
+
 small_node() {
 # The entries runner (tools/entry/v2, its own workspace over v2's crates; #7672): it builds, and its tests run with none
 # skipped. A crate change that breaks it fails here; the kinds leg, which has no Rust, only skips them.
@@ -305,6 +316,8 @@ step log-sync cargo run -p log-crash --locked --quiet -- sync target/log-sync 10
 step driver-loads node --test tools/driver/loads.test.mjs
 # Away at scale's bench (#5888): its owner-message schedules, arms, the stub's reading of the turn prompt, its table.
 step away-scale node --test tools/bench/away-scale/away-scale.test.mjs
+# The crowd gate's nightly check (#8114): a run that is not whole, or worse than the recorded limits, fails.
+step crowd-gate-check node --test tools/bench/crowd-gate/check.test.mjs
 }
 
 # The WASM build: one artifact (wasm-bindgen --target web) that Node loads with initSync and a page with init().
@@ -646,6 +659,7 @@ for k in 0 1 2 3 4 5 6; do if on "facts-worldd-$k" && [[ -n $full ]]; then tests
 if on facts-tools && [[ -n $full ]]; then for c in templates import-world import-eden bench; do tests_facts "$c" 0/1 --release; done
   # an edited world's import by the runbook's command, with the crate built above (#8840)
   step import-world-runbook node --test tools/import-world/test/import-world.test.ts; fi
+if on crowd-gate && [[ -n $full ]]; then crowd_gate; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served

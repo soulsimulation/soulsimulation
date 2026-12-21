@@ -683,6 +683,19 @@ test('#9136: no job may only report: none is marked to, and qualify, whose resul
 });
 
 
+test('v2-crowd-gate runs in the full runs only, exports facts, keeps its table, and can fail (#8114)', () => {
+  for (const event of ['schedule', 'workflow_dispatch']) assert.ok(run('--files', '', '--event', event).matrix.includes('v2-crowd-gate'), event);
+  for (const event of ['pull_request', 'merge_group', 'push', 'request']) assert.ok(!run('--files', '', '--event', event).matrix.includes('v2-crowd-gate'), event);
+  const job = JOBS.find(j => j.name === 'v2-crowd-gate');
+  assert.deepEqual([job.pnpm, job.fullOnly, job.report], [true, true, undefined]);
+  const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
+  assert.match(ci, /^if on crowd-gate && \[\[ -n \$full \]\]; then crowd_gate; fi$/m);
+  // The check is the leg's last command, with nothing after it to hide its exit.
+  assert.match(/^crowd_gate\(\) \{[\s\S]*?^\}/m.exec(ci)?.[0] ?? '', /\n  node tools\/bench\/crowd-gate\/check\.mjs [^|;]*\n\}$/);
+  const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
+  assert.match(workflow, /if: always\(\) && matrix\.leg == 'crowd-gate'\n        uses: actions\/upload-artifact@/);
+});
+
 // A label run at a head whose newest ci run passed: only scope and ci-ok run (18 Nov). The green step used the gh CLI,
 // which the light self-hosted runners lack, so it always answered nothing and every label re-ran the light legs.
 test('green at head: read with fetch and GH_TOKEN, no gh CLI; a failed read is not green', async () => {
