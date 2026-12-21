@@ -253,7 +253,7 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
                     let o = r.c.controller.bodies()
                         .filter(|o| o.id != b.id && sim::walk::node_of(o) == sim::walk::node_of(b) && (o.pose.position.y - p.y).abs() < LEVEL)
                         .min_by_key(|o| dist(o.pose.position, p)).unwrap();
-                    eprintln!("NEAR seed {seed} tick {} stepper {} at {:?} v {:?} other {} at {:?} v {:?} running {} inside {} was {}", r.ticks, b.id.counter(), (p.x/1000, p.z/1000), b.velocity, o.id.counter(), (o.pose.position.x/1000, o.pose.position.z/1000), o.velocity, r.c.runs.contains_key(&o.id), inside/1000, was/1000);
+                    eprintln!("NEAR seed {seed} tick {} stepper {} at {:?} v {:?} other {} at {:?} v {:?} stepping/arrived {:?} inside {} was {}", r.ticks, b.id.counter(), (p.x/1000, p.z/1000), r.c.controller.input(b.id).map(|i| i.velocity), o.id.counter(), (o.pose.position.x/1000, o.pose.position.z/1000), r.c.controller.input(o.id).map(|i| i.velocity), (l.stepping_aside(o.id), arrived(&r.c, o.id).is_some()), inside/1000, was/1000);
                 }
                 r.intrudes = r.intrudes.max(inside - was);
             }
