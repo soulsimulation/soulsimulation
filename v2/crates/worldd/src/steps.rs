@@ -915,6 +915,17 @@ impl Engine {
                 .is_some_and(|s| s.build == a && s.join == id)
     }
 
+    /// A wait belongs to the parent. Check everyone who could read it, again
+    /// when the place is passed over, even for an earlier observation.
+    fn visible_beside(&self, tree: &Tree, parent: Id, id: Id) -> bool {
+        shown_as(tree, Some(&self.closed), id) == id
+            && self.activities.everyone(parent).is_some_and(|ms| {
+                ms.iter().all(|m| {
+                    m.body != id && replica::who_may::private_to(tree, id, m.soul).is_none()
+                })
+            })
+    }
+
     /// The body of no member of build `parent` that stands nearest the way of crew `crew`'s part to its place, within
     /// [`LED_NEAR`] of the room the part takes, and where (#9201).
     fn beside_way(
@@ -1371,10 +1382,7 @@ impl Engine {
                 let stationary = |id, at| {
                     c.body(id).is_some_and(|p| {
                         p.linear == Vec3::ZERO && apart(at, p.pose.position) < LED_NEARER
-                    }) && shown_as(&tree, Some(&self.closed), id) == id
-                        && members
-                            .iter()
-                            .all(|m| replica::who_may::private_to(&tree, id, m.soul).is_none())
+                    }) && self.visible_beside(&tree, activity, id)
                 };
                 if !(SETTLING_SAID..LED_SAID).contains(&stalled) && !self.led_near.contains_key(&a)
                 {
@@ -5326,7 +5334,9 @@ impl Engine {
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             if let Some((mover, waited)) = asm.settling(crew, &gaps, LED_NEARER, now) {
                 if waited >= SETTLING_SAID && asm.short(crew).is_none() {
-                    let near = self.beside_way(tree, c, crew, parent);
+                    let near = self
+                        .beside_way(tree, c, crew, parent)
+                        .filter(|&(id, _)| self.visible_beside(tree, parent, id));
                     let refusal = beside_its_way(unsettled(mover, waited), near.map(|p| p.0));
                     self.asm.as_mut().ok_or_else(stale)?.say_short(
                         crew,
@@ -5348,7 +5358,9 @@ impl Engine {
             }
         }
         if given_up.is_some() && !self.led_near.contains_key(&crew) {
-            let near = self.beside_way(tree, c, crew, parent);
+            let near = self
+                .beside_way(tree, c, crew, parent)
+                .filter(|&(id, _)| self.visible_beside(tree, parent, id));
             self.led_near.insert(crew, near);
         }
         let back = stands(&b.runner.controller, hands.get(1).ok_or_else(stale)?.body)?.1;
@@ -5383,7 +5395,11 @@ impl Engine {
                     && self.led_stalls.contains_key(&crew)
                     && let Some((id, was)) = self.led_near.get(&crew).copied().flatten()
                     && retry_after_clearance(was, c.body(id).map(|p| p.pose.position), || {
-                        self.beside_way(tree, c, crew, parent).is_none()
+                        // If the way is still occupied, watch that position.
+                        // Only another move triggers another route scan.
+                        let next = self.beside_way(tree, c, crew, parent);
+                        self.led_near.insert(crew, next);
+                        next.is_none()
                     })
                 {
                     self.led_stalls.remove(&crew);
@@ -5402,12 +5418,39 @@ impl Engine {
             }
             self.led_stalls.remove(&crew);
             self.led.remove(&crew);
-            let near = self.led_near.remove(&crew).flatten();
+            let old = self.led_near.remove(&crew).flatten();
+            // The settling sample may no longer be the person beside the crew.
+            // Read the way once at the actual set-down. Keep a recorded
+            // position for immediate retry when that person has already gone.
+            let current = self.beside_way(tree, c, crew, parent);
+            let mut why = why;
+            let near = match current {
+                Some((id, at))
+                    if self.visible_beside(tree, parent, id)
+                        && c.body(id).is_some_and(|p| p.linear == Vec3::ZERO) =>
+                {
+                    why = beside_its_way(why, Some(id));
+                    Some((id, at))
+                }
+                None => old
+                    .filter(|&(id, at)| {
+                        self.visible_beside(tree, parent, id)
+                            && c.body(id)
+                                .is_some_and(|p| apart(at, p.pose.position) >= LED_NEARER)
+                    })
+                    .inspect(|(id, _)| {
+                        why.detail.push_str(&format!(
+                            "; {} stood beside its way while the crew waited",
+                            show(*id)
+                        ));
+                    }),
+                _ => None,
+            };
             let joins = self.build_joins(parent);
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             asm.settled(crew);
             let reason = crate::assembly::Stated {
-                refusal: beside_its_way(why, near.map(|(id, _)| id)),
+                refusal: why,
                 tested: near.map(|(body, _)| sim::activity::Tested::Body(body)),
             };
             return Err(asm.skip(
