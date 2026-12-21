@@ -397,7 +397,10 @@ A role is one of the kind's link types whose `from` is `body` or `soul`; members
 many the role takes. `need` is `required` (the activity cannot start without it), `replaceable` (required, and another
 may take it while it runs) or `optional`. `places` says where a member may be: `in: "this"`, the kind's own `slots` in the
 order listed, each admitting a body; `in: "here"`, body slots of things in the same place within `within_mm` (whole
-millimetres above zero) of the activity, nearest first. Either may name a `posture` (`sit`, `lie`). Entering is an
+millimetres above zero) of the activity, nearest first. `crew: false` (#5434) says its members are apart from the
+activity's crew: in an activity that carries, such a member (one who takes the load from another level) is never its
+front, back or side and is not counted in its size; it is a member in every other way, and may join while the load is
+lifted, from within `within_mm` of the opener measured with height. Either may name a `posture` (`sit`, `lie`). Entering is an
 ordinary form that links the role to the actor and reparents the actor into a slot argument; the world moves no body.
 On the new engine (0.135 G3), a role's `slots` (`in: "here"` may list them too) are where its members stand when the
 activity starts: each slot's `stand` point, else the slot, in the activity's own frame. If all members stand on one
