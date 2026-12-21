@@ -829,6 +829,8 @@ pub struct Engine {
     /// #9169: the crews whose part is being fed out of its place: it waits where it is borne for one whose hold is
     /// due again and who is not within reach of it.
     fed_outs: std::collections::BTreeSet<Id>,
+    /// #7793: by crew, what its feed-out was last refused with ([`kept_feed`]).
+    feeds_kept: BTreeMap<Id, FeedKept>,
     /// #7793: what was last said on a crew whose part's way back is held where it may not be let go.
     held_said: BTreeMap<Id, Refusal>,
     /// #7793: by take-apart crew, the place one of it was last told to stand at, where it stood then, and since when.
@@ -1984,6 +1986,60 @@ struct FedOut {
     start: (Vec3, replica::pose::Quat),
 }
 
+/// Why a crew does not feed its part out from where it stands ([`feed_out`]): the one told to stand elsewhere, else why
+/// it is fed out from neither side, and how many of the crew stand in place.
+type NotFed = (Option<NoLift>, String, usize);
+
+/// How long a refused feed-out's answer is kept while its crew stands where it stood (#7793, as #9186 keeps a put's), µs.
+const FEED_KEPT: Micros = 1_000_000;
+
+/// #7793: what a feed-out was refused with, and what it was asked for: the part, and the crew's ends where they stood.
+/// It costs a sweep along the part's whole length for two orders and two sides, and one unseat asks it up to three
+/// times, each member in turn.
+struct FeedKept {
+    part: Id,
+    ends: [(Id, Vec3); 2],
+    at: Micros,
+    why: NotFed,
+}
+
+/// `ask`, or what it was refused with less than [`FEED_KEPT`] ago for the same part and the same ends. A feed-out that
+/// is admitted is never kept: it is used at once.
+fn kept_feed(
+    kept: &mut BTreeMap<Id, FeedKept>,
+    crew: Id,
+    (part, ends, now): (Id, [(Id, Vec3); 2], Micros),
+    ask: impl FnOnce() -> Result<Option<FedOut>, NotFed>,
+) -> Result<Option<FedOut>, NotFed> {
+    if let Some(k) = kept.get(&crew)
+        && k.part == part
+        && k.ends == ends
+        && now - k.at < FEED_KEPT
+    {
+        return Err(k.why.clone());
+    }
+    let r = ask();
+    match &r {
+        Ok(_) => {
+            kept.remove(&crew);
+        }
+        Err(why) => {
+            let why = why.clone();
+            let at = now;
+            kept.insert(
+                crew,
+                FeedKept {
+                    part,
+                    ends,
+                    at,
+                    why,
+                },
+            );
+        }
+    }
+    r
+}
+
 /// What an unseat's take would be from two ends' places ([`crate::assembly::Assembly::take_check`]).
 type TakeFrom<'a> =
     dyn Fn((Vec3, Vec3)) -> R<(crate::assembly::Taken, (Vec3, replica::pose::Quat))> + 'a;
@@ -2006,7 +2062,7 @@ fn feed_out(
     load: &Load,
     [(front, f), (_, k)]: [(Id, Vec3); 2],
     check: &TakeFrom,
-) -> Result<Option<FedOut>, (Option<NoLift>, String, usize)> {
+) -> Result<Option<FedOut>, NotFed> {
     use crate::assembly::{Carrier, PLACED};
     // Why the first way tried is not one, for the refusal of a part with no way out at all.
     let mut why: Option<String> = None;
@@ -3451,6 +3507,7 @@ impl Engine {
             take_lifting: BTreeSet::new(),
             ways_out: BTreeMap::new(),
             fed_outs: std::collections::BTreeSet::new(),
+            feeds_kept: BTreeMap::new(),
             held_said: BTreeMap::new(),
             told_walks: BTreeMap::new(),
             lay_tries: BTreeMap::new(),
@@ -5329,16 +5386,24 @@ impl Engine {
                         && let Some(l) = admitted.as_ref()
                         && take_from((f, k)).is_err()
                     {
-                        match feed_out(
-                            &tree,
-                            &self.loads,
-                            c,
-                            town,
-                            ground,
-                            part,
-                            l,
-                            [(front, f), (back, k)],
-                            &take_from,
+                        match kept_feed(
+                            &mut self.feeds_kept,
+                            activity,
+                            (part, [(front, f), (back, k)], now),
+                            || {
+                                let ends = [(front, f), (back, k)];
+                                feed_out(
+                                    &tree,
+                                    &self.loads,
+                                    c,
+                                    town,
+                                    ground,
+                                    part,
+                                    l,
+                                    ends,
+                                    &take_from,
+                                )
+                            },
                         ) {
                             Ok(plan) => fed_out = plan,
                             // One of its two stands in place for the feed out: the other is told where it stands.
@@ -5392,16 +5457,24 @@ impl Engine {
                         // One of its two already stands in place for a feed out: the other is told its place there.
                         if feeds_out
                             && let Some(l) = admitted.as_ref()
-                            && let Err((Some(n), _, placed)) = feed_out(
-                                &tree,
-                                &self.loads,
-                                c,
-                                town,
-                                ground,
-                                part,
-                                l,
-                                [(front, stand.0), (back, stand.1)],
-                                &take_from,
+                            && let Err((Some(n), _, placed)) = kept_feed(
+                                &mut self.feeds_kept,
+                                activity,
+                                (part, [(front, stand.0), (back, stand.1)], now),
+                                || {
+                                    let ends = [(front, stand.0), (back, stand.1)];
+                                    feed_out(
+                                        &tree,
+                                        &self.loads,
+                                        c,
+                                        town,
+                                        ground,
+                                        part,
+                                        l,
+                                        ends,
+                                        &take_from,
+                                    )
+                                },
                             )
                             && placed > 0
                         {
@@ -5466,16 +5539,24 @@ impl Engine {
                             // #9169: no clear way from where its crew stands, and it is fed out from elsewhere:
                             // the one out of place is told where it stands for that.
                             Err(r) if feeds_out => {
-                                let fed = feed_out(
-                                    &tree,
-                                    &self.loads,
-                                    c,
-                                    town,
-                                    ground,
-                                    part,
-                                    l,
-                                    [(front, stand.0), (back, stand.1)],
-                                    &take_from,
+                                let fed = kept_feed(
+                                    &mut self.feeds_kept,
+                                    activity,
+                                    (part, [(front, stand.0), (back, stand.1)], now),
+                                    || {
+                                        let ends = [(front, stand.0), (back, stand.1)];
+                                        feed_out(
+                                            &tree,
+                                            &self.loads,
+                                            c,
+                                            town,
+                                            ground,
+                                            part,
+                                            l,
+                                            ends,
+                                            &take_from,
+                                        )
+                                    },
                                 );
                                 let mut o = match fed {
                                     Err((Some(NoLift::OffGrip(o)), ..)) => o,
@@ -6853,6 +6934,7 @@ impl Engine {
     ) {
         let versions = &town.versions;
         self.landed.clear();
+        self.feeds_kept.retain(|_, k| now - k.at < FEED_KEPT);
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
             self.out.extend(home);

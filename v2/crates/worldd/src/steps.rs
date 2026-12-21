@@ -2014,6 +2014,33 @@ impl Engine {
     }
 }
 
+/// #7793: a refused feed-out is worked out once while its crew stands where it stood, and again a second on, when one of
+/// it stands elsewhere, or for another part.
+#[test]
+fn a_refused_feed_out_is_worked_out_once_while_its_crew_stands_still() {
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let at = |x| Vec3::new(x, 0, 0);
+    let (mut kept, asked) = (BTreeMap::new(), std::cell::Cell::new(0));
+    let mut ask = |part, x, now| {
+        let r = kept_feed(
+            &mut kept,
+            id(1),
+            (part, [(id(2), at(x)), (id(3), at(5))], now),
+            || {
+                asked.set(asked.get() + 1);
+                Err((None, format!("no {}", asked.get()), 0))
+            },
+        );
+        (asked.get(), r.err().map(|e| e.1))
+    };
+    let said = |n: usize| (n, Some(format!("no {n}")));
+    assert_eq!(ask(id(9), 0, 0), said(1));
+    assert_eq!(ask(id(9), 0, FEED_KEPT - 1), said(1), "kept");
+    assert_eq!(ask(id(9), 0, FEED_KEPT), said(2), "a second on");
+    assert_eq!(ask(id(9), 1, FEED_KEPT), said(3), "one stands elsewhere");
+    assert_eq!(ask(id(8), 1, FEED_KEPT), said(4), "another part");
+}
+
 #[test]
 fn placement_selection_rechecks_prerequisites_and_preserves_the_first_refusal() {
     let mut ready = BTreeMap::from([(1, vec![2]), (2, vec![]), (3, vec![])]);
