@@ -278,6 +278,10 @@ pub struct Setting {
     asides: Vec<Aside>,
     /// A blocked return preserves the slide time and both interrupted walks.
     paused: Option<(Micros, Vec<Walk>)>,
+    /// #7793: why it is paused, naming who or what is in the way.
+    paused_by: Option<Refusal>,
+    /// #7793: whether this is a part's way out of its place ([`Setting::out`]), not a refused put's way back.
+    taken_out: bool,
     /// Its carriers where its track started, every one within reach of its hold there (#5067): they stay within reach.
     /// Not those walked to their places (#5528): the world carries each there, into reach, along its walk.
     pub holding: Vec<Id>,
@@ -1340,7 +1344,7 @@ struct Skipped {
 }
 
 /// #8717 part 2: how far the body in the way of a passed-over place walks before the place is tried again, µm.
-const MOVED_OFF: i64 = 100_000;
+pub(crate) const MOVED_OFF: i64 = 100_000;
 
 fn rested(tree: &Tree, thing: Id) -> Option<Rested> {
     let n = tree.node(tree.handle(thing)?)?;
@@ -2241,6 +2245,8 @@ impl Setting {
             walked: true,
             asides: Vec::new(),
             paused: None,
+            paused_by: None,
+            taken_out: false,
             holding,
             walks: Vec::new(),
         }
@@ -2264,6 +2270,7 @@ impl Setting {
         let end = (w.place, due);
         Setting {
             checked: (due, w.place),
+            taken_out: true,
             ..Setting::new(
                 w.part, target, w.by, w.ground, w.reach, hands, end, w.span, holding,
             )
@@ -5165,6 +5172,75 @@ impl Assembly {
             .map(|(s, ..)| (s.part, s.ground))
     }
 
+    /// #7793: crew `activity`'s way out of its place, held where it is, is turned round at `now`: the part goes back
+    /// into the place it came from along the same track, at the same pace, and is seated there as a put seats it (its
+    /// turn, its joins, the checks at the track's end). Those who walk beside it walk back to where they stood, each
+    /// walk returned for the caller to start; those who had let go step aside again as it passes. A way in that is
+    /// blocked too is refused and stopped as any set-in's, so the part goes out again. None for a refused put's way
+    /// back (its place is what refused it), and where the part came out of no slot.
+    pub(crate) fn turn_back_in(
+        &mut self,
+        tree: &Tree,
+        now: Micros,
+        activity: Id,
+    ) -> Option<(Id, (Id, Id), Micros, Vec<Walk>)> {
+        let (s, end, ..) = self.returning.get(&activity)?;
+        let to = s.target.to;
+        let slot = to.slot.filter(|_| s.taken_out)?;
+        let place = |id: Id| {
+            let n = tree.handle(id).and_then(|h| tree.node(h))?;
+            n.place().map(|p| (p.position, p.orientation))
+        };
+        let here = place(activity)?;
+        let (th, gh) = (tree.handle(to.node)?, tree.handle(s.ground)?);
+        let held = place(s.part)?.1;
+        let (pk, tk) = (kind_of(tree, s.part).ok()?, kind_of(tree, to.node).ok()?);
+        let turn = self
+            .seating_turn(
+                pk.as_str(),
+                tk.as_str(),
+                Some(slot),
+                s.end.1.then(held).ok()?,
+                xform_to(tree, th, gh).ok()?.rot,
+            )
+            .ok()?;
+        let on = &self.seating.structure;
+        let mut joins = Vec::new();
+        for other in default_joins(tree, on, th, slot, &|_| true) {
+            let kind = kind_of(tree, other).ok()?;
+            joins.push((
+                Name::new(on.joint_type(pk.as_str(), kind.as_str())?)?,
+                other,
+            ));
+        }
+        // The way out runs the way in backwards: at `now` it is where that was at `replay`.
+        let by = now - (s.t0 + (*end - now).max(0));
+        let (mut s, ..) = self.returning.remove(&activity)?;
+        self.held_back.remove(&activity);
+        s.target.turn = turn;
+        s.target.joins = joins;
+        s.t0 += by;
+        s.due += by;
+        for (_, t) in s.via.iter_mut().chain(s.pre.iter_mut()) {
+            *t += by;
+        }
+        for (_, t) in &mut s.fed {
+            *t += by;
+        }
+        for a in &mut s.asides {
+            a.at += by;
+            a.there += by;
+            if std::mem::take(&mut a.back) {
+                a.out = false;
+            }
+        }
+        (s.paused, s.paused_by, s.blocked, s.halted) = (None, None, None, false);
+        s.checked = (now, here);
+        let out = (s.ground, s.by, s.due, s.walks.clone());
+        self.setting.insert(activity, s);
+        Some(out)
+    }
+
     /// #7793: crew `activity`'s way back is given up where it is: its node is handed back to its mover at its last
     /// sample, for the engine to set its part down there. The setting, the entries, and that pose.
     pub(crate) fn give_up_return(
@@ -5190,16 +5266,26 @@ impl Assembly {
         }
     }
 
-    pub(crate) fn pause_return(&mut self, activity: Id, now: Micros, stopped: Vec<Walk>) {
+    pub(crate) fn pause_return(
+        &mut self,
+        activity: Id,
+        now: Micros,
+        stopped: Vec<Walk>,
+        why: Option<Refusal>,
+    ) {
         if let Some((s, ..)) = self.returning.get_mut(&activity) {
             s.paused.get_or_insert((now, Vec::new())).1.extend(stopped);
+            s.paused_by = why.or_else(|| s.paused_by.take());
         }
     }
 
     pub(crate) fn resume_return(&mut self, activity: Id) -> Vec<Walk> {
         self.returning
             .get_mut(&activity)
-            .and_then(|(s, ..)| s.paused.take())
+            .and_then(|(s, ..)| {
+                s.paused_by = None;
+                s.paused.take()
+            })
             .map(|(_, v)| v)
             .unwrap_or_default()
     }
@@ -5217,11 +5303,13 @@ impl Assembly {
             // A blocked step delays both clocks. Shifting only the end of a straight
             // return changes its interpolation fraction and the load creeps ahead.
             let (delay, why) = if let Some((last, _)) = &mut s.paused {
+                let said = s.paused_by.as_ref().map(|r| r.detail.as_str());
                 let why = refusal(
                     "part.way-back-held",
                     format!(
-                        "{} rests where it is: one who walks beside it cannot go on",
-                        show(s.part)
+                        "{} rests where it is: {}",
+                        show(s.part),
+                        said.unwrap_or("one who walks beside it cannot go on")
                     ),
                 );
                 (std::mem::replace(last, now), why)
@@ -5231,7 +5319,8 @@ impl Assembly {
                 held_back.remove(activity);
                 continue;
             };
-            held_back.entry(*activity).or_insert((now, why));
+            let since = held_back.get(activity).map_or(now, |(at, _)| *at);
+            held_back.insert(*activity, (since, why));
             let dt = now.saturating_sub(delay).max(0);
             *end = end.saturating_add(dt);
             *start = start.saturating_add(dt);

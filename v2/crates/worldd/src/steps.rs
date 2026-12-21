@@ -382,6 +382,9 @@ const TOLD_WALK_WAIT: Micros = 10_000_000;
 
 /// How far beside where it lay a part taken down is laid, in mm across its line, tried in this order.
 const LAY_BESIDE: [i64; 7] = [0, 250, -250, 500, -500, 750, -750];
+/// #7793: how far round where a part lay counts as beside it, µm: the farthest place tried, half a long part and a
+/// thing's own size.
+const LAY_NEAR: i64 = 4_000_000;
 
 impl ClearanceRejection {
     /// Called only after the new chord passed the current static and body checks.
@@ -4115,10 +4118,6 @@ impl Engine {
         Ok((p, lie))
     }
 
-    /// #7793, a take-apart crew's next step, asked as its members would ask it. Its part still seated: the unseat,
-    /// asked as each member in turn; one told where to stand walks there, and the refusal is the build's wait
-    /// otherwise. Its part in hand: the crew walks to where the part lay ([`sim::activity::carry::origin`]) and
-    /// puts it on the ground there. The withdrawal and the put are the engine's own, judged as any crew's.
     /// Whether take-apart crew `crew`, bound for `point` with its first member at `feet`, has been bound there from
     /// the same place for more than [`TOLD_WALK_WAIT`]. Another place or another point starts the count again.
     fn takes_held_up(&mut self, crew: Id, point: Vec3, feet: Vec3, now: Micros) -> bool {
@@ -4134,6 +4133,37 @@ impl Engine {
         now - since > TOLD_WALK_WAIT
     }
 
+    /// #7793: what stands or lies on `ground` within [`LAY_NEAR`] of `at`, each where it is: things on it, and bodies
+    /// other than the crew `hands`.
+    fn lies_round(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        ground: Id,
+        at: Vec3,
+        hands: &[Member],
+    ) -> Vec<(Id, Vec3)> {
+        let things = tree.handle(ground).and_then(|g| tree.children(g));
+        let things = things.unwrap_or(&[]).iter().filter_map(|h| {
+            let n = tree.node(*h)?;
+            let body = c.body(n.id()).is_some();
+            let still = !body && n.slot().is_none() && self.activities.everyone(n.id()).is_none();
+            still.then_some((n.id(), n.place()?.position))
+        });
+        let bodies = c
+            .bodies()
+            .filter(|m| m.pose.frame.node == ground && hands.iter().all(|h| h.body != m.id))
+            .map(|m| (m.id, m.pose.position));
+        things
+            .chain(bodies)
+            .filter(|(_, p)| apart(*p, at) <= LAY_NEAR)
+            .collect()
+    }
+
+    /// #7793, a take-apart crew's next step, asked as its members would ask it. Its part still seated: the unseat,
+    /// asked as each member in turn; one told where to stand walks there, and the refusal is the build's wait
+    /// otherwise. Its part in hand: the crew walks to where the part lay ([`sim::activity::carry::origin`]) and
+    /// puts it on the ground there. The withdrawal and the put are the engine's own, judged as any crew's.
     fn member_takes(
         &mut self,
         tree: &Tree,
@@ -4263,12 +4293,27 @@ impl Engine {
         let (at, face) = guide(carry, center, turn)?;
         // Where it lay, or beside it: a place the crew is not getting to in ten seconds (another part lies there
         // now, or beside it) is given up for the next one across the part's line, 250 mm further each side in turn.
-        let tried = self.lay_tries.get(&crew).copied().unwrap_or(0);
+        // All given up, the first is tried again once something that was there has moved or gone, or a minute on.
+        let tried = self.lay_tries.entry(crew).or_default().tried;
         let Some(off) = LAY_BESIDE.get(tried).copied() else {
+            let c = &b.runner.controller;
+            let round = self.lies_round(tree, c, ground, lay.position, &hands);
+            let kept = self.lay_tries.entry(crew).or_default();
+            let (since, was) = kept.blocked.get_or_insert_with(|| (now, round.clone()));
+            let there = |(id, p): &(Id, Vec3)| {
+                let same =
+                    |(o, q): &(Id, Vec3)| o == id && apart(*q, *p) < crate::assembly::MOVED_OFF;
+                round.iter().any(same)
+            };
+            if now - *since >= crate::assembly::STALLED_CLEARABLE || !was.iter().all(there) {
+                self.lay_tries.remove(&crew);
+                self.told_walks.remove(&crew);
+            }
             return Err(refusal(
                 "member.lay-blocked",
                 format!(
-                    "{} cannot be laid where it lay, nor up to {} mm beside it: its crew holds it",
+                    "{} cannot be laid where it lay, nor up to {} mm beside it: its crew holds it, and tries again once \
+                     something there has moved, or a minute on",
                     show(stock),
                     LAY_BESIDE.iter().copied().max().unwrap_or(0)
                 ),
@@ -4293,7 +4338,7 @@ impl Engine {
             let c = &mut b.runner.controller;
             if let Err(r) = self.act(tree, c, &mut b.slots, &b.town, &a, now) {
                 if self.takes_held_up(crew, at, front, now) {
-                    self.lay_tries.insert(crew, tried + 1);
+                    self.lay_tries.entry(crew).or_default().tried = tried + 1;
                     self.told_walks.remove(&crew);
                 }
                 return Err(r);
@@ -4306,7 +4351,7 @@ impl Engine {
             return Err(r);
         }
         if self.takes_held_up(crew, at, front, now) {
-            self.lay_tries.insert(crew, tried + 1);
+            self.lay_tries.entry(crew).or_default().tried = tried + 1;
             self.told_walks.remove(&crew);
             return Ok(None);
         }
