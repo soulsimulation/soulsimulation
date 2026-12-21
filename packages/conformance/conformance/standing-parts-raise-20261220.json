@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-20 (#9133): a new revision of one Engine v2 entry: mars:rack_upright_6m (content/kinds/construction/rack_upright_6m.json) gains a foot (a contact point at its origin) and state.raise_crew 4, as its card says four to six carry it flat. No finding changes; old revisions keep their bytes.",
+  "findings": []
+}
