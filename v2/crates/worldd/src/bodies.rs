@@ -3832,6 +3832,14 @@ impl Bodies {
             .stand_apart(&mut self.runner, &self.town, (body, body, WALK), about)
     }
 
+    /// #9248: who fills the ground within `within` of a point in `body`'s node's frame, if no place there is free to it
+    /// ([`sim::unstick::Ladder::full_about`]).
+    pub fn full_about(&self, body: Id, about: (Vec3, i64)) -> Option<Vec<Id>> {
+        self.unstuck
+            .ladder
+            .full_about(&self.runner, &self.town, body, about)
+    }
+
     /// Tells the runner which bodies a make-way never steps aside: each in a move of its own (a walk, a sit, a lie, a
     /// rise) or holding a seat (#6188).
     fn keep_in_place(&mut self) {

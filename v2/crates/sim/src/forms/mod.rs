@@ -695,6 +695,7 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
     let Some(Step::WalkTo { at, on, face, .. }) = fr.runner.step() else {
         return None;
     };
+    let on = *on;
     let b = w.controller.body(fr.body)?;
     if b.pose.frame.slot.is_some() {
         return None;
@@ -705,7 +706,7 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
         stand: false,
         on: place,
     }) = fr.runner.next_step()
-        && place == on
+        && *place == on
         && let Some(place_at) = w
             .places
             .as_ref()
@@ -713,6 +714,36 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
     {
         return place_at.sat_facing().ok();
     }
+    let here = |off: Vec3| off_thing(w, fr, on, off);
+    let toward =
+        |off: Vec3| here(off).and_then(|to| crate::controller::facing_toward(b.pose.position, to));
+    match face {
+        Some(f) => {
+            // the stand point's way, from wherever the walk ended (a body cannot stand there: the nearest place)
+            let to = here(add(*at, *f))?;
+            let from = here(*at)?;
+            crate::controller::facing_toward(from, to)
+        }
+        None => toward(*at).or_else(|| toward(Vec3::ZERO)),
+    }
+}
+
+fn add(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3::new(
+        a.x.saturating_add(b.x),
+        a.y.saturating_add(b.y),
+        a.z.saturating_add(b.z),
+    )
+}
+
+/// The point `off` from the origin of the thing run `fr`'s walk goes to (`on`, else the run's own), in the frame its
+/// body stands in. The node is read as the runner read it (the world's geometry, else the tree).
+fn off_thing<G: Geometry, R>(
+    w: &World<'_, G, R>,
+    fr: &FormRun,
+    on: Option<Id>,
+    off: Vec3,
+) -> Option<Vec3> {
     let node = on.unwrap_or(fr.node);
     let (parent, origin) = match w.geometry.read(node) {
         Some(s) => (s.parent?, s.position),
@@ -721,33 +752,24 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
             (n.parent()?, n.place().map_or(Vec3::ZERO, |p| p.position))
         }
     };
-    let frame = b.pose.frame.node;
-    let here = |p: Vec3| {
-        if parent == frame {
-            Some(p)
-        } else {
-            replica::select::point_in(w.tree, parent, p, frame).ok()
-        }
-    };
-    let add = |a: Vec3, b: Vec3| {
-        Vec3::new(
-            a.x.saturating_add(b.x),
-            a.y.saturating_add(b.y),
-            a.z.saturating_add(b.z),
-        )
-    };
-    let point = add(origin, *at);
-    let toward =
-        |p: Vec3| here(p).and_then(|to| crate::controller::facing_toward(b.pose.position, to));
-    match face {
-        Some(f) => {
-            // the stand point's way, from wherever the walk ended (a body cannot stand there: the nearest place)
-            let to = here(add(point, *f))?;
-            let from = here(point)?;
-            crate::controller::facing_toward(from, to)
-        }
-        None => toward(point).or_else(|| toward(origin)),
+    let (p, frame) = (add(origin, off), w.controller.body(fr.body)?.pose.frame.node);
+    if parent == frame {
+        Some(p)
+    } else {
+        replica::select::point_in(w.tree, parent, p, frame).ok()
     }
+}
+
+/// Whether run `fr`'s body stands on the point its walk step names (#9248): its entry's own, no approach to the thing.
+fn on_named_point<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> bool {
+    let Some(Step::WalkTo { point, at, on, .. }) = fr.runner.step() else {
+        return false;
+    };
+    let stands = w.controller.body(fr.body).map(|b| b.pose.position);
+    point.as_str() != form_runner::TO_THING
+        && off_thing(w, fr, *on, *at)
+            .zip(stands)
+            .is_some_and(|(p, q)| crate::orders::apart(p, q) <= crate::orders::ARRIVED)
 }
 
 /// The seats a form done at `node` reserves in place of its whole thing (#4575), read from the form's entry as bound:
@@ -1071,7 +1093,7 @@ pub struct Forms {
     pub apart: bool,
     /// Those runs since the caller last took them.
     rested: Vec<RunId>,
-    /// The bodies whose run ended in the tick its walk got there, since the caller last took them.
+    /// The bodies whose run ended refused in the tick its walk got there, since the caller last took them.
     walk_ended: Vec<Id>,
     /// Those stepped to a place with room ([`Settle::Stepping`]): each goes on once the world has carried its body there.
     settling: BTreeSet<RunId>,
@@ -4398,6 +4420,16 @@ impl Forms {
             .collect();
         for run in settled {
             self.settling.remove(&run);
+            // It turns to its thing again from where it stands now (#9248).
+            if let Some(fr) = self.runs.get(&run)
+                && let Some(q) = arrival(w, fr)
+                && let Ok(d) = w
+                    .controller
+                    .claim(fr.body, &skills::route::Route::sent(0, 0).shape())
+            {
+                let _ = w.controller.set(fr.body, d, Part::Facing(q));
+                let _ = w.controller.release(fr.body, d);
+            }
             self.wake(w, run, Woke::Walked(Progress::Done), now);
         }
         for (run, (node, slot, lie, stand)) in std::mem::take(&mut self.seat_way) {
@@ -4530,15 +4562,18 @@ impl Forms {
                 self.rested.push(run);
                 continue;
             }
+            let kept = there && self.runs.get(&run).is_some_and(|fr| on_named_point(w, fr));
             self.wake(w, run, Woke::Walked(p), now);
-            if there && !self.runs.contains_key(&run) {
+            let refused = |e: &Ended| e.run == run && e.how.as_str() != "done";
+            if there && !kept && self.ended.iter().rev().any(refused) {
                 self.walk_ended.push(body);
             }
         }
     }
 
-    /// The bodies whose run ended as its walk got there since the last call ([`Forms::apart`], #9248): what was to
-    /// follow was refused, so each stays where the walk left it.
+    /// The bodies whose run ended refused in the tick its walk got there since the last call ([`Forms::apart`], #9248):
+    /// what was to follow was not done, so each stays where the walk left it. None that stands on a point its entry
+    /// names.
     pub fn take_walk_ended(&mut self) -> Vec<Id> {
         std::mem::take(&mut self.walk_ended)
     }

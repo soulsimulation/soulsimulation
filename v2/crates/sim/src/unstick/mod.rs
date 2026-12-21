@@ -426,6 +426,8 @@ fn guarded(a: Vec3, b: Vec3, taken: &[(Vec3, Size)]) -> bool {
 pub const BACK_MAX: i64 = 2_000_000;
 /// The steps [`back_out`] tries grow by this, µm.
 pub const BACK_STEP: i64 = 50_000;
+/// How far apart the points [`Ladder::full_about`] looks at are, µm.
+const FULL_STEP: i64 = 100_000;
 /// The ways [`back_out`] tries, as (cos, sin) × 1000 of a turn from straight back: straight back first, then each
 /// side by 30° more, to straight on.
 const BACK_TURNS: [(i64, i64); 12] = [
@@ -1109,7 +1111,8 @@ impl Ladder {
     /// moved. The room is kept from every body on its node (one the world is carrying, where it lands), every place
     /// granted there, and the points bodies stepped aside this tick go to; none from a crew's member, nor from a walk
     /// to a place of the same `thing` (#5605's two places of one thing). Its straight way there stays on its own
-    /// walkable surface ([`Town::walks_straight`]): it never crosses a wall or a fence. A crew's member is not stepped
+    /// walkable surface ([`Town::walks_straight`]): it never crosses a wall or a fence, and ends where a walk may
+    /// ([`Town::walk_spot`]), in no doorway and on no stair's end (#9248). A crew's member is not stepped
     /// back: the world keeps it at its grip. Returns where it is carried to, if anywhere.
     #[allow(clippy::too_many_arguments)]
     pub fn step_back(
@@ -1127,6 +1130,58 @@ impl Ladder {
         }
         let taken = self.rooms_about(runner, who, thing);
         self.step_out(runner, town, (who, order, speed), goal, &taken, |_| true)
+    }
+
+    /// Who fills the ground within `within` of `about` (a point in `who`'s node's frame) for `who` (#9248): none where
+    /// nobody is, or it has a place there with both bodies' room, of those a walk of it may end at and has a way to
+    /// ([`Town::walk_spot`]), looked for all round the point and not from where it stands. Else those whose room
+    /// reaches there, one still on its way to its own place among them, the nearest to the point first.
+    pub fn full_about(
+        &self,
+        runner: &Runner,
+        town: &Town,
+        who: Id,
+        (about, within): (Vec3, i64),
+    ) -> Option<Vec<Id>> {
+        let body = runner.controller.body(who)?;
+        let (node, size) = (node_of(body), size_of(runner, who));
+        let landing = |b: &crate::mover::Body| {
+            let there = runner.controller.lands_at(b.id);
+            let (n, p) = there.unwrap_or((node_of(b), b.pose.position));
+            (n == node && b.id != who).then_some((b.id, p))
+        };
+        let granted = runner.granted.iter().filter(|(id, _)| {
+            **id != who
+                && !runner.overflow.contains(id)
+                && runner.asks.get(id).is_some_and(|(t, _)| t.node == node)
+        });
+        let room = |id: Id| size.apart_mm(size_of(runner, id)) * 1000;
+        let mut taken: Vec<(i64, Id, Vec3)> = runner
+            .controller
+            .bodies()
+            .filter_map(landing)
+            .chain(granted.map(|(&id, &p)| (id, p)))
+            .map(|(id, p)| (len(p, about), id, p))
+            .filter(|&(d, id, _)| d < within + room(id))
+            .collect();
+        let steps = within / FULL_STEP;
+        let free = (-steps..=steps)
+            .flat_map(|x| (-steps..=steps).map(move |z| (x * FULL_STEP, z * FULL_STEP)))
+            .map(|(x, z)| Vec3::new(about.x + x, body.pose.position.y, about.z + z))
+            .filter(|&p| len(p, about) <= within)
+            .filter(|&p| taken.iter().all(|&(_, id, t)| len(t, p) >= room(id)))
+            .any(|p| town.walk_spot(body, node, p).is_some());
+        if free {
+            return None;
+        }
+        taken.sort_unstable_by_key(|&(d, id, _)| (d, id));
+        let mut there: Vec<Id> = Vec::new();
+        for (_, id, _) in taken {
+            if !there.contains(&id) {
+                there.push(id);
+            }
+        }
+        (!there.is_empty()).then_some(there)
     }
 
     /// The places whose room `who` keeps out of when it is stepped out of a crowd ([`Ladder::step_back`] says which),
@@ -1186,7 +1241,10 @@ impl Ladder {
         let body = *runner.controller.body(who)?;
         let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
         let to = back_out(town, node, (at, size), goal, taken, |to| {
-            may(to) && town.may_walk_to(&body, to) && town.walks_straight(&body, to)
+            may(to)
+                && town.may_walk_to(&body, to)
+                && town.walk_spot(&body, node, to).is_some()
+                && town.walks_straight(&body, to)
         })?;
         self.carry_out(runner, (who, order, speed), vec![to])
     }
@@ -1267,10 +1325,8 @@ impl Ladder {
         {
             return Rest::Room;
         }
-        // Never into a doorway or onto a stair's end, where it would stand in others' way.
         let near = |p: Vec3| {
             about.is_none_or(|(c, most)| len(c, p) <= most.max(len(c, at)))
-                && town.walk_spot(&body, node, p).is_some()
         };
         let goal = about.map_or(at, |(c, _)| c);
         if self

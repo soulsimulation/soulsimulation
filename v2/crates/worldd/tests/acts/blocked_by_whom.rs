@@ -317,6 +317,27 @@ fn i9248_a_walk_that_arrived_steps_apart_and_where_no_place_is_free_says_who_is_
         b.stand_apart(w1(), about),
         Rest::Crowded(vec![w2(), id(60)])
     );
+    // Nor anywhere within that of the point: who fills it, the nearest to the point first.
+    let who = b.full_about(w1(), (off(24, 1_111), 600_000));
+    assert_eq!(who, Some(vec![w2(), id(60)]));
+}
+
+/// A Soul comes to a table with three others close about that side of it. No straight step has room, and the far side of
+/// the table is free: the ground about it is not full.
+#[test]
+fn i9248_a_crowd_on_one_side_of_a_thing_does_not_fill_the_ground_about_it() {
+    let who = [
+        (w1(), off(720, 0)),
+        (w2(), off(850, 480)),
+        (id(60), off(850, -480)),
+        (id(61), off(1_300, 0)),
+    ];
+    let table = town_walled(corner(), &[[0, 0, 350, 350]]);
+    let mut b = standing(table, &who, &[]).expect("they stand");
+    let about = (corner(), 1_500_000);
+    let how = b.stand_apart(w1(), Some(about));
+    assert!(matches!(how, Rest::Crowded(_)), "no step: {how:?}");
+    assert_eq!(b.full_about(w1(), about), None, "the far side is free");
 }
 
 /// Three who arrive on one another in one tick are each sent to a place of its own: nobody to where another goes.
@@ -345,7 +366,8 @@ fn i9248_three_stepped_apart_in_one_tick_never_go_to_one_point() {
     assert!(least >= ROOM - 1_000, "{least} um");
 }
 
-/// A thing with no places of its own, its members within 3 m of it.
+/// A thing with no places of its own, its members within 3 m of it. One takes part by going to it, or by going to a
+/// point it names, 0.6 m from it.
 fn gathering() -> Json {
     let Json::Obj(mut all) = entries() else {
         unreachable!("the entries")
@@ -354,8 +376,11 @@ fn gathering() -> Json {
         r#"{ "format": "souls-entry/1", "kind": "test:circle", "owner": "thing",
       "links": { "member": { "n": 2, "from": "body", "most": 5, "audience": { "rule": "everyone" } } },
       "geometry": { "bounds_mm": [300, 100, 300] },
+      "points": { "player": { "role": "stand", "at_mm": [0, 0, -600] } },
       "roles": { "member": { "need": "optional", "places": { "in": "here", "within_mm": 3000 } } },
       "forms": { "join_in": { "who": "anyone", "starts": "act", "needs": [], "steps": [],
+          "effects": [{ "change": "link", "link": "member", "from": "actor", "event": "joined" }] },
+        "play": { "who": "anyone", "starts": "act", "needs": [], "steps": [{ "step": "walk_to", "point": "player" }],
           "effects": [{ "change": "link", "link": "member", "from": "actor", "event": "joined" }] } } }"#,
     )
     .unwrap();
@@ -427,5 +452,43 @@ fn i9248_souls_that_join_a_thing_with_no_places_of_its_own_stand_apart_about_it(
     assert!(least >= ROOM - 1_000, "{least} um");
     for b in who {
         assert!(apart(at[&b], circle_at()) <= 3_000_000 + ROOM);
+        // One that stepped apart has turned to the thing again.
+        let node = r.tree().node(r.tree().handle(b).unwrap()).unwrap();
+        let q = node.place().expect("it stands somewhere").orientation;
+        let want = sim::controller::facing_toward(at[&b], circle_at()).unwrap();
+        let ahead = |q: Quat| q.rotate(Vec3::new(0, 0, 1_000_000)).unwrap();
+        let off = apart(ahead(q), ahead(want));
+        assert!(off <= 50_000, "{b:?} faces {off} um off the thing");
     }
+}
+
+/// A point the entry names is its player's place: whoever comes to it stays on it, though another stands near.
+#[test]
+fn i9248_one_on_a_point_its_thing_names_is_not_stepped_off_it() {
+    let spot = Vec3::new(circle_at().x, 0, circle_at().z - 600_000);
+    let who = [
+        (w1(), Vec3::new(spot.x + 12_000_000, 0, spot.z)),
+        (w2(), Vec3::new(spot.x - 400_000, 0, spot.z)),
+    ];
+    let mut built = vec![
+        create(ground(), OPEN_GROUND, zone_place(), Vec3::ZERO),
+        create(circle(), CIRCLE, ground(), circle_at()),
+    ];
+    built.extend(who.map(|(b, p)| create(b, WALKER, ground(), p)));
+    let run = lockstep_kinds(
+        world_of(zone_place(), built),
+        move || standing(town(), &who, &[w2()]),
+        Mem::with(Vec::new()),
+        gathering(),
+    );
+    let play = intent_bytes(w1(), 1, "test:play", Some(circle()), BTreeMap::new());
+    let rx = arrive(&run, 1, play);
+    run_to(&run, 900);
+    let (_, how, words) = ended(&rx);
+    let at = stood(&run.store);
+    run.stop();
+    assert_eq!(how, Ok(()), "{words}");
+    let off = apart(at[&w1()], spot);
+    println!("#9248 the player stands {off} um from its point");
+    assert!(off <= 100_000, "{off} um from its point");
 }

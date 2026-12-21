@@ -186,7 +186,7 @@ fn place_full(thing: Id, within: i64, by: &[Option<Id>]) -> String {
         (within % 1_000_000) / 10_000,
         replica::world_model::show(thing),
         named(by),
-        if by.len() == 1 { "stands" } else { "stand" }
+        if by.len() > 1 { "stand" } else { "stands" }
     )
 }
 
@@ -8037,8 +8037,9 @@ impl Acts {
 
     /// How run `run` of `body`, whose last walk to `thing` got there, goes on (#9248): with both bodies' room from every
     /// other where it stands, or stepped to the nearest place that has it. A body that joins a role whose places are
-    /// near the thing (`within_mm`) stays that near it; where the whole of that is within a step's search and no place
-    /// in it is free, the run is refused [`PLACE_FULL`], naming who is there.
+    /// near the thing (`within_mm`) stays that near it. Where no step finds a place and a look at all of that ground,
+    /// where it is no more than a step's length about the thing, finds none either ([`Bodies::full_about`]), the run is
+    /// refused [`PLACE_FULL`], naming who is there; else it stays where its walk ended.
     fn settled(
         &self,
         tree: &Tree,
@@ -8069,19 +8070,20 @@ impl Acts {
                 .min()?;
             Some((at, within))
         });
-        match (b.stand_apart(body, about), about) {
-            (sim::unstick::Rest::Stepping, _) => Settle::Stepping,
-            (sim::unstick::Rest::Crowded(by), Some((_, within)))
-                if within <= sim::unstick::BACK_MAX =>
-            {
-                let by: Vec<Option<Id>> = by
-                    .into_iter()
-                    .map(|id| (!self.hides_from(tree, id, body)).then_some(id))
-                    .collect();
-                Settle::Full(refusal(PLACE_FULL, place_full(thing, within, &by)))
-            }
-            _ => Settle::Here,
+        match b.stand_apart(body, about) {
+            sim::unstick::Rest::Stepping => return Settle::Stepping,
+            sim::unstick::Rest::Room => return Settle::Here,
+            sim::unstick::Rest::Crowded(_) => {}
         }
+        let near = about.filter(|&(_, within)| within <= sim::unstick::BACK_MAX);
+        let Some((by, within)) = near.and_then(|a| Some((b.full_about(body, a)?, a.1))) else {
+            return Settle::Here;
+        };
+        let by: Vec<Option<Id>> = by
+            .into_iter()
+            .map(|id| (!self.hides_from(tree, id, body)).then_some(id))
+            .collect();
+        Settle::Full(refusal(PLACE_FULL, place_full(thing, within, &by)))
     }
 
     /// Runs that ended since the last call: each one's intent, its ending's name and, for [`BLOCKED`], what blocked
