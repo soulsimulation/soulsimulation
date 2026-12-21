@@ -4294,7 +4294,8 @@ impl Assembly {
                         unswept.take().unwrap_or_default()
                     }
                     Err(why) => {
-                        let whence = || fed_from(&*tree, end, from.0.y, feed);
+                        let place = std::cell::OnceCell::new();
+                        let whence = || *place.get_or_init(|| fed_from(&*tree, end, from.0.y, feed));
                         // A straight set-in admitted from nearby keeps its own answer, as before the feed (the client
                         // carries the crew there and asks again): the feed's is for a part with no such place.
                         let near = match r.name {
