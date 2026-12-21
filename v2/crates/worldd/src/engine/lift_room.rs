@@ -22,13 +22,13 @@ pub(super) fn bodies_clear(
             ),
         )
     };
-    match body_in_rise(tree, c, ground, load, [from, to], places_at, &|_| true)? {
+    match body_in_rise(tree, c, ground, load, [from, to], places_at, c.ids())? {
         Some(who) => Err(blocked(who)),
         None => Ok(()),
     }
 }
 
-/// The first body of those `counts` takes, on `ground` (or any other the crew's frame reaches), that the material of
+/// The first body of `ids`, on `ground` (or any other the crew's frame reaches), that the material of
 /// `load` would meet as its carry's node goes from `from` to `to` (on `ground`, µm), each body where it stands now: the
 /// same sweep a carry's every step is judged by ([`carry_room::Sweep`]). A body in a place is where `places_at` has it
 /// (#9097); one whose place is not known (its thing away on its own course, a place nothing gives a point for) is left
@@ -41,12 +41,12 @@ pub(super) fn body_in_rise(
     load: &Load,
     [from, to]: [(Vec3, Quat); 2],
     places_at: &carry_room::PlacesAt,
-    counts: &dyn Fn(Id) -> bool,
+    ids: impl Iterator<Item = Id>,
 ) -> R<Option<Id>> {
     let sweep = carry_room::Sweep::new(load, load.held()?, [from, to])
         .ok_or_else(|| refusal("carry-pose", "the load's rise cannot be read"))?;
-    for id in c.ids() {
-        if !counts(id) || carry_room::place_unknown(c, places_at, id) {
+    for id in ids {
+        if carry_room::place_unknown(c, places_at, id) {
             continue;
         }
         if !clear_at(tree, c, ground, &sweep, places_at, id, None) {
@@ -82,6 +82,33 @@ pub(super) fn rise(load: &Load, pose: (Vec3, Quat), floor: i64) -> Option<[(Vec3
     let up = Vec3::new(from.0.x, floor.checked_add(load.carried)?, from.0.z);
     Some([from, (up, from.1)])
 }
+
+/// The bodies near enough to `load`, its middle at `at` on `ground`, for its material to meet one as it rises straight
+/// up: those the index holds, standing or in a place, within half its length and [`ROOM`] on the plan of whichever
+/// floor they are on. Of a crowd farther off none is looked at, so a build that waits costs the same however many the
+/// world holds.
+pub(super) fn near_rise(tree: &Tree, c: &Controller, ground: Id, load: &Load, at: Vec3) -> Vec<Id> {
+    let square = |n: i64| i128::from(n) * i128::from(n);
+    let half = (square(load.half.x) + square(load.half.y) + square(load.half.z)).isqrt();
+    let reach = i64::try_from(half).unwrap_or(i64::MAX).saturating_add(ROOM);
+    let near = c.near();
+    near.peopled()
+        .filter_map(|n| {
+            let here = if n == ground {
+                at
+            } else {
+                crate::swing::into_frame(tree, ground, at, n)?
+            };
+            Some(near.bodies_within(n, [here.x, here.z], reach))
+        })
+        .flatten()
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// More than the widest class's radius and the length of a body lying down, µm. A longer one that is left out is still
+/// met by the lift's own check.
+const ROOM: i64 = 4_000_000;
 
 #[cfg(test)]
 mod tests {
