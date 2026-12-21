@@ -1608,6 +1608,59 @@ fn a_long_beam_slides_past_a_holder_it_never_comes_near() {
     assert!(named.is_empty(), "{named:?}");
 }
 
+/// #9202: the loose parts of places `near` and `far` of the plan `file` both lie west of its site, on `near`'s side, and
+/// the plan lists `near` first. Four who joined fill `far` first, and then everything.
+pub(super) fn far_side_first(file: &str, hash: &str, [near, far]: [&str; 2]) {
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let plan = pinned(&kinds.join(file), hash);
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let b = building(
+        "far-side-first",
+        (file, slots),
+        |_| {},
+        None,
+        |w, stock, _, edit| {
+            let live = served_copy(w).0;
+            let tree = live.tree();
+            let ops = [(near, -1_850), (far, -2_350)].map(|(label, dx)| {
+                let node = tree.node(tree.handle(stock[label]).unwrap()).unwrap();
+                let place = node.place().unwrap();
+                let mut position = place.position;
+                position.x = (testworld::SITE_X + dx) * 1000;
+                Op::Move {
+                    node: Ref::Node(stock[label]),
+                    at: Spot {
+                        slot: None,
+                        position,
+                        orientation: place.orientation,
+                        support: place.support,
+                    },
+                }
+            });
+            edit(&ops);
+        },
+    );
+    let w = &b.w;
+    let from = world_tick(w);
+    let mut order = Vec::new();
+    while order.len() < slots.len() {
+        let live = served_copy(w).0;
+        for (k, (label, _)) in (1..).zip(slots.iter()) {
+            if !order.contains(label) && in_slot(live.tree(), b.site, k).is_some() {
+                order.push(label.clone());
+            }
+        }
+        assert!(
+            world_since(w, from) < Duration::from_secs(300),
+            "filled {order:?}: {:?}",
+            said_on(w, b.parent)
+        );
+        pass(w, Duration::from_millis(500));
+    }
+    let at = |label: &str| order.iter().position(|l| l == label);
+    assert!(at(far) < at(near), "the far side first: {order:?}");
+}
+
 /// The stool in the world, if there is one.
 fn stool_in(w: &Seeded) -> Option<Id> {
     let nodes = served_copy(w).0.tree().to_state().nodes;
