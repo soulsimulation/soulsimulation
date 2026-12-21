@@ -271,13 +271,14 @@ test('#8132: the card table: four sit in, one deals, four cards in turn round th
   assert.deepEqual(c.turns.at(-1).inspect.linked.player, order, 'the players in joining order');
   const { template } = sceneOf(c);
   assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/card_table@1']);
-  // #8219: the hand each holds is the table's own kind, made by its sit-in in a hand and given back by its leave; a hand
+  // #8219: the hand each holds is the table's own kind, made in a hand by its draw and given back by its leave; a hand
   // of cards a creator placed is another kind, kept for ever, which the table neither makes nor takes
-  assert.ok(e.forms.sit_in.effects.some((x) => x.change === 'create' && x.kind === c.holds && x.into === 'actor_hand'), 'sitting in deals a hand of cards into a hand');
-  assert.ok(e.forms.sit_in.needs.some((n) => n.need === 'hand' && n.free === true), 'with both hands full, sitting in is refused with a reason');
+  assert.ok(e.forms[c.draws].effects.some((x) => x.change === 'create' && x.kind === c.holds && x.into === 'actor_hand'), 'the draw puts a hand of cards into a hand');
+  assert.ok(e.forms.sit_in.effects.every((x) => x.change === 'link' || x.change === 'reparent'), 'sitting in takes the seat alone, so four sit in at once (#9210)');
+  assert.ok(e.forms[c.draws].needs.some((n) => n.need === 'hand' && n.free === true), 'with both hands full, the draw is refused with a reason');
   // #8854: every card is in one place: the hand comes out of the pack, and what is left of it goes back first
-  const dealt = e.forms.sit_in.effects.find((x) => x.change === 'create').set.find((x) => x.field === 'cards').to;
-  assert.equal(e.forms.sit_in.effects.find((x) => x.change === 'set' && x.field === 'cards')?.by, -dealt, 'sitting in takes the hand out of the pack');
+  const dealt = e.forms[c.draws].effects.find((x) => x.change === 'create').set.find((x) => x.field === 'cards').to;
+  assert.equal(e.forms[c.draws].effects.find((x) => x.change === 'set' && x.field === 'cards')?.by, -dealt, 'the draw takes the hand out of the pack');
   const out = e.forms.leave.effects, back = out.findIndex((x) => x.change === 'transfer' && x.from?.held === c.holds && x.into === 'this');
   assert.ok(back >= 0 && back < out.findIndex((x) => x.change === 'remove'), 'leaving puts the cards back in the pack before the hand is taken');
   assert.ok(e.forms.leave.effects.some((x) => x.change === 'remove' && x.what?.held === c.holds), 'leaving gives the hand back');

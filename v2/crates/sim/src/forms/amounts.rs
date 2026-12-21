@@ -174,6 +174,17 @@ pub(super) fn of_kind<'m, T>(by_kind: &'m BTreeMap<String, T>, kind: &str) -> Op
     })
 }
 
+/// The thing in slot `slot` of `parent`, once the entries `out` this tick wrote so far are counted (#9210): made, taken or
+/// put there, and not since moved or removed. What a need of the hands is decided on, as the effects themselves are.
+pub fn in_slot_now(tree: &Tree, out: &[Effect], parent: Id, slot: u64) -> Option<Id> {
+    View { tree, out }.occupant(parent, slot)
+}
+
+/// The kind of `node`, one made by the entries `out` included.
+pub fn kind_now(tree: &Tree, out: &[Effect], node: Id) -> Option<Name> {
+    View { tree, out }.kind(node)
+}
+
 /// The tree as of the tick's start, and the entries written since, latest last.
 pub(crate) struct View<'a> {
     pub tree: &'a Tree,
