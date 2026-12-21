@@ -491,7 +491,11 @@ fn a_follower_beside_a_leader_that_keeps_walking_past_a_doorway_catches_it_up() 
         if l.0 == hall && landed.is_none() {
             landed = Some(now);
         }
-        let gap = if f.0 == hall { apart(l.1, f.1) } else { i64::MAX };
+        let gap = if f.0 == hall {
+            apart(l.1, f.1)
+        } else {
+            i64::MAX
+        };
         if caught.is_none() && gap <= 1_500_000 && landed.is_some() {
             caught = Some(now);
         }
