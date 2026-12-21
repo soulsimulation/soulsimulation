@@ -3998,7 +3998,7 @@ impl Assembly {
                             }
                             None => {
                                 // TRIAL: what stops the feed at each place, each answer said once.
-                                static SAID: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
+                                static SAID: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
                                 let t: &Tree = &*tree;
                                 let u = end.1.rotate(Vec3::new(1 << 20, 0, 0)).unwrap();
                                 let l = (i128::from(u.x).pow(2) + i128::from(u.z).pow(2)).isqrt().max(1);
