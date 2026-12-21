@@ -866,6 +866,10 @@ fn r2_walks_among_still_bodies() {
                     still.push(p);
                 }
             }
+            if (case, n) != ("corner", 127) {
+                continue;
+            }
+            eprintln!("STILL {:?} from {from:?} to {to:?}", still.iter().map(|p| (p.x / 1000, p.z / 1000)).collect::<Vec<_>>());
             let mut w = Walk::new(t);
             for (k, p) in still.iter().enumerate() {
                 w.stand(id(2 + k as u64), ground, *p);
