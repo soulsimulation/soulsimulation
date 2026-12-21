@@ -49,6 +49,9 @@ macro_rules! say {
     }};
 }
 
+#[path = "step_out/wide_loose.rs"]
+mod wide_loose;
+
 fn plan(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
 }
