@@ -146,12 +146,11 @@ tests_worldd_files() {
 tests_worldd_long() { tests_worldd_files WORLDD_LONG tests-worldd-long; }
 tests_worldd_slow() { tests_worldd_files WORLDD_SLOW tests-worldd-slow; }
 tests_worldd_edit() {
-  local bad=0
-  step trial-room cargo test -p sim --locked --release --test room_way || bad=1
-  step trial-cost cargo test -p sim --locked --release --test trial_cost -- --nocapture || bad=1
-  step trial-route cargo test -p worldd --release --locked --lib -- engine::route a_place_with_no_way a_place_passed_over || bad=1
-  SERVED_ECHO=1 step trial-joist cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture variant_4_the_stock || bad=1
-  SERVED_ECHO=1 step trial-member cargo test -p worldd --release --locked --test edit_served -- member || bad=1
+  local bad=0 at
+  for at in 300:0 300:1 300:2 200:0 200:1 200:2 200:3; do
+    echo "LAYOUT $at"
+    OFF_MM=${at%:*} OFF_SHIFT=${at#*:} step "trial-off-$at" cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture variant_5_every || bad=1
+  done
   return $bad
 }
 # The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
