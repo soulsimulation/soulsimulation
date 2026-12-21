@@ -115,7 +115,7 @@ export function entityWithLook(base: string, look: string): string {
 /** One body of the v2 catalogue (`souls/bodies/1`, v2/tools/import-body/presets.ts Entry): its hash and the old page's
  *  record of the same body (`legacy[0]`, a BODY-v1 RenderBody). */
 export type BodyResource = readonly [string, number, number?];
-export type CatalogueBody = { hash: string; legacy?: unknown[]; entry?: string; entryHash?: string; resources?: readonly BodyResource[] };
+export type CatalogueBody = { hash: string; /** Its size class (`replica::kinds::sizes`). */ size?: string; legacy?: unknown[]; entry?: string; entryHash?: string; resources?: readonly BodyResource[] };
 
 /** Read only hash-verified companion metadata. Missing/ambiguous slots stay unknown. */
 export function bodyResources(value: unknown): readonly BodyResource[] | undefined {
