@@ -2,7 +2,8 @@
 //! feet takes one, for the move record a climb is published with (`replica::moves::HoldLine`), as a climb into a
 //! place is ([`crate::slots::holds`], whose `contacts` and `holding` work it out here too). No code here names a kind.
 //!
-//! - **Where the rungs are.** Where the ladder's entry says (`geometry.ladders` `holds_mm`, the row's last item). With
+//! - **Where the rungs are.** The ladder's saved holds, or, if the field is missing, those of a unique matching
+//!   ladder in its entry ([`KindHolds`]). With
 //!   none given, the first is [`FIRST_RUNG`] up the ladder and the next each [`RUNG`] on, on its face.
 //! - **The body's line.** A face's rungs are climbed straight up at the ladder's foot, in front of the face; a ladder
 //!   that leans is climbed along its slope. Either way the feet reach a rung when the body is at its height on the
@@ -95,6 +96,12 @@ fn nearest(line: &[Vec3], to: &[i64], p: Vec3) -> i64 {
         .min()
         .map_or(0, |(_, d)| d)
 }
+
+/// The holds the kind of the thing that ladder link `link` is of gives it now, µm, in the ladder's own frame: none where
+/// it gives none, or where the ladder is not its kind's. A row is written when its thing is placed, and the kind's text
+/// can change after it (#9283), so the world says this from its entries whenever a climb begins
+/// ([`crate::walk::town::Town::kind_holds`]).
+pub type KindHolds = dyn Fn(&replica::tree::Tree, Id) -> Option<Vec<Vec3>> + Send + Sync;
 
 impl Climb {
     fn up(&self) -> bool {

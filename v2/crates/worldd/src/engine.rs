@@ -3266,6 +3266,16 @@ impl Engine {
         })
     }
 
+    /// #9283: the holds a ladder's kind gives it, as the world's entries give them whenever it is asked
+    /// ([`crate::edit_places::holds_of`]).
+    pub fn kind_holds(&self) -> Arc<sim::links::climb::KindHolds> {
+        let handle = Arc::clone(&self.seat_entries);
+        Arc::new(move |t: &Tree, link| {
+            let entries = Arc::clone(&handle.read().unwrap_or_else(|e| e.into_inner()));
+            crate::edit_places::holds_of(t, &entries, link)
+        })
+    }
+
     /// The entries [`Engine::slot_points`] reads now: the same allocation until a definition changes them.
     pub(crate) fn place_entries(&self) -> Arc<Json> {
         Arc::clone(&self.seat_entries.read().unwrap_or_else(|e| e.into_inner()))

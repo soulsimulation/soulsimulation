@@ -333,7 +333,9 @@ reach; a hand whose point leaves the band moves to one in it, and lets go when n
 line with no grips the hands are free; `[at, limb]` lets go),
 so the page puts hands and feet where the world says. A ladder link is climbed the same way (#5563, `links::climb`,
 `worldd::climbs`): the tick a body steps onto it, the record `souls:climb` is written with the ladder's rungs as the
-line (its entry's `holds_mm`; else 250 mm up it and then each 350 mm), the foot of the ladder first and the landing last,
+line. A saved row uses its recorded holds. Only a missing field can take the current entry's `holds_mm`, and only
+from one matching ladder (#9283). An empty list keeps the default spacing of 250 mm up and then each 350 mm.
+The foot comes first and the landing last,
 and the contacts for the whole way, since the world carries the body at one speed. It is written again only when that
 turns out otherwise: held up (every limb stays on its rung), going on, or off the ladder before it lands (the same
 start, cut short, every limb let go). Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is
