@@ -18,6 +18,12 @@
 //! - **Words.** `souls:carry-track` with `souls:raise` or `souls:lower` at the start (a raise turned back says
 //!   `souls:lower` with why), `souls:raised` or `souls:lowered` at the end; `souls:carry-grips` in the phase
 //!   `souls:raise` or `souls:lower`, then `souls:held` or `souls:released`.
+//! - **A raise given up** ([`RAISE_GIVEN_UP`], #9144): its ticks failed [`WAIT`] times in a row. It is said, and the
+//!   part is lowered from where it is, as a restart lowers it: by itself, toward where it lay, said `souls:lower` why
+//!   the raise was given up, then `souls:lowered` and let go. Where a body (not of its crew) stands on the ground it
+//!   would lie on, it is not lowered: it stops held where it leans ([`RAISE_HELD`] why [`LOWER_BLOCKED`], naming that
+//!   body), and its crew's next `part:lower` lays it down once the ground is clear, or is refused naming who is still
+//!   there. A lowering whose own ticks fail stops held the same way. Its holds are let go only once it lies.
 //! - **A restart part way.** A raise is not stored. A world started again finds a part riding its crew's slot unturned
 //!   at its foot, the node turned off the upright ([`Raise::resume`]), and lowers it from where it is on the same
 //!   track, by itself, until it lies; then it is put down and let go. It is never left leaning. A part at its foot
@@ -75,6 +81,13 @@ pub const MAP_BUSY: &str = "raise.map-busy";
 /// [`TICKS_FAILED`]) before its holds are let go, the part where its last sample had it.
 pub const RAISE_GIVEN_UP: &str = "souls:raise-given-up";
 const TICKS_FAILED: &str = "souls:raise-ticks-failed";
+/// #9144: why a part given up stops held where it leans: a body stands where it would lie (named in field 7), or its
+/// lowering's own ticks fail too.
+pub const LOWER_BLOCKED: &str = "souls:lower-blocked";
+/// #9144: a lowering asked of a part given up that a body still stands under; and a raise asked of one (it is only
+/// laid down).
+pub const LOWER_BLOCKED_REFUSAL: &str = "raise.lower-blocked";
+pub const GIVEN_UP_REFUSAL: &str = "raise.given-up";
 const BUSY_WORD: &str = "souls:map-busy";
 /// How near its end the lifter's walk has to come for the part to finish its turn, µm.
 const NEAR: i64 = 60_000;
@@ -318,6 +331,8 @@ pub struct Raising {
     slide: Option<((Vec3, Quat), (Vec3, Quat), Micros, Micros)>,
     /// Stopped held, its end not committed in the world's seat wait (FOR-FABLE 15): it waits for its crew to ask again.
     parked: bool,
+    /// #9144: given up (its ticks failed): it is only laid down from here, never raised.
+    given_up: bool,
 }
 
 /// A raise into a slot turned back after (or on) its slide (review of #5268): its geometry taken again from where the
@@ -343,6 +358,47 @@ fn unslide(ra: &mut Raising, now: Micros) {
         }
         Err(e) => eprintln!("worldd: a slid raise's way down was not found: {e}"),
     }
+}
+
+/// #9144: a body, not of the crew, standing on the part's ground where the part would lie once lowered (within its
+/// lying outline on the plan, widened by the body's own radius): a part given up is not laid down onto it.
+fn in_the_way(c: &Controller, ra: &Raising) -> Option<Id> {
+    let (foot, lie) = ra.geo.node(ra.geo.spec.height).ok()?;
+    let along = lie.rotate(Vec3::new(0, M, 0)).ok()?;
+    let across = lie.rotate(Vec3::new(M, 0, 0)).ok()?;
+    let on = |v: Vec3, d: (i64, i64)| {
+        (i128::from(v.x) * i128::from(d.0) + i128::from(v.z) * i128::from(d.1)) / i128::from(M)
+    };
+    c.ids()
+        .filter(|b| *b != ra.lifter && *b != ra.footer)
+        .find(|b| {
+            let Ok((g, at)) = stands(c, *b) else {
+                return false;
+            };
+            let d = (at.x - foot.x, at.z - foot.z);
+            let r = i128::from(class_radius(c, *b)) * 1000;
+            let (l, w) = (on(along, d), on(across, d));
+            g == ra.ground
+                && l >= -r
+                && l <= i128::from(ra.geo.spec.height) + r
+                && w.abs() <= i128::from(ra.geo.spec.half_width) + r
+        })
+}
+
+/// #9144: the refusal of a lowering asked of part given up that `body` still stands under.
+fn lower_blocked(ra: &Raising, activity: Id, body: Id) -> Refusal {
+    refusal(
+        LOWER_BLOCKED_REFUSAL,
+        format!(
+            "{} stands held where it leans: its raise was given up, and laid down it would lie where {} stands; \
+             next: {} moves clear, then part lower {} {}",
+            show(ra.part),
+            show(body),
+            show(body),
+            show(activity),
+            show(ra.part)
+        ),
+    )
 }
 
 impl Raising {
@@ -581,6 +637,7 @@ impl Engine {
             into,
             slide: None,
             parked: false,
+            given_up: false,
         };
         // Each reaches its hold from where it stands, or is named.
         out_of_reach(&ra.carriers(lf, ff)?, ra.geo.node(ra.r)?)?;
@@ -918,6 +975,7 @@ impl Engine {
             into: None,
             slide: None,
             parked: false,
+            given_up: false,
         };
         self.turned_back(tree, activity, &mut ra, "souls:world-restarted", now);
         self.raising.insert(activity, ra);
@@ -995,6 +1053,23 @@ impl Engine {
                         format!("{}'s holders are not on its ground", show(ra.part)),
                     ));
                 }
+            }
+        }
+        // #9144: a part given up is only laid down, and only onto clear ground.
+        if let Some(ra) = self.raising.get(&activity).filter(|ra| ra.given_up) {
+            if up {
+                return Err(refusal(
+                    GIVEN_UP_REFUSAL,
+                    format!(
+                        "{}'s raise was given up; it is only laid down now; next: part lower {} {}",
+                        show(ra.part),
+                        show(activity),
+                        show(ra.part)
+                    ),
+                ));
+            }
+            if let Some(body) = in_the_way(c, ra) {
+                return Err(lower_blocked(ra, activity, body));
             }
         }
         let Some(mut ra) = self.raising.remove(&activity) else {
@@ -1133,6 +1208,70 @@ impl Engine {
     pub(super) fn raise_waits(&mut self, activity: Id) {
         if let Some(ra) = self.raising.get_mut(&activity) {
             ra.waited.clear();
+        }
+    }
+
+    /// Crew `activity`'s raise given up, its ticks failing (#9144, the module's notes): said [`RAISE_GIVEN_UP`]; then
+    /// lowered by itself from where it is, as a restart lowers it, unless a body stands where it would lie or it was
+    /// already on its way down: then it stops held where it is, its holds kept, said [`RAISE_HELD`] why
+    /// [`LOWER_BLOCKED`] (naming the body).
+    fn give_up(
+        &mut self,
+        tree: &mut Tree,
+        c: &Controller,
+        activity: Id,
+        ra: &mut Raising,
+        now: Micros,
+    ) {
+        let word = self.member_recovery_word(tree, activity, ra.lifter, now);
+        self.activities.next = tree.next();
+        if let Err(e) = self.activities.carry_track(
+            tree,
+            activity,
+            ra.part,
+            RAISE_GIVEN_UP,
+            (ra.since, now),
+            Some(TICKS_FAILED),
+            word,
+        ) {
+            eprintln!("worldd: a given-up raise was not said: {e}");
+        }
+        ra.failed = 0;
+        let in_way = in_the_way(c, ra);
+        if in_way.is_none() && !ra.given_up {
+            ra.given_up = true;
+            ra.up = false;
+            ra.settling = false;
+            // Nobody is walked: the part goes down by itself, as after a restart.
+            ra.walking = true;
+            ra.driven = true;
+            ra.still = 0;
+            unslide(ra, now);
+            self.turned_back(tree, activity, ra, TICKS_FAILED, now);
+            return;
+        }
+        // Held where it is: its crew's hands stay on it, and its next lowering is theirs to ask.
+        ra.given_up = true;
+        ra.parked = true;
+        ra.waited.clear();
+        if let Some(body) = in_way {
+            eprintln!(
+                "worldd: {} was not laid down: {} stands where it would lie",
+                show(ra.part),
+                show(body)
+            );
+        }
+        self.activities.next = tree.next();
+        if let Err(e) = self.activities.carry_track_naming(
+            tree,
+            activity,
+            ra.part,
+            RAISE_HELD,
+            (ra.since, now),
+            (Some(LOWER_BLOCKED), in_way),
+            word,
+        ) {
+            eprintln!("worldd: a given-up raise held was not said: {e}");
         }
     }
 
@@ -1330,41 +1469,16 @@ impl Engine {
                     Err(e) => {
                         eprintln!("worldd: a raise's tick was not written: {e}");
                         ra.failed += 1;
-                        // Given up after WAIT ticks in a row: its crew is let go and may leave; the part stays
-                        // where its last sample had it, and the failure stays in the log.
+                        // Given up after WAIT ticks in a row (#9144): said, and the part lowered from where it is
+                        // as a restart lowers it; never left leaning with nobody holding it. The failure stays in the log.
                         if ra.failed > WAIT {
                             eprintln!(
                                 "worldd: {}'s raise was given up: its ticks fail",
                                 show(activity)
                             );
-                            let word = self.member_recovery_word(tree, activity, ra.lifter, now);
-                            self.activities.next = tree.next();
-                            if let Err(e) = self.activities.carry_track(
-                                tree,
-                                activity,
-                                ra.part,
-                                RAISE_GIVEN_UP,
-                                (ra.since, now),
-                                Some(TICKS_FAILED),
-                                word,
-                            ) {
-                                eprintln!("worldd: a given-up raise was not said: {e}");
-                            }
-                            if let Err(e) = regrip(
-                                &mut self.activities,
-                                tree,
-                                activity,
-                                grips::RELEASED,
-                                None,
-                                word,
-                            ) {
-                                eprintln!("worldd: a given-up raise's holds were not let go: {e}");
-                            }
-                            if let Some(asm) = self.asm.as_mut() {
-                                asm.ended(activity);
-                            }
+                            self.give_up(tree, c, activity, &mut ra, now);
                         }
-                        ra.failed > WAIT
+                        false
                     }
                 },
                 // A take whose commit never came back: nothing was taken as far as the world knows; given up.
@@ -1406,6 +1520,13 @@ impl Engine {
         ra: &mut Raising,
         now: Micros,
     ) -> R<bool> {
+        #[cfg(debug_assertions)]
+        if ra.up && ra.r < test_fails_below() {
+            return Err(refusal(
+                "test-raise-tick-fails",
+                "WORLDD_TEST_RAISE_FAILS_BELOW_MM",
+            ));
+        }
         let ground = ra.ground;
         let on = |c: &Controller, b: Id| {
             stands(c, b)
@@ -1714,6 +1835,20 @@ impl Engine {
         }
         Ok(false)
     }
+}
+
+/// #9144: a debug build's failing raise, as the seat delay and the part barrier are a debug build's (`serve.rs`): with
+/// `$WORLDD_TEST_RAISE_FAILS_BELOW_MM` set, every tick of a part on its way up fails, writing nothing, once its lifter is
+/// nearer its base than that many mm, so a test can drive a raise given up part way. Unset, no tick fails.
+#[cfg(debug_assertions)]
+fn test_fails_below() -> i64 {
+    static BELOW: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *BELOW.get_or_init(|| {
+        std::env::var("WORLDD_TEST_RAISE_FAILS_BELOW_MM")
+            .ok()
+            .and_then(|s| s.parse::<i64>().ok())
+            .map_or(i64::MIN, |mm| mm.saturating_mul(1000))
+    })
 }
 
 /// `raise.not-at-slot`'s words for a part whose foot is `off` µm from slot `k` of `bay` and turned `cos` thousandths
