@@ -1922,7 +1922,10 @@ fn join_place(c: &Controller, slots: &Slots, body: Id) -> Option<(Id, [i64; 2])>
 
 /// How far apart two points of one floor are on the plan (x, z µm).
 fn plan_gap(a: [i64; 2], b: [i64; 2]) -> i128 {
-    let (dx, dz) = (i128::from(b[0]) - i128::from(a[0]), i128::from(b[1]) - i128::from(a[1]));
+    let (dx, dz) = (
+        i128::from(b[0]) - i128::from(a[0]),
+        i128::from(b[1]) - i128::from(a[1]),
+    );
     (dx * dx + dz * dz).isqrt()
 }
 
@@ -2047,7 +2050,8 @@ impl WorkSite {
             let r = most / 8 * k;
             WAYS.iter().find_map(|(cos, sin)| {
                 let (x, z) = (way.0 * cos - way.1 * sin, way.0 * sin + way.1 * cos);
-                let off = |u: i64| i64::try_from(i128::from(u) * i128::from(r) / 1_000_000_000).ok();
+                let off =
+                    |u: i64| i64::try_from(i128::from(u) * i128::from(r) / 1_000_000_000).ok();
                 let p = Vec3::new(
                     near.x.checked_add(off(x)?)?,
                     level,

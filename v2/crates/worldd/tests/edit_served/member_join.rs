@@ -107,10 +107,7 @@ fn joined_from_the_site(tag: &str, file: &str, hash: &str) {
     assert_eq!(got.kind, 1, "a join from beside the site: {got:?}");
     let beside = body_at(&w, body_of(&w, hands[1].soul));
     assert!(from_site(beside) <= MOST, "{beside:?}");
-    assert!(
-        flat(beside, opener) > MOST,
-        "{beside:?}, opener {opener:?}"
-    );
+    assert!(flat(beside, opener) > MOST, "{beside:?}, opener {opener:?}");
 
     // 2: one far from both is refused, with a point beside the site to stand at; from there it joins and is given work.
     let got = hands[2].act("activity:join", build, BTreeMap::new());
