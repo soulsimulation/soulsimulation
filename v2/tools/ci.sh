@@ -157,9 +157,9 @@ tests_worldd_nightly() { # TRIAL BRANCH ONLY: never merged
   cp crates/worldd/src/steps.rs /tmp/fixed.rs
   python3 - <<'P'
 p='crates/worldd/src/steps.rs'; s=open(p).read()
-a="        use sim::activity::{Tested, carry};\n        let c = &b.runner.controller;\n        let hands"
+a="            why.name == replica::edit::BURIES,\n            self.carries.get(&crew),"
 assert s.count(a)==1
-open(p,'w').write(s.replace(a,"        if !self.carries.is_empty() {\n            return Err(why);\n        }\n"+a))
+open(p,'w').write(s.replace(a,a.replace("BURIES,","BURIES && self.carries.is_empty(),")))
 P
   echo "== without the change"
   cargo test -p worldd --locked --test edit_served -- i9197 --nocapture 2>&1 | grep -aE "$F" -A2 | grep -av ' track at ' | cut -c1-700 || true
