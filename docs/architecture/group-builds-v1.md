@@ -44,6 +44,10 @@ leader cannot walk its lifted part on says so on the build within 10 s, and afte
 and passes its place over. A walk held up is asked again from where the crew stands; when that is the same walk, held up by what
 does not leave by itself (a seated part, another floor, one of the crew), it is given up; held up by a body that is not of the crew, the crew holds up to 10 s and walks on
 once that body has gone by.
+A lift that has begun and that a body then holds says whose body it is after 5 s, and is counted as a refused put is
+(#9219): after a minute the world ends the lift, the part goes back down where it was taken up, its place is passed over
+until that body has moved, and the build goes on elsewhere. While someone stands where it would come down, the crew
+holds it and the build names them. An ordinary carry says whom its lift waits for and keeps its part.
 The exact policy boundary, affected files and estimate must amend the task before implementation; this contract
 prescribes no new policy field or API.
 
@@ -61,6 +65,12 @@ that is refused keeps the part held and is the wait until it is safe. A put that
 counted with the others. Another cause starts its own time again, but all of them together last at most 60 s from when
 the part last came nearer its place. A put whose time is up is asked once more before the place is passed over. One wait
 has no such end: a member who has not yet come to its place.
+
+A member kept off its working place by a body standing there or in the way is such a wait too, and nobody joins again
+for it (#9185). The build names that body, does what needs another working place, and tries this one again once the body
+has moved, or a minute on when it has nothing else to do. Where the ground itself leads nowhere, for a chair as well as
+a wall, it is said once, and tried again only once the ground there has changed, a Soul named as sitting there
+has moved, or a member joins or leaves.
 
 Check which turn paths ordinary commands and construction can reach. The turn guards in #7881
 and the joint crew and load step in #7886 cover specific failures from #5851 and #6300. Keep the

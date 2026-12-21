@@ -257,7 +257,7 @@ change its ground), and a form's approach to a thing in a slot walks to the slot
 **Aimed moves** (0.134 B1). A move that touches nothing says so with the effector `aim` (`{1: 4}`): a point, a wave, a
 nod, a bow and a look aim at their target instead of reaching it. An aimed move that takes one hand takes the free hand
 on its target's side (P4e, `Reach::side`): worldd compares the body's forward (its facing turning +x; in a slot, the
-thing's +z, the way its seat faces) with the line to the thing it aims at; within about 10° of straight ahead or behind,
+thing's +z turned by the slot's own yaw, the way it faces) with the line to the thing it aims at; within about 10° of straight ahead or behind,
 for a body in a slot of a thing whose entry has a `ride` (a thing with only a `vehicle` is not excluded), or when a
 running move holds that hand (a thing carried in it does not), it takes the first free hand as before. A one-hand move
 that reaches with its hand (`hand`) and whose content names a hand as its `contact` (a handshake, a high five and a
@@ -331,7 +331,12 @@ hold as the feet reach it, never a grip; a hand on the highest free hold or grip
 point (scaled the same way), two hands sharing a grip when no free point is in
 reach; a hand whose point leaves the band moves to one in it, and lets go when none is in it, so near the top of a
 line with no grips the hands are free; `[at, limb]` lets go),
-so the page puts hands and feet where the world says. Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is
+so the page puts hands and feet where the world says. A ladder link is climbed the same way (#5563, `links::climb`,
+`worldd::climbs`): the tick a body steps onto it, the record `souls:climb` is written with the ladder's rungs as the
+line (its entry's `holds_mm`; else 250 mm up it and then each 350 mm), the foot of the ladder first and the landing last,
+and the contacts for the whole way, since the world carries the body at one speed. It is written again only when that
+turns out otherwise: held up (every limb stays on its rung), going on, or off the ladder before it lands (the same
+start, cut short, every limb let go). Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is
 refused `thing-occupied`, a god edit refused). A restart that finds a body on a line of holds, part-way up or down
 it (`Slots::line_at`), carries it down each hold below it to the foot (`Slots::resume_on_holds`, from `Bodies::begin`),
 never straight down through the thing; its `souls:restarted` entry, `resume-holds`, carries the line and the contacts
@@ -342,12 +347,13 @@ contacts, and it comes down the holds, `resume-holds` again, on the first tick t
 standing to a place more than 35 mm above it (`slots::RESUME_ABOVE`) rises with its glide to the place's height, and
 the move's start-up, so its contact and the hand-in, lasts at least `slots::climb_glide` (2.05 s for 940 mm), so no
 tick lifts it more than 35 mm; a hand-in cut part-way up glides it back down as slowly. A sit (not a lie) turns the body the way the seat
-faces at its start (the seat's +z, toward its stand point: a body faces along its own +x, so its facing is the
-seat's turned a quarter, `PlaceAt::sat_facing`), a form's walk to a sit ends with the body's back to the seat, and a
-body stood up from a sit faces that way too. Entries give no facing per slot, so every seat of a thing faces the
-thing's +z: right for a chair, an armchair, a bench, a pew or a theatre row, wrong for a seat whose stand point is on
-another side (a picnic table's far seats, a chess table's, logs round a fire, amphitheatre steps); a facing per slot
-is its own task. A sit cut before contact (a walk took its legs) glides the body back to where its glide began.
+faces at its start (a body faces along its own +x, so its facing is the seat's turned a quarter,
+`PlaceAt::sat_facing`), a form's walk to a sit ends with the body's back to the seat, and a body stood up from a sit
+faces that way too. A seat faces its thing's +z turned by the slot's own `yaw_mdeg` (`PlaceAt::front`, #9310), read from
+the slots field the thing carries, else from its entry (`replica::kinds::defined::slot_yaw`): the row the page faces a
+sitter by. So a seat on another side of its thing (a card table's far seats, a drummer's stool) names the turn that
+faces it in. The turn is the front's alone: the stand point and a slot's other places stay in the thing's axes, and a
+body in a slot is held in those axes too, its pose without the slot's turn, which the page adds. A sit cut before contact (a walk took its legs) glides the body back to where its glide began.
 Each sit, lie and rise is written as a `souls:form-move` record (the move, the seat's thing as its target, its start
 and phase ends), and again with how it ended when it is cut short, so a viewer plays its clip over the world's time.
 
@@ -387,7 +393,7 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   queue's head is not offered its freed seat while its sit would be refused for its way (the head before it just
   risen onto the stand point): it waits at the head of its line, legs held, logs `souls:order-waits` with that refusal
   (its name as `souls:place-way-taken` or `souls:place-way-crossing`: before #9020 the bare name was refused by the
-  world, and the entry and its make-way were never written) when the reason changes (its last reason, for its agent), and is offered the seat once the way is clear
+  world, and the entry and its make-way were never written) when the reason changes (its last reason, for the log), and is offered the seat once the way is clear
   (`Slots::way_refused`). That entry and the head's `souls:order-take` are public and logged, so where the thing is a
   closed container or in one they name it nowhere, by the make-way's rule: field 2 is left out of both, and the wait's
   words begin with who is in the way (#9020). The order's own record (`souls:order`), which a restart reads the order
@@ -400,7 +406,9 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
 - **Who is sent an order's entries (#9143).** An order's record, its place in a line, its offer and its end
   (`sim::orders::TO_ITS_SOUL`) are written on its body, change nothing and name the order, not a body, in field 1.
   The view tier sends these to that body's own Soul and to no other, however near (`worldd::views::subscription`,
-  rule 2): what a Soul asked for and waits for is its own affair. They stay in the public log where their audience
+  rules 2 and 5): what a Soul asked for and waits for is its own affair. They go in the queue of things addressed to
+  one Soul, so they arrive once at every level of its view, a crowd's lowered one included (#9271), and name a thing in
+  a closed container only where that container shows it to this Soul. They stay in the public log where their audience
   is everyone. An order's inputs and waits are in the log only. A make-way names the body it asks and goes to
   those near, as before.
 - **A line for a role (#9143).** `souls:queue` also waits for a role that is full: parameter 1 is then an act the

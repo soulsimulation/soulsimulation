@@ -381,6 +381,8 @@ pub struct Bodies {
     /// Where each body crossing a link was last written in a tick's record (FOR-FABLE 8): `logged` keeps where it
     /// last stood, for a restart.
     crossed: BTreeMap<Id, Pose>,
+    /// The climb each body on a ladder is published with (#5563, [`crate::climbs`]).
+    climbs: crate::climbs::Climbs,
     /// Each body's motion as the world last wrote it to its node ([`Bodies::motion`]); read from the tree when absent.
     shown: BTreeMap<Id, Shown>,
     /// Actual pre-step endpoints of rest-to-motion transitions not yet published. A catch-up may contain several.
@@ -755,6 +757,7 @@ impl Bodies {
             away_of: BTreeMap::new(),
             logged: BTreeMap::new(),
             crossed: BTreeMap::new(),
+            climbs: Default::default(),
             shown: BTreeMap::new(),
             motion_starts: BTreeMap::new(),
             hearing: Hearing::new(),
@@ -3470,6 +3473,11 @@ impl Bodies {
             self.keep_in_place();
             let rungs = self.unstuck.after(&mut self.runner, &mut self.town);
             self.wind_log.extend(rungs);
+            // A body on a ladder link: its line of holds, once as it steps on (#5563).
+            let climbed = self.climbs.after(&self.runner, &self.town);
+            let at = self.runner.now;
+            self.wind_log
+                .extend(climbed.iter().map(|r| seat_move(at, r.body, r)));
             // Every body in a seat move, with its seat: its reach for the next tick's phase timers.
             let mut seated: Vec<(Id, Id, Id)> = self
                 .live
@@ -4517,7 +4525,7 @@ impl Bodies {
             .filter(|n| n.parent() == Some(at.floor))
             .and_then(|n| n.place())
             .map_or(at.point, |p| p.position);
-        let f = at.facing.rotate(Vec3::new(0, 0, 1_000_000)).ok()?;
+        let f = at.front().ok()?;
         Some(StepBack {
             floor: at.floor,
             centre,
@@ -4723,7 +4731,7 @@ pub enum Cut {
     Finishing,
 }
 
-/// A bare sit, lie or rise of `body` as a record for viewers (P4d D6): the `souls:form-move` event a form's move
+/// A bare sit, lie or rise of `body`, or its climb of a ladder link (#5563), as a record for viewers (P4d D6): the `souls:form-move` event a form's move
 /// writes, with the body (2) and the move's record `r` (3), its target the seat's thing; the world's, to everyone.
 fn seat_move(at: Micros, body: Id, r: &replica::moves::MoveRecord) -> Effect {
     use replica::effects::{Body, Cause, Envelope, Event, Rest};

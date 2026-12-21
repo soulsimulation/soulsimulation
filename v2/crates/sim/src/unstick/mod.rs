@@ -1655,11 +1655,6 @@ impl Ladder {
             if w.carried && !carried {
                 w.leg += 1;
             }
-            // Boarding a link is progress as a new leg is: one held on its line from the first step (#9112) has the
-            // whole ladder ahead of it, not what its walk to the link left.
-            if !w.carried && carried {
-                self.clocks.remove(&who);
-            }
             w.carried = carried;
             // A carry taken in turns held at its end, its landing taken, climbs as any walker held (#6263): the bodies
             // standing where it lands are asked to make way, and at END its order ends and it is carried back or set

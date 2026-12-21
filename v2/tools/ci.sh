@@ -5,8 +5,9 @@
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-slow,
-# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-slots, wasm, client, facts-sim-0 to -1, facts-worldd-0 to -6, facts-tools or crowd-gate (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, crowd-gate and the facts legs only in
-# the daily and manual full runs). No argument
+# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-slots, wasm, client, speed-bars, facts-sim-0 to -1, facts-worldd-0 to -6,
+# facts-tools or crowd-gate (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, speed-bars, crowd-gate and
+# the facts legs only in the daily and manual full runs). No argument
 # (or `all`) runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
 # about a minute, so a three-second rule never costs a CI run (docs/testing.md#pre-push-quick-check).
@@ -14,7 +15,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules: rust leg; hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-slots | wasm | client | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | crowd-gate | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-slots | wasm | client | speed-bars | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | crowd-gate | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 step() {
@@ -290,6 +291,20 @@ tests_facts() {
   [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || echo "$line" >>"$GITHUB_STEP_SUMMARY"
   [[ -z $failing ]] || return 1
   [[ $ran == "$n" ]] || { echo "v2: facts-$crate: $n tests chosen, $ran ran" >&2; return 1; }
+}
+
+# A hundred walkers change places over one stair, a hundred seeds (#9251), on the worldd-nightly leg (about 5 minutes;
+# the crowd gate's leg has no room for it): one line of totals in the run's summary. The leg fails for it only after
+# its other tests have run.
+stair_seeds() {
+  local log rc=0
+  log=$(mktemp)
+  step stair-seeds bash -c 'set -o pipefail
+    cargo test -p sim --release --locked --test turns -- --ignored --exact i9251_a_hundred_seeds_of_the_stair --nocapture 2>&1 | tee "$1"' _ "$log" || rc=1
+  grep -q "^test result: ok\. 1 passed; 0 failed;" "$log" || rc=1
+  if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then grep -a "^stair, a hundred seeds:" "$log" >>"$GITHUB_STEP_SUMMARY" || rc=1; fi
+  rm -f "$log"
+  return $rc
 }
 
 # The crowd gate (#8114; docs/testing.md#crowd-gate), daily and manual full runs only, on a leg of its own: with one
@@ -626,6 +641,8 @@ step hatch-three-hosts bash -c 'node web/src/hatch/hatch.node.mjs && node web/sr
 # the nightly tests (tests_worldd_nightly) and the speed bars.
 full=
 [[ "${GITHUB_EVENT_NAME:-}" == schedule || "${V2_FULL:-}" == 1 ]] && full=1
+# On a leg of its own (speed-bars): their release build of the tests takes 11 to 15 minutes, which on the client leg ran
+# into its 45-minute limit.
 speed_bars() {
   # The speed bars: the wall-clock bounds the tests above print but do not assert (a loaded runner misses them with
   # no fault in the code), asserted here with V2_SPEED_BARS=1, Rust in release. Printed; a miss warns, never fails.
@@ -681,7 +698,9 @@ if on worldd; then tests_worldd; tests_worldd_disk; fi
 if on worldd-long; then tests_worldd_long; fi
 if on worldd-slow; then tests_worldd_slow; fi
 for k in 0 1; do if on "worldd-edit-$k"; then tests_worldd_edit "$k"; fi; done
+if on worldd-nightly && [[ -n $full ]]; then stair_seeds || stair_failed=1; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
+[[ -z ${stair_failed:-} ]] || { echo "ci.sh: the stair's hundred seeds are under their bar (#9251)" >&2; exit 1; }
 if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
 for k in 0 1; do if on "facts-sim-$k" && [[ -n $full ]]; then tests_facts sim "$k/2" --release; fi; done
@@ -709,5 +728,5 @@ if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served
   [[ -z $full ]] || search_score
-  [[ -z $full ]] || speed_bars
 fi
+if on speed-bars && [[ -n $full ]]; then speed_bars; fi

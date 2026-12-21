@@ -667,6 +667,33 @@ fn passed_over(w: &Seeded, name: &str) -> Option<String> {
         .rfind(|words| words.contains("is passed over"))
 }
 
+/// #9201: a body that is not of the crew stands beside where the crew's walk ends, so that the leader comes no nearer.
+/// The crew says so after 10 s with its sheet held; after 30 s the world sets the sheet down once and passes its place
+/// over until the body named has moved, which nobody makes it do. (That the sheet is seated afterwards is not asserted.)
+#[test]
+fn i9201_a_body_by_the_end_of_a_crews_walk_is_named_and_its_place_passed_over() {
+    let (mut y, site, stock, _) = prepared("i9201-end", "s1", 4_700, S1_Z, 2, None, false);
+    y.walk(&[(2, (2_369, -1_112))], "Soul 3 beside where the walk ends");
+    let three = body_of(&y.w, y.w.souls[2]);
+    let stood = body_at(&y.w, three);
+    join(&mut y, site, &[0, 1], 2);
+    until(&y.w, || reason(&y.w, "member.crew-held-up").is_some());
+    let (_, said) = reason(&y.w, "member.crew-held-up").unwrap();
+    assert!(said.contains("has come no nearer for 10 s"), "{said}");
+    assert!(!phase(&y.w, stock, "souls:set-down"), "still held");
+    until(&y.w, || passed_over(&y.w, "member.crew-held-up").is_some());
+    let words = passed_over(&y.w, "member.crew-held-up").unwrap();
+    let who = replica::world_model::show(three);
+    assert!(
+        words.contains(&format!("is passed over until {who} has moved")),
+        "{words}"
+    );
+    assert!(words.contains("has come no nearer for 30 s"), "{words}");
+    assert!(phase(&y.w, stock, "souls:set-down"));
+    until(&y.w, || where_is(&y.w, stock).0 == Some(y.w.ground));
+    assert_eq!(body_at(&y.w, three), stood, "nobody moves it");
+}
+
 /// #8774: a joined member who idles on the loose sheet its build is about to take is walked off it, with no command of
 /// its own, and the build takes the sheet and seats it. The take alone is refused `part.stood-on`: the build would
 /// wait for one who was told to decide nothing.
@@ -792,6 +819,83 @@ fn i9201_a_body_that_stays_in_a_crews_way_has_the_sheet_set_down_after_10_s() {
     let who = replica::world_model::show(three);
     assert!(words.contains(&format!("in its way: {who}")), "{words}");
     assert_eq!(body_at(&y.w, three), stood, "nobody moves it");
+}
+
+/// #9242: a body of no build stands where the sheet's second carrier has to come, or half a metre to either side of
+/// it, and stays. The leader is at its place, so no walk of its own is counted; the build still says within 10 s that
+/// it waits and names who stands there. Within a minute the sheet is down or in its place, or, where the body stands
+/// under it, the build says that this is why it cannot go down; and once the body has gone the crew goes on.
+#[test]
+fn i9242_a_body_where_the_other_carrier_has_to_come_is_named_and_the_sheet_is_not_held_for_ever() {
+    for (tag, dz) in [("there", 0), ("south", 500), ("north", -500)] {
+        let tag = format!("i9242-{tag}");
+        let (mut y, site, stock, _) = prepared(&tag, "s1", 4_700, S1_Z, 2, None, false);
+        y.walk(&[(2, (1_105, -612 + dz))], "Soul 3 to where the walk ends");
+        let who = replica::world_model::show(body_of(&y.w, y.w.souls[2]));
+        join(&mut y, site, &[0, 1], 2);
+        until(&y.w, || phase(&y.w, stock, "souls:lifted"));
+        let lifted = world_tick(&y.w);
+        let over = |y: &Yard| {
+            phase(&y.w, stock, "souls:set-down")
+                || in_slot(served_copy(&y.w).0.tree(), site, y.slots["s1"]) == Some(stock)
+        };
+        // All the build says from the lift on, each once, in order.
+        let mut words: Vec<String> = Vec::new();
+        let mut hear = |y: &Yard| {
+            for ev in logged(&y.w)
+                .iter()
+                .flat_map(|p| &p.effects)
+                .flat_map(|e| e.events.iter().flatten())
+                .filter(|ev| ev.name.as_str() == "souls:member-waiting")
+            {
+                if let (Value::Bytes(n), Value::Bytes(w)) = (&ev.fields[&2], &ev.fields[&3]) {
+                    let line = [n, w].map(|v| String::from_utf8_lossy(v).into_owned());
+                    let line = line.join(": ");
+                    if !words.contains(&line) {
+                        println!("#9242 {tag}: {:?}: {line}", world_since(&y.w, lifted));
+                        words.push(line);
+                    }
+                }
+            }
+            words.clone()
+        };
+        let (mut said, mut down, mut under) = (None, None, None);
+        while down.is_none() && under.is_none() {
+            let since = world_since(&y.w, lifted);
+            assert!(since <= Duration::from_secs(62), "{tag}: still held");
+            let words = hear(&y);
+            if said.is_none() && words.iter().any(|w| w.contains(&who)) {
+                said = Some(since);
+            }
+            if words
+                .iter()
+                .any(|w| w.starts_with("edit.would-bury") && w.contains(&who))
+            {
+                under = Some(since);
+            }
+            if over(&y) {
+                down = Some(since);
+            }
+            pass(&y.w, Duration::from_secs(1));
+        }
+        println!("#9242 {tag}: named {said:?}, over {down:?}, under it {under:?}");
+        assert!(
+            said.is_some_and(|t| t <= Duration::from_secs(12)),
+            "{tag}: named {said:?}"
+        );
+        if under.is_some() {
+            y.walk(&[(2, (1_105, -6_000))], "Soul 3 goes");
+            let gone = world_tick(&y.w);
+            while !over(&y) {
+                hear(&y);
+                assert!(
+                    world_since(&y.w, gone) <= Duration::from_secs(40),
+                    "{tag}: held on after Soul 3 has gone"
+                );
+                pass(&y.w, Duration::from_secs(1));
+            }
+        }
+    }
 }
 
 /// #8774: a member of the build is on the sheet it is about to take and has an act of its own to finish, so it is not

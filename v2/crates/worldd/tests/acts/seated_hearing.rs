@@ -154,6 +154,7 @@ fn bodies(held: &Held, standing: &[(Id, i64)]) -> Result<Bodies, replica::effect
             floor: g,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         });
     }
     let mut b = Bodies::new(town, 50_000)?;

@@ -630,6 +630,7 @@ mod tests {
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         };
         let now = [
             place(s, Vec3::new(900_000, 0, 0), 0, [300_000, 0]),
@@ -767,6 +768,7 @@ mod tests {
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         };
         let now = [place];
         let none = std::collections::BTreeSet::new();
@@ -836,6 +838,7 @@ mod tests {
             floor: ground,
             more,
             turns: Vec::new(),
+            yaw: 0,
         };
         let kinds = entries(None);
         let one = [place(Vec::new())];
@@ -949,6 +952,7 @@ mod tests {
             floor: ground,
             more: vec![Vec3::new(0, 0, 12_000_000)],
             turns: Vec::new(),
+            yaw: 0,
         };
         let kinds = entries(None);
         let now = [place];

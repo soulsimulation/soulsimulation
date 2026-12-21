@@ -383,6 +383,7 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     Ok(b)
 }
@@ -1413,6 +1414,52 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
         records.len()
     );
     assert!(motions > 500, "the run wrote motion: {motions}");
+    // #9310: a sit can start after the mover has stepped. The restart row and the handoff
+    // must already face the unturned chair's +z, even though this body walked up at an angle.
+    let start = Part::read(&records[951]).unwrap();
+    assert_eq!(start.rest.get(&answers::TICK), Some(&Value::Uint(945)));
+    let Some(Value::Array(rows)) = start.rest.get(&answers::BODIES) else {
+        panic!("no restart poses at the start of the sit");
+    };
+    let handoff = Part::read(&records[952]).unwrap();
+    let changes: Vec<_> = handoff
+        .effects
+        .iter()
+        .filter_map(|e| match &e.body {
+            Body::Changes(cs) => Some(cs),
+            _ => None,
+        })
+        .flatten()
+        .map(|c| &c.change)
+        .collect();
+    // The sit starts on the floor. The form names both the sitter and its chair.
+    let event = handoff
+        .effects
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .find(|ev| ev.name.as_str() == "souls:form-move")
+        .expect("a form starts");
+    let Some(Value::Map(form)) = event.fields.get(&3) else {
+        panic!("no form record")
+    };
+    assert_eq!(form.get(&2), Some(&Value::Bytes(b"souls:sit".to_vec())));
+    assert_eq!(form.get(&5), Some(&chair().to_value()));
+    assert_eq!(form.get(&7), Some(&Value::Uint(47_250_000)));
+    let (sitter, pose, _) = rows
+        .iter()
+        .filter_map(worldd::bodies::read_row)
+        .find(|(id, ..)| form.get(&1) == Some(&id.to_value()))
+        .expect("the sitter's turn is in the restart row");
+    assert_eq!(pose.frame.node, ground());
+    assert_eq!(pose.orientation, Quat::from_yaw_mdeg(-90_000).unwrap());
+    assert!(changes.iter().any(|c| matches!(c, Change::Motion(h) if h.node == sitter && h.at == 47_250_000 && h.pose == pose)),
+        "the handoff keeps that pose at the start of the sit");
+    assert!(
+        changes.iter().any(
+            |c| matches!(c, Change::Reparent {node, pose: at, ..} if *node == sitter && *at == pose)
+        ),
+        "the sitter starts on the floor in the same pose"
+    );
     assert_eq!(hash, PINNED_MOTION_HISTORY, "the history is bit-identical");
 }
 
@@ -1491,8 +1538,11 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// part lists the acts taken since the last part that are still open (`answers::OPENED`, field 8), 44 parts of this
 /// history, each with its request's digest; the same 982 records, with field 8 taken out of each part, hash to the
 /// previous pin (dc9412ca...), so the rows are the whole difference.
+/// Re-pinned by #9310. Of 982 records and 1,703 motion samples, only records 951 and 952 (zero-based) change.
+/// The sit turns body 4 toward the chair's +z at tick 945. Its restart row and the handoff carry that heading.
+/// Reverting only the immediate turn at the start of a sit restores all 982 records byte for byte (93936a2f...).
 const PINNED_MOTION_HISTORY: &str =
-    "93936a2f0e6793c85217795c51054b3c68817904a7c8eaa1c36bb1a7fc8646cc";
+    "d2633c53c7645bb0e9d596c0cb6144bfab2a24416908a076d5c09ef301d645ec";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]

@@ -513,6 +513,8 @@ impl Commands {
                 && event.fields.get(&3) == Some(&Value::Text(name("souls:lift-waiting")))
             {
                 assert_eq!(event.fields[&6], Value::Text(name("souls:body-in-way")));
+                // #9219: whom it waits for, by name, whether or not a build has the crew.
+                assert_eq!(event.fields.get(&7), Some(&id(88).to_value()));
                 self.lift_waits += 1;
             }
         }

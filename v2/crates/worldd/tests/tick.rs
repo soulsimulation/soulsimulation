@@ -180,6 +180,7 @@ fn bodies_ticked(
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     Ok(b)
 }

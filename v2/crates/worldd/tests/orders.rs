@@ -214,6 +214,7 @@ fn obstructed_queue(heads: usize) {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })
     .unwrap();
     // #8995: where the chair's free place is, the place a head's line runs to.
@@ -403,6 +404,7 @@ fn b7c_planner_refused_approach_ends_no_way_and_others_walk_on() {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })
     .unwrap();
     let mut now = 0;
@@ -492,6 +494,7 @@ fn i8871_a_queue_for_a_thing_nobody_can_stand_at_is_told_so() {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })
     .unwrap();
     let mut now = 0;

@@ -152,6 +152,7 @@ fn world_with(place: Place, point: Vec3, front: i32, at: i64) -> World {
             floor,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })
         .expect("a place");
     World {
@@ -846,6 +847,7 @@ fn i9035_a_move_over_cut_on_a_diagonal_glides_back_timed_by_its_straight_line() 
             floor: fixture(1),
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         };
         vec![at(chair(), 0, 0), at(second, -1_200_000, -1_200_000)]
     };
@@ -986,6 +988,7 @@ fn i9035_a_long_move_over_lasts_whole_ticks() {
             floor: fixture(1),
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         };
         vec![at(chair(), 0, 0), at(second, -1_200_000, -1_200_000)]
     };
@@ -1097,6 +1100,40 @@ fn steps_off(mut w: World) {
         "facing the way it sat"
     );
     assert!(!w.c.carried(b) && matches!(p.support, Support::Surface { .. }));
+}
+
+/// #9310: a place faces its thing's +z turned by its own yaw, and by its thing's turn after; a body that sits in it
+/// faces the same way with its +x. Its stand point stays where the thing's axes have it, whatever its own yaw.
+#[test]
+fn i9310_a_place_faces_its_things_front_turned_by_its_own_yaw() {
+    let w = world(chair());
+    let at = w.slots.place(w.chair).expect("a place").clone();
+    for thing in [0, 40_000, 250_000] {
+        let facing = Quat::from_yaw_mdeg(thing).expect("a turn");
+        let straight = PlaceAt {
+            facing,
+            ..at.clone()
+        };
+        for yaw in [0, 90_000, 180_000, 270_000, 29_994, -45_000] {
+            let turned = PlaceAt {
+                yaw,
+                ..straight.clone()
+            };
+            assert_eq!(turned.stand(), straight.stand(), "{thing} {yaw}");
+            let to = Quat::from_yaw_mdeg(thing + yaw).expect("a turn");
+            let want = to.rotate(Vec3::new(0, 0, 1_000_000)).expect("a front");
+            let front = turned.front().expect("a front");
+            let sat = turned.sat_facing().expect("a facing");
+            let ahead = sat.rotate(Vec3::new(1_000_000, 0, 0)).expect("ahead");
+            for (what, v) in [("its front", front), ("its sitter's", ahead)] {
+                // 20 µm in 1 m: the sitter's facing is to the nearest millidegree.
+                assert!(
+                    (v.x - want.x).abs() <= 20 && v.y == 0 && (v.z - want.z).abs() <= 20,
+                    "{what}, thing {thing}, own {yaw}: {v:?}, not {want:?}"
+                );
+            }
+        }
+    }
 }
 
 /// A later claim on the legs that nothing cancels: a walk.
@@ -1225,6 +1262,7 @@ fn c19_three_bodies_share_a_thing_each_in_its_own_slot() {
                     floor: fixture(1),
                     more: Vec::new(),
                     turns: Vec::new(),
+                    yaw: 0,
                 })
                 .expect("a place");
         }
@@ -2788,6 +2826,7 @@ fn n14_a_big_wheel_is_boarded_at_whichever_gondola_waits_at_the_platform() {
             floor,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         };
         w.slots.add(p.clone()).expect("a place");
         registered.insert(n, p);
@@ -3195,6 +3234,7 @@ fn a_rise_lands_clear_of_the_next_places_way() {
             floor: fixture(1),
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })
         .expect("a place");
     let way = (w.slots.place(next).unwrap().stand().unwrap(), sit_at);
@@ -3244,6 +3284,7 @@ fn rise_across_a_way(across: bool) -> (bool, bool, Vec3) {
                 floor: fixture(1),
                 more: Vec::new(),
                 turns: Vec::new(),
+                yaw: 0,
             })
             .expect("a place");
     }
@@ -4840,6 +4881,7 @@ fn i7265_a_body_seated_in_a_thing_moves_over_to_another_of_its_places() {
                 floor: fixture(1),
                 more: Vec::new(),
                 turns: Vec::new(),
+                yaw: 0,
             })
             .expect("a place");
         let b = w.bodies[0];
@@ -4973,6 +5015,7 @@ fn i7265_a_body_seated_in_one_thing_is_refused_another_things_place() {
             floor: fixture(1),
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })
         .expect("a place");
     let b = w.bodies[0];
@@ -5020,6 +5063,7 @@ fn i7265_a_place_of_the_thing_beyond_a_step_over_is_refused_and_the_body_stays_s
             floor: fixture(1),
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })
         .expect("a place");
     let b = w.bodies[0];
@@ -5069,6 +5113,7 @@ fn i7265_a_move_over_through_a_body_or_another_cut_is_refused_and_the_body_stays
                 floor: fixture(1),
                 more: Vec::new(),
                 turns: Vec::new(),
+                yaw: 0,
             })
             .expect("a place");
         let b = w.bodies[0];
@@ -5156,6 +5201,7 @@ fn i7265_a_restart_mid_move_over_seats_the_body_in_one_place_with_its_pose_agree
                 floor: fixture(1),
                 more: Vec::new(),
                 turns: Vec::new(),
+                yaw: 0,
             })
             .expect("a place");
     };
@@ -5277,6 +5323,7 @@ fn i7265_a_restart_mid_move_over_returns_the_body_to_the_place_it_held() {
             floor: fixture(1),
             more,
             turns: Vec::new(),
+            yaw: 0,
         };
         vec![
             at(
@@ -5414,6 +5461,7 @@ fn i7265_a_restart_during_the_glide_back_returns_the_body_to_the_place_it_held()
             floor: fixture(1),
             more,
             turns: Vec::new(),
+            yaw: 0,
         };
         vec![
             at(
@@ -5538,6 +5586,7 @@ fn i7292_a_body_moving_over_is_named_and_counted_once() {
             floor: fixture(1),
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })
         .expect("a place");
     let (b, other) = (w.bodies[0], w.bodies[1]);
@@ -5622,6 +5671,7 @@ fn i7292_a_way_over_is_measured_from_where_a_mover_is() {
                 floor: fixture(1),
                 more: Vec::new(),
                 turns: Vec::new(),
+                yaw: 0,
             })
             .expect("a place");
     }
@@ -5929,6 +5979,7 @@ mod leaves_clear {
             floor: id(3),
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         };
         Rise {
             from: at.clone(),
