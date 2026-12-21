@@ -44,3 +44,11 @@ fn a_rail_turned_back_each_time_is_set_down_and_its_place_tried_again_a_minute_l
         ["rail_l", "rail_r"],
     );
 }
+
+/// #9172: the cloth lies where the generator lays it, beside the shade and facing the other way. Its crew turns it half
+/// round, a quarter on the way and a quarter where it is to be fed from, and two of them walk on between the posts of the
+/// frames as it goes in.
+#[test]
+fn i9172_a_cloth_laid_facing_away_is_turned_and_fed_in_through_the_open_frames() {
+    super::member_variants::shade_from_plan("i9172");
+}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { failedTests, body, lastRed, redJobs, rowsIn } from './nightly-report.mjs';
+import { failedTests, body, builds, lastRed, night, nightsBody, redJobs, rowsIn } from './nightly-report.mjs';
 
 test('failed tests are read from cargo, node TAP and node spec lines, once each', () => {
   const log = [
@@ -66,4 +66,31 @@ test('#6503: a red run\'s comment carries the rows its job printed, the failed o
   const text = body({ runUrl: 'u', sha: '0123456789', ref: 'main', event: 'schedule', jobs: [{ name: 'v2-worldd-nightly', url: 'u1', tests: ['variant_7'], rows: rowsIn(log) }, { name: 'web-0', url: 'u2', tests: [], rows: [] }] });
   assert.ok(text.includes(`\n\nv2-worldd-nightly:\n\n${table.join('\n')}\n`), text);
   assert.doesNotMatch(text, /web-0:\n/);
+});
+
+test('#6503: the bay nights: every build of both jobs in one table, and the clean nights in a row', () => {
+  const engine = result => ['| build | plan | places | joints | leaves | longest unexplained stop | ticks with a body over loose stock | world time | result |', '|---|---|---|---|---|---|---|---|---|',
+    `| join order | mars:deck_single | 13/13 | 24/24 | 4/4 | 2.8 s | 42 | 212 s | ${result} |`, '| gap 5453 one beam is taken down | - | - | - | - | - | - | not run | **NOT PROVED**, fails for #5453 |'];
+  const clients = ['| plan | run | places | joints | leaves | time | client errors | refusals | result |', '|---|---|---|---|---|---|---|---|---|', '| mars:deck_single | 1 | 13 | 24 | 4 | 214 s | 0 | together.too-far 3 | pass |'];
+  const of = (result, ...more) => builds([{ name: 'client-builds', rows: clients }, { name: 'v2-worldd-nightly', rows: [...engine(result), ...more] }]);
+  assert.deepEqual(of('pass'), [['join order', 'the engine alone', '13/13', '24/24', '4/4', '212 s', 'pass'],
+    ['gap 5453 one beam is taken down', 'the engine alone', '-', '-', '-', 'not run', '**NOT PROVED**, fails for #5453'],
+    ['deck_single, run 1', 'four real clients', '13', '24', '4', '214 s', 'pass']]);
+  const say = (old, run, rows) => nightsBody({ old, rows, now: night({ rows, run, url: `u${run}`, sha: '0123456789ab', date: `2026-12-${run}` }) });
+  let text = say(null, 22, of('pass'));
+  assert.match(text, /in a row: \*\*1\*\*/);
+  assert.match(text, /\| \[2026-12-22\]\(u22\) \| 012345678 \| 2 \| 0 \| 0 \| yes \|/);
+  assert.match(text = say(text, 23, of('pass')), /in a row: \*\*2\*\*/);
+  assert.equal(say(text, 23, of('pass')), text, 'a run told again is one night');
+  const gap = say(text, 24, of('pass', '| variant shade | - | - | - | - | - | - | not run | **NOT PROVED**, fails for #9172 |'));
+  assert.match(gap, /in a row: \*\*0\*\*/, 'a build set aside is no clean night');
+  assert.match(gap, /\| 2 \| 0 \| 1 \| no \|/);
+  assert.match(say(gap, 25, of('pass')), /in a row: \*\*1\*\*/);
+  assert.match(say(text, 24, of('FAIL: stopped at a -> b')), /in a row: \*\*0\*\*/);
+  assert.equal(of('FAIL: at a | b')[0][6], 'FAIL: at a \\| b', 'a bar in the words loses no row');
+  // A job that said nothing, or only its gaps, is a failed row: nobody saw those builds.
+  for (const jobs of [[{ name: 'v2-worldd-nightly', rows: engine('pass') }], [{ name: 'v2-worldd-nightly', rows: engine('pass') }, { name: 'client-builds', rows: [] }]]) {
+    assert.match(say(text, 24, builds(jobs)), /in a row: \*\*0\*\*/);
+    assert.match(builds(jobs).at(-1).at(-1), /^FAIL: the job said no row/);
+  }
 });

@@ -282,6 +282,116 @@ fn a_follower_catches_up_keeps_its_gap_over_turns_and_stops_with_its_leader() {
     assert!(b.orders.open(id(2)).is_some(), "still following");
 }
 
+/// #9271: what a follower's own Soul is sent of its order in a world minute, its leader walking round a square: the
+/// order's record, once, at every level of its view, and none of the inputs the order writes as the follower turns and
+/// changes speed. The Soul of its leader, near it, is sent none of it.
+#[test]
+fn a_follower_is_sent_its_orders_record_once_a_minute_and_none_of_its_inputs() {
+    use replica::effects::{Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
+    use replica::pose::{Pose, Support};
+    use replica::views::Level;
+    use replica::world_model::Audience;
+    use worldd::views::subscription::{Hub, Kind, Request, Scope as Held};
+    let (mut b, ground, _) = world(
+        (false, Vec3::new(0, 0, 10 * M)),
+        (false, Vec3::new(0, 0, 8 * M)),
+        Size::Standard,
+    );
+    let mut walks = Walks::default();
+    let (mut now, mut next) = (0, 1_000);
+    worldd::orders::accept(&mut b, &follow(BTreeMap::new()), id(2), id(100), now).unwrap();
+    let corners = [(4 * M, 10 * M), (4 * M, 6 * M), (0, 6 * M), (0, 10 * M)];
+    let mut leg = 0;
+    while now < 60_000_000 {
+        if b.moving(id(1)).is_none() {
+            let (x, z) = corners[leg % corners.len()];
+            walk(&mut b, 200 + leg as u64, ground, Vec3::new(x, 0, z));
+            leg += 1;
+        }
+        tick(&mut b, &mut walks, &mut now, &mut next);
+    }
+    assert_eq!(ended(&b), None, "the follow goes on");
+    let written = |word: &str| {
+        let events = b.orders.log.iter().flat_map(|e| e.events.iter().flatten());
+        events.filter(|ev| ev.name.as_str() == word).count()
+    };
+    let (records, inputs) = (written("souls:order"), written(sim::orders::INPUT));
+    let part = |effects: Vec<Value>| {
+        let v = Value::Map(BTreeMap::from([
+            (
+                1,
+                Value::Bytes(Hash::of(Purpose::Fixture, b"9271-follow").to_bytes()),
+            ),
+            (2, Value::Array(effects)),
+        ]));
+        Part::read(&encode(&v).unwrap()).expect("a part")
+    };
+    let born = [id(1), id(2)].map(|node| {
+        let change = Change::Create {
+            node,
+            kind: name(
+                "souls:body@1220ee1ad75a34f067112ef6d2a095fe5bd3e121a75611a1a95ba85198efcb131cb2",
+            ),
+            pose: Pose {
+                frame: Frame {
+                    node: ground,
+                    slot: None,
+                },
+                position: Vec3::new(0, 0, 0),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: ground,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        Effect {
+            envelope: Envelope {
+                sequence: 0,
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: ground,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change,
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        }
+        .to_value()
+    });
+    for level in [Level::Full, Level::Sampled, Level::Outline, Level::Counts] {
+        let mut hub = Hub::new();
+        hub.tick(&part(born.to_vec())).unwrap();
+        let subs = [id(2), id(1)].map(|n| {
+            let r = Request {
+                scopes: vec![Held::Follow(n)],
+                level,
+                budget: 1_000_000,
+            };
+            hub.subscribe_as(r, [n].into()).unwrap()
+        });
+        for e in &b.orders.log {
+            hub.tick(&part(vec![e.to_value()])).unwrap();
+        }
+        let sent = subs.map(|s| {
+            let items = hub.drain(s);
+            items.iter().filter(|o| o.kind == Kind::Entry).count()
+        });
+        println!(
+            "#9271 {level:?}: a minute's follow wrote {records} record and {inputs} inputs; sent [follower, leader] {sent:?}"
+        );
+        assert_eq!(sent, [1, 0], "{level:?}");
+    }
+    assert_eq!(records, 1);
+    assert!(inputs > 20, "the order wrote inputs: {inputs}");
+}
+
 /// A doorway. The leader walks from the open ground into the hall through its front door (shut; it opens it). As the
 /// leader stands on the hall's floor, the follower's follow pauses and the world walks it after the leader by the
 /// town's route, through the same doorway; on the floor the trail takes over again. It ends on the hall's floor within
