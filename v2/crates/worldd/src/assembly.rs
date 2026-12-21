@@ -5317,6 +5317,7 @@ impl Assembly {
             .is_some_and(|s| s.sought.same(&sought) && (s.found.is_none() || s.reads == reads()));
         if !same {
             let spots = admission_spots(&sought.carriers, sought.from, sought.end.0);
+            eprintln!("T9239 {} {} begin part {} goal {:?} spots {} from {:?} end {:?} feet {:?}", now / 1000, show(activity), show(sought.part), sought.goal.1, spots.len(), sought.from.0, sought.end.0, sought.carriers.iter().map(|c| (c.feet.x / 1000, c.feet.z / 1000)).collect::<Vec<_>>());
             let search = Search {
                 sought,
                 reads: reads(),
@@ -5332,6 +5333,7 @@ impl Assembly {
         s.sought.stood = stood;
         while s.found.is_none() {
             let Some(&p) = s.spots.get(s.next) else {
+                eprintln!("T9239 {} {} none after {}", now / 1000, show(activity), s.next);
                 s.found = Some(None);
                 break;
             };
@@ -5341,6 +5343,9 @@ impl Assembly {
             turns.left -= 1;
             s.next += 1;
             s.found = try_at(p, &s.refused).map(Some);
+            if s.found.is_some() {
+                eprintln!("T9239 {} {} found after {} at {:?} off {:?}", now / 1000, show(activity), s.next, p, (p[0] - s.sought.end.0.x, p[1] - s.sought.end.0.z));
+            }
         }
         s.found
     }

@@ -3549,7 +3549,11 @@ impl Engine {
             .collect();
         let mut act = |e: &mut Self, verb, params| {
             let a = at_member(&m, crew, verb, params);
-            e.act(tree, c, &mut b.slots, &b.town, &a, now)
+            let r = e.act(tree, c, &mut b.slots, &b.town, &a, now);
+            if !r.as_ref().is_err_and(|r| r.name == crate::assembly::SEARCHING) {
+                eprintln!("T9239 {} {} act {:?} -> {}", now / 1000, show(crew), verb, r.as_ref().err().map_or("ok".into(), |r| format!("{} {}", r.name, r.detail)));
+            }
+            r
         };
         let Some(carry) = carry else {
             if n.parent() != Some(ground) || n.slot().is_some() {
@@ -3750,6 +3754,7 @@ impl Engine {
         if let Some(r) = self.bound(tree, m.body, "carry:walk", Some(ground), &params) {
             return Err(r);
         }
+        eprintln!("T9239 {} {} lead from {:?} to {:?}", now / 1000, show(crew), front, point);
         Ok(Some(ApproachWalk::Lead(m, ground, point, face)))
     }
 }
