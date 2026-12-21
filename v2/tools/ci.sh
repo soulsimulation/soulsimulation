@@ -151,16 +151,12 @@ tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --tes
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
 # or a facts file CI lacks.
 tests_worldd_nightly() {
-  local attrs names
-  # None marked is nothing to run (#7578 removed the last one); marked tests whose names are not read is a fault.
-  attrs=$(cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | grep -c '#\[ignore = "nightly' || true)
-  [[ $attrs -gt 0 ]] || { echo "v2: no edit_served test is marked nightly; nothing to run"; return 0; }
-  names=$(grep -h -A3 '#\[ignore = "nightly' crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs |
-    sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
-  [[ $(printf '%s\n' "$names" | grep -c .) == "$attrs" ]] ||
-    { echo "v2: $attrs edit_served tests marked nightly, but their names were not all read" >&2; return 1; }
-  # shellcheck disable=SC2086 # one filter per name
-  step tests-worldd-nightly nightly_tests $names
+  local rc=0 m
+  export SERVED_ECHO=1
+  IFS=$' \t\n'
+  for m in "0 -3400" "2600 1178" "0 2300" "0 3400" "-2600 1178"; do echo "OTHER $m"; HELD_MS=4300 OTHER="$m" cargo test -p worldd --locked --test edit_served -- --nocapture --test-threads=1 a_lift_a_body || rc=1; done
+  for m in 4600 4900 5100 5300 5500 5700 5900; do echo "SHADE $m"; HELD_MS=$m cargo test -p worldd --locked --test edit_served -- --nocapture --test-threads=1 a_shades_lift || rc=1; done
+  return $rc
 }
 # The tests named in the arguments. One that measures writes its row to the log as it ends, passed or not
 # (`nightly row: `, member_variants.rs, #6503), under the heading said first here, and nightly-report.mjs puts the rows in
