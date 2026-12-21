@@ -441,7 +441,12 @@ impl Engine {
                     }),
                 None => {
                     self.joined_clearances.remove(&activity);
-                    self.build_stations(&tree, (c, now), plan, &kind, &members, &free)
+                    {
+                        let t0 = std::time::Instant::now();
+                        let out = self.build_stations(&tree, (c, now), plan, &kind, &members, &free);
+                        eprintln!("TRIAL pass {} ns bodies {} said {}", t0.elapsed().as_nanos(), c.ids().count(), out.as_ref().err().map_or("-", |r| r.name));
+                        out
+                    }
                 }
             };
             let c = &b.runner.controller;
