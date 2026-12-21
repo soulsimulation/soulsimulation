@@ -11,6 +11,9 @@ use std::collections::BTreeSet;
 /// N2's test world with an empty deck bay of the camp's kinds (`content/kinds/construction/deck_bay.json`) at its
 /// site when `seeded` (else the site is empty), the construction kinds its entries. Returns the facts and the bay's
 /// slot numbers, by name.
+/// TRIAL ONLY (#8508): the bay's yaw, as the facts have it.
+static BAY_YAW: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
 pub(super) fn plan_world(d: &Path, seeded: bool) -> (String, BTreeMap<String, u64>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -100,7 +103,10 @@ pub(super) fn plan_world(d: &Path, seeded: bool) -> (String, BTreeMap<String, u6
                     ("def".into(), json::Value::s(refs[0].0)),
                     ("ref".into(), json::Value::s(refs[0].0)),
                     ("parent".into(), json::Value::Null),
-                    ("pose".into(), ints(&[x, 0, z, 0])),
+                    (
+                        "pose".into(),
+                        ints(&[x, 0, z, BAY_YAW.load(std::sync::atomic::Ordering::SeqCst)]),
+                    ),
                     ("scale_ppm".into(), num(1_000_000)),
                     ("name".into(), json::Value::s("deck-bay")),
                     ("slots".into(), json::Value::Arr(rows)),
@@ -1260,11 +1266,19 @@ fn rows_of(w: &Seeded, body: Id) -> Vec<(Id, Vec3)> {
 /// Exploring #8508 (prints only): ordinary walks round installed low beams.
 #[tokio::test(flavor = "multi_thread")]
 async fn i8508_explore_walks_round_installed_beams() {
-    for (tag, parts, stander) in [
-        ("whole", 13usize, None),
-        ("whole-east", 13, Some((1_264, -612))),
-        ("whole-near", 13, Some((1_350, -1_500))),
+    for (tag, parts, stander, yaw) in [
+        ("turned", 13usize, None, 30_000i64),
+        ("turned-east", 13, Some((1_264, -612)), 30_000),
+        ("square-turned-near", 13, Some((1_350, -1_500)), 90_000),
+        ("half-built", 6, None, 30_000),
     ] {
+        BAY_YAW.store(yaw, std::sync::atomic::Ordering::SeqCst);
+        // A point of the bay's own plan, on the ground.
+        let q = Quat::from_yaw_mdeg(i32::try_from(yaw).unwrap().into()).unwrap();
+        let turned = |dx: i64, dz: i64| {
+            let v = q.rotate(Vec3::new(dx, 0, dz)).unwrap();
+            (v.x, v.z)
+        };
         let mut site = Site::serve_souls(&format!("i8508-{tag}"), 2).await;
         let ops: Vec<Op> = BUILT[..parts]
             .iter()
@@ -1276,6 +1290,7 @@ async fn i8508_explore_walks_round_installed_beams() {
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         let g = site.w.ground;
         if let Some((dx, dz)) = stander {
+            let (dx, dz) = turned(dx, dz);
             let mut other = Hand::new(&site.socket, &site.w, site.w.souls[1]);
             other.walk_to(g, v3((x + dx) * 1000, 0, (z + dz) * 1000));
             println!(
@@ -1301,12 +1316,14 @@ async fn i8508_explore_walks_round_installed_beams() {
             (0, 0),
             (1_264, -612),
         ] {
+            let plan = (dx, dz);
+            let (dx, dz) = turned(dx, dz);
             let t0 = Instant::now();
             hand.walk_to(g, v3((x + dx) * 1000, 0, (z + dz) * 1000));
             let e = socket_end(&mut hand.s);
             let (_, p) = body_on(&site.w, body_of(&site.w, site.w.souls[0]));
             println!(
-                "#8508 {tag}: to ({dx}, {dz}): kind {} {:?} {:?} in {:.1} s, stands ({}, {})",
+                "#8508 {tag}: to {plan:?} of the bay, ({dx}, {dz}): kind {} {:?} {:?} in {:.1} s, stands ({}, {})",
                 e.kind,
                 e.reason,
                 e.detail,
