@@ -421,7 +421,8 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
         );
         std::thread::sleep(Duration::from_millis(2_000));
     }
-    // Still: the records on the disk all landed, twice over a second apart, and the world's stores shipped.
+    // Still: the records on the disk all landed, some after the checkpoint, twice over a second apart, and the world's
+    // stores shipped.
     let tokens = format!("store/worlds/{}/world-tokens", to_hex(&root.scope().0));
     let shipped_too = ["uploads", "generation", "facts", "world-json"]
         .map(|n| format!("store/worlds/{}/{n}", to_hex(&root.scope().0)));
@@ -437,7 +438,13 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
             && backup_dir.join(&tokens).is_file()
             && shipped_too.iter().all(|k| backup_dir.join(k).is_file())
         {
-            break;
+            if shipped(&bucket, root).0.is_some_and(|c| c < now.1) {
+                break;
+            }
+            // The checkpoint fell on the last record. The rebuild is to replay records after one: one more walk.
+            seq += 1;
+            let x = if seq % 2 == 0 { -38 } else { -34 };
+            assert_eq!(walk(&mut s, body, ground, seq, x, 30), 1, "one more walk");
         }
         assert!(Instant::now() < end, "the bucket never caught up: {now:?}");
         last = now;

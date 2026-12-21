@@ -54,7 +54,7 @@
   "assets/compose.js": {"files":1,"bytes":74123,"gzip":27463},
   "assets/contextView.js": {"files":1,"bytes":1929,"gzip":1048},
   "assets/core-kit.js": {"files":1,"bytes":1596096,"gzip":252078},
-  "assets/creator-build.js": {"files":1,"bytes":32912,"gzip":11630},
+  "assets/creator-build.js": {"files":1,"bytes":37391,"gzip":13092},
   "assets/creator-socket.js": {"files":1,"bytes":9828,"gzip":4144},
   "assets/daylight.js": {"files":1,"bytes":23262,"gzip":9126},
   "assets/departure-lounge.js": {"files":1,"bytes":8262,"gzip":3832},
