@@ -114,6 +114,24 @@ pub fn stance_for(hold: &Hold, size: Size) -> Option<(Vec3, Vec3)> {
     (distance <= super::GRIP_REACH).then(|| stance_at(hold, distance))
 }
 
+/// Where the holder of `hold` (a [`standing`] hold) stands when its load's entry says (`crew.hold_mm`, #9070, #9091),
+/// in the part's own frame, and the point it faces: `said`, the entry's place for the end its hands are on (the left's
+/// at its - end), µm, as far along the part's x as `said`'s |x|, a body larger than standard as much farther out as it
+/// reaches more (as [`stance_for`] keeps its gap to the edge), and `said`'s |z| off the part's plane on `side`'s side
+/// (its sign; none is +). The world's build and its holding stance read this one rule. A Soul's client walks a
+/// standing part's holder there too, seated or not (`carry.mjs`, `holdSpot`, #9114), but always to a standard body's
+/// place: no client is told its body's size, so it leaves out a larger body's extra reach. None beyond a grip's reach
+/// of its hands.
+pub fn stance_said(hold: &Hold, size: Size, said: Vec3, side: i64) -> Option<(Vec3, Vec3)> {
+    let hand = hold.hands[0];
+    let out = if hand.x < 0 { -1 } else { 1 };
+    let along = said.x.abs().checked_add(size.reach_more_mm() * 1000)?;
+    let across = if side < 0 { -1 } else { 1 };
+    let at = Vec3::new(out * along, 0, across * said.z.abs());
+    (crate::spots::flat(at, Vec3::new(hand.x, 0, hand.z)) <= super::GRIP_REACH)
+        .then_some((at, Vec3::new(hand.x, 0, 0)))
+}
+
 fn stance_at(hold: &Hold, distance: i64) -> (Vec3, Vec3) {
     let x = hold.hands[0].x;
     let out = if x < 0 { -1 } else { 1 };

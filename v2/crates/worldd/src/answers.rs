@@ -1876,6 +1876,8 @@ type Out = (Vec<Reply>, Vec<u8>, Stamps);
 struct Tick {
     inputs: Option<Vec<u8>>,
     record: Option<Vec<u8>>,
+    /// Where the places bodies are held in are, for a tick whose record the view tier measures from bodies in (#9150).
+    placed: Option<Arc<crate::views::placed::PlacesAt>>,
     replies: Vec<Out>,
     started: Option<u64>,
     handed: Option<u64>,
@@ -2160,6 +2162,8 @@ struct Clock {
     served_from: String,
     /// The definitions at the root when [`Clock::define_activities`] last read them, by full name.
     defined_seen: Vec<String>,
+    /// Where the places bodies are held in are, as last told the view tier (#9150).
+    placed: crate::views::placed::Placed,
     /// The definitions and activity kinds to serve at the next tick, once their pins are defined.
     serve_again: Option<(Entries, Vec<replica::activity::ActivityKind>)>,
     /// #7320: the activity kinds the definitions at the root make, every revision's: one no longer made after an edit
@@ -2562,7 +2566,7 @@ fn check_reservation(edit: &Edit, start: &Minter, end: u64) -> Result<(), Refuse
         return Err(Refused {
             op: None,
             name: "edit.stale",
-            detail: "the expanded edit needs more names than reserved, send it again".into(),
+            detail: "the expanded edit needs more names than reserved".into(),
         });
     }
     Ok(())
@@ -2659,6 +2663,38 @@ impl PartMaps {
 enum Private {
     Seen,
     Hidden(Id),
+}
+
+/// Why an act prepared while the world changed under it is refused, when nothing more is known (#8744).
+const STALE: &str = "the world changed where the act was checked while it was prepared";
+/// The next step of an act refused because the bodies it was prepared on moved (`edit.body-stale`): it is prepared
+/// again from the world as it is, so asking again is enough (#8744).
+const ASK_AGAIN: &str = "; next: ask again";
+/// The next step of an act refused because what it was planned on changed (`edit.stale`): the same intent, sent again
+/// with the same row hash or basis, is refused the same way, so it is looked at again first (#8744).
+const LOOK_AGAIN: &str = "; next: look again (describe), then ask again";
+
+/// The words refusal `name` is answered with, from `detail` ([`replica::intents::answer_detail`]): one refused because
+/// the world changed while it was prepared always ends with its next step ([`ASK_AGAIN`] for `edit.body-stale`,
+/// [`LOOK_AGAIN`] for `edit.stale`), within the answer's [`replica::intents::DETAIL_MOST`] bytes, its why cut short to
+/// fit (at a character's edge) and the step kept (#8744). With no words of its own its why is [`STALE`].
+fn said(name: &str, detail: &str) -> Option<String> {
+    let words = replica::intents::answer_detail(detail);
+    let step = match name {
+        "edit.body-stale" => ASK_AGAIN,
+        "edit.stale" => LOOK_AGAIN,
+        _ => return words,
+    };
+    let why = words.unwrap_or_else(|| STALE.to_owned());
+    if why.ends_with(&step[2..]) {
+        return Some(why);
+    }
+    let room = replica::intents::DETAIL_MOST - step.len();
+    let mut cut = why.len().min(room);
+    while !why.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    Some(format!("{}{step}", why[..cut].trim_end()))
 }
 
 /// Whether a crew's part refused `name` at its commit is prepared again from the world as it is then (`Engine::retry`),
@@ -3273,7 +3309,7 @@ impl Clock {
             now: self.version(),
             changed: Vec::new(),
             op: None,
-            detail: None,
+            detail: said(reason, ""),
             stand: None,
         }
     }
@@ -3287,7 +3323,7 @@ impl Clock {
             now: self.version(),
             changed: Vec::new(),
             op: None,
-            detail: replica::intents::answer_detail(&r.detail),
+            detail: said(r.name, &r.detail),
             stand: None,
         }
     }
@@ -3310,7 +3346,7 @@ impl Clock {
             now: self.version(),
             changed: Vec::new(),
             op: None,
-            detail: replica::intents::answer_detail(words),
+            detail: said(t.refusal.name, words),
             stand: tell.then_some(p.stand),
         }
     }
@@ -3324,7 +3360,7 @@ impl Clock {
             now: self.version(),
             changed: Vec::new(),
             op: r.op.map(|o| o as u64),
-            detail: replica::intents::answer_detail(&r.detail),
+            detail: said(r.name, &r.detail),
             stand: None,
         }
     }
@@ -4509,8 +4545,13 @@ impl Clock {
                 && let Err(r) = b.check_map(maps)
             {
                 keep(&mut checked);
-                let name = r.name;
-                self.end(id, |c| c.refusal(actor, sequence, name));
+                // #8744: a stale one with its words, which say why and the next step; any other by its name, as before.
+                if matches!(r.name, "edit.stale" | "edit.body-stale") {
+                    self.end(id, |c| c.edit_refusal(actor, sequence, &r));
+                } else {
+                    let name = r.name;
+                    self.end(id, |c| c.refusal(actor, sequence, name));
+                }
                 continue;
             }
             // #8921: the hiding rule asked again at the commit, of what its words named: a thing shut away since its
@@ -5442,7 +5483,7 @@ impl Clock {
                         _ => Err(Refused {
                             op: None,
                             name: "edit.body-stale",
-                            detail: "prepared triangle differs".into(),
+                            detail: sim::controller::BODY_MOVED.into(),
                         }),
                     }
                 }
@@ -9042,7 +9083,7 @@ impl Clock {
                         (Some(p), None) => Some(p.bare.as_str()),
                         _ => why.as_deref(),
                     };
-                    *detail = words.and_then(replica::intents::answer_detail);
+                    *detail = said(&how, words.unwrap_or_default());
                     *stand = tell.map(|p| p.stand);
                 }
                 a
@@ -10514,6 +10555,19 @@ impl Clock {
             .as_mut()
             .map(Bodies::moved_and_poses)
             .unwrap_or_default();
+        // #9150: who hears is measured from where a body in a place is, which the log does not say.
+        let placed = crate::views::placed::measured(&self.effects).then(|| {
+            let engine = self.engine.as_ref();
+            let points = engine.map(Engine::slot_points);
+            let bodies = self.bodies.iter().flat_map(|b| b.runner.controller.ids());
+            self.placed.read(
+                self.replica.tree(),
+                bodies,
+                engine.map(Engine::place_entries).as_ref(),
+                points.as_deref(),
+                now,
+            )
+        });
         let record = (!self.rows.is_empty()
             || !self.effects.is_empty()
             || !moved.is_empty()
@@ -10642,6 +10696,7 @@ impl Clock {
             let _ = self.answers.send(Tick {
                 inputs,
                 record,
+                placed,
                 replies,
                 started: at[0],
                 handed,
@@ -11209,7 +11264,7 @@ fn answer_loop<S: Storage + 'static>(
                 }
             }
             if let (Some(v), Some(r)) = (&served, durable_part) {
-                v.record(r);
+                v.record_with(r, t.placed);
             }
             // The sync thread's copy takes the tick once it is on the disk, before its answers leave (C16).
             // As their stored bytes: the sync thread reads them back, off this thread (#5707).
@@ -12469,6 +12524,7 @@ pub fn start<S: Storage + 'static>(
         served_activities,
         served_from: String::new(),
         defined_seen,
+        placed: Default::default(),
         serve_again: None,
         defined_kinds,
         family_put: false,
@@ -12554,6 +12610,7 @@ pub fn start<S: Storage + 'static>(
                         // #8844: a body seated in a place its thing lists no point for is where the engine's entries
                         // put it, as they are at each tick: a kind a creator re-places is read at once.
                         b.runner.slot_points = c.engine.as_ref().map(Engine::slot_points);
+                        b.runner.controller.slot_points = b.runner.slot_points.clone();
                         let at = body_start;
                         b.begin(at);
                         // A free-running clock waits at most a tenth of a tick for each planner batch (K18b); a
@@ -12805,6 +12862,7 @@ pub fn start<S: Storage + 'static>(
                     let ran = Tick {
                         inputs: None,
                         record: None,
+                        placed: None,
                         replies: Vec::new(),
                         started: None,
                         handed: None,
@@ -13167,7 +13225,7 @@ fn edit_checker(
                             None => Err(Refused {
                                 op: None,
                                 name: "edit.body-stale",
-                                detail: "prepared triangle differs".into(),
+                                detail: sim::controller::BODY_MOVED.into(),
                             }),
                         };
                         let result = placed.map(|()| checked);
@@ -14218,6 +14276,7 @@ mod tests {
         let tick = |to: Micros| Tick {
             inputs: None,
             record: Some(vec![1]),
+            placed: None,
             replies: Vec::new(),
             started: None,
             handed: None,
@@ -18737,6 +18796,7 @@ mod commit_verdict_tests {
                 has: sim::routes::HANDS,
                 crossing: None,
                 rise: None,
+                held_at: None,
             })
             .collect();
         let maps = PartMaps {
@@ -18791,6 +18851,48 @@ mod commit_verdict_tests {
             !prepared_again("edit.would-bury"),
             "an unsafe verdict is not"
         );
+    }
+
+    /// #8744: a refusal for a world that changed while the act was prepared always says its next step, last, within
+    /// the answer's bytes: with no words of its own, with old words that named none, and with words too long to fit.
+    /// Words that already say a next step, and any other refusal's, are as they were.
+    #[test]
+    fn i8744_a_stale_refusal_always_ends_with_its_next_step() {
+        assert_eq!(
+            said("edit.body-stale", "").as_deref(),
+            Some(format!("{STALE}{ASK_AGAIN}").as_str())
+        );
+        assert_eq!(
+            said("edit.stale", "").as_deref(),
+            Some(format!("{STALE}{LOOK_AGAIN}").as_str())
+        );
+        assert_eq!(
+            said("edit.stale", "the prepared map changed").as_deref(),
+            Some("the prepared map changed; next: look again (describe), then ask again")
+        );
+        // Words that only mention a step part way are not taken for ending with it.
+        assert_eq!(
+            said("edit.body-stale", "next: ask again was said before").as_deref(),
+            Some("next: ask again was said before; next: ask again")
+        );
+        for long in [
+            "x".repeat(400),
+            "é".repeat(200),
+            format!("x{}", "汉".repeat(150)),
+        ] {
+            for (name, step) in [("edit.stale", LOOK_AGAIN), ("edit.body-stale", ASK_AGAIN)] {
+                let cut = said(name, &long).unwrap();
+                assert!(
+                    cut.ends_with(step) && cut.len() <= replica::intents::DETAIL_MOST,
+                    "{cut}"
+                );
+            }
+        }
+        let moved = sim::controller::BODY_MOVED;
+        assert_eq!(said("edit.body-stale", moved).as_deref(), Some(moved));
+        assert!(moved.len() <= replica::intents::DETAIL_MOST && moved.ends_with("next: ask again"));
+        assert_eq!(said("edit.would-bury", "").as_deref(), None);
+        assert_eq!(said("out-of-reach", "far").as_deref(), Some("far"));
     }
 
     /// #7584: a landing whose retries have run out (`Engine::retry` false, so its refusal stands) is set down on the

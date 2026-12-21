@@ -405,6 +405,7 @@ impl Eden {
                 has: HANDS,
                 crossing: None,
                 rise: None,
+                held_at: None,
             });
             let size = match self.sizes.get(&body) {
                 Some(&s) if !self.cleared_as_standard => s,

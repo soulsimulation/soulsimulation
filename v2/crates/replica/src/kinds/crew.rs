@@ -9,11 +9,14 @@
 //! - `put_off_mm`: how far outside the line of a place it goes into its crew stops to put it in or take it out, across
 //!   that line along the place's own axis, so carriers stand a body's room off where it goes.
 //! - `hold_mm`: where its two holders stand to hold it standing, the left's then the right's, in its own frame (x along
-//!   its width, z off its line on the holder's outer side), a client mirroring z to the side it stands; each within a
-//!   grip's reach (0.7 m) of the hands at its edge.
+//!   its width, z off its plane), each within a grip's reach (0.7 m) of the hands at its edge. A holder stands |z| off
+//!   the plane on the side away from what the part is seated in (the side its middle lies from that thing's origin;
+//!   within 1 mm of level with it, +z); with the part seated in nothing, on the side its z says (#9091). A Soul's
+//!   client does the same (#9114), for a standard body: it is not told its body's size.
 //!
-//! The world's own build stands its crews there too (#9070, `worldd`'s `steps::stations`), so the section is the one
-//! source for where a crew stands; it replaces the state fields `member_stand_mm` and `member_across_mm`.
+//! The world's own build stands its crews there too (#9070, `worldd`'s `steps::stations`), and its holding stance
+//! keeps a seated part's holders there (#9091, `sim`'s `grips::stance_said`), so the section is the one source for
+//! where a crew stands; it replaces the state fields `member_stand_mm` and `member_across_mm`.
 //!
 //! Beside the meaning (sections 20 and up), the section is in no kind's hash: a world serving an entry that gained it
 //! keeps its kind's pin.
