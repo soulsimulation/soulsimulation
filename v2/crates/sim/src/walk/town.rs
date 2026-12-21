@@ -3989,6 +3989,16 @@ fn link_passage(
     if l.kind == Kind::Ladder && node != ground && b.floors.contains_key(&node) {
         return Lies::Clear;
     }
+    // TRIAL ONLY (#9262), never merged: the clearance round a ladder's end on a floor that is not the open ground,
+    // from the environment (µm).
+    let end = if l.kind == Kind::Ladder && node != ground {
+        static TRIAL: std::sync::OnceLock<Option<i64>> = std::sync::OnceLock::new();
+        TRIAL
+            .get_or_init(|| std::env::var("TRIAL_LADDER_END").ok()?.parse().ok())
+            .unwrap_or(end)
+    } else {
+        end
+    };
     let doorway = l.kind == Kind::Doorway;
     let ends = l.ends.iter().flatten().filter(|e| e.floor == node);
     let (mut on, mut at_end) = (false, false);
