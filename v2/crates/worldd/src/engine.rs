@@ -12675,11 +12675,19 @@ mod hand_over_tests {
             sample: (f, Quat::IDENTITY),
             lift: None,
         });
-        assert_eq!(handed_to(tree, &both, &carry, &crew), None, "a step unwritten");
+        assert_eq!(
+            handed_to(tree, &both, &carry, &crew),
+            None,
+            "a step unwritten"
+        );
         carry.staged = None;
         carry.move_onto(tree, floor).expect("handed over");
         assert_eq!(carry.ground, floor);
-        assert_eq!(handed_to(tree, &both, &carry, &crew), None, "it works there");
+        assert_eq!(
+            handed_to(tree, &both, &carry, &crew),
+            None,
+            "it works there"
+        );
 
         // A member's step onto another floor, read in the frame of a carry on the open ground.
         let carry = {
