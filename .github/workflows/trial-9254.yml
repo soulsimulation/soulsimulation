@@ -1,7 +1,7 @@
-name: trial-9218
+name: trial-9254
 on:
   push:
-    branches: [agent/9218-served]
+    branches: [agent/9254-served]
 permissions:
   contents: read
 jobs:
@@ -68,7 +68,7 @@ jobs:
         run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: The Soul client under trial, built as a release is
         run: |
-          git clone -q --depth 1 -b agent/9218-deck https://github.com/soulsimulation/soul.git .local/soul
+          git clone -q --depth 1 -b agent/9254-own-part https://github.com/soulsimulation/soul.git .local/soul
           cd .local/soul
           npm install --no-audit --no-fund
           node tools/kit.mjs fetch
