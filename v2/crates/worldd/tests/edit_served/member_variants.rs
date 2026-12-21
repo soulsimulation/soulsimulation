@@ -276,6 +276,12 @@ fn out_of_arm(t: &Tree, crew: Id, bodies: &[Id], feet: &[Vec3]) -> Vec<(String, 
             continue;
         };
         let hands = hold.hands.map(|p| x.point(p).expect("a point"));
+        {
+            use std::io::Write;
+            let mm = |p: Vec3| [p.x, p.y, p.z].map(|v| v / 1000);
+            let off = hands.map(|p| mm(p.minus(feet[k]).expect("near")));
+            let _ = writeln!(std::io::stderr(), "HANDSEEN {} {k} {off:?}", h.phase);
+        }
         let build = sim::slots::STANDARD_BUILD;
         if hands.iter().any(|p| !arms::reaches(feet[k], build, *p, 0)) {
             let mm = |p: Vec3| [p.x, p.y, p.z].map(|v| v / 1000);
