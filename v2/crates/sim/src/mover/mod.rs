@@ -403,6 +403,29 @@ impl Surface {
             [start.x, start.z],
             [end.x, end.z],
         ) {
+            if let Some(path) = std::env::var_os("HEAD_LOG") {
+                use std::io::Write as _;
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                {
+                    let _ = writeln!(
+                        f,
+                        "body {} from {start:?} to {end:?} extent {:?} at {}",
+                        replica::world_model::show(body.id),
+                        body.extent(),
+                        std::backtrace::Backtrace::force_capture()
+                            .to_string()
+                            .lines()
+                            .filter(|l| l.contains("sim::") || l.contains("worldd::"))
+                            .take(9)
+                            .map(str::trim)
+                            .collect::<Vec<_>>()
+                            .join(" < ")
+                    );
+                }
+            }
             return refuse("no-route", "not enough headroom");
         }
         Ok(())
