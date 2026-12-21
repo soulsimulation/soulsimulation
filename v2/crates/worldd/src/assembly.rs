@@ -1887,6 +1887,10 @@ fn admitted_at(
 /// How many places the search for a set-in tries in one tick, in the whole world (#9186): counted, never timed, so a
 /// replay tries the same.
 pub(crate) const TRIES: usize = 24;
+
+/// How many of them in the tick a search begins in (#9239): listing the places and reading what stands about them costs
+/// as much as the other half.
+const TRIES_BEGUN: usize = TRIES / 2;
 /// A put whose search goes on next tick: no answer, never told to a Soul and never a build's wait. The caller asks the
 /// same put again at the next tick.
 pub(crate) const SEARCHING: &str = "part.search-goes-on";
@@ -1974,6 +1978,8 @@ struct Search {
     refused: std::cell::Cell<usize>,
     /// Its answer, once it has one.
     found: Option<Option<Vec3>>,
+    /// The part has no place to be fed from either, as it was first asked while this search went on (#9239).
+    unfed: bool,
 }
 
 /// For how many ticks a crew that asked for its turn is waited for (#9186): one that asks only every other tick keeps
@@ -4471,19 +4477,23 @@ impl Assembly {
                                     Ok(p) => p,
                                     // #9239: a build's crew too far off for any feed does not stand and wait for a
                                     // long search: with a place to feed it from it goes there, and its put is judged
-                                    // anew where it arrives. The search is needed no more.
-                                    Err(_)
-                                        if on_plan(from.0, end.0) > i128::from(feed.most)
+                                    // anew where it arrives. The search is needed no more. Asked once a search: the
+                                    // answer is as dear as some of its tries.
+                                    Err(goes_on)
+                                        if goes_on.name == SEARCHING
+                                            && on_plan(from.0, end.0) > i128::from(feed.most)
                                             && crate::engine::steps::member_parent(
                                                 tree, activity,
                                             )
-                                            .is_some()
-                                            && whence().is_some() =>
+                                            .is_some() =>
                                     {
-                                        self.searches.remove(&activity);
+                                        let fed = &|| whence().is_some();
+                                        if !Self::fed_instead(&mut self.searches, activity, fed) {
+                                            return Err(goes_on);
+                                        }
                                         None
                                     }
-                                    Err(goes_on) => return Err(goes_on),
+                                    Err(why) => return Err(why),
                                 }
                             }
                             _ => None,
@@ -5729,18 +5739,24 @@ impl Assembly {
                 next: 0,
                 refused: std::cell::Cell::new(0),
                 found: None,
+                unfed: false,
             };
             searches.insert(activity, search);
         }
         let s = searches.get_mut(&activity)?;
         // The crew may have walked since, its places by the part the same.
         s.sought.stood = stood;
+        let most = if same { TRIES } else { TRIES_BEGUN };
         while s.found.is_none() {
             let Some(&p) = s.spots.get(s.next) else {
                 s.found = Some(None);
                 break;
             };
-            if !turns.take(activity, now) || turns.left == 0 {
+            if !turns.take(activity, now) {
+                return None;
+            }
+            turns.left = turns.left.min(most);
+            if turns.left == 0 {
                 return None;
             }
             turns.left -= 1;
@@ -5748,6 +5764,24 @@ impl Assembly {
             s.found = try_at(p, &s.refused).map(Some);
         }
         s.found
+    }
+
+    /// Whether crew `activity`, whose search goes on, goes to a place to feed its part from instead (#9239): asked of
+    /// `place` once a search, which ends if there is one.
+    fn fed_instead(
+        searches: &mut BTreeMap<Id, Search>,
+        activity: Id,
+        place: &dyn Fn() -> bool,
+    ) -> bool {
+        let Some(s) = searches.get_mut(&activity).filter(|s| !s.unfed) else {
+            return false;
+        };
+        s.unfed = !place();
+        if s.unfed {
+            return false;
+        }
+        searches.remove(&activity);
+        true
     }
 
     /// The refusal kept for crew `activity`'s put as `asked`, with what it was tested against and the place it names,
@@ -10026,7 +10060,7 @@ mod tests {
                     }
                 };
                 if restart {
-                    assert_eq!(run(&mut asm, 1, 2), (None, 2 * TRIES));
+                    assert_eq!(run(&mut asm, 1, 2), (None, TRIES_BEGUN + TRIES));
                     asm = PutWorld::new().asm;
                 }
                 assert_eq!(run(&mut asm, 1, 1_000), (Some(whole), most));
@@ -10052,6 +10086,42 @@ mod tests {
                 assert!(tried.get() > was, "a turned place is searched for");
             }
         }
+    }
+
+    /// #9239: whether a part has a place to be fed from is asked once in a search that goes on, however many ticks it
+    /// takes, and once more in the next one; where there is a place, the search ends.
+    #[test]
+    fn a_search_asks_once_for_a_place_to_feed_from() {
+        let crew = Id::new(replica::ids::Scope([0x74; 16]), 1).unwrap();
+        let hunt = Hunt::new(i64::MAX);
+        let mut asm = PutWorld::new().asm;
+        let (tried, asked) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+        let place = |there: bool| {
+            asked.set(asked.get() + 1);
+            there
+        };
+        let mut now = 0;
+        for version in 1..=2 {
+            let mut ticks = 0;
+            loop {
+                now += 50_000;
+                if hunt.tick(&mut asm, crew, now, version, &tried).is_some() {
+                    break;
+                }
+                ticks += 1;
+                let instead = Assembly::fed_instead(&mut asm.searches, crew, &|| place(false));
+                assert!(!instead, "no place, so it searches on");
+            }
+            assert!(ticks > 3, "takes some ticks: {ticks}");
+            assert_eq!(asked.get(), version, "once a search");
+        }
+        assert_eq!(hunt.tick(&mut asm, crew, now + 50_000, 3, &tried), None);
+        assert!(Assembly::fed_instead(&mut asm.searches, crew, &|| place(
+            true
+        )));
+        assert!(!asm.searching(crew), "a search nobody needs has ended");
+        let none = Assembly::fed_instead(&mut asm.searches, crew, &|| place(true));
+        assert!(!none && asked.get() == 3, "no search, nothing asked");
     }
 
     /// #9186: ten crews that wait cost a tick no more tries than one does, each in turn, and each has its answer.
