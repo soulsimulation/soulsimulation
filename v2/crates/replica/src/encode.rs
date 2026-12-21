@@ -149,6 +149,12 @@ pub fn encode(value: &Value) -> Result<Vec<u8>, Refusal> {
     Ok(out)
 }
 
+/// [`encode`] of `value` appended to `out`, as it is written `depth` containers down in a larger value (so it is
+/// refused as too deep exactly where it would be there): a caller hashing many rows reuses one buffer (#8923).
+pub fn encode_into(out: &mut Vec<u8>, value: &Value, depth: usize) -> Result<(), Refusal> {
+    write_value(out, value, depth)
+}
+
 /// The head of an item of major type `major` with argument `arg` (a length, for an array or a map), as [`encode`]
 /// writes it before the items (#3799).
 pub fn head(major: u8, arg: u64) -> Vec<u8> {

@@ -123,10 +123,35 @@ pub trait Geometry {
     fn reach_more(&self, _body: Id) -> i64 {
         0
     }
-    /// Whether `body` is within a hand's reach of `node` ([`Host::within_reach`], #4086); `None` by default.
-    fn within_reach(&self, _body: Id, _node: Id) -> Option<bool> {
+    /// Whether `body` is within a hand's reach of `node` ([`Host::within_reach`], #4086), by [`Geometry::reach_gap`].
+    fn within_reach(&self, body: Id, node: Id) -> Option<bool> {
+        self.reach_gap(body, node).map(|(gap, reach)| gap <= reach)
+    }
+    /// How far `node` is from `body` and how far its hand reaches to it, µm: what a hand's reach is judged by, never told
+    /// as it is ([`Geometry::reach_told`]); `None` by default.
+    fn reach_gap(&self, _body: Id, _node: Id) -> Option<(i64, i64)> {
         None
     }
+    /// [`Geometry::reach_gap`] as far as `body`'s Soul may be told it ([`Host::reach_told`]): all of it by default.
+    fn reach_told(&self, body: Id, node: Id) -> Option<(i64, i64)> {
+        self.reach_gap(body, node)
+    }
+    /// How a hand of `body` gets to `node` to take it ([`Host::hand_reach`], #8860); `None` by default.
+    fn hand_reach(
+        &self,
+        _body: Id,
+        _node: Id,
+        _from: Option<Vec3>,
+        _held: replica::host::Held,
+    ) -> Option<replica::host::HandReach> {
+        None
+    }
+    /// A place `body` may be told to stand at ([`Host::stand_told`], #8860); `None` by default.
+    fn stand_told(&self, _body: Id, _at: Vec3) -> Option<replica::host::Stand> {
+        None
+    }
+    /// One take from where no arm reaches ([`Host::took_beyond_arm`], #8860); not counted by default.
+    fn took_beyond_arm(&self) {}
     /// Where one surface step would put `body` ([`Host::step_position`]).
     fn step_position(&self, _body: Id, _input: ControllerInput, _dt: Micros) -> Option<Vec3> {
         None
@@ -396,9 +421,33 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
         self.geometry.within_reach(self.body, node)
     }
 
+    fn reach_told(&self, node: Id) -> Option<(i64, i64)> {
+        self.count();
+        self.geometry.reach_told(self.body, node)
+    }
+
     fn reach_more(&self) -> i64 {
         self.count();
         self.geometry.reach_more(self.body)
+    }
+
+    fn hand_reach(
+        &self,
+        node: Id,
+        from: Option<Vec3>,
+        held: replica::host::Held,
+    ) -> Option<replica::host::HandReach> {
+        self.count();
+        self.geometry.hand_reach(self.body, node, from, held)
+    }
+
+    fn stand_told(&self, at: Vec3) -> Option<replica::host::Stand> {
+        self.count();
+        self.geometry.stand_told(self.body, at)
+    }
+
+    fn took_beyond_arm(&self) {
+        self.geometry.took_beyond_arm();
     }
 
     fn step_position(&self, input: ControllerInput, dt: Micros) -> Option<Vec3> {
@@ -792,6 +841,9 @@ fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<E
 /// Skills on bodies in the controller over a town, a tick at a time (T9c #3127).
 pub struct Runner {
     pub controller: Controller,
+    /// #8844: a slot's point as the world's entries give it, for a body seated in a place its thing lists no point
+    /// for: a follower is kept clear of it there ([`Town::guard_followers`]). Set by the world from its entries.
+    pub slot_points: Option<std::sync::Arc<crate::setdown::SlotPoints>>,
     /// Each body's own fields: set by its skill's entries and by the world's rules (N10's ladder). The tree does not
     /// hold bodies yet.
     pub fields: BTreeMap<Id, BTreeMap<u64, Value>>,
@@ -1497,6 +1549,7 @@ impl Runner {
     pub fn new(tick: Micros) -> Runner {
         Runner {
             controller: Controller::new(),
+            slot_points: None,
             fields: BTreeMap::new(),
             runs: Vec::new(),
             staying: BTreeSet::new(),
@@ -1995,6 +2048,7 @@ impl Runner {
             followers,
             &mut staged.controls,
             self.tick,
+            (self.slot_points.as_deref(), self.now),
             &|id, other| {
                 if !self.carried.iter().any(|load| load.carriers.contains(&id)) {
                     return Town::follow_room(&self.activity_memberships, id, other);
@@ -2317,6 +2371,7 @@ impl Runner {
             &self.activity_memberships,
             &mut staged.controls,
             self.tick,
+            (self.slot_points.as_deref(), self.now),
         );
         joint.steer(&self.controller, &mut staged.controls, at, &|id| {
             self.asks.get(&id).map(|a| a.1)

@@ -1,6 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { checkPhaseOne, kindBounds, phaseOne, PHASE_ONE_CEILING } from './vite.config.ts';
+
+// #8653: 145 kinds declare the one point a hand holds them by; the page's copy dropped it, so a hand went to a thing's foot
+// and the thing was drawn its grip's height inside the table it was taken from or put on.
+test('#8653: a kind\'s grip goes with its looks, with where a body stands, and no other point does', async () => {
+  const plugin = kindBounds(), emitted = new Map<string, string>(), read: string[] = [];
+  const context = { addWatchFile(f: string) { read.push(f); }, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
+  (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
+  (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
+  type Points = Record<string, { role?: string }>;
+  const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { points?: Points }>;
+  const kept = (p: Points | undefined) => Object.fromEntries(Object.entries(p ?? {}).filter(([, x]) => x.role === 'grip' || x.role === 'stand'));
+  let grips = 0;
+  for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; points?: Points }; if (!looks[e.kind]) continue;
+    assert.deepEqual(looks[e.kind].points ?? {}, kept(e.points), e.kind); grips += Object.values(e.points ?? {}).filter((x) => x.role === 'grip').length; }
+  assert.ok(grips > 100, `${grips} grips`);
+});
 
 test('physical entries with roles retain their shape, state and declared slot posture; activities stay object-free', async () => {
   const plugin = kindBounds(), emitted = new Map<string, string>();
@@ -17,7 +34,7 @@ test('physical entries with roles retain their shape, state and declared slot po
   assert.equal(table('KIND_SLOTS')['eden:chair'][0].posture, 'sit');
   const looks = JSON.parse(emitted.get('kind-looks.json')!);
   // #5508: what says a kind is a building plan goes with its size and its looks, and no other kind's places do
-  const plans = table('KIND_PLANS'), KINDS = ['mars:deck_bay', 'mars:deck_row_2', 'mars:deck_row_3', 'mars:rack_bay', 'mars:shade_site'];
+  const plans = table('KIND_PLANS'), KINDS = ['mars:deck_bay', 'mars:deck_row_2', 'mars:deck_row_3', 'mars:deck_single', 'mars:rack_bay', 'mars:shade_site'];
   assert.deepEqual(Object.keys(plans).sort(), KINDS);
   assert.deepEqual(plans['mars:shade_site'], {bent_a: {}, bent_b: {}, rail_l: {joins: [{to: 'bent_a'}, {to: 'bent_b'}]}});
   assert.deepEqual(Object.keys(looks).filter(k => looks[k].slots).sort(), KINDS);

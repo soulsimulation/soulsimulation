@@ -32,8 +32,11 @@ Based objects use `archive/obj/<epoch>-<first>-<SHA-256>`. Each closed range has
 Header, base, ranges and source objects are create-only and an existing key is accepted only for identical bytes.
 This prevents a crash between object publication and head CAS from overwriting source on retry.
 
-Based public bundles use additive format 2: format-1 fields 2–6 retain their header/start/length/live snapshot/view
-meaning, and field 7 carries an authorized observation chain. Its version-1 fields are: header hash (2), initial
+Based public bundles use format 3 (#8923; format 2 carried whole-projection digests and is refused by name,
+`history-format`, and made again from the archive): format-1 fields 2–6 retain their header/start/length/live
+snapshot/view meaning, and field 7 carries an authorized observation chain. Its digests are
+`replica::stream::public::digest`: each keyed field's rows in 256 buckets by id, each field hashed from its bucket
+hashes, the digest the SHA-256 of field 1, field 7 and the field hashes, so the archiver hashes again only the buckets an effect changed. Its version-1 fields are: header hash (2), initial
 public projection (3), physical record/effect-offset cursor (4), rows (5), terminal projection digest (6), terminal
 cursor (7), and original private-base digest (8). Each row binds the genuine physical cursor, effect sequence and
 world time, prior/result public digests, and the existing public projection delta. The producer validates each
@@ -117,9 +120,23 @@ a store path inside a value is a byte string, since text in v2 is always a name.
 6. **A bundle is one minute of world time** (windows on minute boundaries; five until V4, which shortened them so a
    seek fetches at most a minute of view, rule 13), with the public snapshot at its
    start: `{1: [[id, node], ...], 2: [[id, link], ...]}` in T6's state layout, nodes and links whose audience is
-   everyone, every reference passed through the redaction list. A window with no public record writes no bundle, so
+   everyone, every reference passed through the redaction list. What is in a closed container is in neither, by the
+   rule of the event index (rule 9, #8861, `replica::history::shown`): a thing put inside is removed where it lands,
+   by the world and with no event; one taken out is made where it lands; an entry at a thing inside, or a link to one,
+   is not told. A link a node in the open owns to a thing goes with it and is made again, by the world, where the thing
+   comes out; a thing in flight whose old place or destination goes inside is first put back where it was (#8938).
+   A leave is told only when the copy has the place it goes to, and a link only when the copy has its ends. A thing
+   whose leave was not told is shown where it was until it lands; if the copy has its holder in flight then, that
+   flight is put back first; a link such a thing owns, lost meanwhile, is made again when it lands (#8954).
+   With a closed kind the bundler keeps the whole world beside the public's copy, to know what comes out.
+   A window with no public record writes no bundle, so
    **a still world writes nothing.** A bundle is a view: its format may change, and bundles are made again from the
-   archive (`rebuild_bundles`); the archive's format is the one kept. **A bundle is stored deflated** (#3284,
+   archive (`rebuild_bundles`, given the world's closed kinds, as the archive tool's `record` and `restore` take
+   one); the archive's format is the one kept. A world makes its bundles again at each start with the index (rule 9),
+   and a window the remake no longer writes is gone after it (#8939): once the run has passed a window, a bundle the
+   last run left there that it did not write again leaves its day's index and then the store (`Shelf::drop_stale`;
+   a fork's open, which makes every window again, drops them all at once). A served world's export copy goes with
+   it. **A bundle is stored deflated** (#3284,
    `bundle_stored`): its snapshot repeats in every bundle and is most of a quiet minute's bytes, and deflates to about
    a twentieth. The day index names the SHA-256 of the bytes before deflate, so a reader inflates (to a limit) and
    then checks, and a bundle made again is equal by what it holds, not by how it was compressed. Measured below
@@ -147,12 +164,31 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    `souls:moved`, `souls:changed` and `souls:removed`; an undo `souls:undone` and a redo `souls:redone`. With the actor
    `[2, creator]` they are the rows God Mode's edit log reads (`apps/web/src/v2-engine/edit-log.ts`), only the days
    and split hours whose counts (rule 10) count one of them.
+   Its creator is told of an edit kept out of them, while the world keeps it for undo, by the world itself (#8862,
+   `v2/docs/intents.md` rule 15), never here.
    A thing that changes holder has a row under itself (#8801, `part_rows`), read from the change, since a set-down's
    record names no event and a crew's events are at the crew: `souls:taken` (into its actor's hand), `souls:given`
    (into another's), `souls:lifted` (by a crew), `souls:set-down`, `souls:put` (into a place of a thing) or
    `souls:made` (by a Soul or a creator). A crew's carry has one row for each carrier, at one time. A take's row
-   stands in place of its `souls:effect` row. No row says where a thing came from, and there is none for a thing that
-   is private, or in a private thing or a closed container, once moved, as the world stood then.
+   stands in place of its `souls:effect` row. No row says where a thing came from.
+   Nothing is said of a thing that is private, or in a private thing or a closed container, as the world stood at that
+   moment (#8837, `Unseen`). It is one rule for every row: those of named events, a creator's edits and an act's events
+   among them, and those of a change of holder. A row is left out when the node it names is out of sight, or
+   when all that its event changed is (a thing placed in a closed container, whose row would name the container). What
+   the container itself does is told. The entry that moves a thing is judged where it puts it, and one that removes a
+   thing where it was. A leave to the thing itself or to a node under it is refused by the tree (`tree-cycle`,
+   #8977). Only the random histories of the archive's tests ever wrote a lone one. A log that holds one is not kept
+   working: replaying it through the tree, as the archive tool does before it writes rows, is refused at that leave.
+   The history walk still judges such a leave where the thing was, and a walk up the containers ends at a node it has
+   passed: a record that puts a thing inside itself is out of sight (#8907). That guard stays only as a defence, so
+   that a walk never loops. The counts (rule 10) are made of the same
+   rows, so they leave out the same.
+   Where a thing was is read from the log; which kinds are closed containers is not. The log pins a kind by its hash,
+   not its entry's words, so every world makes its index again at each start, from part 0 (a fork from its base), and
+   goes by the world's kinds as they are now: a kind that has stopped being a closed container has its old hidden
+   moves told, and one that has become one has its old open moves left out. After the remake, every file of the index
+   is one it wrote or is blank (#8870): a file the last run left whose span the remake has reached, and that it did not
+   write, holds no rows now and is written empty (`Archiver::blank_unwritten`; a fork's open does the same).
 10. **The coarse levels** count those events by kind: per ten minutes for a day (144 slots) and per day for a year of
     365 world days. A day's timeline is drawn from its counts; scrubbing reads them while the handle moves and seeks
     on release (V9).

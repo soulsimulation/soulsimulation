@@ -511,6 +511,51 @@ impl Soul {
         self.answer().await
     }
 
+    /// [`Soul::act`], a refusal read whole (#8833): its reason, its words (field 8) and its place to stand, the fact
+    /// beside the words (field 9), when it carries one.
+    async fn act_told_at(
+        &mut self,
+        verb: &str,
+        target: Id,
+        parameters: BTreeMap<u64, Value>,
+    ) -> Result<(), (String, String, Option<replica::intents::Stand>)> {
+        self.send(verb, target, parameters).await;
+        loop {
+            let Value::Map(f) = next(&mut self.ws).await else {
+                continue;
+            };
+            let Some(Value::Map(a)) = f.get(&2) else {
+                continue;
+            };
+            if a.get(&2) != Some(&Value::Uint(self.sequence)) {
+                continue;
+            }
+            let text = |k| match a.get(&k) {
+                Some(Value::Text(t)) => t.as_str().to_owned(),
+                Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                _ => String::new(),
+            };
+            match a.get(&3) {
+                Some(Value::Uint(1)) => return Ok(()),
+                Some(Value::Uint(2)) => {
+                    let stand = a.get(&9).map(|v| {
+                        replica::intents::Stand::from_value(v)
+                            .unwrap_or_else(|| panic!("field 9 is a place to stand: {v:?}"))
+                    });
+                    return Err((text(4), text(8), stand));
+                }
+                _ => continue,
+            }
+        }
+    }
+
+    /// Walks to a refusal's place to stand as it stands (#8833): the walk whose target is its node and whose point
+    /// is its point, nothing read from any words.
+    async fn walk_to_stand(&mut self, s: replica::intents::Stand) -> Result<Vec<u64>, String> {
+        let at = Value::Array(s.at.iter().map(|n| int(*n)).collect());
+        self.act("eden:walk", s.on, BTreeMap::from([(1, at)])).await
+    }
+
     /// [`Soul::act`] with a target or none.
     async fn act_on(
         &mut self,
@@ -2411,3 +2456,6 @@ mod inverse;
 
 #[path = "carry_served/side_holds.rs"]
 mod side_holds;
+
+#[path = "carry_served/standing.rs"]
+mod standing;

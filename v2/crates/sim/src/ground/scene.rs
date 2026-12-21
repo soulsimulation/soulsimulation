@@ -1928,7 +1928,7 @@ pub fn box_over_lowest(t: Option<&Terrain>, b: &Solid) -> i64 {
 }
 
 /// Whether box `b` is at least [`FOOTPRINT`] wide both ways (its two sides, compared squared).
-pub(crate) fn wide(b: &Solid) -> bool {
+pub fn wide(b: &Solid) -> bool {
     let side = |a: Xz, c: Xz| {
         let (dx, dz) = (i128::from(c[0] - a[0]), i128::from(c[1] - a[1]));
         dx * dx + dz * dz

@@ -127,6 +127,8 @@ fn kinds() -> Vec<(&'static str, String)> {
         "test:locker",
         "test:cup_rail",
         "test:tray",
+        // #8809: a board whose cells take mosaic tiles alone.
+        "eden:mosaic_board",
     ]
     .iter()
     .enumerate()
@@ -337,7 +339,7 @@ fn tree_rules() -> TreeRules {
             ),
             (fullname(WALKER), k("family", &[], &[1, 2], None)),
             (fullname(VESSEL), k("thing", &[], &[], Some(1))),
-            (fullname(RACK), k("thing", &[], &[1], None)),
+            (fullname(RACK), k("thing", &[], &[1, 2, 3], None)),
             (fullname(PLANK), k("thing", &[], &[], Some(2))),
             (fullname(PAIR), k("activity", &[], &[], None)),
             (fullname(CARRY), k("activity", &[], &[1], None)),
@@ -423,6 +425,8 @@ fn tree_rules() -> TreeRules {
         ]),
         souls: [w1(), w2()].into(),
         audiences: BTreeMap::new(),
+        plain: Default::default(),
+        lends: Default::default(),
     }
 }
 
@@ -570,7 +574,15 @@ fn entries() -> Json {
       "geometry": { "bounds_mm": [760, 360, 240] },
       "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }],
         "steps": [{ "step": "take" }],
-        "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } },
+        "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] },
+        "take_here": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }],
+        "steps": [{ "step": "take", "from": "here" }],
+        "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] },
+        "take_nearest": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }],
+        "takes": { "item": { "type": "thing", "select": { "of": "things", "kind": "test:can", "in": "here",
+          "anchor": "me", "order": "nearest", "rank": 1 } } },
+        "steps": [], "effects": [{ "change": "reparent", "what": { "arg": "item" }, "into": "actor_hand",
+          "event": "taken" }] } },
       "motion": { "how": "one_hand" }, "loose": { "ever": true } }"#,
     )
     .unwrap();
@@ -1687,7 +1699,7 @@ fn c24_a_forms_timer_fires_and_starts_its_form_with_the_world_as_actor() {
         if r.tree().timers().len() == 1 {
             println!("{now} µs: pending {:?}", r.tree().timers().values().next());
         }
-        ended.extend(acts.ended());
+        ended.extend(acts.ended(r.tree()));
         fired.append(&mut acts.fired);
     }
     println!("timer entries: {timers:?}\nfired: {fired:?}\nended: {ended:?}");
@@ -1767,7 +1779,7 @@ fn i6369_a_take_lowers_the_stock_and_its_restock_comes_600_s_after_the_last_take
                     acts.forms.logged(e);
                 }
             }
-            ended.extend(acts.ended());
+            ended.extend(acts.ended(r.tree()));
             acts.fired.clear();
         }
         ended
@@ -1914,7 +1926,7 @@ fn i3991_fired_timers_are_kept_one_tick_over_a_long_run() {
                 acts.forms.logged(e);
             }
         }
-        let _ = acts.ended();
+        let _ = acts.ended(r.tree());
     }
     println!("#3991 fired over {tick} ticks: {total}, most kept at once: {most}");
     assert!(total > 10_000, "the timer fired again and again: {total}");
@@ -2014,6 +2026,8 @@ fn i4575_two_souls_asking_for_a_place_at_once_are_given_different_places() {
     run.stop();
 }
 
+#[path = "acts/arm_reach.rs"]
+mod arm_reach;
 #[path = "acts/attend.rs"]
 mod attend;
 #[path = "acts/borrowed.rs"]
@@ -2038,6 +2052,8 @@ mod form_walk_bodies;
 mod form_walk_marks;
 #[path = "acts/hand_place.rs"]
 mod hand_place;
+#[path = "acts/hands_full.rs"]
+mod hands_full;
 #[path = "acts/held_by_another.rs"]
 mod held_by_another;
 #[path = "acts/held_select.rs"]
@@ -2281,7 +2297,14 @@ fn w10_a_bare_take_walks_to_its_thing_then_takes_it_in_reach() {
     );
     assert!(!near.expect("within reach: taken").is_empty());
     assert_eq!(parent(&r, near_can()).0, Some(w1()), "in the body's hand");
-    assert_eq!(at(&r, w1()), before, "taken where the body stands");
+    // #8860: 1.5 m is beyond its arm (a grip 305 mm up is reached from 864 mm across the ground): it steps closer.
+    let near_gap = (i128::from(at(&r, w1()).x - at1().x).pow(2)
+        + i128::from(at(&r, w1()).z - (at1().z - 1_500_000)).pow(2))
+    .isqrt();
+    assert!(
+        near_gap <= 864_000,
+        "taken from within its arm: {near_gap} µm"
+    );
     let can = at(&r, beyond_can());
     let beyond = a.act("test:take", Some(beyond_can()), none());
     let r = run.replay();
@@ -2420,6 +2443,16 @@ fn lockstep_from(
     make: fn() -> Result<Bodies, replica::effects::Refusal>,
     store: Mem,
 ) -> Run {
+    lockstep_kinds(built, make, store, entries())
+}
+
+/// [`lockstep_from`] with the world's entries `kinds` (#8971: the test entries and one more).
+fn lockstep_kinds(
+    built: Replica,
+    make: fn() -> Result<Bodies, replica::effects::Refusal>,
+    store: Mem,
+    kinds: Json,
+) -> Run {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| make()));
@@ -2431,7 +2464,7 @@ fn lockstep_from(
         ],
     ));
     let rules = Rules {
-        kinds: entries().into(),
+        kinds: kinds.into(),
         moves: Json::Obj(Vec::new()),
     };
     let world = answers::start(built, rules, store.clone(), cfg).expect("the world starts");
@@ -4117,10 +4150,15 @@ fn n14_a_soul_rides_a_cabin_gets_off_at_the_far_stop_and_boards_again_through_th
         .unwrap()
         .position;
     let high = Vec3::new(lift_at().x, 0, lift_at().z + 3_200_000);
-    println!("N14 stands at {p:?}, the far stand point {high:?}");
+    // #8853: on the ground a walk's room (560 mm) from the far stop's stand point, clear of the cabin's place there for
+    // the next to board.
+    let (dx, dz) = (i128::from(p.x - high.x), i128::from(p.z - high.z));
+    let off = (dx * dx + dz * dz).isqrt() as i64;
+    println!("N14 stands at {p:?}, {off} µm from the far stand point {high:?}");
+    assert!(p.y.abs() <= 10_000, "on the ground: y {}", p.y);
     assert!(
-        (p.x - high.x).abs() <= 300_000 && (p.z - high.z).abs() <= 300_000,
-        "at the far stop's stand point"
+        (560_000 - 300_000..=560_000 + 300_000).contains(&off),
+        "a walk's room from the far stop's stand point: {off} µm"
     );
     // While the cabin is on its way back, a board is refused before any walk, saying when it is back.
     at(21_000);
@@ -5054,7 +5092,9 @@ fn i8531_an_act_on_a_thing_gone_says_so_and_the_way_on() {
     println!("#8531 an act on a thing gone: {refused:?}: {words}");
     assert_eq!(refused, Err("thing-missing".to_owned()));
     assert!(
-        words.contains(" is not in the world (gone since it was seen, or never was)")
+        words.contains(
+            " is not in the world as you see it (gone since it was seen, out of sight, or never was)"
+        )
             && words.contains("; next: find one like it"),
         "what is missing and the way on: {words}"
     );

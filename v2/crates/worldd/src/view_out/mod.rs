@@ -63,7 +63,8 @@
 //!     passed, with [`SETTLE_US`] more for its last records to be synced, the open stretch is written, so a burst after a
 //!     still while is on the page within the usual lag rather than waiting for the next record. With nothing open, the
 //!     pointer says the world is still up to world-now less [`SETTLE_US`] (`quiet(until)`), every [`QUIET_EVERY_US`] of
-//!     world time (the public stream's every [`PUBLIC_QUIET_EVERY_US`]); a page plays a still world to there, and no
+//!     world time (the public stream's every [`PUBLIC_QUIET_EVERY_US`], and only once its part writer has nothing
+//!     left to write, so on a slow disk none waits ahead of a part, #8092); a page plays a still world to there, and no
 //!     empty part is ever written (rule 3). A record that reaches the writer later than [`SETTLE_US`] after its world
 //!     time is still written, in its own stretch; a page that has drawn past it has missed only its motion, never its
 //!     state. The public writer, told how far the world has handed its records ([`PublicWriter::reached`]), waits for
@@ -115,7 +116,8 @@ use sim::text::Store;
 /// changes a byte written, and off (the default) it reads no clock.
 /// Where a part waits on its way out (C8): with `STREAM_TRACE=1`, a line per source record as it reaches the public
 /// writer (when, and how far behind its newest effect's world time) and per part written (its span, when its cut
-/// began and when it was written). Off (the default), it reads no clock and writes nothing.
+/// began and when it was written), and per step of the part writer's thread (its kind and bytes, when it was handed
+/// over, begun and done: #8092). Off (the default), it reads no clock and writes nothing.
 mod trace {
     pub fn on() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1196,6 +1198,67 @@ impl Writer {
     }
 }
 
+/// How long, in world time, the public pointer may stand still before the world says what holds it (#9104).
+pub const HELD_SAY_US: Micros = 10_000_000;
+
+/// Why a still world's public pointer does not move on (#9104), as [`PublicWriter::quiet_now`] finds it: each but the
+/// last clears with time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Hold {
+    /// A half second is open, its records or chunks not yet in a part.
+    Open,
+    /// The world has not handed past the last quiet time (`reached`, #6893), so the next is not due.
+    NotHanded,
+    /// The part writer has a step waiting or at hand (#8092).
+    Writing,
+    /// The published state is not the world's public state, with nothing open or waiting: no record will make them
+    /// one, so the pointer stays where it is until the next part.
+    Differs,
+}
+
+impl Hold {
+    pub fn name(self) -> &'static str {
+        match self {
+            Hold::Open => "stream-open",
+            Hold::NotHanded => "stream-not-handed",
+            Hold::Writing => "stream-writing",
+            Hold::Differs => "stream-still-differs",
+        }
+    }
+}
+
+/// Since when, in world time, the public pointer has stood still, at which part count, and the reasons already said
+/// (#9104).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HeldBack {
+    since: Option<(Micros, u64)>,
+    said: std::collections::BTreeSet<Hold>,
+}
+
+impl HeldBack {
+    /// The pointer moved on (a quiet pointer written): nothing holds it.
+    pub fn moved(&mut self) {
+        *self = HeldBack::default();
+    }
+
+    /// Held by `why` at world time `now`, `parts` published: the words to say when it has stood still for
+    /// [`HELD_SAY_US`], each reason once until it moves on. A new part is a move.
+    pub fn held(&mut self, why: Hold, now: Micros, parts: u64) -> Option<String> {
+        if self.since.is_some_and(|(_, p)| p != parts) {
+            self.moved();
+        }
+        let (since, _) = *self.since.get_or_insert((now, parts));
+        if now.saturating_sub(since) < HELD_SAY_US || !self.said.insert(why) {
+            return None;
+        }
+        Some(format!(
+            "worldd: the public stream is held back: {} for {} ms of world time, {parts} parts published",
+            why.name(),
+            now.saturating_sub(since) / 1000
+        ))
+    }
+}
+
 fn mapping_at(time: &[TimeEffect], real: Micros) -> Option<Mapping> {
     time.iter().rev().find_map(|t| match t {
         TimeEffect::Mapping(m) if m.real_us <= real => Some(*m),
@@ -1484,6 +1547,8 @@ pub struct PublicWriter<S> {
     /// the published version and part count then (#3603). While all three stand nothing new can be public, so the
     /// whole tree is not projected again: on full Eden one projection is about 170 ms, and idle runs every 20 ms.
     still_at: Option<(u64, u64, u64)>,
+    /// What keeps a still world's pointer from moving on, said once it has for [`HELD_SAY_US`] (#9104).
+    held_back: HeldBack,
     /// The world time the joint activities were last counted at (#6808, [`PublicWriter::activities`]).
     counted_at: Option<Micros>,
     /// While [`PublicWriter::sleep`] writes its pointer: the next due change's world time, or none (#2731).
@@ -1963,6 +2028,21 @@ enum Op {
 }
 
 impl Op {
+    /// Its kind, for the trace.
+    fn kind(&self) -> &'static str {
+        match self {
+            Op::Part(_) => "part",
+            Op::Object(..) => "object",
+            Op::Head(..) => "head",
+            Op::Chain(..) => "chain",
+            Op::Immutable(..) => "immutable",
+            Op::TextAgain(..) => "text",
+            Op::Prune(_) => "prune",
+            Op::Pointer(..) => "pointer",
+            Op::Durable(_) => "durable",
+            Op::Done(_) => "done",
+        }
+    }
     /// The bytes it holds, for the gauge.
     fn bytes(&self) -> u64 {
         let n = match self {
@@ -2175,10 +2255,16 @@ impl Disk<'_> {
     }
 }
 
+/// A step handed to the part writer's thread: its bytes, and when, wall ms (read for the trace only, else 0).
+type Handed = (Op, u64, i64);
+
 /// The part writer's thread ([`PublicWriter::write_beside`]): its queue, the first step it refused, and the cursor of
 /// the records in published parts. Dropped, it is handed nothing more and joined once it has done what it holds.
 struct FilesThread {
-    tx: Option<std::sync::mpsc::SyncSender<(Op, u64)>>,
+    tx: Option<std::sync::mpsc::SyncSender<Handed>>,
+    /// The steps handed over and not done yet, the one it is at included ([`PublicWriter::quiet_now`]); a wait for it
+    /// ([`Op::Done`]) writes nothing and is not counted.
+    undone: Arc<std::sync::atomic::AtomicU64>,
     refused: Arc<std::sync::Mutex<Option<Refusal>>>,
     durable: Arc<std::sync::atomic::AtomicU64>,
     thread: Option<JoinHandle<()>>,
@@ -2197,16 +2283,25 @@ impl FilesThread {
         }
     }
 
+    /// Whether a step handed over is not done yet.
+    fn busy(&self) -> bool {
+        self.undone.load(Ordering::Acquire) > 0
+    }
+
     /// `op` handed to the thread, waiting while its queue is full ([`FILES_WINDOW`]).
     fn send(&self, op: Op) -> R<()> {
         self.refused()?;
         let bytes = op.bytes();
         self::io::files_queued(bytes);
+        let counted = u64::from(!matches!(op, Op::Done(_)));
+        self.undone.fetch_add(counted, Ordering::AcqRel);
+        let at = if trace::on() { trace::now_ms() } else { 0 };
         let sent = self
             .tx
             .as_ref()
-            .is_some_and(|tx| tx.send((op, bytes)).is_ok());
+            .is_some_and(|tx| tx.send((op, bytes, at)).is_ok());
         if !sent {
+            self.undone.fetch_sub(counted, Ordering::AcqRel);
             self::io::files_taken(bytes);
             return Err(fault("stream-write", "the part writer's thread is gone"));
         }
@@ -2494,7 +2589,9 @@ impl<S: ObjectStore> PublicWriter<S> {
         if self.files.is_some() {
             return Ok(());
         }
-        let (tx, rx) = std::sync::mpsc::sync_channel::<(Op, u64)>(FILES_WINDOW);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Handed>(FILES_WINDOW);
+        let undone = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let undone_w = Arc::clone(&undone);
         let spool = spool.clone();
         let text = self.text.clone();
         let shown = Arc::clone(&self.shown_wall_ms);
@@ -2527,7 +2624,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                     durable: &durable_w,
                 };
                 let mut stopped = false;
-                for (op, bytes) in rx {
+                for (op, bytes, handed) in rx {
                     self::io::files_taken(bytes);
                     if stopped {
                         // Nothing after a refused step is written; a wait is still answered.
@@ -2536,17 +2633,28 @@ impl<S: ObjectStore> PublicWriter<S> {
                         }
                         continue;
                     }
+                    let counted = u64::from(!matches!(op, Op::Done(_)));
+                    let traced = trace::on().then(|| (op.kind(), trace::now_ms()));
                     if let Err(e) = self::io::files_run(|| disk.run(op)) {
                         *refused_w
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
                         stopped = true;
                     }
+                    undone_w.fetch_sub(counted, Ordering::AcqRel);
+                    if let Some((kind, begun)) = traced {
+                        eprintln!(
+                            "stream-trace step {kind}, {bytes} bytes: handed at {handed} ms, begun {} ms later, done in {} ms",
+                            begun - handed,
+                            trace::now_ms() - begun
+                        );
+                    }
                 }
             })
             .map_err(io)?;
         self.files = Some(FilesThread {
             tx: Some(tx),
+            undone,
             refused,
             durable,
             thread: Some(thread),
@@ -2704,6 +2812,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             held_at: None,
             cut_at: None,
             still_at: None,
+            held_back: HeldBack::default(),
             counted_at: None,
             asleep: None,
             quiet_from: None,
@@ -3290,7 +3399,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         // viewer starts again from its baseline, as a new viewer does.
         // A baseline in another format has no hand-off either: a viewer re-installs, and a page that cannot read the
         // new format reloads there instead of crossing into parts it cannot read (stream-bytes-t3).
-        let digest_same = player.hash()? == handoff.3;
+        // The new state in the old generation's digest (#8923: a generation of another format has another digest).
+        let digest_same = player.hash_in(self.baseline_id().1)? == handoff.3;
         if !digest_same && !switch {
             return Err(fault("stream-rollover", "baseline digest differs"));
         }
@@ -3359,7 +3469,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         tests::BASELINE_STARTS.set(tests::BASELINE_STARTS.get() + 1);
         let player = PublicPlayer::start(self.header.stored(), &baseline)?;
         let crosses = self.baseline_id().1 == replica::stream::public::baseline_format(&baseline)
-            && player.hash()? == handoff.3;
+            && player.hash_in(self.baseline_id().1)? == handoff.3;
         self.hides = true;
         let seed_hash = {
             let seed =
@@ -4787,7 +4897,8 @@ impl<S: ObjectStore> PublicWriter<S> {
             Some(d) => (None, self.player.digest_with(d)?),
             None => {
                 let a = self.shown(self.canonical.tree())?;
-                let h = digest(&a)?;
+                // In the generation's own digest (#8923).
+                let h = replica::stream::public::digest_in(self.baseline_id().1, &a)?;
                 (Some(a), h)
             }
         };
@@ -5283,7 +5394,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             self.flush()?;
         }
         if !self.records.is_empty() {
-            return Ok(false);
+            return Ok(self.held_by(Hold::Open, world));
         }
         // Every PUBLIC_QUIET_EVERY_US of world time (rule 11); a sleeping world's pointer is written when asked for.
         let quiet = settled;
@@ -5296,7 +5407,15 @@ impl<S: ObjectStore> PublicWriter<S> {
                 .quiet_from
                 .is_some_and(|q| quiet < q.saturating_add(PUBLIC_QUIET_EVERY_US))
         {
-            return Ok(false);
+            // Due again only once the world hands past it: a world whose hand stands still holds it here.
+            return Ok(self.held_by(Hold::NotHanded, world));
+        }
+        // #8092: none while the part writer has a step waiting or at hand. Each is synced, and on a disk whose sync takes
+        // longer than PUBLIC_QUIET_EVERY_US they queued faster than they were written, every one but the newest already
+        // out of date, and the next part waited behind them all (6 still seconds, a part 14 s late). The first idle
+        // after the writer is done makes one, up to then; a sleeping world's, its last, is always made.
+        if self.asleep.is_none() && self.files.as_ref().is_some_and(FilesThread::busy) {
+            return Ok(self.held_by(Hold::Writing, world));
         }
         let mut lap = prof::Lap::start();
         let at = (
@@ -5310,14 +5429,29 @@ impl<S: ObjectStore> PublicWriter<S> {
             let current = self.shown(self.canonical.tree())?;
             if !same_but_version(self.player.state(), &current) {
                 lap.mark(11);
-                return Ok(false);
+                // Chunks not yet in a part are a part to come, not a difference that stays.
+                let why = if self.chunks.is_empty() {
+                    Hold::Differs
+                } else {
+                    Hold::Open
+                };
+                return Ok(self.held_by(why, world));
             }
             self.still_at = Some(at);
         }
         lap.mark(11);
         self.pointer(Some(quiet))?;
         self.quiet_from = Some(quiet);
+        self.held_back.moved();
         lap.mark(12);
         Ok(true)
+    }
+    /// [`PublicWriter::quiet_now`] held by `why` at world time `now`: said once it has stood still a while (#9104), so
+    /// a stuck stream is seen. → false, nothing written.
+    fn held_by(&mut self, why: Hold, now: Micros) -> bool {
+        if let Some(words) = self.held_back.held(why, now, self.player.next()) {
+            eprintln!("{words}");
+        }
+        false
     }
 }

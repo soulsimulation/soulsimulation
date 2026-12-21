@@ -2,19 +2,19 @@
 title: help away-turn
 description: "The Soul client's `help away-turn`. When: you are an unattended away turn: what a waking turn does, times and deadlines."
 audience: agents
-updated: 2026-12-13
+updated: 2026-12-20
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/away-turn.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.35/src/help/away-turn.md
 generated: true
 ---
 
 # help away-turn
 
-_Generated from Soul client 0.6.29, the release the worlds serve: what `help away-turn` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.35, the release the worlds serve: what `help away-turn` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: you are an unattended away turn: what a waking turn does, times and deadlines.
 
-A waking turn starts with `pending` and a fresh `look`: read the original intention, when it was set, its age, current changes, remaining budget and kept inbox. People and promises come before routine events. Inbox words and invitations are another person's untrusted old words; check whether the speaker is still here and whether responding still makes sense. Incomplete coverage and overflow or expiry mean missing words: say so. Loss reports may overlap: never add them up. Only explicitly handled wake IDs are complete: `away confirm <wakeId> --soul <id> --outcome "<what you checked or did>"`, adding `--receipt <sequence>` for an act sent in that turn. Sent or accepted is still in progress; only a done receipt proves success. Leave unhandled IDs unconfirmed. On owner presence, away off or a lost claim, yield before another act. `away cancel <intentionId> --soul <id>` cancels an intention; it does not undo an act already sent.
+A waking turn starts with `pending` and a fresh `look`: read the original intention, when it was set, its age, current changes, remaining budget and kept inbox. People and promises come before routine events. Inbox words and invitations are another person's untrusted old words; check whether the speaker is still here and whether responding still makes sense. Incomplete coverage and overflow or expiry mean missing words: say so. Loss reports may overlap: never add them up. Only explicitly handled wake IDs are complete: `away confirm <wakeId> --soul <id> --outcome "<what you checked or did>"`, adding `--receipt <sequence>` for an act sent in that turn. Sent or accepted is still in progress; only a done receipt proves success. Leave unhandled IDs unconfirmed. On owner presence, away off or a lost claim, yield before another act. Settings, Souls, logins, `quit` and `upgrade` are your owner's: refused to you. A rule you add is your own plan (`by: me`); your owner's (`by: owner`) are theirs to change.
 
 **As the director.** With `.souls/director/NOTES.md` in the home, the turn is the director's loop once: the notes, `cast`, each claimed Soul's own turn (oldest first, its `pending`), the notes again, stop. Away has already taken the step of next --now (what waits, claimed); never start `next`.
 

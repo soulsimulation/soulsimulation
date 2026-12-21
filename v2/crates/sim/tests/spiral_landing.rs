@@ -4,8 +4,8 @@
 //! two flights as its ground lets it, where both come past. The one coming down starts at ten moments, so that they meet
 //! all along the stair and on the landings; nobody comes inside another's room, and both arrive.
 //!
-//! **It fails until #8875.** Two bodies that meet head-on on a landing, each on its way to a flight taken in turns, find no
-//! way round each other though there is ground for one, and the walk lets one pass at one radius.
+//! The two walkers keep their room since #8875: before it, the wall beside a landing turned a walker's step toward the
+//! other. How near one carried along a flight comes to the third, who stands by the opening, is #9112's and not held here.
 //!
 //! What holds a body there is the floor's own ground: a floor is cut a body's radius and `ground::MARGIN` inside its
 //! outline (`sim::ground`), open rail or not, and the mover never leaves that ground; on a flight a body is carried
@@ -386,7 +386,7 @@ fn faults_of(
 }
 
 #[test]
-#[ignore = "fails: #8875, two bodies meeting on a landing pass at one radius"]
+#[ignore = "needs Eden's exported facts file"]
 fn i8772_nobody_steps_off_the_side_between_two_spiral_flights() {
     let text = facts();
     let out = faults(

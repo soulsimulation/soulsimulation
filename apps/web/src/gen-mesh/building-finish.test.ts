@@ -5,10 +5,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { GENERATORS, type Value } from '@souls/generators';
-import { CORE_KIT, WorldModel, type Entity } from '@souls/world-compiler';
+import { CORE_KIT, WorldModel, coreLibrary, type Entity } from '@souls/world-compiler';
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
-import { buildingFinish } from './building.mesh.ts';
+import { buildingFinish, buildingJob } from './building.mesh.ts';
 
 function draw(name: string, extra: Record<string, unknown>, palette?: string) {
   const w = new WorldModel({ constants: { extent: 1000, ground: 'land' }, seed: 'b1' });
@@ -61,4 +61,19 @@ test('outer-face marks survive the worker hand-off (raw -> fromRaw)', async () =
   const { groups } = again.emit(new MaterialLib());
   const wall = [...groups.values()][0].children[0] as THREE.Mesh, f = wall.geometry.attributes.edenFace.array as Float32Array;
   assert.deepEqual([...f], [1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0], 'the plus (outer) face only');
+});
+
+test('a building whose stair keeps a body clear keeps its shutters, flower boxes and finish (#8772)', () => {
+  const library = coreLibrary(), seed = (ref: string) => {
+    const def = library.get(ref)!, args = def.make.kind === 'gen' ? def.make.args ?? {} : {};
+    const params = Object.fromEntries(Object.entries({ ...GENERATORS['building/1'].params, ...def.params }).filter(([, f]) => f.default !== undefined).map(([k, f]) => [k, f.default]));
+    return buildingJob({ def, params, args } as unknown as Parameters<typeof buildingJob>[0], {} as unknown as Parameters<typeof buildingJob>[1], '#d49a8c').seed;
+  };
+  assert.equal(seed('core/cottage@4'), seed('core/cottage@3'));
+  assert.equal(seed('core/cottage@5'), seed('core/cottage@4'), 'nor where its landing leaves a medium body room (#8883)');
+  assert.notEqual(seed('core/cottage@4'), seed('core/cottage@1'));
+  for (const name of ['core/tower', 'core/lighthouse']) {
+    assert.equal(seed(`${name}@4`), seed(`${name}@3`), `${name}: nor a landing between its spiral flights`);
+    assert.notEqual(seed(`${name}@4`), seed(`${name}@1`));
+  }
 });

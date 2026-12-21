@@ -1,0 +1,1253 @@
+//! The log as the public has it (#8861): the world's entries with what is in a closed container left out, for the
+//! saved bundles. What is inside is asked of the event index's rule ([`super::events`], #8837), entry by entry, as the
+//! world stood at each.
+//!
+//! - **An entry about things in the open** is passed on as it is. One about things inside is not; of one about both,
+//!   the changes to those in the open are kept, and an event is kept as the index keeps its row.
+//! - **A thing put inside** is taken out of the public's world where it lands: a removal by the world with no event,
+//!   which says neither where it went nor who put it there.
+//! - **A thing taken out** comes into the public's world where it lands, with what it holds: made there, by who took it.
+//! - **What passes between two closed places** is not told.
+//!
+//! The public's world is a copy without those things, so the entries given here apply to it, each after the last, and
+//! a reader that applies them to a snapshot of it has what the public may see. No entry given here is one that copy
+//! refuses (#8938):
+//!
+//! - **A link from a node in the open to a thing inside** goes from the copy with the thing, and is made again, by
+//!   the world, when the thing comes out, whenever it was first made; if its owner is in flight then, when that lands.
+//! - **A thing in flight that the public saw leave**, whose old place or whose destination then goes inside, is put
+//!   back where it was first (a return), so it goes or stays as a thing whose leaving was never told.
+//! - **A thing whose leaving was not told** is shown where it was until it lands: gone if it lands inside, moved by a
+//!   leave and an arrive told together if it lands in the open after all. A leave is told only when the copy has the
+//!   thing and, in this zone, the place it goes to; a link only when the copy has its ends (#8954).
+//! - **A thing shown where it was, whose holder the copy has in flight when it lands**: that flight is put back
+//!   first, so the thing is taken from its holder or moved from it, and is in the copy once.
+//! - **A link owned by a thing in flight that the copy shows where it was**, lost when its other end went inside and
+//!   came out meanwhile, is made again when its owner lands or comes back.
+//!
+//! Cost: for an entry of things in the open, a walk up to the root for each node it names. The whole world is kept
+//! beside the public's copy, so that a thing taken out is known; a world with no closed kind keeps none.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::effects::{
+    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Flight, Header, LinkState,
+    NodeState, Refusal, Rest, State, TimerRec, TransferRec, read_pose,
+};
+#[cfg(test)]
+use crate::encode::encode;
+use crate::encode::{Name, Value};
+use crate::ids::Id;
+use crate::pose::{Frame, Pose};
+use crate::world_model::{End, plain};
+
+use super::events::{ClosedKinds, Places, silent};
+
+type R<T> = Result<T, Refusal>;
+
+/// What the public is told instead of an entry; none for the entry as it is.
+pub type Told = Option<Vec<Effect>>;
+
+/// The whole world beside the public's copy of it, followed entry by entry.
+pub struct Shown {
+    closed: ClosedKinds,
+    world: State,
+}
+
+impl Shown {
+    /// `world` as it stands, and the public's copy of it.
+    pub fn new(world: State, closed: ClosedKinds) -> (Shown, State) {
+        let mut public = world.clone();
+        let inside = {
+            let places = Places::new(&world, &closed);
+            let live = world.nodes.keys();
+            live.filter(|n| places.inside(**n)).copied().collect()
+        };
+        leave_out(&mut public, &inside);
+        {
+            // A flight into a closed place, or out of one (its thing was inside: #8981), is not the public's; nor one
+            // out of a closed container that is itself in flight now, or out of a place in one (`Places` reads only
+            // what is not in flight).
+            let places = Places::new(&world, &closed);
+            let root = public.root;
+            let flying_shut = |from: Id| {
+                let mut seen = BTreeSet::new();
+                let mut at = Some(from);
+                while let Some(id) = at.filter(|id| seen.insert(*id)) {
+                    let Some(n) = world.in_flight.values().find_map(|f| f.nodes.get(&id)) else {
+                        return false;
+                    };
+                    if closed.contains(plain(n.kind.as_str())) {
+                        return true;
+                    }
+                    at = n.parent;
+                }
+                false
+            };
+            let flights = &mut public.in_flight;
+            flights.retain(|_, f| {
+                let from = left(f, root);
+                !places.holds(f.pose.frame.node) && !places.holds(from) && !flying_shut(from)
+            });
+        }
+        for f in public.in_flight.values_mut() {
+            strip(f, &closed);
+        }
+        // A flight whose old place the copy lacks could not be told to come back: left out until it lands.
+        loop {
+            let has = |n: &Id| {
+                let flying = |f: &Flight| f.nodes.contains_key(n);
+                public.nodes.contains_key(n) || public.in_flight.values().any(flying)
+            };
+            let lost = |f: &Flight| !has(&left(f, public.root));
+            let flights = public.in_flight.iter();
+            let lost: Vec<Id> = flights.filter(|(_, f)| lost(f)).map(|(t, _)| *t).collect();
+            if lost.is_empty() {
+                break;
+            }
+            public.in_flight.retain(|t, _| !lost.contains(t));
+        }
+        (Shown { closed, world }, public)
+    }
+
+    /// The whole world, what is inside closed containers with it.
+    pub fn world(&self) -> &State {
+        &self.world
+    }
+
+    /// Follows entry `e`: none when the public is told it as it is, else what it is told instead, to be applied in
+    /// order to `public`, its copy before `e`. Each has `e`'s sequence and time; there is more than one when a thing
+    /// comes out with what is not everyone's in it or with links to it, when flights are put back before a thing goes
+    /// in or lands, and when a leave is told with its arrive.
+    pub fn follow(&mut self, header: &Header, e: &Effect, public: &State) -> R<Told> {
+        let told = match &e.body {
+            Body::Changes(changes) => self.changes(e, changes, public),
+            Body::Transfer(t) => self.transfer(header, e, t, public)?,
+            Body::Timers(timers) => self.timers(e, timers, public),
+            Body::Time(_) => None,
+        };
+        self.world.apply_entry(header, e)?;
+        Ok(told)
+    }
+
+    fn places(&self) -> Places<'_> {
+        Places::new(&self.world, &self.closed)
+    }
+
+    fn changes(&self, e: &Effect, changes: &[ChangeRec], public: &State) -> Told {
+        let mut places = self.places();
+        places.follow(&e.body);
+        let touched = places.touched(&e.body);
+        let inside: Vec<bool> = touched
+            .iter()
+            .map(|n| n.is_some_and(|n| places.inside(n)))
+            .collect();
+        let keep = kept(&places, &self.world, changes, &inside, public);
+        let at = places.inside(e.envelope.node);
+        if !at && keep.iter().all(|k| *k) {
+            return None;
+        }
+        if at || !keep.contains(&true) {
+            return Some(Vec::new());
+        }
+        // The numbers of the changes kept, as the events name them.
+        let mut number = BTreeMap::new();
+        for (i, _) in keep.iter().enumerate().filter(|(_, k)| **k) {
+            number.insert(i as u64, number.len() as u64);
+        }
+        let events: Vec<Event> = e
+            .events
+            .iter()
+            .flatten()
+            .filter(|ev| {
+                let named = ev.changes.iter().filter_map(|i| {
+                    let i = usize::try_from(*i).ok()?;
+                    touched.get(i).copied().flatten().map(|_| inside[i])
+                });
+                !silent(at, named)
+            })
+            .map(|ev| Event {
+                changes: ev
+                    .changes
+                    .iter()
+                    .filter_map(|i| number.get(i).copied())
+                    .collect(),
+                ..ev.clone()
+            })
+            .collect();
+        let kept = changes.iter().zip(&keep).filter(|(_, k)| **k);
+        Some(vec![Effect {
+            envelope: e.envelope,
+            body: Body::Changes(kept.map(|(c, _)| c.clone()).collect()),
+            events: (!events.is_empty()).then_some(events),
+            rest: e.rest.clone(),
+        }])
+    }
+
+    fn timers(&self, e: &Effect, timers: &[TimerRec], public: &State) -> Told {
+        if self.places().inside(e.envelope.node) {
+            return Some(Vec::new());
+        }
+        // A timer set where the public could not see it is cleared there too.
+        let mut set = BTreeSet::new();
+        let known: Vec<bool> = timers
+            .iter()
+            .map(|t| match t {
+                TimerRec::Set { timer, .. } => set.insert(*timer),
+                TimerRec::Clear { timer } => {
+                    public.timers.contains_key(timer) || set.contains(timer)
+                }
+            })
+            .collect();
+        if known.iter().all(|k| *k) {
+            return None;
+        }
+        let kept = timers.iter().zip(&known).filter(|(_, k)| **k);
+        let kept: Vec<TimerRec> = kept.map(|(t, _)| t.clone()).collect();
+        if kept.is_empty() {
+            return Some(Vec::new());
+        }
+        Some(vec![Effect {
+            body: Body::Timers(kept),
+            ..e.clone()
+        }])
+    }
+
+    fn transfer(&self, header: &Header, e: &Effect, t: &TransferRec, public: &State) -> R<Told> {
+        let places = self.places();
+        let nothing = Some(Vec::new());
+        match t {
+            // Between two places in the open, as it is. Into a closed one or out of one, told where it lands; so is one
+            // to a place the copy lacks (a thing in flight out of a closed place, #8954), which it could not land at.
+            TransferRec::Leave {
+                node,
+                pose,
+                lineage,
+                zone,
+                ..
+            } => {
+                let here = (*lineage, *zone) == (header.lineage, header.zone);
+                let to = pose.frame.node;
+                let known = public.nodes.contains_key(node) && (!here || holds_node(public, &to));
+                let told = known && !places.inside(*node) && !places.holds(to);
+                Ok(if told { None } else { nothing })
+            }
+            TransferRec::Arrive { transfer, carried } if !carried.is_empty() => {
+                let mut places = self.places();
+                places.follow(&e.body);
+                let inside: Vec<bool> = places
+                    .touched(&e.body)
+                    .iter()
+                    .map(|n| n.is_some_and(|n| places.inside(n)))
+                    .collect();
+                // A carried link is told as any link is: when both its ends are in the open.
+                let keep = kept(&places, &self.world, carried, &inside, public);
+                if keep.iter().all(|k| *k) {
+                    return Ok(None);
+                }
+                if !keep.contains(&true) || places.holds(e.envelope.node) {
+                    return Ok(nothing);
+                }
+                let open = carried.iter().zip(&keep).filter(|(_, k)| **k);
+                Ok(Some(vec![Effect {
+                    body: Body::Transfer(TransferRec::Arrive {
+                        transfer: *transfer,
+                        carried: open.map(|(c, _)| c.clone()).collect(),
+                    }),
+                    ..e.clone()
+                }]))
+            }
+            TransferRec::Arrive { transfer, .. } => {
+                if let Some(had) = public.in_flight.get(transfer) {
+                    return Ok(self.lands(e, *transfer, had, public));
+                }
+                if public.arrived.contains(transfer) {
+                    return Ok(None);
+                }
+                let Some(f) = self.world.in_flight.get(transfer) else {
+                    return Ok(nothing);
+                };
+                let (mut out, back) = unflown(e, public, f.root);
+                let public = back.as_ref().unwrap_or(public);
+                let shown = public.nodes.get(&f.root);
+                let rest = match (shown, places.holds(f.pose.frame.node)) {
+                    (_, true) => gone(e, f, public),
+                    // Its leaving was not told and it lands in the open after all: both are told here.
+                    (Some(n), false) => {
+                        let leave = Effect {
+                            envelope: Envelope {
+                                audience: n.audience,
+                                node: f.root,
+                                ..e.envelope
+                            },
+                            body: Body::Transfer(TransferRec::Leave {
+                                transfer: *transfer,
+                                node: f.root,
+                                lineage: f.lineage,
+                                zone: f.zone,
+                                pose: f.pose,
+                            }),
+                            events: None,
+                            rest: Rest::new(),
+                        };
+                        let mut told = vec![leave, e.clone()];
+                        self.relinked(&mut told, e, f, None, public);
+                        told
+                    }
+                    (None, false) => self.appears(e, f, f.pose, public)?,
+                };
+                out.extend(rest);
+                Ok(Some(out))
+            }
+            TransferRec::Settle { transfer } | TransferRec::Return { transfer, .. } => {
+                if let Some(had) = public.in_flight.get(transfer) {
+                    let settles = matches!(t, TransferRec::Settle { .. });
+                    let told = || self.lands(e, *transfer, had, public);
+                    return Ok(if settles { None } else { told() });
+                }
+                let Some(f) = self.world.in_flight.get(transfer) else {
+                    return Ok(nothing);
+                };
+                // Gone to another zone from where the public still had it.
+                if let TransferRec::Settle { .. } = t {
+                    return Ok(Some(gone(e, f, public)));
+                }
+                // Back where it was: all along for the public, or in a place it cannot see. One that left from inside
+                // a thing since taken out comes into sight there.
+                let root = f.nodes.get(&f.root);
+                let Some(to) = root.and_then(|n| n.parent) else {
+                    return Ok(nothing);
+                };
+                let unseen = public.nodes.contains_key(&f.root)
+                    || !public.nodes.contains_key(&to)
+                    || places.holds(to);
+                match root {
+                    Some(n) if !unseen => self.appears(e, f, pose_of(n)?, public).map(Some),
+                    // Shown there all along: the links it owns that the copy lost meanwhile are made again.
+                    _ => {
+                        let mut out = Vec::new();
+                        self.relinked(&mut out, e, f, None, public);
+                        Ok(Some(out))
+                    }
+                }
+            }
+        }
+    }
+
+    /// What flight `f` brings into the public's sight, made where it lands, at `pose`: an entry for each run of nodes
+    /// of one audience, a parent before what is in it. Then the links to them that nodes in the open own, which went
+    /// from the copy when they went inside or were made while they were there: an entry by the world for each owner.
+    fn appears(&self, e: &Effect, f: &Flight, pose: Pose, public: &State) -> R<Vec<Effect>> {
+        let places = self.places();
+        let mut f = f.clone();
+        strip(&mut f, &self.closed);
+        f.links
+            .retain(|_, l| !l.ends.iter().any(|n| places.inside(*n)));
+        let mut out = made(e, &f, pose)?;
+        let nodes: BTreeSet<Id> = f.nodes.keys().copied().collect();
+        for link in self.world.links.touching(&nodes) {
+            let Some(l) = self.world.links.get(&link) else {
+                continue;
+            };
+            let owner = l.ends[usize::from(l.owner == End::Second)];
+            if public.links.contains_key(&link)
+                || !public.nodes.contains_key(&owner)
+                || l.ends.iter().any(|n| places.inside(*n))
+            {
+                continue;
+            }
+            linked(&mut out, e, link, l);
+        }
+        Ok(out)
+    }
+
+    /// A flight the copy has, `had`, lands or comes back as the world's entry says. The links its nodes own that the
+    /// copy's flight lacks and whose ends the copy now has (to a thing taken out of a closed container while their
+    /// owner flew) are then made, by the world; none, the usual case, tells the entry as it is.
+    fn lands(&self, e: &Effect, transfer: Id, had: &Flight, public: &State) -> Told {
+        let whole = self.world.in_flight.get(&transfer)?;
+        let mut out = Vec::new();
+        self.relinked(&mut out, e, whole, Some(had), public);
+        if out.is_empty() {
+            return None;
+        }
+        out.insert(0, e.clone());
+        Some(out)
+    }
+
+    /// Adds to `out` the making, by the world, of each link the world's flight `whole` carries that the copy lacks,
+    /// though it has the link's owner and both its ends in the open. The copy has `whole`'s nodes in its own flight
+    /// `had`, or, with none, where they were (a leave not told, or a flight put back, #8954).
+    fn relinked(
+        &self,
+        out: &mut Vec<Effect>,
+        e: &Effect,
+        whole: &Flight,
+        had: Option<&Flight>,
+        public: &State,
+    ) {
+        let places = self.places();
+        let flying = |n: &Id| {
+            let carries = |f: &Flight| f.nodes.contains_key(n);
+            self.world.in_flight.values().any(carries)
+        };
+        let held = |n: &Id| match had {
+            Some(f) => f.nodes.contains_key(n),
+            None => whole.nodes.contains_key(n) && public.nodes.contains_key(n),
+        };
+        // An end the copy has, or one that is no node of the world (a Soul).
+        let has = |n: &Id| {
+            held(n)
+                || public.nodes.contains_key(n)
+                || !(self.world.nodes.contains_key(n) || flying(n))
+        };
+        for (link, l) in &whole.links {
+            let owner = l.ends[usize::from(l.owner == End::Second)];
+            let lost = !had.is_some_and(|f| f.links.contains_key(link))
+                && !public.links.contains_key(link);
+            let open = |n: &Id| has(n) && !places.inside(*n);
+            if lost && held(&owner) && l.ends.iter().all(open) {
+                linked(out, e, *link, l);
+            }
+        }
+    }
+}
+
+/// Adds link `link` as the world makes it again in the public's copy, to the world's entry at its owner in `out`, or
+/// to a new one after them.
+fn linked(out: &mut Vec<Effect>, e: &Effect, link: Id, l: &LinkState) {
+    let owner = l.ends[usize::from(l.owner == End::Second)];
+    let change = rec(Change::Link {
+        link,
+        ty: l.ty.clone(),
+        ends: l.ends,
+        owner: l.owner,
+        audience: l.audience,
+    });
+    let by_world = |o: &Effect| {
+        let env = o.envelope;
+        env.actor == Actor::World && env.node == owner && env.audience == l.audience
+    };
+    match out.iter_mut().find(|o| by_world(o)) {
+        Some(Effect {
+            body: Body::Changes(c),
+            ..
+        }) => c.push(change),
+        _ => out.push(Effect {
+            envelope: Envelope {
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: l.audience,
+                node: owner,
+                ..e.envelope
+            },
+            body: Body::Changes(vec![change]),
+            events: None,
+            rest: Rest::new(),
+        }),
+    }
+}
+
+/// Which of an entry's `changes` the public is told, `inside` saying of each whether its node is inside: a change to
+/// a node in the open; a link when both its ends are in the open, and none is a node of `world` in flight that the
+/// copy lacks (#8954); a link's end when the public has the link.
+fn kept(
+    places: &Places,
+    world: &State,
+    changes: &[ChangeRec],
+    inside: &[bool],
+    public: &State,
+) -> Vec<bool> {
+    let mut made = BTreeSet::new();
+    let unseen = |n: &Id| {
+        let flying = world.in_flight.values().any(|f| f.nodes.contains_key(n));
+        flying && !holds_node(public, n)
+    };
+    let told = |(c, inside): (&ChangeRec, &bool)| match &c.change {
+        Change::Link { link, ends, .. } => {
+            let open = |n: &Id| match places.known(*n) {
+                true => !places.inside(*n),
+                false => !unseen(n),
+            };
+            let open = ends.iter().all(open);
+            if open {
+                made.insert(*link);
+            }
+            open
+        }
+        Change::Unlink { link } => public.links.contains_key(link) || made.contains(link),
+        _ => !inside,
+    };
+    changes.iter().zip(inside).map(told).collect()
+}
+
+/// Whether `state` has node `n`, in place or in a flight.
+fn holds_node(state: &State, n: &Id) -> bool {
+    let carries = |f: &Flight| f.nodes.contains_key(n);
+    state.nodes.contains_key(n) || state.in_flight.values().any(carries)
+}
+
+/// The node flight `f` left, which writes its return: its root's parent as it was.
+fn left(f: &Flight, root: Id) -> Id {
+    let parent = f.nodes.get(&f.root).and_then(|n| n.parent);
+    parent.unwrap_or(root)
+}
+
+/// Why the public's copy has a thing in flight back where it was: where it was, or where it goes, is no longer told.
+const NOT_TOLD: &str = "souls:not-told";
+
+/// Before `root` and what is in it go from the public's copy: each flight the copy has that left a node of them, or
+/// goes to one, is put back where it was, so no flight is left that the copy could neither land nor return (#8938).
+/// One put back among them goes with them; one whose old place is itself in flight has that flight put back first.
+fn recalled(e: &Effect, public: &State, root: Id) -> Vec<Effect> {
+    if public.in_flight.is_empty() {
+        return Vec::new();
+    }
+    let mut gone = public.subtree(root).unwrap_or_default();
+    let mut landed: BTreeSet<Id> = BTreeSet::new();
+    let (mut back, mut stuck): (Vec<Id>, Vec<Id>) = (Vec::new(), Vec::new());
+    loop {
+        let waits = |t: &Id| !back.contains(t) && !stuck.contains(t);
+        let hit =
+            |f: &Flight| gone.contains(&left(f, public.root)) || gone.contains(&f.pose.frame.node);
+        let mut flights = public.in_flight.iter();
+        let Some((first, _)) = flights.find(|(t, f)| waits(t) && hit(f)) else {
+            break;
+        };
+        // The flights to put back for this one, itself first: each next holds the old place of the one before.
+        let mut chain = vec![*first];
+        let lawful = loop {
+            let last = &public.in_flight[&chain[chain.len() - 1]];
+            let from = left(last, public.root);
+            if public.nodes.contains_key(&from) || landed.contains(&from) {
+                break true;
+            }
+            let holds = |(t, f): &(&Id, &Flight)| {
+                waits(t) && !chain.contains(t) && f.nodes.contains_key(&from)
+            };
+            match public.in_flight.iter().find(holds) {
+                Some((t, _)) => chain.push(*t),
+                None => break false,
+            }
+        };
+        if !lawful {
+            stuck.extend(chain);
+            continue;
+        }
+        for t in chain.into_iter().rev() {
+            let f = &public.in_flight[&t];
+            if gone.contains(&left(f, public.root)) {
+                gone.extend(f.nodes.keys().copied());
+            }
+            landed.extend(f.nodes.keys().copied());
+            back.push(t);
+        }
+    }
+    back.iter().map(|t| returned(e, public, *t)).collect()
+}
+
+/// The copy's flight `t` put back where it was: a return by the world.
+fn returned(e: &Effect, public: &State, t: Id) -> Effect {
+    let f = &public.in_flight[&t];
+    let audience = f.nodes.get(&f.root).map(|n| n.audience);
+    Effect {
+        envelope: Envelope {
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: audience.unwrap_or(e.envelope.audience),
+            node: left(f, public.root),
+            ..e.envelope
+        },
+        body: Body::Transfer(TransferRec::Return {
+            transfer: t,
+            reason: Name::new(NOT_TOLD).unwrap_or_else(|| unreachable!("a name")),
+        }),
+        events: None,
+        rest: Rest::new(),
+    }
+}
+
+/// A thing whose leaving was not told lands, and the copy has it, `node`, inside a flight, on the holder it left
+/// (#8954): that flight is put back first, after the flight that holds its old place, if any. The returns, and the
+/// copy once they are applied; neither when the copy has `node` in no flight, or could not return the flight.
+fn unflown(e: &Effect, public: &State, node: Id) -> (Vec<Effect>, Option<State>) {
+    let holds = |n: Id, but: &[Id]| {
+        let flights = public.in_flight.iter();
+        let mut held = flights.filter(|(t, f)| !but.contains(t) && f.nodes.contains_key(&n));
+        held.next().map(|(t, _)| *t)
+    };
+    let Some(first) = holds(node, &[]) else {
+        return (Vec::new(), None);
+    };
+    // Each next holds the old place of the one before.
+    let mut chain = vec![first];
+    loop {
+        let from = left(&public.in_flight[&chain[chain.len() - 1]], public.root);
+        if public.nodes.contains_key(&from) {
+            break;
+        }
+        match holds(from, &chain) {
+            Some(t) => chain.push(t),
+            None => return (Vec::new(), None),
+        }
+    }
+    chain.reverse();
+    let out = chain.iter().map(|t| returned(e, public, *t)).collect();
+    let mut back = public.clone();
+    for t in &chain {
+        if let Some(f) = back.in_flight.remove(t) {
+            back.nodes.extend(f.nodes);
+            back.links.extend(f.links);
+        }
+    }
+    (out, Some(back))
+}
+
+/// What flight `f` carries out of the public's sight: its removal, when the public has it, after the flights that
+/// left it or go to it are put back ([`recalled`]).
+fn gone(e: &Effect, f: &Flight, public: &State) -> Vec<Effect> {
+    let Some(root) = public.nodes.get(&f.root) else {
+        return Vec::new();
+    };
+    let mut out = recalled(e, public, f.root);
+    out.push(Effect {
+        envelope: Envelope {
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: root.audience,
+            node: f.root,
+            ..e.envelope
+        },
+        body: Body::Changes(vec![rec(Change::Remove { node: f.root })]),
+        events: None,
+        rest: Rest::new(),
+    });
+    out
+}
+
+/// The nodes and links of flight `f` made with its root at `pose`: an entry for each run of nodes of one audience, a
+/// parent before what is in it.
+fn made(e: &Effect, f: &Flight, root: Pose) -> R<Vec<Effect>> {
+    let mut out: Vec<Effect> = Vec::new();
+    let mut todo = vec![f.root];
+    let mut at: BTreeMap<Id, usize> = BTreeMap::new();
+    while let Some(id) = todo.pop() {
+        let Some(n) = f.nodes.get(&id) else { continue };
+        let under = f.nodes.iter().filter(|(_, c)| c.parent == Some(id));
+        todo.extend(under.map(|(c, _)| *c));
+        let pose = if id == f.root { root } else { pose_of(n)? };
+        let create = rec(Change::Create {
+            node: id,
+            kind: n.kind.clone(),
+            pose,
+            audience: n.audience,
+            fields: n.fields.clone(),
+        });
+        // With its parent's entry when that is of its audience; else one of its own, at its parent.
+        let of = at
+            .get(&pose.frame.node)
+            .copied()
+            .filter(|i| out[*i].envelope.audience == n.audience);
+        let i = of.unwrap_or(out.len());
+        if of.is_none() {
+            out.push(Effect {
+                envelope: Envelope {
+                    audience: n.audience,
+                    node: pose.frame.node,
+                    ..e.envelope
+                },
+                body: Body::Changes(Vec::new()),
+                events: if out.is_empty() {
+                    e.events.clone()
+                } else {
+                    None
+                },
+                rest: Rest::new(),
+            });
+        }
+        if let Body::Changes(c) = &mut out[i].body {
+            c.push(create);
+        }
+        at.insert(id, i);
+    }
+    for (link, l) in &f.links {
+        let owner = l.ends[usize::from(l.owner == End::Second)];
+        // A link of another audience than its owner's entry is left out with the links into the open.
+        if let Some(i) = at.get(&owner)
+            && out[*i].envelope.audience == l.audience
+            && l.ends
+                .iter()
+                .all(|n| at.get(n).is_none_or(|j| j <= i) || !f.nodes.contains_key(n))
+            && let Body::Changes(c) = &mut out[*i].body
+        {
+            c.push(rec(Change::Link {
+                link: *link,
+                ty: l.ty.clone(),
+                ends: l.ends,
+                owner: l.owner,
+                audience: l.audience,
+            }));
+        }
+    }
+    Ok(out)
+}
+
+fn rec(change: Change) -> ChangeRec {
+    ChangeRec {
+        change,
+        rest: Rest::new(),
+    }
+}
+
+/// A node's pose in its parent, as its state keeps it.
+fn pose_of(n: &NodeState) -> R<Pose> {
+    let missing = || Refusal {
+        name: "history-bad",
+        detail: "a node carried with no place".into(),
+    };
+    let (Some(parent), Some(Value::Map(place))) = (n.parent, &n.place) else {
+        return Err(missing());
+    };
+    let frame = Frame {
+        node: parent,
+        slot: n.slot,
+    };
+    let mut pose = place.clone();
+    pose.insert(1, frame.to_value());
+    read_pose(&Value::Map(pose))
+}
+
+/// `state` without `ids`, the links at them and their timers.
+fn leave_out(state: &mut State, ids: &BTreeSet<Id>) {
+    state.nodes.retain(|id, _| !ids.contains(id));
+    let open = |ends: &[Id; 2]| !ends.iter().any(|n| ids.contains(n));
+    state.links.retain(|_, l| open(&l.ends));
+    state.timers.retain(|_, t| !ids.contains(&t.node));
+}
+
+/// Flight `f` without what is in the closed containers it carries.
+fn strip(f: &mut Flight, closed: &BTreeSet<String>) {
+    let inside: BTreeSet<Id> = f
+        .nodes
+        .keys()
+        .filter(|id| {
+            let up = |n: &Id| f.nodes.get(n)?.parent;
+            std::iter::successors(up(id), up)
+                .filter_map(|p| f.nodes.get(&p))
+                .any(|p| closed.contains(plain(p.kind.as_str())))
+        })
+        .copied()
+        .collect();
+    f.nodes.retain(|id, _| !inside.contains(id));
+    f.links
+        .retain(|_, l| !l.ends.iter().any(|n| inside.contains(n)));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::effects::{FIXTURE_HEADER, fixture_bytes};
+    use crate::ids::Scope;
+    use crate::pose::{Quat, Support, Vec3};
+    use crate::world_model::Audience;
+
+    /// The world and the public's copy of it, fed as the bundler feeds them: what is told of each entry is applied to
+    /// the copy, and a refusal there is what stops the bundler.
+    struct Fed {
+        h: Header,
+        shown: Shown,
+        public: State,
+        ground: Id,
+        ids: u64,
+    }
+
+    fn pose(node: Id) -> Pose {
+        Pose {
+            frame: Frame { node, slot: None },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: node,
+                height: 0,
+            },
+        }
+    }
+
+    impl Fed {
+        /// A world of the fixture's kinds, its crate the one closed kind.
+        fn new() -> Fed {
+            let h = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+            let world = State::start(h.zone, kind(&h, "souls:place"));
+            let closed = Arc::new(BTreeSet::from(["souls:crate".to_owned()]));
+            let (shown, public) = Shown::new(world, closed);
+            Fed {
+                ground: h.zone,
+                h,
+                shown,
+                public,
+                ids: 0,
+            }
+        }
+
+        fn id(&mut self) -> Id {
+            self.ids += 1;
+            Id::new(Scope([0x89; 16]), self.ids).unwrap()
+        }
+
+        /// One entry of the world's at `node`; what the public was told of it.
+        fn feed(&mut self, node: Id, body: Body) -> R<Vec<Effect>> {
+            let e = Effect {
+                envelope: Envelope {
+                    sequence: self.shown.world().next,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::Soul(Id::new(Scope([0x50; 16]), 1).unwrap()),
+                    audience: Audience::Everyone,
+                    node,
+                },
+                body,
+                events: None,
+                rest: Rest::new(),
+            };
+            let told = self.shown.follow(&self.h, &e, &self.public)?;
+            let told = told.unwrap_or_else(|| vec![e.clone()]);
+            for t in &told {
+                self.public.next = t.envelope.sequence;
+                self.public.apply_entry(&self.h, t)?;
+            }
+            self.public.next = e.envelope.sequence + 1;
+            Ok(told)
+        }
+
+        fn changes(&mut self, node: Id, list: Vec<Change>) -> R<Vec<Effect>> {
+            self.feed(node, Body::Changes(list.into_iter().map(rec).collect()))
+        }
+
+        fn create(&self, node: Id, of: &str, parent: Id) -> Change {
+            Change::Create {
+                node,
+                kind: kind(&self.h, of),
+                pose: pose(parent),
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            }
+        }
+
+        fn make(&mut self, of: &str, parent: Id) -> Id {
+            let node = self.id();
+            let create = self.create(node, of, parent);
+            self.changes(parent, vec![create]).unwrap();
+            node
+        }
+
+        fn leave(&mut self, node: Id, to: Id) -> Id {
+            let transfer = self.id();
+            let leave = TransferRec::Leave {
+                transfer,
+                node,
+                lineage: self.h.lineage,
+                zone: self.h.zone,
+                pose: pose(to),
+            };
+            self.feed(node, Body::Transfer(leave)).unwrap();
+            transfer
+        }
+
+        fn arrive(&mut self, transfer: Id, at: Id) -> R<Vec<Effect>> {
+            let carried = Vec::new();
+            self.feed(
+                at,
+                Body::Transfer(TransferRec::Arrive { transfer, carried }),
+            )
+        }
+
+        fn back(&mut self, transfer: Id, from: Id) -> R<Vec<Effect>> {
+            let reason = Name::new("souls:refused").unwrap();
+            self.feed(
+                from,
+                Body::Transfer(TransferRec::Return { transfer, reason }),
+            )
+        }
+
+        fn carry(&mut self, node: Id, to: Id) {
+            let t = self.leave(node, to);
+            self.arrive(t, to).unwrap();
+        }
+
+        /// With nothing in flight: the copy is the world without what is inside a closed thing and the links to it.
+        fn check(&self) {
+            let world = self.shown.world();
+            assert!(world.in_flight.is_empty() && self.public.in_flight.is_empty());
+            let shut = |n: &Id| {
+                let up = |n: &Id| world.nodes.get(n)?.parent;
+                std::iter::successors(up(n), up)
+                    .any(|p| plain(world.nodes[&p].kind.as_str()) == "souls:crate")
+            };
+            let mut want = world.clone();
+            want.nodes.retain(|n, _| !shut(n));
+            want.links.retain(|_, l| !l.ends.iter().any(shut));
+            assert_eq!(self.public.nodes, want.nodes);
+            assert_eq!(*self.public.links, *want.links);
+        }
+    }
+
+    fn kind(h: &Header, plain_name: &str) -> Name {
+        let of = |k: &&Name| plain(k.as_str()) == plain_name;
+        h.kinds.iter().find(of).unwrap().clone()
+    }
+
+    fn link(link: Id, ends: [Id; 2]) -> Change {
+        Change::Link {
+            link,
+            ty: Name::new("souls:reserves").unwrap(),
+            ends,
+            owner: End::First,
+            audience: Audience::Everyone,
+        }
+    }
+
+    /// #8938 (1): a thing the public saw leave, whose destination goes inside before it lands, lands inside without
+    /// the copy refusing its arrive (`arrive-parent-missing`), and is gone from the copy.
+    #[test]
+    fn a_flight_whose_destination_went_inside_does_not_stop_the_copy() {
+        let mut w = Fed::new();
+        let ground = w.ground;
+        let chest = w.make("souls:crate", ground);
+        let bag = w.make("souls:sofa", ground);
+        let mug = w.make("souls:key", ground);
+        let t = w.leave(mug, bag);
+        w.carry(bag, chest);
+        assert!(
+            w.public.in_flight.is_empty(),
+            "put back before the bag goes"
+        );
+        w.arrive(t, bag).expect("the copy takes what it is told");
+        w.check();
+        assert!(!w.public.nodes.contains_key(&mug));
+    }
+
+    /// #8938 (1): a thing the public saw leave a bag that then goes inside comes back to the bag (the copy has no
+    /// node to write the return, `node-missing`), or lands in the open and is made there.
+    #[test]
+    fn a_flight_whose_old_place_went_inside_does_not_stop_the_copy() {
+        let mut w = Fed::new();
+        let ground = w.ground;
+        let chest = w.make("souls:crate", ground);
+        for lands in [false, true] {
+            let bag = w.make("souls:sofa", ground);
+            let coin = w.make("souls:key", bag);
+            let t = w.leave(coin, ground);
+            w.carry(bag, chest);
+            if lands {
+                w.arrive(t, ground).expect("lands");
+            } else {
+                w.back(t, bag).expect("comes back");
+            }
+            w.check();
+            assert_eq!(w.public.nodes.contains_key(&coin), lands);
+        }
+    }
+
+    /// #8938 (1): a thing whose leaving was not told, for a bag inside, lands in the open when the bag is taken out
+    /// first (the copy still has it where it was, `id-duplicate`); one that left a bag inside comes back to the bag
+    /// after it is taken out, and is made in it.
+    #[test]
+    fn a_flight_not_told_that_ends_in_the_open_is_told_there() {
+        let mut w = Fed::new();
+        let ground = w.ground;
+        let chest = w.make("souls:crate", ground);
+        let bag = w.make("souls:sofa", chest);
+        let ring = w.make("souls:key", bag);
+        let mug = w.make("souls:key", ground);
+        let in_ = w.leave(mug, bag);
+        let out = w.leave(ring, ground);
+        w.carry(bag, ground);
+        let told = w.arrive(in_, bag).expect("lands in the bag");
+        assert_eq!(told.len(), 2, "its leave and its arrive");
+        w.back(out, bag).expect("comes back");
+        w.check();
+        let parent = |n: Id| w.public.nodes[&n].parent;
+        assert_eq!((parent(mug), parent(ring)), (Some(bag), Some(bag)));
+    }
+
+    /// #8938 (1): a copy begun while a thing is in flight from a bag inside has no flight it could not return.
+    #[test]
+    fn a_copy_begun_in_mid_flight_has_no_flight_it_could_not_end() {
+        let mut w = Fed::new();
+        let ground = w.ground;
+        let chest = w.make("souls:crate", ground);
+        let bag = w.make("souls:sofa", chest);
+        let ring = w.make("souls:key", bag);
+        let t = w.leave(ring, ground);
+        let closed = Arc::new(BTreeSet::from(["souls:crate".to_owned()]));
+        (w.shown, w.public) = Shown::new(w.shown.world().clone(), closed);
+        assert!(w.public.in_flight.is_empty());
+        w.back(t, bag).expect("comes back");
+        w.check();
+    }
+
+    /// #8981: a copy begun while a thing is in flight straight out of a closed container has no such flight: the
+    /// container is in the copy, but the thing was inside it. Kept, the flight's return was told as it is and put the
+    /// thing in the copy inside the container for good.
+    #[test]
+    fn a_copy_begun_in_mid_flight_out_of_a_closed_container_has_no_such_flight() {
+        let mut w = Fed::new();
+        let ground = w.ground;
+        let chest = w.make("souls:crate", ground);
+        let ring = w.make("souls:key", chest);
+        let t = w.leave(ring, ground);
+        let closed = Arc::new(BTreeSet::from(["souls:crate".to_owned()]));
+        (w.shown, w.public) = Shown::new(w.shown.world().clone(), closed);
+        assert!(w.public.in_flight.is_empty(), "{:?}", w.public.in_flight);
+        w.back(t, chest).expect("comes back");
+        w.check();
+        assert!(!w.public.nodes.contains_key(&ring), "not in the copy");
+    }
+
+    /// #8981: and a copy begun after the container itself has left its place, the thing still in flight out of it,
+    /// has neither flight's thing in the container: the container lands, the thing comes back to it, and the copy is the
+    /// world less what is inside.
+    #[test]
+    fn a_copy_begun_while_the_closed_container_a_thing_left_is_in_flight_too_has_no_such_flight() {
+        let mut w = Fed::new();
+        let ground = w.ground;
+        let chest = w.make("souls:crate", ground);
+        let ring = w.make("souls:key", chest);
+        let out = w.leave(ring, ground);
+        let moved = w.leave(chest, ground);
+        let closed = Arc::new(BTreeSet::from(["souls:crate".to_owned()]));
+        (w.shown, w.public) = Shown::new(w.shown.world().clone(), closed);
+        w.arrive(moved, ground).expect("the crate lands");
+        w.back(out, chest).expect("comes back");
+        w.check();
+        assert!(!w.public.nodes.contains_key(&ring), "not in the copy");
+    }
+
+    /// #8938 (2): an arrive from another zone that carries a link with an end inside tells neither the link nor the
+    /// id of that end; a carried link between things in the open is told.
+    #[test]
+    fn a_carried_link_to_a_thing_inside_is_not_told() {
+        let mut w = Fed::new();
+        let ground = w.ground;
+        let (chest, ring, to_ring, to_ground, t) = (w.id(), w.id(), w.id(), w.id(), w.id());
+        let carried = vec![
+            w.create(chest, "souls:crate", ground),
+            w.create(ring, "souls:key", chest),
+            link(to_ring, [chest, ring]),
+            link(to_ground, [chest, ground]),
+        ];
+        let carried = carried.into_iter().map(rec).collect();
+        let arrive = TransferRec::Arrive {
+            transfer: t,
+            carried,
+        };
+        let told = w.feed(ground, Body::Transfer(arrive)).expect("arrives");
+        w.check();
+        assert!(w.public.links.contains_key(&to_ground));
+        let ring = encode(&ring.to_value()).unwrap();
+        let bytes = encode(&told[0].to_value()).unwrap();
+        assert!(!bytes.windows(ring.len()).any(|b| b == ring));
+    }
+
+    /// #8938 (2): a carried link owned by a thing inside does not stop the copy (`not-own-node`: its owner is not
+    /// made there).
+    #[test]
+    fn a_carried_link_owned_inside_does_not_stop_the_copy() {
+        let mut w = Fed::new();
+        let ground = w.ground;
+        let (chest, ring, from_ring, t) = (w.id(), w.id(), w.id(), w.id());
+        let carried = vec![
+            w.create(chest, "souls:crate", ground),
+            w.create(ring, "souls:key", chest),
+            link(from_ring, [ring, chest]),
+        ];
+        let carried = carried.into_iter().map(rec).collect();
+        let arrive = TransferRec::Arrive {
+            transfer: t,
+            carried,
+        };
+        w.feed(ground, Body::Transfer(arrive)).expect("arrives");
+        w.check();
+    }
+
+    /// #8938 (3): links a node in the open owns to a thing, one made before the thing went inside and one while it
+    /// was there, are in the copy again when it comes out: one entry by the world at their owner. A link to a thing
+    /// still inside is not.
+    #[test]
+    fn links_owned_in_the_open_are_back_when_their_end_comes_out() {
+        let mut w = Fed::new();
+        let ground = w.ground;
+        let chest = w.make("souls:crate", ground);
+        let stand = w.make("souls:sofa", ground);
+        let mug = w.make("souls:key", ground);
+        let stays = w.make("souls:key", chest);
+        let (before, during, other) = (w.id(), w.id(), w.id());
+        w.changes(stand, vec![link(before, [stand, mug])]).unwrap();
+        w.carry(mug, chest);
+        w.check();
+        let hidden = vec![link(during, [stand, mug]), link(other, [stand, stays])];
+        assert_eq!(w.changes(stand, hidden).unwrap(), [], "not told");
+        let t = w.leave(mug, ground);
+        let told = w.arrive(t, ground).expect("comes out");
+        w.check();
+        assert!(w.public.links.contains_key(&before) && w.public.links.contains_key(&during));
+        assert!(!w.public.links.contains_key(&other));
+        assert_eq!(
+            told.len(),
+            2,
+            "the mug made, and one entry at the links' owner"
+        );
+        let env = told[1].envelope;
+        assert_eq!((env.node, env.actor), (stand, Actor::World));
+        // One whose owner is itself in flight when its end comes out is made when the owner lands.
+        w.carry(mug, chest);
+        let flies = w.leave(stand, ground);
+        w.carry(mug, ground);
+        assert!(
+            !w.public.links.contains_key(&before),
+            "its owner is not there"
+        );
+        assert_eq!(w.arrive(flies, ground).expect("lands").len(), 2);
+        w.check();
+        assert!(w.public.links.contains_key(&before) && w.public.links.contains_key(&during));
+        // The world ends them as any link: the copy has them to end.
+        let ends = vec![
+            Change::Unlink { link: before },
+            Change::Unlink { link: during },
+        ];
+        assert_eq!(w.changes(stand, ends).unwrap().len(), 1);
+        w.check();
+    }
+
+    /// #8954 (1): a leave aimed at a thing in flight out of a closed place is not told (on main it is, with that
+    /// thing's id, and the copy then refuses the arrive: `node-missing`), nor is a link to such a thing. The leaver
+    /// is gone from the copy if it lands inside, moved if the thing came out first; the link is made when it does.
+    #[test]
+    fn a_leave_or_a_link_to_a_thing_the_copy_lacks_is_not_told() {
+        let mut w = Fed::new();
+        let ground = w.ground;
+        let chest = w.make("souls:crate", ground);
+        let stand = w.make("souls:sofa", ground);
+        for comes_out in [false, true] {
+            let bag = w.make("souls:sofa", chest);
+            let mug = w.make("souls:key", ground);
+            let out = w.leave(bag, ground);
+            let hidden = encode(&bag.to_value()).unwrap();
+            let names = |told: &[Effect]| {
+                let bytes = |t: &Effect| encode(&t.to_value()).unwrap();
+                let named = |b: Vec<u8>| b.windows(hidden.len()).any(|w| w == hidden);
+                told.iter().map(bytes).any(named)
+            };
+            let leave = TransferRec::Leave {
+                transfer: w.id(),
+                node: mug,
+                lineage: w.h.lineage,
+                zone: w.h.zone,
+                pose: pose(bag),
+            };
+            let t = leave.transfer();
+            let told = w.feed(mug, Body::Transfer(leave)).unwrap();
+            assert!(!names(&told), "the leave names a thing not told of");
+            let to_bag = w.id();
+            let told = w.changes(stand, vec![link(to_bag, [stand, bag])]).unwrap();
+            assert!(!names(&told), "the link names a thing not told of");
+            assert!(w.public.in_flight.is_empty() && !w.public.links.contains_key(&to_bag));
+            if comes_out {
+                w.arrive(out, ground).expect("the bag comes out");
+                assert!(w.public.links.contains_key(&to_bag), "made with the bag");
+            } else {
+                w.back(out, chest).expect("the bag goes back");
+            }
+            w.arrive(t, bag).expect("the copy takes what it is told");
+            w.check();
+            assert_eq!(w.public.nodes.contains_key(&mug), comes_out);
+        }
+    }
+
+    /// #8954 (2): a thing whose leave into a closed place was not told is on its holder in the copy. The holder then
+    /// flies, and the thing lands: inside (on main the copy keeps it on the holder for good), or in the open after
+    /// all (on main it is made a second time, `id-duplicate`). The holder's flight is put back first.
+    #[test]
+    fn an_untold_leaver_the_copy_holds_in_a_flight_lands_once() {
+        let mut w = Fed::new();
+        let ground = w.ground;
+        let chest = w.make("souls:crate", ground);
+        for in_the_open in [false, true] {
+            let bag = w.make("souls:sofa", chest);
+            let tray = w.make("souls:sofa", ground);
+            let mug = w.make("souls:key", tray);
+            let coin = w.make("souls:key", mug);
+            let t = w.leave(mug, bag);
+            let flies = w.leave(tray, ground);
+            assert!(w.public.in_flight[&flies].nodes.contains_key(&mug));
+            if in_the_open {
+                w.carry(bag, ground);
+            }
+            let told = w.arrive(t, bag).expect("the copy takes what it is told");
+            assert!(w.public.in_flight.is_empty(), "the tray is put back");
+            assert_eq!(told.len(), if in_the_open { 3 } else { 2 });
+            let has = |w: &Fed, n: Id| w.public.nodes.contains_key(&n);
+            assert_eq!((has(&w, mug), has(&w, coin)), (in_the_open, in_the_open));
+            w.arrive(flies, ground).expect("the tray lands");
+            w.check();
+            // A later move of it is taken.
+            if in_the_open {
+                w.carry(mug, ground);
+                w.check();
+            }
+        }
+        // The holder's old place is itself in flight: both flights are put back, the outer first.
+        let bag = w.make("souls:sofa", chest);
+        let cart = w.make("souls:sofa", ground);
+        let tray = w.make("souls:sofa", cart);
+        let mug = w.make("souls:key", tray);
+        let t = w.leave(mug, bag);
+        let inner = w.leave(tray, ground);
+        let outer = w.leave(cart, ground);
+        assert_eq!(w.arrive(t, bag).expect("lands inside").len(), 3);
+        assert!(w.public.in_flight.is_empty());
+        w.arrive(outer, ground).expect("the cart lands");
+        w.arrive(inner, ground).expect("the tray lands");
+        w.check();
+    }
+
+    /// #8954 (3): a link owned by a thing in flight that the copy shows where it was (its leave not told, or its
+    /// flight put back) is lost when the link's other end goes inside and comes out meanwhile. It is made again when
+    /// the owner lands, or comes back.
+    #[test]
+    fn a_link_owned_by_a_flyer_shown_where_it_was_is_back_when_it_lands() {
+        let mut w = Fed::new();
+        let ground = w.ground;
+        let chest = w.make("souls:crate", ground);
+        let mug = w.make("souls:key", ground);
+        for (put_back, lands) in [(false, false), (false, true), (true, false), (true, true)] {
+            let stand = w.make("souls:sofa", ground);
+            let owned = w.id();
+            w.changes(stand, vec![link(owned, [stand, mug])]).unwrap();
+            // Its leave is not told (for a bag inside), or is told and put back when the bag goes inside.
+            let bag = w.make("souls:sofa", if put_back { ground } else { chest });
+            let t = w.leave(stand, bag);
+            assert_eq!(w.public.in_flight.contains_key(&t), put_back);
+            if put_back {
+                w.carry(bag, chest);
+            }
+            assert!(w.public.in_flight.is_empty() && w.public.links.contains_key(&owned));
+            w.carry(mug, chest);
+            w.carry(mug, ground);
+            assert!(!w.public.links.contains_key(&owned), "its owner flies");
+            let told = if lands {
+                w.carry(bag, ground);
+                w.arrive(t, bag).expect("lands")
+            } else {
+                w.back(t, ground).expect("comes back")
+            };
+            w.check();
+            assert!(w.public.links.contains_key(&owned));
+            let last = told[told.len() - 1].envelope;
+            assert_eq!((last.node, last.actor), (stand, Actor::World));
+            assert_eq!(told.len(), if lands { 3 } else { 1 });
+        }
+    }
+}

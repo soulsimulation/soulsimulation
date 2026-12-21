@@ -38,7 +38,7 @@ export type LStair = {
   /** Region removed from floor `to` (the stairwell). */
   hole: Vec2[];
 };
-export type LRail = { a: Vec2; b: Vec2; y0: number; y1: number };
+export type LRail = { a: Vec2; b: Vec2; y0: number; y1: number; /** The rail's solid, metres thick; none: 0.06. */ thick?: number };
 export type LRoom = { id: string; name: string; kind: string; floor: number; y: number; poly: Vec2[]; centre: Vec2; height: number };
 export type LLevel = { floor: number; y: number; polys: { room: string; poly: Vec2[] }[] };
 export type Layout = {
@@ -214,7 +214,14 @@ export function realize(p: Plan): Layout {
     const axis = s.axis, dir = s.dir;
     const mid = axis === 'x' ? (z0 + z1) / 2 : (x0 + x1) / 2, lo = axis === 'x' ? x0 : z0, hi = axis === 'x' ? x1 : z1;
     const bottom = dir === 1 ? lo : hi, top = dir === 1 ? hi : lo;
-    const pt = (a: number, off = 0): Vec2 => (axis === 'x' ? [a, mid + off] : [mid + off, a]);
+    // #8883 with make.args.stairClear a stairwell's rail is a 0.04 m solid, not 0.06 m (a 0.95 m flight between two rails
+    // keeps 0.91 m: a medium body's 0.9 m), and the line runs in the middle of the flight's clear width: a rail stands half
+    // its thickness into the band on each side not against a wall (as placed below), so the line moves off a lone rail by
+    // half that.
+    const clear = p.stairClear ?? 0, railT = clear ? 0.04 : 0.06;
+    const railed = (sgn: 1 | -1) => { const e = mid + (sgn * s.width) / 2, a: Vec2 = axis === 'x' ? [lo, e] : [e, lo], b: Vec2 = axis === 'x' ? [hi, e] : [e, hi]; return !onWall(L, s.to, a, b); };
+    const centre = clear ? ((railT / 2) * (Number(railed(-1)) - Number(railed(1)))) / 2 : 0;
+    const pt = (a: number, off = centre): Vec2 => (axis === 'x' ? [a, mid + off] : [mid + off, a]);
     // room bounds along the flight: is there floor beyond each end, or do we step off sideways?
     const rr = rect(s.room, s.from), ir = rr ? innerRect(rr, p) : null;
     const rlo = ir ? (axis === 'x' ? ir[0] : ir[1]) : lo - 1, rhi = ir ? (axis === 'x' ? ir[2] : ir[3]) : hi + 1;
@@ -237,8 +244,12 @@ export function realize(p: Plan): Layout {
     const arrive = roomTop >= 0.8 ? pt(top + dir * beyond) : pt(top - dir * Math.max(0.3, 0.55 - roomTop), sideTop);
     // with make.args.stairTurn a sideways end turns on the flight itself, its line that far short of the wall beyond: at the
     // flight's very end the line lay on the wall's face, half the body in the wall (#8772). A revision without it keeps that line
-    const turn = (room: number) => (room < 0.8 ? Math.max(0, (p.stairTurn ?? 0) - room) : 0);
-    const path = [approach, pt(bottom + dir * turn(room0)), pt(top - dir * turn(roomTop)), arrive];
+    // #8883 with make.args.stairClear both turns keep that far from the wall beyond, and a sideways foot steps on at least
+    // 0.15 m up the flight: the line rises from its first point, so nearer the foot a body's head would meet the rail across
+    // the stairwell's end above; and a sideways top turns at least 0.15 m short of the flight's end, so the line leaves the
+    // flight's solid in one unbroken stretch from the climb (broken at the end, its last part rises too little to be carried)
+    const turn = (room: number, least = 0) => (room < 0.8 ? Math.max(clear ? least : 0, (clear || (p.stairTurn ?? room)) - room) : 0);
+    const path = [approach, pt(bottom + dir * turn(room0, 0.15)), pt(top - dir * turn(roomTop, 0.15)), arrive];
     const sideways = roomTop < 0.8;
     L.stairs.push({ id: s.id, kind: 'straight', from: s.from, to: s.to, room: s.room, width: s.width, risers: s.risers, y0, y1, rect: s.rect, axis, dir, path, hole: rectPolyOf([x0 - 0.02, z0 - 0.02, x1 + 0.02, z1 + 0.02]) });
     // rails round the stairwell on the upper floor, except the arrival end and edges against a wall
@@ -254,7 +265,7 @@ export function realize(p: Plan): Layout {
         const offRoomSide = axis === 'x' ? (a[1] - mid) * s.away > 0 : (a[0] - mid) * s.away > 0;
         if (offRoomSide) { const k = axis === 'x' ? 0 : 1; const cut = top - dir * 1.0; if (dir === 1) { b = [...b] as Vec2; b[k] = cut; } else { a = [...a] as Vec2; a[k] = cut; } }
       }
-      if (len2(a, b) > 0.1) L.rails.push({ a, b, y0: y1, y1: y1 + 1.0 });
+      if (len2(a, b) > 0.1) L.rails.push({ a, b, y0: y1, y1: y1 + 1.0, ...(clear ? { thick: railT } : {}) });
     }
   }
   for (const s of p.spirals) {

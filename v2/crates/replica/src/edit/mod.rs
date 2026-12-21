@@ -9,7 +9,8 @@
 //! - **Size:** at most [`OPS_MOST`] operations (`edit.too-many-operations`) and [`NODES_MOST`] changed nodes, a removed
 //!   subtree counted whole (`edit.too-many-nodes`).
 //! - **Structure:** a placed kind is known by its full `namespace:name@hash` (`edit.kind-unknown`), and the parent's
-//!   kind admits it in the slot named (`edit.child-not-admitted`), as T2 rule 5 says; so does a move's new slot.
+//!   kind admits it in the slot named (`edit.child-not-admitted`), as T2 rule 5 says, or the entry the parent borrows
+//!   (field 27) does in that slot (#9050); so does a move's new slot.
 //! - **Planned against a version:** each node the batch moves, sets or removes (a removed node's subtree with it) must
 //!   be unchanged since that version (its stamp no later), else `edit.stale`. Other nodes changing does not matter, so
 //!   a busy world does not refuse every edit. A place's parent need only still be there.
@@ -26,6 +27,7 @@
 
 pub mod cells;
 pub mod claims;
+pub mod kept;
 pub mod wire;
 
 use crate::apply::Replica;
@@ -567,7 +569,16 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 Some(s) => pk.slots.get(&s),
                 None => Some(&pk.children),
             };
-            if list.is_some_and(|l| takes(l, plain(child), &ck.owner)) {
+            // #9050: a slot the parent borrows (field 27, as the batch has left it) takes what the borrowed entry's slot
+            // lists, as the world's write and commit judge it; the client's `editCheck` judges by the same rule.
+            let lent = || {
+                let (Some(s), Some(Value::Text(entry))) = (slot, value(at, crate::tree::F_BORROWS))
+                else {
+                    return false;
+                };
+                crate::tree::lent_takes(&kinds, entry.as_str(), s, child, &ck.owner)
+            };
+            if list.is_some_and(|l| takes(l, plain(child), &ck.owner)) || lent() {
                 Ok(())
             } else {
                 refuse(
@@ -1416,8 +1427,12 @@ pub struct Unsafe {
     pub node: Id,
     pub at: Vec3,
     pub thing: Option<(Id, Use)>,
-    /// The slot of `thing` the body is held in, when the refusal is about that place's way out (#8000).
+    /// The slot of `thing` the body is held in, when the refusal is about that place's way out (#8000), or about what
+    /// fills that place (#8844: `node` and `at` are then where the place is, on its floor).
     pub slot: Option<u64>,
+    /// #8844: where the body sits in `thing` is not known (its slot has no point anywhere): the refusal says so, and
+    /// `node` and `at` are only its pose.
+    pub place_unknown: bool,
 }
 
 /// Micrometres as metres to the centimetre.
@@ -1440,11 +1455,16 @@ impl Unsafe {
         match (self.name, self.thing) {
             (IN_USE, Some((t, how))) => {
                 let t = show(t);
-                let (how, place) = match how {
+                let (how, place) = match (how, self.slot) {
+                    // #8844: where it sits, and in which place, or that where it sits is not known.
+                    (Use::In, Some(n)) if self.place_unknown => {
+                        ("is in", format!(", place {n}, where it sits not known"))
+                    }
+                    (Use::In, Some(n)) => ("is in", format!(", place {n}, at {place}")),
                     // Its pose is in the thing's frame: the thing is the place.
-                    Use::In => ("is in", String::new()),
-                    Use::On => ("rests on", format!(", on {place}")),
-                    Use::Holds => ("holds", format!(", on {place}")),
+                    (Use::In, None) => ("is in", String::new()),
+                    (Use::On, _) => ("rests on", format!(", on {place}")),
+                    (Use::Holds, _) => ("holds", format!(", on {place}")),
                 };
                 format!(
                     "Soul {soul} {how} {t}{place}; fix: leave {t} as it is until the Soul is done with it, or edit \

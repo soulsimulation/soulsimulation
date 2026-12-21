@@ -35,6 +35,75 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
+/// A refusal that may carry the place to stand that is its next step (#8833): what the few places that find such a
+/// place return in place of a bare [`Refusal`]. A plain refusal becomes one by `?`, with no place. There is no way
+/// back by `?`: who answers must take the place out, or say that it drops it, so none is lost by accident.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Told {
+    /// The refusal, its words naming the place when there is one.
+    pub refusal: Refusal,
+    /// Boxed, so a refusal with no place stays as small as it was.
+    pub place: Option<Box<Place>>,
+}
+
+/// The place to stand a [`Told`] refusal names, before it is judged for its asker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub stand: crate::intents::Stand,
+    /// What the refused act is about (where a thing would be put, the load to hold): a place by a thing its asker
+    /// does not see is not told.
+    pub about: Option<Id>,
+    /// The refusal's words with no place in them, for an asker it is kept from.
+    pub bare: String,
+}
+
+impl Told {
+    /// The refusal `name` whose words are `before`, then the place's own clause ([`crate::intents::Stand::clause`],
+    /// `open` when it is on the open ground), then `after`; `bare` is what follows `before` for an asker the place
+    /// is kept from. Words and fact are made here, from the one value.
+    pub fn at(
+        name: &'static str,
+        before: &str,
+        (stand, open): (crate::intents::Stand, bool),
+        after: &str,
+        bare: &str,
+        about: Option<Id>,
+    ) -> Told {
+        Told {
+            refusal: Refusal {
+                name,
+                detail: format!("{before}{}{after}", stand.clause(open)),
+            },
+            place: Some(Box::new(Place {
+                stand,
+                about,
+                bare: format!("{before}{bare}"),
+            })),
+        }
+    }
+
+    /// The refusal in its words alone, as they are, for one that answers nobody a fact (a check that only judges, a
+    /// step the world takes itself, a test): the place is dropped, in so many words.
+    pub fn words_only(self) -> Refusal {
+        self.refusal
+    }
+}
+
+impl From<Refusal> for Told {
+    fn from(refusal: Refusal) -> Told {
+        Told {
+            refusal,
+            place: None,
+        }
+    }
+}
+
+impl fmt::Display for Told {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.refusal.fmt(f)
+    }
+}
+
 type R<T> = Result<T, Refusal>;
 
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
@@ -1255,6 +1324,126 @@ pub struct LinkState {
     pub audience: Audience,
 }
 
+/// A state's links by id, and beside them the links at each node (#8851): what a body's links say, whether a node is
+/// in a crew and which links a leaving or removed subtree takes are read from those nodes' own links, never from a
+/// search of every link. It changes only through its own `insert`, `remove`, `clear`, `retain` and `extend`, so the
+/// two never part; it reads as the map of links. Each link costs two more entries, one at each end.
+#[derive(Clone, Default)]
+pub struct Links {
+    all: BTreeMap<Id, LinkState>,
+    at: BTreeMap<Id, BTreeSet<Id>>,
+}
+
+impl Links {
+    /// Adds or replaces link `id`; the link it replaced, if any.
+    pub fn insert(&mut self, id: Id, link: LinkState) -> Option<LinkState> {
+        let old = self.remove(&id);
+        for end in link.ends {
+            self.at.entry(end).or_default().insert(id);
+        }
+        self.all.insert(id, link);
+        old
+    }
+
+    pub fn remove(&mut self, id: &Id) -> Option<LinkState> {
+        let link = self.all.remove(id)?;
+        for end in link.ends {
+            if let Some(ids) = self.at.get_mut(&end) {
+                ids.remove(id);
+                if ids.is_empty() {
+                    self.at.remove(&end);
+                }
+            }
+        }
+        Some(link)
+    }
+
+    pub fn clear(&mut self) {
+        self.all.clear();
+        self.at.clear();
+    }
+
+    /// Keeps the links `keep` says yes to. It reads every link: for a few nodes' links, remove [`Links::touching`].
+    pub fn retain(&mut self, mut keep: impl FnMut(&Id, &LinkState) -> bool) {
+        let gone: Vec<Id> = self
+            .all
+            .iter()
+            .filter(|(id, l)| !keep(id, l))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in gone {
+            self.remove(&id);
+        }
+    }
+
+    /// The links with `node` at either end, in id order.
+    pub fn at(&self, node: Id) -> impl Iterator<Item = (Id, &LinkState)> + '_ {
+        self.at
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.all.get(id).map(|l| (*id, l)))
+    }
+
+    /// The ids of the links with an end in `nodes`, in id order.
+    pub fn touching(&self, nodes: &BTreeSet<Id>) -> BTreeSet<Id> {
+        nodes
+            .iter()
+            .filter_map(|n| self.at.get(n))
+            .flatten()
+            .copied()
+            .collect()
+    }
+}
+
+impl std::ops::Deref for Links {
+    type Target = BTreeMap<Id, LinkState>;
+
+    fn deref(&self) -> &BTreeMap<Id, LinkState> {
+        &self.all
+    }
+}
+
+impl<'a> IntoIterator for &'a Links {
+    type Item = (&'a Id, &'a LinkState);
+    type IntoIter = std::collections::btree_map::Iter<'a, Id, LinkState>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.all.iter()
+    }
+}
+
+impl Extend<(Id, LinkState)> for Links {
+    fn extend<I: IntoIterator<Item = (Id, LinkState)>>(&mut self, links: I) {
+        for (id, l) in links {
+            self.insert(id, l);
+        }
+    }
+}
+
+impl FromIterator<(Id, LinkState)> for Links {
+    fn from_iter<I: IntoIterator<Item = (Id, LinkState)>>(links: I) -> Links {
+        let mut out = Links::default();
+        out.extend(links);
+        out
+    }
+}
+
+/// Two link sets are equal when their links are: the links at each node follow from them.
+impl PartialEq for Links {
+    fn eq(&self, other: &Links) -> bool {
+        self.all == other.all
+    }
+}
+
+impl Eq for Links {}
+
+impl fmt::Debug for Links {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.all.fmt(f)
+    }
+}
+
 /// A subtree in flight (rule 14): its root, where it goes, and its nodes and the links they own, as they stood.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Flight {
@@ -1264,6 +1453,20 @@ pub struct Flight {
     pub pose: Pose,
     pub nodes: BTreeMap<Id, NodeState>,
     pub links: BTreeMap<Id, LinkState>,
+}
+
+impl Flight {
+    /// The flight in the state layout (`State::to_value`'s row value).
+    pub fn to_value(&self) -> Value {
+        Value::Map(BTreeMap::from([
+            (1, self.root.to_value()),
+            (2, Value::Bytes(self.lineage.0.to_vec())),
+            (3, self.zone.to_value()),
+            (4, self.pose.to_value()),
+            (5, pairs(&self.nodes, node_value)),
+            (6, pairs(&self.links, link_value)),
+        ]))
+    }
 }
 
 /// A pending timer (rule 15): the node that set it, when it is due and what it is for.
@@ -1281,7 +1484,7 @@ pub struct State {
     pub root: Id,
     pub next: u64,
     pub nodes: BTreeMap<Id, NodeState>,
-    pub links: BTreeMap<Id, LinkState>,
+    pub links: Links,
     pub in_flight: BTreeMap<Id, Flight>,
     pub arrived: BTreeSet<Id>,
     pub timers: BTreeMap<Id, TimerState>,
@@ -1438,7 +1641,7 @@ impl State {
             root,
             next: 0,
             nodes: [(root, node)].into(),
-            links: BTreeMap::new(),
+            links: Links::default(),
             in_flight: BTreeMap::new(),
             arrived: BTreeSet::new(),
             timers: BTreeMap::new(),
@@ -1528,12 +1731,38 @@ impl State {
             .map_or_else(|| refuse("node-missing", show(id)), Ok)
     }
 
+    /// #8942: an id held in flight is not fresh either, node or link, as the tree's: a return brings it back.
     fn fresh(&self, id: Id) -> R<()> {
-        if self.nodes.contains_key(&id) || self.links.contains_key(&id) {
+        let flying = || {
+            self.in_flight
+                .values()
+                .any(|f| f.nodes.contains_key(&id) || f.links.contains_key(&id))
+        };
+        if self.nodes.contains_key(&id) || self.links.contains_key(&id) || flying() {
             refuse("id-duplicate", show(id))
         } else {
             Ok(())
         }
+    }
+
+    /// #8942: a remove or a settle takes nodes out of this zone for good, so it is refused (`flight-open`) while one of
+    /// them is the node a flight still open here left (`but` aside): that flight's settle or return is its entry. A
+    /// leave to another zone is refused the same way (#8955).
+    fn no_flight_from(&self, gone: impl Fn(Id) -> bool, but: Option<Id>) -> R<()> {
+        for (id, f) in &self.in_flight {
+            let from = f
+                .nodes
+                .get(&f.root)
+                .and_then(|n| n.parent)
+                .unwrap_or(self.root);
+            if Some(*id) != but && gone(from) {
+                return refuse(
+                    "flight-open",
+                    format!("{} is the old parent of flight {}", show(from), show(*id)),
+                );
+            }
+        }
+        Ok(())
     }
 
     /// How many ancestors `id` has, walked up with a loop; more than T2's 32 is refused, and so is a chain that
@@ -1555,7 +1784,7 @@ impl State {
     }
 
     /// `id` and every node below it.
-    fn subtree(&self, id: Id) -> R<BTreeSet<Id>> {
+    pub fn subtree(&self, id: Id) -> R<BTreeSet<Id>> {
         let mut out = BTreeSet::new();
         for n in self.nodes.keys() {
             let mut at = Some(*n);
@@ -1592,15 +1821,33 @@ impl State {
                     return refuse("id-duplicate", show(id));
                 }
                 let gone = self.subtree(*node)?;
+                // #8955: no nested flight to another zone, as the tree's: an open flight's old parent stays here.
+                if (*lineage, *zone) != (header.lineage, header.zone) {
+                    self.no_flight_from(|n| gone.contains(&n), None)?;
+                } else if gone.contains(&pose.frame.node) {
+                    // #8977: a leave inside this zone to the leaving node or under it could never land, as the tree's.
+                    return refuse(
+                        "tree-cycle",
+                        format!(
+                            "{} leaves for {}, which leaves with it",
+                            show(*node),
+                            show(pose.frame.node)
+                        ),
+                    );
+                }
                 let nodes = gone
                     .iter()
                     .filter_map(|n| self.nodes.remove(n).map(|s| (*n, s)))
                     .collect();
                 let carried: Vec<Id> = self
                     .links
-                    .iter()
-                    .filter(|(_, l)| gone.contains(&l.ends[usize::from(l.owner == End::Second)]))
-                    .map(|(k, _)| *k)
+                    .touching(&gone)
+                    .into_iter()
+                    .filter(|k| {
+                        self.links.get(k).is_some_and(|l| {
+                            gone.contains(&l.ends[usize::from(l.owner == End::Second)])
+                        })
+                    })
                     .collect();
                 let links = carried
                     .iter()
@@ -1678,6 +1925,9 @@ impl State {
                     .and_then(|n| n.parent)
                     .unwrap_or(self.root);
                 own.check(from)?;
+                if let TransferRec::Settle { .. } = t {
+                    self.no_flight_from(|n| f.nodes.contains_key(&n), Some(id))?;
+                }
                 let f = self
                     .in_flight
                     .remove(&id)
@@ -1742,9 +1992,11 @@ impl State {
                     return refuse("remove-root", show(*node));
                 }
                 let gone = self.subtree(*node)?;
+                self.no_flight_from(|n| gone.contains(&n), None)?;
                 self.nodes.retain(|id, _| !gone.contains(id));
-                self.links
-                    .retain(|_, l| !gone.contains(&l.ends[0]) && !gone.contains(&l.ends[1]));
+                for link in self.links.touching(&gone) {
+                    self.links.remove(&link);
+                }
                 self.timers.retain(|_, t| !gone.contains(&t.node));
             }
             Change::Reparent { node, from, pose } => {
@@ -1862,19 +2114,7 @@ impl State {
             (3, pairs(&self.links, link_value)),
         ]);
         if !self.in_flight.is_empty() {
-            m.insert(
-                4,
-                pairs(&self.in_flight, |f| {
-                    Value::Map(BTreeMap::from([
-                        (1, f.root.to_value()),
-                        (2, Value::Bytes(f.lineage.0.to_vec())),
-                        (3, f.zone.to_value()),
-                        (4, f.pose.to_value()),
-                        (5, pairs(&f.nodes, node_value)),
-                        (6, pairs(&f.links, link_value)),
-                    ]))
-                }),
-            );
+            m.insert(4, pairs(&self.in_flight, Flight::to_value));
         }
         if !self.arrived.is_empty() {
             m.insert(

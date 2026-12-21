@@ -961,7 +961,7 @@ fn uint(v: &Value) -> R<u64> {
 }
 
 impl Frame {
-    fn to_value(self) -> Value {
+    pub(crate) fn to_value(self) -> Value {
         let mut a = vec![self.node.to_value()];
         a.extend(self.slot.map(Value::Uint));
         Value::Array(a)

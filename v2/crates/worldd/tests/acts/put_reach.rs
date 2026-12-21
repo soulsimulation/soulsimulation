@@ -20,7 +20,13 @@ const BERTH: &str = r#"{ "format": "souls-entry/1", "kind": "test:berth", "owner
   "motion": { "how": "fixed" } }"#;
 const RAFT: &str = r#"{ "format": "souls-entry/1", "kind": "test:raft", "owner": "thing",
   "points": { "fore": { "role": "grip", "at_mm": [0, 200, -700] }, "aft": { "role": "grip", "at_mm": [0, 200, 700] } },
-  "geometry": { "bounds_mm": [2400, 250, 1600] }, "motion": { "how": "wheeled" }, "loose": { "ever": true } }"#;
+  "geometry": { "bounds_mm": [2400, 250, 1600] }, "motion": { "how": "wheeled" }, "loose": { "ever": true },
+  "forms": { "drift_in": { "who": "anyone", "starts": "act",
+    "takes": { "at": { "type": "slot", "select": { "of": "free_slots", "in": "here", "anchor": "me", "order": "nearest",
+      "rank": 1 } } },
+    "needs": [{ "need": "slot_free", "slot": { "arg": "at" } }],
+    "steps": [{ "step": "walk_to", "point": { "arg": "at" } }, { "step": "put", "slot": { "arg": "at" } }],
+    "effects": [{ "change": "reparent", "what": "this", "into": { "arg": "at" }, "event": "moored" }] } } }"#;
 
 /// One put: the act, its argument, the entry it is asked of and of the thing it moves, the stand point's z (mm, from
 /// the place) and the reach (the thing's half size and 1.5 m).
@@ -87,16 +93,16 @@ fn walker_at() -> Vec3 {
     let p = spot(4_000_000);
     Vec3::new(p.x - 800_000, p.y, p.z)
 }
-/// The two walkers, the second 15 m from the place, in a town with a wall 40 mm thick and 2 m long whose middle is `wall`
-/// mm north or south of the place, when there is one.
-fn walkers(wall: Option<i64>) -> Result<Bodies, replica::effects::Refusal> {
+/// The two walkers at `from`, in a town with a wall 40 mm thick and 2 m long
+/// whose middle is `wall` mm north or south of the place, when there is one.
+fn walkers(wall: Option<i64>, from: (Vec3, Vec3)) -> Result<Bodies, replica::effects::Refusal> {
     let (town, ground) = match wall {
-        Some(z) => walled(z),
+        Some(z) => walled(z, [1_000, 20]),
         None => town(),
     };
-    bodies_on(town, ground, [(ground, walker_at()), (ground, at2())])
+    bodies_on(town, ground, [(ground, from.0), (ground, from.1)])
 }
-fn walled(z: i64) -> (Town, Id) {
+pub(super) fn walled(z: i64, [half_x, half_z]: [i64; 2]) -> (Town, Id) {
     let mut facts = parse(&testworld::generate(1, 0).unwrap().text).unwrap();
     let Json::Obj(top) = &mut facts else {
         panic!("facts")
@@ -110,7 +116,7 @@ fn walled(z: i64) -> (Town, Id) {
     );
     let thing = format!(
         r#"{{"id": "wall", "def": "core-wall@1", "ref": "core-wall@1", "parent": null, "pose": {at}, "world": {at},
-            "scale_ppm": 1000000, "name": "wall", "solids": [[0, 0, 1000, 20, 0, 0, 2400, 0, 0]]}}"#
+            "scale_ppm": 1000000, "name": "wall", "solids": [[0, 0, {half_x}, {half_z}, 0, 0, 2400, 0, 0]]}}"#
     );
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
@@ -133,6 +139,28 @@ enum At {
 /// A world of `put`'s place and its thing `at`, the first walker nearest the place: the world run, that walker's client,
 /// and the world as it was made, which its log is read back on.
 fn put_world(put: &Put, at: At, wall: Option<i64>, tag: &str) -> (Run, Client, Replica) {
+    put_world_from(put, at, wall, walker_at(), tag)
+}
+
+/// [`put_world`] with the first walker at `from`, the second 15 m from the place.
+fn put_world_from(
+    put: &Put,
+    at: At,
+    wall: Option<i64>,
+    from: Vec3,
+    tag: &str,
+) -> (Run, Client, Replica) {
+    put_world_taken(put, at, wall, (from, at2()), tag)
+}
+
+/// [`put_world`] with the two walkers at `from`.
+fn put_world_taken(
+    put: &Put,
+    at: At,
+    wall: Option<i64>,
+    from: (Vec3, Vec3),
+    tag: &str,
+) -> (Run, Client, Replica) {
     let g = ground();
     let (on, mut moved) = match at {
         At::Off(off) => create(thing(), PLANK, g, spot(put.stand * 1_000 + off)),
@@ -144,10 +172,12 @@ fn put_world(put: &Put, at: At, wall: Option<i64>, tag: &str) -> (Run, Client, R
     }
     let mut all = built();
     for (_, c) in &mut all {
-        if let Change::Create { node, pose, .. } = c
-            && *node == w1()
-        {
-            pose.position = walker_at();
+        if let Change::Create { node, pose, .. } = c {
+            if *node == w1() {
+                pose.position = from.0;
+            } else if *node == w2() {
+                pose.position = from.1;
+            }
         }
     }
     all.extend([
@@ -155,7 +185,9 @@ fn put_world(put: &Put, at: At, wall: Option<i64>, tag: &str) -> (Run, Client, R
         borrowing((on, moved), put.thing, &[]),
     ]);
     let mut cfg = Config::new(LINEAGE, 1);
-    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| walkers(wall)));
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        walkers(wall, from)
+    }));
     cfg.engine = Some((tree_rules(), Vec::new()));
     let made = world_of(zone_place(), all);
     let (run, a, _) = serve_world(tag, made.frozen(), with_these(), cfg, Mem::with(Vec::new()));
@@ -319,6 +351,197 @@ fn i8744_a_thing_too_far_off_in_anothers_hand_is_said_to_be_held() {
     );
 }
 
+/// One put asked by a Soul that stands `behind` mm from the stand point, on the side away from the thing, with the
+/// thing `off` µm from the stand point, on the other: done with the thing in the place, or refused before anybody
+/// walks.
+fn edge(put: &Put, behind: i64, off: i64, done: bool, tag: &str) {
+    let from = spot((put.stand - behind) * 1_000);
+    let (run, mut a, made) = put_world_from(put, At::Off(off), None, from, tag);
+    let (got, words) = ask(&mut a, put);
+    let now = run.replay_on(made);
+    let case = format!(
+        "{} {behind} mm behind, thing {off} µm off: {words}",
+        put.verb
+    );
+    if done {
+        assert_eq!(got, Ok(()), "{case}");
+        assert_eq!(parent(&now, thing()).0, Some(place()), "{case}");
+    } else {
+        assert_eq!(got, Err("out-of-reach".to_owned()), "{case}");
+        assert!(
+            words.contains(&format!(
+                "{} mm to {} from where it is put, reach {} mm; next: bring it nearer, then ",
+                (off + 999) / 1_000,
+                replica::world_model::show(thing()),
+                put.reach
+            )),
+            "{case}"
+        );
+        assert_eq!(parent(&now, thing()).0, Some(ground()), "{case}");
+        let t = now.tree();
+        let me = t.node(t.handle(w1()).unwrap()).unwrap();
+        assert_eq!(me.place().unwrap().position, from, "{case}: nobody walked");
+    }
+    run.stop();
+}
+
+/// #8799: the edge of the reach. A thing at exactly the reach of the stand point is put, as before, and a micrometre past it
+/// refused before the walk, wherever the Soul asks from. A bicycle's rack is put into its first place from the stand point
+/// before that place, 800 mm aside of the one the reach is measured from. Asked 250 mm behind the stand point, a thing
+/// 20 or 150 mm inside the reach was begun before and then refused `not-held` at each ask.
+#[test]
+fn i8799_at_the_edge_of_the_reach_a_put_that_is_begun_is_done() {
+    std::thread::scope(|s| {
+        for (k, put) in PUTS.iter().enumerate() {
+            let reach = put.reach * 1_000;
+            for (n, (off, done)) in [(reach, true), (reach + 1, false)].into_iter().enumerate() {
+                s.spawn(move || edge(put, 0, off, done, &format!("i8799-on{k}{n}")));
+            }
+        }
+        // The raft's stand point is on clear ground on every side.
+        let put = &PUTS[1];
+        let reach = put.reach * 1_000;
+        for (n, (off, done)) in [
+            (reach - 250_000, true),
+            (reach - 249_999, true),
+            (reach - 150_000, true),
+            (reach - 20_000, true),
+            (reach, true),
+            (reach + 1, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            s.spawn(move || edge(put, 250, off, done, &format!("i8799-by{n}")));
+        }
+    });
+}
+
+/// The world time from the first effect `run` logged to its last, µs.
+fn world_time(run: &Run) -> i64 {
+    let log = run.store.0.lock().unwrap().bytes.clone();
+    let at: Vec<i64> = recover(&log)
+        .unwrap()
+        .records
+        .iter()
+        .filter(|rec| !sim::recorder::is_input(rec))
+        .flat_map(|rec| Part::read(rec).unwrap().effects)
+        .map(|e| e.envelope.at)
+        .collect();
+    at.iter().max().expect("an effect") - at.iter().min().expect("an effect")
+}
+
+/// Where a body stands in `now`, µm.
+fn stands_at(now: &Replica, who: Id) -> Vec3 {
+    let t = now.tree();
+    t.node(t.handle(who).unwrap())
+        .unwrap()
+        .place()
+        .unwrap()
+        .position
+}
+
+/// [`put_world_taken`]'s world run on a thread of its own, as each world's acts are counted by thread.
+fn alone<T: Send>(run: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|s| s.spawn(run).join().expect("the world's thread"))
+}
+
+/// #8799: the walk before a put ends where it did for a thing well within reach, and for one at the last of those: in
+/// the hand, beside the stand point, and 300 mm inside the reach, the Soul ends on the same spot. Further off it ends on
+/// the stand point, and 55 mm nearer the thing at the reach itself, so the thing is in reach from there.
+#[test]
+fn i8799_only_a_put_at_the_end_of_the_reach_walks_onto_its_point() {
+    let put = &PUTS[1];
+    let stand = spot(put.stand * 1_000);
+    let reach = put.reach * 1_000;
+    // From 3 m behind the stand point.
+    let from = spot((put.stand - 3_000) * 1_000);
+    let ended = |at: At, tag: &str| {
+        alone(|| {
+            let (run, mut a, made) = put_world_from(put, at, None, from, tag);
+            let (got, words) = ask(&mut a, put);
+            assert_eq!(got, Ok(()), "{at:?}: {words}");
+            let p = stands_at(&run.replay_on(made), w1());
+            run.stop();
+            println!(
+                "#8799 {at:?}: the Soul ends {} µm from the stand point",
+                apart(p, stand)
+            );
+            p
+        })
+    };
+    let spot_of_a_walk = i128::from(skills::route::AT_SPOT);
+    let usual = ended(At::Hand(w1()), "i8799-walk0");
+    assert!(apart(usual, stand) > spot_of_a_walk, "{usual:?}");
+    for (n, off) in [1_500_000, reach - 300_000].into_iter().enumerate() {
+        let tag = format!("i8799-walk1{n}");
+        assert_eq!(ended(At::Off(off), &tag), usual, "{off} µm off");
+    }
+    for (n, (off, nearer)) in [(reach - 299_999, 0), (reach - 55_000, 0), (reach, 55_000)]
+        .into_iter()
+        .enumerate()
+    {
+        let p = ended(At::Off(off), &format!("i8799-walk2{n}"));
+        let point = spot(put.stand * 1_000 + nearer);
+        assert!(apart(p, point) <= spot_of_a_walk, "{off} µm off: {p:?}");
+    }
+}
+
+/// How far apart two points are across the ground, µm, rounded up.
+fn apart(a: Vec3, b: Vec3) -> i128 {
+    let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+    let square = d(a.x, b.x) + d(a.z, b.z);
+    square.isqrt() + i128::from(square.isqrt().pow(2) < square)
+}
+
+/// #8799: somebody stands on the stand point of a put that needs it: the walk ends by them in seconds, as any walk does,
+/// and the act is refused with how far the thing is from where the Soul stands and what to do. The thing brought that
+/// much nearer, the same ask is done with them still there.
+#[test]
+fn i8799_a_stand_point_taken_ends_the_walk_and_says_how_far() {
+    let put = &PUTS[1];
+    let reach = put.reach * 1_000;
+    let stand = spot(put.stand * 1_000);
+    let from = spot((put.stand - 3_000) * 1_000);
+    let taken = |off: i64, tag: &str| {
+        alone(|| {
+            let (run, mut a, made) = put_world_taken(put, At::Off(off), None, (from, stand), tag);
+            let (got, words) = ask(&mut a, put);
+            let took = world_time(&run);
+            println!("#8799 a stand point taken, {off} µm off: {got:?} in {took} µs: {words}");
+            let now = run.replay_on(made);
+            run.stop();
+            assert!(
+                took < 30_000_000,
+                "never held to a walk's deadline: {took} µs"
+            );
+            assert_eq!(stands_at(&now, w2()), stand, "nobody moved them");
+            (got, words, stands_at(&now, w1()), parent(&now, thing()).0)
+        })
+    };
+    let off = reach;
+    let (got, words, me, held) = taken(off, "i8799-taken0");
+    assert_eq!(got, Err("out-of-reach".to_owned()), "{words}");
+    assert_eq!(held, Some(ground()));
+    let gap = apart(me, spot(put.stand * 1_000 + off));
+    let reach = i128::from(reach);
+    assert!(gap > reach, "{gap}");
+    let nearer = (gap - reach + 50_000 + 999) / 1_000;
+    assert_eq!(
+        words,
+        format!(
+            "{} mm to {} from where the body stands, reach {} mm; next: bring it at least {nearer} mm nearer to the \
+             body, then ask again",
+            (gap + 999) / 1_000,
+            replica::world_model::show(thing()),
+            put.reach
+        )
+    );
+    let nearer = i64::try_from(nearer).unwrap() * 1_000;
+    let (got, words, _, held) = taken(off - nearer, "i8799-taken1");
+    assert_eq!((got, held), (Ok(()), Some(place())), "{words}");
+}
+
 /// Words only: at exactly the reach the put is done and a micrometre past it refused, as before; one in the hand is
 /// never measured.
 #[test]
@@ -344,4 +567,210 @@ fn i8744_what_is_refused_out_of_reach_is_as_before() {
             run.stop();
         },
     );
+}
+
+/// #9075: the float the berth rides on in [`berth_on_course`], of the vessel's kind.
+fn float() -> Id {
+    id(122)
+}
+
+/// #9075: a course once from `from` to `to` at `speed` µm/s from world time `t0`, there for good.
+fn once(from: Vec3, to: Vec3, speed: i64, t0: i64) -> replica::schedule::course::Course {
+    use replica::schedule::course::{Course, Shape, Station};
+    Course {
+        stations: vec![Station { at: from, dwell: 0 }, Station { at: to, dwell: 0 }],
+        shape: Shape::Once,
+        speed,
+        t0,
+        within: 20_000_000,
+    }
+}
+
+/// #9075: a world of the berth on a thing on `course`, placed at its first station: on a float of the vessel's kind
+/// that has the course, when `riding`, else with the course its own. The raft lies 900 mm off the stand point of a berth at `near`, and the first
+/// walker 4 m behind that.
+fn berth_on(
+    riding: bool,
+    course: replica::schedule::course::Course,
+    near: Vec3,
+    tag: &str,
+) -> (Run, Client, Replica) {
+    let put = &PUTS[1];
+    let from = course.stations[0].at;
+    let course = [(replica::schedule::F_COURSE, course.to_value())];
+    let g = ground();
+    let raft_at = Vec3::new(near.x, 0, near.z + put.stand * 1_000);
+    let mut all = built();
+    if riding {
+        let (on, mut c) = create(float(), VESSEL, g, from);
+        if let Change::Create { fields, .. } = &mut c {
+            fields.extend(course.clone());
+        }
+        all.extend([
+            (on, c),
+            // The node's kind is the one this world's tree rules give a place that takes a raft (as `put_world`'s);
+            // its entry is the berth's.
+            borrowing(create(place(), RACK, float(), Vec3::ZERO), put.place, &[]),
+        ]);
+    } else {
+        all.push(borrowing(
+            create(place(), VESSEL, g, from),
+            put.place,
+            &course,
+        ));
+    }
+    all.push(borrowing(
+        create(thing(), PLANK, g, raft_at),
+        put.thing,
+        &[],
+    ));
+    let walkers_at = (Vec3::new(near.x - 800_000, 0, near.z + 4_000_000), at2());
+    for (_, c) in &mut all {
+        if let Change::Create { node, pose, .. } = c {
+            if *node == w1() {
+                pose.position = walkers_at.0;
+            } else if *node == w2() {
+                pose.position = walkers_at.1;
+            }
+        }
+    }
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        walkers(None, walkers_at)
+    }));
+    cfg.engine = Some((tree_rules(), Vec::new()));
+    let made = world_of(zone_place(), all);
+    let (run, a, _) = serve_world(tag, made.frozen(), with_these(), cfg, Mem::with(Vec::new()));
+    (run, a, made)
+}
+
+/// The moor asked in a world of [`berth_on_course`]: its answer, its words, and where the raft is then.
+fn moored(
+    riding: bool,
+    way: (Vec3, Vec3),
+    near: Vec3,
+    tag: &str,
+) -> (Result<(), String>, String, Option<Id>) {
+    moored_on(
+        riding,
+        once(way.0, way.1, 5_000_000, -16_000_000),
+        near,
+        tag,
+    )
+}
+
+/// [`moored`] with the course given ([`berth_on`]).
+fn moored_on(
+    riding: bool,
+    course: replica::schedule::course::Course,
+    near: Vec3,
+    tag: &str,
+) -> (Result<(), String>, String, Option<Id>) {
+    alone(|| {
+        let (run, mut a, made) = berth_on(riding, course, near, tag);
+        let (got, words) = ask(&mut a, &PUTS[1]);
+        let raft = parent(&run.replay_on(made), thing()).0;
+        run.stop();
+        println!("#9075 {tag}: {got:?}: {words}; the raft then in {raft:?}");
+        (got, words, raft)
+    })
+}
+
+/// #9075: a put onto a thing on a float under way is measured where the float's course has it. The float was placed
+/// 30 m east and has come on its course to beside the raft, the berth on it; the Soul asks to moor the raft. It is done:
+/// the raft is in the berth. On main the put's reach was measured from the berth's stand point where the float was
+/// placed, 30 m from the raft, and refused `out-of-reach` before any walk.
+#[test]
+fn i9075_a_put_onto_a_float_come_near_on_its_course_is_measured_where_it_is() {
+    let to = spot(0);
+    let from = Vec3::new(to.x + 30_000_000, 0, to.z);
+    let (got, words, raft) = moored(true, (from, to), to, "i9075-near");
+    assert_eq!(got, Ok(()), "{words}");
+    assert_eq!(raft, Some(place()), "the raft is moored in the berth");
+}
+
+/// #9075: the float placed beside the raft and gone 30 m east on its course, the berth on it: the put is refused
+/// `out-of-reach` before any walk, the raft measured 30 m from where the berth's stand point is now. On main it was
+/// measured from where the float was placed, 900 mm off: admitted, and the walk planned to where the berth no longer was.
+#[test]
+fn i9075_a_put_onto_a_float_gone_far_on_its_course_is_refused_where_it_is() {
+    let home = spot(0);
+    let away = Vec3::new(home.x + 30_000_000, 0, home.z);
+    let (got, words, raft) = moored(true, (home, away), home, "i9075-far");
+    assert_eq!(got, Err("out-of-reach".to_owned()), "{words}");
+    assert!(
+        words.contains("30000 mm to"),
+        "measured where it is: {words}"
+    );
+    assert_eq!(raft, Some(ground()), "the raft is not moved");
+}
+
+/// #9075: the berth itself on the course, gone 30 m from the raft: refused as away from its stop (#3603), which says
+/// when it is back, not as a put too far with a stand point on a thing under way.
+#[test]
+fn i9075_a_put_onto_a_berth_away_on_its_own_course_says_it_is_away() {
+    let home = spot(0);
+    let away = Vec3::new(home.x + 30_000_000, 0, home.z);
+    let (got, words, raft) = moored(false, (home, away), home, "i9075-away");
+    assert_eq!(got, Err("boarding-frame-away".to_owned()), "{words}");
+    assert_eq!(raft, Some(ground()), "the raft is not moved");
+}
+
+/// #9075: the float plying between 30 m east and beside the raft, stopping a microsecond at each end, so it is under way whenever the Soul asks to moor the raft at the berth on
+/// it: refused as away, so no body is walked toward a moving boat (#3603), with the words' next step.
+#[test]
+fn i9075_a_put_onto_a_float_under_way_is_refused_as_away() {
+    let to = spot(0);
+    let from = Vec3::new(to.x + 30_000_000, 0, to.z);
+    let mut plies = once(from, to, 5_000_000, 0);
+    plies.shape = replica::schedule::course::Shape::Loop;
+    // A stop of a microsecond at each end: a course must reach one, and the float is otherwise always moving.
+    for s in &mut plies.stations {
+        s.dwell = 1;
+    }
+    let (got, words, raft) = moored_on(true, plies, to, "i9075-moving");
+    assert_eq!(got, Err("boarding-frame-away".to_owned()), "{words}");
+    assert!(
+        words.ends_with(&format!(
+            "{} is under way; it never rests at a stop long enough to board; next: choose a place or thing not on it",
+            replica::world_model::show(float())
+        )),
+        "{words}"
+    );
+    assert_eq!(raft, Some(ground()), "the raft is not moved");
+}
+
+/// #9075: an act of the raft on the ground (`drift_in`, #8745's place on another thing, chosen by its select) whose
+/// place is the berth riding a float under way: refused as away, as a put asked of the berth is; the raft not moved.
+#[test]
+fn i9075_a_place_chosen_on_a_float_under_way_is_refused_as_away() {
+    // Plying 1.5 m to and fro beside the raft at 0.5 m/s, a microsecond at each end: always under way, and always near
+    // enough that the place is chosen whatever the world's clock reads.
+    let to = spot(0);
+    let from = Vec3::new(to.x + 1_500_000, 0, to.z);
+    let mut plies = once(from, to, 500_000, 0);
+    plies.shape = replica::schedule::course::Shape::Loop;
+    for s in &mut plies.stations {
+        s.dwell = 1;
+    }
+    let (got, words, raft) = alone(|| {
+        let (run, mut a, made) = berth_on(true, plies, to, "i9075-chosen");
+        let got = a
+            .act("test:drift_in", Some(thing()), BTreeMap::new())
+            .map(|_| ());
+        let words = a.detail().unwrap_or_default();
+        let raft = parent(&run.replay_on(made), thing()).0;
+        run.stop();
+        println!("#9075 drift_in toward the berth on the float under way: {got:?}: {words}");
+        (got, words, raft)
+    });
+    assert_eq!(got, Err("boarding-frame-away".to_owned()), "{words}");
+    assert!(
+        words.contains(&format!(
+            "{} is under way",
+            replica::world_model::show(float())
+        )),
+        "{words}"
+    );
+    assert_eq!(raft, Some(ground()), "the raft is not moved");
 }

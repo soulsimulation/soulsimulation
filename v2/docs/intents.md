@@ -110,12 +110,32 @@ prove interrupted pending operations or crash replay.
    writes one node); 6 is an edit's (rule 15), left out when empty. A refusal is `{.., 3: 2, 4: reason, 5: version
    now, 6: [node, ...], 7: operation, 8: detail}`, naming what changed since its basis (6 left out when empty), for an
    edit, the operation that failed by its place in the batch (7 left out when none), and the refusal's own words
-   (8: UTF-8 bytes, at most 240, left out when it has none; `together.too-far`'s say how far apart and how far the
+   (8: UTF-8 bytes, at most 240, left out when it has none; words over 240 are cut at a word and end in `…`, and a
+   next step, last after `; next: `, is kept whole: the words before it are cut, and only a step over 240 alone is cut,
+   with the words before it left out (#9085); `together.too-far`'s say how far apart and how far the
    move reaches, and a form whose move is out of reach says how far its thing is and the move's reach, `look: 31200 mm
    to <id>, reach 20000 mm`; an aimed move at a thing it does not see adds `, not in sight`, or past 60 m `, sight 60000
    mm`). An aimed move at a thing seen beyond its reach, within 60 m, is made from afar (#5063): its act's end
    (`souls:act-ended`, which the receipt names) carries its words in field 8, `look: from afar, 31200 mm to <id>, reach
-   20000 mm`. A client acts on the reason; the detail is for reading. Bytes refused before an actor and a sequence are read get `{3: 5, 4: reason}`. How an act
+   20000 mm`. A client acts on the reason; the detail is for reading. A refusal whose next step is to stand
+   somewhere says where as a fact too (#8833), `9: {1: node, 2: [x, y, z], 3: 1, 4: 1}`, left out when it has none: the
+   node to stand on (the open ground, a floor of a building, a deck, the floor of a thing that moves; it says the
+   storey and the building by being that node), the point in that node's own frame, µm (true while a moving thing
+   moves; its height tells a node's pieces at one point on the plan apart), and 3 when the refused act is to be asked
+   again from there, left out when standing there is the whole step. With 4 it is no walk target: the asker is in a
+   seat that runs, its seat carries it there, and it waits for the stop and then asks again (3 is there too).
+   Without 4 the command is the walk that exists: a walk whose target is 1 and whose point is 2, which asks what a
+   walk to the node
+   asks: a node a closed container keeps from the asker is `node-missing`, one no body stands on `no-surface`. The
+   place is the walk's own for the asker's body, so it tells nothing a walk to the same thing would not, and it is
+   left out, with its clause of the words, when a closed container keeps what the refusal is about from the asker, or
+   keeps the asker from the places of the node to stand on. Its words are made from the same value: `stand at (x, z)
+   mm` on the open ground, `stand at (x, y, z) mm on <node>` elsewhere; words cut at 240 bytes keep this clause, the next step, and the field is whole.
+   It is in the answer alone, which goes to its asker; no event carries it. Today a set-down
+   out of reach carries one (as its place is chosen, and again as it is written, where the body stood), a rider's set-down
+   while its seat runs (the ride and the stand point of the stop it gets off at next, in the ride's own axes, with 4), and a crew's lift or take whose asker is the carrier out of reach of its
+   grip (the other carrier's answer has the words alone).
+   Bytes refused before an actor and a sequence are read get `{3: 5, 4: reason}`. How an act
    ends later (done, failed, timed out) is I4's. A form's act is due by its run's start plus its steps' own time (its
    walk, moves and pauses, C20), a walk's by its planned route's time from when it is planned (C29), and a sit's, a
    lie's or a rise's by a form's move step's time from when its move starts. Each is answered in progress in the tick
@@ -165,9 +185,11 @@ whole crew), any other walk or act is refused `in-a-crew` (try `activity:leave`)
 `[bay, slot]`, refused for a filled slot or one that does not admit the load, and `[]` once a part is seated there or
 the load is set down. Its parameter 3 names the crew's load while the crew holds none and was opened on none (#5412):
 written in the same entry to field 149, `[load]`, and set to `[]` with the goal or once the crew holds anything;
-refused `goal.load-unknown` for a thing not in the world and `goal.load-not-the-crews` when the crew holds or was
+answered `thing-missing` for a thing not in the world (or kept from the Soul in a closed container) and `goal.load-not-the-crews` when the crew holds or was
 opened on another. The crew's load is the part it holds, else the part or load it was opened on, else field 149; with
-none known, only a filled slot is refused.
+none known, only a filled slot is refused. Field 163 says whether the crew has held anything since its goal was
+named (#8910): `[]` when the goal is named with empty hands, `[1]` from its first hold, so a restart after its load is
+set down ends its goal as it would have, and one before it first holds keeps it.
 After a restart sets a crew's load down (#5665), its node's field 151 is `[load, why]` until the crew holds anything
 again or its own lift, take, put or set-down runs: a walk that still names the crew is refused, never walked as its
 Soul's own, `in-a-crew` while the load goes down and `crew.load-set-down` once it is down, each saying the load was set
@@ -275,7 +297,20 @@ where it stepped off.
     creator (`edit.not-the-creator`), checks the rest off the clock thread and answers each batch once (rule 8): a
     receipt mapping each name to the id the world minted, or the refusal's name and the operation that failed (a
     thing whose solid would stand through another's: `edit.overlaps-thing`, #8001). Code:
-    `replica::edit::wire`. This adds a kind and two optional answer fields and changes no other kind's bytes
+    `replica::edit::wire`. With `8: page` and nothing else it is no edit but a question (#8862): which edits the
+    world still keeps for undo, the newest with `[]`, else those before the edit of that `first` with `[first]` (#8936
+    changed this from `8: first` with 0 for the newest: the edit of the world's first effect is told with `first` 0,
+    so 0 could not mean the newest; a bare integer is now refused). It is answered at once
+    to its asker alone, `{1: actor, 2: sequence, 3: 6, 4: [edit, ...], 5: older}` (`replica::edit::kept`: when, what,
+    which thing, in what, whether that is a closed container, whether it was undone or redone since, and by whom; at
+    most 64, the older ones counted), or refused `edit.not-the-creator`: only the world's creator is told, since the
+    public event index keeps silent on a closed container. Who that is the world reads each 30 s, so a hand-over counts
+    within that time; before its first read it refuses `edit.creator-not-read-yet`, which means ask again. An undo's or
+    redo's receipt lists its own entries (rule 8), and the edit it turned is the one whose `first` is among them.
+    Nothing is written: no part, no log row, no kept answer, and the creator's own mailbox calls it a question, not an
+    edit (#8881). The history is in memory, so a start has none. A world
+    before it refuses the question unread, `intent.edit-not-a-batch`.
+    This adds a kind and two optional answer fields and changes no other kind's bytes
     (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.
 16. **A set-down is a form verb, `hands:set-down`** (E4's caller, #3604): its target is the thing the actor's body
     holds, parameter 1 the placement word by its placements name under `place:` (`place:next_to`; here when

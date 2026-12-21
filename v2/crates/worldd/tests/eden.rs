@@ -99,6 +99,23 @@ impl Client {
 
     /// The next answer on the socket that is not a progress answer: an act's own answer.
     fn answer(&mut self, verb: &str) -> Result<Vec<u64>, String> {
+        self.answer_said(verb).map_err(|(name, _)| name)
+    }
+
+    /// [`Client::act_within`], a refusal with its words (the answer's field 8, empty when it has none).
+    fn act_said(
+        &mut self,
+        verb: &str,
+        target: Option<Id>,
+        parameters: BTreeMap<u64, Value>,
+        within: i64,
+    ) -> Result<Vec<u64>, (String, String)> {
+        self.send(verb, target, parameters, within);
+        self.answer_said(verb)
+    }
+
+    /// [`Client::answer`], a refusal with its words.
+    fn answer_said(&mut self, verb: &str) -> Result<Vec<u64>, (String, String)> {
         // A progress answer (C20, kind 3 with the µs left) comes before the act's own answer: printed, and read past.
         let a = loop {
             let mut len = [0u8; 4];
@@ -125,14 +142,14 @@ impl Client {
                 .collect()),
             (Some(Value::Uint(2)), _, Some(Value::Text(t))) => {
                 // The refusal's words (what blocked it, where), so a failure names itself (#7721).
-                if let Some(Value::Bytes(w)) = a.get(&8) {
-                    println!(
-                        "{verb}: refused {}: {}",
-                        t.as_str(),
-                        String::from_utf8_lossy(w)
-                    );
+                let words = match a.get(&8) {
+                    Some(Value::Bytes(w)) => String::from_utf8_lossy(w).into_owned(),
+                    _ => String::new(),
+                };
+                if !words.is_empty() {
+                    println!("{verb}: refused {}: {words}", t.as_str());
                 }
-                Err(t.as_str().to_owned())
+                Err((t.as_str().to_owned(), words))
             }
             other => panic!("an answer: {other:?}"),
         }
@@ -368,8 +385,8 @@ fn a2_a_soul_parks_and_takes_out_a_bicycle_through_edens_own_rack() {
 }
 
 /// #7235: a bicycle named for `park` (`bike=<id>`) standing loose on the same ground as the Soul but nearly 10 m from
-/// the rack is refused at the put by name (`not-held`): the put measures beside from where the body stands at the
-/// stand's front, never anywhere on the same ground. It stays where it stands: nothing is put into a stand from afar.
+/// the rack is refused by name (`out-of-reach`) before anybody walks (#8799): it is measured from the stand point at the
+/// rack's front, never anywhere on the same ground. It stays where it stands: nothing is put into a stand from afar.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn i7235_a_named_bicycle_far_from_the_rack_is_not_parked() {
@@ -402,8 +419,8 @@ fn i7235_a_named_bicycle_far_from_the_rack_is_not_parked() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_file(&path);
     assert!(
-        park.as_ref().is_err_and(|e| e.contains("not-held")),
-        "refused at the put, by name: {park:?}"
+        park.as_ref().is_err_and(|e| e.contains("out-of-reach")),
+        "refused before the walk, by name: {park:?}"
     );
     assert!(moves.is_empty(), "never moved into a stand from afar");
 }
@@ -1118,13 +1135,13 @@ fn poses(dir: &Path) -> Vec<(Id, Vec3)> {
     out
 }
 
-/// #8772: in a served Eden a Soul climbs a tower, the lighthouse and a cottage, each to its top floor, and comes down
+/// #8772: in a served Eden a Soul climbs a tower, the lighthouse and two cottages, each to its top floor, and comes down
 /// again, and on every flight, up and down, its body passes through nothing the building holds: each stretch of its
 /// track with the feet between two floors is read whole, as a crossing's line is (`sim::links::swept`). On the old
 /// stairs it passed through the first block of the next flight, and through the cottage's end wall.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
-fn i8772_a_soul_climbs_a_tower_the_lighthouse_and_a_cottage_through_nothing() {
+fn i8772_a_soul_climbs_a_tower_the_lighthouse_and_two_cottages_through_nothing() {
     use import_eden::{F_DEF, F_LEVEL, FLOOR};
     use sim::ground::scene::{solids_under, xform_to};
     use sim::links::swept::{in_the_way, met as meets};
@@ -1163,12 +1180,13 @@ fn i8772_a_soul_climbs_a_tower_the_lighthouse_and_a_cottage_through_nothing() {
         .unwrap();
     let mut seen = 0;
     let mut met = Vec::new();
-    // The tower house, the harbour lighthouse and cliff-house-21, whose foot brushed a partition too: where each
-    // stands (mm) and how many flights it has.
+    // The tower house, the harbour lighthouse, cliff-house-13, and cliff-house-21, whose foot brushed a partition too:
+    // where each stands (mm) and how many flights it has.
     for (what, def, x, z, flights) in [
         ("the tower", "core-tower@", 69_000, 20_000, 3),
         ("the lighthouse", "core-lighthouse@", 96_000, 188_000, 4),
-        ("the cottage", "core-cottage@", 291_267, 107_292, 1),
+        ("cliff-house-13", "core-cottage@", 269_069, 127_180, 1),
+        ("cliff-house-21", "core-cottage@", 291_267, 107_292, 1),
     ] {
         let thing = (ids.iter().copied())
             .find(|&n| {
@@ -2811,6 +2829,66 @@ fn a_soul_sails_a_marina_sailboat_out_steering_at_the_tiller_and_lands_it() {
     );
 }
 
+/// #8906: a Soul at the helm of a sailboat it steers out over the water (carried on the course its steering gives the
+/// boat, not on a ride's run) is told what a rider of a moving ride is: a set-down asked while the boat sails is
+/// refused `setdown.frame`, under way. Its place is judged before what it holds, so the ask names a thing it does not
+/// hold (the next boat); landed and off on the pontoon again, the same ask is refused for that instead, `not-held`.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i8906_a_set_down_while_a_sailboat_sails_is_refused_as_under_way() {
+    use replica::sky::int;
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let boat = im.nodes[&facts_id(&text, "marina-sailboat-6")];
+    let other = im.nodes[&facts_id(&text, "marina-sailboat-5")];
+    let (served, mut soul, dir) = serve(
+        &facts,
+        "124.0,155.0",
+        "i8906sail",
+        im.nodes["world"].scope(),
+    );
+    let point = |x: f64, z: f64| {
+        BTreeMap::from([(
+            1,
+            Value::Array(vec![int((x * 1e6) as i64), int((z * 1e6) as i64)]),
+        )])
+    };
+    soul.act("eden:sail", Some(boat), BTreeMap::new())
+        .expect("took the helm from the pontoon");
+    soul.act(
+        "eden:steer",
+        Some(boat),
+        args(&[("toward", other.to_value())]),
+    )
+    .expect("steered at the tiller");
+    soul.act("carrier:steer", Some(boat), point(126.6, 175.0))
+        .expect("steered out");
+    std::thread::sleep(Duration::from_secs(3));
+    let sailing = soul.act("hands:set-down", Some(other), BTreeMap::new());
+    let away = punt_place(&dir, boat);
+    println!("#8906 a set-down while it sails, at {away:?} m: {sailing:?}");
+    soul.act("carrier:land", Some(boat), BTreeMap::new())
+        .expect("landed");
+    let mut off = Err(String::new());
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_secs(3));
+        off = soul.act("eden:rise", None, BTreeMap::new());
+        if off.as_ref().is_ok() || off.as_ref().is_err_and(|e| e != "boarding-frame-away") {
+            break;
+        }
+    }
+    let ashore = soul.act("hands:set-down", Some(other), BTreeMap::new());
+    println!("#8906 off: {off:?}; the same ask on the pontoon: {ashore:?}");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    let (_, az) = away.expect("the boat's course");
+    assert!(az > 158.0, "asked out over the water, at z {az} m");
+    assert_eq!(sailing, Err("setdown.frame".to_owned()), "while it sails");
+    off.expect("got off at its landing");
+    assert_eq!(ashore, Err("not-held".to_owned()), "on the pontoon");
+}
+
 /// A walk to a landform or a region (a range drawn as a line, the sea, the sea's region) goes to
 /// the nearest walkable point at its edge, not to its middle, and ends facing it: a step ahead of the body is nearer
 /// it than the body is. Before, each walk aimed at the shape's middle (out on the sea, the range's ridge) and was
@@ -3270,7 +3348,7 @@ fn sweep() -> (BTreeMap<String, Vec<String>>, Vec<String>) {
                         acts.tick(&tree, Some(&mut bodies), tick, now);
                         let _ = acts.out();
                         how = acts
-                            .ended()
+                            .ended(&tree)
                             .into_iter()
                             .find(|(i, _, _)| *i == id)
                             .map(|e| e.1);
@@ -3652,6 +3730,49 @@ fn c21_the_sandpit_walk_arrives_or_ends_blocked() {
     assert!(ticks <= 100, "ended within 5 s of its last progress");
 }
 
+/// The folder of the served world's public stream, once `views/world.json` names it: a world listens before its stream
+/// has opened (#8398), so this waits for the name while worldd runs.
+fn public_stream(dir: &Path, served: &mut Served) -> PathBuf {
+    loop {
+        if let Ok(text) = std::fs::read_to_string(dir.join("views/world.json")) {
+            let world = replica::rules::json::parse(&text).unwrap();
+            return dir.join(world.get("stream").and_then(|v| v.str()).unwrap());
+        }
+        if let Some(status) = served.0.try_wait().expect("worldd's state") {
+            panic!("worldd ended ({status}) before its public stream opened");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// How long a test waits, at most, for the public stream to show what the world has done.
+const STREAM_WITHIN: Duration = Duration::from_secs(60);
+
+/// [`public_samples`] once the public stream shows the world to world time `t` (its newest part's end, or the time it
+/// says nothing happened to); within [`STREAM_WITHIN`], else it fails saying how far the stream got.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
+fn samples_to(dir: &Path, served: &mut Served, t: i64) -> Vec<(u64, replica::pose::HandOff)> {
+    let stream = public_stream(dir, served);
+    let began = std::time::Instant::now();
+    loop {
+        // No pointer is written before the stream's first one.
+        let shown = std::fs::read(stream.join("pointer")).ok().and_then(|b| {
+            let p = replica::stream::Pointer::read(&b).unwrap();
+            p.newest_to.max(p.quiet_until)
+        });
+        if shown.is_some_and(|s| s >= t) {
+            return public_samples(dir);
+        }
+        assert!(
+            began.elapsed() < STREAM_WITHIN,
+            "the public stream shows the world to {shown:?} us, {:?} us short of {t}",
+            shown.map(|s| t - s)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Every motion sample the served world's public stream holds, part by part, read by the normal public reader from
 /// the files `worldd serve` wrote under `views/` (the stream `views/world.json` names): `(part, sample)`.
 fn public_samples(dir: &Path) -> Vec<(u64, replica::pose::HandOff)> {
@@ -3726,7 +3847,7 @@ fn i3799_a4_the_public_stream_carries_a_soul_walking_sitting_and_rising() {
     let risen = |s: &[(u64, replica::pose::HandOff)]| {
         s.iter().filter(|(_, h)| h.from == Owner::Slot).count() >= rises
     };
-    while !risen(&samples) && rose_at.elapsed() < Duration::from_secs(60) {
+    while !risen(&samples) && rose_at.elapsed() < STREAM_WITHIN {
         std::thread::sleep(Duration::from_millis(250));
         samples = public_samples(&dir);
     }
@@ -5863,11 +5984,7 @@ fn i3691_the_balloons_fly_their_loops_and_a_soul_rides_one() {
     let mut projected = Vec::new();
     {
         use replica::stream::{Pointer, public::PublicPlayer};
-        let world = replica::rules::json::parse(
-            &std::fs::read_to_string(dir.join("views/world.json")).unwrap(),
-        )
-        .unwrap();
-        let stream = dir.join(world.get("stream").and_then(|v| v.str()).unwrap());
+        let stream = public_stream(&dir, &mut served);
         // worldd listens before its stream publishes its first part (#8424): wait for one while worldd runs.
         let (pointer, pointer_bytes) = loop {
             let bytes = std::fs::read(stream.join("pointer")).unwrap();
@@ -5941,9 +6058,11 @@ fn i3691_the_balloons_fly_their_loops_and_a_soul_rides_one() {
     let p = phase(answers::now());
     std::thread::sleep(Duration::from_micros((period - p + 2_000_000) as u64));
     let off = soul.act("eden:rise", None, BTreeMap::new());
+    let rose = answers::now();
     println!("rise at its home: {off:?}");
-    std::thread::sleep(Duration::from_secs(3));
-    let samples = public_samples(&dir);
+    // The stream trails the world by what the machine makes of it: read once it shows the rise's answer (#8855). The
+    // Soul was out of the basket by then, so the hand-off out of it is in the records up to that time.
+    let samples = samples_to(&dir, &mut served, rose);
     let into = samples
         .iter()
         .find(|(_, h)| h.to == Owner::Slot && h.pose.frame.node == balloon)
@@ -5951,7 +6070,7 @@ fn i3691_the_balloons_fly_their_loops_and_a_soul_rides_one() {
     let out = samples
         .iter()
         .rev()
-        .find(|(_, h)| h.from == Owner::Slot)
+        .find(|(_, h)| h.from == Owner::Slot && h.at <= rose)
         .map(|s| s.1);
     println!("the public stream: into the balloon {into:?}, out of it {out:?}");
     drop(served);
@@ -6282,6 +6401,116 @@ fn a_join_under_a_wide_roof_is_born_on_its_floor() {
     assert_eq!(nodes, [floor].into(), "both on the floor");
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #8855: a rise from a ride is in the public stream as the world has it: the Soul's motion passes out of the ride's
+/// place onto the ground, where the world stood it. A carousel (its seats move inside it) and a hot-air balloon (it
+/// flies its own course, here at 120 m/s so its lap is short), each boarded and left at its stop, on an open square of
+/// their own: no Eden facts needed.
+#[test]
+// A real process on the real clock: its waits are real time.
+#[allow(clippy::disallowed_methods)]
+fn a_rise_from_a_ride_is_in_the_public_stream_where_the_world_stands_the_body() {
+    use replica::pose::{Owner, Vec3};
+    let facts = r#"{
+  "format": "souls/import-eden/1",
+  "kinds": [{"ref": "core-balloon@1", "hash": "aa", "name": "core:balloon", "form": "point"},
+            {"ref": "core-carousel@1", "hash": "ab", "name": "core:carousel", "form": "point"}],
+  "things": [
+    {"id": "e_balloon", "def": "core-balloon@1", "ref": "core-balloon@1", "parent": null, "pose": [0, 0, 0, 0],
+     "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "balloon", "entry": "eden:balloon",
+     "solids": [[0, 0, 630, 630, 0, 20, 980, 0, 0]]},
+    {"id": "e_carousel", "def": "core-carousel@1", "ref": "core-carousel@1", "parent": null,
+     "pose": [0, 0, -14000, 0], "world": [0, 0, -14000, 0], "scale_ppm": 1000000, "name": "carousel",
+     "entry": "eden:carousel", "solids": [[0, 0, 4200, 4200, 0, 0, 300, 0, 0]]}
+  ],
+  "doors": [],
+  "places": [{"id": "square.area", "of": "area", "kind": "square", "name": "the square",
+              "polygon": [[-30000, -30000], [30000, -30000], [30000, 30000], [-30000, 30000]]}],
+  "bake": {"things": 2},
+  "byRef": {"core-balloon@1": 1, "core-carousel@1": 1}
+}"#;
+    let path = std::env::temp_dir().join(format!("rides-{}.facts.json", std::process::id()));
+    std::fs::write(&path, facts).unwrap();
+    let im = import_eden::load(facts).expect("the rides load");
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let entries = std::env::temp_dir().join(format!("rides-kinds-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&entries);
+    copy_dir(Path::new(&format!("{root}/content/kinds")), &entries);
+    let entry = entries.join("rides/balloon.json");
+    let text = std::fs::read_to_string(&entry).unwrap();
+    let fast = text.replace("\"speed_mm_s\": 6000,", "\"speed_mm_s\": 120000,");
+    assert_ne!(fast, text, "the balloon's speed");
+    std::fs::write(&entry, fast).unwrap();
+    let (mut served, mut soul, dir, _) = serve_entries(
+        path.to_str().unwrap(),
+        entries.to_str().unwrap(),
+        "-3,0",
+        "rides",
+        im.nodes["world"].scope(),
+    );
+    // A ride away from its stop refuses by name: asked again until it is back.
+    let mut at_stop = |verb: &str, ride: Option<Id>| {
+        let mut said = soul.act(verb, ride, BTreeMap::new());
+        for _ in 0..60 {
+            if said != Err("boarding-frame-away".to_owned()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            said = soul.act(verb, ride, BTreeMap::new());
+        }
+        said
+    };
+    for ride in ["e_carousel", "e_balloon"] {
+        let on = at_stop("eden:ride", Some(im.nodes[ride]));
+        let off = at_stop("eden:rise", None);
+        let rose = answers::now();
+        println!("{ride}: ride {on:?}, rise {off:?}");
+        on.unwrap_or_else(|e| panic!("boarded {ride}: {e}"));
+        off.unwrap_or_else(|e| panic!("rose from {ride}: {e}"));
+        // Out of its place by the rise's answer: demanded in what the stream has up to then.
+        let samples = samples_to(&dir, &mut served, rose);
+        let into = samples
+            .iter()
+            .position(|(_, h)| h.to == Owner::Slot && h.pose.frame.node == im.nodes[ride])
+            .unwrap_or_else(|| panic!("{ride}: the hand-off into its place"));
+        let (_, out) = samples[into..]
+            .iter()
+            .find(|(_, h)| h.from == Owner::Slot && h.to != Owner::Slot && h.at <= rose)
+            .unwrap_or_else(|| panic!("{ride}: the hand-off out of its place"));
+        assert_eq!(
+            out.pose.frame.node, im.nodes["ground"],
+            "{ride}: onto the ground"
+        );
+    }
+    // The step off the seat goes on after the rise's answer: read until the stream has the body at rest.
+    let mut samples = samples_to(&dir, &mut served, answers::now());
+    for _ in 0..20 {
+        if samples.last().is_some_and(|(_, h)| h.linear == Vec3::ZERO) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        samples = samples_to(&dir, &mut served, answers::now());
+    }
+    let &(_, node, x, z) = track(&dir).last().expect("the body's row");
+    println!("the world has the body on {node:?} at ({x}, {z}) m");
+    drop(served);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir_all(&entries);
+    let _ = std::fs::remove_dir_all(&dir);
+    let (_, last) = samples.last().expect("a sample");
+    assert_eq!(
+        last.pose.frame.node, node,
+        "the stream ends where the world does"
+    );
+    let at = (
+        last.pose.position.x as f64 / 1e6,
+        last.pose.position.z as f64 / 1e6,
+    );
+    assert!(
+        (at.0 - x).abs() < 0.01 && (at.1 - z).abs() < 0.01,
+        "at {at:?}, not ({x}, {z})"
+    );
 }
 
 /// Whether the body's last row (`track`) stands on `floor`, its centre clear of `thing`'s boxes by a body's radius:
@@ -10127,4 +10356,173 @@ fn i8451_a_band_leader_leaves_stands_walks_on_and_the_place_is_free() {
 /// µm as a CBOR integer.
 fn int_um(v: i64) -> Value {
     u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+}
+
+/// #8809, the control for the zero refusals Eden's runs logged: Eden's own bike rack (`e_9e923006`), its kind read from
+/// Eden's entries as a running world reads them (`Structure::from_entries`, the rule a write is asked by), is found by
+/// its plain name from the kind name the facts pin, which is another than the entries hold (B20, asserted: #8928), takes
+/// Eden's bicycle in its stand and refuses a thing of another kind there.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
+fn i8809_edens_rack_is_found_by_its_plain_name_and_refuses_another_kind() {
+    let im =
+        import_eden::load(&std::fs::read_to_string(facts_path()).unwrap()).expect("Eden loads");
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    entries(Path::new(&format!("{root}/content/kinds")), &mut found);
+    let joined = sim::structure::Structure::from_entries(&replica::rules::json::Value::Obj(found));
+    let takes = joined.takes();
+    let tree = &im.tree;
+    let kind = |id: Id| {
+        tree.node(tree.handle(id).expect("in the tree"))
+            .expect("a node")
+            .kind()
+            .as_str()
+            .to_owned()
+    };
+    let plain = |k: &str| k.split('@').next().unwrap_or(k).to_owned();
+    let (rack, bike) = (im.nodes["e_9e923006"], im.nodes["e_a23bb167"]);
+    let (rack_kind, bike_kind) = (kind(rack), kind(bike));
+    assert_eq!(plain(&rack_kind), "eden:bike_rack");
+    let held = takes
+        .plain
+        .get("eden:bike_rack")
+        .expect("the rack's plain name is indexed");
+    println!("the facts pin {rack_kind}; the entries hold {held}");
+    // #8928: the rack is found by its plain name only if the two names differ; were they the same, this control would
+    // pass with the index off, so it says so.
+    assert_ne!(
+        held, &rack_kind,
+        "the entries hold the rack under another hash than the facts pin (B20)"
+    );
+    let slot = *takes.kinds[held]
+        .slots
+        .iter()
+        .find(|(_, l)| l.contains("eden:bicycle"))
+        .expect("a stand that takes the bicycle")
+        .0;
+    assert_eq!(
+        takes.takes_in(tree, bike, &bike_kind, rack, &rack_kind, slot),
+        Ok(()),
+        "the bicycle in its stand"
+    );
+    // Any other thing of Eden's whose kind the entries hold, of another kind than the bicycle.
+    let (other, other_kind) = im
+        .nodes
+        .values()
+        .map(|&id| (id, kind(id)))
+        .find(|(_, k)| {
+            plain(k) != "eden:bicycle"
+                && takes
+                    .plain
+                    .get(&plain(k))
+                    .is_some_and(|n| takes.kinds[n].owner == "thing")
+        })
+        .expect("another thing of Eden's");
+    let no = takes
+        .takes_in(tree, other, &other_kind, rack, &rack_kind, slot)
+        .expect_err("another kind in the bicycle's stand");
+    assert_eq!(no.name, "child-not-admitted", "{other_kind}: {}", no.detail);
+    assert!(no.detail.contains("eden:bicycle"), "{}", no.detail);
+}
+
+/// #9074: a large Soul outside the vineyard villa (a two-storey cottage) asks to walk to its upper floor. The cottage's
+/// stair is 950 mm wide and a large body needs 1,120 mm with its clearance, so its walk is refused `spot-none-free`,
+/// and the next step names the world's own presets that fit the stair, from its catalogue (`--bodies`): its medium
+/// preset, then its standard one, never its other large one or an earlier revision (`<preset>@<k>`). The Soul follows
+/// that step (`life:wear` of the first name) and asks again: it walks up, and ends on the upper floor. The answer's
+/// words reach the Soul whole (before, the served detail's 240 bytes cut its next step short).
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i9074_a_large_soul_wears_a_named_preset_and_walks_upstairs() {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let lineage = im.nodes["world"].scope();
+    let villa = facts_id(&text, "region-vineyard-villa");
+    let up = im.nodes[&format!("{villa}/floor-1")];
+    let scratch = std::env::temp_dir().join(format!("eden-i9074-b-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let bodies = scratch.join("bodies.json");
+    let preset = |name: &str, hash: &str, size: &str| {
+        format!(
+            r#"{{"preset":"{name}","hash":"{}","size":"{size}","height":1700,"hover":0}}"#,
+            hash.repeat(32)
+        )
+    };
+    let list = [
+        preset("bulky", "77", "large"),
+        preset("wide", "33", "large"),
+        preset("slim", "66", "medium"),
+        preset("plain", "55", "standard"),
+        preset("plain@1", "44", "standard"),
+    ];
+    std::fs::write(
+        &bodies,
+        format!(
+            r#"{{"format":"souls/bodies/1","bodies":[{}]}}"#,
+            list.join(",")
+        ),
+    )
+    .unwrap();
+    let (served, dir, _) = seed_and_serve(
+        &facts,
+        &format!("{root}/content/kinds"),
+        &["--bodies", bodies.to_str().unwrap()],
+        "71.0,-142.0",
+        "i9074",
+        &[],
+    );
+    let mut soul = reconnect(&dir, 1, 0, lineage);
+    soul.0
+        .set_read_timeout(Some(Duration::from_secs(400)))
+        .unwrap();
+    soul.act(JOIN, None, BTreeMap::new())
+        .expect("born outside the villa");
+    let wear = |name: &str| {
+        BTreeMap::from([(
+            1,
+            Value::Map(BTreeMap::from([(
+                worldd::words::WORDS,
+                Value::Bytes(name.as_bytes().to_vec()),
+            )])),
+        )])
+    };
+    soul.act(skills::wear::VERB, None, wear("bulky"))
+        .expect("wears the large preset");
+    let first = soul.act_said("eden:walk", Some(up), BTreeMap::new(), 300_000_000);
+    println!("large, upstairs: {first:?}");
+    let (name, words) = first.expect_err("a large body cannot go up the stair");
+    let worn = soul.act(skills::wear::VERB, None, wear("slim"));
+    println!("wear slim: {worn:?}");
+    let second = soul.act_said("eden:walk", Some(up), BTreeMap::new(), 300_000_000);
+    println!("slim, upstairs: {second:?}");
+    std::thread::sleep(Duration::from_secs(1));
+    let end = end_pose(&dir);
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert_eq!(name, "spot-none-free");
+    for said in [
+        "link-too-narrow",
+        "the flight of stairs is 950 mm wide",
+        "next: walk somewhere else, or wear a smaller body: wear slim or wear plain",
+    ] {
+        assert!(words.contains(said), "the answer says \"{said}\": {words}");
+    }
+    for never in ["wear bulky", "wear wide", "@1", "<preset>"] {
+        assert!(
+            !words.contains(never),
+            "the answer names no {never}: {words}"
+        );
+    }
+    assert!(
+        words.len() < replica::intents::DETAIL_MOST && words.ends_with("wear plain"),
+        "the answer's next step is whole, never the part cut: {words}"
+    );
+    worn.expect("the named step is followed: the medium preset is worn");
+    second.expect("then the walk upstairs is done");
+    let (node, _) = end.expect("the body's end");
+    assert_eq!(node, up, "on the villa's upper floor");
 }

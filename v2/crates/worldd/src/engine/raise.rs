@@ -42,8 +42,8 @@ use sim::ground::scene::xform_to;
 use sim::slots::Slots;
 
 use super::{
-    Act, Engine, R, Verb, apart, class_radius, face_holds, param_id, param_point, refusal, regrip,
-    stands, way_is_ground,
+    Act, Engine, R, Verb, apart, class_radius, face_holds, hands_free, param_id, param_point,
+    refusal, regrip, stands, way_is_ground,
 };
 use crate::assembly::{Carrier, Ready, Step, out_of_reach};
 
@@ -71,6 +71,10 @@ pub const LOWER: &str = "souls:lower";
 /// [`MAP_BUSY`] and may ask again.
 pub const RAISE_HELD: &str = "souls:raise-held";
 pub const MAP_BUSY: &str = "raise.map-busy";
+/// R107: a raise given up because its ticks failed in a row: said on the crew (`souls:carry-track` in this phase, why
+/// [`TICKS_FAILED`]) before its holds are let go, the part where its last sample had it.
+pub const RAISE_GIVEN_UP: &str = "souls:raise-given-up";
+const TICKS_FAILED: &str = "souls:raise-ticks-failed";
 const BUSY_WORD: &str = "souls:map-busy";
 /// How near its end the lifter's walk has to come for the part to finish its turn, µm.
 const NEAR: i64 = 60_000;
@@ -368,7 +372,19 @@ impl Raising {
     }
 }
 
+impl Raising {
+    /// Its two carriers, each with the hands its hold of the part takes (#8800).
+    fn hands(&self) -> [(Id, usize); 2] {
+        [(self.lifter, 2), (self.footer, 2)]
+    }
+}
+
 impl Engine {
+    /// The part crew `activity` raises or lowers, and the hands that takes of each carrier (#8800).
+    pub(super) fn raise_hands(&self, activity: Id) -> Option<(Id, [(Id, usize); 2])> {
+        self.raising.get(&activity).map(|ra| (ra.part, ra.hands()))
+    }
+
     /// The act `part:raise` (parameter 1 the part, lying on the crew's ground) or `part:lower` (the part the crew
     /// holds standing, or parameter 1; parameter 3 a direction on the plan to lay it toward, its own front when none),
     /// on `tree`. See the module's notes.
@@ -556,6 +572,9 @@ impl Engine {
         // Each reaches its hold from where it stands, or is named.
         out_of_reach(&ra.carriers(lf, ff)?, ra.geo.node(ra.r)?)?;
         check_sides(&[lifter, footer].map(|b| (b, super::body_class(c, b))))?;
+        // #8800: both hands of each, to raise or to lower; a crew that holds the part already is asked for none, so
+        // what it holds standing can always be laid down.
+        hands_free(c, tree, &self.rules, part, ra.hands().into_iter())?;
         // The lifter's walk beside the part, over ground its body stands on, all the way.
         let end = ra
             .geo
@@ -680,21 +699,7 @@ impl Engine {
         if off > INTO_NEAR || cos < INTO_COS {
             return Err(refusal(
                 "raise.not-at-slot",
-                format!(
-                    "{}'s foot is {} mm from slot {k} of {} (at most {} mm), turned {} thousandths from its turn \
-                     (at least {INTO_COS}); next: lay it with its foot at the slot, {}",
-                    show(part),
-                    off / 1000,
-                    show(bay),
-                    INTO_NEAR / 1000,
-                    cos,
-                    match turn_mdeg {
-                        0 => "its face as the bay's frames face".to_owned(),
-                        t => format!(
-                            "its face as the slot faces: turned {t} millidegrees from the bay's frames"
-                        ),
-                    }
-                ),
+                not_at_slot(part, k, bay, off, cos, turn_mdeg),
             ));
         }
         Ok((bay, k, (at, turn)))
@@ -1320,6 +1325,18 @@ impl Engine {
                                 show(activity)
                             );
                             let word = self.member_recovery_word(tree, activity, ra.lifter, now);
+                            self.activities.next = tree.next();
+                            if let Err(e) = self.activities.carry_track(
+                                tree,
+                                activity,
+                                ra.part,
+                                RAISE_GIVEN_UP,
+                                (ra.since, now),
+                                Some(TICKS_FAILED),
+                                word,
+                            ) {
+                                eprintln!("worldd: a given-up raise was not said: {e}");
+                            }
                             if let Err(e) = regrip(
                                 &mut self.activities,
                                 tree,
@@ -1683,6 +1700,53 @@ impl Engine {
             }
         }
         Ok(false)
+    }
+}
+
+/// `raise.not-at-slot`'s words for a part whose foot is `off` µm from slot `k` of `bay` and turned `cos` thousandths
+/// from the slot's turn, `turn_mdeg` from the bay's frames: how far and how turned, then the step, which
+/// `replica::intents::answer_detail` keeps whole when the words are cut (#9085).
+fn not_at_slot(part: Id, k: u64, bay: Id, off: i64, cos: i128, turn_mdeg: i64) -> String {
+    format!(
+        "{}'s foot is {} mm from slot {k} of {} (at most {} mm), turned {cos} thousandths from its turn (at least \
+         {INTO_COS}); next: lay it with its foot at the slot, {}",
+        show(part),
+        off / 1000,
+        show(bay),
+        INTO_NEAR / 1000,
+        match turn_mdeg {
+            0 => "its face as the bay's frames face".to_owned(),
+            t =>
+                format!("its face as the slot faces: turned {t} millidegrees from the bay's frames"),
+        }
+    )
+}
+
+#[cfg(test)]
+mod not_at_slot_tests {
+    use super::*;
+    use replica::ids::Scope;
+
+    /// #9085: with six-digit ids, a negative turn and a five-digit distance, `raise.not-at-slot`'s words are over the
+    /// 240 bytes an answer carries; the answer keeps the step, with the turn to lay the part at, whole.
+    #[test]
+    fn i9085_a_long_not_at_slot_keeps_its_turn() {
+        let id = |n| Id::new(Scope([0xab; 16]), n).unwrap();
+        let words = not_at_slot(id(123_456), 2, id(654_321), 12_345_000, -999, -135_000);
+        assert!(words.len() > replica::intents::DETAIL_MOST, "{words}");
+        let said = replica::intents::answer_detail(&words).unwrap();
+        assert!(said.len() <= replica::intents::DETAIL_MOST, "{said}");
+        assert!(
+            said.ends_with(
+                "…; next: lay it with its foot at the slot, its face as the slot faces: turned -135000 \
+                 millidegrees from the bay's frames"
+            ),
+            "{said}"
+        );
+        assert!(
+            said.starts_with("ab:123456's foot is 12345 mm from slot 2 of ab:654321"),
+            "{said}"
+        );
     }
 }
 

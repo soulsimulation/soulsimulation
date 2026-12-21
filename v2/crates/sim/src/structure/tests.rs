@@ -178,6 +178,8 @@ fn rules(rack: &Rack, souls: &[Id]) -> Rules {
         kinds,
         souls: souls.iter().copied().collect(),
         audiences: BTreeMap::new(),
+        plain: Default::default(),
+        lends: Default::default(),
     }
 }
 
@@ -1228,4 +1230,69 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
         Value::Map(BTreeMap::new())
     );
     assert_eq!(ft12.structure.waits(live.tree(), bay.root), None, "no bay");
+}
+
+/// #8928: the wiring from the world's entries to the rules a write is asked by ([`Structure::from_entries`] to
+/// `Rules::of_kinds`). One entry, a tray with a place for jars and one for trays; a tree that pins the tray under
+/// another hash than the entry's kind has, as a running world's facts do (B20). The write refuses a tray put into the
+/// jars' place, saying what it takes, and writes one into the trays' place (the control): the tree's kind is found by
+/// its plain name, which only the rules' index finds.
+#[test]
+fn i8928_the_write_finds_a_kind_its_tree_pins_under_another_hash() {
+    use replica::world_model::{parse_kinds, parse_world};
+    let tray = r#"{"format":"souls-entry/1","kind":"test:tray","owner":"thing",
+      "slots":{"jars":{"kinds":["test:jar"],"at_mm":[0,0,0]},"trays":{"kinds":["test:tray"],"at_mm":[300,0,0]}}}"#;
+    let structure = Structure::from_entries(&super::entries_of(&[("tray".into(), tray.into())]));
+    let takes = structure.takes();
+    let (held, kind) = takes.kinds.iter().next().expect("the tray's kind");
+    let slot = |of: &str| {
+        *kind
+            .slots
+            .iter()
+            .find(|(_, l)| l.contains(of))
+            .expect("a place")
+            .0
+    };
+    let (jars, trays) = (slot("test:jar"), slot("test:tray"));
+    let kinds = parse_kinds(&format!(
+        "{{1: \"test:ground\", 2: \"place\", 11: [\"thing\"]}}\n\
+         {{1: \"test:tray\", 2: \"thing\", 6: {{{jars}: [\"thing\"], {trays}: [\"thing\"]}}}}"
+    ))
+    .expect("kinds");
+    let world = "{1: [], 2: {}, 3: [{1: 1, 2: \"test:ground\"}, {1: 10, 2: \"test:tray\", 3: 1}, \
+        {1: 11, 2: \"test:tray\", 3: 1}], 4: []}";
+    let (tree, _) = Tree::load(&parse_world(&kinds, world).expect("a world")).expect("loads");
+    let id = |n: u64| Id::new(replica::ids::FIXTURE_SCOPE_A, n).expect("an id");
+    let pinned = tree
+        .node(tree.handle(id(10)).expect("the tray"))
+        .expect("a node")
+        .kind()
+        .as_str()
+        .to_owned();
+    assert_ne!(&pinned, held, "the tree pins the tray under another hash");
+    let put = |slot: u64| {
+        let created = Change::Create {
+            node: id(20),
+            kind: n(&pinned),
+            pose: pose(id(10), Some(slot)),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let moved = Change::Reparent {
+            node: id(11),
+            from: Frame {
+                node: id(1),
+                slot: None,
+            },
+            pose: pose(id(10), Some(slot)),
+        };
+        [created, moved]
+            .map(|c| structure.admits(&tree, &[effect(1, id(10), Actor::World, vec![c])]))
+    };
+    for no in put(jars) {
+        let no = no.expect_err("the jars' place");
+        assert_eq!(no.name, "child-not-admitted");
+        assert!(no.detail.contains("it takes test:jar"), "{}", no.detail);
+    }
+    assert_eq!(put(trays), [Ok(()), Ok(())], "the trays' place");
 }

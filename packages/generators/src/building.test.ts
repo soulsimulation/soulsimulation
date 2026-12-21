@@ -317,3 +317,35 @@ test('straight stairs: a body keeps its room from every wall and rail all along 
   assert.equal(turned, sizes.length * 2);
   assert.ok(met > 0, 'the revisions without it keep the line that met the wall');
 });
+
+test('straight stairs: a building too small for its flight keeps its line too when it has no stairTurn (#8772)', () => {
+  // 4 x 3 m: the flight runs past the room, so the floor beyond its end is less than none. The lines as they always were.
+  const line = (w: number, d: number, front: string) => buildingPhysics({ w, d, floors: 2, front }, { style: 'cottage', doorThings: 2 }).links!.map((l) => l.path);
+  assert.deepEqual(line(4, 3, 'e'), [[[-0.58, 0.73], [-1.405, 1.28], [-1.405, -1.32], [-0.685, -0.73]]]);
+  assert.deepEqual(line(3, 4, 's'), [[[-0.73, -0.58], [-1.28, -1.405], [1.32, -1.405], [0.73, -0.685]]]);
+});
+
+test('stair-clear (#8883): a medium body keeps its room along each flight and beside the stairwell upstairs', () => {
+  const MEDIUM = 0.39 + CLEAR, base = { style: 'cottage', doorThings: 2, stairTurn: 0.4 }, args = { ...base, corridor: 1.3, frontRoom: 1.6, stairClear: 0.5 };
+  // six of Eden's storeyed cottages: a wide one, three storeys, a compact one, two with a sideways foot, the shallowest
+  const sizes: [number, number, number, number][] = [[16, 10, 3, 2], [9, 7, 2.8, 3], [4.525, 4.5, 2.7, 2], [5.887, 5.163, 2.7, 2], [5.065, 4.271, 2.7, 2], [7.139, 6.954, 2.8, 2]];
+  const meets = (b: Baked, l: NonNullable<Baked['links']>[number]) => b.colliders.find((o) => !o.tag!.startsWith('stairs:') && feet(l).some(([x, y, z]) => o.y1 > y + STEP && o.y0 < y + TALL && from(o, x, z) < MEDIUM - 1e-3));
+  let before = 0, flights = 0;
+  for (const [w, d, floorHeight, floors] of sizes) for (const front of ['s', 'e']) {
+    const [pw, pd] = front === 's' ? [w, d] : [d, w], params = { w: pw, d: pd, floors, floorHeight, front };
+    const b = buildingPhysics(params, args), old = buildingPhysics(params, base);
+    for (const l of old.links!) if (meets(old, l)) before++;
+    for (const l of b.links!) { flights++;
+      assert.equal(l.width, 0.95, `cottage ${w} x ${d}: a full-width flight`);
+      assert.equal(meets(b, l)?.tag, undefined, `cottage ${w} x ${d}, front ${front}: a medium body meets it on ${l.id}`);
+    }
+    // the passage beside each stairwell: from the rail's face to the landing wall's face, room for the body and to spare
+    const L = buildingLayout(params, args);
+    for (const s of L.stairs) {
+      const z1 = s.rect![3], wall = L.walls.find((x) => x.floor === s.to && !x.exterior && x.axis === 'x' && x.a[1] > z1)!;
+      assert.ok(wall.a[1] - wall.thick / 2 - (z1 + 0.02) >= 1.2 - 1e-9, `cottage ${w} x ${d}: ${(wall.a[1] - wall.thick / 2 - z1 - 0.02).toFixed(3)} m beside ${s.id}`);
+    }
+  }
+  assert.equal(flights, 14);
+  assert.equal(before, 14, 'the revision before leaves a medium body no room on any of them');
+});

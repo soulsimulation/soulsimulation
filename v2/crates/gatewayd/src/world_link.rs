@@ -1127,6 +1127,7 @@ mod delivery_tests {
                 changed: Vec::new(),
                 op: None,
                 detail: None,
+                stand: None,
             }
         } else {
             Answer::Receipt {

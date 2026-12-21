@@ -70,7 +70,7 @@ use replica::world_model::{Audience, show};
 use crate::activity::carry::{Quad, yaw_toward};
 use crate::edit::safety::{self, Who};
 use crate::ground::cut_round;
-use crate::ground::scene::{F_OUTLINE, F_SOLIDS, Terrain, Xform, xform_to};
+use crate::ground::scene::{F_OUTLINE, F_SOLIDS, F_SURFACES, Terrain, Xform, xform_to};
 use crate::slots::hands::Entry;
 use crate::spots::Ground;
 
@@ -161,6 +161,8 @@ pub struct SetDown {
     pub walk: bool,
     /// The thing's outline where it goes, on the plan of its new parent's frame, µm ([`gap`]).
     pub outline: Vec<Quad>,
+    /// The height of the floor or ground it rests on, µm in its new parent's frame; `None` on a top ([`gap`]).
+    pub rest: Option<i64>,
 }
 
 /// What a set-down reads: the tree, the admit rules, the ground for a body's middle (N9's), a kind's outlines (K3's
@@ -169,12 +171,16 @@ pub struct World<'a> {
     pub tree: &'a Tree,
     pub rules: &'a Rules,
     pub ground: &'a mut dyn Ground,
+    /// The ground of the asking body's class where it is not the standard one, when there is one (#8843): where a body
+    /// of that class out of reach is sent to stand ([`walk_to`]). None: such a body is named no point.
+    pub sized: Option<&'a dyn Ground>,
     pub outlines: &'a dyn Fn(&Name) -> Option<Outlines>,
     pub header: &'a Header,
     pub mint: &'a mut Minter,
 }
 
-/// An axis-aligned footprint on the root's ground plane, µm, with its height span.
+/// A footprint on the root's ground plane, µm, with its height span: its bounds square to the axes, and for a box a
+/// turn left square to none, its own turned outline.
 #[derive(Clone, Copy, Debug)]
 struct Foot {
     lo: [i64; 2],
@@ -183,11 +189,38 @@ struct Foot {
     y1: i64,
     /// Its bottom above its own node's origin, µm: what stands on a floor starts near 0.
     base: i64,
+    /// A turned box's own outline on the plan (#8898): a wall of a building turned 33 degrees meets what its outline
+    /// meets, not all its bounds cover (the rooms beside it, the ground outside it).
+    ring: Option<[[i64; 2]; 4]>,
 }
 
 impl Foot {
+    /// Whether it overlaps the footprint `lo`..`hi` (square to the axes) by more than nothing: its bounds do, and a
+    /// turned box's outline does too, along each of its own edges' normals (the axes' are its bounds').
     fn meets(&self, lo: [i64; 2], hi: [i64; 2]) -> bool {
-        self.lo[0] < hi[0] && lo[0] < self.hi[0] && self.lo[1] < hi[1] && lo[1] < self.hi[1]
+        if !(self.lo[0] < hi[0] && lo[0] < self.hi[0] && self.lo[1] < hi[1] && lo[1] < self.hi[1]) {
+            return false;
+        }
+        let Some(ring) = &self.ring else { return true };
+        let quad = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+        for i in 0..2 {
+            let (p, q) = (ring[i], ring[i + 1]);
+            let n = [i128::from(q[1] - p[1]), i128::from(p[0] - q[0])];
+            if n == [0, 0] {
+                continue;
+            }
+            let span = |r: &[[i64; 2]; 4]| {
+                r.iter()
+                    .map(|v| n[0] * i128::from(v[0]) + n[1] * i128::from(v[1]))
+                    .fold((i128::MAX, i128::MIN), |(a, b), d| (a.min(d), b.max(d)))
+            };
+            let ((alo, ahi), (blo, bhi)) = (span(ring), span(&quad));
+            // Strictly, as the bounds are: a footprint of no size (a point) meets a box it lies inside.
+            if !(alo < bhi && blo < ahi) {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -376,14 +409,23 @@ fn into(x: &Xform, p: Vec3) -> R<Vec3> {
 /// The footprint of a box of half sizes `half` turned and placed by `x` (to the root), as root x and z bounds.
 fn bounds(x: &Xform, half: [i64; 2]) -> R<([i64; 2], [i64; 2])> {
     let (mut lo, mut hi) = ([i64::MAX; 2], [i64::MIN; 2]);
-    for (u, v) in [(-1, -1), (1, -1), (1, 1), (-1, 1)] {
+    for p in corners(x, half)? {
+        lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+        hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+    }
+    Ok((lo, hi))
+}
+
+/// The plan corners `[x, z]` of a box of half size `half` placed by `x`, round it in order (#8898).
+fn corners(x: &Xform, half: [i64; 2]) -> R<[[i64; 2]; 4]> {
+    let mut out = [[0; 2]; 4];
+    for (k, (u, v)) in [(-1, -1), (1, -1), (1, 1), (-1, 1)].into_iter().enumerate() {
         let p = x
             .point(Vec3::new(u * half[0], 0, v * half[1]))
             .map_err(err)?;
-        lo = [lo[0].min(p.x), lo[1].min(p.z)];
-        hi = [hi[0].max(p.x), hi[1].max(p.z)];
+        out[k] = [p.x, p.z];
     }
-    Ok((lo, hi))
+    Ok(out)
 }
 
 /// The two outlines of a node: its kind's, else read from its boxes (the footprint round them all; walked round when
@@ -434,6 +476,7 @@ fn placed_bounds(tree: &Tree, thing: Id, turn: Quat) -> R<Option<Foot>> {
         y0: i64::MAX,
         y1: i64::MIN,
         base: 0,
+        ring: None,
     };
     for s in boxes {
         for p in s.ring {
@@ -494,6 +537,7 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> R<Vec<Foot>> {
                     y0: b.y0,
                     y1: b.y1,
                     base: b.y0 - x.pos.y,
+                    ring: Some(b.ring),
                 });
             }
             if has_boxes {
@@ -522,6 +566,8 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> R<Vec<Foot>> {
                     y0: x.pos.y + ys[0],
                     y1: x.pos.y + ys[1],
                     base: ys[0],
+                    // #8898: a box turned on the plan (its node's turn and its own) meets what its outline meets.
+                    ring: corners(&b, half).ok(),
                 });
             }
         };
@@ -584,13 +630,18 @@ fn holds(tree: &Tree, h: Handle, p: Vec3) -> bool {
             _ => None,
         })
         .collect();
+    in_ring(&ring, [q.x, q.z])
+}
+
+/// Whether plan point `q` lies inside `ring` (even-odd).
+fn in_ring(ring: &[[i64; 2]], q: [i64; 2]) -> bool {
     let mut inside = false;
     for i in 0..ring.len() {
         let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-        if (a[1] > q.z) != (b[1] > q.z) {
-            let t = i128::from(b[0] - a[0]) * i128::from(q.z - a[1]);
+        if (a[1] > q[1]) != (b[1] > q[1]) {
+            let t = i128::from(b[0] - a[0]) * i128::from(q[1] - a[1]);
             let x = i128::from(a[0]) + t / i128::from(b[1] - a[1]);
-            if i128::from(q.x) < x {
+            if i128::from(q[0]) < x {
                 inside = !inside;
             }
         }
@@ -670,6 +721,14 @@ impl Me {
         }
     }
 
+    /// What its floor is read from ([`floor_under`]): the body itself, or the node it may be sent to.
+    fn on(&self, a: &Ask) -> Id {
+        match self {
+            Me::Body => a.body,
+            Me::At { node, .. } => *node,
+        }
+    }
+
     /// Its point in the root's frame.
     fn root(&self, w: &World, a: &Ask) -> R<Vec3> {
         match self {
@@ -681,7 +740,7 @@ impl Me {
 
 /// Where the words put the spot: the node whose frame it stands in and the point there (µm), as E2 resolves it, or
 /// where the body stands.
-fn spot_of(w: &World, a: &Ask, me: &Me) -> R<(Id, Vec3)> {
+fn spot_of(w: &World, a: &Ask, me: &Me) -> R<(Id, Vec3, bool)> {
     let anchor = || {
         a.anchor.ok_or_else(|| Refusal {
             name: "setdown.no-anchor",
@@ -689,7 +748,7 @@ fn spot_of(w: &World, a: &Ask, me: &Me) -> R<(Id, Vec3)> {
         })
     };
     let spot = match a.word {
-        Word::Here => return me.standing(w, a),
+        Word::Here => return me.standing(w, a).map(|(n, p)| (n, p, false)),
         Word::NextTo | Word::Against => Spot::By {
             node: anchor()?,
             toward: Anchor::Me,
@@ -709,7 +768,159 @@ fn spot_of(w: &World, a: &Ask, me: &Me) -> R<(Id, Vec3)> {
         Word::On | Word::Facing => unreachable!("not a spot on the ground"),
     };
     let r = select::resolve(w.tree, &spot, me.position(w, a), &|_, _| false)?;
-    Ok((r.frame, r.local))
+    if let (Word::In | Word::Middle, Some(place)) = (a.word, a.anchor)
+        && let Some((floor, at)) = floor_of(w, a, me, place, (r.frame, r.local))?
+    {
+        return Ok((floor, at, true));
+    }
+    Ok((r.frame, r.local, false))
+}
+
+/// The building a place is in and, when it gives one, its storey: `[building, storey?]`, as the creator's client
+/// writes a place it names (#6051).
+pub const F_PLACE_IN: u64 = 107;
+
+/// The floor a place's middle (`frame`'s point `local`) lies on, when the place names the building it is in
+/// ([`F_PLACE_IN`], #8886): of that building's floors ([`crate::links::F_LEVEL`]; only the storey it names, when it
+/// names one), those with ground a body may stand on, clear of doorways and stairs, within the search's own reach of
+/// the middle (the points of [`rings`] that [`on_ground`] tries, nearest first, so a thing already at the middle,
+/// which cuts the floor there, does not hide it). Of them, first those with a surface under the middle (#9034: stacked
+/// floors), the one whose surface there is nearest the asker's own height, the lower on a tie, so a thing already at
+/// the middle of the asker's floor does not send the next to the floor over or under it; else the one whose first such
+/// point is on the nearest ring, and of those the one whose ground there is nearest the asker's height: a floor at the
+/// middle is never passed over for another floor beside it. That floor and the middle in its frame at that height (the
+/// surface's own, under the middle), so a thing put in the place rests on the place's own floor and never on the
+/// ground under or beside it. `None` for a place that names no
+/// building: it lies on the ground it stands in, as before. A building with no such floor there is refused
+/// `setdown.no-room`. Cost: map lookups only, per floor until one point stands, at most the rings' points (about
+/// 2,900) for a floor with none; on every choice of a put `in` such a place, which [`walk_to`] makes up to 12 times
+/// more when it looks for a point to send the body to.
+fn floor_of(
+    w: &World,
+    a: &Ask,
+    me: &Me,
+    place: Id,
+    (frame, local): (Id, Vec3),
+) -> R<Option<(Id, Vec3)>> {
+    let tree = w.tree;
+    let n = tree
+        .handle(place)
+        .and_then(|h| tree.node(h))
+        .ok_or_else(|| err(show(place)))?;
+    let Some(Value::Array(within)) = n.fields().get(&F_PLACE_IN) else {
+        return Ok(None);
+    };
+    let Some(building) = within
+        .first()
+        .and_then(|v| replica::effects::read_id(v).ok())
+    else {
+        return Ok(None);
+    };
+    let storey = within.get(1).and_then(level);
+    let middle = root_of(tree, frame)?.point(local).map_err(err)?;
+    let own = me.root(w, a)?.y;
+    let mut best: Option<(FloorKey, Id, Vec3)> = None;
+    // Its floors: a floor with no storey is storey 0, as the links read it (`crate::links`). A node with none (a
+    // labelled part of a thing, which the creator's client also names in field 107, #6450) is no building: its place
+    // lies on the ground it stands in, as before.
+    let floors: Vec<_> = tree
+        .handle(building)
+        .and_then(|b| tree.children(b))
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|h| tree.node(*h))
+        .filter(|f| is_floor(f.kind()))
+        .collect();
+    if floors.is_empty() {
+        return Ok(None);
+    }
+    let points = rings(PITCH, RINGS)?;
+    for f in floors {
+        let lv = f
+            .fields()
+            .get(&crate::links::F_LEVEL)
+            .and_then(level)
+            .unwrap_or(0);
+        if storey.is_some_and(|s| s != lv) {
+            continue;
+        }
+        let x = root_of(tree, f.id())?;
+        let mut found = None;
+        for (ring, _, off) in &points {
+            let p = Vec3::new(middle.x + off[0], own, middle.z + off[1]);
+            if let Some((at, _)) = w.ground.stand(f.id(), into(&x, p)?)
+                && !w.ground.passage(f.id(), at)
+            {
+                found = Some((*ring, x.point(at).map_err(err)?.y));
+                break;
+            }
+        }
+        let Some((ring, y)) = found else { continue };
+        let under = surface_under(tree, &f, middle)?;
+        let (ring, y) = under.map_or((ring, y), |u| (0, u));
+        let key = (under.is_none(), ring, (y - own).abs(), y);
+        if best.is_none_or(|(k, ..)| key < k) {
+            best = Some((key, f.id(), into(&x, Vec3::new(middle.x, y, middle.z))?));
+        }
+    }
+    match best {
+        Some((_, floor, at)) => Ok(Some((floor, at))),
+        None => refuse(
+            "setdown.no-room",
+            format!(
+                "no floor of {}{} has ground clear of doorways and stairs within {} m of the middle of {}; next: set it down on a surface, or here",
+                show(building),
+                storey.map_or(String::new(), |s| format!(" at storey {s}")),
+                RINGS * PITCH / 1_000_000,
+                show(place)
+            ),
+        ),
+    }
+}
+
+/// #9034: how [`floor_of`] ranks a floor, least first: no surface under the middle, the ring of its first standing
+/// point (0 with a surface there), how far its height lies from the asker's, and its height.
+type FloorKey = (bool, u16, i64, i64);
+
+/// #9034: the height (root µm) of floor `floor`'s surface under root point `middle` on the plan (N1's
+/// [`F_SURFACES`], in the frame of the floor's thing), the highest if several; none when no surface lies under it.
+fn surface_under(tree: &Tree, floor: &replica::tree::NodeRef, middle: Vec3) -> R<Option<i64>> {
+    let (Some(v), Some(thing)) = (floor.fields().get(&F_SURFACES), floor.parent()) else {
+        return Ok(None);
+    };
+    let x = root_of(tree, thing)?;
+    let q = into(&x, middle)?;
+    let mut top = None;
+    for sfc in rows(v) {
+        let [y, ring] = rows(sfc) else { continue };
+        let Some(y) = um(y) else { continue };
+        let ring: Vec<[i64; 2]> = rows(ring)
+            .iter()
+            .filter_map(|r| match rows(r) {
+                [a, b, ..] => Some([um(a)?, um(b)?]),
+                _ => None,
+            })
+            .collect();
+        if in_ring(&ring, [q.x, q.z]) {
+            let at = x.point(Vec3::new(q.x, y, q.z)).map_err(err)?.y;
+            top = Some(top.map_or(at, |t: i64| t.max(at)));
+        }
+    }
+    Ok(top)
+}
+
+/// Whether a node of kind `kind` is a building's floor.
+fn is_floor(kind: &Name) -> bool {
+    replica::world_model::plain(kind.as_str()) == crate::ground::scene::FLOOR
+}
+
+/// A whole number field (a floor's storey).
+fn level(v: &Value) -> Option<i64> {
+    match v {
+        Value::Uint(u) => i64::try_from(*u).ok(),
+        Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n),
+        _ => None,
+    }
 }
 
 /// The root turn the facing asks for, for a thing whose spot is root point `at`, its turn now `now`.
@@ -810,30 +1021,336 @@ fn to_outline(q: [i64; 2], ring: &Quad) -> i64 {
         .unwrap_or(0)
 }
 
-/// How far root point `from` is on the plan from `outline` ([`SetDown::outline`], in the frame of `parent` as `tree`
-/// has it now), µm. Lookups only: a set-down is measured by it again as it is written (#8798).
-pub fn gap(tree: &Tree, parent: Id, outline: &[Quad], from: Vec3) -> R<i64> {
+/// How far root point `from`, where a body in node `on` is, lies from `outline` ([`SetDown::outline`], in the frame of
+/// `parent` as `tree` has it now), µm: on the plan; and where the thing rests on a floor or the ground at height `rest`
+/// ([`SetDown::rest`]) and the body is on another floor ([`floor_under`]), the height between the body's point and that
+/// floor counted with it (#8886), so a deck 1.6 m up is not within reach of a body on the ground beside it, and nothing
+/// is reached from further off than on the plan. Lookups only: a set-down is measured by it again as it is written
+/// (#8798).
+pub fn gap(
+    tree: &Tree,
+    parent: Id,
+    outline: &[Quad],
+    rest: Option<i64>,
+    on: Id,
+    from: Vec3,
+) -> R<i64> {
     let p = into(&root_of(tree, parent)?, from)?;
-    Ok(outline
+    let plan = outline
         .iter()
         .map(|r| to_outline([p.x, p.z], r))
         .min()
-        .unwrap_or(i64::MAX))
+        .unwrap_or(i64::MAX);
+    Ok(match rest {
+        Some(y) if plan < i64::MAX && floor_under(tree, parent) != floor_under(tree, on) => {
+            crate::reach::with_height(plan, p.y - y)
+        }
+        _ => plan,
+    })
 }
 
-/// Where a body at `position` of frame `frame` is, µm in the root's frame: carried up the tree from its slot's point
-/// when it sits or lies in one that has a point.
-pub fn body_in_root(tree: &Tree, frame: Frame, position: Vec3) -> R<Vec3> {
-    let h = tree
-        .handle(frame.node)
-        .ok_or_else(|| err(show(frame.node)))?;
-    let slot = frame
-        .slot
-        .and_then(|s| crate::ground::scene::slot_point(tree, h, s))
-        .unwrap_or(Vec3::ZERO);
+/// The floor node `node` is on (#8886): the outermost of it and the ancestors above it in an unbroken line that carry
+/// a storey ([`crate::links::F_LEVEL`]: a room, then its floor; a floor with none is storey 0), climbing past what
+/// carries none (a seat, a table);
+/// `None` for the open ground and what stands on it.
+pub fn floor_under(tree: &Tree, node: Id) -> Option<Id> {
+    let mut at = Some(node);
+    let mut floor = None;
+    while let Some(n) = at.and_then(|i| tree.node(tree.handle(i)?)) {
+        if n.fields().contains_key(&crate::links::F_LEVEL) || is_floor(n.kind()) {
+            floor = Some(n.id());
+        } else if floor.is_some() {
+            break;
+        }
+        at = n.parent();
+    }
+    floor
+}
+
+/// Where a body at `position` of frame `frame` is at world time `at`, µm in the root's frame: [`body_on`] carried up the
+/// tree. A seat that runs about its thing gives its place on its run at `at`, moving or not (#8849). Refused, with what
+/// to do next, where it cannot be told: no point for its slot, or a thing it is on away on its own course
+/// ([`carried_away`]), which the tree has where it was placed.
+pub fn body_in_root(
+    tree: &Tree,
+    frame: Frame,
+    position: Vec3,
+    points: &Points,
+    at: Micros,
+) -> R<Vec3> {
+    if carried_away(tree, frame, at) {
+        return Err(under_way(tree, frame, points, at));
+    }
     root_of(tree, frame.node)?
-        .point(position.plus(slot).map_err(err)?)
+        .point(body_on(tree, frame, position, points, at)?)
         .map_err(err)
+}
+
+/// Where a body that acts from its place at world time `at` is, µm in the root's frame: [`in_thing`] carried up the
+/// tree, refused while what it rides is under way.
+pub fn resting_in_root(
+    tree: &Tree,
+    frame: Frame,
+    position: Vec3,
+    points: &Points,
+    at: Micros,
+) -> R<Vec3> {
+    root_of(tree, frame.node)?
+        .point(in_thing(tree, frame, position, points, at)?)
+        .map_err(err)
+}
+
+/// What a thing's entry says of one of its slots, in the thing's own axes: the point a body is held at, and the point it
+/// stands at to get on and off.
+#[derive(Clone, Copy, Debug)]
+pub struct Given {
+    pub at: Vec3,
+    pub stand: Vec3,
+}
+
+/// A thing's slot as the thing's entry gives it: asked for the point of one the thing itself lists none for (its field
+/// 13), which a thing whose slots hold only bodies may not (#8827), and for where one gets off.
+pub type Points<'a> = dyn Fn(Id, u64) -> Option<Given> + 'a;
+
+/// #8844: [`Points`] for any tree, as the world's entries give them (worldd's `edit_places::point_of`), held by what
+/// outlives one tree: the walkers' host reads a seated body's place by it ([`body_on`]).
+pub type SlotPoints = dyn Fn(&Tree, Id, u64) -> Option<Given> + Send + Sync;
+
+/// The course of `frame`'s own slot, for a seat that moves about its thing (a carousel's, N14); None for any other.
+pub fn slot_course(tree: &Tree, frame: Frame) -> Option<Value> {
+    let n = tree.node(tree.handle(frame.node)?)?;
+    match n.fields().get(&replica::schedule::F_SEAT_COURSES)? {
+        Value::Map(m) => m.get(&frame.slot?).cloned(),
+        _ => None,
+    }
+}
+
+/// #8926: what rides on a seat with nobody holding it, as the tree has it (after a restart): each thing in a ride on a
+/// course that reads and is one of that ride's seats' own runs, with the ride and the seat's slot. A seat whose run was
+/// laid again since (from another time) is found by its same stops.
+pub fn riding(tree: &Tree) -> BTreeMap<Id, (Id, u64)> {
+    use replica::schedule::{F_COURSE, F_SEAT_COURSES, course::Course};
+    let stops = |c: &Value| Course::read(c).map(|c| (c.stations, c.shape));
+    let mut found = BTreeMap::new();
+    let mut next = vec![tree.root()];
+    while let Some(h) = next.pop() {
+        next.extend(tree.children(h).unwrap_or(&[]).iter().copied());
+        let Some(n) = tree.node(h) else { continue };
+        let Some(course) = n.fields().get(&F_COURSE) else {
+            continue;
+        };
+        if n.slot().is_some() || stops(course).is_none() {
+            continue;
+        }
+        let runs = n
+            .parent()
+            .and_then(|p| tree.node(tree.handle(p)?))
+            .and_then(|p| match p.fields().get(&F_SEAT_COURSES) {
+                Some(Value::Map(m)) => Some((p.id(), m)),
+                _ => None,
+            });
+        if let Some((ride, runs)) = runs
+            && let Some((slot, _)) = runs
+                .iter()
+                .find(|(_, c)| *c == course)
+                .or_else(|| runs.iter().find(|(_, c)| stops(c) == stops(course)))
+        {
+            found.insert(n.id(), (ride, *slot));
+        }
+    }
+    found
+}
+
+/// #8926: the things riding on seats with nobody holding them, kept by the clock, with each one's earliest next try: read
+/// from the tree ([`riding`]) the first time it is asked for, whoever asks first (a leave in the first tick after a
+/// restart adds to what was riding, never instead of it).
+pub fn aboard<'a>(
+    kept: &'a mut Option<BTreeMap<Id, (Id, u64, Micros)>>,
+    tree: &Tree,
+) -> &'a mut BTreeMap<Id, (Id, u64, Micros)> {
+    kept.get_or_insert_with(|| {
+        riding(tree)
+            .into_iter()
+            .map(|(thing, (ride, slot))| (thing, (ride, slot, 0)))
+            .collect()
+    })
+}
+
+/// A slot at one world time, in its thing's axes ([`slot_now`]).
+struct SlotNow {
+    /// Where it holds a body.
+    point: Vec3,
+    /// Whether it stands where riders get off (always, for a slot that does not run).
+    off: bool,
+    /// For a seat that runs about its thing: the stand point where its riders get off next, at this stop if it stands at
+    /// one where they do, else at the next it comes to.
+    way_off: Option<Vec3>,
+}
+
+/// Where `frame`'s slot is at world time `at` in its thing's axes. A seat that runs about its thing is where its own
+/// course has it, read by the formula the world carries it by (`replica::schedule::course`, the field the page reads
+/// too), moving or not; any other slot is at the thing's own point of it, or its entry's (`points`). A run's station is
+/// one riders get off at, at its stand point, as `courses::rides::seat_runs` makes it: round a ring the seat's own stand
+/// point, where its height over that is in reach (a gondola at the top of a big wheel stands at a stop nobody gets off
+/// at); across and back the stop the station is at, as far from the seat's point at that station as the seat's own
+/// stand point is from it at its first. None in no slot, or for a slot neither gives a point.
+fn slot_now(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> Option<SlotNow> {
+    use replica::schedule::course::{Course, Shape};
+    let slot = frame.slot?;
+    let listed = crate::ground::scene::slot_point(tree, tree.handle(frame.node)?, slot);
+    let Some(c) = slot_course(tree, frame) else {
+        let point = listed.or_else(|| Some(points(frame.node, slot)?.at))?;
+        return Some(SlotNow {
+            point,
+            off: true,
+            way_off: None,
+        });
+    };
+    let given = points(frame.node, slot);
+    // A run it cannot read, or read at `at`: where the thing places the seat, and nobody gets off there.
+    let placed = || {
+        Some(SlotNow {
+            point: listed.or(given.map(|g| g.at))?,
+            off: false,
+            way_off: None,
+        })
+    };
+    let course = Course::read(&c);
+    let table = course.as_ref().and_then(|c| c.load().ok());
+    let (Some(course), Some(table)) = (course, table) else {
+        return placed();
+    };
+    let Ok((point, _)) = table.at(at) else {
+        return placed();
+    };
+    // The stand point where riders get off at station `s`, if they do there.
+    let stand = |s: usize| -> Option<Vec3> {
+        let g = given?;
+        let station = course.stations.get(s)?.at;
+        let first = course.stations.first()?.at;
+        let stand = match course.shape {
+            Shape::ThereAndBack => g.stand.plus(station.minus(first).ok()?).ok()?,
+            Shape::Loop | Shape::Once => g.stand,
+        };
+        crate::courses::rides::in_reach(station.y - stand.y).then_some(stand)
+    };
+    let here = table.stopped(at).ok().flatten().map(|s| s.station);
+    let next = table.next(at, None, table.legs.len());
+    Some(SlotNow {
+        point,
+        off: here.and_then(stand).is_some(),
+        way_off: next.iter().find_map(|s| stand(s.station)),
+    })
+}
+
+/// Whether a thing a body in `frame` is on, or one that carries it, is away at world time `at` from where the tree has
+/// it, on its own course (a balloon aloft, a punt rowed out): the tree's place of it is where it was placed, so who is
+/// on it has no place here.
+pub fn carried_away(tree: &Tree, frame: Frame, at: Micros) -> bool {
+    use replica::schedule::{F_COURSE, course::place_at};
+    let mut up = Some(frame.node);
+    while let Some(n) = up.and_then(|id| tree.node(tree.handle(id)?)) {
+        if n.fields().contains_key(&F_COURSE) {
+            let there = n.place().is_some_and(|p| {
+                let (now, speed) = place_at(n.fields(), p.position, at);
+                speed == Vec3::ZERO && now == p.position
+            });
+            if !there {
+                return true;
+            }
+        }
+        up = n.parent();
+    }
+    false
+}
+
+/// Whether what a body in `frame` is on stands at world time `at` where it may act from its place: its slot still and
+/// where riders get off, and no thing it is on [`carried_away`].
+pub fn rests(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> bool {
+    !carried_away(tree, frame, at) && slot_now(tree, frame, points, at).is_none_or(|s| s.off)
+}
+
+/// Where a rider in `frame`'s seat, one that runs about its thing, gets off next at world time `at`, in the thing's
+/// axes: the stand point of the stop its seat stands at, if riders get off there, else of the next it comes to
+/// (`courses::rides`: a rider is carried on to the next such stop). None for any other slot, a run with no such stop,
+/// or one that cannot be read.
+pub fn way_off(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> Option<Vec3> {
+    slot_now(tree, frame, points, at)?.way_off
+}
+
+/// Where a thing left on `frame`'s seat, one that runs about its thing, is at world time `at`, in the thing's axes, and
+/// whether it rides on with the seat (#8926): what a rider leaves there stays on the seat, where the seat's run has it,
+/// while the run comes to a stop riders get off at ([`way_off`]), there to be put down. A seat with no way off (no stop
+/// in reach, a run that cannot be read, a point nothing gives) carries it nowhere it could be put down: it is left at
+/// the seat's own stand point, as [`under_way`] names it, and only where the entry gives none at the thing's own
+/// origin. None for any slot that does not run.
+pub fn left_on(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> Option<(Vec3, bool)> {
+    slot_course(tree, frame)?;
+    let slot = frame.slot?;
+    let now = slot_now(tree, frame, points, at);
+    Some(match now {
+        Some(s) if s.way_off.is_some() => (s.point, true),
+        _ => (
+            points(frame.node, slot).map_or(Vec3::ZERO, |g| g.stand),
+            false,
+        ),
+    })
+}
+
+/// Where a body at `position` of frame `frame` is at world time `at` in the axes of the frame's own thing: [`body_on`],
+/// refused too while the body may not act from there ([`rests`]): what it rides is under way.
+pub fn in_thing(tree: &Tree, frame: Frame, position: Vec3, points: &Points, at: Micros) -> R<Vec3> {
+    if !rests(tree, frame, points, at) {
+        return Err(under_way(tree, frame, points, at));
+    }
+    body_on(tree, frame, position, points, at)
+}
+
+/// Where a body at `position` of frame `frame` is at world time `at`, µm in the axes of the frame's node, wherever that
+/// node itself is by now (a punt under way carries who sits in it): its position from its slot's point ([`slot_now`]),
+/// for a seat that runs about its thing the point its run has it at, at `at`. Refused, with what to do next, when
+/// nothing gives that point: a body is never taken to be at the thing's origin.
+pub fn body_on(tree: &Tree, frame: Frame, position: Vec3, points: &Points, at: Micros) -> R<Vec3> {
+    if tree.handle(frame.node).is_none() {
+        return Err(err(show(frame.node)));
+    }
+    let Some(slot) = frame.slot else {
+        return Ok(position);
+    };
+    match slot_now(tree, frame, points, at) {
+        Some(s) => position.plus(s.point).map_err(err),
+        None => {
+            let why = format!("holds you in place {slot}, and where that is is not known");
+            Err(refused_on(frame, &why, "stand up"))
+        }
+    }
+}
+
+/// `setdown.frame` for a body in `frame`: why its place is not told, and what to do next.
+fn refused_on(frame: Frame, why: &str, next: &str) -> Refusal {
+    Refusal {
+        name: "setdown.frame",
+        detail: format!("{} {why}; next: {next}, then ask again", show(frame.node)),
+    }
+}
+
+/// The refusal of a body on a ride under way at world time `at`, with where it gets off next ([`way_off`]; for a ride
+/// that runs as a whole, its seat's own stand point).
+fn under_way(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> Refusal {
+    let stand = frame.slot.and_then(|slot| {
+        let p =
+            way_off(tree, frame, points, at).or_else(|| Some(points(frame.node, slot)?.stand))?;
+        root_of(tree, frame.node).ok()?.point(p).ok()
+    });
+    let next = match stand {
+        Some(p) => format!(
+            "get off at its next stop, by ({}, {}) mm",
+            p.x / 1000,
+            p.z / 1000
+        ),
+        None => "get off at its next stop".to_owned(),
+    };
+    refused_on(frame, "is under way with you on it", &next)
 }
 
 /// Whole millimetres of `um`, rounded up.
@@ -845,13 +1362,40 @@ pub fn mm(um: i64) -> i64 {
 const SPARE: i64 = skills::route::AT_GOAL;
 
 /// A point the body may walk to from which the same words choose the place `c` again, within reach wherever a walk to
-/// it ends (#8798): on the open ground's plan, as a move's refusal names one. Tried round the place from the side the
-/// body is on, each by the choice itself made from there, so it is never a guess; `None` when none of them does. The
-/// ground at hand is a standard body's, so a body of another size is named none: it might not stand there.
-fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option<Vec3> {
-    if r.size != Size::Standard {
-        return None;
-    }
+/// it ends (#8798): the node it stands on there, the point in that node's frame, and the point on the open ground's
+/// plan (#8833: a place on a deck is not said by the plan alone). Tried round the place from the side the
+/// body is on, each by the choice itself made from there, so it is never a guess; a point a walk from where the body
+/// stands would end on another level is skipped ([`Ground::walk_ends_on`], #8964: from a deck, the ground under it).
+/// [`Sent::Nowhere`] when none of them does. When every point near enough was skipped so (the place lies deep under
+/// the deck the body stands on), the next step is to get down first ([`Sent::Down`], #8992), with the nearest point
+/// to the place that a walk from where the body stands does end on, when there is one ([`get_down`]). When every point
+/// near enough was skipped because no walk from where the body stands reaches it at all, from another level than the
+/// place's, there is no way down ([`Sent::NoWayDown`], #9014). A body of another size is sent to a point on its own
+/// class's ground ([`World::sized`], #8843), where it can stand; with no such ground at hand it is named none.
+fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Sent {
+    walk_to_or_down(w, a, r, c, held).unwrap_or(Sent::Nowhere)
+}
+
+/// Where a body out of reach of a place is sent next (#8798, #8992): each a node, the point in its frame and the point
+/// on the open ground's plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sent {
+    /// A point from which the same words choose the place again, within reach, and where they put it from there, on
+    /// the root's frame (#9095: words placed by where the asker is choose it a little along a long thing).
+    To((Id, Vec3, Vec3), Vec3),
+    /// The place is on a level a walk from where the body stands does not end on (the ground under the deck it is
+    /// on): it gets down first, at the point given when one is found.
+    Down(Option<(Id, Vec3, Vec3)>),
+    /// The place is on another level than the one the body stands on, and no walk from where it stands reaches any
+    /// point near it (#9014: a deck with no way down).
+    NoWayDown,
+    /// None found.
+    Nowhere,
+}
+
+/// [`walk_to`]; `None` for [`Sent::Nowhere`].
+fn walk_to_or_down(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option<Sent> {
+    ground_of(w, r.size)?;
     let at = root_of(w.tree, c.chosen.parent)
         .ok()?
         .point(c.chosen.pose.position)
@@ -863,6 +1407,9 @@ fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option
     };
     let fx = root_of(w.tree, node).ok()?;
     let from = select::standing(w.tree, a.body).ok();
+    // Where the body stands, its height included, as a walk from there measures its own level (#8964).
+    let level_from =
+        from.and_then(|(n, _)| Some((n, into(&root_of(w.tree, n).ok()?, r.from).ok()?)));
     let side = match [r.from.x - at.x, r.from.z - at.z] {
         [0, 0] => [0, 1_000_000],
         d => d,
@@ -874,6 +1421,20 @@ fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option
     let side = Vec3::new(unit(side[0]), 0, unit(side[1]));
     let most = r.um - SPARE;
     let mut tried = 0;
+    // Points skipped only because a walk there from where the body stands ends on another level (#8992).
+    let mut elsewhere = 0;
+    // Points skipped only because no walk from where the body stands reaches them at all (#9014).
+    let mut cut = 0;
+    let here = |b: &Vec3| crate::reach::flat([b.x, b.z], [r.from.x, r.from.z]) < 1_000;
+    let crowded = |root: Vec3| {
+        a.bodies.iter().any(|(b, size)| {
+            !here(b)
+                && crate::reach::flat([b.x, b.z], [root.x, root.z]) < r.size.apart_mm(*size) * 1000
+        })
+    };
+    let ends_off = |g: &dyn Ground, local: Vec3| {
+        level_from.is_some_and(|f| !g.walk_ends_on(a.body, f, node, local))
+    };
     for turn in [0, 30, 330, 60, 300, 90, 270, 120, 240, 150, 210, 180] {
         let d = yaw(turn * 1000).ok()?.rotate(side).ok()?;
         for part in [60, 90, 35] {
@@ -884,28 +1445,28 @@ fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option
             for _ in 0..4 {
                 let k = |v: i64| i64::try_from(i128::from(v) * i128::from(out) / 1_000_000);
                 p = Vec3::new(at.x + k(d.x).ok()?, at.y, at.z + k(d.z).ok()?);
-                let short = want - c.gap(w.tree, p).ok()?;
+                let short = want - c.gap(w.tree, node, p).ok()?;
                 if short.abs() < 1_000 {
                     break;
                 }
                 out += short;
             }
-            let Some((local, plan)) = into(&fx, p).ok().and_then(|p| w.ground.stand(node, p))
-            else {
+            let g = ground_of(w, r.size)?;
+            let Some((local, plan)) = into(&fx, p).ok().and_then(|p| g.stand(node, p)) else {
                 continue;
             };
             let Ok(root) = fx.point(local) else { continue };
-            let here = |b: &Vec3| crate::reach::flat([b.x, b.z], [r.from.x, r.from.z]) < 1_000;
-            let crowded = a.bodies.iter().any(|(b, size)| {
-                !here(b)
-                    && crate::reach::flat([b.x, b.z], [root.x, root.z])
-                        < r.size.apart_mm(*size) * 1000
-            });
-            if crowded
-                || c.gap(w.tree, root).ok()? > most
-                || w.ground.passage(node, local)
-                || from.is_some_and(|(n, p)| !w.ground.may_reach(n, p, node, local))
-            {
+            if crowded(root) || c.gap(w.tree, node, root).ok()? > most || g.passage(node, local) {
+                continue;
+            }
+            if from.is_some_and(|(n, p)| !g.may_reach(n, p, node, local)) {
+                cut += 1;
+                continue;
+            }
+            // #8964: a point a walk from where the body stands would take to another level (the ground under the
+            // deck it is on: the walk stays on the deck) is not one it reaches by walking there.
+            if ends_off(g, local) {
+                elsewhere += 1;
                 continue;
             }
             // The choice made from there, with the body standing there: the same place, or the next point.
@@ -922,20 +1483,80 @@ fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option
                 ..a.clone()
             };
             let me = Me::At { node, local, root };
+            // #9095: words placed by where the asker is (`next_to`, `against`: the edge nearest it) choose a spot a
+            // little further along a long thing from each point round it; from there the same parent and surface,
+            // within reach, is the place. Any other words choose the same place again, within half a pitch.
+            let anchored = matches!(a.word, Word::NextTo | Word::Against);
             if let Ok(again) = choose(w, &there, &me, held)
                 && (again.chosen.parent, again.chosen.surface)
                     == (c.chosen.parent, c.chosen.surface)
-                && crate::reach::flat(
-                    [again.chosen.pose.position.x, again.chosen.pose.position.z],
-                    [c.chosen.pose.position.x, c.chosen.pose.position.z],
-                ) < PITCH / 2
-                && again.gap(w.tree, root).ok()? <= most
+                && (anchored
+                    || crate::reach::flat(
+                        [again.chosen.pose.position.x, again.chosen.pose.position.z],
+                        [c.chosen.pose.position.x, c.chosen.pose.position.z],
+                    ) < PITCH / 2)
+                && again.gap(w.tree, node, root).ok()? <= most
             {
-                return Some(plan);
+                let spot = root_of(w.tree, again.chosen.parent)
+                    .ok()?
+                    .point(again.chosen.pose.position)
+                    .ok()?;
+                return Some(Sent::To((node, local, plan), spot));
             }
             tried += 1;
             if tried == 12 {
                 return None;
+            }
+        }
+    }
+    // #8992: every point near enough is walked to on the level the body stands on, none on the place's own: it gets
+    // down first, at the nearest point to the place that a walk from where it stands does end on, if one is near.
+    // #9014: only from another level than the place's own (a deck over it). A body on the place's own ground whose walk
+    // would end on a deck (sloping ground well above the ground under it) is told to walk nearer, as before #8992.
+    // From another level where no walk reaches any point near enough at all, there is no way down.
+    let other = from.is_some_and(|(n, _)| n != node);
+    if other && tried == 0 && elsewhere == 0 && cut > 0 {
+        return Some(Sent::NoWayDown);
+    }
+    if elsewhere == 0 || tried > 0 || !other {
+        return None;
+    }
+    let near = get_down(at, side, |p| {
+        let g = ground_of(w, r.size)?;
+        let (local, plan) = into(&fx, p).ok().and_then(|p| g.stand(node, p))?;
+        let root = fx.point(local).ok()?;
+        (!crowded(root)
+            && !g.passage(node, local)
+            && from.is_none_or(|(n, q)| g.may_reach(n, q, node, local))
+            && !ends_off(g, local))
+        .then_some((node, local, plan))
+    });
+    Some(Sent::Down(near))
+}
+
+/// The ground a body of class `size` stands on, as [`walk_to`] reads it: the standard one, or [`World::sized`] (#8843).
+fn ground_of<'b>(w: &'b World<'_>, size: Size) -> Option<&'b dyn Ground> {
+    match size {
+        Size::Standard => Some(&*w.ground),
+        _ => w.sized,
+    }
+}
+
+/// How far from a place a point to get down at is looked for (#8992), µm, and the step between the rings tried.
+const DOWN_MOST: i64 = 12_000_000;
+const DOWN_STEP: i64 = 500_000;
+
+/// The nearest point to `at` (µm, the root's frame) that `fits` takes, tried ring by ring out from it to
+/// [`DOWN_MOST`], each ring round from `side` (a unit µm direction on the plan): the first it takes.
+fn get_down<T>(at: Vec3, side: Vec3, mut fits: impl FnMut(Vec3) -> Option<T>) -> Option<T> {
+    for ring in 1..=DOWN_MOST / DOWN_STEP {
+        let out = ring * DOWN_STEP;
+        for turn in [0, 30, 330, 60, 300, 90, 270, 120, 240, 150, 210, 180] {
+            let d = yaw(turn * 1000).ok()?.rotate(side).ok()?;
+            let k = |v: i64| i64::try_from(i128::from(v) * i128::from(out) / 1_000_000).ok();
+            let p = Vec3::new(at.x + k(d.x)?, at.y, at.z + k(d.z)?);
+            if let Some(t) = fits(p) {
+                return Some(t);
             }
         }
     }
@@ -955,18 +1576,19 @@ struct Held {
 struct Choice {
     chosen: Chosen,
     outline: Vec<Quad>,
+    rest: Option<i64>,
 }
 
 impl Choice {
     /// How far root point `from` is from it: [`gap`], the one measure, as the set-down is measured again when it is
     /// written, so a body that did not move is never told otherwise by a rounding.
-    fn gap(&self, tree: &Tree, from: Vec3) -> R<i64> {
-        gap(tree, self.chosen.parent, &self.outline, from)
+    fn gap(&self, tree: &Tree, on: Id, from: Vec3) -> R<i64> {
+        gap(tree, self.chosen.parent, &self.outline, self.rest, on, from)
     }
 
-    /// Whether it is within `reach`, when one is given.
-    fn within(&self, tree: &Tree, reach: Option<&Reach>) -> R<bool> {
-        reach.map_or(Ok(true), |r| Ok(self.gap(tree, r.from)? <= r.um))
+    /// Whether it is within `reach` of a body in node `on`, when one is given.
+    fn within(&self, tree: &Tree, reach: Option<&Reach>, on: Id) -> R<bool> {
+        reach.map_or(Ok(true), |r| Ok(self.gap(tree, on, r.from)? <= r.um))
     }
 }
 
@@ -990,7 +1612,7 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
     } = held;
     let (thing, now) = (*thing, *now);
     let within = a.reach.filter(|_| a.word == Word::Here);
-    let (node, local) = spot_of(w, a, me)?;
+    let (node, local, level) = spot_of(w, a, me)?;
     let fx = root_of(w.tree, node)?;
     let target = fx.point(local).map_err(err)?;
     let q = turn(w, a, o, target, now)?;
@@ -1027,7 +1649,15 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
     )
     .ok()
     .flatten();
-    for (ring, k, off) in rings(PITCH, RINGS)? {
+    // #9034: in a place on a floor, first the points at the place's own height (its floor's surface under its middle),
+    // so a thing does not land on a step's tread beside it; then any.
+    let passes: &[bool] = if level { &[true, false] } else { &[false] };
+    // #9062: computed once, its error passed up (never read as `setdown.no-room`).
+    let points = rings(PITCH, RINGS)?;
+    for (same, &(ring, k, off)) in passes
+        .iter()
+        .flat_map(|s| points.iter().map(move |r| (*s, r)))
+    {
         let p = Vec3::new(target.x + off[0], target.y, target.z + off[1]);
         let Some((at, _)) = w.ground.stand(node, into(&fx, p)?) else {
             continue;
@@ -1041,7 +1671,11 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
         {
             at.y = y;
         }
-        let mut p = fx.point(at).map_err(err)?;
+        let floor = fx.point(at).map_err(err)?;
+        if same && (floor.y - target.y).abs() > LEVEL_SLACK {
+            continue;
+        }
+        let mut p = floor;
         let (lo, hi) = match &chosen {
             Some(b) => {
                 p.y -= b.y0;
@@ -1075,8 +1709,9 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
                 k,
             },
             outline: outline_at(w.tree, thing, o, p, q, parent)?,
+            rest: Some(into(&root_of(w.tree, parent)?, floor)?.y),
         };
-        if !choice.within(w.tree, within.as_ref())? {
+        if !choice.within(w.tree, within.as_ref(), me.on(a))? {
             continue;
         }
         return Ok(choice);
@@ -1095,6 +1730,9 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
         },
     )
 }
+
+/// #9034: how far a point's ground may lie off a place's own height and still count as at it (µm): less than a step.
+const LEVEL_SLACK: i64 = 20_000;
 
 /// Whether a thing whose footprint is the box `lo`..`hi` (root µm) leaves a body of class `size` standing at `b` on
 /// its class's ground (#6320). The map step cuts each class's ground round the thing by that class's radius, the cut's
@@ -1321,8 +1959,9 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
                     k,
                 },
                 outline: outline_at(tree, thing, o, p, q, parent)?,
+                rest: None,
             };
-            if choice.within(tree, a.reach.as_ref())? {
+            if choice.within(tree, a.reach.as_ref(), a.body)? {
                 return Ok(choice);
             }
             far.get_or_insert(choice);
@@ -1366,6 +2005,91 @@ fn mint(m: &mut Minter) -> R<Id> {
 /// `setdown.no-room`, `setdown.unknown-kind` (a thing made of a kind with no outline), `out-of-reach` (the place is
 /// past what the body reaches, when [`Ask::reach`] gives that: #8798), and E2's refusals.
 pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
+    plan_told(w, a, at).map_err(NoPlan::said)
+}
+
+/// Why [`plan_told`] planned nothing: a refusal, or the place out of the body's reach with where to stand for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoPlan {
+    Refused(Refusal),
+    Far(Box<Far>),
+}
+
+/// A place chosen out of the body's reach (#8798, #8833): the refusal's words up to its next step, where the body
+/// may stand to reach it (the node, the point in its frame, the point on the open ground's plan; none when no such
+/// point was found), and the node the thing would go into.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Far {
+    pub words: String,
+    pub stand: Option<(Id, Vec3, Vec3)>,
+    pub about: Id,
+    /// The next step it says (#8992, #9014).
+    pub next: Next,
+}
+
+/// The next step a place out of reach says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// Walk to `stand`, or nearer when none was found.
+    Walk,
+    /// The place is on a level a walk from where the body stands does not end on (the ground under the deck it is on,
+    /// #8992): get down first, at `stand` when one was found, else off the level it stands on.
+    GetDown,
+    /// No walk from where the body stands reaches any point near the place (#9014): none, said plainly.
+    NoWayDown,
+}
+
+/// What a place out of reach says before its next step when the body gets down first (#8992).
+pub const GET_DOWN: &str = "get down first: ";
+
+/// What it says for a body to get down first when a point to get down at was found but is not named to it.
+pub const WALK_OFF: &str = "walk off the level you stand on, then ask again";
+
+/// What it says when no walk from where the body stands reaches any point near the place, from another level (#9014: a
+/// deck with no way down, or ground near the place walled off, said plainly, not as a step it cannot take).
+pub const NO_WAY_DOWN: &str =
+    "there is no way down from here: no walk from where you stand reaches it";
+
+/// What a place out of reach says when no point to stand at is named.
+pub const WALK_NEARER: &str = "walk nearer to that place, then ask again";
+
+impl From<Refusal> for NoPlan {
+    fn from(r: Refusal) -> NoPlan {
+        NoPlan::Refused(r)
+    }
+}
+
+impl NoPlan {
+    /// The refusal in words alone, the point given on the open ground's plan.
+    pub fn said(self) -> Refusal {
+        match self {
+            NoPlan::Refused(r) => r,
+            NoPlan::Far(f) => {
+                let down = if f.next == Next::GetDown {
+                    GET_DOWN
+                } else {
+                    ""
+                };
+                Refusal {
+                    name: "out-of-reach",
+                    detail: match (f.stand, f.next) {
+                        (_, Next::NoWayDown) => format!("{}; {NO_WAY_DOWN}", f.words),
+                        (Some((_, _, p)), _) => format!(
+                            "{}; next: {down}{}, then ask again",
+                            f.words,
+                            replica::intents::stand_words([p.x, 0, p.z], None)
+                        ),
+                        (None, Next::GetDown) => format!("{}; next: {GET_DOWN}{WALK_OFF}", f.words),
+                        (None, Next::Walk) => format!("{}; next: {WALK_NEARER}", f.words),
+                    },
+                }
+            }
+        }
+    }
+}
+
+/// [`plan`], a place out of reach given with where to stand for it as a value (#8833).
+pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> {
     let tree = w.tree;
     let (thing, o, now, held) = match &a.what {
         What::Held(t) => {
@@ -1375,7 +2099,8 @@ pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
                 return refuse(
                     "not-held",
                     format!("{} holds no {}", show(a.body), show(*t)),
-                );
+                )
+                .map_err(NoPlan::from);
             }
             let o = outlines_of(w, h).unwrap_or(Outlines {
                 clear: [0, 0],
@@ -1395,7 +2120,7 @@ pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
         }
     };
     if a.word == Word::Facing {
-        return face(w, a, thing, &o, at);
+        return face(w, a, thing, &o, at).map_err(NoPlan::from);
     }
     let feet = if a.word == Word::On {
         on_it(w, a.anchor, thing)?
@@ -1415,27 +2140,44 @@ pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
     };
     let choice = choose(w, a, &Me::Body, &what)?;
     if let Some(r) = &a.reach {
-        let far = choice.gap(tree, r.from)?;
+        let far = choice.gap(tree, a.body, r.from)?;
         if far > r.um {
-            let next = match walk_to(w, a, r, &choice, &what) {
-                Some(p) => format!(
-                    "; next: stand at ({}, {}) mm, then ask again",
-                    p.x / 1000,
-                    p.z / 1000
-                ),
-                None => "; next: walk nearer to that place, then ask again".to_owned(),
+            let (stand, next, then) = match walk_to(w, a, r, &choice, &what) {
+                Sent::To(s, spot) => (Some(s), Next::Walk, Some(spot)),
+                Sent::Down(s) => (s, Next::GetDown, None),
+                Sent::NoWayDown => (None, Next::NoWayDown, None),
+                Sent::Nowhere => (None, Next::Walk, None),
             };
-            return refuse(
-                "out-of-reach",
-                format!(
-                    "{} mm to where it would be put down, reach {} mm{next}",
+            // #9095: words placed by where the asker is put it a little along a long thing from where it is sent: the
+            // answer says where, naming its frame. That is the root's, not the open ground's plan the point to stand at
+            // is given on: a stand point on a floor is in that floor's frame.
+            let along = then
+                .filter(|_| matches!(a.word, Word::NextTo | Word::Against))
+                .map(|p| {
+                    format!(
+                        "; from the point to stand at, it is put down at ({}, {}) mm in the world's frame",
+                        p.x / 1000,
+                        p.z / 1000
+                    )
+                })
+                .unwrap_or_default();
+            return Err(NoPlan::Far(Box::new(Far {
+                words: format!(
+                    "{} mm to where it would be put down, reach {} mm{along}",
                     mm(far),
                     r.um / 1000
                 ),
-            );
+                stand,
+                about: choice.chosen.parent,
+                next,
+            })));
         }
     }
-    let Choice { chosen, outline } = choice;
+    let Choice {
+        chosen,
+        outline,
+        rest,
+    } = choice;
     let entries = if held {
         let transfer = mint(w.mint)?;
         let audience = tree
@@ -1498,6 +2240,107 @@ pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
         hand_off,
         walk: o.walk.is_some(),
         outline,
+        rest,
+    })
+}
+
+/// Works out where a thing nobody holds is put down by the world (#8926: what a Soul left on a seat that carried it
+/// on, put down where the seat's riders get off): the nearest place round point `local` of node `on` (a floor or the
+/// ground; the spot itself first) that fits, by the choice an asked set-down's `here` makes: on a surface, clear of
+/// every other thing's footprint and of `bodies` (each a body where it stands, or a point kept free for one, µm in the
+/// root's frame, with its size class). No reach is asked: nobody holds it. Its entries move it there from where the
+/// tree has it. Refused as [`plan`] is: `setdown.no-room`, `setdown.no-surface`.
+pub fn plan_left(
+    w: &mut World,
+    thing: Id,
+    on: Id,
+    local: Vec3,
+    bodies: &[(Vec3, Size)],
+) -> R<SetDown> {
+    let tree = w.tree;
+    let h = tree.handle(thing).ok_or_else(|| err(show(thing)))?;
+    let n = tree.node(h).ok_or_else(|| err(show(thing)))?;
+    let from = Frame {
+        node: n.parent().ok_or_else(|| err(show(thing)))?,
+        slot: n.slot(),
+    };
+    let audience = n.audience();
+    let o = outlines_of(w, h).unwrap_or(Outlines {
+        clear: [0, 0],
+        walk: None,
+        front: true,
+    });
+    let walk = o.walk.is_some();
+    let held = Held {
+        thing,
+        o,
+        now: root_of(tree, thing)?.rot,
+        feet: feet(w, &BTreeSet::from([thing]), &BTreeSet::new())?,
+    };
+    let a = Ask {
+        soul: thing,
+        body: thing,
+        what: What::Held(thing),
+        word: Word::Here,
+        anchor: None,
+        facing: Facing::AsItWas,
+        bodies,
+        reach: None,
+    };
+    let me = Me::At {
+        node: on,
+        local,
+        root: root_of(tree, on)?.point(local).map_err(err)?,
+    };
+    let Choice {
+        chosen,
+        outline,
+        rest,
+    } = on_ground(w, &a, &me, &held)?;
+    let entries = if chosen.parent == from.node {
+        vec![(
+            thing,
+            audience,
+            Body::Changes(vec![ChangeRec {
+                change: Change::Reparent {
+                    node: thing,
+                    from,
+                    pose: chosen.pose,
+                },
+                rest: Rest::new(),
+            }]),
+        )]
+    } else {
+        let transfer = mint(w.mint)?;
+        vec![
+            (
+                thing,
+                audience,
+                Body::Transfer(TransferRec::Leave {
+                    transfer,
+                    node: thing,
+                    lineage: w.header.lineage,
+                    zone: w.header.zone,
+                    pose: chosen.pose,
+                }),
+            ),
+            (
+                chosen.parent,
+                audience,
+                Body::Transfer(TransferRec::Arrive {
+                    transfer,
+                    carried: Vec::new(),
+                }),
+            ),
+        ]
+    };
+    Ok(SetDown {
+        chosen,
+        entries,
+        hand_off: None,
+        walk,
+        outline,
+        rest,
     })
 }
 
@@ -1558,6 +2401,7 @@ fn face(w: &mut World, a: &Ask, thing: Id, o: &Outlines, at: Micros) -> R<SetDow
         }),
         walk: o.walk.is_some(),
         outline: Vec::new(),
+        rest: None,
     })
 }
 

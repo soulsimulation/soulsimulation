@@ -35,6 +35,11 @@ export type Plan = {
   minDoorW?: number;
   /** make.args.stairTurn: how far short of a wall a straight stair's line turns off sideways, metres; none: at the flight's end. */
   stairTurn?: number;
+  /** make.args.stairClear (#8883): how far, metres, the centre of the widest body the house is made for keeps from walls
+   *  and rails on its stair. A straight stair's line runs in the middle of the flight's clear width (off a lone rail), each
+   *  sideways end turns that far short of the wall beyond, a sideways foot or top turns at least 0.15 m into the flight, and a
+   *  stairwell's rail is a 0.04 m solid. Absent: as before. */
+  stairClear?: number;
   warnings: string[];
 };
 
@@ -46,6 +51,12 @@ export const MAX_RISE = 0.2;       // riser height limit (m)
 export const TI = 0.12;            // interior wall thickness (m)
 
 export const floorY = (k: number, fh: number) => k * fh + FLOOR0;
+/** make.args.stairClear (#8883), metres, or 0 when a def has none (see Plan.stairClear). */
+export const stairClearOf = (args: Record<string, unknown>) => { const v = Number(args.stairClear); return Number.isFinite(v) && v > 0 ? Math.min(0.6, v) : 0; };
+/** The least depth (m, on wall centrelines) the rooms in front of an upstairs landing keep before its flights narrow. 2.2
+ *  unless a def sets make.args.frontRoom (#8883: a shallow house then keeps full-width flights and its corridor, and its
+ *  front rooms give the depth). Stored defs keep 2.2, so a building never changes shape. */
+export const frontRoomOf = (args: Record<string, unknown>) => { const v = Number(args.frontRoom); return Number.isFinite(v) ? Math.max(1.4, Math.min(2.2, v)) : 2.2; };
 /** Landing/hall width beyond the flights (m). 1.0 left 0.83 m clear beside a flight (walls and rails take the rest), which
  *  a 0.68 m walker (radius .28 + margin .06) loses at some yaws on the 0.1 m walk raster. A def opts into the 1.2 m
  *  layout with make.args.corridor (nav-connect/1, 2026-10-20): stored defs keep 1.0, so a building never changes shape. */
@@ -142,7 +153,7 @@ function upperFloors(c: Ctx, p: Plan, ids: Ids, stairLo: number, groundStairRoom
   const inner = Z0 + c.t / 2;
   const landingIds: string[] = [];
   const bands = c.floors > 2 ? 2 : 1, strip = bands * STAIR_W + corridorOf(c.args);
-  const zL = Math.min(Z1 - 2.2, inner + strip), width = bandWidth(zL - inner, bands, corridorOf(c.args));
+  const zL = Math.min(Z1 - frontRoomOf(c.args), inner + strip), width = bandWidth(zL - inner, bands, corridorOf(c.args));
   for (let k = 1; k < c.floors; k++) {
     const landing = ids.take('landing'); landingIds[k] = landing;
     p.rooms.push({ id: landing, name: k === 1 ? 'Landing' : `Landing ${k}`, floor: k, kind: 'landing', rect: [X0, Z0, X1, zL] });

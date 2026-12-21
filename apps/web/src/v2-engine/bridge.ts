@@ -2,6 +2,8 @@
 // (v2/web/src/source/worker.ts: the stream's pointer and parts, played on the replica's WASM in a worker), keeps the
 // public nodes and body samples it hands on, and keeps the page's `takes` and Souls list as the old socket would: the
 // last chunks of every Soul's body (takes.ts) and one PublicSoul a body. Nothing here draws or decides; LiveWorld does.
+import type { PlayDelay } from '../play-delay.ts';
+import { inTime, quickTransfers } from './hand-line.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, TICK_US, type BeatGesture, heldToBeat, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
 import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, seededLookOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
 import type { DefaultFamily } from './source/family-record.ts';
@@ -19,7 +21,8 @@ import { kindEntry } from './kind-entries.ts';
 import { KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
 import { localIsoAt } from './source/sky-record.ts';
 import type { Fields } from './source/kinds-state.ts';
-import { thingState } from './world-state.ts';
+import { isBody, mul, rotate, thingState } from './world-state.ts'; // (#8874: one copy of each, out of this chunk)
+import { doingOf, nameOf, WOUND, type Doing, type Wound } from './doing.ts';
 import { heldValue, type HeldEntry, type HeldSet, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 
 /** What the reader's worker posts (v2/web/src/source/source.ts: NodeRec, PartRec, Pointer; only the fields read here). */
@@ -75,7 +78,9 @@ export type V2View = {
   /** The last frames (node ids) a sample could not be placed in, and the slot it named, newest last: for checks. */
   unplacedFrames: string[];
   /** `playDelay`: the ticks the page plays behind serverTick (LiveWorld's live delay for this source, B3-4). */
-  takes: { serverTick: number; chunks: RecordedChunk[]; receivedAt: number; playDelay: number };
+  takes: { serverTick: number; chunks: RecordedChunk[]; receivedAt: number; playDelay: number; follow?: PlayDelay; quiet?: boolean };
+  /** #8093, counted, never sent: the delay this viewer's page plays at now, and how often it has changed. */
+  follow?: PlayDelay;
   souls: Map<string, V2Soul>;
   /** World time (µs) the parts reach. */
   newestTo: number | null;
@@ -118,37 +123,10 @@ type TurnLine = { type: 'edge'; conversation: string; tick: number; at: number }
 
 /** One Soul as the old page's card shows it (B3-3): its public name and description, and what it is doing now. */
 export type V2Soul = { id: string; entityId: string; name: string; description: string; doing: Doing; state: 'awake' | Wound };
-/** What a Soul is doing, derived from the copy as the v2 page derives its status (v2/web/src/souls/souls.ts), never sent. */
-export type Doing = 'speaking' | 'walking' | 'standing' | Wound | (typeof DOING)[keyof typeof DOING] | `aboard — takes off in\u00a0${number}\u00a0s`;
 /** First-day round 4: how near the place it was put a thing on a course stands to be at its stop, µm. */
 const AT_STOP_UM = 500_000;
 /** How long the public lines (and the keys that say each line once) are kept, in world time. */
 const SAID_KEEP_US = 60_000_000;
-type Wound = 'idle' | 'zombie' | 'asleep';
-const WOUND = new Map<string, Wound | 'awake'>([['souls:awake', 'awake'], ['souls:idle', 'idle'], ['souls:zombie', 'zombie'], ['souls:asleep', 'asleep']]);
-/** Walking while its track has a sample within this long of the time shown (souls.ts WALKING_US). */
-const WALKING_US = 1_000_000;
-/** What the card and label say for the activity the body is drawn with (takes.ts `activityAt`): first day, 25 Nov, they
- *  said "Seated" for a rider standing in a balloon's basket and "Standing" for a dancer. */
-const DOING = {
-  sit: 'sitting', lie: 'lying down', ride: 'riding', 'climb-up': 'climbing', 'climb-down': 'climbing down', dance: 'dancing', read: 'reading', 'jumping-jacks': 'exercising',
-  pushups: 'exercising', situps: 'exercising', yoga: 'doing yoga', stretch: 'stretching',
-} as const;
-
-/** Speaking while a sentence of its own is on at `t`; then the world's wind-down word (B16); then what its drawn
- *  `activity` at `t` is (riding, sitting, lying down, dancing, exercising, reading…; sitting while in a slot when no
- *  activity is given); walking while it has a sample ahead of `t` or within the last second; else standing. */
-export function doingOf(n: NodeRec | null, samples: readonly { at: number }[], t: number, speaking: boolean, wound: { at: number; word: Wound | 'awake' } | undefined, activity?: string, takesOffIn?: number): Doing {
-  if (speaking) return 'speaking';
-  if (wound && wound.at <= t && wound.word !== 'awake') return wound.word;
-  // First-day round 4: aboard a balloon still at its stop, it says so and when it takes off; "riding" once under way
-  if (activity === 'ride' && takesOffIn !== undefined) return `aboard — takes off in\u00a0${takesOffIn}\u00a0s`; // "in N s" stays on one line
-  const shown = activity !== undefined ? DOING[activity as keyof typeof DOING] : n && n.slot !== null ? DOING.sit : undefined;
-  if (shown) return shown;
-  if (activity === 'walk') return 'walking';
-  const last = samples[samples.length - 1];
-  return samples.length > 1 && last && last.at > t - WALKING_US ? 'walking' : 'standing';
-}
 
 const Q = 2 ** 30;
 /** How far behind the newest part a chunk is made (B3-4): past a walker's next sample, which comes every 0.2 s (p99
@@ -167,18 +145,6 @@ export const PLAY_DELAY = 12;
 /** #5566: a part later than this after the one before it is counted late (`lateParts`): the play delay's 0.6 s. */
 export const LATE_PART_MS = 600;
 type Mat = { p: [number, number, number]; q: [number, number, number, number] };
-const rotate = (q: Mat['q'], v: [number, number, number]): [number, number, number] => {
-  const [w, x, y, z] = q, [vx, vy, vz] = v;
-  const tx = 2 * (y * vz - z * vy), ty = 2 * (z * vx - x * vz), tz = 2 * (x * vy - y * vx);
-  return [vx + w * tx + (y * tz - z * ty), vy + w * ty + (z * tx - x * tz), vz + w * tz + (x * ty - y * tx)];
-};
-const mul = (a: Mat['q'], b: Mat['q']): Mat['q'] => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
-  a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
-
-/** A body: a node with a public Soul (its body-of link), or one of a body kind. */
-const isBody = (n: NodeRec) => !!n.soul || /:(humanoid|body)$/.test(n.kind.split('@')[0]);
-/** Adds what a hand holds from `h.at` in time order (heldAt reads it so): #8364 dates a take or a put inside its part. */
-const inTime = (held: Held[], h: Held) => { let i = held.length; while (i > 0 && held[i - 1].at > h.at) i--; held.splice(i, 0, h); };
 const samePlace = (a: NodeRec, b: NodeRec) => a.parent === b.parent && a.slot === b.slot && a.pos.every((v, i) => v === b.pos[i]);
 /** World time the page keeps in chunks: 12 s, as useSouls keeps the socket's twelve one-second ones. */
 const KEEP_CHUNKS_US = 12_000_000;
@@ -296,7 +262,7 @@ export class V2Bridge {
       // and things are drawn where they are, not when something next moves
       if (this.liveFrom === null) { if (!this.nodes.size) return; this.liveFrom = (chunkEnd(q - BEHIND_US, this.chunk) - this.chunk) * TICK_US; }
       this.view.newestTo = q;
-      this.publish();
+      this.publish(true);
       return;
     }
     if (m.t === 'snapshot') { delete this.view.catching; delete this.view.outOfStep; this.nodesChanged(m.s.nodes, m.s.removed, this.view.newestTo ?? 0); this.standingChanged(m.s.nodes, this.view.newestTo ?? 0); this.publish(); return; }
@@ -312,7 +278,7 @@ export class V2Bridge {
     // Only a live part's nodes describe its end; a history bundle's nodes precede its motion.
     const sampleTimes = p.to > p.from ? new Map<string, number>() : undefined;
     if (sampleTimes) for (const [id, , , at] of p.samples) sampleTimes.set(id, Math.max(at, sampleTimes.get(id) ?? -Infinity));
-    const hands = this.handChanges(p);
+    const quick = quickTransfers(p.carryChanges, p.removed), hands = this.handChanges(quick ?? p.carryChanges ?? [], quick && p.nodes);
     const moved = this.nodesChanged(p.nodes, p.removed, p.from, p.to > p.from ? 'walk' : 'frame', sampleTimes, p.to, hands);
     this.reach(hands);
     for (const [id, frame, slot, at, x, y, z] of p.samples) this.sample(id, frame, slot, at, [x, y, z]);
@@ -381,7 +347,7 @@ export class V2Bridge {
     // the chunks run ahead of the parts, so `until` would fall in a chunk already made and no later one would carry its
     // `leaving` mark (takes.ts chunkOf). Any body that leaves the public stream is beamed; today that is a retire
     // (the world's life:leave).
-    for (const id of removed) { this.nodes.delete(id); const t = this.tracks.get(id); if (t) t.gone ??= Math.max(at, (this.view.takes.serverTick + this.chunk) * TICK_US); this.letGo(id, at); }
+    for (const id of removed) { this.nodes.delete(id); const t = this.tracks.get(id); if (t) t.gone ??= Math.max(at, (this.view.takes.serverTick + this.chunk) * TICK_US); this.letGo(id, observedAt); }
     // V5 (0.133): every record first, so a body listed before the seat or room it is in is placed in it (a history
     // bundle's state lists a seated body before its bench: it was drawn nowhere for the whole bundle)
     for (const n of nodes) {
@@ -396,8 +362,9 @@ export class V2Bridge {
       if (n.parent === null) this.view.world = n.id;
       if (!isBody(n)) {
         // A thing whose frame is a body is in its hand (souls:hold); put down, it is not. #8364: from the world's own time
-        // of the take, and to that of the put (the layer draws it where it rests from that tick: its diff's handTick)
-        const holder = n.parent && this.tracks.has(n.parent) ? n.parent : null, h = hands.find((x) => x.node === n.id);
+        // of the take, and to that of the put (the layer draws it where it rests from that tick: picture-hands.ts). #8850: by
+        // the last of its changes in the part; those before it are in already (handChanges)
+        const holder = n.parent && this.tracks.has(n.parent) ? n.parent : null, h = hands.filter((x) => x.node === n.id).at(-1);
         if (this.heldBy.get(n.id) !== (holder ?? undefined)) this.letGo(n.id, h?.at ?? at);
         if (holder) { this.heldBy.set(n.id, holder); inTime(this.tracks.get(holder)!.held, { at: h?.at ?? at, prop: propOf(n.kind) }); }
         continue;
@@ -429,7 +396,7 @@ export class V2Bridge {
     }
     // All records/body tracks must exist before deriving ownership: transfers are one observation, independent of
     // input order. Live nodes are observed at the part's end; n.at only dates motion, never contents changes.
-    if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, new Map(hands.map((h) => [h.body, h.at])));
+    if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, new Map(hands.filter((h) => !removed.includes(h.node)).map((h) => [h.body, h.at])));
     return moved;
   }
 
@@ -503,7 +470,7 @@ export class V2Bridge {
           if (typeof p?.role === 'string' && Array.isArray(p.at_mm) && p.at_mm.length === 3 && p.at_mm.every(Number.isFinite)) points.set(name, { role: p.role, at: p.at_mm as [number, number, number] });
         }
       } catch { /* a malformed entry declares no points */ }
-      this.kindContacts.set(kind, points);
+      if (bytes) this.kindContacts.set(kind, points); // (#8653: the content kinds can come after the first take: asked again till then)
     }
     return points;
   }
@@ -521,17 +488,26 @@ export class V2Bridge {
 
   /** #8364: the takes and puts of a part, by the world's own time of each (its transfer records), read before its
    *  records are in: a thing whose frame was or now is a body's hand, with where its holder's hand meets it. A take's
-   *  thing is met where it rests until then; a put's is met where it rests from then (`landed`, once the records are in). */
-  private handChanges(p: PartRec): HandChange[] {
+   *  thing is met where it rests until then; a put's is met where it rests from then (`landed`, once the records are in).
+   *  #8850 `steps`: the records of a part that do not say it all (`quickTransfers`). The copy and what each body holds
+   *  follow each change at its own time, so every one is drawn, and met where the thing then is. One not in the copy (new,
+   *  or back in the world) has no rest to be met at: only when it is in the hand. #8874: it is in the copy from its first
+   *  change on, as its record has it, so a hand it leaves in the same part held it until then. */
+  private handChanges(changes: readonly CarryChange[], steps?: readonly NodeRec[] | null): HandChange[] {
     const out: HandChange[] = [];
-    for (const c of p.carryChanges ?? []) {
-      const n = this.nodes.get(c.node);
-      if (!c.pose || !n || isBody(n)) continue;
-      const from = n.parent && this.tracks.has(n.parent) ? n.parent : null, to = this.tracks.has(c.pose.parent) ? c.pose.parent : null;
-      if (from === to) continue;
+    for (const c of changes) {
+      const r = steps?.find((x) => x.id === c.node), n = this.nodes.get(c.node) ?? (r && { ...r, parent: null });
+      if (!c.pose || (n && isBody(n))) continue;
+      const from = n?.parent && this.tracks.has(n.parent) ? n.parent : null, to = this.tracks.has(c.pose.parent) ? c.pose.parent : null;
       // a hand to another hand: each is a change of its own (a put from the one, a take into the other)
-      if (to) out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch: this.gripAt(c.node, to, c.pose.pos, c.at) });
-      if (from) out.push({ node: c.node, at: c.at, body: from, slot: n.slot, take: false, touch: null, inHand: n.pos });
+      if (to && to !== from) out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch: this.gripAt(c.node, to, c.pose.pos, c.at) });
+      if (from && to !== from) out.push({ node: c.node, at: c.at, body: from, slot: n!.slot, take: false, touch: null, inHand: n!.pos });
+      if (!steps || !n) continue;
+      this.nodes.set(c.node, { ...n, ...c.pose });
+      if (from === to) continue;
+      if (from) { out.at(-1)!.touch = this.gripAt(c.node, from, n.pos, c.at); this.letGo(c.node, c.at); }
+      if (to) { this.heldBy.set(c.node, to); inTime(this.tracks.get(to)!.held, { at: c.at, prop: propOf(n.kind) }); }
+      this.observeHeld(c.at);
     }
     return out;
   }
@@ -541,7 +517,7 @@ export class V2Bridge {
   private reach(changes: readonly HandChange[]): void {
     for (const h of changes) {
       const t = this.tracks.get(h.body);
-      const touch = h.take ? h.touch : h.inHand ? this.gripAt(h.node, h.body, h.inHand, h.at) : null;
+      const touch = h.touch ?? (h.inHand && this.gripAt(h.node, h.body, h.inHand, h.at));
       if (!t || !touch) continue;
       const g = reachAt(h.at, touch, h.slot);
       addGesture(t.gestures, g);
@@ -852,8 +828,9 @@ export class V2Bridge {
     return out;
   }
 
-  /** Rebuilds the chunks the parts now cover in full; a chunk once whole is kept as it is. */
-  private publish(): void {
+  /** Rebuilds the chunks the parts now cover in full; a chunk once whole is kept as it is. `quiet`: a still world's pointer
+   *  moved its time on, not a part (#8093). */
+  private publish(quiet = false): void {
     const to = this.view.newestTo;
     if (to === null) return;
     // A body's samples come at its turns and steps, not every tick: a chunk is made once the world is BEHIND_US past its
@@ -875,6 +852,7 @@ export class V2Bridge {
     const ladders = end !== this.view.takes.serverTick || this.stale.size ? laddersOf(this.nodes.values(), (id) => this.world(id)) : []; // E205: the floors' ladder rows, world mm
     // #5566: a chunk a late sample fell in is made again while the page has not reached it (LiveWorld's live target, with
     // a tick to spare); one playing or played is kept, so nothing jumps mid-chunk. The page's clock is left as it was.
+    // #8093: by the shortest delay, also where the page follows a longer one: just after a raise its clock is still ahead.
     if (this.stale.size) {
       const t = this.view.takes, playing = t.serverTick + Math.min(2, Math.max(0, (performance.now() - t.receivedAt) / 1000)) / (TICK_US / 1e6) - t.playDelay + 1;
       let remade = false;
@@ -918,7 +896,7 @@ export class V2Bridge {
       // the newest climb before the cut still says which holds a body standing at the top holds
       if (t.holdClimbs) { let c = 0; while (c + 1 < t.holdClimbs.length && t.holdClimbs[c + 1].start < cut) c++; if (c) t.holdClimbs.splice(0, c); }
     }
-    this.take({ serverTick: end, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick), receivedAt: performance.now(), playDelay: PLAY_DELAY });
+    this.take({ serverTick: end, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick), receivedAt: performance.now(), playDelay: PLAY_DELAY, ...(this.view.follow ? { follow: this.view.follow } : {}), ...(quiet ? { quiet } : {}) });
   }
 
   private take(takes: V2View['takes']): void { this.view.takes = takes; this.onTakes?.(takes); }
@@ -1005,7 +983,6 @@ export class V2Bridge {
 }
 
 /** A body's name as the page lists it: its public name, else `Soul <n>` until the name is known. */
-const nameOf = (id: string, n: NodeRec) => n.name ?? `Soul ${id.split('.').pop()}`;
 
 /** The take entity id of a v2 body node (`<scope>.<counter>`). */
 export const entityOf = (id: string) => `v2_${id.replace(/[^0-9a-z]/gi, '_')}`;

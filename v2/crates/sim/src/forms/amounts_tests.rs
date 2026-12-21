@@ -145,6 +145,13 @@ fn id(n: u64) -> Id {
     Id::new(FIXTURE_SCOPE_A, n).expect("an id")
 }
 
+/// The first hand of [`family`] (slot 1).
+fn first_hand() -> crate::slots::hands::Hand {
+    let h = crate::slots::hands::hands(&family()).remove(0);
+    assert_eq!(h.slot, 1, "the family's first hand");
+    h
+}
+
 /// The fixtures' two-handed family.
 fn family() -> Family {
     let v = decode(&fixture_bytes(FAMILIES).expect("bytes"))
@@ -162,9 +169,20 @@ fn family() -> Family {
 /// The kind loaded by K3 (its forms set aside: K3 reads forms in its own numbered form), with its capacity, and its
 /// `namespace:name`.
 fn kind() -> (Kinds, String) {
+    kind_held_in(None)
+}
+
+/// [`kind`], held as its entry's `motion` says when `how` is given (#8899: `two_hands`).
+fn kind_held_in(how: Option<&str>) -> (Kinds, String) {
     let mut v = parse(ENTRY).expect("JSON");
     if let json::Value::Obj(o) = &mut v {
         o.retain(|(k, _)| k != "forms");
+        if let Some(how) = how {
+            o.push((
+                "motion".into(),
+                parse(&format!(r#"{{"how": "{how}"}}"#)).expect("JSON"),
+            ));
+        }
     }
     let text = entry_to_kind(&v.to_json()).expect("numbered");
     let mut kinds = Kinds::default();
@@ -213,8 +231,9 @@ struct Near {
 }
 
 impl Geometry for Near {
-    fn within_reach(&self, _: Id, node: Id) -> Option<bool> {
-        self.beyond.map(|far| far != node)
+    fn reach_gap(&self, _: Id, node: Id) -> Option<(i64, i64)> {
+        self.beyond
+            .map(|far| (if far == node { 1_500_001 } else { 1_500_000 }, 1_500_000))
     }
     fn ask(&self, _: Id, q: &Ask) -> Option<Answer> {
         match q {
@@ -1827,6 +1846,7 @@ fn e5_transfer(at: usize, form: &str, args: &[(&str, u64)]) -> Result<Vec<E5Set>
         within_reach: &|_| None,
         body_place: &|_, _| false,
         kinds: &BTreeMap::new(),
+        rules: &crate::forms::amounts::NO_RULES,
     }
     .entries(&mut Minter::new(Scope([0xe5; 16])), &effects[0])
     .map_err(|r| r.name)?;
@@ -1906,6 +1926,7 @@ fn e5_a_transfer_between_kinds_that_number_the_field_differently_moves_the_amoun
         within_reach: &|_| None,
         body_place: &|_, _| false,
         kinds: &BTreeMap::new(),
+        rules: &crate::forms::amounts::NO_RULES,
     }
     .entries(&mut Minter::new(Scope([0xe5; 16])), &effects[0])
     .expect("the transfer is not refused");
@@ -2065,7 +2086,7 @@ fn a_make_at_a_stocked_container_carries_the_top_row_of_its_pile() {
             header: None,
             body: id(2),
             soul: id(2),
-            hands: &[1],
+            hands: &[first_hand()],
             controller: &crate::controller::Controller::new(),
             node,
             reserved: &reserved,
@@ -2076,6 +2097,7 @@ fn a_make_at_a_stocked_container_carries_the_top_row_of_its_pile() {
             within_reach: &|_| None,
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
         }
         .entries(
             &mut Minter::new(Scope([0x48; 16])),
@@ -2173,7 +2195,7 @@ fn a_made_thing_has_its_kinds_timed_fields_set_at_the_make() {
             header: None,
             body: id(2),
             soul: id(2),
-            hands: &[1],
+            hands: &[first_hand()],
             controller: &crate::controller::Controller::new(),
             node,
             reserved: &reserved,
@@ -2184,6 +2206,7 @@ fn a_made_thing_has_its_kinds_timed_fields_set_at_the_make() {
             within_reach: &|_| None,
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
         }
         .entries(
             &mut Minter::new(Scope([0x63; 16])),
@@ -2306,7 +2329,7 @@ fn a_transfer_lands_in_a_timed_field_in_a_finer_unit() {
             header: None,
             body: id(2),
             soul: id(2),
-            hands: &[1],
+            hands: &[first_hand()],
             controller: &crate::controller::Controller::new(),
             node: id(from),
             reserved: &reserved,
@@ -2317,6 +2340,7 @@ fn a_transfer_lands_in_a_timed_field_in_a_finer_unit() {
             within_reach: &|_| None,
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
         }
         .entries(
             &mut Minter::new(Scope([0x63; 16])),
@@ -2369,7 +2393,7 @@ fn a_transfer_lands_in_a_timed_field_in_a_finer_unit() {
 }
 
 /// #7235: a put of a thing the body does not hold takes one standing loose on the body's ground only within the form's
-/// reach of where the body stands at the put. One out of reach (on the same ground, but far) is refused `not-held` by
+/// reach of where the body stands at the put. One out of reach (on the same ground, but far) is refused `out-of-reach` by
 /// name and stays where it stands, never put in from afar; one within reach is put.
 #[test]
 fn i7235_a_loose_thing_is_put_only_from_within_reach() {
@@ -2411,7 +2435,7 @@ fn i7235_a_loose_thing_is_put_only_from_within_reach() {
         "#7235 put of a loose thing out of reach: {how}; it stands at {:?}",
         at(&b, far)
     );
-    assert_eq!(how, "not-held");
+    assert_eq!(how, "out-of-reach");
     assert_eq!(at(&b, far), (Some(id(1)), None), "not moved from afar");
     let how = put(&mut b, near, 2);
     println!(
@@ -2665,10 +2689,10 @@ fn i7820_body_owned_takes_reserve_the_pending_argument() {
 
 /// #8219: a remove of what the actor holds of a kind (`{"held": <kind>}`, the kind by its plain name as an entry writes
 /// it) takes every one of that kind in the actor's own hands, and nothing else: not one lying loose, not one another
-/// body holds. Holding none, it is done and writes nothing, never refused (a leave that lays a tool down stays always
-/// accepted). The thing here is a vessel, not a card.
+/// body holds. Holding none, it is refused `not-held` and writes nothing (#8880): an effect that cannot happen says why.
+/// A leave holding none is still done (`i8854_...`). The thing here is a vessel, not a card.
 #[test]
-fn i8219_remove_held_takes_its_own_and_holding_none_changes_nothing() {
+fn i8219_remove_held_takes_its_own_and_holding_none_is_refused() {
     let mut b = Bench::new(2, 1, &[0]);
     let entry = b.entry.clone();
     let (body, other, loose) = (id(2), id(3), id(100));
@@ -2706,10 +2730,10 @@ fn i8219_remove_held_takes_its_own_and_holding_none_changes_nothing() {
             .map(|n| n.id())
             .collect()
     };
-    // Holding none: done, nothing removed.
+    // Holding none: refused by name, nothing removed.
     assert_eq!(
         run(&mut b, body, "put_held_away"),
-        ("done".to_owned(), vec![])
+        ("not-held".to_owned(), vec![])
     );
     // Two in its own hands, one in the other body's, one loose.
     for who in [body, body, other] {
@@ -2727,10 +2751,10 @@ fn i8219_remove_held_takes_its_own_and_holding_none_changes_nothing() {
     assert_eq!(held(&b, body), vec![]);
     assert_eq!(held(&b, other).len(), 1, "another body's is not taken");
     assert!(b.tree.handle(loose).is_some(), "nor one lying loose");
-    // Again, holding none: done, nothing removed.
+    // Again, holding none: refused, nothing removed.
     assert_eq!(
         run(&mut b, body, "put_held_away"),
-        ("done".to_owned(), vec![])
+        ("not-held".to_owned(), vec![])
     );
     // A target that is not a kind's name is refused when the form binds.
     let bad = parse(
@@ -2746,6 +2770,184 @@ fn i8219_remove_held_takes_its_own_and_holding_none_changes_nothing() {
             .name,
         "step-malformed"
     );
+}
+
+/// #8854: an amount moved out of what the actor holds of a kind (`"from": {"held": <kind>}`), here the grams in vessels,
+/// nothing of a game. Two held count as one amount, drawn in order of their ids; another body's and one lying loose are
+/// not touched. An ordinary form is refused when none is held or when there is no room, with no amount written; a leave
+/// (it takes the actor out of its one role) moves what fits, never over the node's most, in one part with the removal of
+/// each held thing it emptied; one that still holds some is kept, and with none held it is done and moves nothing.
+#[test]
+fn i8854_an_amount_out_of_what_the_actor_holds_moves_whole_or_not_at_all_and_never_stops_a_leave() {
+    let mut b = Bench::new(2, 2, &[900, 5]);
+    let held = r#"{"change":"transfer","field":"amount","from":{"held":"f4:vessel"},"into":"this","amount":N,"event":"gave_back"}"#;
+    let text = b.entry.to_json().replacen(
+        r#""forms":{"#,
+        &format!(
+            r#""roles":{{"user":{{"need":"optional"}}}},"forms":{{"give_back":{{"who":"anyone","steps":[{{"step":"wait","us":50000}}],"effects":[{}]}},"go":{{"who":"anyone","steps":[{{"step":"wait","us":50000}}],"effects":[{{"change":"unlink","link":"user","from":"actor","event":"left"}},{},{{"change":"remove","what":{{"held":"f4:vessel"}},"event":"put_away"}}]}},"#,
+            held.replace('N', "90"),
+            held.replace('N', "1000"),
+        ),
+        1,
+    );
+    let entry = parse(&text).expect("JSON");
+    let (body, other, node, loose) = (id(2), id(3), id(100), id(101));
+    let mut n = 0;
+    let mut run = |b: &mut Bench, who: Id, form: &str| {
+        n += 1;
+        assert!(matches!(
+            b.ask(&entry, who, node, form, None, intent(who, n)),
+            Ok(Asked::Started(_))
+        ));
+        let mut parts = Vec::new();
+        while !b.p.forms.is_empty() {
+            b.tick();
+            let part: Vec<Change> = b
+                .flush()
+                .0
+                .iter()
+                .flat_map(Effect::changes)
+                .map(|c| c.change.clone())
+                .collect();
+            // The link that says who is at the thing while a form runs comes and goes; all else is counted.
+            if !part
+                .iter()
+                .all(|c| matches!(c, Change::Link { .. } | Change::Unlink { .. }))
+            {
+                parts.push(part);
+            }
+        }
+        (
+            b.p.forms
+                .ended
+                .pop()
+                .expect("ended")
+                .how
+                .as_str()
+                .to_owned(),
+            parts,
+        )
+    };
+    let all = |b: &Bench| b.things().values().sum::<i64>();
+
+    // None held: the ordinary form is refused by name and writes nothing; the leave is done and moves nothing.
+    let was = b.things();
+    let (how, parts) = run(&mut b, body, "give_back");
+    assert_eq!((how.as_str(), &parts[..]), ("not-held", &[][..]));
+    let (how, parts) = run(&mut b, body, "go");
+    assert_eq!((how.as_str(), &parts[..]), ("done", &[][..]));
+    assert_eq!(b.things(), was);
+
+    // Two in its own hands (70 and 40), one in another body's (30).
+    for (who, amount) in [(body, 70), (body, 40), (other, 30)] {
+        let was: Vec<Id> = b.things().into_keys().collect();
+        assert_eq!(run(&mut b, who, "make_held").0, "done");
+        let made = b.things().into_keys().find(|t| !was.contains(t)).unwrap();
+        b.commit(vec![world_set(made, amount)]);
+    }
+    let things = b.things();
+    let made: Vec<Id> = things
+        .keys()
+        .copied()
+        .filter(|t| ![node, loose].contains(t))
+        .collect();
+    let (first, second) = (made[0], made[1]);
+    assert_eq!((things[&first], things[&second]), (70, 40));
+    let total = all(&b);
+
+    // 90 of the 110: all of the first by id, then the second's.
+    assert_eq!(run(&mut b, body, "give_back").0, "done");
+    let now = b.things();
+    assert_eq!((now[&node], now[&first], now[&second]), (990, 0, 20));
+    assert_eq!((now[&loose], now[&made[2]], all(&b)), (5, 30, total));
+
+    // 20 held, room for 10: refused whole, nothing written.
+    let (how, parts) = run(&mut b, body, "give_back");
+    assert_eq!((how.as_str(), &parts[..]), ("no-room", &[][..]));
+    assert_eq!(b.things(), now);
+
+    // The leave takes the 10 that fit, never over the most, and removes the empty one in the same part; the one that
+    // still holds 10 is kept.
+    let (how, parts) = run(&mut b, body, "go");
+    assert_eq!((how.as_str(), parts.len()), ("done", 1), "{parts:?}");
+    let gone = |t: Id| {
+        parts[0]
+            .iter()
+            .any(|c| matches!(c, Change::Remove { node } if *node == t))
+    };
+    assert!(gone(first) && !gone(second), "{parts:?}");
+    let now = b.things();
+    assert_eq!(
+        (now[&node], now[&loose], now[&second], now[&made[2]]),
+        (1000, 5, 10, 30)
+    );
+    assert_eq!((now.len(), all(&b)), (4, total));
+}
+
+/// #8854: a leave deletes nothing it could not move. Two full stores, each dealing 5 to whoever sits and taking back
+/// what its leaver holds. A body sits at one, puts its 5 down, leaves, picks them up, sits at the other and leaves it,
+/// over and over: the other has no room for them, so they stay in its hand. The sum over both and all that is held is
+/// the same after every part, neither runs empty, and at the end all of it can be given back.
+#[test]
+fn i8854_between_two_stores_nothing_is_lost_and_neither_runs_empty() {
+    let mut b = Bench::new(1, 2, &[1000]);
+    let wait = r#""who":"anyone","steps":[{"step":"wait","us":50000}]"#;
+    let back = r#"{"change":"transfer","field":"amount","from":{"held":"f4:vessel"},"into":"this","amount":1000,"event":"gave_back"},{"change":"remove","what":{"held":"f4:vessel"},"event":"put_away"}"#;
+    let text = b.entry.to_json().replacen(
+        r#""forms":{"#,
+        &format!(
+            r#""roles":{{"user":{{"need":"optional"}}}},"forms":{{"sit":{{{wait},"effects":[{{"change":"link","link":"user","from":"actor","event":"sat"}},{{"change":"set","field":"amount","by":-5,"event":"dealt"}},{{"change":"create","kind":"{}","into":"actor_hand","set":[{{"field":"amount","to":5}}],"event":"was_dealt"}}]}},"go":{{{wait},"effects":[{{"change":"unlink","link":"user","from":"actor","event":"left"}},{back}]}},"give_back":{{{wait},"effects":[{back}]}},"#,
+            b.full
+        ),
+        1,
+    );
+    let entry = parse(&text).expect("JSON");
+    let (body, near, far) = (id(2), id(100), id(101));
+    let mut n = 0;
+    let mut run = |b: &mut Bench, node: Id, form: &str, what: Option<Id>| {
+        n += 1;
+        assert!(
+            matches!(
+                b.ask(&entry, body, node, form, what, intent(body, n)),
+                Ok(Asked::Started(_))
+            ),
+            "{form}"
+        );
+        while !b.p.forms.is_empty() {
+            b.tick();
+            b.flush();
+            assert_eq!(b.things().values().sum::<i64>(), 2000, "{form}");
+        }
+        let how = b.p.forms.ended.pop().expect("ended").how;
+        assert_eq!(how.as_str(), "done", "{form}");
+    };
+    let held = |b: &Bench| -> Vec<Id> {
+        let h = b.tree.handle(body).expect("the body");
+        let mut all: Vec<Id> = b
+            .tree
+            .children(h)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|c| b.tree.node(*c))
+            .map(|n| n.id())
+            .collect();
+        all.sort();
+        all
+    };
+    for trip in 0..4 {
+        run(&mut b, far, "sit", None);
+        let down = held(&b)[0];
+        run(&mut b, far, "put", Some(down));
+        run(&mut b, far, "go", None);
+        run(&mut b, down, "take", None);
+        run(&mut b, near, "sit", None);
+        run(&mut b, near, "go", None);
+        let now = b.things();
+        assert_eq!((now[&near], now[&far]), (1000, 995), "trip {trip}");
+        assert_eq!(held(&b).len(), 1, "trip {trip}: what did not fit is held");
+    }
+    run(&mut b, far, "give_back", None);
+    assert_eq!(b.things(), BTreeMap::from([(near, 1000), (far, 1000)]));
 }
 
 /// The world's own removal of `node`, as one entry.
@@ -2850,6 +3052,7 @@ fn i8632_each_effect_names_a_thing_gone_by_its_kind_or_says_it_never_was() {
             within_reach: &|_| None,
             body_place: &|_, _| false,
             kinds: kept,
+            rules: &crate::forms::amounts::NO_RULES,
         };
         let r = match ask {
             Ask::Effect(e) => cx.entries(&mut Minter::new(Scope([0xe5; 16])), &e),
@@ -2910,7 +3113,7 @@ fn i8632_each_effect_names_a_thing_gone_by_its_kind_or_says_it_never_was() {
 
     // Never there and nothing kept: the short id, and the words say so.
     let unknown = format!(
-        "{} is not in the world (gone since it was seen, or never was); next: find one like it, then ask again",
+        "{} is not in the world as you see it (gone since it was seen, out of sight, or never was); next: find one like it, then ask again",
         show(never)
     );
     assert_eq!(
@@ -2970,6 +3173,7 @@ fn i8725_a_removal_of_a_thing_in_use_is_refused_wherever_it_is_held() {
             within_reach: &|_| None,
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
         };
         cx.entries(&mut Minter::new(Scope([0xe5; 16])), &effect)
             .map(|out| out.len())
@@ -2984,4 +3188,91 @@ fn i8725_a_removal_of_a_thing_in_use_is_refused_wherever_it_is_held() {
     let why = remove(parked, &[(parked, user)]).expect_err("in use");
     assert_eq!(why.name, crate::slots::THING_IN_USE, "{}", why.detail);
     assert_eq!(remove(a, &[(a, user)]).expect("the parked one is free"), 1);
+}
+
+/// #8899: a thing made into a hand is put there by the one rule of free hands (`slots::hands::free_hands`). The kind is
+/// two-handed: the first made fills both of the body's hands, so the second is refused `hands-full`, where before it was
+/// made into the other hand, its slot being empty.
+#[test]
+fn i8899_a_two_handed_thing_made_into_the_hand_fills_both() {
+    let mut b = Bench::new(1, 1, &[0]);
+    let (kinds, _) = kind_held_in(Some("two_hands"));
+    b.kinds = kinds;
+    b.restart(Forms::new());
+    let entry = b.entry.clone();
+    let (body, thing) = (id(2), id(100));
+    let mut n = 0;
+    let mut run = |b: &mut Bench| {
+        n += 1;
+        assert!(matches!(
+            b.ask(&entry, body, thing, "make_held", None, intent(body, n)),
+            Ok(Asked::Started(_))
+        ));
+        let mut made = Vec::new();
+        while !b.p.forms.is_empty() {
+            b.tick();
+            made.extend(b.flush().0.iter().flat_map(Effect::changes).filter_map(
+                |c| match &c.change {
+                    Change::Create { node, pose, .. } => Some((*node, pose.frame)),
+                    _ => None,
+                },
+            ));
+        }
+        let e = b.p.forms.ended.pop().expect("ended");
+        (e.how.as_str().to_owned(), made)
+    };
+    let (how, made) = run(&mut b);
+    println!("#8899 a two-handed thing made into the hand: {how}, {made:?}");
+    assert_eq!(how, "done");
+    assert_eq!(
+        made.iter().map(|m| m.1).collect::<Vec<_>>(),
+        vec![Frame {
+            node: body,
+            slot: Some(1)
+        }]
+    );
+    let (how, made) = run(&mut b);
+    println!("#8899 another, its hands full: {how}, {made:?}");
+    assert_eq!((how.as_str(), made.len()), ("hands-full", 0));
+}
+
+/// #8899 (R86): a form that makes two things of a two-handed kind into the hand: the first fills both hands, so the
+/// second finds none, though it is asked in the same run, its first not yet in the tick's tree. The form is refused
+/// `hands-full` and nothing of it is made. Before, the kind's pin differed from the forms' rules', the make asked one
+/// hand, and the first made counted one: both were made, one in each hand.
+#[test]
+fn i8899_two_two_handed_things_made_into_the_hand_in_one_form_are_refused() {
+    let mut b = Bench::new(1, 1, &[0]);
+    let (kinds, _) = kind_held_in(Some("two_hands"));
+    b.kinds = kinds;
+    b.restart(Forms::new());
+    let two = r#""make_two": { "who": "anyone", "steps": [{ "step": "wait", "us": 50000 }],
+      "effects": [{ "change": "create", "kind": "KIND", "into": "actor_hand", "event": "made" },
+                  { "change": "create", "kind": "KIND", "into": "actor_hand", "event": "made" }] },
+    "make_set":"#;
+    let text = ENTRY.replace("\"make_set\":", two);
+    assert_ne!(text, ENTRY, "the form added");
+    let entry = parse(&text.replace("KIND", &b.full)).expect("JSON");
+    let (body, thing) = (id(2), id(100));
+    assert!(matches!(
+        b.ask(&entry, body, thing, "make_two", None, intent(body, 1)),
+        Ok(Asked::Started(_))
+    ));
+    let mut made = 0;
+    while !b.p.forms.is_empty() {
+        b.tick();
+        made += b
+            .flush()
+            .0
+            .iter()
+            .flat_map(Effect::changes)
+            .filter(|c| matches!(c.change, Change::Create { .. }))
+            .count();
+    }
+    let how = b.p.forms.ended.pop().expect("ended").how;
+    println!(
+        "#8899 two two-handed things made into the hand in one form: {}, {made} made",
+        how.as_str()
+    );
+    assert_eq!((how.as_str(), made), ("hands-full", 0));
 }

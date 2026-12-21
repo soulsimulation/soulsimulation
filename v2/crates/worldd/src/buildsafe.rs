@@ -595,7 +595,7 @@ pub fn bounds_clear(
 ) -> Result<(), replica::edit::Refused> {
     use replica::edit::{Op, Ref, Unsafe};
     use replica::encode::Value;
-    use sim::ground::scene::{slot_point, xform_to};
+    use sim::ground::scene::xform_to;
     let bounds = |entry: &str| -> Option<[i64; 3]> {
         let b = entries
             .get(entry)?
@@ -674,13 +674,11 @@ pub fn bounds_clear(
     let feet: Vec<(&Who, Vec3)> = souls
         .iter()
         .filter_map(|w| {
-            let h = tree.handle(w.pose.frame.node)?;
-            let base = match w.pose.frame.slot {
-                Some(n) => slot_point(tree, h, n)?,
-                None => Vec3::ZERO,
-            };
-            let p = base.plus(w.pose.position).ok()?;
-            Some((w, xform_to(tree, h, gh).ok()?.point(p).ok()?))
+            let (node, p) = body_at(tree, w)?;
+            Some((
+                w,
+                xform_to(tree, tree.handle(node)?, gh).ok()?.point(p).ok()?,
+            ))
         })
         .collect();
     for (i, node, [w, h, d], skips) in bounded {
@@ -719,6 +717,7 @@ pub fn bounds_clear(
                         at: who.pose.position,
                         thing: None,
                         slot: None,
+                        place_unknown: false,
                     };
                     return Err(replica::edit::Refused {
                         op: Some(i),
@@ -754,6 +753,7 @@ pub fn bounds_clear(
                     at: who.pose.position,
                     thing: None,
                     slot: None,
+                    place_unknown: false,
                 };
                 return Err(replica::edit::Refused {
                     op: Some(i),
@@ -1301,7 +1301,8 @@ impl Moving {
 /// than one: a change replaces it.
 type CreatorReader = std::sync::Arc<dyn Fn() -> Option<Id> + Send + Sync>;
 #[derive(Default)]
-pub struct Creator(Mutex<Option<Id>>, Option<CreatorReader>);
+/// The last value read (`None` before the first read), and how to read it now.
+pub struct Creator(Mutex<Option<Option<Id>>>, Option<CreatorReader>);
 
 impl std::fmt::Debug for Creator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1311,26 +1312,34 @@ impl std::fmt::Debug for Creator {
 
 impl Creator {
     pub fn new(creator: Option<Id>) -> Creator {
-        Creator(Mutex::new(creator), None)
+        Creator(Mutex::new(Some(creator)), None)
     }
 
-    /// An existing off-clock admission reads the current authority, failing closed when unavailable.
-    pub fn with_reader(creator: Option<Id>, read: CreatorReader) -> Creator {
-        Creator(Mutex::new(creator), Some(read))
+    /// An existing off-clock admission reads the current authority, failing closed when unavailable. `first` is the
+    /// start's read, `None` when the store did not answer it.
+    pub fn with_reader(first: Option<Option<Id>>, read: CreatorReader) -> Creator {
+        Creator(Mutex::new(first), Some(read))
     }
 
-    /// The creator now. No call is made from the clock thread.
+    /// The creator as last read, or `None` when no read was answered yet: no store call, so the clock thread may ask.
+    /// A thread of its own reads it again each 30 s (`serve.rs` `CREATOR_EVERY`), so for that long after a hand-over, or
+    /// until the store answers again, it may be the one before: a question that writes nothing accepts that (#8862).
+    pub fn known(&self) -> Option<Option<Id>> {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The creator now, read from the store: never called from the clock thread.
     pub fn get(&self) -> Option<Id> {
         match &self.1 {
             Some(read) => read(),
-            None => *self.0.lock().unwrap_or_else(|e| e.into_inner()),
+            None => self.known().flatten(),
         }
     }
 
     /// Replaces the creator; whether it changed.
     pub fn set(&self, creator: Option<Id>) -> bool {
         let mut c = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        std::mem::replace(&mut *c, creator) != creator
+        c.replace(creator).flatten() != creator
     }
 }
 
@@ -1465,6 +1474,25 @@ impl TownCopy {
         self.built.as_mut().and_then(|(_, _, t)| t.as_mut())
     }
 }
+/// #8844: where a Soul's body is, as a node and a point in its frame: its pose's place; in a slot, the slot's point its
+/// thing lists, else where the world's seats hold it ([`Who::rise`]: its seat's point as the thing's entry gives it, on
+/// its floor). None when neither says: BUILDSAFE ([`sim::edit::safety`]) refuses a box near such a body, so it is never
+/// passed over.
+pub fn body_at(tree: &replica::tree::Tree, w: &Who) -> Option<(Id, Vec3)> {
+    let frame = w.pose.frame;
+    let Some(slot) = frame.slot else {
+        return Some((frame.node, w.pose.position));
+    };
+    if let Some(p) = tree
+        .handle(frame.node)
+        .and_then(|h| sim::ground::scene::slot_point(tree, h, slot))
+    {
+        return Some((frame.node, p.plus(w.pose.position).ok()?));
+    }
+    let here = &w.rise.as_ref()?.here;
+    (here.thing == frame.node).then_some((here.floor, here.point))
+}
+
 /// Clock thread: each body the controller holds, as G2 judges it: where it stands, sits or lies, the link it is being
 /// carried across, and, while it walks, again standing at the next corner of its line.
 pub fn moving(bodies: &Bodies) -> Vec<Who> {
@@ -1542,11 +1570,17 @@ mod w16_authority_tests {
         let b = Id::new(replica::ids::Scope([2; 16]), 0).unwrap();
         let current = Arc::new(Mutex::new(Some(a)));
         let read = current.clone();
-        let creator = Creator::with_reader(Some(a), Arc::new(move || *read.lock().unwrap()));
+        let creator = Creator::with_reader(None, Arc::new(move || *read.lock().unwrap()));
+        assert_eq!(creator.known(), None, "no read answered yet");
         assert_eq!(creator.get(), Some(a));
         *current.lock().unwrap() = None;
-        creator.set(Some(a));
+        assert!(creator.set(Some(a)));
         assert_eq!(creator.get(), None);
+        assert_eq!(
+            creator.known(),
+            Some(Some(a)),
+            "the last one read, not a read"
+        );
         *current.lock().unwrap() = Some(b);
         assert_eq!(creator.get(), Some(b));
         let standalone = Creator::new(Some(a));

@@ -6,6 +6,190 @@ Souls is in alpha, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/soulsimulation/issues/1500) has the full map.
 
+## 0.196 (2026-12-20)
+
+### Features
+
+- Place a joined build's plan and parts in one creator scene, and rehearse the build locally with four ordinary client joins.
+- Creators can define joining parts and plans while a world runs. Crews can use them immediately. The world refuses a malformed joint before saving the definition.
+- A shared Soul link's card now names the Soul: "Avery in Eden" instead of "A Soul in Eden".
+- At the card table each player now holds a real hand of cards: sitting in deals five into a free hand, and leaving gives the hand back to the table.
+- A world now answers a creator's check-only edit: the same batch, judged by every rule an edit meets, answered as its commit would be, with nothing written, so God Mode's `free` can give only spots the world will take.
+- At a shared meal the bread is a real roll passed hand to hand: the cook lays it out at the head of the table, a diner takes it into its hand and sets it down beyond it, and its neighbour takes it from there. The meal's end leaves it where it is.
+- At a shared meal each diner's hand goes to its own bowl: the world gives the eating move the bowl of the diner's place, and the page draws the hand there.
+- At a shared meal each diner has a place of the table's own, with its own bowl in front of it. The table has a bench along each side, and a diner walks to the back of its place and sits down forward, never through the table.
+- A kind's entry can say it is ground cover, plants grown over an outline or ground laid on one, and which ground palettes it lays; the world checks it and publishes it with the kind, and Eden's meadows, woods, reeds, orchards, lawns, ground paint, rock fields and patches say so.
+- The page grows ground cover where a kind says it is cover (its entry's ground), and reads def tags only for kinds that say nothing.
+- Creators can generate adjacent deck-bay plans that admit a joined build activity.
+- The entry check (`node tools/entry/check.mjs`) refuses a kind with a place a hand puts at or takes from that no stand point or seat reaches, or with put or take forms and no stand point or seat, by the rule the world applies at run time.
+- The world radio has a new piece, Disco: a four-minute disco set at one steady tempo that builds, breaks down, builds again and ends on one big ringing chord.
+- Four Souls can each join once to carry and fit the parts of a timber shade or a single deck bay.
+- The home page and the New Soul dialog say, below the line for your agent, that Souls needs Node 22.18 or newer (nodejs.org).
+
+### Fixes
+
+- A god edit that would leave a Soul held in a place (a dance floor, a stall's stand, a seat or a bed) no way to rise from it is refused by name, naming the Soul and the place.
+- God Mode no longer sits at "Checking whether your agent is connected" on a world just made or opened again. It now knows sooner, and if the world has not said within five seconds it says so and gives you the line for your agent.
+- Your Soul's card stays yours when the account service is slow or away for a moment, and comes back by itself.
+- A walking Soul freezes less often: the page draws each new half second of the world as soon as it has it, where it could wait up to 0.2 s.
+- Walking Souls no longer freeze about once a second for a viewer behind the CDN: the page asks for each half second of the world when it is due, where it used to wait to be told of it, two or three at a time.
+- On a busy disk the world's picture no longer stands still for many seconds after a quiet spell: the notes that nothing has moved no longer queue up ahead of the next movement.
+- On a connection that brings a world's motion unevenly, the picture plays up to a third of a second further behind and stands still less than half as often. After a few good minutes it is back; on an even connection nothing changes.
+- The picture no longer stands still for about a second every two minutes, each time a world's stream goes on to a new generation: the page learns of it just before the next half second of motion is due, with about a quarter of the requests.
+- Floating carriers now hold a load at the crew’s shared hand height and set it down on the surface beneath them. A walking pair keeps its usual grip height.
+- A builder who has moved away to hold a seated part now frees the old pickup spot, so another worker can use it while the first part stays supported.
+- Builders now free a pickup spot once they follow a carried part away. Wider builders can stand clear when raising or holding a frame. If someone cannot reach a working place, the build names the worker and the place to clear.
+- A refused act now names the act that would make it possible when only a player, a side or another link may do it (stop the tune, score on your side), and says when what it would do is already so (the door is already unlocked).
+- The world's refusal of an act whose state it changes itself over time (a ride under way, a plant growing, a counter waiting to restock) now says what changes it and in how many seconds, with the wait as its next step when waiting meets the need. A plant that will dry out before it grows is said to lack water, with no wait.
+- An act refused because the thing it needs is missing (a letter to post, a cup to pour into) now says what it looked for, where, and what to do next.
+- The café's croissants, pies, bread loaves and cups of coffee can be taken, and a boat's steering refusal names the seat to sit in.
+- A Soul that walks to a garden bed, a meadow or a pitch can now work its soil, flowers or centre spot, and an act refused for being out of reach says where to stand to reach it.
+- On a steep slope, the place to stand that a refused act names is now one the act works from wherever the walk there ends.
+- A Soul refused for an act's need is told why in words, with the next step, not a need number and code.
+- Taking a building away no longer leaves a neighbour's step onto the ground missing or a few millimetres off until the next whole rebuild.
+- The site operator can now take a world made with New world off the public list; it stays open at its address.
+- Grass and flowers no longer grow through a floor that lies on the ground, such as the dance floor's tiles.
+- A guitar is held across the body in both hands, and two Souls of different heights meet in a fist bump, handshake or high five instead of stopping short.
+- The drummer, the pianist and the card players sit facing their instrument or table, not away from it.
+- A world's day and night follow its own clock: a world started on another calendar takes its configured one, so Mars College is no longer dark in its morning.
+- The bookbinding and leatherworking benches, the papermaking station, the bench vice, indexing head, locking fence and telescopic trestle draw in a world, with their moving parts.
+- Each world is lit by its own time zone: a world made in Los Angeles or Lisbon has its day and night there, from its next start.
+- God Mode stays open while your agent builds what you asked for, so you see its command reach Done; the camera still flies to the build behind it.
+- Picking Eden's wildflowers works again: the pick is done and the meadow has one bloom fewer, where it was refused.
+- A world now says in its log which of its entries it could not read the fields of, and why; before, it left them out without a word.
+- A walk past a building open on its sides (Eden's commons pavilion) no longer stops at its edge and ends `walk.blocked`: from Eden's commons lawn a Soul now reaches the fire circle's benches and the seats beyond.
+- An act sent with several alternatives goes on to the next when the way to the first is blocked, and when all fail it says which were tried and why.
+- A crew placing a part now gets its answer when the part is fitted or refused. If the caller cancels or the request expires first, the crew keeps the part and brings it back.
+- A refused act no longer suggests a fix that would take another Soul off the thing, such as packing up two other Souls' game or clearing everyone's interest in an event. The act itself is still allowed. Nor does it suggest leaving a place the refused act needs, such as walking out on an opponent to begin a game, and it prefers a fix that keeps the act's other needs met. Asking to begin a game the other player has already begun now says it is already so.
+- A world whose ground look came with its original scene, such as desert, keeps it on the page instead of turning to green grass.
+- At a card table, a player whose card is on top who leaves before taking the pile passes it to the next player, so the round can still be won and a new one dealt.
+- A Soul that leaves a thing without its leave act (walking off, standing up by another act, going away or being retired) is left as that leave would leave it: a card table takes back the hand it dealt, and its turn and the card on top go to the next player, so the others can finish the round.
+- When an event ends, everyone held at its place is let out, a dance's DJ included: a leave is always accepted, and the music stops when the DJ goes. A Soul the world could not let out is told so.
+- Souls walk around the braces of newly placed standing rack frames. When the last low beam would close the bay, both carriers work from outside. Existing frames keep their recorded geometry.
+- A builder who had to stop beside an occupied working place can now walk to it when it clears, without leaving and joining again.
+- An act still open when its world stopped, sent again by the gateway after the restart, is now taken as the same act. What it had already done is not done a second time, and it gets the answer it would have had. Before, it got a new id, and an effect already in the log could happen twice.
+- A chess player can always leave the table: leaving mid-game abandons the game, and an event's end lets both players out.
+- God Mode no longer says your agent is connected because you pressed Rain, Undo or Place, or opened a second tab. Only your agent counts, so the line to connect it stays until it really is.
+- A Soul that takes a thing or puts one down is drawn reaching for it: the hand goes to the thing where it rests, and at a put it carries the thing to where the world sets it. The thing never disappears on the way: it leaves its place and lands in its new one on the same frame the hand takes or lets go of it.
+- A Soul can no longer put or take at a place out of arm reach of where it stands; it walks to the stand point that reaches it, or is refused `place-out-of-reach`.
+- Souls walking to their places in a group leave room for one another, even when they differ in size.
+- Souls take account of the ground under their feet and their own height before walking under low ceilings.
+- A world takes connections without first waiting for its public stream to be written, so a slow disk no longer holds its start for up to 10 s more. A page opened in that moment waits for the stream instead of showing an error.
+- Carriers can steer round a person standing in the way. A crew waits when its next step would bring a carrier or the load into another person, and a lift resumes at its usual pace when the way clears.
+- In new Mars worlds the projector table in Chiba's hall no longer stands across the foot of the stair up the audience tiers.
+- Workers stop fitting a part when someone enters its path and return to a safe position when the way clears.
+- Walkers go around a stationary crew and its load when there is room on the same level.
+- Before a crew turns a load, the world checks that both the carriers and the turning load have room to pass anyone standing nearby.
+- A standing holder can round the end to leave room for the next connection while keeping a secure grip.
+- Keep a tall part within carrying height when its grips are above the point that attaches it to the crew.
+- A hand that holds a thing reaches from where it holds it at a put and comes back there at a take, instead of dropping the arm and the thing to the side.
+- An assembly now shows which parts depend on each other as soon as a worker takes or releases a supporting hold.
+- When a load blocks a crossing, walkers can turn back safely and follow a new destination once the way back is clear.
+- Two carriers can lift a long load by holds on its opposite sides: it goes straight up where it lies and is carried as they hold it, without being turned through them.
+- Two carriers lifting a load by its sides are stopped by anything lying on it or just above it, and a refused lift or turn suggests only what they can do.
+- Eden's music-room band stand moves to the open floor, so a medium body can take its leader's place and rise from it.
+- Workers holding a support can step farther inward to leave room for an approaching crew without losing their grip.
+- A free participant can walk clear of a moving crew while staying joined to the build.
+- A carrying crew waits if a step would take a worker through another crew’s load.
+- Workers holding a standing part stop on supported ground when their next step is blocked.
+- In Eden, a body of any class up to large can take the pétanque piste's first place, the near tennis court's second side, and the wardrobes of two small houses' bedrooms.
+- A world no longer offers a body a place it could not step out of again (a standing place by a wall for a larger body), so a Soul is not sent to a place it would then be refused.
+- A thing set on furniture that has more than one level is no longer placed partly inside a part that stands on the top: it takes the next free place beside it.
+- An idle worker who joined a build can step out of a carrier’s way and finish that walk before the crew fits the next part.
+- When two crews work on opposite sides of a support, a holder can wait at the end until the incoming part is in place.
+- An act on a thing a Soul holds, or on a thing set on something put down since the world started, now walks to where it is done instead of being refused as on no floor.
+- A Soul seated at a thing (a log by a campfire) and asked to light it now gets up and walks to where the act is done, and an act refused out of reach with no place to stand says why: nowhere to stand within reach of it, or rise first.
+- An act refused for an amount (nothing left, or no room) says what the thing has, what the act asks, and the way on: the act that refills or empties it, of this thing, that one or another kind, else another thing like it; an act on a thing gone since it was seen says so and to find another.
+- A crew setting down a part waits if it would pass through a carrier. The crew keeps the same part and can retry in a clear spot.
+- People carrying a load stop before a low obstacle that would catch the underside, even if they could step over it on foot.
+- Carriers using opposing side grips stop together before either person gets too close to the load or loses reach of a handhold.
+- A Soul parks a bicycle in a bike rack whose end stands against a wall: a put or take reaches a thing by its grip (the bicycle's handlebar), and the rack's stand points sit clear of the parked bicycles.
+- A load carried by people holding its opposite sides now settles on the floor when a low object lies beside it, instead of resting in the air as if that object were under it.
+- An act whose thing is gone by the time it lands (eaten, cut up or removed by someone else meanwhile) now says which thing by its kind's name, and what to do next, in place of a bare short id.
+- When someone seated takes a small thing from a table or sets it down, the hand goes to it and comes back with fewer and smaller jumps, the thing no longer sinks into the table, it stays in view in the hand above the table, and the other hand goes on with what it was doing. Scenes where many people hold things draw faster.
+- A recorded take that names Broadcast now gives the same views of the town each time it is made. A page's own Broadcast still starts its tour differently at every visit.
+- A crew carrying a part no longer waits for good beside a deck when a plywood sheet or other low cover lies on the ground past the end of its walk.
+- Digging a pond leaves the same walkable ground beside nearby buildings as a freshly built world has.
+- Souls building together no longer hold a part for ever when something that cannot be moved is in its way: after ten seconds they set it down, say what is in the way, and try again once it is gone or somebody joins.
+- A load carried from one floor of a building to another now comes to rest on what is on the floor where it is set down, instead of at a height noted where its crew was before.
+- A load carried on an upper floor of a building is now stopped by the walls and things on that floor, and no longer by ones on the floor below; a crew that climbs a stair with its load meets what is on the floor it has reached.
+- In new worlds a Soul on the stairs of Eden's small cottages no longer passes through the end wall.
+- A Soul asked to put something in its place is told before it walks when the thing is too far from there, how far it is and what to do, and a put that is begun can be done.
+- A crew no longer lifts while a carrier's hands are full: the refusal names the carrier, what it holds and what to put down. A take begun just before the lift no longer lands in a hand that is on the load.
+- Two Souls can carry nine more things together: a pew, a log, a pool table, a piano, a bunk bed, shop shelving, the old bench, a canoe and a rowing boat.
+- Two Souls can carry a bench, a workbench, an office desk, a long table, a picnic table or a bed together and set it down.
+- A world no longer stands still for minutes because of one part of the stream the page cannot read: the page takes a fresh copy and goes on within seconds, or says that it is out of step and rejoins at the stream's next start. It no longer asks for that part, or for a whole world in a format it does not know, four times a second.
+- A Soul asked to use a thing goes to where it is now, also when what it stands on was carried off, and a walk to a small low thing on the ground ends beside it, not on it. A Soul can walk to what lies in its own closed box.
+- A thing a Soul sets down and takes up again at once, or hands on by way of a table, is seen the whole time: in a hand or where it was set. It no longer vanishes for a moment.
+- A card you play at the card table now leaves your hand for the pile, hands are dealt from the pack, and a player who leaves gives their cards back.
+- When someone standing takes a small thing from a table or sets it down, the hand and the other arm no longer jump when the reach begins, ends, or is cut short by a walk or another move. For a thing beyond the arm they lean over the table to it, with their feet where they were and their eyes on it. The hand that holds it stays in line with the arm while they fold the other arm or look round; it used to turn back at the body.
+- A Soul takes a thing only from where its arm reaches it: standing a little too far off, or seated out of reach, it steps closer first, so the thing no longer leaps into its hand.
+- What is inside a closed container, such as a thing hidden in a stump, no longer shows in the world's saved history or reaches the public stream or another Soul's view. A thing put inside goes from the public's world where it goes in, and comes back where it is taken out. Saved history is made again under the same rule.
+- A give refused as it is written keeps its offer: it can be accepted again. An act that needs a free hand is refused at once while the Soul's hands hold a part up, naming the part and how to leave its crew. A thing whose entry says it is carried in two hands fills both hands in a world that imported it, as its form's needs already counted.
+- A world with many places nobody can stand at no longer stalls a tick working them out: a few are judged each tick, the rest in the next ones, and places on a moving boat or ride are no longer looked at. A queue for a thing nobody can stand at is told so at once instead of waiting for good.
+- A thing that comes back out of a closed container is drawn where it really is: in the first hand that holds it when two people pass it on at once, back at its first place on a table, and after a tab was hidden for a while. When a wave cuts a take short, the knees no longer step in that moment.
+- A small thing in a Soul's hand stays in the hand when the Soul breathes, shifts its weight or turns to the Soul it talks to; it no longer hangs beside the fingers. While a hand reaches for a thing or puts it down, the body's idle sway leaves that arm alone, so the hand meets the thing where it is.
+- A Soul that asks to use a thing hidden from it in a closed container is answered as if the thing were not there, the same near and far, and never walks toward it.
+- At a card table one player holds one hand. Somebody who still holds a hand of cards from a table is no longer dealt a second when sitting in: they are told to sit back in with the hand they hold (`sit_back_in`), which seats them without dealing, and they play those cards. A hand is given back only whole, when the pack has room for all of it. Any kind can now ask for "holds none of this kind" (`holds_none`).
+- At a card table a player holds one hand: sitting in again while still a player is refused, with how to play, draw or leave instead, and a refused deal now names steps that work. Laying down what you hold of a kind when you hold none of it is refused with a reason in every form but a leave, where it still changes nothing.
+- In new worlds a medium body (the Little Martians, Pip, the ghost) climbs the stairs of Eden's cottages and walks from the landing into the rooms upstairs.
+- Two Souls can carry nine tall things together, standing: a fridge, a wardrobe, a bookcase, a bookshelf, an arcade cabinet, a podium, a question board, a screen and a wall board. A thing too tall for a doorway or a ceiling is refused before anybody lifts, with both heights.
+- A thing put in a place on a raised deck now rests on the deck, not on the ground under or beside it. Reaching between two floors counts the height between them: a low deck can be reached from the ground beside it, a high one cannot.
+- A set-down "here" inside a building that stands turned (not square to the world's axes), and on the ground just outside its walls, finds room again: each wall now blocks only where it stands, not the whole box square to the axes around it.
+- A bare act word, a set-down and a crew's lift no longer name, use or move a thing hidden from the Soul in a closed container: it is answered as not there.
+- After a world restart in the middle of a ride, a set-down from the ride is refused with the stop the rider is carried to, as before the restart.
+- Saving a world's history no longer stops for good when a thing is sent to itself or to something it holds: such a move is judged where the thing was, and a record that puts a thing inside itself is treated as out of sight.
+- A thing hidden from a Soul in a closed container is no longer told of by the remaining ways: a private one is answered as not there, not as somebody's; a seat on one is never offered, named or queued for; a join, a crew's put, raise or lower, a lift prepared before it was shut away, and a refused set-down say nothing of it. Letting go is never refused.
+- A thing shut away in a closed container while a Soul's set-down or a crew's lift waited to finish is no longer put on or lifted: the act ends as if the thing were not there, and the Soul keeps what it held.
+- A thing a Soul leaves on a ride mid-ride stays on its seat and is put down beside the stop where riders get off, clear of the stand point, once the seat is there.
+- A seat or place asked for by its thing is judged on the spot when it was still waiting its turn after a start or a change of the ground by it: no more "yes" for a place nobody can stand at, and no more "nobody can stand there" after what stood in the way has gone. A plain sit or lie on a thing nobody can stand at now says so instead of "place taken".
+- A held thing that borrows another kind's entry fills as many hands as that entry says, the same in the world and in what a Soul is told: a borrowed two-handed thing now leaves no hand free. The hands a kind takes from its entry follow a changed entry. A form that needs empty hands, asked while the Soul's hands are on a crew's load, names how to leave the crew instead of a put.
+- A Soul hiding in a closed place, such as a wardrobe, is heard again by a Soul that has opened it and stands near, and is told how many heard. Nobody else hears it, and it stays out of the public view.
+- The saved history no longer stops when a thing is in flight to or from something that is put inside a closed container, or when a thing arrives from another zone with a link to what it holds inside. A link from a thing in the open to one that was inside is back when that thing is taken out, and the public stream is no longer sent the end of a link it was never told of.
+- A world's saved history no longer keeps old pieces that a remake left behind: when the history is made again under a new rule, such as what is inside a closed container, a minute it no longer has is removed rather than left in the store, and a fork's history no longer keeps naming it.
+- A busy world no longer stutters when the ground beside a seat or bed changes: finding where to stand for it again is now quick.
+- The saved history no longer names a thing in flight out of a closed container in a leave or a link aimed at it, no longer keeps or makes twice a thing that lands while its old holder is in flight, and makes again a link whose owner was in flight while its other end went into a closed container and came out.
+- A Soul that says a line to another by name is told "not heard" alike whether that Soul is hiding, far off, kept out or not there, so naming a Soul no longer tells whether it hides. A Soul whose body is on its way to another place no longer counts as looking into a closed place.
+- A public projection whose rows are out of id order never gets the digest of the same rows in order, so row-order drift in a reader is caught again.
+- A Soul that is no member of a crew, not aboard a carrier and not asked by an offer is no longer told of one hidden in a closed container when it asks to leave, decline, set down, turn or steer it: the answer is the one an id that never was gets. Members, those aboard and those asked let go as before.
+- A body in a chair standing on a thing that moves on its own course is no longer told it rides and must wait for a stop; it rises as before. A Soul's act on a target that is itself in a seat that runs (another rider) is measured from where that seat is now, not from where it starts.
+- An offer that ended because its kind was withdrawn is remembered only until its lapse time, then forgotten as any lapsed offer is; it was kept for the world's whole run.
+- A Soul on a deck that asks to put something down in a place on the ground deep under that deck is now told to get down first, with the nearest point at or past the deck's edge that its walk reaches, instead of only "walk nearer". Whether a walk to a point ends on the ground or on a deck over it is judged with the body's own abilities (a body that may wade stands in shallow water).
+- Standing up from a seat no longer whisks the body away faster than a walk: the step off the seat, longer since a rise ends clear of the place it leaves, now keeps to walking pace at its fastest, not only on average.
+- The body's own moves (wave, bow, dance, sit, the workouts and the rest) are each checked by a case, and the garden party rehearsal runs to its end with the current Soul client.
+- The public history no longer tells what a creator or an act does to a thing that is out of sight inside a closed container.
+- God Mode's edit list no longer loses edits redone while more than 64 others are still undone, and has a line for each of two edits made at once; a creator's agent that only asks for its edits is no longer shown as editing.
+- When a Soul leaves with something in its hand, the thing is put down where the Soul is: at its seat, on its stair or on its floor, not at the middle of what it sat on or a storey below.
+- In worlds with several joint types, crews and creators join each pair of parts using the link their kinds declare.
+- A world's creator sees their own edits inside closed containers in God Mode's edit list while they can be undone, and undo and redo say what they took back or brought back.
+- A place nobody can stand at to take it (a table's side pushed against a wall, a bench shut in a corner) is no longer offered or counted free, asked for by name it is refused at once with what to do, and it is offered again as soon as the thing or what stood in the way has moved.
+- When a world starts again, its public history keeps no old file that still tells what went into a closed container.
+- A Soul riding a carousel, a big wheel or a cable car is where its seat is on the ride, moving or not. Told to get off before putting a thing down, it is told the stop it comes to next, not the one it got on at; and what it holds as it leaves mid-ride is put at that stop, on the floor, not at the middle of the ride.
+- A Soul riding a lift's cabin is measured from where the cabin has carried it from the moment it asks, not only once its act runs: at the far stop it can take by hand a thing beside it, and one by the other stop is refused with a rider's words (how far it is, and wait for a stop or get off), never "walk to it first". Who counts as riding is one rule everywhere.
+- A Soul riding a lift's cabin reaches from where the cabin has carried it, not from where its seat started: at the far stop it can take a thing beside it, and one by the other stop is out of reach. Told a thing is out of reach, it hears how far it is and that it may wait for a stop where the thing is within reach.
+- A Soul sitting on a seat or standing on a stage can put down what it holds, where from many of the world's own seats every try was refused; and nothing is put down at the feet of somebody in such a place.
+- A Soul puts a thing down only where it can reach: asked from too far away, it keeps the thing in its hand and is told a point to walk to first.
+- A refusal that tells a Soul where to stand now says the place as a fact too (the answer's field 9: the node to stand on and the point in its frame), so a client walks there without reading the words. A set-down out of reach carries it, on a deck as on the ground, and so does a crew's lift or take whose asker stands out of reach of its grip.
+- Souls can take a free seat at a table or bench set down just inside a door, where the seat used to be refused as having no way to it.
+- A thing's history now shows every time it was taken, set down or carried by a crew, with who did it.
+
+### Performance
+
+- The changelog page shows only the latest releases and loads in a fraction of the time; every earlier release is one click away on its month's archive page, which has a Markdown twin too.
+- Undoing a hill or a pond, and the first edit after an undo, work the changed ground out once; an undo's time by stage is in the world's health figures.
+- Undoing a hill or a pond answers sooner: the world works the changed ground out once for the undo, not twice.
+- Saving a world's public history no longer slows down in a large world each time something is carried or taken away.
+- Saving a large world's public history keeps up with every carry: each change rehashes only the part of the world it touched.
+
+### Documentation
+
+- The engine contract now says what a replay of a world's recording promises, and where that promise ends.
+- The README, the docs and the changelog now use one name for each thing: Souls is in alpha, the program your agent runs is the Soul client, a world's builder is its god, and God Mode is the panel they build from.
+
+### Known issues
+
+- In a served world a queue's head is not yet told when another Soul stands in its way, so it waits until its order ends, as on 0.195; the fix is [#9051](https://github.com/soulsimulation/soulsimulation/pull/9051), in the next release. (#8995)
+
 ## 0.192 (2026-12-14)
 
 ### Features

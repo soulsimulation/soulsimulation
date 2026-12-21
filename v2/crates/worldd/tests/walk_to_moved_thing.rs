@@ -23,7 +23,7 @@ use replica::rules::json::{self, Value as Json};
 use worldd::answers::{self, JOIN, MOVE_ENDED};
 
 mod body_steps;
-use body_steps::{flat, in_world, parts};
+use body_steps::{flat, in_world, parts, rows};
 mod world_child;
 use world_child::SpawnWorld;
 
@@ -224,6 +224,8 @@ const STILL: (i64, i64) = (4_000, 18_000);
 const LOW_BOX: &str = r#", "solids": [[0, 0, 45, 42, 0, 0, 84, 0, 0]]"#;
 /// A chair on the square: a thing that offers a place, unlike the cup.
 const CHAIR: (i64, i64) = (-12_000, 24_000);
+/// A cup with the same low box that stands on the open ground from the start, and nobody moves.
+const LOW_STILL: (i64, i64) = (4_000, 34_000);
 
 fn world() -> String {
     let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
@@ -272,6 +274,18 @@ fn world() -> String {
                 a.push(cup("boxed", "first", 300, LOW_BOX));
                 a.push(cup("control", "still", 0, ""));
                 a.push(chair.clone());
+                // A carrier on the first table with a cup on it: only the carrier is ever moved (#8812).
+                a.push(cup("carrier", "first", -300, ""));
+                a.push(cup("rider", "carrier", 0, ""));
+                let (x, z) = LOW_STILL;
+                a.push(
+                    json::parse(&format!(
+                        r#"{{"id": "low-still", "def": "core-cup@1", "ref": "core-cup@1", "parent": null,
+                            "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000,
+                            "name": "low-still"{LOW_BOX}}}"#
+                    ))
+                    .unwrap(),
+                );
             }
             _ => {}
         }
@@ -566,7 +580,8 @@ fn a_walk_to_a_thing_carried_twice_ends_where_it_now_stands() {
 }
 
 /// A thing with a collision box, carried in two hands and set down on the open ground (its set-down is the one the
-/// walking map may not hear of): a walk to it ends beside it, never inside its box, and says truly how far it is.
+/// walking map may not hear of): a walk to it ends beside it, at the place it offers, and says truly how far it is. A
+/// thing with a box and no place is the case after this one.
 #[test]
 fn a_walk_to_a_boxed_thing_set_down_on_open_ground_ends_beside_it() {
     let mut r = Run::open("boxed-ground");
@@ -677,4 +692,596 @@ fn a_walk_to_a_carried_thing_across_a_restart_ends_where_it_now_stands() {
     );
     r.b.done("eden:walk", cup, BTreeMap::new());
     r.arrived("after the restart", r.other, cup);
+}
+
+/// A thing argument of an act, by the argument's name.
+fn thing(arg: &str, t: Id) -> BTreeMap<u64, Value> {
+    BTreeMap::from([(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(arg.as_bytes().to_vec()),
+            t.to_value(),
+        ])]),
+    )])
+}
+
+impl Run {
+    /// Where `body` stood last, the world's frame, as its rows in the log say.
+    fn stood(&self, body: Id, things: &[Id]) -> Vec3 {
+        rows(&self.dir, &self.im.tree, things, body)
+            .last()
+            .expect("the body has a row")
+            .at
+    }
+
+    /// The middle of the table `name`, the world's frame.
+    fn middle(&self, name: &str) -> Vec3 {
+        in_world(&self.im.tree, self.id(name), Vec3::ZERO).expect("a seeded table")
+    }
+}
+
+/// #8812: the thing an act is for stands on a thing that was carried off with it (the map hears of neither). An act
+/// that walks to it ends where it now stands, not at the table it was carried from.
+#[test]
+fn i8812_an_act_walks_to_a_thing_whose_carrier_was_moved() {
+    let mut r = Run::open("carrier");
+    let (carrier, rider, ground) = (r.id("carrier"), r.id("rider"), r.id("ground"));
+    r.carry_to_second("carrier");
+    assert_eq!(placed(&r.dir, rider).0, carrier, "still on its carrier");
+    r.a.done("eden:walk", ground, ground_point(16_000, 22_000));
+    let (me, second) = (r.other, r.middle("second"));
+    let went = r.b.act("eden:go_to", Some(me), thing("place", rider));
+    let at = r.stood(me, &[]);
+    println!(
+        "go_to: {went:?}; at {at:?}, {} um from the second table",
+        flat(at, second)
+    );
+    assert!(went.is_ok(), "{went:?}");
+    assert!(
+        flat(at, second) < NEAR,
+        "at {at:?}, the thing at {second:?}"
+    );
+}
+
+/// The same for an act that comes to the thing by itself before its hand reaches for it: taken from where it now is.
+#[test]
+fn i8812_a_take_comes_to_a_thing_whose_carrier_was_moved() {
+    let mut r = Run::open("carrier-take");
+    let (rider, ground) = (r.id("rider"), r.id("ground"));
+    r.carry_to_second("carrier");
+    r.a.done("eden:walk", ground, ground_point(16_000, 22_000));
+    r.b.done("eden:walk", ground, ground_point(10_000, 26_000));
+    let took = r.b.act("eden:take", Some(rider), BTreeMap::new());
+    let (at, second) = (r.stood(r.other, &[]), r.middle("second"));
+    println!(
+        "take: {took:?}; at {at:?}, {} um from the second table",
+        flat(at, second)
+    );
+    assert!(took.is_ok(), "{took:?}");
+    assert_eq!(placed(&r.dir, rider).0, r.other, "in the taker's hand");
+    assert!(flat(at, second) < NEAR, "at {at:?}");
+}
+
+/// Carried twice, its carrier with it: an act ends at the third table.
+#[test]
+fn i8812_an_act_walks_to_a_thing_whose_carrier_was_moved_twice() {
+    let mut r = Run::open("carrier-twice");
+    let (carrier, rider) = (r.id("carrier"), r.id("rider"));
+    let (still, ground) = (r.id("still"), r.id("ground"));
+    r.carry_to_second("carrier");
+    r.a.done("eden:walk", carrier, BTreeMap::new());
+    r.a.done("eden:take", carrier, BTreeMap::new());
+    r.a.done("eden:walk", still, BTreeMap::new());
+    let on = BTreeMap::from([
+        (1, Value::Text(Name::new("place:on").unwrap())),
+        (2, still.to_value()),
+    ]);
+    r.a.done("hands:set-down", carrier, on);
+    assert_eq!(r.now(carrier).0, still, "on the third table");
+    r.a.done("eden:walk", ground, ground_point(10_000, 24_000));
+    let (me, third) = (r.other, r.middle("still"));
+    let went = r.b.act("eden:go_to", Some(me), thing("place", rider));
+    let at = r.stood(me, &[]);
+    println!(
+        "go_to, twice: {went:?}; at {at:?}, {} um from the third table",
+        flat(at, third)
+    );
+    assert!(went.is_ok(), "{went:?}");
+    assert!(flat(at, third) < NEAR, "at {at:?}");
+}
+
+/// A seat that was carried off: the act that sits in it goes to where it now stands.
+#[test]
+fn i8812_a_sit_goes_to_where_the_seat_now_stands() {
+    let mut r = Run::open("seat");
+    let (chair, ground, me) = (r.id("chair"), r.id("ground"), r.me);
+    r.a.done("eden:walk", chair, BTreeMap::new());
+    r.a.done("eden:pick_up", me, thing("thing", chair));
+    r.a.done("eden:walk", ground, ground_point(10_000, 30_000));
+    let here = BTreeMap::from([(1, Value::Text(Name::new("place:here").unwrap()))]);
+    r.a.done("hands:set-down", chair, here);
+    let (_, at) = r.now(chair);
+    r.a.done("eden:walk", ground, ground_point(10_000, 22_000));
+    let sat = r.b.act("eden:sit", Some(chair), BTreeMap::new());
+    let body = r.stood(r.other, &[chair]);
+    println!("sit: {sat:?}; the chair at {at:?}, the body at {body:?}");
+    assert!(sat.is_ok(), "{sat:?}");
+    assert!(
+        flat(body, at) < 1_000_000,
+        "sat {body:?}, the chair at {at:?}"
+    );
+}
+
+/// #8812: a thing with a box lower than a step and no place of its own, set down on the open ground, beside one like
+/// it that stood there from the start: a walk to either ends beside it, off its box, and says truly how far it is.
+#[test]
+fn i8812_a_walk_to_a_low_boxed_thing_on_open_ground_ends_beside_it() {
+    let mut r = Run::open("low-ground");
+    let (boxed, still, ground) = (r.id("boxed"), r.id("low-still"), r.id("ground"));
+    r.a.done("eden:walk", boxed, BTreeMap::new());
+    r.a.done("eden:take", boxed, BTreeMap::new());
+    r.a.done("eden:walk", ground, ground_point(10_000, 30_000));
+    let here = BTreeMap::from([(1, Value::Text(Name::new("place:here").unwrap()))]);
+    r.a.done("hands:set-down", boxed, here);
+    assert_eq!(r.now(boxed).0, ground, "on the ground");
+    r.a.done("eden:walk", ground, ground_point(10_000, 22_000));
+    let mut ends = Vec::new();
+    for (what, t) in [("never moved", still), ("set down", boxed)] {
+        r.b.done("eden:walk", t, BTreeMap::new());
+        let (end, (_, at)) = (last_end(&r.dir, &r.im.tree, r.other), r.now(t));
+        let off = flat(end.at, at);
+        println!("low, {what}: the thing at {at:?}; {end:?}; {off} um from its middle");
+        ends.push((what, end, off));
+    }
+    for (what, end, off) in ends {
+        assert!(end.how.starts_with("done"), "{what}: {end:?}");
+        // Its box is 45 mm by 42 mm each way, and a body is 280 mm wide: nearer than both, it stands on it.
+        assert!(
+            off >= 182_000,
+            "{what}: on the thing, {off} um from its middle"
+        );
+        assert!(off < NEAR, "{what}: done {off} um from the thing");
+        let told = end.told.expect("a distance is told") as i64;
+        assert!(
+            (off - told * 1_000).abs() <= 100_000,
+            "{what}: told {told} mm, stood {off} um from its middle"
+        );
+    }
+}
+
+/// Every entry of the world's log everybody is sent, in order: those for everyone that touch nothing in a closed
+/// container, by the rule the streams keep to (`worldd::closed::Inside`).
+fn everybodys(r: &Run) -> Vec<replica::effects::Effect> {
+    let entry = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/storage/crate.json"),
+    )
+    .unwrap();
+    let closed =
+        worldd::closed::Closed::of(&[("eden:crate".to_owned(), json::parse(&entry).unwrap())]);
+    assert!(!closed.is_empty(), "the crate is a closed container");
+    let mut inside = worldd::closed::Inside::new(&closed);
+    inside.seed(&r.im.tree);
+    parts(&r.dir)
+        .into_iter()
+        .flat_map(|p| p.effects)
+        .filter(|e| {
+            let hidden = inside.apply(e);
+            !hidden && e.envelope.audience == replica::world_model::Audience::Everyone
+        })
+        .collect()
+}
+
+/// [`world`] with a crate on the square, a closed container shown to those who open it, holding a cup and `more`
+/// things (their facts).
+fn with_crate(more: &[&str]) -> String {
+    let mut f = json::parse(&world()).unwrap();
+    let Json::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    for (k, v) in top.iter_mut() {
+        match (k.as_str(), v) {
+            ("kinds", Json::Arr(a)) => a.push(
+                json::parse(&format!(
+                    r#"{{"ref": "core-crate@1", "hash": "{}", "name": "core:crate", "form": "point"}}"#,
+                    replica::encode::to_hex(&replica::ids::sha256(b"souls/testworld/core-crate@1"))
+                ))
+                .unwrap(),
+            ),
+            ("things", Json::Arr(a)) => {
+                a.push(
+                    json::parse(
+                        r#"{"id": "crate", "def": "core-crate@1", "ref": "core-crate@1", "parent": null,
+                            "pose": [-4000, 0, 30000, 0], "world": [-4000, 0, 30000, 0], "scale_ppm": 1000000,
+                            "name": "crate", "solids": [[0, 0, 285, 235, 0, 0, 570, 0, 0]]}"#,
+                    )
+                    .unwrap(),
+                );
+                a.push(
+                    json::parse(
+                        r#"{"id": "inside", "def": "core-cup@1", "ref": "core-cup@1", "parent": "crate",
+                            "pose": [0, 100, 0, 0], "scale_ppm": 1000000, "name": "inside"}"#,
+                    )
+                    .unwrap(),
+                );
+                a.extend(more.iter().map(|t| json::parse(t).unwrap()));
+            }
+            _ => {}
+        }
+    }
+    f.to_json()
+}
+
+/// How many walks of `body` the log has begun.
+fn walks_begun(r: &Run, body: Id) -> usize {
+    parts(&r.dir)
+        .into_iter()
+        .flat_map(|p| p.effects)
+        .flat_map(|e| e.events.into_iter().flatten())
+        .filter(|n| n.name.as_str() == answers::MOVE_STARTED)
+        .filter(|n| n.fields.get(&1).and_then(|v| read_id(v).ok()) == Some(body))
+        .count()
+}
+
+/// #8878, from #8882: a chair in a closed crate. A body sat on it would name the seat to everybody by its pose, so the
+/// sit is refused before anything starts: to the Soul that opened the crate, which is told why, and to another, as a
+/// chair not in the world. Neither walks, and neither answer says where the chair is.
+#[test]
+fn i8878_a_seat_hidden_in_a_crate_is_never_sat_on() {
+    let chair = r#"{"id": "hidden-chair", "def": "core-chair@1", "ref": "core-chair@1", "parent": "crate",
+        "pose": [0, 100, 0, 0], "scale_ppm": 1000000, "name": "hidden-chair"}"#;
+    let mut r = Run::of("hidden-seat", &with_crate(&[chair]), "0,26");
+    let (crate_, chair) = (r.id("crate"), r.id("hidden-chair"));
+    r.a.done("eden:open", crate_, BTreeMap::new());
+    let (me, other) = (r.me, r.other);
+    let before = (walks_begun(&r, me), walks_begun(&r, other));
+    let opened = r.a.act("eden:sit", Some(chair), BTreeMap::new());
+    let not = r.b.act("eden:sit", Some(chair), BTreeMap::new());
+    println!("#8878 sit on a hidden chair: the opener {opened:?}, another {not:?}");
+    for (who, got, name) in [
+        ("the opener", &opened, "place-out-of-sight"),
+        ("another", &not, "thing-missing"),
+    ] {
+        let why = got.as_ref().expect_err(who);
+        assert!(why.starts_with(name), "{who}: {why}");
+        assert!(!why.contains(" mm"), "{who}: {why}");
+    }
+    assert_eq!(
+        (walks_begun(&r, me), walks_begun(&r, other)),
+        before,
+        "nobody walks"
+    );
+}
+
+/// [`with_crate`] with a wardrobe on the square beside the first table: a closed container whose doors shut out every
+/// opener when a Soul hides in its place (`content/kinds/storage/wardrobe.json`).
+fn with_wardrobe() -> String {
+    let wardrobe = r#"{"id": "wardrobe", "def": "core-wardrobe@1", "ref": "core-wardrobe@1", "parent": null,
+        "pose": [-8000, 0, 30000, 0], "world": [-8000, 0, 30000, 0], "scale_ppm": 1000000, "name": "wardrobe",
+        "solids": [[0, 0, 575, 318, 0, 0, 1975, 0, 0]]}"#;
+    let mut text = json::parse(&with_crate(&[wardrobe])).unwrap();
+    let Json::Obj(top) = &mut text else {
+        panic!("facts")
+    };
+    for (k, v) in top.iter_mut() {
+        if let ("kinds", Json::Arr(a)) = (k.as_str(), v) {
+            a.push(
+                json::parse(&format!(
+                    r#"{{"ref": "core-wardrobe@1", "hash": "{}", "name": "core:wardrobe", "form": "point"}}"#,
+                    replica::encode::to_hex(&replica::ids::sha256(b"souls/testworld/core-wardrobe@1"))
+                ))
+                .unwrap(),
+            );
+        }
+    }
+    text.to_json()
+}
+
+/// #8878: a Soul hidden in a closed wardrobe, which shuts out every opener, still acts on what it holds: its own copy
+/// has the thing, so it is never answered as one not in the world.
+#[test]
+fn i8878_a_soul_hidden_in_a_wardrobe_still_has_what_it_holds() {
+    let mut r = Run::of("hidden-holder", &with_wardrobe(), "0,26");
+    let (wardrobe, cup) = (r.id("wardrobe"), r.id("cup"));
+    r.a.done("eden:walk", cup, BTreeMap::new());
+    r.a.done("eden:take", cup, BTreeMap::new());
+    assert_eq!(placed(&r.dir, cup).0, r.me, "in the hand");
+    r.a.done("eden:open", wardrobe, BTreeMap::new());
+    r.a.done("eden:hide_in", wardrobe, BTreeMap::new());
+    let sip = r.a.act("eden:sip", Some(cup), BTreeMap::new());
+    println!("#8878 hidden in the wardrobe, a sip of its own cup: {sip:?}");
+    assert!(
+        !sip.as_ref().is_err_and(|e| e.starts_with("thing-missing")),
+        "its own cup is in its copy: {sip:?}"
+    );
+}
+
+/// What a Soul's view is sent of utterances, as `replica::speech::heard` reads each item.
+type Heard = std::sync::Arc<std::sync::Mutex<Vec<replica::speech::Heard>>>;
+
+/// Follows `body` on the world's view tier (`gateway.views`) as the gateway subscribes Soul `soul`: every utterance it
+/// is sent, with its words when the Soul may read them.
+fn hear(dir: &Path, soul: Id, body: Id) -> Heard {
+    let mut s = UnixStream::connect(dir.join("gateway.views")).unwrap();
+    let follow = Value::Map([(2, body.to_value())].into());
+    let request = BTreeMap::from([
+        (1, Value::Array(vec![follow])),
+        (2, Value::Uint(replica::views::Level::Full.number())),
+        (3, Value::Uint(1_000_000)),
+    ]);
+    let f = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Uint(1)),
+        (2, Value::Map(request)),
+        (3, Value::Array(vec![soul.to_value(), body.to_value()])),
+    ])))
+    .unwrap();
+    s.write_all(&u32::try_from(f.len()).unwrap().to_be_bytes())
+        .unwrap();
+    s.write_all(&f).unwrap();
+    let got = Heard::default();
+    let (out, (held, first)) = (std::sync::Arc::clone(&got), std::sync::mpsc::channel());
+    std::thread::spawn(move || {
+        let mut len = [0u8; 4];
+        while s.read_exact(&mut len).is_ok() {
+            let mut f = vec![0u8; u32::from_be_bytes(len) as usize];
+            if s.read_exact(&mut f).is_err() {
+                return;
+            }
+            let Value::Map(m) = decode(&f).unwrap().value else {
+                panic!("a view frame")
+            };
+            assert!(!m.contains_key(&3), "subscribed: {m:?}");
+            let _ = held.send(());
+            if let Some(Value::Bytes(item)) = m.get(&2)
+                && let Ok(Some(h)) = replica::speech::heard(item)
+            {
+                out.lock().unwrap().push(h);
+            }
+        }
+    });
+    first
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the view is held");
+    got
+}
+
+/// `words` said by `c`, a public say.
+fn say(c: &mut Client, words: &str) {
+    let w = Value::Map(
+        [(
+            worldd::words::WORDS,
+            Value::Bytes(words.as_bytes().to_vec()),
+        )]
+        .into(),
+    );
+    let said = c.act("eden:say", None, BTreeMap::from([(1, w)]));
+    assert!(said.is_ok(), "say {words:?}: {said:?}");
+}
+
+/// The copy of the line `words` a view was sent, once it is.
+fn copy_of(seen: &Heard, words: &str, whose: &str) -> replica::speech::Heard {
+    // A minute of 50 ms waits.
+    for _ in 0..1_200 {
+        let found = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|h| {
+                h.words
+                    .as_deref()
+                    .is_some_and(|w| String::from_utf8_lossy(w) == words)
+            })
+            .cloned();
+        if let Some(h) = found {
+            return h;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("{whose} is sent {words:?}");
+}
+
+/// The hider says `line`, then the opener says `mark`. A view is sent its utterances in the log's order, so once the
+/// opener's view has its own copy of `mark` it has been sent anything of `line` it ever will be. The hider's own copy
+/// of `line`, and the opener's (none when it was sent none).
+fn exchange(
+    r: &mut Run,
+    its: &Heard,
+    by: &Heard,
+    line: &str,
+    mark: &str,
+) -> (replica::speech::Heard, Option<replica::speech::Heard>) {
+    say(&mut r.a, line);
+    say(&mut r.b, mark);
+    let own = copy_of(its, line, "the hider's own view");
+    copy_of(by, mark, "the opener's own view");
+    assert_eq!(own.speaker, r.me, "said by the hider's body");
+    let heard = by
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|h| h.sequence == own.sequence)
+        .cloned();
+    (own, heard)
+}
+
+/// #8937, from #8861 (PR 8888): a Soul hidden in a closed wardrobe speaks. The opener opens the doors and stands
+/// 2.9 m off; the hider hides in the wardrobe, which shuts the doors and drops every opener's link. While it is shut,
+/// the opener's view is sent nothing of what the hider says, neither the entry nor its words; the hider's own view is
+/// sent its line with its words, counting nobody else who heard it. Once it is open again, the opener hears it, and
+/// once the opener shuts it again, no more. Each
+/// line is checked through the view tier of a served world, as the gateway subscribes a Soul.
+#[test]
+fn i8937_a_soul_hidden_in_a_wardrobe_is_heard_by_nobody_near_until_it_is_opened() {
+    let mut r = Run::of("hidden-say", &with_wardrobe(), "0,26");
+    let (wardrobe, ground) = (r.id("wardrobe"), r.id("ground"));
+    let soul = |n| Id::new(Scope([0xc1; 16]), n).unwrap();
+    let its = hear(&r.dir, soul(1), r.me);
+    let by = hear(&r.dir, soul(2), r.other);
+    r.b.done("eden:open", wardrobe, BTreeMap::new());
+    r.b.done("eden:walk", ground, ground_point(-6_500, 27_500));
+    r.a.done("eden:walk", ground, ground_point(-9_500, 27_500));
+    let words = |h: &replica::speech::Heard| {
+        h.words
+            .as_deref()
+            .map(|w| String::from_utf8_lossy(w).into_owned())
+    };
+    let mut wrong = Vec::new();
+
+    // The control: in the open, 3 m apart, the opener hears the line with its words.
+    let line = "in the open, before hiding";
+    let (own, heard) = exchange(&mut r, &its, &by, line, "the opener's first word");
+    println!("in the open: the hider's copy {own:?}; the opener's {heard:?}");
+    if heard.as_ref().and_then(words).as_deref() != Some(line) {
+        wrong.push(format!(
+            "in the open, the opener is not sent the line: {heard:?}"
+        ));
+    }
+    if own.heard_by != Some(1) {
+        wrong.push(format!(
+            "in the open, the hider's copy counts {:?} others",
+            own.heard_by
+        ));
+    }
+
+    r.a.done("eden:hide_in", wardrobe, BTreeMap::new());
+    assert_eq!(placed(&r.dir, r.me).0, wardrobe, "hidden in the wardrobe");
+    let line = "from inside, the doors shut";
+    let (own, heard) = exchange(&mut r, &its, &by, line, "the opener's second word");
+    println!("shut: the hider's copy {own:?}; the opener's {heard:?}");
+    if let Some(h) = &heard {
+        wrong.push(format!(
+            "shut, the opener is sent the line, words {:?}",
+            words(h)
+        ));
+    }
+    if words(&own).as_deref() != Some(line) {
+        wrong.push(format!(
+            "shut, the hider's own copy lacks its words: {own:?}"
+        ));
+    }
+    if own.heard_by != Some(0) {
+        wrong.push(format!(
+            "shut, the hider's own copy counts {:?} others who heard it",
+            own.heard_by
+        ));
+    }
+
+    // The opener opens the doors again: it sees into the wardrobe, and hears the Soul in it.
+    let opened = r.b.act("eden:open", Some(wardrobe), BTreeMap::new());
+    println!("opened again: {opened:?}");
+    match opened {
+        Err(e) => wrong.push(format!("the opener cannot open the doors again: {e}")),
+        Ok(_) => {
+            let line = "from inside, the doors open";
+            let (own, heard) = exchange(&mut r, &its, &by, line, "the opener's third word");
+            println!("opened: the hider's copy {own:?}; the opener's {heard:?}");
+            if heard.as_ref().and_then(words).as_deref() != Some(line) {
+                wrong.push(format!(
+                    "opened, with the hider still inside, the opener is not sent the line: {heard:?}"
+                ));
+            }
+            if own.heard_by != Some(1) {
+                wrong.push(format!(
+                    "opened, the hider's copy counts {:?} others",
+                    own.heard_by
+                ));
+            }
+            // The opener shuts the doors on the hider: it looks in no more, and hears nothing again.
+            r.b.done("eden:close", wardrobe, BTreeMap::new());
+            let line = "from inside, shut in again";
+            let (own, heard) = exchange(&mut r, &its, &by, line, "the opener's fourth word");
+            println!("shut again: the hider's copy {own:?}; the opener's {heard:?}");
+            if let Some(h) = &heard {
+                wrong.push(format!(
+                    "shut again, the opener is sent the line, words {:?}",
+                    words(h)
+                ));
+            }
+            if own.heard_by != Some(0) {
+                wrong.push(format!(
+                    "shut again, the hider's copy counts {:?} others",
+                    own.heard_by
+                ));
+            }
+        }
+    }
+
+    // The hider steps out: heard as in the open.
+    r.a.done("eden:step_out", wardrobe, BTreeMap::new());
+    assert_ne!(placed(&r.dir, r.me).0, wardrobe, "out of the wardrobe");
+    let line = "stepped out again";
+    let (own, heard) = exchange(&mut r, &its, &by, line, "the opener's last word");
+    println!("stepped out: the hider's copy {own:?}; the opener's {heard:?}");
+    if heard.as_ref().and_then(words).as_deref() != Some(line) {
+        wrong.push(format!(
+            "stepped out, the opener is not sent the line: {heard:?}"
+        ));
+    }
+    if own.heard_by != Some(1) {
+        wrong.push(format!(
+            "stepped out, the hider's copy counts {:?} others",
+            own.heard_by
+        ));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// #8812: the Soul a closed container shows its contents to walks to a thing in it. No entry that another Soul is sent
+/// names the thing or says how far from it the walk ended; that other Soul's own walk to it is refused as one to a
+/// node that is not there. The same Soul's walk to a thing in the open names it and its distance, as ever.
+#[test]
+fn i8812_a_walk_to_a_hidden_thing_tells_nobody_else_of_it() {
+    let mut r = Run::of("hidden", &with_crate(&[]), "0,26");
+    let (crate_, inside, ground) = (r.id("crate"), r.id("inside"), r.id("ground"));
+    r.a.done("eden:open", crate_, BTreeMap::new());
+    r.a.done("eden:walk", ground, ground_point(2_000, 24_000));
+    let before = everybodys(&r).len();
+    let went = r.a.act("eden:walk", Some(inside), BTreeMap::new());
+    let refused = r.b.act("eden:walk", Some(inside), BTreeMap::new());
+    assert!(went.is_ok(), "the one it shows its contents to: {went:?}");
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|e| e.starts_with("node-missing")),
+        "{refused:?}"
+    );
+    let at = r.middle("crate");
+    let told = everybodys(&r).split_off(before);
+    let ends = |told: &[replica::effects::Effect], name: &str| -> Vec<BTreeMap<u64, Value>> {
+        told.iter()
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|n| n.name.as_str() == name)
+            .filter(|n| n.fields.get(&1).and_then(|v| read_id(v).ok()) == Some(r.me))
+            .map(|n| n.fields.clone())
+            .collect()
+    };
+    let (started, ended) = (ends(&told, answers::MOVE_STARTED), ends(&told, MOVE_ENDED));
+    println!("the walk as everybody is told it: {started:?}, {ended:?}");
+    assert_eq!(
+        (started.len(), ended.len()),
+        (1, 1),
+        "its start and its end"
+    );
+    let stood = last_end(&r.dir, &r.im.tree, r.me).at;
+    assert!(flat(stood, at) < NEAR, "it went there: {stood:?}, {at:?}");
+    // The thing's id as any field of any entry would hold it.
+    let id = encode(&inside.to_value()).unwrap();
+    for e in &told {
+        let bytes = encode(&e.to_value()).unwrap();
+        assert!(
+            !bytes.windows(id.len()).any(|w| w == id),
+            "everybody is told of {inside:?}: {e:?}"
+        );
+    }
+    assert!(!started[0].contains_key(&6), "{started:?}");
+    assert!(!ended[0].contains_key(&7), "{ended:?}");
+    // In the open: told as ever.
+    let before = everybodys(&r).len();
+    let still = r.id("still");
+    r.a.done("eden:walk", still, BTreeMap::new());
+    let told = everybodys(&r).split_off(before);
+    assert_eq!(
+        ends(&told, answers::MOVE_STARTED)[0].get(&6),
+        Some(&still.to_value())
+    );
+    assert!(ends(&told, MOVE_ENDED)[0].contains_key(&7));
 }

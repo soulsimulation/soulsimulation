@@ -993,7 +993,11 @@ fn a_place_at_day_30_has_its_kinds_timed_fields_set_at_the_commit() {
             &timed,
         )
         .expect("committed");
-        w.history.record(&before, &w.live, &c.part, None);
+        let when = When {
+            at: day30,
+            actor: w.creator(),
+        };
+        w.history.record(&before, &w.live, &c.part, None, when);
         w.append(&c.part);
         c
     };
@@ -1203,4 +1207,336 @@ fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
         }),
         Some(65)
     );
+}
+
+/// #8380: an edit that changes nothing is a batch of its own: its undo writes nothing and leaves the edit before it in
+/// place, also when another writer has since changed the node it read; the edit before it is undone by the next undo.
+#[test]
+fn an_edit_that_changed_nothing_is_undone_alone_and_never_blocks_the_undos_before_it() {
+    const ROWS: u64 = 90;
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, key, _) = w.furnish(None);
+    let row = |b: u8| {
+        Value::Array(vec![
+            Value::Uint(0),
+            Value::Uint(0),
+            Value::Bytes(vec![b; 64]),
+        ])
+    };
+    w.edit(
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: ROWS,
+            to: Value::Array(vec![row(1)]),
+        }],
+        None,
+    );
+    w.set(key, 7, None);
+    let same = vec![Op::Rows {
+        node: Ref::Node(cr),
+        field: ROWS,
+        rows: vec![row(1)],
+    }];
+    let state = w.state();
+    let c = w.edit(same, None);
+    assert!(c.part.effects.is_empty(), "nothing is written");
+    assert_eq!(w.state(), state);
+    // Another writer changes the node the edit read.
+    w.foreign(
+        cr,
+        Change::Set {
+            node: cr,
+            field: FIELD,
+            to: Value::Uint(5),
+            by: None,
+        },
+    );
+    let state = w.state();
+    let r = w.undo(&mut ok()).expect("the edit of nothing is undone");
+    assert!(r.part.effects.is_empty(), "its undo writes nothing");
+    assert_eq!(w.state(), state, "and leaves the edit before it in place");
+    let r = w.redo().expect("and redone");
+    assert!(r.part.effects.is_empty());
+    assert_eq!(w.state(), state);
+    w.undo(&mut ok()).expect("undone again");
+    let r = w.undo(&mut ok()).expect("then the edit before it");
+    assert_eq!(r.part.effects.len(), 1);
+    assert_ne!(w.state(), state);
+    let tree = w.live.tree();
+    let held = tree
+        .node(tree.handle(key).expect("the key"))
+        .expect("the key");
+    assert_eq!(
+        held.fields().get(&FIELD),
+        Some(&Value::Uint(0)),
+        "the key's value before it"
+    );
+}
+
+/// #8380: an edit that changed nothing is told as the creator made it (when, by whom, a `first` of its own), the pages
+/// of what is told step past it to the end, and the limit trims it as it trims any other edit.
+#[test]
+fn an_edit_that_changed_nothing_is_told_paged_past_and_trimmed() {
+    const ROWS: u64 = 90;
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, key, _) = w.furnish(None);
+    // Kept from here on: the fixture's first edit is its first effect, sequence 0, and a `first` of 0 names no edit
+    // to page from.
+    w.history = History::with_limit(KEPT_MOST);
+    let row = Value::Array(vec![
+        Value::Uint(0),
+        Value::Uint(0),
+        Value::Bytes(vec![1; 64]),
+    ]);
+    w.edit(
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: ROWS,
+            to: Value::Array(vec![row.clone()]),
+        }],
+        None,
+    );
+    let same = || {
+        vec![Op::Rows {
+            node: Ref::Node(cr),
+            field: ROWS,
+            rows: vec![row.clone()],
+        }]
+    };
+    // Nothing, nothing again, a change, nothing.
+    for n in 0..4 {
+        if n == 2 {
+            w.set(key, 7, None);
+        } else {
+            let c = w.edit(same(), None);
+            assert!(c.part.effects.is_empty(), "nothing is written");
+        }
+    }
+    let (all, older) = w.history.told(None, 64);
+    assert_eq!(older, 0);
+    let Actor::Creator(me) = w.creator() else {
+        panic!("a creator")
+    };
+    let nothing = &all[0];
+    assert!(nothing.things.is_empty());
+    assert_eq!(
+        (nothing.at, nothing.by),
+        (w.at, Some(me)),
+        "when and by whom"
+    );
+    assert!(all.iter().all(|e| e.first != 0 && e.by == Some(me)));
+    // #8380: a page reads `first` as a JavaScript number, exact only up to 2^53 - 1.
+    assert!(
+        all.iter().all(|e| e.first <= super::NOTHING_TOP),
+        "every told first is exact in JavaScript"
+    );
+    let firsts: BTreeSet<u64> = all.iter().map(|e| e.first).collect();
+    assert_eq!(
+        firsts.len(),
+        all.len(),
+        "each is told by a `first` of its own"
+    );
+    // A page of one at a time reaches the oldest, and never comes back.
+    let (mut before, mut seen) = (None, Vec::new());
+    for _ in 0..all.len() + 2 {
+        let (page, _) = w.history.told(before, 1);
+        let Some(e) = page.first() else { break };
+        assert!(seen.len() < all.len(), "the pages end");
+        seen.push(e.clone());
+        before = Some(e.first);
+    }
+    assert_eq!(seen, all, "each once, the oldest last");
+    // Undone and redone, it is told with its own `first`, when it turned and by whom.
+    let first = all[0].first;
+    w.undo(&mut ok()).expect("undone");
+    let (now, _) = w.history.told(None, 1);
+    assert_eq!((now[0].first, now[0].state), (first, State::Undone));
+    assert_eq!((now[0].turned, now[0].turned_by), (Some(w.at), Some(me)));
+    w.redo().expect("redone");
+    // Edits of nothing alone fill a history to its limit, and the oldest leave.
+    let kept = w.history.kept();
+    let mut w = W::new(kept + 1_000);
+    let (_, cr, _, _) = w.furnish(None);
+    w.edit(
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: ROWS,
+            to: Value::Array(vec![row.clone()]),
+        }],
+        None,
+    );
+    for _ in 0..200 {
+        let rows = vec![Op::Rows {
+            node: Ref::Node(cr),
+            field: ROWS,
+            rows: vec![row.clone()],
+        }];
+        assert!(w.edit(rows, None).part.effects.is_empty());
+    }
+    assert!(w.history.kept() <= kept + 1_000);
+    let (told, older) = w.history.told(None, usize::MAX);
+    assert!(
+        told.len() < 200 && older == 0,
+        "the limit trims edits of nothing: {} kept",
+        told.len()
+    );
+}
+
+// --- What the creator is told (#8862) ---------------------------------------------------------------------------------
+
+#[test]
+fn the_kept_edits_say_what_they_did_where_and_what_an_undo_took_back() {
+    let mut w = W::new(KEPT_MOST);
+    let (room, cr, key, _) = w.furnish(Some("walls"));
+    let h = w.header.clone();
+    let box_kind = kind(&h, "souls:crate");
+    let closes = |t: &Tree, parent: Id| {
+        let n = t.handle(parent).and_then(|h| t.node(h));
+        n.is_some_and(|n| *n.kind() == box_kind)
+    };
+    // A key out of the crate, as the world records an edit: with its own rule of what is closed.
+    let edit = |w: &mut W, ops: Vec<Op>| {
+        let edit = Edit {
+            claim: None,
+            intent: w.intents.mint().expect("an id"),
+            actor: w.creator(),
+            planned: w.live.version(),
+            ops,
+        };
+        let copy = w.live.frozen();
+        let planned = plan(check(edit, &copy, &w.world).expect("checked"), &copy, None);
+        let planned = planned.expect("planned");
+        w.at += 1_000;
+        let reads = planned.checked.reads.iter().map(|(_, id)| *id);
+        let before = Before::of(w.live.tree(), reads).closing(w.live.tree(), &closes);
+        let c = commit(&mut w.live, &mut w.minter, &planned, &[], w.at).expect("committed");
+        let when = When {
+            at: w.at,
+            actor: w.creator(),
+        };
+        w.history
+            .record_told(&before, &w.live, &c.part, None, when, &closes);
+        c
+    };
+    edit(
+        &mut w,
+        vec![Op::Remove {
+            node: Ref::Node(key),
+        }],
+    );
+    let again = place(0, &kind(&h, "souls:key"), Ref::Node(cr), spot(0, Some(1)));
+    let new = edit(&mut w, vec![again]).names[&0];
+    let name = |s: &str| Name::new(s).unwrap();
+    let in_crate = Some((cr, name("souls:crate")));
+    let thing = |did, node, kind: &str, parent: &Option<(Id, Name)>, closed| Thing {
+        did,
+        node,
+        kind: name(kind),
+        parent: parent.clone(),
+        closed,
+    };
+
+    let (told, older) = w.history.told(None, 64);
+    assert_eq!((told.len(), older), (3, 0));
+    let placed = thing(Did::Placed, new, "souls:key", &in_crate, true);
+    assert_eq!(told[0].things, std::slice::from_ref(&placed));
+    let removed = thing(Did::Removed, key, "souls:key", &in_crate, true);
+    assert_eq!(told[1].things, [removed], "a thing that is gone is named");
+    // What was placed with things in it is one thing, and the build's step it was.
+    let at_root = Some((w.root, name("souls:place")));
+    let furnished = thing(Did::Placed, room, "souls:room", &at_root, false);
+    assert_eq!(told[2].things, [furnished]);
+    let step = told[2].step.clone().expect("a step");
+    assert_eq!(step, ("house".to_owned(), "walls".to_owned()));
+    assert!(told[0].at > told[1].at && told[1].at > told[2].at);
+    assert!(told.iter().all(|e| e.state == State::Made));
+
+    // An undo and its redo are the same edit, told as it was made, with when it turned.
+    let undo = w.undo(&mut ok()).expect("undone");
+    let (now, _) = w.history.told(None, 64);
+    assert_eq!((now.len(), now[0].state), (3, State::Undone));
+    assert_eq!(
+        now[0].things,
+        std::slice::from_ref(&placed),
+        "what the undo took back"
+    );
+    assert_eq!(
+        (now[0].first, now[0].turned),
+        (first(&undo.part), Some(w.at))
+    );
+    assert_eq!(now[0].at, told[0].at);
+    assert_eq!(now[1], told[1], "the next an undo takes back");
+    w.redo().expect("redone");
+    let (now, _) = w.history.told(None, 64);
+    assert_eq!(
+        (now[0].state, &now[0].things),
+        (State::Redone, &vec![placed])
+    );
+
+    // Page by page, and nothing once it is no longer kept.
+    let (page, older) = w.history.told(None, 2);
+    assert_eq!((page.len(), older), (2, 1));
+    let (rest, older) = w.history.told(Some(page[1].first), 2);
+    assert_eq!((rest, older), (vec![told[2].clone()], 0));
+    assert_eq!(w.history.told(Some(999_999), 2), (Vec::new(), 0));
+    assert_eq!(History::default().told(None, 64), (Vec::new(), 0));
+
+    // A thing that goes together with the closed container it is in is still told as in one, and who did it is named.
+    let gone = |id| Op::Remove {
+        node: Ref::Node(id),
+    };
+    edit(&mut w, vec![gone(new), gone(cr)]);
+    let (told, _) = w.history.told(None, 1);
+    let removed = thing(Did::Removed, new, "souls:key", &in_crate, true);
+    assert_eq!(told[0].things[0], removed);
+    let its_crate = &told[0].things[1];
+    assert_eq!((its_crate.node, its_crate.closed), (cr, false));
+    let Actor::Creator(me) = w.creator() else {
+        panic!("a creator")
+    };
+    assert_eq!((told[0].by, told[0].turned_by), (Some(me), None));
+    w.undo(&mut ok()).expect("undone");
+    assert_eq!(w.history.told(None, 1).0[0].turned_by, Some(me));
+}
+
+#[test]
+fn an_edit_of_many_things_is_told_with_the_first_of_them_and_a_count() {
+    let mut w = W::new(KEPT_MOST);
+    let (room, ..) = w.furnish(None);
+    let h = w.header.clone();
+    let many = 2 * THINGS_MOST as u64 + 1;
+    let ops = (0..many)
+        .map(|n| {
+            let at = spot(10 * (n as i64 + 1), None);
+            place(n, &kind(&h, "souls:crate"), Ref::Node(room), at)
+        })
+        .collect();
+    w.edit(ops, None);
+    let (told, _) = w.history.told(None, 1);
+    assert_eq!(told[0].things.len(), THINGS_MOST);
+    assert_eq!(told[0].more, many - THINGS_MOST as u64);
+}
+
+/// #8936: the edit of the world's very first effect is told with `first` 0. A reader that pages back by `first` alone
+/// reaches it, then asks for those before it and is told none: never the newest page again.
+#[test]
+fn the_edit_of_the_first_effect_is_paged_back_to_and_past() {
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, _, c) = w.furnish(None);
+    assert_eq!(first(&c.part), 0, "the world's first effect");
+    w.set(cr, 2, None);
+    w.set(cr, 3, None);
+    let (all, _) = w.history.told(None, 64);
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[2].first, 0, "the oldest is told with first 0");
+    // Page by page, by `first` alone (the count of older ones not read): each once, then nothing.
+    let (mut before, mut seen) = (None, Vec::new());
+    for _ in 0..all.len() + 2 {
+        let (page, _) = w.history.told(before, 1);
+        let Some(e) = page.first() else { break };
+        seen.push(e.clone());
+        before = Some(e.first);
+    }
+    assert_eq!(seen, all, "each once, the oldest last, and none again");
+    assert_eq!(w.history.told(Some(0), 64), (Vec::new(), 0));
 }

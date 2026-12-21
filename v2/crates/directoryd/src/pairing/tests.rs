@@ -4232,3 +4232,384 @@ fn t7561_a_pairing_carries_a_look_and_a_refused_look_never_fails_it() {
         souls_file()
     );
 }
+
+/// #9071: an account's grants are never deleted, so a view token that named every Soul it ever had grew with each one
+/// paired and retired (the first day's test person pairs and retires two a run) until its sign-in frame passed the
+/// gateway's largest message: the gateway closed the owner's box socket 1009 and the new Soul's card said World
+/// unavailable. A retired Soul's grant leaves the token; the account's live Souls stay, and the token fits the frame.
+#[test]
+fn i9071_a_view_token_leaves_out_retired_souls_and_fits_the_gateways_frame() {
+    use crate::accounts::serve::{App, now, run};
+    use crate::accounts::start::TEST_ISSUER;
+    use crate::accounts::view::ViewKey;
+    use serde_json::json;
+    use std::sync::Arc;
+    let (pairing, _) = store();
+    let accounts = crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap();
+    let a = accounts.sign_in(TEST_ISSUER, "first", now()).unwrap();
+    // More Souls paired and retired than a sign-in frame can name, then the new one, as the first day leaves them.
+    let mut retired = Vec::new();
+    for _ in 0..110 {
+        let (_, grant) = pair_in(&pairing, &a.account, "eden");
+        accounts.own(&a.account, &grant, None).unwrap();
+        retired.push(grant);
+        // as many held at once as an account may
+        if retired.len() % 10 == 0 {
+            pairing
+                .retire_many(&a.account, &retired[retired.len() - 10..], T0)
+                .expect("retired");
+        }
+    }
+    let (_, live) = pair_in(&pairing, &a.account, "eden");
+    accounts.own(&a.account, &live, None).unwrap();
+    let app = Arc::new(App {
+        store: accounts,
+        verifier: None,
+        test_sign_in: true,
+        view_key: Some(ViewKey::new(&[1; 32])),
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || run(listener, app));
+    let (status, got) = served(
+        &addr,
+        "/v1/account/view-token",
+        None,
+        &json!({ "name": "first" }),
+    );
+    assert_eq!(status, 200, "{got}");
+    let owned: Vec<&str> = got["owned"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["grant"].as_str().unwrap())
+        .collect();
+    assert_eq!(owned, [live.as_str()], "the live Soul alone");
+    let token = got["token"].as_str().expect("a token");
+    assert!(
+        retired.iter().all(|g| !token.contains(g.as_str())),
+        "no retired grant in the token"
+    );
+    // The page signs in with `{1: token}`, a few bytes of CBOR around it; the gateway's largest message is frame_bytes.
+    let frame = token.len() + 8;
+    assert!(
+        frame < replica::intent_decode::LIMITS.frame_bytes as usize,
+        "{frame} bytes"
+    );
+    // What it was before: every grant the account ever had, past the frame.
+    let all = 111 * (live.len() + 1) + 8;
+    assert!(
+        all > replica::intent_decode::LIMITS.frame_bytes as usize,
+        "the case is one the gateway refused"
+    );
+}
+
+/// #9081: a page's view token holds its own world's grants, so an account of any size signs in. An account with 1,002
+/// live grants spread over 25 worlds (40 Souls in each, a Soul whose world was never said, and its creator grant for
+/// two worlds it made), and a retired Soul: the token each world's page asks for names that world's Souls, the Soul of
+/// no known world, and the creator grant only where the account made the world; never a Soul of another world or a
+/// retired one, and its sign-in fits the gateway's 4 KiB frame. Before, every page got all 1,002 (about 46 KB), and the
+/// gateway closed the sign-in 1009. A request naming no world (an older page, a tool) still gets the whole account's.
+#[test]
+fn i9081_a_view_token_holds_its_worlds_grants_and_fits_the_frame_at_any_account_size() {
+    use crate::accounts::serve::{App, now, run};
+    use crate::accounts::start::TEST_ISSUER;
+    use crate::accounts::view::{ViewKey, grant_text};
+    use crate::directory::store::{Memory, Store as ObjectStore, When};
+    use crate::worlds::{create::NameRecord, list::Worlds};
+    use replica::encode::Name;
+    use replica::ids::{Id, Scope};
+    use serde_json::json;
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+    const WORLDS: usize = 25;
+    const SOULS_EACH: usize = 40;
+    let world = |n: usize| format!("world-{n:02}");
+    let (pairing, _) = store();
+    let accounts = crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap();
+    let a = accounts.sign_in(TEST_ISSUER, "first", now()).unwrap();
+    // Each world's Souls, kept as an approval keeps a Soul's world (`note_world`).
+    let mut theirs: Vec<BTreeSet<String>> = vec![BTreeSet::new(); WORLDS];
+    {
+        let db = pairing.db.lock().unwrap();
+        let tx = db.unchecked_transaction().unwrap();
+        for (n, souls) in theirs.iter_mut().enumerate() {
+            for _ in 0..SOULS_EACH {
+                let grant = grant_text("soul", Id::new(Scope(random::<16>()), 1).unwrap());
+                tx.execute(
+                    "INSERT INTO soul_profiles_v1(grant_text, world) VALUES (?1, ?2)",
+                    params![grant, world(n)],
+                )
+                .unwrap();
+                accounts.own(&a.account, &grant, None).unwrap();
+                souls.insert(grant);
+            }
+        }
+        tx.commit().unwrap();
+    }
+    // A Soul paired for world-00 and retired, as the first day leaves them; and one whose request named no world.
+    let (_, retired) = pair_in(&pairing, &a.account, &world(0));
+    accounts.own(&a.account, &retired, None).unwrap();
+    pairing
+        .retire_many(&a.account, std::slice::from_ref(&retired), T0)
+        .expect("retired");
+    let nowhere = grant_text("soul", Id::new(Scope(random::<16>()), 1).unwrap());
+    accounts.own(&a.account, &nowhere, None).unwrap();
+    // The account made world-00 and world-01; another creator the rest.
+    let creator = grant_text("creator", a.principal);
+    accounts.own(&a.account, &creator, None).unwrap();
+    let bucket: &'static Memory = Box::leak(Box::default());
+    let mut rows = Vec::new();
+    for n in 0..WORLDS {
+        let record = NameRecord {
+            name: world(n),
+            lineage: [n as u8; 16],
+            zone: Id::new(Scope([n as u8; 16]), 1).unwrap(),
+            creator: if n < 2 {
+                a.principal
+            } else {
+                Id::new(Scope([0xee; 16]), 0).unwrap()
+            },
+            source: [8; 16],
+        };
+        bucket
+            .put(
+                &NameRecord::key(&record.name),
+                &record.to_bytes().unwrap(),
+                When::Absent,
+            )
+            .unwrap();
+        rows.push(
+            json!({"name": record.name, "lineage": to_hex(&record.lineage),
+            "zone": crate::accounts::principal_text(record.zone),
+            "creator": crate::accounts::principal_text(record.creator)}),
+        );
+    }
+    bucket
+        .put(
+            crate::worlds::list::KEY,
+            &serde_json::to_vec(&json!({ "worlds": rows })).unwrap(),
+            When::Absent,
+        )
+        .unwrap();
+    let objects: &'static (dyn ObjectStore + Send + Sync) = bucket;
+    let live = WORLDS * SOULS_EACH + 2;
+    assert!(live >= 1000, "{live} live grants");
+    let app = Arc::new(App {
+        store: accounts,
+        verifier: None,
+        test_sign_in: true,
+        view_key: Some(ViewKey::new(&[1; 32])),
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: Some(Worlds::new(
+            crate::directory::Directory::new(objects, Name::new("fixture").unwrap()),
+            std::collections::BTreeMap::new(),
+            Box::new(|_| Ok(())),
+        )),
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || run(listener, app));
+    let ask = |body: serde_json::Value| {
+        let (status, got) = served(&addr, "/v1/account/view-token", None, &body);
+        assert_eq!(status, 200, "{got}");
+        let owned: BTreeSet<String> = got["owned"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["grant"].as_str().unwrap().to_owned())
+            .collect();
+        let token = got["token"].as_str().expect("a token").to_owned();
+        (owned, token)
+    };
+    // The page signs in with `{1: token}`: a CBOR map of one, its key, and a text of the token's length.
+    let frame = |token: &str| {
+        replica::encode::encode(&replica::encode::Value::Map(
+            [(1, replica::encode::Value::Text(Name::new(token).unwrap()))].into(),
+        ))
+        .unwrap()
+        .len()
+    };
+    let most = replica::intent_decode::LIMITS.frame_bytes as usize;
+    for (n, souls) in theirs.iter().enumerate() {
+        let (owned, token) = ask(json!({"name": "first", "world": world(n)}));
+        let mut want = souls.clone();
+        want.insert(nowhere.clone());
+        if n < 2 {
+            want.insert(creator.clone());
+        }
+        assert_eq!(owned, want, "{}: its own grants, every one", world(n));
+        let named: BTreeSet<&str> = token
+            .rsplit_once('.')
+            .unwrap()
+            .0
+            .splitn(3, '.')
+            .nth(2)
+            .unwrap()
+            .split('/')
+            .collect();
+        assert_eq!(
+            named,
+            want.iter().map(String::as_str).collect(),
+            "{}: the token names them",
+            world(n)
+        );
+        assert!(
+            frame(&token) <= most,
+            "{}: {} bytes",
+            world(n),
+            frame(&token)
+        );
+    }
+    // An older page names no world: the whole account's live grants, past the frame, as every page's were before.
+    let (owned, token) = ask(json!({"name": "first"}));
+    assert_eq!(
+        owned.len(),
+        live,
+        "every live grant, the retired one left out"
+    );
+    assert!(!owned.contains(&retired));
+    assert!(frame(&token) > most, "the case is one the gateway refused");
+    // A world that is not a world's name is refused by name.
+    let (status, got) = served(
+        &addr,
+        "/v1/account/view-token",
+        None,
+        &json!({"name": "first", "world": "Not A World"}),
+    );
+    assert_eq!((status, got["refused"].as_str()), (400, Some("world")));
+}
+
+/// #9081 (its read): a resident the cutover brought over has its world only in the accounts store
+/// (`imported_souls_v1`), no pairing row: its grant is in that world's view token, and no other world's.
+#[test]
+fn i9081_an_imported_resident_is_in_its_worlds_view_token_alone() {
+    use crate::accounts::serve::{App, now, run};
+    use crate::accounts::start::TEST_ISSUER;
+    use crate::accounts::view::ViewKey;
+    use serde_json::json;
+    use std::sync::Arc;
+    let (pairing, tokens) = store();
+    let path = tokens.with_file_name("accounts.sqlite");
+    let accounts = crate::accounts::store::Store::open(&path).unwrap();
+    let a = accounts.sign_in(TEST_ISSUER, "first", now()).unwrap();
+    let (resident, grant) = (
+        format!("{}:0", "04".repeat(16)),
+        format!("soul-{}-0", "04".repeat(16)),
+    );
+    accounts.own(&a.account, &grant, None).unwrap();
+    let (_, paired) = pair_in(&pairing, &a.account, "world-b");
+    accounts.own(&a.account, &paired, None).unwrap();
+    // The store holds its file alone (`locking_mode = EXCLUSIVE`): the cutover's tables are written between two opens.
+    drop(accounts);
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE imported_souls_v1(world TEXT,old_soul TEXT,soul TEXT); CREATE TABLE souls_v1(soul TEXT,account_id TEXT,name TEXT,description TEXT);").unwrap();
+        db.execute(
+            "INSERT INTO imported_souls_v1 VALUES('world-a','s_old',?1)",
+            params![resident],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO souls_v1 VALUES(?1,?2,'Resident','')",
+            params![resident, a.account],
+        )
+        .unwrap();
+    }
+    let accounts = crate::accounts::store::Store::open(&path).unwrap();
+    let app = Arc::new(App {
+        store: accounts,
+        verifier: None,
+        test_sign_in: true,
+        view_key: Some(ViewKey::new(&[1; 32])),
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || run(listener, app));
+    let owned = |world: &str| -> Vec<String> {
+        let (status, got) = served(
+            &addr,
+            "/v1/account/view-token",
+            None,
+            &json!({"name": "first", "world": world}),
+        );
+        assert_eq!(status, 200, "{got}");
+        got["owned"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["grant"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        owned("world-a"),
+        std::slice::from_ref(&grant),
+        "the resident, in its world"
+    );
+    assert_eq!(
+        owned("world-b"),
+        std::slice::from_ref(&paired),
+        "the paired Soul alone, in its world"
+    );
+}
+
+/// #9081 (its read): an account may hold more Souls than one world's view token holds within the gateway's frame only
+/// with `DIRECTORYD_SOULS_PER_ACCOUNT` raised; the directory then warns at its start, naming both numbers, and limits
+/// nothing. The count is the token's own: that many Souls and a creator grant sign in within the frame, one more does not.
+#[test]
+fn i9081_a_soul_limit_past_one_worlds_token_is_warned_of_and_limits_nothing() {
+    use crate::accounts::view::{ViewKey, grant_text, souls_in_a_frame};
+    use replica::encode::{Name, Value, encode};
+    use replica::ids::{Id, Scope};
+    let frame = replica::intent_decode::LIMITS.frame_bytes as usize;
+    let fits = souls_in_a_frame(frame);
+    let key = ViewKey::new(&[1; 32]);
+    let sign_in = |n: usize| {
+        let mut grants: Vec<String> = (0..n)
+            .map(|_| grant_text("soul", Id::new(Scope(random::<16>()), 0).unwrap()))
+            .collect();
+        grants.push(grant_text(
+            "creator",
+            Id::new(Scope(random::<16>()), 0).unwrap(),
+        ));
+        let token = key.mint(&grants, 1_900_000_000);
+        encode(&Value::Map(
+            [(1, Value::Text(Name::new(&token).unwrap()))].into(),
+        ))
+        .unwrap()
+        .len()
+    };
+    assert!(
+        sign_in(fits) <= frame,
+        "{fits} Souls: {} bytes",
+        sign_in(fits)
+    );
+    assert!(
+        sign_in(fits + 1) > frame,
+        "{} Souls: {} bytes",
+        fits + 1,
+        sign_in(fits + 1)
+    );
+    let (mut p, _) = store();
+    assert_eq!(p.view_token_warning(), None, "the default, {}", p.soul_cap);
+    p.soul_cap = fits + 1;
+    let warned = p.view_token_warning().expect("a warning");
+    assert!(
+        warned.contains(&format!("is {}", fits + 1))
+            && warned.contains(&format!("holds {fits} Souls")),
+        "{warned}"
+    );
+}

@@ -162,12 +162,20 @@ pub trait Reach {
 pub enum NoStand {
     /// The body is in a slot (seated, lying, standing in a place): it rises before it walks anywhere.
     InSlot,
+    /// The body is in a place of a thing that moves (a lift's cabin, a ride's seat, a boat): only that thing's forms
+    /// take it out, so it never rises; it waits for a stop where the point is within reach, or gets off (#8917).
+    Riding,
     /// No place a body may stand lies within reach of the point (over water, high on a wall): refused
     /// [`NO_PLACE_TO_STAND`].
     NoPlace,
     /// The nearest place within reach of the point is not joined on foot to where the body stands.
     NotJoined,
 }
+
+/// The words of a move out of reach of a body a moving thing carries ([`NoStand::Riding`], #8917): a rider's next step,
+/// as a rider's take is told (`skills::form_runner::out_of_ride`), never a rise.
+pub const RIDING_NEXT: &str = "; measured from the place the body rides in; next: wait for a stop where it is within \
+                               reach, or get off, then ask again";
 
 /// The refusal of a move whose point no place a body may stand reaches (#8530): the name the world's start gives a
 /// form whose walk point no body reaches (worldd's `no_reach`), so a client reads both alike.
@@ -232,6 +240,7 @@ fn measure(
                 Some(NoStand::InSlot) => {
                     "; measured from the place it is in; next: rise, then ask again".to_owned()
                 }
+                Some(NoStand::Riding) => RIDING_NEXT.to_owned(),
                 Some(NoStand::NoPlace) => {
                     code = NO_PLACE_TO_STAND;
                     "; no place a body may stand is within reach of it".to_owned()
