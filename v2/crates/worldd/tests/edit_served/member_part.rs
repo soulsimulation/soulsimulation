@@ -857,9 +857,25 @@ fn i9201_a_crew_held_up_by_a_passer_by_holds_and_goes_on_once_it_has_gone_by() {
     );
 }
 
+/// The carry phases of `part` so far, in order.
+fn phases(w: &Seeded, part: Id) -> Vec<String> {
+    let parts = logged(w);
+    let events = parts
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten());
+    events
+        .filter(|ev| ev.name.as_str() == "souls:carry-track" && ev.fields[&2] == part.to_value())
+        .filter_map(|ev| match &ev.fields[&3] {
+            Value::Text(t) => Some(t.as_str().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// #9201: the same body stays. The crew holds for it 10 s and no longer: then the world sets the sheet down where the
-/// crew stands and passes its place over, naming the body. (That the sheet is seated once the body has gone is not
-/// asserted: from where it was set down the next walk meets a seated beam, each minute anew.)
+/// crew stands and passes its place over, naming the body. #9278: the body gone, the crew lifts the sheet once more, and
+/// though its first step from there meets a seated beam it goes round and seats the sheet, with no join and no command.
 #[test]
 fn i9201_a_body_that_stays_in_a_crews_way_has_the_sheet_set_down_after_10_s() {
     let (mut y, site, stock, _) = prepared("i9201-stays", "s1", 4_700, S1_Z, 2, None, false);
@@ -884,6 +900,24 @@ fn i9201_a_body_that_stays_in_a_crews_way_has_the_sheet_set_down_after_10_s() {
     let who = replica::world_model::show(three);
     assert!(words.contains(&format!("in its way: {who}")), "{words}");
     assert_eq!(body_at(&y.w, three), stood, "nobody moves it");
+    let asked = [0, 1].map(|i| y.hands[i].sequence);
+    y.walk(&[(2, (2_400, S1_Z - 4_000))], "Soul 3 goes");
+    let gone = world_tick(&y.w);
+    let seated = seated_in(&y, site, y.slots["s1"], stock);
+    let went = phases(&y.w, stock);
+    let last = reason(&y.w, "souls:crew-held-up");
+    println!(
+        "#9278 seated {seated}, {:?} after the body went; {went:?}; last held up: {last:?}",
+        world_since(&y.w, gone)
+    );
+    assert!(seated, "seated once it has gone");
+    let downs = went.iter().filter(|p| *p == "souls:set-down").count();
+    assert_eq!(downs, 1, "set down for the body alone: {went:?}");
+    assert_eq!(
+        [0, 1].map(|i| y.hands[i].sequence),
+        asked,
+        "with no command"
+    );
 }
 
 /// #8774: a member of the build is on the sheet it is about to take and has an act of its own to finish, so it is not
