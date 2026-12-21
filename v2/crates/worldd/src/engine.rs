@@ -1891,6 +1891,7 @@ fn bay_fixed(
     but: Id,
     floor: i64,
 ) -> Option<Fixed> {
+        let _span = crate::assembly::Span9239::new("bay_fixed");
     let fixed = Fixed::of(tree, ground).ok()?;
     let (mut quads, mut heights) = (fixed.quads, fixed.heights);
     let (bh, gh) = (tree.handle(bay)?, tree.handle(ground)?);
@@ -3877,6 +3878,7 @@ impl Engine {
         a: &Act,
         now: Micros,
     ) -> R<()> {
+        let _span = crate::assembly::Span9239::new(format!("act-{:?}", a.verb));
         self.act_told(live, c, slots, town, a, now)
             .map_err(Told::words_only)
     }

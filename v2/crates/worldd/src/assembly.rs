@@ -1514,6 +1514,7 @@ fn others(
     closed: &dyn Fn(&str) -> bool,
     around: &Around,
 ) -> Option<Vec<Other>> {
+        let _span = crate::assembly::Span9239::new("others");
     let g = tree.handle(ground)?;
     let (mut out, mut stack) = (Vec::new(), vec![(g, None)]);
     while let Some((h, within)) = stack.pop() {
@@ -2883,13 +2884,51 @@ fn step_asides<T>(
 /// place both legs are clear from, with its leading carrier's place clear of where the part goes. With it, whether
 /// the crew's front is toward the slot there.
 pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(Vec3, bool)> {
+    let began = std::time::Instant::now();
+    let r = fed_from_1(t, to, y, feed);
+    note_9239(&format!("FED {} {}", began.elapsed().as_micros(), u8::from(r.is_some())));
+    r
+}
+/// A span of the builds' work, written as it ends.
+pub struct Span9239(std::time::Instant, i64, String);
+/// The processor time this thread has used, µs.
+pub fn cpu_9239() -> i64 {
+    let t = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+    t.tv_sec as i64 * 1_000_000 + t.tv_nsec as i64 / 1000
+}
+impl Span9239 {
+    pub fn new(name: impl Into<String>) -> Self {
+        Span9239(std::time::Instant::now(), cpu_9239(), name.into())
+    }
+}
+impl Drop for Span9239 {
+    fn drop(&mut self) {
+        let us = self.0.elapsed().as_micros();
+        if us > 150 {
+            note_9239(&format!("SPAN {us} {} {}", cpu_9239() - self.1, self.2.replace(' ', "_")));
+        }
+    }
+}
+pub fn note_9239(line: &str) {
+    use std::io::Write;
+    thread_local!(static F: std::cell::RefCell<Option<std::fs::File>> = const { std::cell::RefCell::new(None) });
+    F.with(|f| {
+        let mut f = f.borrow_mut();
+        let f = f.get_or_insert_with(|| std::fs::File::create(format!("/tmp/n9239.{}", std::process::id())).unwrap());
+        let _ = writeln!(f, "{line}");
+    });
+}
+fn fed_from_1<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(Vec3, bool)> {
+    let none = std::env::var_os("T9239_NONE").is_some();
     let least = feed.half_length + feed.place + FEED_CLEAR;
     let mut d = least;
     while d <= feed.most {
         for side in [1i64, -1] {
             if let Some(p) = fed_at(t, to, y, feed, side, d) {
                 // The node's +x runs from the crew's back to its front: on the + side the back is toward the slot.
-                return Some((p, side < 0));
+                if !none {
+                    return Some((p, side < 0));
+                }
             }
         }
         d += ADMIT_STEP;
@@ -3427,6 +3466,7 @@ impl Assembly {
     }
 
     fn aim(&mut self, tree: &Tree, activity: Id, ground: Id) -> R<()> {
+        let _span = crate::assembly::Span9239::new("aim");
         self.seating.ground = ground;
         self.seating.audience = tree
             .handle(activity)
@@ -4093,6 +4133,7 @@ impl Assembly {
         feed: Option<&Feed<Tree>>,
         around: &Around,
     ) -> R<(Vec<Effect>, Vec<Walk>)> {
+        let _span = crate::assembly::Span9239::new("put");
         self.approaches.remove(&activity);
         self.searched = None;
         let part = *self
@@ -4589,6 +4630,7 @@ impl Assembly {
         // nor counted as standing where it goes (#5528): left out here, each judged just below; everyone is counted
         // again when its track ends ([`Assembly::due`]).
         let walking: Vec<Id> = carriers.iter().map(|c| c.body).collect();
+        let _check = Span9239::new("from-check_by-on");
         self.seating
             .check_by(
                 tree,
@@ -5313,6 +5355,7 @@ impl Assembly {
         now: Micros,
         radius: &dyn Fn(Id) -> i64,
     ) {
+        let _span = crate::assembly::Span9239::new("due");
         let ended: Vec<Id> = self
             .setting
             .iter()
@@ -5707,11 +5750,13 @@ impl Assembly {
         reads: &dyn Fn() -> Option<Reads>,
         try_at: &TryAt,
     ) -> Option<Option<Vec3>> {
+        let _span = Span9239::new("look");
         let stood = sought.stood.clone();
         let same = searches
             .get(&activity)
             .is_some_and(|s| s.sought.same(&sought) && (s.found.is_none() || s.reads == reads()));
         if !same {
+            let _new = Span9239::new("look-new");
             let spots = admission_spots(&sought.carriers, sought.from, sought.end.0);
             let search = Search {
                 sought,
