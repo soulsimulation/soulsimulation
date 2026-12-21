@@ -435,6 +435,9 @@ pub struct Assembly {
     /// Crews' nodes going back to where their set-in started: the setting, when each gets there, and where and when
     /// its way back began.
     returning: BTreeMap<Id, (Setting, Micros, (Vec3, Quat), Micros)>,
+    /// #7793: the crews whose way back is held where it is (a body in its way, a walker that cannot walk beside it, a
+    /// hold out of reach): since when, without a tick's break, and why.
+    held_back: BTreeMap<Id, (Micros, Refusal)>,
     /// Whether the start's pass over the bays' waits ran ([`Assembly::start_waits`]).
     waits_started: bool,
 }
@@ -3046,6 +3049,7 @@ impl Assembly {
             stopped: Vec::new(),
             moved: Vec::new(),
             returning: BTreeMap::new(),
+            held_back: BTreeMap::new(),
         }
     }
 
@@ -4687,6 +4691,42 @@ impl Assembly {
         }
     }
 
+    /// #7793: why crew `activity`'s way back is held where it is now, if it is.
+    pub(crate) fn return_held(&self, activity: Id) -> Option<&Refusal> {
+        self.held_back.get(&activity).map(|(_, why)| why)
+    }
+
+    /// #7793: the crews whose way back has been held where it is for `bound` without a break.
+    pub(crate) fn overdue_returns(&self, now: Micros, bound: Micros) -> Vec<Id> {
+        let due = |(a, (since, _)): (&Id, &(Micros, Refusal))| (now - since >= bound).then_some(*a);
+        self.held_back.iter().filter_map(due).collect()
+    }
+
+    /// #7793: crew `activity`'s way back is given up where it is: its node is handed back to its mover at its last
+    /// sample, for the engine to set its part down there. The setting, the entries, and that pose.
+    pub(crate) fn give_up_return(
+        &mut self,
+        tree: &mut Tree,
+        now: Micros,
+        activity: Id,
+    ) -> Option<(Setting, Vec<Effect>, (Vec3, Quat))> {
+        let here = tree
+            .handle(activity)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.place())
+            .map(|p| (p.position, p.orientation))?;
+        let (s, ..) = self.returning.remove(&activity)?;
+        self.held_back.remove(&activity);
+        let owners = (Owner::Mover, Owner::Mover);
+        match self.hand_off(tree, now, activity, s.ground, owners, here, Vec3::ZERO) {
+            Ok(effects) => Some((s, effects, here)),
+            Err(r) => {
+                eprintln!("worldd: a crew's held way back was not given up: {r}");
+                None
+            }
+        }
+    }
+
     pub(crate) fn pause_return(&mut self, activity: Id, now: Micros, stopped: Vec<Walk>) {
         if let Some((s, ..)) = self.returning.get_mut(&activity) {
             s.paused.get_or_insert((now, Vec::new())).1.extend(stopped);
@@ -4704,16 +4744,31 @@ impl Assembly {
     /// Keep the load, hold transitions and scheduled return of the second
     /// carrier on one sample until the controller can move both again.
     fn keep_returns(&mut self, now: Micros) {
-        for (s, end, _, start) in self.returning.values_mut() {
+        let Self {
+            returning,
+            held_back,
+            ..
+        } = self;
+        held_back.retain(|a, _| returning.contains_key(a));
+        for (activity, (s, end, _, start)) in returning.iter_mut() {
             // A blocked step delays both clocks. Shifting only the end of a straight
             // return changes its interpolation fraction and the load creeps ahead.
-            let delay = if let Some((last, _)) = &mut s.paused {
-                std::mem::replace(last, now)
-            } else if s.blocked.take().is_some() {
-                s.checked.0
+            let (delay, why) = if let Some((last, _)) = &mut s.paused {
+                let why = refusal(
+                    "part.way-back-held",
+                    format!(
+                        "{} rests where it is: one who walks beside it cannot go on",
+                        show(s.part)
+                    ),
+                );
+                (std::mem::replace(last, now), why)
+            } else if let Some(why) = s.blocked.take() {
+                (s.checked.0, why.refusal)
             } else {
+                held_back.remove(activity);
                 continue;
             };
+            held_back.entry(*activity).or_insert((now, why));
             let dt = now.saturating_sub(delay).max(0);
             *end = end.saturating_add(dt);
             *start = start.saturating_add(dt);

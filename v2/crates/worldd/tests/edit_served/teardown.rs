@@ -1468,7 +1468,7 @@ fn a_holders_leave_waits_past_61_seconds_then_lays_down_once_the_sweep_is_clear(
 
 /// #7793: the take-apart activity is the shipped entry (`content/kinds/construction/take_apart.json`, in the world's
 /// entries with the other construction kinds). The test's own bay plan lists it as a child, as the shipped plans do.
-fn take_apart_entry(entries: &Path) {
+pub(super) fn take_apart_entry(entries: &Path) {
     // The plan lists it as a child, as a plan lists its build: without the line the propose is refused
     // `child-not-admitted`.
     let plan = entries.join("test_deck_bay.json");

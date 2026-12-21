@@ -472,7 +472,18 @@ impl Engine {
                 self.collect(None);
                 continue;
             }
-            if child.is_some_and(|a| self.working(c, a, now)) {
+            if let Some(a) = child
+                && self.working(c, a, now)
+            {
+                // #7793: a part held where it is on its way out is the build's wait, by its own reason.
+                if let Some(why) = self.asm.as_ref().and_then(|s| s.return_held(a)).cloned() {
+                    self.build_wait(
+                        &mut tree,
+                        activity,
+                        Some(BuildWait::Refused(why, None)),
+                        now,
+                    );
+                }
                 continue;
             }
             // #8717 part 1b: a passed-over place is tried again when what was in its way has moved or a member has joined,

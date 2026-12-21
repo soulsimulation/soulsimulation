@@ -749,8 +749,20 @@ impl Bay {
 
     /// [`Bay::serve_with`], the served world given `envs`.
     fn serve_env(tag: &str, souls: u64, fed: bool, envs: &[(&str, &str)]) -> Bay {
+        Bay::serve_more(tag, souls, fed, envs, |_| ())
+    }
+
+    /// [`Bay::serve_env`], with `more` changing the world's entries folder before it is seeded.
+    fn serve_more(
+        tag: &str,
+        souls: u64,
+        fed: bool,
+        envs: &[(&str, &str)],
+        more: impl FnOnce(&Path),
+    ) -> Bay {
         let d = scratch(tag);
         let (facts, slots) = bay_world_with(&d, fed);
+        more(&d.join("entries"));
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         let w = seed_entries(
             &d,
@@ -988,6 +1000,15 @@ pub(super) fn named_place(detail: &str, words: &str) -> (i64, i64) {
 /// crew's node and words of its holds were written before.
 fn feed_out_asked(tag: &str) -> (Bay, Id, Id, usize, usize) {
     let mut k = Bay::serve_env(tag, 4, true, &[("WORLDD_WAY_REFUSES", "1")]);
+    let (j, dz, seat) = fed_in(&mut k);
+    let high = k.high;
+    const PLACE: i64 = 1_082;
+    fed_out_from_there(k, j, dz, seat, high, PLACE)
+}
+
+/// The standing bay's frame built, and its second 2x4 fed in over the near beam by Souls 3 and 4 and let go of,
+/// seated on both 1.8 m beams: the 2x4, its line's z, and where it is seated.
+fn fed_in(k: &mut Bay) -> (Id, i64, (Option<Id>, Option<u64>, Vec3)) {
     k.frame();
     k.walk(
         &[(0, Bay::at(-4_000, -1_000)), (1, Bay::at(-4_000, 1_000))],
@@ -1019,10 +1040,20 @@ fn feed_out_asked(tag: &str) -> (Bay, Id, Id, usize, usize) {
     k.leave(3, c);
     assert_eq!(joints_at(&k.w, j), 2, "j2 rests on both 1.8 m beams");
     let seat = where_is(&k.w, j);
+    (j, dz, seat)
+}
 
+fn fed_out_from_there(
+    mut k: Bay,
+    j: Id,
+    dz: i64,
+    seat: (Option<Id>, Option<u64>, Vec3),
+    high: [Id; 2],
+    place: i64,
+) -> (Bay, Id, Id, usize, usize) {
     // Its crew under its ends: straight down it would pass through the beams it rests on.
     k.walk(
-        &[(2, Bay::at(-PLACE, dz)), (3, Bay::at(PLACE, dz))],
+        &[(2, Bay::at(-place, dz)), (3, Bay::at(place, dz))],
         "Souls 3 and 4 under the 2x4's ends",
     );
     let c = k.crew(2, &[3]);
@@ -1084,6 +1115,87 @@ fn feed_out_asked(tag: &str) -> (Bay, Id, Id, usize, usize) {
     }
     k.ok(got, "the 2x4 fed out");
     (k, c, j, before, words_before)
+}
+
+/// #7793 with #9169: four joins take a fed 2x4 down while the world refuses a part with no clear way. The 2x4 rests
+/// on the two 1.8 m beams; the take-apart's crew stands at its ends, is told where each stands to feed it out, walks
+/// there, and the 2x4 comes out fed, is carried to where it lay and laid there. Nobody sends anything but its join.
+#[test]
+fn a_joined_crew_feeds_a_seated_part_out_and_lays_it_where_it_lay() {
+    let mut k = Bay::serve_more(
+        "deck-joined-fed-out",
+        5,
+        true,
+        &[("WORLDD_WAY_REFUSES", "1")],
+        super::teardown::take_apart_entry,
+    );
+    let lay = where_is(&k.w, k.fed[1]).2;
+    let (j, _, _) = fed_in(&mut k);
+    let stations: Vec<(usize, Vec3)> = [-1_200, -400, 400, 1_200]
+        .into_iter()
+        .enumerate()
+        .map(|(s, dz)| (s, Bay::at(-3_000, dz)))
+        .collect();
+    k.walk(&stations, "the four members to their stations");
+    k.walk(&[(4, Bay::at(-3_700, 0))], "the opener behind them");
+    let got = k.hands[4].act(
+        "activity:propose",
+        k.bay,
+        BTreeMap::from([(1, pinned_activity(&k.w, "mars:take_apart_activity"))]),
+    );
+    let entries = got.entries.clone();
+    k.ok(got, "the take-apart proposed on the standing bay");
+    let activity = created_by(&k.w, &entries, "mars:take_apart_activity@");
+    for s in 0..4 {
+        let got = k.hands[s].act("activity:join", activity, BTreeMap::new());
+        k.ok(got, &format!("Soul {} joins", s + 1));
+    }
+    let said = |k: &Bay| {
+        let live = served_copy(&k.w).0;
+        let tree = live.tree();
+        let node = tree.node(tree.handle(activity)?)?;
+        match node.fields().get(&sim::activity::F_MEMBER_WAIT) {
+            Some(Value::Map(f)) => match (f.get(&2), f.get(&3)) {
+                (Some(Value::Bytes(n)), Some(Value::Bytes(d))) => Some(format!(
+                    "{}: {}",
+                    String::from_utf8_lossy(n),
+                    String::from_utf8_lossy(d)
+                )),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    let mut passed = 0;
+    while !(where_is(&k.w, j).0 == Some(k.w.ground) && crews_on(&k.w, j).0 == 0) {
+        assert!(
+            passed < 240,
+            "the 2x4 is not down {passed} s after the four joins; the build last said {:?}",
+            said(&k)
+        );
+        if passed % 10 == 0 {
+            println!(
+                "joined, fed out: {passed} s: the 2x4 {:?}; the build says {:?}",
+                where_is(&k.w, j),
+                said(&k)
+            );
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        passed += 1;
+    }
+    let at = where_is(&k.w, j).2;
+    let off = (i128::from(at.x - lay.x).pow(2) + i128::from(at.z - lay.z).pow(2)).isqrt();
+    println!(
+        "joined, fed out: the 2x4 down after {passed} s, {} mm from where it lay; the build last said {:?}",
+        off / 1000,
+        said(&k)
+    );
+    assert!(
+        off < 1_000_000,
+        "within 1 m of where it lay: {} mm",
+        off / 1000
+    );
+    assert_eq!(joints_at(&k.w, j), 0, "joined to nothing");
 }
 
 /// #9169: a member's leave while its crew's 2x4 is half-way out. The leave is kept until the 2x4 is in its carriers'

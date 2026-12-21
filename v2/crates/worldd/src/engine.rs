@@ -7794,8 +7794,19 @@ impl Engine {
     /// and the part is set down where it is (C3), never pulled to where they went.
     fn came_back(&mut self, tree: &mut Tree, c: &Controller, now: Micros) {
         let Some(asm) = self.asm.as_mut() else { return };
-        let back = asm.returned(tree, now);
-        for (activity, s, effects) in back {
+        let mut back: Vec<_> = asm
+            .returned(tree, now)
+            .into_iter()
+            .map(|(a, s, e)| (a, s, e, None))
+            .collect();
+        // #7793: a way back held where it is for a minute is given up there: the part is set down where it is, by
+        // name, so its crew's leaves and its next step are answered. No crew waits for ever.
+        for a in asm.overdue_returns(now, crate::assembly::STALLED_CLEARABLE) {
+            if let Some((s, effects, here)) = asm.give_up_return(tree, now, a) {
+                back.push((a, s, effects, Some(here)));
+            }
+        }
+        for (activity, s, effects, given_up) in back {
             self.send(vec![(s.by, effects)]);
             let Some(audience) = tree
                 .handle(activity)
@@ -7812,7 +7823,8 @@ impl Engine {
                 self.header.clone(),
                 self.rules.clone(),
             );
-            carry.track.push((now, s.start.0, s.start.1));
+            let at = given_up.unwrap_or(s.start);
+            carry.track.push((now, at.0, at.1));
             carry.span = s.span;
             // Its side carriers keep their places, as they kept their grips (#5067).
             carry.sides = self.set_sides.remove(&activity).unwrap_or_default();
@@ -7834,8 +7846,8 @@ impl Engine {
                 },
                 _ => None,
             };
-            let near =
-                middle.is_some_and(|m| apart(Vec3::new(m[0], 0, m[1]), s.start.0) <= BACK_SLACK);
+            let near = given_up.is_none()
+                && middle.is_some_and(|m| apart(Vec3::new(m[0], 0, m[1]), s.start.0) <= BACK_SLACK);
             if near {
                 self.carries.insert(activity, carry);
                 let word = (now, Actor::Soul(s.by.1), Cause::Intent(s.by.0));
@@ -7853,7 +7865,10 @@ impl Engine {
             }
             // #7259: never onto a body outside the crew: kept held while one stands there.
             let w = (now, Actor::Soul(s.by.1), Cause::Intent(s.by.0));
-            let why = "souls:carriers-apart";
+            let why = match given_up {
+                Some(_) => "souls:way-back-held",
+                None => "souls:carriers-apart",
+            };
             let Some(mut carry) = self.kept_over(c, tree, carry, None, why, w) else {
                 continue;
             };
