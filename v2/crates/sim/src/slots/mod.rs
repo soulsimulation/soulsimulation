@@ -82,7 +82,7 @@ use replica::encode::Name;
 use replica::ids::{Id, Minter};
 use replica::kinds::sizes::{Build, Size};
 use replica::moves::{Move, Place};
-use replica::pose::{Frame, HandOff, Quat, Vec3};
+use replica::pose::{Frame, HandOff, Quat, Support, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::show;
@@ -2242,6 +2242,9 @@ impl Slots {
     /// taken a place since: each thing they move or remove that a body uses a place of, or that such a thing rests on,
     /// is refused [`THING_IN_USE`], nothing written. Whoever is written first has it.
     ///
+    /// #8774: nor is one moved while another body stands on a floor of it, lying on the ground as in an assembly:
+    /// `part.stood-on`, in the words the assembly's own check says it.
+    ///
     /// A thing already carried is passed over: its places are taken back ([`Slots::withhold`]), so nobody took one
     /// since the check, and a crew's landing or a put is never held up in its hands. `by`: the bodies that ask, besides
     /// whoever a thing goes to.
@@ -2270,6 +2273,20 @@ impl Slots {
         for (thing, to) in moved {
             let by: Vec<Id> = by.iter().copied().chain(to).collect();
             free_in(&used, tree, thing, &by)?;
+            if self.withheld(thing) {
+                continue;
+            }
+            // #8774: nor is it taken from under a body, however it got there; whoever takes it steps back as it lifts.
+            let standing = c.bodies().filter(|m| !by.contains(&m.id)).map(|m| {
+                let mut at = m.pose.position;
+                if let Support::Surface { height, .. } = m.pose.support {
+                    at.y -= height;
+                }
+                (m.id, crate::index::place_of(m).0, at)
+            });
+            if let Some(on) = crate::ground::scene::on_floor_of(tree, thing, standing) {
+                return Err(crate::structure::part_stood_on(tree, thing, on, false));
+            }
         }
         Ok(())
     }
