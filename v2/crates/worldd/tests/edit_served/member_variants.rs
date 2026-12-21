@@ -615,7 +615,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut crews: BTreeMap<Id, String> = BTreeMap::new();
     let mut busy = true;
     // #9225: how often a hand said on a carried part was farther from its body than its arm reaches, and the first.
-    let (mut beyond, mut short) = (BTreeMap::<String, (usize, String)>::new(), 0);
+    let (mut beyond, mut farthest) = (BTreeMap::<String, (usize, String)>::new(), 0);
     let mut read_at = third_at;
     let began = Instant::now();
     while placed.len() != n || busy {
@@ -645,7 +645,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                     for (phase, k, past, said) in out_of_arm(copy.tree(), *c, &bodies, &feet) {
                         let of = crews.get(c).map_or("a carry", String::as_str);
                         if phase == grips::CARRY && past <= short_of(of) {
-                            short = short.max(past / 1000);
+                            farthest = farthest.max(past / 1000);
                             continue;
                         }
                         let at = beyond.entry(phase).or_insert_with(|| {
@@ -932,7 +932,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         ));
     }
     // #9225: a part carried, fed in or on its way back. One raised, and a standing one held, are not carried.
-    eprintln!("{name}: the farthest hand on a wide part carried to its place was {short} mm past its arm");
+    eprintln!("{name}: the farthest hand on a wide part was {farthest} mm past its arm");
     for (phase, (n, first)) in &beyond {
         eprintln!("{name}: hands beyond an arm in {phase}: {n}, first {first}");
         if ![grips::HELD, "souls:raise"].contains(&phase.as_str()) {
