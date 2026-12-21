@@ -497,7 +497,7 @@ fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &s
         std::thread::spawn(move || {
             for l in BufReader::new(pipe).lines().map_while(Result::ok) {
                 // #6502: each turn's farthest hand from its feet as it begins, measured.
-                if l.contains("farthest hand from its feet") {
+                if l.contains("farthest hand from its feet") || l.starts_with("lift7793 ") {
                     println!("served: {l}");
                 }
                 // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.
@@ -4203,6 +4203,8 @@ mod reopened;
 mod restart_overlap;
 #[path = "edit_served/step_out.rs"]
 mod step_out;
+#[path = "edit_served/take_apart.rs"]
+mod take_apart;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
 
