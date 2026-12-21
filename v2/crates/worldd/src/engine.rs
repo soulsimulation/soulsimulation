@@ -4785,6 +4785,16 @@ impl Engine {
                         _ => return Err(refusal("part-joins", "parameter 4: ids")),
                     };
                     // #9186: one crew's search goes on in a tick, each in turn; any other put is worked on at once.
+                    struct Timed(&'static str, std::time::Instant);
+                    impl Drop for Timed {
+                        fn drop(&mut self) {
+                            let us = self.1.elapsed().as_micros();
+                            if us > 500 {
+                                eprintln!("TIMED {} {us} us", self.0);
+                            }
+                        }
+                    }
+                    let _timed = Timed("put", std::time::Instant::now());
                     if asm.waits_turn(activity, (to, slot), from.0, &carriers, now) {
                         return Err(refusal(crate::assembly::SEARCHING, show(activity)));
                     }
