@@ -674,6 +674,58 @@ mod tests {
     }
 
     #[test]
+    fn r2_9260_sheet_checks_and_holds() {
+        use crate::activity::carry::{Carry, SIDE_REACH};
+        let e = entry("construction", "plywood_sheet");
+        let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
+        for (round, load0) in [(false, load), (true, load.reversed().unwrap())] {
+            let l = load0;
+            let [b, f] = l.places();
+            let off = l.half_width + SIDE_REACH;
+            let world: Vec<[i64; 2]> = l.side_places();
+            println!("#R2 round={round} places {:?} side_places {world:?}", [b, f]);
+            let cases: Vec<(&str, Vec<[i64; 2]>)> = vec![
+                ("world's four", world.clone()),
+                ("world's first three", world[..3].to_vec()),
+                ("world's four, joined backwards", world.iter().rev().copied().collect()),
+                ("two at + edge", vec![[-500_000, off], [500_000, off]]),
+                ("three at + edge", vec![[-500_000, off], [0, off], [500_000, off]]),
+                ("four at + edge", vec![[-700_000, off], [-300_000, off], [300_000, off], [700_000, off]]),
+                ("two at + edge both at the back", vec![[-600_000, off], [-400_000, off]]),
+            ];
+            for (what, at) in cases {
+                for yaw in [0usize, 1, 2, 3] {
+                    // The carry's line along +x, +z, -x, -z of the plan.
+                    let axis: [i64; 2] = [[1_000_000, 0], [0, 1_000_000], [-1_000_000, 0], [0, -1_000_000]][yaw];
+                    let on = |p: [i64; 2]| Load::stand_at([0, 0], axis, p);
+                    let (fp, bp) = (on([f, 0]), on([b, 0]));
+                    let sides: Vec<(Id, [i64; 2])> =
+                        at.iter().enumerate().map(|(k, p)| (id(3 + k as u64), on(*p))).collect();
+                    let check = l.check_sides(2 + sides.len(), fp, bp, [0, 0], None, &sides, &g);
+                    let v = |p: [i64; 2]| Vec3::new(p[0], 0, p[1]);
+                    let places: Vec<(Id, [i64; 2])> =
+                        sides.iter().map(|(w, p)| (*w, Carry::place_of(v(fp), v(bp), v(*p)))).collect();
+                    let held = l.held().unwrap();
+                    let h = assign(&g, &l, held, id(1), id(2), &places).unwrap();
+                    let says: Vec<String> = places
+                        .iter()
+                        .map(|(w, p)| match h.iter().find(|h| h.body == *w) {
+                            Some(h) => {
+                                let m = held.1.rotate(h.middle()).unwrap();
+                                format!("{:?}->{} hands({},{})", [p[0] / 1000, p[1] / 1000], h.grip, (m.x + held.0.x) / 1000, (m.z + held.0.z) / 1000)
+                            }
+                            None => format!("{:?}->NOTHING", [p[0] / 1000, p[1] / 1000]),
+                        })
+                        .collect();
+                    if yaw == 0 || check.is_err() || says.iter().any(|s| s.contains("NOTHING")) && yaw == 1 {
+                        println!("#R2 round={round} yaw={yaw} {what}: check {} | {}", match &check { Ok(()) => "ok".to_owned(), Err(r) => format!("{} {}", r.name, r.detail) }, says.join(" ; "));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_back_holds_the_grip_at_the_carrys_back_either_way_round() {
         let e = entry("construction", "rack_beam");
         let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
