@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: none, ref: 9e442b3aa4300b64d6f111c82a15867dfa18b355, what: none }
+          - { name: spans, ref: 4465f2f931a9c729979715a57efcc39c5c1508ee, what: spans }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -71,3 +71,22 @@ jobs:
           run() { for t in variant_1_ variant_5_every variant_4_ variant_shade_a_plan; do rm -f /tmp/n9239.* /tmp/t9239.*; timeout 900 cargo test --release -q -p worldd --locked --test edit_served -- --ignored $t 2>&1 | grep "^| " | cut -c1-200 || true; python3 /tmp/s.py "$1 $t"; done; }
           run as-is
           export T9239_NONE=1; run forced-none
+      - if: matrix.what == 'spans'
+        working-directory: v2
+        run: |
+          cat > /tmp/p.py <<'PY'
+          import glob,sys
+          for f in glob.glob('/tmp/n9239.*'):
+              acc=[];rows=[]
+              for l in open(f):
+                  w=l.split()
+                  if w[0]=='TICK': rows.append((int(w[1]),len(rows),acc)); acc=[]
+                  else: acc.append(' '.join(w[1:]) if w[0]=='SPAN' else 'fed_from:'+w[1]+'/'+w[2])
+              for us,n,x in sorted(rows,reverse=True)[:8]: print('ROW',sys.argv[1],'tick',n,us,'us:','; '.join(x))
+              print('ROW',sys.argv[1],'fed_from none',sum(1 for _,_,x in rows for y in x if y.startswith('fed_from') and y.endswith('/0')))
+          PY
+          cargo test --release -p worldd --locked --test edit_served --no-run 2>&1 | grep "^error" -A7
+          run() { for t in $2; do rm -f /tmp/n9239.* /tmp/t9239.*; timeout 900 cargo test --release -q -p worldd --locked --test edit_served -- --ignored $t 2>&1 | grep "^| " | cut -c1-200 || true; python3 /tmp/p.py "$1 $t"; done; }
+          run as-is "variant_1_ variant_5_every"
+          run again "variant_1_ variant_5_every"
+          export T9239_NONE=1; run forced-none "variant_1_ variant_4_"
