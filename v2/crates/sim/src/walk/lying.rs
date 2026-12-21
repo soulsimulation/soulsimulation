@@ -23,8 +23,7 @@ pub(super) const CROSSING: i64 = 350_000;
 pub(super) const ASIDE: i64 = 300_000;
 /// How near what stands a piece lies when no way is led round it, µm: one who works at the standing thing has its feet
 /// up to a grip's reach from it, a walker keeps its room from that one, and the way goes [`ASIDE`] beside the piece.
-pub(super) const WORKED: i64 =
-    crate::activity::carry::GRIP_REACH + crate::unstick::APART + ASIDE;
+pub(super) const WORKED: i64 = crate::activity::carry::GRIP_REACH + crate::unstick::APART + ASIDE;
 /// What a metre along a piece costs, in metres beside it.
 const DEARER: i128 = 10;
 /// The most pieces one stretch is led round.
