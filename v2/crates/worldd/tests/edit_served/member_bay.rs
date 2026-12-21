@@ -204,7 +204,7 @@ fn t9142_trial_one_bay_two_storeys() {
     build(
         "t9142",
         "construction/deck_single_storey_2",
-        "84b6b135e303469ef8a87f16cf5de61b202711869cd8ab8edab3c5e7d6d8c319",
+        "87aa724dd953d833a3eccdd9e8be3be80fc64b169ff271244a8b4cbca45f4810",
         22,
         44,
     );

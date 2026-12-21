@@ -3,14 +3,6 @@
  "kind": "mars:deck_single_storey_2",
  "owner": "thing",
  "slots": {
-  "frame_1": {
-   "admits": "thing",
-   "kinds": [
-    "mars:rack_upright_6m"
-   ],
-   "most": 1,
-   "at_mm": [0, 0, -1448]
-  },
   "frame_2": {
    "admits": "thing",
    "kinds": [
@@ -18,6 +10,14 @@
    ],
    "most": 1,
    "at_mm": [0, 0, 1448]
+  },
+  "frame_1": {
+   "admits": "thing",
+   "kinds": [
+    "mars:rack_upright_6m"
+   ],
+   "most": 1,
+   "at_mm": [0, 0, -1448]
   },
   "beam_1_low_l": {
    "admits": "thing",
