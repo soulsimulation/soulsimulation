@@ -1611,7 +1611,8 @@ fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
     );
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let posts = std::cell::RefCell::new(Vec::new());
-    let listed = std::cell::Cell::new(None);
+    let loose = std::cell::Cell::new(None);
+    let listed = std::cell::RefCell::new(BTreeMap::new());
     let to = |node, (position, orientation), surface| Op::Move {
         node: Ref::Node(node),
         at: Spot {
@@ -1646,13 +1647,18 @@ fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
             let rail = stock["rail_l"];
             let live = served_copy(w).0;
             let tree = live.tree();
-            let turn = tree
-                .node(tree.handle(rail).unwrap())
-                .unwrap()
-                .place()
-                .unwrap();
-            listed.set(Some((rail, (turn.position, turn.orientation))));
-            edit(&[to(rail, (Vec3::new(x, 0, z), turn.orientation), w.ground)]);
+            let at = |id: Id| {
+                let place = tree.node(tree.handle(id).unwrap()).unwrap().place();
+                place.map(|p| (p.position, p.orientation)).unwrap()
+            };
+            listed.replace(
+                stock
+                    .iter()
+                    .map(|(k, id)| (k.to_string(), at(*id)))
+                    .collect(),
+            );
+            edit(&[to(rail, (Vec3::new(x, 0, z), at(rail).1), w.ground)]);
+            loose.set(Some(rail));
             let nodes = live.tree().to_state().nodes;
             let post = |n: &replica::effects::NodeState| n.kind.as_str().starts_with("yard:post@");
             posts.replace(
@@ -1719,9 +1725,10 @@ fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
     let short: Vec<u64> = all.clone().filter(|k| !filled(*k)).collect();
     let named = format!("place {} is passed over until ", short[0]);
     assert!(why.words.starts_with(&named), "{short:?} for {why:?}");
-    // The posts go, and the rail lies where it is listed: from the side it lay on nothing would bear its far end on its
-    // way in. Both in one edit, while its place is passed over.
-    let (rail, at) = listed.into_inner().unwrap();
+    // The posts go, and the rail lies where the plan lists the one for the open place: from the side it lay on nothing
+    // would bear its far end on its way in. Both in one edit, while its place is passed over.
+    let (rail, open) = (loose.get().unwrap(), &slots[short[0] as usize - 1].0);
+    let at = listed.into_inner()[open.as_str()];
     until("the rail rests", 300, &|| {
         where_is(w, rail).0 == Some(w.ground)
     });
