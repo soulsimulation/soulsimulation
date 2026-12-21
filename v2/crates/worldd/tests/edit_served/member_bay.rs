@@ -198,6 +198,48 @@ pub(super) fn proposal(
     valid.then_some((*node, intent))
 }
 
+/// Trial only (#9142), never merged: one bay of two storeys on the 6.1 m frame, to learn what breaks first.
+#[test]
+fn t9142_trial_one_bay_two_storeys() {
+    build(
+        "t9142",
+        "construction/deck_single_storey_2",
+        "84b6b135e303469ef8a87f16cf5de61b202711869cd8ab8edab3c5e7d6d8c319",
+        22,
+        44,
+    );
+}
+
+/// Where the trial's loose parts lie, mm from the site: the frames beyond the bay's near end, heads toward it; the
+/// beams between the frames' places; the joists beside the bay; the sheets on either side.
+fn trial_rows(slots: &Slots) -> Vec<(String, i64, i64, i64)> {
+    slots
+        .iter()
+        .map(|(s, v)| {
+            let at = v.get("at_mm").unwrap().arr().unwrap();
+            let own = num(&at[2]);
+            let upper = s.contains("upper");
+            let (x, z, yaw): (i64, i64, i64) = match s.as_str() {
+                "frame_1" => (0, -5760, 90000),
+                "frame_2" => (2000, -5760, 90000),
+                "beam_1_low_l" => (300, 0, 0),
+                "beam_1_low_r" => (2400, 0, 0),
+                "beam_1_high_l" => (400, 0, 0),
+                "beam_1_high_r" => (3000, 0, 0),
+                "beam_1_upper_l" => (500, 0, 0),
+                "beam_1_upper_r" => (3100, 0, 0),
+                "sheet_1_1" => (-2500, -600, 0),
+                "sheet_1_2" => (7500, 2707, 0),
+                "sheet_1_1_upper" => (-2500, 900, 0),
+                "sheet_1_2_upper" => (7500, 4100, 0),
+                name if name.starts_with("joist_") => (if upper { 6700 } else { 4700 }, own, 0),
+                name => panic!("no place for {name}"),
+            };
+            (s.clone(), x, z, yaw)
+        })
+        .collect()
+}
+
 pub(super) fn build(tag: &str, file: &str, hash: &str, n: usize, joints: usize) {
     run_build(tag, file, hash, n, joints, false);
 }
@@ -208,7 +250,11 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
     let kinds = root.join("content/kinds");
     let plan = pinned(&kinds.join(format!("{file}.json")), hash);
     let slots = plan.get("slots").unwrap().obj().unwrap();
-    let rows = staging(slots, &root, n == 13);
+    let rows = if n == 22 {
+        trial_rows(slots)
+    } else {
+        staging(slots, &root, n == 13)
+    };
     assert_eq!((slots.len(), rows.len()), (n, n));
     assert_eq!(rows.iter().map(|r| &r.0).collect::<BTreeSet<_>>().len(), n);
     let entries = d.join("entries");
@@ -297,7 +343,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         let p = node.place().unwrap();
         assert_eq!(p.support, at.support);
         let mut expected = (at.position, at.orientation);
-        if plain(kind.as_str()) == "mars:rack_upright_12ft" {
+        if plain(kind.as_str()).starts_with("mars:rack_upright_") {
             expected = Load::of(content.get(plain(kind.as_str())).unwrap())
                 .unwrap()
                 .resting(at.position, at.orientation)
@@ -697,7 +743,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
     assert!(structure.waits(t, site).unwrap().is_empty());
     for (id, slot) in assigned {
         assert_eq!(placed[&slot], id);
-        if slot_kind(&slots[slot as usize - 1].1) == "mars:rack_upright_12ft" {
+        if slot_kind(&slots[slot as usize - 1].1).starts_with("mars:rack_upright_") {
             assert_eq!(
                 phases[&id],
                 [
