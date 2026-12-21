@@ -1132,7 +1132,8 @@ impl PreparedMaps {
             return Err(replica::edit::Refused {
                 op: None,
                 name: "edit.body-stale",
-                detail: "affected bodies changed".into(),
+                // #8744: why, and the next step
+                detail: sim::controller::BODY_MOVED.into(),
             });
         }
         self.rebinds = self

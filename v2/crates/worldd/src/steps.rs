@@ -3419,6 +3419,7 @@ fn an_activity_nodes_fields_each_take_their_own_number_with_the_worlds_own() {
         carry::F_LOAD,
         carry::F_SET_DOWN,
         carry::F_HELD,
+        carry::F_FLOOR,
         sim::activity::F_MEMBER_SCOPE,
         sim::activity::F_MEMBER_WAIT,
         F_PARKED_LEAVES,
@@ -3797,6 +3798,31 @@ impl Engine {
         let c = &b.runner.controller;
         let stale = || refusal("member.work-changed", show(crew));
         let parent = member_parent(tree, crew).ok_or_else(stale)?;
+        // #9144: a part whose raise was given up and stopped held where it leans (a body stood where it would lie) is
+        // laid down by the build, since no joined Soul asks it: asked on each pass as its first member would. Refused
+        // while the body still stands there (`raise.lower-blocked`), that is the build's wait.
+        if let Some(part) = self.raise_given_up_held(crew) {
+            let m = self
+                .activities
+                .members(crew)
+                .and_then(|ms| ms.first().cloned())
+                .ok_or_else(stale)?;
+            let a = at_member(
+                &m,
+                crew,
+                Verb::Lower,
+                BTreeMap::from([(1, part.to_value())]),
+            );
+            self.act(
+                tree,
+                &mut b.runner.controller,
+                &mut b.slots,
+                &b.town,
+                &a,
+                now,
+            )?;
+            return Ok(None);
+        }
         if self.working(c, crew, now) || self.raise_parked(crew) || self.kept.contains_key(&crew) {
             // #8717: nothing is asked of this crew on this pass, so nothing is said of its settling either. A crew
             // whose carry is broken off and kept is not counted either: that break-off sets the part down (part 1b).
@@ -4034,7 +4060,8 @@ impl Engine {
                 let members = self.activities.members(parent).unwrap_or_default();
                 let joins = members.iter().map(|m| m.intent).collect();
                 // Where the body in the way stood at that refusal, when the reason names one (#8717 part 2). One of the
-                // build's own members, in this crew or not, is not waited for: nothing sends it anywhere.
+                // build's own members, in this crew or not, is not waited for: the world itself walks
+                // one with empty hands out of the way where it can, and nothing sends another anywhere.
                 let stood = match (tested, given_up) {
                     (Some(sim::activity::Tested::Body(body)), _)
                         if members.iter().any(|m| m.body == body) =>

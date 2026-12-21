@@ -10,6 +10,9 @@
   "state": {
     "raised": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } }
   },
+  "links": {
+    "mic": { "n": 3, "from": "thing", "most": 1, "audience": { "rule": "everyone" } }
+  },
   "roles": {
     "proposer": {
       "need": "replaceable", "most": 1,
@@ -20,7 +23,8 @@
       "need": "optional", "open": true, "most": 30,
       "places": { "in": "here", "within_mm": 15000 },
       "part": { "act": "toast", "while": { "field": "raised", "is": true } }
-    }
+    },
+    "now": { "floor": { "held": "mic" } }
   },
   "forms": {
     "raise": {
