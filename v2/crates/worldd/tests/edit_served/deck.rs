@@ -1427,6 +1427,21 @@ fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
     let samples = node_samples(&k.w, c);
     assert_eq!(samples.last(), Some(&at));
     assert!(samples[held..].iter().all(|p| p.y >= 1_902_000));
+    let (copy, _) = served_copy(&k.w);
+    let t = copy.tree();
+    let solid = |id| {
+        let h = t.handle(id).unwrap();
+        let pose = sim::ground::scene::xform_to(t, h, t.handle(ground).unwrap()).unwrap();
+        let mut shapes =
+            replica::kinds::solid::now(t.node(h).unwrap().fields(), pose.pos, pose.rot).unwrap();
+        assert_eq!(shapes.len(), 1);
+        shapes.pop().unwrap()
+    };
+    let joist = solid(j);
+    for support in high.map(solid) {
+        assert_eq!(support.y1, joist.y0);
+        assert!(sim::activity::carry::overlap(&joist.ring, &support.ring));
+    }
     let off = (at.x - seat.2.x).abs();
     assert!(
         off < 914_000 - 547_000,
