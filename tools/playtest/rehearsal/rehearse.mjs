@@ -185,7 +185,8 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
       await sleep(Math.max(0, startAt - 90_000 - Date.now()));   // the page takes up to a minute to load
       const { capture } = await import('../../launch-video/capture.mjs'), { cameraShot } = await import('../../launch-video/scene.mjs');
       const seconds = cast.lasts_min * 60 + 45, shot = cameraShot({ fixed: { position: cast.camera.from, target: cast.camera.at, fov: cast.camera.fov } }, seconds, 16 / 9);
-      const side = await capture({ url: eden.world.page, out: join(dir, 'film.mp4'), seconds, size: '1280x720', fps: 30, mbps: 8, hour: '12:00', shot, preset: 'veryfast', onReady: () => startAt - 15_000, log: say });
+      // a DJ's track plays only with the page's music on
+      const side = await capture({ url: eden.world.page, music: cast.camera.music === true, out: join(dir, 'film.mp4'), seconds, size: '1280x720', fps: 30, mbps: 8, hour: '12:00', shot, preset: 'veryfast', onReady: () => startAt - 15_000, log: say });
       const { slowBySecond: _each, ...pacing } = side.pacing ?? {};
       run.film = { seconds, pacing, volume: side.volume ?? null };
     })().catch((e) => { run.film = { failed: String(e.message).split('\n')[0] }; say(`the film: ${run.film.failed}`); }) : null;

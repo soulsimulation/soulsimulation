@@ -16,7 +16,7 @@
 //   "homes": [["Juno", "Pip", "Wren"], ["Ash", "Moss", "Tove"]],                // one owner's homes, three Souls each
 //   "seats": [{"soul": "Juno", "lines": [{"say": "Juno: ...", "at_min": -15?}], "stand_in": [step, ...]}],
 //   "scripted": [{"soul": "Dov", "part": "a diner", "steps": [step, ...], "after": false?}],
-//   "camera": {"from": [x, y, z], "at": [x, y, z], "fov": 55}
+//   "camera": {"from": [x, y, z], "at": [x, y, z], "fov": 55, "music": true?}   // music: the film has the page's music on (a DJ's track)
 // }
 // A line's `at_min` counts from the event's start (default: as it is posted). A step is one command of the Soul's client,
 // `{"at_s": 5, "do": ["act", "serve:{meal}"]}` (seconds from the event's start, `{name}` a thing's id), again while the
