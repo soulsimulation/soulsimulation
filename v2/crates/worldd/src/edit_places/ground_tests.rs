@@ -505,6 +505,28 @@ fn i8852_a_tables_side_against_a_thin_wall_is_not_offered_from_beyond_it() {
     }
 }
 
+/// R2: the same table against walls thinner than the step the boxes are tried at.
+#[test]
+fn r2_walls_thinner_than_a_step() {
+    let mut bad = Vec::new();
+    for thick in [18, 24, 30, 38, 44, 50, 60, 100] {
+        for x in [0, 13, 29, 41] {
+            let things = [
+                wall("thin", [0, -thick / 2], [4_000, thick / 2]),
+                table([x, 840], 0),
+            ];
+            let w = World::new(&things);
+            let side = w.slots.places_of(w.id("it")).find(|p| p.place.slot == 1).cloned();
+            let stand = side.unwrap().stand().unwrap();
+            if w.offered().contains(&1) && stand.z < 0 {
+                bad.push((thick, x, stand));
+            }
+        }
+    }
+    println!("#R2 offered from beyond the wall (thickness mm, x mm, stand point): {bad:?}");
+    assert!(bad.is_empty());
+}
+
 /// #8852: a carpet under a table with a panel across each end. The ground its end places name is clear, and the step
 /// from there onto the carpet crosses the panel. Each is taken from beside the table instead, 1 m or so from the place,
 /// and stays offered. Walled in along both sides as well, neither is.
