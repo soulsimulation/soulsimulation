@@ -1915,6 +1915,91 @@ impl Skill for Route {
                 .min_by_key(|n| (dist(n), n.id));
             // #9192: the body its turned steps were refused for, half a second long, wherever it stands and whether it
             // stands: between a wall and that body there is no step, so the answers below start at once.
+            let walled = (self.walled.filter(|(_, k)| *k >= WALLED))
+                .and_then(|(id, _)| near.iter().find(|n| n.id == id));
+            let blocker = walled.or(blocker);
+            // Held: it gains less than a quarter of its free speed toward its aim this tick.
+            let d = [aim.x - p.x, aim.z - p.z];
+            let gains = (i128::from(step[0]) * i128::from(d[0])
+                + i128::from(step[1]) * i128::from(d[1]))
+                / i128::from(len(d).max(1));
+            match blocker {
+                Some(b) if walled.is_some() || gains * 4 < i128::from(self.speed) => {
+                    self.blocked += 1;
+                    if walled.is_some() || self.blocked >= DETOUR_AFTER {
+                        (self.blocked, self.walled) = (0, None);
+                        // #9192: a way round may lead a walker that waits its turn away from its link for a moment,
+                        // once for each body on a leg and no farther than ROUND_MOST; it keeps its mark.
+                        self.rounded.retain(|(_, l)| *l == self.leg);
+                        let leave = wait && !self.rounded.contains(&(b.id, self.leg));
+                        let way = self
+                            .way_round(host, (p, aim), *b, &near, wait && !leave, space)
+                            .filter(|(s, back, _)| {
+                                !leave || *back || len([s.x - p.x, s.z - p.z]) <= ROUND_MOST
+                            });
+                        if leave && matches!(way, Some((_, false, _))) {
+                            self.rounded.push((b.id, self.leg));
+                        }
+                        // No way round it from here, it came head-on (it has come toward this one since it
+                        // was first seen near: one that never moved, or stands ahead going the same way, is not
+                        // coming through), and the two are alone (no third body in reach: a crowd is the
+                        // ladder's): the higher id gives way, the lower steps back if it can (#6775). Two that
+                        // both stepped back would meet again where they stood.
+                        let came = |n: &Near| {
+                            self.seen.iter().any(|(i, at)| {
+                                *i == n.id
+                                    && i128::from(n.position.x - at.x)
+                                        * i128::from(p.x - n.position.x)
+                                        + i128::from(n.position.z - at.z)
+                                            * i128::from(p.z - n.position.z)
+                                        > 0
+                            })
+                        };
+                        // #9192: right of way, between parties (`Host::party`: those that hold each other or carry
+                        // one load), by a strict order read from what both see ([`crate::right_of_way`]). Asked here
+                        // only, where the walk is left with no step. A party came head-on when any of it did.
+                        let (mine, theirs) = (host.party(body), host.party(b.id));
+                        let head_on =
+                            came(b) || near.iter().any(|n| theirs.with.contains(&n.id) && came(n));
+                        let lowest = |of: &[Id], id: Id| of.iter().copied().fold(id, std::cmp::min);
+                        let me = Standing {
+                            crossing: granted,
+                            carries: mine.load,
+                            walks: true,
+                            id: lowest(&mine.with, body),
+                        };
+                        let them = Standing {
+                            crossing: host.field(b.id, F_CROSSING).is_some(),
+                            carries: theirs.load,
+                            walks: head_on,
+                            id: lowest(&theirs.with, b.id),
+                        };
+                        let first = goes_first(me, them);
+                        let party = |id: Id| {
+                            id == b.id || mine.with.contains(&id) || theirs.with.contains(&id)
+                        };
+                        // The one that goes first waits for the other to give way, FIRSTS times, before it steps back.
+                        let waits_first =
+                            first && head_on && !matches!(way, Some((_, false, _))) && {
+                                let k = self
+                                    .firsts
+                                    .filter(|(i, _)| *i == b.id)
+                                    .map_or(0, |(_, k)| k);
+                                self.firsts = Some((b.id, k + 1));
+                                k < FIRSTS
+                            };
+                        // #9191: one that gave way to this one in vain is given way to in turn.
+                        let in_turn = self.offered.contains(&(b.id, false));
+                        let gives = !matches!(way, Some((_, false, _)))
+                            && (in_turn || !first && head_on)
+                            && near.iter().all(|n| party(n.id) || dist(n) > 2 * space(n))
+                            // One waiting its turn at this walk's link is the queue ahead, not one coming
+                            // through. A walker on its way to wait its turn (its leg ends at a link taken in
+                            // turns) takes part as any walker does until it is in the queue, where it stands
+                            // ahead of this (#7122): the turns stay the link's.
+                            && !queued(&*host, b.id)
+                            && self.giving.is_none()
+                            && !self.vain.contains(&b.id);
                         if gives {
                             self.giving = Some((b.id, 0, 0));
                             // The line they met on: the way it was going, by its own last point; toward the other
