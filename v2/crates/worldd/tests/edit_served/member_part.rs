@@ -630,8 +630,7 @@ fn passed_over(w: &Seeded, name: &str) -> Option<String> {
             Value::Bytes(b) => String::from_utf8(b.clone()).ok(),
             _ => None,
         })
-        .filter(|words| words.contains("is passed over"))
-        .next_back()
+        .rfind(|words| words.contains("is passed over"))
 }
 
 /// #8774: a joined member who idles on the loose sheet its build is about to take is walked off it, with no command of
