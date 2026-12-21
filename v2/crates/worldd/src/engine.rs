@@ -3578,7 +3578,7 @@ impl Engine {
                     || self.judging(activity, now))
                     && self
                         .activities
-                        .members(activity)
+                        .everyone(activity)
                         .is_some_and(|m| m.len() == 1 && m[0].body == a.body)
                 {
                     self.keep_parked_leave(&mut tree, request, a, now)?;

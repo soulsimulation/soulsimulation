@@ -84,7 +84,7 @@ impl Engine {
             .iter()
             .filter(|p| owned.contains(&p.0))
             .filter_map(|&(activity, body, ..)| {
-                let m = self.activities.members(activity)?;
+                let m = self.activities.everyone(activity)?;
                 Some(((activity, body), m.iter().find(|m| m.body == body)?.intent))
             })
             .collect()
@@ -251,7 +251,7 @@ struct ClearanceWalk {
 impl Engine {
     pub(crate) fn join_current(&self, a: Id, body: Id, id: Id) -> bool {
         self.activities
-            .members(a)
+            .everyone(a)
             .is_some_and(|ms| ms.iter().any(|m| m.body == body && m.intent == id))
     }
 
@@ -668,7 +668,7 @@ impl Engine {
                     })
             })
         };
-        let members = self.activities.members(parent).unwrap_or_default();
+        let members = self.activities.everyone(parent).unwrap_or_default();
         let present = |join| members.iter().any(|m| m.intent == join);
         clearance.retain(ground, present);
         if let Some(old) = clearance.walk.take()
@@ -2461,7 +2461,7 @@ impl Engine {
         let (_, parents) = self.scope(tree, parent)?;
         let m = self
             .activities
-            .members(crew)?
+            .everyone(crew)?
             .iter()
             .find(|m| m.body == body && m.soul == soul)?;
         (self.activities.started(crew) && parents.iter().any(|p| same_join(p, m)))
@@ -2615,7 +2615,7 @@ impl Engine {
         }
         let (_, parents) = self.scope(tree, parent)?;
         self.activities
-            .members(child)?
+            .everyone(child)?
             .iter()
             .any(|m| {
                 m.body == a.body && m.soul == a.soul && parents.iter().any(|p| same_join(p, m))
@@ -2654,7 +2654,7 @@ impl Engine {
         }
         if !self
             .activities
-            .members(target)
+            .everyone(target)
             .is_some_and(|ms| ms.iter().any(|m| (m.body, m.soul) == (body, soul)))
         {
             return vec![];
@@ -2987,7 +2987,7 @@ impl Engine {
                 self.kept_leaves.insert(a.id);
                 let member = self
                     .activities
-                    .members(activity)
+                    .everyone(activity)
                     .is_some_and(|m| m.iter().any(|m| m.body == a.body && m.soul == a.soul));
                 if member && a.target == Some(activity) {
                     self.hold(activity, &a);
@@ -3198,7 +3198,7 @@ impl Engine {
     ) -> (Micros, Actor, Cause) {
         let current = || {
             let parent = member_parent(tree, crew)?;
-            let ms = self.activities.members(crew)?;
+            let ms = self.activities.everyone(crew)?;
             let soul = ms.iter().find(|m| m.body == body)?.soul;
             let (_, join) = self
                 .follower_join(tree, body, soul)
@@ -3256,7 +3256,7 @@ impl Engine {
                 for hand in h.holds {
                     if let Some(worker) = self
                         .activities
-                        .members(a)
+                        .everyone(a)
                         .and_then(|ms| ms.iter().find(|w| w.body == hand.body))
                         && self.follower_join(tree, worker.body, worker.soul)
                             == Some((a, worker.intent))
@@ -3614,7 +3614,7 @@ impl Engine {
                 }
                 let joins = self
                     .activities
-                    .members(parent)
+                    .everyone(parent)
                     .map(|ms| ms.iter().map(|m| m.intent).collect())
                     .unwrap_or_default();
                 let asm = self.asm.as_mut().ok_or_else(stale)?;
