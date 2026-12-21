@@ -1202,8 +1202,8 @@ pub use route::{CrewAsk, CrewWay};
 
 /// What the way thread searches: a lift's way, or a crew's with its part (#6034).
 pub enum Search {
-    Lift(WayAsk),
-    Crew(CrewAsk),
+    Lift(Box<WayAsk>),
+    Crew(Box<CrewAsk>),
 }
 
 /// The holds kept on `activity`'s node (#5067, [`grips::F_GRIPS`]), if it keeps any.

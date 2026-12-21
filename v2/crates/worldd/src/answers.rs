@@ -8625,7 +8625,7 @@ impl Clock {
             if self
                 .ways
                 .as_ref()
-                .is_some_and(|tx| tx.send(engine::Search::Lift(ask)).is_ok())
+                .is_some_and(|tx| tx.send(engine::Search::Lift(Box::new(ask))).is_ok())
             {
                 self.outstanding += 1;
                 self.ways_out += 1;
@@ -8649,7 +8649,7 @@ impl Clock {
             if self
                 .ways
                 .as_ref()
-                .is_some_and(|tx| tx.send(engine::Search::Crew(ask)).is_ok())
+                .is_some_and(|tx| tx.send(engine::Search::Crew(Box::new(ask))).is_ok())
             {
                 self.outstanding += 1;
                 self.ways_out += 1;
@@ -13155,7 +13155,7 @@ fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::Search>
                 let back = match ask {
                     engine::Search::Lift(ask) => {
                         let way = caught(|| ask.search());
-                        Event::Way(Box::new((ask, way)))
+                        Event::Way(Box::new((*ask, way)))
                     }
                     engine::Search::Crew(mut ask) => {
                         let way =
@@ -13164,7 +13164,7 @@ fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::Search>
                             waiting.push_back(engine::Search::Crew(ask));
                             continue;
                         };
-                        Event::CrewWay(Box::new((ask, way)))
+                        Event::CrewWay(Box::new((*ask, way)))
                     }
                 };
                 if events.send(back).is_err() {
