@@ -83,7 +83,18 @@ enum Mode {
     Restart,
     /// #9144: the raise's ticks fail part way (a debug build's switch) until it is given up; `blocked` when a third
     /// body stands where the part would lie.
-    GivenUp { blocked: bool },
+    GivenUp { blocked: bool, then: Then },
+}
+
+/// What follows a raise given up and stopped held over a body.
+#[derive(Clone, Copy, PartialEq)]
+enum Then {
+    /// The body moves clear and the crew asks `part:lower`.
+    Lower,
+    /// The body moves clear and a holder leaves: its kept leave lowers the part and is answered once it lies.
+    Leave,
+    /// The world stops and starts again while the body still stands there.
+    Restart,
 }
 
 /// #9144: a raise given up part way (its ticks fail) never leaves its part leaning: the world says it gave the raise
@@ -91,7 +102,14 @@ enum Mode {
 /// crew's holds go. On main the given-up raise let the holds go at once and left the part leaning.
 #[tokio::test(flavor = "multi_thread")]
 async fn i9144_a_raise_given_up_part_way_lays_the_upright_down_and_then_lets_go() {
-    raise_and_lower("cgivenup", Mode::GivenUp { blocked: false }).await;
+    raise_and_lower(
+        "cgivenup",
+        Mode::GivenUp {
+            blocked: false,
+            then: Then::Lower,
+        },
+    )
+    .await;
 }
 
 /// #9144: a raise given up while a body stands where the part would lie is not laid down onto it: it stops held where
@@ -99,7 +117,42 @@ async fn i9144_a_raise_given_up_part_way_lays_the_upright_down_and_then_lets_go(
 /// while it stands there, and lays the part down once it has moved clear.
 #[tokio::test(flavor = "multi_thread")]
 async fn i9144_a_raise_given_up_over_a_body_stays_held_and_names_it() {
-    raise_and_lower("cgivenupblocked", Mode::GivenUp { blocked: true }).await;
+    raise_and_lower(
+        "cgivenupblocked",
+        Mode::GivenUp {
+            blocked: true,
+            then: Then::Lower,
+        },
+    )
+    .await;
+}
+
+/// #9144: a holder that leaves a part stopped held is answered only once the part lies. Its kept leave asks the
+/// lowering under its own intent; before, the leave was answered done as the lowering began, the part still leaning.
+#[tokio::test(flavor = "multi_thread")]
+async fn i9144_a_holders_leave_of_a_part_stopped_held_is_answered_only_once_it_lies() {
+    raise_and_lower(
+        "cgivenupleave",
+        Mode::GivenUp {
+            blocked: true,
+            then: Then::Leave,
+        },
+    )
+    .await;
+}
+
+/// #9144: a world started again while a part is held over a body does not lay it down onto that body: it stays held
+/// where it leans, and says so again, naming the body. Before, the restart lowered it by itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn i9144_a_restart_while_a_part_is_held_over_a_body_keeps_it_held() {
+    raise_and_lower(
+        "cgivenuprestart",
+        Mode::GivenUp {
+            blocked: true,
+            then: Then::Restart,
+        },
+    )
+    .await;
 }
 
 /// The `souls:carry-track` words said of `carry` in `phase`: each one's why (field 6) and what it names in the way
@@ -336,7 +389,7 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
         );
         assert!(step <= 60_000, "{what}: no jump: {step} µm in a tick");
     };
-    if let Mode::GivenUp { blocked } = mode {
+    if let Mode::GivenUp { blocked, then } = mode {
         // Part way up, a third body walks onto the ground the part lay on, near where its top was: the part leans
         // away from there by now.
         let under = on(0, spec.height - 400_000);
@@ -405,15 +458,60 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
             println!("#9144 lowered over the body: {refused:?}");
             assert_eq!(refused.map(|_| ()), Err("raise.lower-blocked".to_owned()));
             assert_eq!(samples(&dir, carry).len(), part_way.len());
+            if then == Then::Restart {
+                // The world stops and starts again, the third still there: the part is not lowered onto it.
+                drop(served);
+                let served = super::grips::serve_again(&dir, &socket);
+                served.line("listening ", 180);
+                said(&dir, &served, carry, "souls:raise-held", 2, 40).await;
+                tokio::time::sleep(Duration::from_millis(3000)).await;
+                assert_eq!(
+                    tracks_said(&dir, carry, "souls:raise-held"),
+                    vec![(Some("souls:lower-blocked".to_owned()), Some(bodies[2])); 2]
+                );
+                assert_eq!(
+                    samples(&dir, carry).len(),
+                    part_way.len(),
+                    "it does not move after the restart"
+                );
+                let (p, g) = (phases(&dir, carry), grips_said(&dir, carry));
+                println!("#9144 held across a restart: phases {p:?}; grips {g:?}");
+                assert!(p.iter().all(|p| p != "souls:lower" && p != "souls:lowered"));
+                assert_eq!(g.last(), Some(&("souls:raise".to_owned(), 2)), "{g:?}");
+                drop(served);
+                return;
+            }
             // The third moves clear; then the lowering is accepted.
             souls[2]
                 .act("eden:walk", ground, point(on(-3 * M, spec.height)))
                 .await
                 .expect("the third moves clear");
-            souls[0]
-                .act("part:lower", carry, BTreeMap::new())
-                .await
-                .expect("the lowering begins once the ground is clear");
+            if then == Then::Leave {
+                // A holder leaves: its leave lowers the part, and is not answered while the part comes down.
+                souls[0]
+                    .send("activity:leave", carry, BTreeMap::new())
+                    .await;
+                let early =
+                    tokio::time::timeout(Duration::from_millis(1500), souls[0].answer()).await;
+                assert!(
+                    early.is_err(),
+                    "answered while the part still leans: {early:?}"
+                );
+                assert!(
+                    phases(&dir, carry).iter().all(|p| p != "souls:lowered"),
+                    "still on its way down"
+                );
+                said(&dir, &served, carry, "souls:lowered", 1, 60).await;
+                souls[0]
+                    .answer()
+                    .await
+                    .expect("the leave goes through once it lies");
+            } else {
+                souls[0]
+                    .act("part:lower", carry, BTreeMap::new())
+                    .await
+                    .expect("the lowering begins once the ground is clear");
+            }
         }
         said(&dir, &served, carry, "souls:lowered", 1, 60).await;
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -467,7 +565,8 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
             1,
             "{g:?}"
         );
-        for s in souls[..2].iter_mut() {
+        let left = usize::from(then == Then::Leave);
+        for s in souls[left..2].iter_mut() {
             s.act("activity:leave", carry, BTreeMap::new())
                 .await
                 .expect("a leave is accepted once it lies");
