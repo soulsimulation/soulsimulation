@@ -334,6 +334,15 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     opener.walk_to(w.ground, point(-10_000_000, -7_500_000));
     assert_eq!(socket_end(&mut opener.s).kind, 1);
     let mut crew = [0, 1, 2, 3].map(|n| Hand::new(&socket, &w, w.souls[n]));
+    // TRIAL: the crowd, each with a body of its own on the square.
+    let mut crowd: Vec<Hand> = w.souls.iter().skip(6).map(|s| Hand::new(&socket, &w, *s)).collect();
+    for (k, h) in crowd.iter_mut().enumerate() {
+        let k = k as i64;
+        h.walk_to(w.ground, Vec3::new((-12_000 + (k % 20) * 1_200) * 1000, 0, (-9_000 + (k / 20) * 1_200) * 1000));
+    }
+    if !crowd.is_empty() { std::thread::sleep(std::time::Duration::from_secs(45)); }
+    let come = "not counted";
+    eprintln!("TRIAL crowd {} came {come}", crowd.len());
     let (_, rules) = served_copy(&w);
     let ground = |kind, dx, dz| on_ground(&w, &rules, kind, ((x + dx) * 1000, (z + dz) * 1000));
     // The places its part rests on are filled; its stock lies beside them.
