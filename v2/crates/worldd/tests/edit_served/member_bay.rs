@@ -98,14 +98,31 @@ pub(super) fn number(slots: &Slots, k: &str) -> u64 {
 }
 
 // Ground offsets in mm, in the creator's order. Row labels describe staging, not assignment.
+/// Whether the shipped kind `kind` names a foot: the world lays it down where it is put, and a crew raises it.
+fn lies(root: &Path, kind: &str) -> bool {
+    let name = kind.split_once(':').expect("a kind's name").1;
+    ["construction", "carpentry"].iter().any(|group| {
+        let file = root.join(format!("content/kinds/{group}/{name}.json"));
+        std::fs::read_to_string(file).is_ok_and(|text| {
+            let entry = replica::rules::json::parse(&text).expect("an entry");
+            entry.get("points").and_then(|p| p.get("foot")).is_some()
+        })
+    })
+}
+
 pub(super) fn staging(slots: &Slots, root: &Path, deck: bool) -> Vec<(String, i64, i64, i64)> {
     if !deck {
         return slots
             .iter()
             .map(|(s, v)| {
                 let at = v.get("at_mm").unwrap().arr().unwrap();
-                let x = num(&at[0]);
-                (s.clone(), x + x.signum() * 500, num(&at[2]), 0)
+                let (x, z) = (num(&at[0]), num(&at[2]));
+                // #9172: a part that names its foot lies where it is put, so it is staged clear of the plan, in line
+                // with its place, turned as it is laid there to be raised.
+                if lies(root, slot_kind(v)) {
+                    return (s.clone(), x, z + z.signum() * 2_350, 90_000);
+                }
+                (s.clone(), x + x.signum() * 500, z, 0)
             })
             .collect();
     }

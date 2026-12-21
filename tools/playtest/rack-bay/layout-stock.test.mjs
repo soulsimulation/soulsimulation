@@ -18,7 +18,7 @@ const fixtures = [
   ['construction/deck_beam', [51, 2743], [[-450, 760], [450, -760]]],
   ['construction/two_by_four', [1829, 38], [[1082, 0], [-1082, 0]]],
   ['construction/plywood_sheet', [1829, 1219], [[1264, 0], [-1264, 0]]],
-  ['carpentry/timber_bent', [1800, 100], [[1250, 0], [-1250, 0]]],
+  ['carpentry/timber_bent', [1900, 1800], [[1290, 0], [-1290, 0]]],
   ['carpentry/timber_rail', [100, 3100], [[-450, 963], [450, -963]]],
   ['carpentry/shade_cloth', [1900, 2800], [[0, 1740], [0, -1740], [-1400, -700], [1400, -250]]],
 ];
@@ -51,13 +51,13 @@ const clear = (a, b, gap = 0) =>
   a[2] + gap <= b[0] || b[2] + gap <= a[0] || a[3] + gap <= b[1] || b[3] + gap <= a[1];
 const local = ({ atMm: [x, y, z], ...row }, [dx, , dz]) => ({ ...row, atMm: [x - dx, y, z - dz] });
 
-test('shipped frame lays while the timber bent remains upright', () => {
+test('the shipped frame and the timber bent both lie', () => {
   const frame = parts.get('mars:rack_upright_12ft').entry;
   const bent = parts.get('mars:timber_bent').entry;
   assert.deepEqual(frame.points.foot.at_mm, [0, 0, 0]);
   assert.deepEqual(frame.geometry.bounds_mm, [1219, 3658, 76]);
   assert.deepEqual(frame.geometry.solids_mm.map(([x, , hx]) => Math.abs(x) + hx), [610, 610, 534]);
-  assert.equal(bent.points.foot, undefined);
+  assert.deepEqual(bent.points.foot.at_mm, [0, 0, 0]);
   assert.deepEqual(bent.geometry.bounds_mm, [1800, 1900, 100]);
   assert.deepEqual(bent.geometry.solids_mm.map(s => s.slice(5)), [[0, 1800], [0, 1800]]);
 });
@@ -181,11 +181,13 @@ test('authored station fields must be well-formed even when the kind uses defaul
   }
 });
 
-test('standing stock needs end grips on opposite sides of its long-axis midpoint', () => {
+test('standing stock (a kind that names no foot) needs end grips on opposite sides of its long-axis midpoint', () => {
   const kind = 'mars:timber_bent';
   for (const [low, high] of [[300, 800], [950, 1850]]) {
     const opts = options();
     const entry = structuredClone(opts.kindEntries.get(kind));
+    delete entry.points.foot;
+    delete entry.state.raise_crew;
     entry.points.grip_low.at_mm[1] = low;
     entry.points.grip_high.at_mm[1] = high;
     opts.kindEntries.set(kind, entry);

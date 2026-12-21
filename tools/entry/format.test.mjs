@@ -263,9 +263,9 @@ test('#9133: a kind held standing that is raised names both its foot and how man
   const standing = [...kinds.values()].filter(e => e.state?.hold_crew !== undefined && e.links === undefined).map(e => e.kind).sort();
   assert.deepEqual(standing, ['mars:rack_upright', 'mars:rack_upright_12ft', 'mars:rack_upright_6m', 'mars:timber_bent'], 'held standing');
   for (const k of standing) assert.deepEqual(F.validateEntry(kinds.get(k)), [], k);
-  // the timber bent says neither yet (#9172): it is put and carried standing, and passes
-  assert.equal(kinds.get('mars:timber_bent').points.foot, undefined);
-  assert.equal(kinds.get('mars:timber_bent').state.raise_crew, undefined);
+  // one that says neither is put and carried standing, and passes
+  const neither = copy(kinds.get('mars:timber_bent')); delete neither.points.foot; delete neither.state.raise_crew;
+  assert.deepEqual(F.validateEntry(neither), []);
   // a part a plan joins to it (the timber rail: it declares its joining link) is not held standing
   assert.deepEqual(F.validateEntry(kinds.get('mars:timber_rail')), []);
   const footless = copy(kinds.get('mars:rack_upright_12ft')); delete footless.points.foot;
