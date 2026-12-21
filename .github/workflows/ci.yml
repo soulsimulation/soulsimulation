@@ -10,8 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: ten-a, ref: 6ccb3d8306303c3bb54e22ac3241622651f2ac63, what: ten }
-          - { name: ten-b, ref: 6ccb3d8306303c3bb54e22ac3241622651f2ac63, what: ten }
+          - { name: ten-row, ref: 987b414f3dd7ae690a1398d91ea13373e39a976b, what: tenrow }
+          - { name: unit, ref: 987b414f3dd7ae690a1398d91ea13373e39a976b, what: unit }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -96,3 +96,9 @@ jobs:
         working-directory: v2
         run: |
           for t in "" "" --release; do timeout 2400 cargo test $t -p worldd --locked --test edit_served -- --ignored ten_crews_that --nocapture 2>&1 | grep -A5 "^error\|^ten-\|^alone\|^beside\|^among\|panicked\|^test " | cut -c1-900 || true; done
+      - if: matrix.what == 'tenrow'
+        working-directory: v2
+        run: |
+          touch /tmp/rows; export NIGHTLY_ROWS=/tmp/rows
+          cargo test -p worldd --locked --test edit_served -- --ignored ten_crews_that variant_shade_a_plan 2>&1 | grep "nightly row\|panicked\|^test \|^error" -A3
+          cargo test --release -p worldd --locked --test edit_served -- --ignored ten_crews_that 2>&1 | grep "nightly row\|panicked\|^test \|^error" -A3
