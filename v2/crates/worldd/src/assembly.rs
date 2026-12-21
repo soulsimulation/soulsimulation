@@ -431,8 +431,6 @@ pub struct Assembly {
     stalls: Stalls,
     /// The places passed over, by plan and place ([`Assembly::skip`]).
     skipped: BTreeMap<(Id, u64), Skipped>,
-    /// The loose parts a crew had to set down short of their place, and when ([`Assembly::set_down_short`]).
-    short_of: BTreeMap<Id, Micros>,
     /// Each crew whose carriers have not all come to their places by its part (#8717, [`Assembly::settling`]).
     sent: BTreeMap<Id, Settling>,
     setting: BTreeMap<Id, Setting>,
@@ -1380,11 +1378,40 @@ fn rested(tree: &Tree, thing: Id) -> Option<Rested> {
 
 /// A crew that holds its part and has a carrier still on its way to its place by it (#8717): since when, and what the
 /// build says of that once it says it.
+#[derive(Default)]
 struct Settling {
+    // One count per follower. A carrier who arrives or takes its own act drops out.
+    gaps: BTreeMap<Id, (i64, Micros)>,
+    said: Option<SettlingWait>,
+}
+
+struct SettlingWait {
+    mover: Id,
     since: Micros,
-    /// Where that carrier has come no farther from, and since when (#9242).
-    stands: Option<(Vec3, Micros)>,
-    said: Option<Stated>,
+    near: Option<(Id, Vec3)>,
+    statement: Stated,
+}
+
+impl Settling {
+    fn observe(&mut self, gaps: &[(Id, i64)], nearer: i64, now: Micros) -> Option<(Id, Micros)> {
+        self.gaps
+            .retain(|body, _| gaps.iter().any(|(id, _)| id == body));
+        for &(id, gap) in gaps {
+            let best = self.gaps.entry(id).or_insert((gap, now));
+            if gap <= best.0 - nearer {
+                *best = (gap, now);
+            }
+        }
+        let first = self.gaps.iter().map(|(&id, &(_, since))| (since, id)).min();
+        if self
+            .said
+            .as_ref()
+            .is_some_and(|w| Some((w.since, w.mover)) != first)
+        {
+            self.said = None;
+        }
+        first.map(|(since, id)| (id, now - since))
+    }
 }
 
 /// The one place a way that is not clear is refused ([`WAY_BLOCKED`], #8717), with what it was tested against
@@ -3573,7 +3600,6 @@ impl Assembly {
             stated: BTreeMap::new(),
             stalls: Stalls::default(),
             skipped: BTreeMap::new(),
-            short_of: BTreeMap::new(),
             sent: BTreeMap::new(),
             setting: BTreeMap::new(),
             committing: BTreeMap::new(),
@@ -6142,48 +6168,72 @@ impl Assembly {
         self.stated.remove(&activity);
     }
 
-    /// Crew `activity` holds its part and a carrier of it is not yet at its place by it (#8717): for how long now.
-    pub(crate) fn settling(&mut self, activity: Id, now: Micros) -> Micros {
-        let s = self.sent.entry(activity).or_insert(Settling {
-            since: now,
-            stands: None,
-            said: None,
-        });
-        now - s.since
-    }
-
-    /// For how long crew `activity` has not settled, when that is counted and its carrier, now at `at`, has come no
-    /// farther than `nearer` µm for `most` (#9242). One that comes on again is given its whole time again.
-    pub(crate) fn stuck(
+    /// The carrier that has waited longest without coming nearer, and for how long (#9242).
+    pub(crate) fn settling(
         &mut self,
         activity: Id,
-        (at, nearer): (Vec3, i64),
+        gaps: &[(Id, i64)],
+        nearer: i64,
         now: Micros,
-        most: Micros,
-    ) -> Option<Micros> {
-        let s = self.sent.get_mut(&activity)?;
-        let (from, since) = *s.stands.get_or_insert((at, now));
-        if crate::engine::apart(from, at) > nearer {
-            s.stands = Some((at, now));
-            return None;
-        }
-        (now - since >= most).then_some(now - s.since)
+    ) -> Option<(Id, Micros)> {
+        self.sent
+            .entry(activity)
+            .or_default()
+            .observe(gaps, nearer, now)
     }
 
-    /// What the build says while crew `activity` has not settled.
-    pub(crate) fn say_short(&mut self, activity: Id, said: Stated) {
+    pub(crate) fn say_short(
+        &mut self,
+        activity: Id,
+        mover: Id,
+        near: Option<(Id, Vec3)>,
+        said: Stated,
+    ) {
         if let Some(s) = self.sent.get_mut(&activity) {
-            s.said = Some(said);
+            s.said = Some(SettlingWait {
+                mover,
+                since: s.gaps[&mover].1,
+                near,
+                statement: said,
+            });
         }
     }
 
     pub(crate) fn short(&self, activity: Id) -> Option<&Stated> {
-        self.sent.get(&activity).and_then(|s| s.said.as_ref())
+        Some(&self.sent.get(&activity)?.said.as_ref()?.statement)
     }
 
-    /// Crew `activity`'s carriers all stand: nothing is said of their settling any more.
     pub(crate) fn settled(&mut self, activity: Id) {
         self.sent.remove(&activity);
+    }
+
+    /// A put refused by the very body the crew just waited beside continues that wait, provided
+    /// the body has not moved off. An unrelated refusal keeps its own limit (#8717).
+    pub(crate) fn after_follow(
+        &mut self,
+        activity: Id,
+        tested: Option<Tested>,
+        at: impl FnOnce(Id) -> Option<Vec3>,
+        limit: Micros,
+        now: Micros,
+    ) -> bool {
+        let Some(SettlingWait {
+            since,
+            near: Some((id, was)),
+            ..
+        }) = self.sent.remove(&activity).and_then(|s| s.said)
+        else {
+            return false;
+        };
+        if tested != Some(Tested::Body(id)) || moved_off(was, at(id)) {
+            return false;
+        }
+        let Some(stall) = self.stalls.stalled.get_mut(&activity) else {
+            return false;
+        };
+        stall.since = stall.since.min(since);
+        stall.bound = stall.bound.min(limit);
+        stall.up(now)
     }
 
     /// Crew `activity`, carrying its part `distance` µm on the plan from its place, was refused its put at `now` for
@@ -6205,6 +6255,7 @@ impl Assembly {
     /// Crew `activity`'s put was let begin at `now` (#8717): once its time is up, that is the last one asked. It ends no
     /// count: one turned back each time is never seated.
     pub(crate) fn let_begin(&mut self, activity: Id, now: Micros) {
+        self.settled(activity);
         self.stalls.let_begin(activity, now);
     }
 
@@ -6306,17 +6357,6 @@ impl Assembly {
         refusal
     }
 
-    /// A crew has set `part` down where it stood, its place given up for now (#9242). It lies on the build's own
-    /// ground, where the next part may have to turn or be walked round, so it is the first to be taken up again.
-    pub(crate) fn set_down_short(&mut self, part: Id, now: Micros) {
-        self.short_of.insert(part, now);
-    }
-
-    /// When a crew set `part` down short of its place, if it lies there still: the one that has lain longest first.
-    pub(crate) fn lies_short(&self, part: Id) -> Option<Micros> {
-        self.short_of.get(&part).copied()
-    }
-
     /// What the build says of place `slot` of `plan` while it is passed over.
     pub(crate) fn skipped(&self, plan: Id, slot: u64) -> Option<&Stated> {
         self.skipped.get(&(plan, slot)).map(|s| &s.said)
@@ -6344,10 +6384,6 @@ impl Assembly {
         body_at: &dyn Fn(Id) -> Option<Vec3>,
         now: Micros,
     ) {
-        self.short_of.retain(|part, _| {
-            let n = tree.handle(*part).and_then(|h| tree.node(h));
-            n.is_some_and(|n| n.slot().is_none())
-        });
         self.skipped.retain(|(p, slot), s| {
             if tree.handle(*p).is_none() {
                 return false;
@@ -6552,6 +6588,64 @@ mod tests {
             w.asm
                 .retry_skipped(&w.tree, plan, &[a].into(), &|_| None, minute);
             assert_eq!(w.asm.skipped(plan, slot).is_none(), named.is_none());
+        }
+    }
+
+    #[test]
+    fn i9242_carriers_each_keep_their_own_progress_toward_their_place() {
+        let mut mint = Minter::new(replica::ids::Scope([0x59; 16]));
+        let (back, side) = (mint.mint().unwrap(), mint.mint().unwrap());
+        let mut watch = Settling::default();
+        let mut at = |now, gaps: &[(Id, i64)]| watch.observe(gaps, 100_000, now);
+        assert_eq!(at(0, &[(side, 300_000)]), Some((side, 0)));
+        assert_eq!(at(5, &[(back, 500_000), (side, 450_000)]), Some((side, 5)));
+        assert_eq!(
+            at(29, &[(back, 400_000), (side, 201_000)]),
+            Some((side, 29))
+        );
+        assert_eq!(
+            at(30, &[(back, 400_000), (side, 201_000)]),
+            Some((side, 30))
+        );
+        assert_eq!(at(31, &[(back, 400_000), (side, 200_000)]), Some((back, 2)));
+        assert_eq!(at(32, &[(side, 200_000)]), Some((side, 1)));
+        assert_eq!(at(33, &[]), None);
+    }
+
+    #[test]
+    fn i9242_only_a_put_blocked_by_the_same_body_continues_the_wait() {
+        let mut w = PutWorld::resting(
+            sim::ground::scene::GROUND,
+            Vec3::new(8_000_000, 0, 3_000_000),
+            [1_000_000, 0],
+            Rests::Floor,
+        );
+        let crew = w.ground;
+        let [mover, body] = w.bodies;
+        for (id, pos, continues) in [
+            (body, Vec3::ZERO, true),
+            (mover, Vec3::ZERO, false),
+            (body, Vec3::new(MOVED_OFF, 0, 0), false),
+        ] {
+            let asm = &mut w.asm;
+            asm.unstalled(crew);
+            asm.settling(crew, &[(mover, 300_000)], 100_000, 0);
+            asm.say_short(
+                crew,
+                mover,
+                Some((body, Vec3::ZERO)),
+                way_blocked(None, String::new()),
+            );
+            let tested = Some(Tested::Body(id));
+            let cause = Stall::of(tested);
+            let sec = 1_000_000;
+            assert!(!asm.stalls(crew, 8 * sec, cause, 900_000, 50_000));
+            assert!(!asm.after_follow(crew, tested, |_| Some(pos), 30 * sec, 8 * sec));
+            assert!(!asm.stalls(crew, 30 * sec - 1, cause, 900_000, 50_000));
+            assert_eq!(
+                asm.stalls(crew, 30 * sec, cause, 900_000, 50_000),
+                continues
+            );
         }
     }
 
@@ -6809,23 +6903,6 @@ mod tests {
             0,
         );
         assert!(w.asm.skipped(plan, slot).is_none(), "it has walked off");
-    }
-
-    /// #9242: a part set down short of its place is known as that while it is loose, the one that has lain longest
-    /// before the other, and no more once it is gone.
-    #[test]
-    fn a_part_set_down_short_of_its_place_is_kept_while_it_is_loose() {
-        let at = Vec3::new(8_000_000, 0, 3_000_000);
-        let mut w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
-        let plan = w.ground;
-        let gone = Id::new(plan.scope(), 9_999).unwrap();
-        w.asm.set_down_short(w.bodies[0], 5);
-        w.asm.set_down_short(w.bodies[1], 3);
-        w.asm.set_down_short(gone, 1);
-        w.asm
-            .retry_skipped(&w.tree, plan, &[].into(), &|_| None, 10);
-        assert_eq!(w.asm.lies_short(gone), None);
-        assert_eq!(w.bodies.map(|b| w.asm.lies_short(b)), [Some(5), Some(3)]);
     }
 
     /// #8717: a place passed over for one of the build's own members, whose move is not waited for, names that member

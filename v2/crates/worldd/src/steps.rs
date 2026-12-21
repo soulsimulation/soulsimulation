@@ -21,6 +21,50 @@ const LED_NEAR: i64 = 1_000_000;
 /// How much nearer its place a leader has to come for that to count as progress, µm.
 const LED_NEARER: i64 = 100_000;
 
+/// Distance left to a carried place once the leader stops, using the offset
+/// the accepted Follow ends at (including a turn or an extended span).
+fn follow_gap(
+    order: &sim::orders::What,
+    front: Id,
+    at: Vec3,
+    here: Vec3,
+    occupied: bool,
+) -> Option<i64> {
+    let sim::orders::What::Follow {
+        leader,
+        at: Some(offset),
+        turn,
+        ..
+    } = order
+    else {
+        return None;
+    };
+    if occupied || *leader != front {
+        return None;
+    }
+    let [dx, dz] = turn.map_or(*offset, |(_, end)| end);
+    let goal = at.plus(Vec3::new(dx, 0, dz)).ok()?;
+    let gap = apart(here, goal);
+    (gap > skills::close::THERE).then_some(gap)
+}
+
+#[test]
+fn i9242_only_a_follower_short_of_its_own_place_counts() {
+    let front = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+    let order = sim::orders::What::Follow {
+        leader: front,
+        band: (0, 0),
+        beside: None,
+        at: Some([-500_000, 0]),
+        turn: Some(([0, 0], [0, 500_000])),
+    };
+    let gap = |z, busy| follow_gap(&order, front, Vec3::ZERO, Vec3::new(0, 0, z), busy);
+    assert_eq!(gap(500_000, false), None);
+    assert_eq!(gap(500_000 - skills::close::THERE, false), None);
+    assert_eq!(gap(0, true), None);
+    assert_eq!(gap(0, false), Some(500_000));
+}
+
 /// `mover` carries its crew's part and has not come to its place by it, `waited` µs since.
 fn unsettled(mover: Id, waited: Micros) -> Refusal {
     refusal(
@@ -1277,7 +1321,11 @@ impl Engine {
                 let (goal, _, since) = *self.led_stalls.get(&a)?;
                 let front = self.activities.members(a)?.first()?.body;
                 (led_stalled(since, now) >= Stalled::Said).then(|| {
-                    let near = self.beside_way(&tree, c, a, activity).map(|(id, _)| id);
+                    if !self.led_near.contains_key(&a) {
+                        let near = self.beside_way(&tree, c, a, activity);
+                        self.led_near.insert(a, near);
+                    }
+                    let near = self.led_near[&a].map(|(id, _)| id);
                     beside_its_way(led_held_up(front, goal, LED_SAID / 1_000_000), near)
                 })
             });
@@ -2186,8 +2234,7 @@ impl Engine {
         }
     }
 
-    /// Pick stock for the first ready place that can be served. Within that place prefer one a crew had to set down
-    /// short of its place (#9242, [`crate::assembly::Assembly::set_down_short`]), then the nearest
+    /// Pick stock for the first ready place that can be served. Within that place prefer the nearest
     /// loose admitted part on the members' ground that nobody else stands over (#8143): one a body stands
     /// over cannot be lifted now, so the next is taken, and with no other the place waits, naming the body. One
     /// somebody stands on, on a floor it holds, is taken when there is no other: they are walked off it, or named
@@ -2331,15 +2378,13 @@ impl Engine {
                     let ready = self
                         .raise_here(tree, ground, (plan, slot), n.id(), origin)
                         .is_ok_and(|v| v.is_some());
-                    // #9242: a part a crew had to set down on the build's ground is in the way of the rest.
-                    let short = asm.lies_short(n.id()).unwrap_or(Micros::MAX);
-                    Some(((!ready, short, distance), n.id(), *h, load))
+                    Some(((!ready, distance), n.id(), *h, load))
                 })
                 .collect();
             stock.sort_unstable_by_key(|(d, id, _, _)| (*d, *id));
             let (mut picked, mut stood_on, mut blocked) = (None, None, None);
             for one in stock {
-                let ((carried, ..), part, h, load) = one;
+                let ((carried, _), part, h, load) = one;
                 let who = tree
                     .node(h)
                     .and_then(|n| n.place())
@@ -4984,29 +5029,15 @@ impl Engine {
             {
                 given_up = Some((goal, led_held_up(m.body, goal, LED_GIVEN_UP / 1_000_000)));
             }
-            // #9242: the leader stands at its place and another of the crew does not come to its own, for as long: the
-            // same is owed. A crew that has settled is counted no more, and a carrier that comes on is waited for.
-            if given_up.is_none()
-                && let Some(mover) = hands.iter().find(|h| h.body != m.body)
-                && let Some(at) = c.body(mover.body).map(|p| p.pose.position)
-                && let Some(waited) = self
-                    .asm
-                    .as_mut()
-                    .and_then(|a| a.stuck(crew, (at, LED_NEARER), now, LED_GIVEN_UP))
-            {
-                given_up = Some((front, unsettled(mover.body, waited)));
-                unsettles = true;
-            }
         } else {
             self.led_stalls.remove(&crew);
-            self.led_near.remove(&crew);
         }
-        // Who stood nearest the part's way as the walk was given up, of those that are no members of the build: no
-        // cause is claimed, the place is tried again once that body has moved.
-        if given_up.is_some() && !self.led_near.contains_key(&crew) {
-            let near = self.beside_way(tree, c, crew, parent);
-            self.led_near.insert(crew, near);
-        } else if given_up.is_none() {
+        if self
+            .led_stalls
+            .get(&crew)
+            .is_none_or(|l| led_stalled(l.2, now) < Stalled::Said)
+            && given_up.is_none()
+        {
             self.led_near.remove(&crew);
         }
         if given_up.is_none()
@@ -5030,44 +5061,58 @@ impl Engine {
             }
             return Ok(Some(ApproachWalk::Lead(m, ground, goal, face)));
         }
-        if given_up.is_none()
-            && hands.iter().any(|h| {
-                busy(crew, h.body)
-                    || b.asking(h.body)
-                    || b.moving(h.body).is_some()
-                    || c.body(h.body).is_none_or(|p| p.linear != Vec3::ZERO)
-                    || c.input(h.body).is_none_or(|v| v.velocity != Vec3::ZERO)
-            })
-        {
-            // #8717: the crew holds its part, its leader's walk is over, and a carrier is still on its way to its
-            // place by the part. Past [`SETTLING_SAID`] the build says so, the reason alone. The carrier goes on all
-            // the same: saying is not giving up. Whenever that is not so, nothing is kept of it.
-            // #9242: one that a body in its way holds stands, and is on its way all the same.
-            let moves = |h: &&Member| c.body(h.body).is_some_and(|p| p.linear != Vec3::ZERO);
-            let mover = hands.iter().find(moves).or(hands.get(1)).map(|h| h.body);
-            let near = self.beside_way(tree, c, crew, parent).map(|(id, _)| id);
-            if carry.is_some()
-                && !walking.contains(&(crew, m.body))
-                && let Some(mover) = mover
-                && let Some(asm) = self.asm.as_mut()
-            {
-                let waited = asm.settling(crew, now);
-                if waited >= SETTLING_SAID && asm.short(crew).is_none() {
-                    // No fact is stated: what keeps the carrier from its place is not tested here.
-                    let refusal = beside_its_way(unsettled(mover, waited), near);
-                    let tested = None;
-                    asm.say_short(crew, crate::assembly::Stated { refusal, tested });
+        let occupied = |body| busy(crew, body) || b.asking(body) || b.moving(body).is_some();
+        let waiting = hands.iter().any(|h| {
+            occupied(h.body)
+                || c.body(h.body).is_none_or(|p| p.linear != Vec3::ZERO)
+                || c.input(h.body).is_none_or(|v| v.velocity != Vec3::ZERO)
+        });
+        if given_up.is_none() && waiting {
+            // Only the crew's own Follow names a place to wait for. A carrier at its
+            // offset, or busy with an act of its own, cannot hold up this count.
+            let mut gaps = Vec::new();
+            if carry.is_some() && !walking.contains(&(crew, m.body)) {
+                for h in hands.iter().skip(1) {
+                    if let Some(order) = b.orders.open(h.body)
+                        && let Some(gap) = follow_gap(
+                            &order.what,
+                            m.body,
+                            front,
+                            c.body(h.body).ok_or_else(stale)?.pose.position,
+                            occupied(h.body),
+                        )
+                    {
+                        gaps.push((h.body, gap));
+                    }
                 }
-            } else if let Some(asm) = self.asm.as_mut() {
-                asm.settled(crew);
             }
-            return Ok(None);
+            let asm = self.asm.as_mut().ok_or_else(stale)?;
+            if let Some((mover, waited)) = asm.settling(crew, &gaps, LED_NEARER, now) {
+                if waited >= SETTLING_SAID && asm.short(crew).is_none() {
+                    let near = self.beside_way(tree, c, crew, parent);
+                    let refusal = beside_its_way(unsettled(mover, waited), near.map(|p| p.0));
+                    self.asm.as_mut().ok_or_else(stale)?.say_short(
+                        crew,
+                        mover,
+                        near,
+                        crate::assembly::Stated {
+                            refusal,
+                            tested: None,
+                        },
+                    );
+                }
+                if waited >= LED_GIVEN_UP {
+                    given_up = Some((front, unsettled(mover, waited)));
+                    unsettles = true;
+                }
+            }
+            if given_up.is_none() {
+                return Ok(None);
+            }
         }
-        // Given up, the count stands until the part goes down: a set-down refused is asked again on the next pass.
-        if given_up.is_none()
-            && let Some(asm) = self.asm.as_mut()
-        {
-            asm.settled(crew);
+        if given_up.is_some() && !self.led_near.contains_key(&crew) {
+            let near = self.beside_way(tree, c, crew, parent);
+            self.led_near.insert(crew, near);
         }
         let back = stands(&b.runner.controller, hands.get(1).ok_or_else(stale)?.body)?.1;
         let c = &mut b.runner.controller;
@@ -5075,7 +5120,7 @@ impl Engine {
             .iter()
             .map(|h| (h.body, h.intent, stands(c, h.body).ok().map(|s| s.1)))
             .collect();
-        let mut act = |e: &mut Self, verb, params| {
+        let mut act = |e: &mut Self, c: &mut Controller, verb, params| {
             let a = at_member(&m, crew, verb, params);
             e.act(tree, c, &mut b.slots, &b.town, &a, now)
         };
@@ -5083,7 +5128,7 @@ impl Engine {
         // (#8717 part 1b). A set-down refused (a body where the part would rest) leaves the crew holding: that refusal
         // is the build's wait, asked again each pass.
         if let Some((_, why)) = given_up {
-            act(self, Verb::SetDown, BTreeMap::new())?;
+            act(self, c, Verb::SetDown, BTreeMap::new())?;
             if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
                 // Its landing is judged for the very pose it was asked at ([`Engine::judge_landing`]). A carrier that
                 // walks on the spot moves the part a little each tick, and no verdict would ever fit (#9242): it stops.
@@ -5098,7 +5143,6 @@ impl Engine {
             let joins = self.build_joins(parent);
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             asm.settled(crew);
-            asm.set_down_short(stock, now);
             let reason = crate::assembly::Stated {
                 refusal: beside_its_way(why, near.map(|(id, _)| id)),
                 tested: near.map(|(body, _)| sim::activity::Tested::Body(body)),
@@ -5126,7 +5170,7 @@ impl Engine {
             } else {
                 Verb::Take
             };
-            act(self, verb, params)?;
+            act(self, c, verb, params)?;
             return Ok(None);
         };
         let (center, turn) = carry.node_at(front, back)?;
@@ -5156,7 +5200,7 @@ impl Engine {
                 && actual.0.y == lay.0.y
                 && admitted.is_ok()
             {
-                act(self, Verb::SetDown, BTreeMap::new())?;
+                act(self, c, Verb::SetDown, BTreeMap::new())?;
                 return Ok(None);
             }
             if apart(front, at) <= skills::route::AT_SPOT {
@@ -5164,7 +5208,7 @@ impl Engine {
                     .rotate(Vec3::new(1_000_000, 0, 0))
                     .map_err(|_| invalid_station())?;
                 let v = [axis.x, 0, axis.z].map(replica::sky::int).to_vec();
-                act(self, Verb::Turn, BTreeMap::from([(3, Value::Array(v))]))?;
+                act(self, c, Verb::Turn, BTreeMap::from([(3, Value::Array(v))]))?;
                 if !self.turning_crew(c, crew) {
                     return Err(admitted
                         .err()
@@ -5195,7 +5239,7 @@ impl Engine {
                     r
                 } else {
                     let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
-                    let r = act(self, Verb::Put, put);
+                    let r = act(self, c, Verb::Put, put);
                     let asm = self.asm.as_mut().ok_or_else(stale)?;
                     match r {
                         Ok(()) => {
@@ -5235,10 +5279,18 @@ impl Engine {
                 None => asm.tested(crew, &r),
             };
             let cause = crate::assembly::Stall::of(tested);
-            if given_up.is_some() || asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
+            let up = asm.stalls(crew, now, cause, off, skills::route::AT_SPOT);
+            let continued = asm.after_follow(
+                crew,
+                tested,
+                |id| c.body(id).map(|p| p.pose.position),
+                LED_GIVEN_UP,
+                now,
+            );
+            if given_up.is_some() || up || continued {
                 // Refused where it is, the crew holds on: a put given up may have its way clear by now, so it is asked
                 // again. Not while its landing is still being judged, which is no refusal.
-                if let Err(why) = act(self, Verb::SetDown, BTreeMap::new()) {
+                if let Err(why) = act(self, c, Verb::SetDown, BTreeMap::new()) {
                     if let Some(asm) = self.asm.as_mut() {
                         asm.ask_again(crew);
                     }
@@ -5301,7 +5353,7 @@ impl Engine {
                         .rotate(Vec3::new(1_000_000, 0, 0))
                         .map_err(|_| invalid_station())?;
                     let v = [axis.x, 0, axis.z].map(replica::sky::int).to_vec();
-                    act(self, Verb::Turn, BTreeMap::from([(3, Value::Array(v))]))?;
+                    act(self, c, Verb::Turn, BTreeMap::from([(3, Value::Array(v))]))?;
                     if self.turning_crew(&b.runner.controller, crew) {
                         return Ok(None);
                     }

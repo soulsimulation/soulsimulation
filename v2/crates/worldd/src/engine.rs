@@ -2541,7 +2541,7 @@ fn way_out(
 }
 
 /// How far apart two carriers stand along the ground, µm.
-pub(crate) fn apart(f: Vec3, k: Vec3) -> i64 {
+fn apart(f: Vec3, k: Vec3) -> i64 {
     let (dx, dz) = (i128::from(f.x - k.x), i128::from(f.z - k.z));
     i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX)
 }
