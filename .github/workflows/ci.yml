@@ -10,9 +10,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: lifts, ref: 6321d4f9f5a1fd28304915597d6d8e9d292e3833, what: lifts }
-          - { name: unit, ref: 6321d4f9f5a1fd28304915597d6d8e9d292e3833, what: unit }
-          - { name: ten-before, ref: ccdd929a96bc88caea5a411d97dfe1937cef45a5, what: tenrow }
+          - { name: ten-release, ref: 95aa4e5c56fab03c43573f6c5646762407c6bd31, what: tenrelease }
+          - { name: unit, ref: 95aa4e5c56fab03c43573f6c5646762407c6bd31, what: unit }
+          - { name: nightly-leg, ref: 95aa4e5c56fab03c43573f6c5646762407c6bd31, what: nightly }
+          - { name: nightly-leg-again, ref: 95aa4e5c56fab03c43573f6c5646762407c6bd31, what: nightly }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -43,6 +44,13 @@ jobs:
       - if: matrix.what == 'lifts'
         working-directory: v2
         run: cargo test -p worldd --locked --test edit_served -- i8486 --nocapture --test-threads 2
+      - if: matrix.what == 'tenrelease'
+        working-directory: v2
+        run: |
+          touch /tmp/rows; export NIGHTLY_ROWS=/tmp/rows
+          cargo test --release -p worldd --locked --test edit_served -- --ignored ten_crews_that
+      - if: matrix.what == 'nightly'
+        run: V2_FULL=1 bash v2/tools/ci.sh worldd-nightly
       - if: matrix.what == 'clear'
         working-directory: v2
         run: cargo test -p sim --locked --lib carry::clear -- --nocapture; cargo test -p worldd --locked --test carry_served
