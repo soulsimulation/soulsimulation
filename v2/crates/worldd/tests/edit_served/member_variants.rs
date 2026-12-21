@@ -165,7 +165,7 @@ fn variant_10_every_piece_lies_off_the_opposite_way() {
 /// #8550: a bay that does not lie along the ground's axes, where every corner of its parts is a rounded number. Its beams
 /// fit exactly between their posts, and still go in.
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "gap: #9304"]
 fn variant_11_the_bay_lies_at_an_odd_angle() {
     let turned = 37_000;
     run("turned by 37 degrees", "v11", Variant { turned, ..PLAIN });
