@@ -8002,6 +8002,13 @@ impl Engine {
         // #7793: a way back held where it is for a minute is given up there: the part is set down where it is, by
         // name, so its crew's leaves and its next step are answered. No crew waits for ever.
         for a in asm.overdue_returns(now, crate::assembly::STALLED_CLEARABLE) {
+            // Let go only where it would be borne on both sides of its middle: else it stays held, its build saying
+            // who holds its way up, and is tried again each pass.
+            if !asm.returning_part(a).is_some_and(|(part, ground)| {
+                Self::borne_where_held(&self.loads, tree, a, part, ground)
+            }) {
+                continue;
+            }
             if let Some((s, effects, here)) = asm.give_up_return(tree, now, a) {
                 back.push((a, s, effects, Some(here)));
             }
@@ -10098,6 +10105,64 @@ impl Engine {
 
     /// The load `part` is as its kind's entry states it, turned as it is held in its crew's slot (0.135 C4's
     /// `Load`), so a carry that breaks off sets it down the way it is held.
+    /// #7793: whether `part`, set down straight under crew `activity`'s node as it is now, would be borne on both sides
+    /// of its middle: on its carriers' floor, or on fixed boxes at the height it would rest at
+    /// ([`sim::activity::carry::rest_top`]) that reach, along its length, to either side of its middle. One resting
+    /// on a single box off its middle would tip: it is not let go there. Not judged (no load, no geometry): borne.
+    fn borne_where_held(
+        loads: &BTreeMap<String, Load>,
+        tree: &Tree,
+        activity: Id,
+        part: Id,
+        ground: Id,
+    ) -> bool {
+        use sim::activity::carry::{RESTS_ON, overlap, rest_top, resting_outline};
+        let Some(at) = tree
+            .handle(activity)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.place())
+            .map(|p| (p.position, p.orientation))
+        else {
+            return true;
+        };
+        let held = tree.handle(part).and_then(|h| tree.node(h)).and_then(|n| {
+            let l = loads.for_kind(n.kind().as_str())?;
+            let p = n.place()?;
+            Some(l.held_at(p.position, p.orientation).unwrap_or(Load {
+                turn: p.orientation,
+                ..*l
+            }))
+        });
+        let Some(load) = held else {
+            return true;
+        };
+        let Some((fixed, _)) = installed(tree, loads, ground, activity) else {
+            return true;
+        };
+        let (Ok(top), Ok(q), Ok(d)) = (
+            rest_top(&fixed, &load, at, &[]),
+            resting_outline(&load, at),
+            at.1.rotate(Vec3::new(1 << 20, 0, 0)),
+        ) else {
+            return true;
+        };
+        if top == 0 {
+            return true;
+        }
+        let along = |p: [i64; 2]| {
+            (p[0] - at.0.x) as i128 * d.x as i128 + (p[1] - at.0.z) as i128 * d.z as i128
+        };
+        let (mut before, mut after) = (false, false);
+        for (k, b) in fixed.quads.iter().enumerate() {
+            let [lo, hi] = fixed.heights[k];
+            if lo < hi && (hi - top).abs() <= RESTS_ON && overlap(&q, b) {
+                before |= b.iter().any(|c| along(*c) <= 0);
+                after |= b.iter().any(|c| along(*c) >= 0);
+            }
+        }
+        before && after
+    }
+
     fn held_load(&self, tree: &Tree, part: Id, admitted: Option<Load>) -> Option<Load> {
         let n = tree.handle(part).and_then(|h| tree.node(h))?;
         let l = admitted

@@ -5021,6 +5021,13 @@ impl Assembly {
         self.held_back.iter().filter_map(due).collect()
     }
 
+    /// The part and the ground of crew `activity`'s way back, while it has one.
+    pub(crate) fn returning_part(&self, activity: Id) -> Option<(Id, Id)> {
+        self.returning
+            .get(&activity)
+            .map(|(s, ..)| (s.part, s.ground))
+    }
+
     /// #7793: crew `activity`'s way back is given up where it is: its node is handed back to its mover at its last
     /// sample, for the engine to set its part down there. The setting, the entries, and that pose.
     pub(crate) fn give_up_return(

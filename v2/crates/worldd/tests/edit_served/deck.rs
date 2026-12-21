@@ -1313,20 +1313,34 @@ fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
         got.reason,
         got.detail
     );
-    assert!(
-        down.is_some_and(|s| s >= 30),
-        "held, then set down on the ground: {down:?}"
-    );
+    // The low beams lie 572 mm either side of the seat's middle, 2x4s 2438 mm long across them. Let go over the bay it
+    // rests on their tops, and only where a beam reaches to either side of its middle: borne on both sides. Where
+    // it would rest past the nearer beam it is not let go: it stays in its crew's hands.
+    let Some(down) = down else {
+        let (parent, _, at) = where_is(&k.w, j);
+        println!("walker blocked: kept held under {parent:?} at {at:?}");
+        assert_eq!(parent, Some(c), "not let go where one beam would bear it");
+        assert!(
+            whys.is_empty(),
+            "and nothing says it was set down: {whys:?}"
+        );
+        return;
+    };
+    assert!(down >= 30, "held, then set down: {down}");
     std::thread::sleep(Duration::from_secs(8));
     let (parent, _, at) = where_is(&k.w, j);
     std::thread::sleep(Duration::from_secs(3));
     let later = where_is(&k.w, j).2;
     println!("walker blocked: at rest under {parent:?} at {at:?}");
-    // Half-way out it is over the bay: it comes to rest where the world's set-down rests it (seen: 602 mm up, the
-    // height of a seated low beam's top), never under the ground and never left in the air moving.
     assert!(
         parent == Some(ground) && at == later && (0..1_000_000).contains(&at.y),
         "at rest, not under the ground: {at:?} then {later:?}"
+    );
+    let off = (at.x - seat.2.x).abs();
+    assert!(
+        at.y == 0 || off <= 572_000 + 60_000,
+        "borne on both sides of its middle: {} mm from the middle between the beams at 572 mm",
+        off / 1000
     );
     k.leave(walker, c);
     k.leave(due, c);
