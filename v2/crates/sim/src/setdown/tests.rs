@@ -1061,7 +1061,6 @@ fn the_planner_keeps_clear_exactly_what_the_cut_leaves() {
             y0: 0,
             y1: 2_000_000,
             loose: false,
-            lying: false,
         }],
         ..Scene::default()
     };

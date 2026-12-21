@@ -1587,7 +1587,6 @@ mod cut_round_tests {
                 y0: 0,
                 y1: 2_438_000,
                 loose: false,
-                lying: false,
             }],
             ..Scene::default()
         };

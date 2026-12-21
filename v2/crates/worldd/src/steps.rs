@@ -2455,7 +2455,6 @@ mod station_tests {
             y0: 0,
             y1: 600_000,
             loose: false,
-            lying: false,
         };
         let mut pieces = vec![
             wall(-1_600_000, -1_500_000, 0, 1_100_000),

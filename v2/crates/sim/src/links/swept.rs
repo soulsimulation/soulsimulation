@@ -489,7 +489,6 @@ mod tests {
             y0: y[0] * MM,
             y1: y[1] * MM,
             loose: false,
-            lying: false,
         }
     }
 
@@ -999,7 +998,6 @@ mod tests {
             y0: 0,
             y1: 3000 * MM,
             loose: false,
-            lying: false,
         };
         assert!(both(&[post(300)]));
         assert!(!both(&[post(400)]));
