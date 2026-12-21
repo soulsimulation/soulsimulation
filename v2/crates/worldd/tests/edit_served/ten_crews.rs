@@ -210,7 +210,11 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     let from = world_tick(&w);
 
     // Until the going build is done and every other has said why it waits.
-    let mut carrying = vec![None; crews];
+    let mut carrying: Vec<Option<Id>> = vec![None; crews];
+    let mut quiet = vec![0; crews];
+    let mut progress = vec![None; crews];
+    let workers: Vec<_> = w.souls.iter().skip(5).map(|s| body_of(&w, *s)).collect();
+    let mut anchors: Vec<_> = workers.iter().map(|b| body_at(&w, *b)).collect();
     let mut lifted: Vec<Option<i64>> = vec![None; crews];
     let mut waits: Vec<Option<i64>> = vec![None; crews];
     let mut said: Vec<Vec<String>> = vec![Vec::new(); crews];
@@ -232,6 +236,28 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                 continue;
             }
             let part = replica::effects::Part::read(&bytes).unwrap();
+            if let Some(Value::Uint(t)) = part.rest.get(&answers::TICK) {
+                let tick = i64::try_from(*t).unwrap();
+                for n in 0..crews {
+                    if let Some(at) = progress[n]
+                        && waits[n].is_none()
+                    {
+                        quiet[n] = quiet[n].max(tick - at);
+                    }
+                }
+                if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                    for (id, p, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                        if let Some(k) = workers.iter().position(|b| *b == id)
+                            && flat(anchors[k], p.position) >= 100_000
+                        {
+                            anchors[k] = p.position;
+                            if progress[k / 2].is_some() {
+                                progress[k / 2] = Some(tick);
+                            }
+                        }
+                    }
+                }
+            }
             if part.effects.is_empty() {
                 continue;
             }
@@ -251,6 +277,14 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                 let tick = e.envelope.at / TICK_US;
                 for ev in e.events.iter().flatten() {
                     let f = &ev.fields;
+                    for n in 0..crews {
+                        if progress[n].is_some()
+                            && (builds[n] == e.envelope.node
+                                || carrying[n] == Some(e.envelope.node))
+                        {
+                            progress[n] = Some(tick);
+                        }
+                    }
                     match ev.name.as_str() {
                         "souls:carry-track" => {
                             let load = read_id(&f[&2]).unwrap();
@@ -260,6 +294,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                             let Value::Text(phase) = &f[&3] else {
                                 panic!("a carry phase")
                             };
+                            progress[n] = Some(tick);
                             match phase.as_str() {
                                 "souls:lifted" => {
                                     if waits[n].is_none() {
@@ -349,6 +384,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     // Read through the snapshot taken after the last tick. No turn writes
     // from the clock thread, and no simulation event or public health label.
     let mut turns = vec![0; crews];
+    let mut taken = vec![Vec::<i64>::new(); crews];
     let crew_names: Vec<_> = carrying
         .iter()
         .map(|id| id.map(replica::world_model::show))
@@ -374,6 +410,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                 && waits[n].is_none_or(|wait| tick <= start + wait)
             {
                 turns[n] += 1;
+                taken[n].push(tick);
             }
         }
         if snapshot >= first + 2 {
@@ -389,6 +426,17 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             .min()
             .unwrap();
         assert!(*last_lift < first_answer, "all crews hold at once");
+    }
+    for n in 0..crews {
+        let gaps: Vec<_> = taken[n].windows(2).map(|p| p[1] - p[0]).collect();
+        eprintln!(
+            "SPREAD {tag} crew {n} quiet {} ticks first {:?} last {:?} maxgap {:?} over11 {:?}",
+            quiet[n],
+            taken[n].first(),
+            taken[n].last(),
+            gaps.iter().max(),
+            gaps.iter().filter(|g| **g > 11).collect::<Vec<_>>()
+        );
     }
     let elapsed: Vec<_> = lifted
         .iter()
