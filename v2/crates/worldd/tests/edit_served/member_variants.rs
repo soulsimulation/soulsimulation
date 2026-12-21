@@ -103,21 +103,21 @@ fn variant_3_the_four_join_from_15_m_beyond_the_stock() {
 }
 
 #[test]
-#[ignore = "gap: #8717"]
+#[ignore = "gap: #9202"]
 fn variant_4_the_stock_is_laid_out_from_the_plan() {
     let stock = Stock::FromPlan;
     run("stock from the plan", "v4", Variant { stock, ..PLAIN });
 }
 
 #[test]
-#[ignore = "gap: #8717"]
+#[ignore = "gap: #9202"]
 fn variant_5_every_piece_lies_off_its_listed_point() {
     let stock = Stock::Off;
     run("stock 0.3 m off", "v5", Variant { stock, ..PLAIN });
 }
 
 #[test]
-#[ignore = "gap: #8717"]
+#[ignore = "gap: #9201"]
 fn variant_6_one_leaves_while_carrying_and_a_fifth_joins() {
     let change = true;
     run(
