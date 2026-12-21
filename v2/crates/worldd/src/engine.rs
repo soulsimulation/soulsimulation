@@ -541,7 +541,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 continue;
             }
             if !e.passes.contains_key(key)
-                && let Some(pass) = carry_room::Pass::new(c, carry, *led, b.body, at)
+                && let Some(pass) = carry_room::Pass::new(self.live, c, carry, *led, b.body, at)
             {
                 e.passes.insert(*key, pass);
             }
@@ -665,7 +665,12 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 let (from, to) = (sim::index::place_of(&was).0, sim::index::place_of(&next).0);
                 (from != to).then_some((b, from, to))
             });
-        if let Some(step) = crossing {
+        // #9123: but onto a floor a carry may work on, level with the crew, where its others can come after it, the
+        // step is taken: the carry reads it in its own frame (#9122) until every member stands there, and is handed
+        // over then ([`Engine::hand_over`]).
+        if let Some(step) = crossing
+            && !(e.through && may_cross(self.live, carry, key, path(step.0), step.2))
+        {
             e.crossing.insert(key, step);
             carry.hold_lift(at);
             return false;
@@ -894,6 +899,10 @@ pub struct Engine {
     /// #8784: the crews a tick of the controller held because a member's step would take it onto another node than the
     /// one it stood on (a doorway, a stair's top step): the member, the node it stands on and the one it would step onto.
     crossing: BTreeMap<Id, (Id, Id, Id)>,
+    /// #9123: whether a crew's member may step onto another floor with its load ([`may_cross`]). Off: a crew's other
+    /// members keep their places by a follow that crosses no doorway, so a crew that went through would be torn apart
+    /// at the door; it is held there instead (#8784) until they can come after it (#9177).
+    pub(crate) through: bool,
     /// The carries a tick of the controller asked about since the bodies' step began (#6300): each has stepped with
     /// its crew, been held, or is broken off by the engine's tick; none is checked again after its bodies moved.
     joint_asked: BTreeSet<Id>,
@@ -2374,6 +2383,42 @@ fn stands(c: &Controller, body: Id) -> R<(Id, Vec3)> {
         .ok_or_else(|| refusal("body-unknown", show(body)))
 }
 
+/// #9123: whether crew `activity`'s member may step from `was` to `next` onto node `to` with its load: `to` is a floor
+/// a carry may work on (one that stays put, [`one_floor`]) and the step keeps the member level with its crew (within
+/// [`STEP_LEVEL`] of where it stood, read in the carry's frame): a doorway's threshold, not a lift's cabin or a drop.
+fn may_cross(
+    tree: &Tree,
+    carry: &Carry,
+    activity: Id,
+    step: Option<[sim::mover::Body; 2]>,
+    to: Id,
+) -> bool {
+    let level = |m: &sim::mover::Body| feet_on(tree, carry.ground, m).map(|p| p.y);
+    one_floor(tree, activity, to, Some(to)).is_ok()
+        && step
+            .and_then(|[was, next]| Some((level(&was)? - level(&next)?).abs() <= STEP_LEVEL))
+            .unwrap_or(false)
+}
+
+/// The most a member's step onto another floor may raise or lower it, µm (#9123, [`may_cross`]).
+const STEP_LEVEL: i64 = 250_000;
+
+/// #9123: the floor carry `carry` is handed over to now, if any: the one node every one of `bodies` (its carriers and
+/// its sides) stands on, when that is not the floor it works on, a carry may work there ([`one_floor`]) and the node
+/// is on no track of a lift or a set-down with no step unwritten.
+fn handed_to(tree: &Tree, c: &Controller, carry: &Carry, bodies: &[Id]) -> Option<Id> {
+    let mut on = bodies
+        .iter()
+        .map(|b| c.body(*b).map(|m| sim::index::place_of(m).0));
+    let to = on.next()??;
+    let all = on.all(|n| n == Some(to));
+    (all && to != carry.ground
+        && carry.hoist.is_none()
+        && carry.staged.is_none()
+        && one_floor(tree, carry.activity, to, Some(to)).is_ok())
+    .then_some(to)
+}
+
 /// #9122: where body `m` stands, said in `ground`'s frame, whatever node it stands on: one on `ground` as [`feet`]
 /// has it; one on another node (through a doorway, on another floor, in a place of a thing) carried from that node's
 /// frame into `ground`'s. A carry reads every body so, its members and the bodies round it: positions of two nodes are
@@ -2403,8 +2448,13 @@ impl Onto {
 
 /// [`feet_on`] in `on`'s ground, its move to the root built once for every body read through the same `on`.
 fn feet_in(tree: &Tree, on: &Onto, m: &sim::mover::Body) -> Option<Vec3> {
+    point_in(tree, on, m, feet(m)?)
+}
+
+/// Point `p` of the frame body `m` is written in, said in `on`'s ground ([`feet_on`], for a reader that compares
+/// poses as they are written, a floating root's height included).
+fn point_in(tree: &Tree, on: &Onto, m: &sim::mover::Body, p: Vec3) -> Option<Vec3> {
     let ground = on.ground;
-    let p = feet(m)?;
     if sim::index::place_of(m).0 == ground {
         return Some(p);
     }
@@ -2865,6 +2915,7 @@ impl Engine {
             kept: BTreeMap::new(),
             joint_held: BTreeMap::new(),
             crossing: BTreeMap::new(),
+            through: false,
             joint_asked: BTreeSet::new(),
             passes: BTreeMap::new(),
             rerun: Vec::new(),
@@ -5701,6 +5752,67 @@ impl Engine {
         unread
     }
 
+    /// #9123: each carry whose every member now stands on another floor than the one it works on is handed over to
+    /// that floor ([`handed_to`], [`Carry::move_onto`]): one transform of its state at this tick, nothing moved in the
+    /// world; the floor is kept on its node at once ([`F_FLOOR`](sim::activity::carry::F_FLOOR), so a restart sets
+    /// the load down there), and its led walk's goal and turn are said in the new frame too. From then on its steps,
+    /// its set-down and its break-off are that floor's. A carry kept from a break-off or on its way down stays.
+    /// Whether any was handed over.
+    fn hand_over(&mut self, tree: &mut Tree, c: &Controller, now: Micros) -> bool {
+        // Off: no carry is ever handed over, and nothing here runs.
+        if !self.through {
+            return false;
+        }
+        let mut any = false;
+        let ids: Vec<Id> = self.carries.keys().copied().collect();
+        for a in ids {
+            if self.kept.contains_key(&a) {
+                continue;
+            }
+            let Some(members) = self.activities.members(a) else {
+                continue;
+            };
+            let Some(carry) = self.carries.get_mut(&a) else {
+                continue;
+            };
+            let bodies: Vec<Id> = members
+                .iter()
+                .take(2)
+                .map(|m| m.body)
+                .chain(carry.sides.iter().map(|s| s.0))
+                .collect();
+            if carry.lowering() || bodies.len() < 2 {
+                continue;
+            }
+            let Some(to) = handed_to(tree, c, carry, &bodies) else {
+                continue;
+            };
+            let from = carry.ground;
+            if let Err(r) = carry.move_onto(tree, to) {
+                eprintln!("worldd: the carry {} was not handed over: {r}", show(a));
+                continue;
+            }
+            if let Err(r) = carry.keep_floor(tree, now) {
+                eprintln!("worldd: a carry's floor was not kept: {r}");
+            }
+            any = true;
+            self.crossing.remove(&a);
+            // What was kept for it in the old floor's frame: a pass round a body, why a tick held it.
+            self.passes.remove(&a);
+            self.joint_held.remove(&a);
+            if let Some(led) = self.led.get_mut(&a) {
+                let onto = |p: Vec3| crate::swing::into_frame(tree, from, p, to);
+                led.goal = led.goal.and_then(onto);
+                led.turn = led.turn.and_then(|(g, h)| {
+                    let at = onto(Vec3::new(g[0], 0, g[1]))?;
+                    let ahead = onto(Vec3::new(g[0] + h[0], 0, g[1] + h[1]))?;
+                    Some(([at.x, at.z], [ahead.x - at.x, ahead.z - at.z]))
+                });
+            }
+        }
+        any
+    }
+
     /// The carries' say in the bodies' step that follows (#6300, [`CarryJoint`]): each crew's bodies and its load
     /// take every tick of the controller together, or the crew stands. The fixed geometry of the carries' grounds is
     /// read here, before the bodies step ([`Engine::read_fixed`]), into the cache the engine's tick reads: the tick
@@ -6514,6 +6626,12 @@ impl Engine {
                         }
                     }
                 }
+            }
+            // #9123: handed over last, after this tick's steps are written: a crew that walks on has a step staged at
+            // every tick's start, and a handover takes a carry with none unwritten. Then the new floors' fixed
+            // geometry, before the next step is judged on them (one that does not read is read again by the next tick).
+            if self.hand_over(tr, c, now) {
+                self.read_fixed(tr, versions);
             }
         }
         // #5067 item 3: a carrier held to its reach who moves out of it stops its crew's set-in by name: the put is refused
@@ -13051,6 +13169,143 @@ mod one_frame_tests {
             (at[0] - there.x).abs() <= 10 && (at[1] - there.z).abs() <= 10,
             "placed where it is: {at:?} {there:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod hand_over_tests {
+    use super::*;
+    use replica::pose::{Frame, Pose, Quat, Support};
+
+    fn body(id: Id, node: Id, at: Vec3) -> sim::mover::Body {
+        sim::mover::Body {
+            height_mm: 1_700,
+            id,
+            pose: Pose {
+                frame: Frame { node, slot: None },
+                position: at,
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: node,
+                    height: 0,
+                },
+            },
+            linear: Vec3::ZERO,
+            piece: 0,
+            tri: 0,
+        }
+    }
+
+    /// #9123: when a carry is handed over, and which step onto another floor a member may take. A carry lifted on the
+    /// open ground is handed to a building's lowest floor at the tick both its carriers stand there: not while one is
+    /// still outside, not with a step of it unwritten, and not again once it works there. A member's step from the
+    /// open ground onto that floor at its own level may be taken; one that would stand it a storey up may not. Main
+    /// has neither: a carry keeps the frame of its lift for good.
+    #[test]
+    fn a_carry_is_handed_over_when_every_carrier_stands_on_the_new_floor() {
+        const M: i64 = 1_000_000;
+        let w = testworld::generate(1, 40).expect("a world");
+        let im = import_eden::load(&w.text).expect("the world loads");
+        let tree = &im.tree;
+        let (ground, floor, upper) = (
+            im.nodes["ground"],
+            im.nodes["building/floor-0"],
+            im.nodes["building/floor-1"],
+        );
+        let x = sim::ground::scene::xform_to(
+            tree,
+            tree.handle(floor).unwrap(),
+            tree.handle(ground).unwrap(),
+        )
+        .unwrap();
+        let inside = Vec3::new(M, 0, M);
+        let f = x.point(inside).unwrap();
+        let outside = Vec3::new(f.x + 2 * M, f.y, f.z);
+        let mut mint = Minter::new(Scope([0x92; 16]));
+        let mut id = || mint.mint().unwrap();
+        let (front, back) = (id(), id());
+        let leg = |n: &str| replica::bodies::Resource {
+            name: Name::new(n).expect("a fixed name"),
+            class: replica::bodies::Class::Locomotion,
+            slot: None,
+        };
+        let family = || replica::bodies::Family {
+            name: Name::new("souls:humanoid").expect("a fixed name"),
+            resources: vec![leg("souls:leg-left"), leg("souls:leg-right")],
+        };
+        let world = |back_at: (Id, Vec3)| {
+            let mut c = Controller::new();
+            c.add(family(), body(front, floor, inside)).expect("added");
+            c.add(family(), body(back, back_at.0, back_at.1))
+                .expect("added");
+            c
+        };
+        let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
+        let rules = Rules {
+            kinds: BTreeMap::new(),
+            souls: BTreeSet::new(),
+            audiences: BTreeMap::new(),
+            plain: Default::default(),
+            lends: Default::default(),
+        };
+        let everyone = replica::world_model::Audience::Everyone;
+        let header = Header::read(&fixture).unwrap();
+        let mut carry = Carry::new(id(), id(), ground, everyone, header, rules);
+        let crew = [front, back];
+        let split = world((ground, outside));
+        assert_eq!(handed_to(tree, &split, &carry, &crew), None, "one outside");
+        let both = world((floor, Vec3::new(3 * M, 0, M)));
+        assert_eq!(handed_to(tree, &both, &carry, &crew), Some(floor));
+        carry.staged = Some(sim::activity::carry::Staged {
+            node: (f, Quat::IDENTITY),
+            sample: (f, Quat::IDENTITY),
+            lift: None,
+        });
+        assert_eq!(
+            handed_to(tree, &both, &carry, &crew),
+            None,
+            "a step unwritten"
+        );
+        // The tick writes the step its crew took, then hands the carry over: with the step written (here to a tree
+        // that has no node for it; the step is taken off the carry either way) it is handed over in that tick.
+        let mut written = tree.frozen();
+        let _ = carry.write_staged(&mut written, 1_000);
+        assert_eq!(
+            handed_to(tree, &both, &carry, &crew),
+            Some(floor),
+            "the step written"
+        );
+        carry.move_onto(tree, floor).expect("handed over");
+        assert_eq!(carry.ground, floor);
+        assert_eq!(
+            handed_to(tree, &both, &carry, &crew),
+            None,
+            "it works there"
+        );
+
+        // A member's step onto another floor, read in the frame of a carry on the open ground.
+        let carry = {
+            let header = Header::read(&fixture).unwrap();
+            let rules = Rules {
+                kinds: BTreeMap::new(),
+                souls: BTreeSet::new(),
+                audiences: BTreeMap::new(),
+                plain: Default::default(),
+                lends: Default::default(),
+            };
+            let everyone = replica::world_model::Audience::Everyone;
+            Carry::new(carry.activity, carry.board, ground, everyone, header, rules)
+        };
+        let was = body(front, ground, Vec3::new(f.x + 300_000, f.y, f.z));
+        let level = Some([was, body(front, floor, inside)]);
+        assert!(may_cross(tree, &carry, carry.activity, level, floor));
+        // A floor's node is at its building's origin: a body upstairs has its storey's height in its own y.
+        let up = Some([
+            was,
+            body(front, upper, Vec3::new(inside.x, 3 * M, inside.z)),
+        ]);
+        assert!(!may_cross(tree, &carry, carry.activity, up, upper));
+        assert!(!may_cross(tree, &carry, carry.activity, None, floor));
     }
 }
 
