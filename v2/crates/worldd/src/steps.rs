@@ -3629,14 +3629,14 @@ impl Engine {
                 // #9186: a put refused after a search is asked again once a second while its crew is where it was, and
                 // while that search goes on the build says what the last one ended with. A first search that goes on
                 // says nothing yet, and nothing is counted for it.
-                eprintln!("DBG {now} asked {asked:?}");
+                dbg9186(format!("DBG {now} asked {asked:?}"));
                 if let Some(r) = asm.kept_put(crew, &asked, now, false) {
-                    eprintln!("DBG {now} kept {}", r.name);
+                    dbg9186(format!("DBG {now} kept {}", r.name));
                     r
                 } else {
                     let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
                     let r = act(self, Verb::Put, put);
-                    eprintln!("DBG {now} put {:?}", r.as_ref().err().map(|r| (r.name, r.detail.chars().take(60).collect::<String>())));
+                    dbg9186(format!("DBG {now} put {:?}", r.as_ref().err().map(|r| (r.name, r.detail.chars().take(60).collect::<String>()))));
                     let asm = self.asm.as_mut().ok_or_else(stale)?;
                     match r {
                         Ok(()) => {
@@ -3730,7 +3730,7 @@ impl Engine {
                     guide(self.carries.get(&crew).ok_or_else(stale)?, at, q)?
                 }
             };
-            eprintln!("DBG {now} hint {at:?} front {front:?} {}", apart(front, at));
+            dbg9186(format!("DBG {now} hint {at:?} front {front:?} {}", apart(front, at)));
             if apart(front, at) <= skills::route::AT_SPOT {
                 return Err(r);
             }
@@ -3753,5 +3753,14 @@ impl Engine {
             return Err(r);
         }
         Ok(Some(ApproachWalk::Lead(m, ground, point, face)))
+    }
+}
+
+fn dbg9186(s: String) {
+    use std::io::Write as _;
+    if let Ok(p) = std::env::var("L16DBG")
+        && let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(p)
+    {
+        let _ = writeln!(f, "{s}");
     }
 }
