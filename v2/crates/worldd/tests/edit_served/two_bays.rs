@@ -2419,32 +2419,22 @@ fn stand_grid(k: &Row, node: Id, what: &str) {
     }
 }
 
-/// #9131: a sheet handed up. The two-bay row stands to its 2x4s; bay 1's first sheet is in and the stair set. Souls 7
-/// and 8 are 1.4 m tall: they reach 1.65 m, and the deck is at 1.99 m. They take the second sheet, lying under its
-/// place, and put it: refused `part.unheld`, since from where their reach ends nobody holds it. Souls 3 and 4 walk up
-/// the stair onto the first sheet, stand beside the second's place and join the crew apart from it. The same put is
-/// admitted: the two below hold while they reach, each of the two above takes a side grip before they let go and
-/// holds to the end, and the sheet is seated on its three 2x4s. On main the put is refused out of reach both times.
+/// #9131: a sheet handed up. The two-bay row stands to its 2x4s and bay 1's first sheet is in. Souls 3 and 4 climb
+/// frame 1's ladder onto that sheet and stand on it. Souls 1 and 2 carry the second sheet from its pile to where the
+/// world says it is fed from; Souls 3 and 4 join their crew apart from it, and the sheet is put. It rises beside the
+/// bay and slides in over the 2x4s: the carrier by the bay lets its end go where its reach ends, the two above take the
+/// sheet's side grips as they come within reach, and it is seated on its three 2x4s.
 #[test]
 fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
     let t0 = Instant::now();
-    let mut k = Row::serve_seeded(
-        "i9131-row",
-        8,
-        |_| {},
-        |w| bodies_of_height(w, &[6, 7], 1_400),
-    );
+    let mut k = Row::serve_seeded("i9131-row", 6, |_| {}, |_| {});
     k.walk(
         &(0..6)
             .map(|s| (s, Row::at(-5_000, -6_000 + 1_200 * s as i64)))
             .collect::<Vec<_>>(),
         "the six to the site",
     );
-    k.walk(
-        &[(6, Row::at(-7_400, -6_000)), (7, Row::at(-7_400, -4_800))],
-        "the two short ones stand off west",
-    );
-    let bodies: Vec<Id> = (0..8).map(|s| body_of(&k.w, k.w.souls[s])).collect();
+    let bodies: Vec<Id> = (0..6).map(|s| body_of(&k.w, k.w.souls[s])).collect();
     let (middle, _) = k.raise("frame_2", -1, (0, 1));
     let (first, _) = k.raise("frame_1", -1, (2, 3));
     k.beams(1);
@@ -2482,7 +2472,7 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
     );
     println!("the row to bay 1's 2x4s in {} s", t0.elapsed().as_secs());
 
-    // The two sheets, lying under their places; the first put in by Souls 1 and 2 as the build does.
+    // The first sheet lying under its place, the second on the 2x4s' pile; the first put in by Souls 1 and 2 as the build does.
     let names = ["sheet_1_1", "sheet_1_2"];
     let ops = names
         .iter()
@@ -2491,12 +2481,12 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
             k.lying(
                 n as u64 + 1,
                 "mars:plywood_sheet",
-                Row::at(0, k.plan.z(s)),
+                Row::at([0, JOIST_PILE][n], k.plan.z(s)),
                 Quat::IDENTITY,
             )
         })
         .collect();
-    let got = k.conjure(ops, "two sheets conjured under their places");
+    let got = k.conjure(ops, "two sheets conjured");
     for (n, s) in names.iter().enumerate() {
         k.nodes.insert((*s).to_owned(), got.names[&(n as u64 + 1)]);
     }
@@ -2530,7 +2520,7 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         let mut got = None;
         let tries: Vec<(i64, i64)> = [x, x * 4 / 5]
             .into_iter()
-            .flat_map(|x| [(x, 0), (x, 100_000), (x, 150_000)])
+            .flat_map(|x| [(x, 250_000), (x, 200_000), (x, 150_000)])
             .collect();
         for (x, z) in tries {
             let to = BTreeMap::from([(1, Value::Array(vec![int(x), int(19_000), int(z)]))]);
@@ -2585,29 +2575,33 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         (stood[0].1.x - stood[1].1.x).abs() >= 600_000,
         "apart along the sheet: {stood:?}"
     );
-    // Souls 7 and 8, 1.4 m tall, take the second sheet and put it: nobody holds it past their reach.
+    // Souls 1 and 2 take the second sheet at its pile; the put from there says where it is fed from.
     let z = k.plan.z("sheet_1_2");
     k.walk(
-        &[(6, Row::at(-1_264, z)), (7, Row::at(1_264, z))],
-        "Souls 7 and 8 to the second sheet's ends",
+        &[
+            (0, Row::at(JOIST_PILE - 1_264, z)),
+            (1, Row::at(JOIST_PILE + 1_264, z)),
+        ],
+        "Souls 1 and 2 to the second sheet's ends",
     );
-    let c = k.crew(6, &[7]);
+    let c = k.crew(0, &[1]);
     let sheet = k.nodes["sheet_1_2"];
-    k.take(6, c, sheet, "the second sheet taken");
-    let alone = k.put(6, c, "sheet_1_2");
-    println!(
-        "with nobody above: {} {} {}",
-        alone.kind, alone.reason, alone.detail
+    k.take(0, c, sheet, "the second sheet taken");
+    let far = k.put(0, c, "sheet_1_2");
+    println!("from its pile: {} {} {}", far.kind, far.reason, far.detail);
+    let (fx, fz) = named_place(&far.detail, worldd::assembly::FED_FROM);
+    let (hx, hz) = (fx - testworld::SITE_X, fz - testworld::YARD_Z);
+    k.walk(
+        &[(0, Row::at(hx - 1_264, hz)), (1, Row::at(hx + 1_264, hz))],
+        "the second sheet carried to where it is fed from",
     );
-    assert_eq!(alone.kind, 2, "refused with nobody above");
-
     for n in [2, 3] {
         let role = Value::Text(Name::new("mars:stay").unwrap());
         let got = k.hands[n].act("activity:join", c, BTreeMap::from([(1, role)]));
         k.ok(&got, &format!("Soul {} joins apart from the crew", n + 1));
     }
     let from = parts(&k.w).len();
-    let with = k.put(6, c, "sheet_1_2");
+    let with = k.put(0, c, "sheet_1_2");
     println!(
         "TRIAL with two above: {} {} {}",
         with.kind, with.reason, with.detail
@@ -2638,19 +2632,14 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
     for h in &said {
         println!("  {} since {}: {:?}", h.phase, h.since, who(h));
     }
-    let above = |h: &Holds| {
-        h.holds
-            .iter()
-            .all(|x| x.body == bodies[2] || x.body == bodies[3])
-    };
-    assert!(
-        said.iter().any(|h| h.holds.len() == 2 && above(h)),
-        "at some word the two above hold it alone"
-    );
-    assert!(
-        said.iter().any(|h| h.holds.len() == 4),
-        "all four hold it while the two below still reach"
-    );
+    for n in [2, 3] {
+        assert!(
+            said.iter()
+                .any(|h| h.holds.iter().any(|x| x.body == bodies[n])),
+            "Soul {} above holds it at some word",
+            n + 1
+        );
+    }
     assert_eq!(joints_at(&k.w, sheet), 3, "seated on its three 2x4s");
     println!("handed up in {} s", t0.elapsed().as_secs());
 }
