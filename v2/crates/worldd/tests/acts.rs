@@ -2050,6 +2050,8 @@ mod crowd_gate;
 mod crowd_seat_reach;
 #[path = "acts/crowded_take.rs"]
 mod crowded_take;
+#[path = "acts/display_follows.rs"]
+mod display_follows;
 #[path = "acts/door_swing.rs"]
 mod door_swing;
 #[path = "acts/effect_refused.rs"]
