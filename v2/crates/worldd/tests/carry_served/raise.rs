@@ -826,8 +826,11 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
             .await
             .expect("the third stands in front of it");
     }
-    let toward = if arc { point(along) } else { BTreeMap::new() };
-    let toward: BTreeMap<u64, Value> = toward.into_iter().map(|(_, v)| (3, v)).collect();
+    // Laid down toward the third (parameter 3 of `part:lower`).
+    let toward: BTreeMap<u64, Value> = match arc {
+        true => point(along).into_values().map(|v| (3, v)).collect(),
+        false => BTreeMap::new(),
+    };
     // Lowered again by the same crew: laid down about the same foot, and let go.
     let before = samples(&dir, carry).len();
     // At its last tick there the world may still carry it: refused `raise.way-blocked`, the lowering is asked once more
