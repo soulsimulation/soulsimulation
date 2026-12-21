@@ -57,7 +57,8 @@
   }
  },
  "children": {
-  "build": {"kind": "mars:carry_activity", "most": 1}
+  "build": {"kind": "mars:carry_activity", "most": 1},
+  "take_apart": {"kind": "mars:take_apart_activity", "most": 1}
  },
  "geometry": {
   "bounds_mm": [1900, 2030, 3100]

@@ -282,6 +282,10 @@ pub struct Setting {
     asides: Vec<Aside>,
     /// A blocked return preserves the slide time and both interrupted walks.
     paused: Option<(Micros, Vec<Walk>)>,
+    /// #7793: why it is paused, naming who or what is in the way.
+    paused_by: Option<Refusal>,
+    /// #7793: whether this is a part's way out of its place ([`Setting::out`]), not a refused put's way back.
+    taken_out: bool,
     /// Its carriers where its track started, every one within reach of its hold there (#5067): they stay within reach.
     /// Not those walked to their places (#5528): the world carries each there, into reach, along its walk.
     pub holding: Vec<Id>,
@@ -447,6 +451,9 @@ pub struct Assembly {
     /// Crews' nodes going back to where their set-in started: the setting, when each gets there, and where and when
     /// its way back began.
     returning: BTreeMap<Id, (Setting, Micros, (Vec3, Quat), Micros)>,
+    /// #7793: the crews whose way back is held where it is (a body in its way, a walker that cannot walk beside it, a
+    /// hold out of reach): since when, without a tick's break, and why.
+    held_back: BTreeMap<Id, (Micros, Refusal)>,
     /// Whether the start's pass over the bays' waits ran ([`Assembly::start_waits`]).
     waits_started: bool,
 }
@@ -1347,6 +1354,9 @@ impl Stalls {
     }
 }
 
+/// Ground, originating order, due time and walkers to restart for a withdrawal that turns back in.
+type TurnBack = (Id, (Id, Id), Micros, Vec<Walk>);
+
 /// Where a thing was when a place was passed over for it: its parent, its slot and its pose there.
 type Rested = (Option<Id>, Option<u64>, Vec3, Quat);
 
@@ -1364,7 +1374,7 @@ struct Skipped {
 }
 
 /// #8717 part 2: how far the body in the way of a passed-over place walks before the place is tried again, µm.
-const MOVED_OFF: i64 = 100_000;
+pub(crate) const MOVED_OFF: i64 = 100_000;
 
 /// Whether a body that stood in the way at `was` is out of it now, at `now` or gone: the one rule for trying again what
 /// it kept a build from (#8717 part 2, #9185).
@@ -2306,6 +2316,8 @@ impl Setting {
             walked: true,
             asides: Vec::new(),
             paused: None,
+            paused_by: None,
+            taken_out: false,
             holding,
             walks: Vec::new(),
         }
@@ -2329,6 +2341,7 @@ impl Setting {
         let end = (w.place, due);
         Setting {
             checked: (due, w.place),
+            taken_out: true,
             ..Setting::new(
                 w.part, target, w.by, w.ground, w.reach, hands, end, w.span, holding,
             )
@@ -3614,6 +3627,7 @@ impl Assembly {
             stopped: Vec::new(),
             moved: Vec::new(),
             returning: BTreeMap::new(),
+            held_back: BTreeMap::new(),
         }
     }
 
@@ -5326,16 +5340,149 @@ impl Assembly {
         }
     }
 
-    pub(crate) fn pause_return(&mut self, activity: Id, now: Micros, stopped: Vec<Walk>) {
+    /// #7793: why crew `activity`'s way back is held where it is now, if it is.
+    pub(crate) fn return_held(&self, activity: Id) -> Option<&Refusal> {
+        self.held_back.get(&activity).map(|(_, why)| why)
+    }
+
+    /// #7793: the crews whose way back has been held where it is for `bound` without a break.
+    pub(crate) fn overdue_returns(&self, now: Micros, bound: Micros) -> Vec<Id> {
+        let due = |(a, (since, _)): (&Id, &(Micros, Refusal))| (now - since >= bound).then_some(*a);
+        self.held_back.iter().filter_map(due).collect()
+    }
+
+    /// The part, ground and normal carrying height on the crew's way back.
+    pub(crate) fn returning_part(&self, activity: Id) -> Option<(Id, Id, i64)> {
+        self.returning
+            .get(&activity)
+            .map(|(s, ..)| (s.part, s.ground, s.start.0.y))
+    }
+
+    /// #7793: crew `activity`'s way out of its place, held where it is, is turned round at `now`: the part goes back
+    /// into the place it came from along the same track, at the same pace, and is seated there as a put seats it (its
+    /// turn, its joins, the checks at the track's end). Those who walk beside it walk back to where they stood, each
+    /// walk returned for the caller to start; those who had let go step aside again as it passes. A way in that is
+    /// blocked too is refused and stopped as any set-in's, so the part goes out again. None for a refused put's way
+    /// back (its place is what refused it), and where the part came out of no slot.
+    pub(crate) fn turn_back_in(
+        &mut self,
+        tree: &Tree,
+        now: Micros,
+        activity: Id,
+    ) -> Option<TurnBack> {
+        let (s, end, ..) = self.returning.get(&activity)?;
+        let to = s.target.to;
+        let slot = to.slot.filter(|_| s.taken_out)?;
+        let place = |id: Id| {
+            let n = tree.handle(id).and_then(|h| tree.node(h))?;
+            n.place().map(|p| (p.position, p.orientation))
+        };
+        let here = place(activity)?;
+        let (th, gh) = (tree.handle(to.node)?, tree.handle(s.ground)?);
+        let held = place(s.part)?.1;
+        let (pk, tk) = (kind_of(tree, s.part).ok()?, kind_of(tree, to.node).ok()?);
+        let turn = self
+            .seating_turn(
+                pk.as_str(),
+                tk.as_str(),
+                Some(slot),
+                s.end.1.then(held).ok()?,
+                xform_to(tree, th, gh).ok()?.rot,
+            )
+            .ok()?;
+        let on = &self.seating.structure;
+        let mut joins = Vec::new();
+        for other in default_joins(tree, on, th, slot, &|_| true) {
+            let kind = kind_of(tree, other).ok()?;
+            joins.push((
+                Name::new(on.joint_type(pk.as_str(), kind.as_str())?)?,
+                other,
+            ));
+        }
+        // The way out runs the way in backwards: at `now` it is where that was at `replay`.
+        let by = now - (s.t0 + (*end - now).max(0));
+        let (mut s, ..) = self.returning.remove(&activity)?;
+        self.held_back.remove(&activity);
+        s.target.turn = turn;
+        s.target.joins = joins;
+        s.t0 += by;
+        s.due += by;
+        for (_, t) in s.via.iter_mut().chain(s.pre.iter_mut()) {
+            *t += by;
+        }
+        for (_, t) in &mut s.fed {
+            *t += by;
+        }
+        for a in &mut s.asides {
+            a.at += by;
+            a.there += by;
+            if std::mem::take(&mut a.back) {
+                a.out = false;
+            }
+        }
+        (s.paused, s.paused_by, s.blocked, s.halted) = (None, None, None, false);
+        s.checked = (now, here);
+        // A turn during the slide restarts its walkers here, from their current feet.
+        // Before the slide, leave them to slides() at its recorded start. Never start both.
+        s.walked = s.via.is_some_and(|(_, at)| at <= now);
+        let walks = if s.walked {
+            s.walks.clone()
+        } else {
+            Vec::new()
+        };
+        let out = (s.ground, s.by, s.due, walks);
+        self.setting.insert(activity, s);
+        Some(out)
+    }
+
+    /// #7793: crew `activity`'s way back is given up where it is: its node is handed back to its mover at its last
+    /// sample, for the engine to set its part down there. The setting, the entries, and that pose.
+    pub(crate) fn give_up_return(
+        &mut self,
+        tree: &mut Tree,
+        now: Micros,
+        activity: Id,
+    ) -> Option<(Setting, Vec<Effect>, (Vec3, Quat))> {
+        let here = tree
+            .handle(activity)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.place())
+            .map(|p| (p.position, p.orientation))?;
+        let ground = self.returning.get(&activity)?.0.ground;
+        let owners = (Owner::Mover, Owner::Mover);
+        match self.hand_off(tree, now, activity, ground, owners, here, Vec3::ZERO) {
+            Ok(effects) => {
+                let (s, ..) = self.returning.remove(&activity)?;
+                self.held_back.remove(&activity);
+                Some((s, effects, here))
+            }
+            Err(r) => {
+                eprintln!("worldd: a crew's held way back was not given up: {r}");
+                None
+            }
+        }
+    }
+
+    pub(crate) fn pause_return(
+        &mut self,
+        activity: Id,
+        now: Micros,
+        stopped: Vec<Walk>,
+        why: Option<Refusal>,
+    ) {
         if let Some((s, ..)) = self.returning.get_mut(&activity) {
             s.paused.get_or_insert((now, Vec::new())).1.extend(stopped);
+            s.paused_by = why.or_else(|| s.paused_by.take());
         }
     }
 
     pub(crate) fn resume_return(&mut self, activity: Id) -> Vec<Walk> {
         self.returning
             .get_mut(&activity)
-            .and_then(|(s, ..)| s.paused.take())
+            .and_then(|(s, ..)| {
+                s.paused_by = None;
+                s.paused.take()
+            })
             .map(|(_, v)| v)
             .unwrap_or_default()
     }
@@ -5343,16 +5490,34 @@ impl Assembly {
     /// Keep the load, hold transitions and scheduled return of the second
     /// carrier on one sample until the controller can move both again.
     fn keep_returns(&mut self, now: Micros) {
-        for (s, end, _, start) in self.returning.values_mut() {
+        let Self {
+            returning,
+            held_back,
+            ..
+        } = self;
+        held_back.retain(|a, _| returning.contains_key(a));
+        for (activity, (s, end, _, start)) in returning.iter_mut() {
             // A blocked step delays both clocks. Shifting only the end of a straight
             // return changes its interpolation fraction and the load creeps ahead.
-            let delay = if let Some((last, _)) = &mut s.paused {
-                std::mem::replace(last, now)
-            } else if s.blocked.take().is_some() {
-                s.checked.0
+            let (delay, why) = if let Some((last, _)) = &mut s.paused {
+                let said = s.paused_by.as_ref().map(|r| r.detail.as_str());
+                let why = refusal(
+                    "part.way-back-held",
+                    format!(
+                        "{} rests where it is: {}",
+                        show(s.part),
+                        said.unwrap_or("one who walks beside it cannot go on")
+                    ),
+                );
+                (std::mem::replace(last, now), why)
+            } else if let Some(why) = s.blocked.take() {
+                (s.checked.0, why.refusal)
             } else {
+                held_back.remove(activity);
                 continue;
             };
+            let since = held_back.get(activity).map_or(now, |(at, _)| *at);
+            held_back.insert(*activity, (since, why));
             let dt = now.saturating_sub(delay).max(0);
             *end = end.saturating_add(dt);
             *start = start.saturating_add(dt);
@@ -7596,6 +7761,22 @@ mod tests {
             guard_wide_passes(&mut world.asm, &mut c, &world.tree, &town, true, t);
             assert!(!c.carried(front) && !c.carried(back));
         }
+        // #7793: held where it is since the first tick it did not move, by name; overdue a minute on, not before.
+        let held = world.asm.return_held(world.crew).expect("held");
+        assert_eq!(held.name, "part.way-back-held");
+        let since = t0 + 50_000;
+        assert!(
+            world
+                .asm
+                .overdue_returns(since + STALLED_CLEARABLE - 1, STALLED_CLEARABLE)
+                .is_empty()
+        );
+        assert_eq!(
+            world
+                .asm
+                .overdue_returns(since + STALLED_CLEARABLE, STALLED_CLEARABLE),
+            [world.crew]
+        );
         // A retired carrier cannot keep extending a paused return. Retain
         // the other path and let normal return/leave recovery finish it.
         let paused = world.asm.returning[&world.crew].clone();
@@ -7627,6 +7808,16 @@ mod tests {
         assert!(!c.carried(back));
         world.asm.keep_returns(t0 + 150_000);
         assert_eq!(world.asm.asides(t0 + 150_000).len(), 1);
+        // #7793: moving again, it is held no more, however long ago it was.
+        world.asm.keep_returns(t0 + 200_000);
+        assert!(world.asm.return_held(world.crew).is_none());
+        let later = t0 + 2 * STALLED_CLEARABLE;
+        assert!(
+            world
+                .asm
+                .overdue_returns(later, STALLED_CLEARABLE)
+                .is_empty()
+        );
     }
 
     #[test]
