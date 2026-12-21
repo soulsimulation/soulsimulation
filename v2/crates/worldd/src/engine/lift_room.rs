@@ -45,42 +45,18 @@ pub(super) fn body_in_rise(
 ) -> R<Option<Id>> {
     let sweep = carry_room::Sweep::new(load, load.held()?, [from, to])
         .ok_or_else(|| refusal("carry-pose", "the load's rise cannot be read"))?;
+    let still = |b: Id| Some([*c.body(b)?; 2]);
     for id in ids {
         if carry_room::place_unknown(c, places_at, id) {
             continue;
         }
-        if !clear_at(tree, c, ground, &sweep, places_at, id, None) {
+        let clear = carry_room::body_path(tree, ground, c, &still, id, Some(places_at))
+            .is_some_and(|path| sweep.clear(path));
+        if !clear {
             return Ok(Some(id));
         }
     }
     Ok(None)
-}
-
-/// Whether body `id` is clear of `sweep` where it stands, or would be with its feet at `at` on its own node (#9257).
-pub(super) fn clear_at(
-    tree: &Tree,
-    c: &Controller,
-    ground: Id,
-    sweep: &carry_room::Sweep,
-    places_at: &carry_room::PlacesAt,
-    id: Id,
-    at: Option<Vec3>,
-) -> bool {
-    let still = |b: Id| {
-        let mut body = *c.body(b)?;
-        body.pose.position = at.unwrap_or(body.pose.position);
-        Some([body; 2])
-    };
-    carry_room::body_path(tree, ground, c, &still, id, Some(places_at))
-        .is_some_and(|path| sweep.clear(path))
-}
-
-/// The way `load` rises as its crew lifts it: from where it lies at `pose` to carrying height over a floor at `floor`,
-/// µm. None where the load does not lie so.
-pub(super) fn rise(load: &Load, pose: (Vec3, Quat), floor: i64) -> Option<[(Vec3, Quat); 2]> {
-    let from = load.lying(pose).ok()?;
-    let up = Vec3::new(from.0.x, floor.checked_add(load.carried)?, from.0.z);
-    Some([from, (up, from.1)])
 }
 
 /// The bodies near enough to `load`, its middle at `at` on `ground`, for its material to meet one as it rises straight

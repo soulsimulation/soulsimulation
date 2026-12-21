@@ -193,25 +193,10 @@ fn a_part_a_body_stands_over_is_waited_for_by_name() {
     waits("member-wait-pickup", Some((Blocker::Pickup, nowhere)));
 }
 
-/// #8143: the same with a member of the build that holds something, so the build does not send it off: the place waits
+/// #8143: the same with a member of the build that is not to lift the part. Nothing sends it off, so the place waits
 /// and says whose body it is; the part is taken when that member has left and walked away.
 #[test]
-fn a_part_a_member_at_other_work_stands_over_is_waited_for_by_name() {
-    let nowhere = Way {
-        from: Vec3::ZERO,
-        to: Vec3::ZERO,
-        other: Vec3::ZERO,
-    };
-    waits(
-        "member-wait-pickup-member-stays",
-        Some((Blocker::Pickup, nowhere)),
-    );
-}
-
-/// #9257: the same with nothing in its hand. It joined once and decides nothing, so it is walked off with no command of
-/// its own, and the only part of its kind is taken up and seated.
-#[test]
-fn i9257_an_idle_member_over_the_only_part_is_walked_off_and_the_part_seated() {
+fn a_part_an_idle_member_stands_over_is_waited_for_by_name() {
     let nowhere = Way {
         from: Vec3::ZERO,
         to: Vec3::ZERO,
@@ -219,20 +204,6 @@ fn i9257_an_idle_member_over_the_only_part_is_walked_off_and_the_part_seated() {
     };
     waits(
         "member-wait-pickup-member",
-        Some((Blocker::Pickup, nowhere)),
-    );
-}
-
-/// #9257 on a build that is no rack: the shade's only cloth.
-#[test]
-fn i9257_an_idle_member_over_the_shades_only_cloth_is_walked_off() {
-    let nowhere = Way {
-        from: Vec3::ZERO,
-        to: Vec3::ZERO,
-        other: Vec3::ZERO,
-    };
-    waits(
-        "shade-wait-pickup-member",
         Some((Blocker::Pickup, nowhere)),
     );
 }
@@ -447,19 +418,12 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         if occupied {
             return point(-850_000, -1_500_000);
         }
-        if b == Blocker::Pickup {
-            // Its feet 150 mm off the part's long axis.
-            return match shade {
-                true => point(3_500_000, *dz * 1000 + 150_000),
-                false => point(*dx * 1000, 1_328_000),
-            };
-        }
         if shade {
             return point(0, 0);
         }
         way.beside(match b {
             Blocker::Thing | Blocker::Fixed => 750_000,
-            _ => 520_000,
+            Blocker::Body | Blocker::Approach | Blocker::Pickup => 520_000,
         })
     });
     eprintln!("{tag}: {blocked_by:?} beside {beside:?}");
@@ -537,15 +501,17 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let mut cursor = logged_all(&w).len();
     // The body in the way is no member: a sixth Soul walks there before anyone joins.
     // `-member`: the last of the build's own, before it joins.
-    let own = tag.contains("-pickup-member");
+    let own = tag.ends_with("-member");
     let mut stranger_hand = Hand::new(&socket, &w, w.souls[5]);
     if own {
         std::mem::swap(&mut stranger_hand, &mut crew[3]);
     }
     let stranger_at = match (blocker, beside) {
-        (Some(Blocker::Body | Blocker::Pickup), Some(at)) => at,
+        (Some(Blocker::Body), Some(at)) => at,
         // Where the crew's second carrier would come to stand with the part lifted.
         (Some(Blocker::Approach), _) => point(1_020_000, -850_000),
+        // Its feet 150 mm off the part's long axis.
+        (Some(Blocker::Pickup), _) => point(*dx * 1000, 1_328_000),
         // Clear of the crew's way, and near enough to come under the held part before the ten seconds are up.
         _ if refused && shade => point(5_500_000, 0),
         _ if refused => point(2_400_000, 2_600_000),
@@ -592,24 +558,6 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     };
     assert_eq!(looked(served_copy(&w).0.tree()), None);
 
-    if blocker == Some(Blocker::Pickup) && own && !holds {
-        let asked = crew[3].sequence;
-        let from = world_tick(&w);
-        let seated = || in_slot(served_copy(&w).0.tree(), site, target) == Some(stock);
-        while !seated() && world_since(&w, from) < Duration::from_secs(90) {
-            pass(&w, Duration::from_millis(250));
-        }
-        let (end, took) = (body_at(&w, stranger), world_since(&w, from));
-        let said = said_on(&w, parent);
-        println!(
-            "#9257 {tag}: seated {}, {took:?}, {stood:?} to {end:?}, said {said:?}",
-            seated()
-        );
-        assert!(seated(), "{tag}: the only part is seated: {said:?}");
-        assert!(flat(end, stood) > 100_000, "{tag}: it walked off: {end:?}");
-        assert_eq!(crew[3].sequence, asked, "{tag}: by no command of its own");
-        return blocked_by.expect("a blocked build").1;
-    }
     if blocker == Some(Blocker::Pickup) {
         let rests = || where_is(&w, stock).0 == Some(w.ground);
         let from = world_tick(&w);
