@@ -9,6 +9,7 @@
 // a display that follows a following display finds no words there, and a loop finds none anywhere.
 
 import { deckSlide } from '../gen-mesh/kits/slide.ts';
+import { boardWords, type Board } from './board-words.ts';
 
 /** A following face: the key its words are kept under (`<link>.<field>`), the link, the source's field, and the number
  *  of the display's own text field it shows while it follows nothing (none: off). */
@@ -16,7 +17,7 @@ export type Follow = { key: string; link: string; field: string; else?: number }
 /** What the page knows of a kind for this: its text fields by name, and its following faces. */
 /** `decks` (#9129): each text field that holds a deck, by its number, with the number of the int field that says which
  *  slide is shown: a face that follows the field draws that slide, as the source's own face does. */
-export type FollowKind = { textFields?: Record<string, number>; follows?: Follow[]; decks?: Record<number, number> };
+export type FollowKind = { textFields?: Record<string, number>; follows?: Follow[]; decks?: Record<number, number>; board?: Board };
 type NodeLike = { id: string; kind: string; links?: [string, string][]; texts?: Record<number, string | null>; fields?: Record<number, unknown>; gone?: true };
 
 /** Why a following face is off, or what it shows: `shown` (a linked thing's words), `display.own` (its own, with a link
@@ -31,7 +32,7 @@ const linkType = (kind: string, link: string) => `${kind.split('@')[0].split(':'
 const ends = (n: NodeLike, type: string) => (n.links ?? []).filter(([t]) => t === type).map(([, o]) => o);
 
 /** What display `n`'s following face `f` shows now, from the nodes the stream holds (`nodeOf`) and their kinds (`kindOf`). */
-export function followedText(n: NodeLike, f: Follow, nodeOf: (id: string) => NodeLike | undefined, kindOf: (kind: string) => FollowKind | null | undefined): Followed {
+export function followedText(n: NodeLike, f: Follow, nodeOf: (id: string) => NodeLike | undefined, kindOf: (kind: string) => FollowKind | null | undefined, nameOf: (end: string) => string | null = () => null): Followed {
   const linked = ends(n, linkType(n.kind, f.link)), own = f.else === undefined ? undefined : n.texts?.[f.else];
   // no link this viewer is shown: its own words. The world holds none while it follows, so a viewer the source is
   // hidden from sees it off, as one for whom the source is empty
@@ -45,6 +46,8 @@ export function followedText(n: NodeLike, f: Follow, nodeOf: (id: string) => Nod
     if (!source || source.gone) continue; // not in this stream: put away in a closed container, or removed
     seen++;
     const kind = kindOf(source.kind), k = kind?.textFields?.[f.field];
+    // #8654: a display that follows field `board` of a thing whose entry declares a board draws that board
+    if (k === undefined && f.field === 'board' && kind?.board) { named++; const words = boardWords(source, kind.board, nameOf); if (words !== undefined) having.push({ id, words }); continue; }
     if (k === undefined) continue;
     named++;
     const slide = kind?.decks?.[k], words = slide === undefined ? source.texts?.[k] : deckSlide(source.texts?.[k], source.fields?.[slide]);
