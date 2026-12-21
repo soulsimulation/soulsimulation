@@ -67,9 +67,9 @@ struct Variant {
     /// A Soul that never joins stands at this point (mm from the plan) from the start, beside a part's way, and moves
     /// off once the world has said for this many seconds why it waits (#9201).
     stranger: Option<(i64, i64, i64)>,
-    /// A Soul that never joins waits at the first point (mm from the plan). Once a crew has lifted a part, some place
-    /// filled already, it walks to the second, into that crew's way, stays there for a minute and goes (#9242).
-    walks_in: Option<[(i64, i64); 2]>,
+    /// A Soul that never joins waits at the first point (mm from the plan). Once a crew has lifted this part, it walks
+    /// to the second, into that crew's way, stays there for a minute and goes (#9242).
+    walks_in: Option<(&'static str, [(i64, i64); 2])>,
     /// A Soul that never joins stands where a carrier must. It moves off once the world has said for 15 s why it waits.
     bystander: bool,
 }
@@ -151,14 +151,27 @@ fn variant_8_a_stranger_stands_beside_a_lifted_parts_way() {
     run("a stranger by the way", "v8", Variant { stranger, ..PLAIN });
 }
 
-/// #9242: a Soul that never joined walks into a crew's way once the crew has lifted the second frame, and stays there
-/// for a minute. The build says within 10 s who stands there; at 30 s the part is set down, the crew's hands free; the
-/// other places go on; the place is tried again once the Soul has gone, and the bay is finished.
+/// #9242: a Soul that never joined walks into a crew's way once the crew has lifted the first frame, to where its front
+/// carrier must go, and stays there for a minute. The build says within 10 s who stands there; at 30 s the part is set
+/// down, the crew's hands free; the other places go on; the place is tried again, and the bay is finished.
 #[test]
 #[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_11_somebody_walks_into_a_crews_way_for_a_minute() {
-    let walks_in = Some([(4_500, -2_081), (2_900, -2_081)]);
-    run("somebody walks into the way", "v11", Variant { walks_in, ..PLAIN });
+    let walks_in = Some(("frame_1", [(1_300, 1_444), (0, 1_444)]));
+    let v = Variant { walks_in, ..PLAIN };
+    run("somebody walks into the way", "v11", v);
+}
+
+/// #9242 on a plan that is no rack: the same as the four carry the shade's cloth.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_shade_somebody_walks_into_the_cloths_way_for_a_minute() {
+    let v = Variant {
+        plan: SHADE,
+        walks_in: Some(("cloth", [(0, 4_000), (0, 0)])),
+        ..PLAIN
+    };
+    run("the shade, somebody in the way", "vs11", v);
 }
 
 #[test]
@@ -530,7 +543,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     if let Some((dx, dz, _)) = v.stranger {
         go(&mut hands[5], point(dx, dz), "the stranger");
     }
-    if let Some([(dx, dz), _]) = v.walks_in {
+    if let Some((_, [(dx, dz), _])) = v.walks_in {
         go(&mut hands[5], point(dx, dz), "the one who will walk in");
     }
     if v.bystander {
@@ -650,7 +663,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut wants_change = v.change;
     let mut stranger = v.stranger;
     let mut first_word: Option<i64> = None;
-    let mut walks_in = v.walks_in.map(|[_, to]| to);
+    let mut walks_in = v.walks_in.map(|(part, [_, to])| (part, to));
     // #9242: the crew whose way was walked into, since when somebody stands there, what was said and done about it.
     let mut way: Option<InWay> = None;
     let mut phases: BTreeMap<Id, String> = BTreeMap::new();
@@ -881,10 +894,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         if v.walks_in.is_some() {
             nearest = (0..4).map(|k| flat(feet[k], feet[5])).fold(nearest, i64::min);
         }
-        let lifted = phases.iter().find(|(_, p)| p.as_str() == "souls:lifted");
-        if let Some((dx, dz)) = walks_in
-            && !placed.is_empty()
-            && let Some((crew, _)) = lifted
+        if let Some((part, (dx, dz))) = walks_in
+            && let Some((crew, _)) = phases
+                .iter()
+                .find(|(c, p)| p.as_str() == "souls:lifted" && crews[*c].starts_with(part))
         {
             walks_in = None;
             way = Some(InWay {
