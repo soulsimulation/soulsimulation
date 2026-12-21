@@ -525,12 +525,13 @@ fn hand_panel(name: &str, top_mm: i64) -> String {
     )
 }
 
-/// #8774: a thing somebody stands on is not taken from under them, and the refusal says who stands on what and the
-/// next step: a plywood sheet a crew of two takes, and a panel one Soul picks up (neither is a part of a rack). Once
-/// they stand beside it, it is taken; so is a canopy with a Soul under its floor. The one who asks is told the same
-/// when it stands on the thing itself. Every answer is printed before any is checked.
+/// #8774, what the world does today with a loose thing and a body: nobody stands on a plywood sheet lying loose (a crew
+/// of two takes it) or a panel one Soul picks up, as a walk onto either is refused `no-surface` (neither is part of an
+/// assembly, whose seated sheet is walked on: `part.stood-on`, `deck_bay_two_sheets_…`); so neither is ever taken from
+/// under anyone. A body beside the sheet or the panel, or under a canopy's floor, never stops its take. Every answer is
+/// printed before any is checked.
 #[test]
-fn i8774_a_thing_somebody_stands_on_is_not_taken_and_the_refusal_names_them() {
+fn i8774_nobody_stands_on_a_loose_sheet_and_one_beside_or_under_it_never_stops_its_take() {
     let mut y = Yard::serve_edited("stoodon", 3, |d, facts| {
         let entries = d.join("entries");
         for (name, top) in [("panel", 40), ("canopy", 2_400)] {
@@ -561,31 +562,10 @@ fn i8774_a_thing_somebody_stands_on_is_not_taken_and_the_refusal_names_them() {
         }
         f.to_json()
     });
-    // A walk onto the thing's top, as a Soul walks onto a deck's sheet: the thing named, the point in its frame. The
-    // body stands on the thing or on a floor node it holds.
-    let onto = |y: &mut Yard, k: usize, thing: Id, top_mm: i64| {
+    // A walk onto the thing's top, as a Soul walks onto a deck's seated sheet: the thing named, the point in its frame.
+    let onto = |y: &mut Yard, k: usize, thing: Id, top_mm: i64, what: &str| {
         let at = Value::Array(vec![int(0), int(top_mm * 1_000), int(0)]);
-        let got = y.act(k, "eden:walk", thing, BTreeMap::from([(1, at)]), "onto it");
-        if got.kind != 1 {
-            println!(
-                "#8774 nobody stands on {}: the walk onto it is refused {} {}",
-                replica::world_model::show(thing),
-                got.reason,
-                got.detail
-            );
-            return None;
-        }
-        let body = body_of(&y.w, y.w.souls[k]);
-        let on = super::deck::body_on(&y.w, body).0;
-        let (copy, _) = served_copy(&y.w);
-        let t = copy.tree();
-        let up = |n: &Id| t.handle(*n).and_then(|h| t.node(h)?.parent());
-        assert!(
-            std::iter::successors(Some(on), up).take(8).any(|n| n == thing),
-            "on it: {}",
-            replica::world_model::show(on)
-        );
-        Some(body)
+        y.act(k, "eden:walk", thing, BTreeMap::from([(1, at)]), what)
     };
     let pick_up = |y: &mut Yard, k: usize, thing: Id, what: &str| {
         let me = body_of(&y.w, y.w.souls[k]);
@@ -596,31 +576,23 @@ fn i8774_a_thing_somebody_stands_on_is_not_taken_and_the_refusal_names_them() {
         y.act(k, "eden:pick_up", me, BTreeMap::from([(1, arg)]), what)
     };
     let (sheet, panel, canopy) = (y.id("plywood-sheet"), y.id("panel"), y.id("canopy"));
-    let ground = y.w.ground;
 
-    // A crew's sheet, its floor 19 mm up, with Soul 3 on it.
+    // A crew's sheet, its floor 19 mm up: Soul 3 is refused a walk onto it, so its take is never from under anyone.
     y.walk(
         &[(0, (5_000 - 1_264, 0)), (1, (5_000 + 1_264, 0))],
         "Souls 1 and 2 at the sheet's ends",
     );
-    let on_sheet = onto(&mut y, 2, sheet, 19);
-    let pair = y.crew(0, &[1]);
-    let crew_take = on_sheet
-        .map(|_| y.act(0, "part:take", pair, Yard::part(sheet), "the sheet, Soul 3 on it"));
-    let sheet_stays = where_is(&y.w, sheet).0 == Some(ground);
-    // Soul 3 beside it.
+    let onto_sheet = onto(&mut y, 2, sheet, 19, "Soul 3 onto the sheet");
     y.walk(&[(2, (5_000, 1_300))], "Soul 3 beside the sheet");
-    let crew_beside = y.act(0, "part:take", pair, Yard::part(sheet), "Soul 3 beside it");
+    let pair = y.crew(0, &[1]);
+    let crew_beside = y.act(0, "part:take", pair, Yard::part(sheet), "the sheet, Soul 3 beside it");
     let back = y.ground_at(5_000, 0);
     y.ok(0, "part:put", pair, back, "the sheet laid down");
     y.leave(0, pair);
     y.leave(1, pair);
 
-    // One Soul's panel, with Soul 3 on it; then the one who asks on it; then nobody.
-    let on_panel = onto(&mut y, 2, panel, 40);
-    let hand_take = on_panel.map(|_| pick_up(&mut y, 0, panel, "the panel, Soul 3 on it"));
-    let panel_stays = where_is(&y.w, panel).0 == Some(ground);
-    let own_take = on_panel.map(|_| pick_up(&mut y, 2, panel, "the panel, by Soul 3 on it"));
+    // One Soul's panel, its floor 40 mm up: the same.
+    let onto_panel = onto(&mut y, 2, panel, 40, "Soul 3 onto the panel");
     y.walk(&[(2, (5_000, 4_300))], "Soul 3 beside the panel");
     let hand_beside = pick_up(&mut y, 0, panel, "the panel, Soul 3 beside it");
 
@@ -629,37 +601,20 @@ fn i8774_a_thing_somebody_stands_on_is_not_taken_and_the_refusal_names_them() {
     let under = pick_up(&mut y, 1, canopy, "the canopy, Soul 3 under it");
 
     for (what, got) in [
-        ("a crew's take, Soul 3 on the sheet", &crew_take),
-        ("a pick-up, Soul 3 on the panel", &hand_take),
-        ("a pick-up by Soul 3, on the panel", &own_take),
-    ] {
-        println!("#8774 {what}: {got:?}");
-    }
-    for (what, got) in [
+        ("Soul 3 onto the sheet", &onto_sheet),
+        ("Soul 3 onto the panel", &onto_panel),
         ("a crew's take, Soul 3 beside the sheet", &crew_beside),
         ("a pick-up, Soul 3 beside the panel", &hand_beside),
         ("a pick-up, Soul 3 under the canopy", &under),
     ] {
         println!("#8774 {what}: {got:?}");
     }
-    println!("#8774 the sheet stays {sheet_stays}, the panel stays {panel_stays}");
-    for (what, got, body, thing) in [
-        ("a crew's take", &crew_take, on_sheet, sheet),
-        ("a pick-up", &hand_take, on_panel, panel),
-        ("a pick-up by the one on it", &own_take, on_panel, panel),
+    for (what, got) in [
+        ("onto the sheet", &onto_sheet),
+        ("onto the panel", &onto_panel),
     ] {
-        let (Some(got), Some(body)) = (got, body) else {
-            continue;
-        };
-        super::deck::refused_as(got, "thing-stood-on", what);
-        let says = format!(
-            "{} stands on {}; next: ask again once nobody stands on it",
-            replica::world_model::show(body),
-            replica::world_model::show(thing)
-        );
-        assert!(got.detail.contains(&says), "{what}: {got:?}");
+        super::deck::refused_as(got, "no-surface", what);
     }
-    assert!(sheet_stays && panel_stays, "nothing moved");
     for (what, got) in [
         ("the sheet, a body beside it", &crew_beside),
         ("the panel, a body beside it", &hand_beside),
@@ -667,6 +622,7 @@ fn i8774_a_thing_somebody_stands_on_is_not_taken_and_the_refusal_names_them() {
     ] {
         assert_eq!(got.kind, 1, "{what}: {got:?}");
     }
+    assert_ne!(where_is(&y.w, sheet).0, None, "the sheet is in the world");
 }
 
 /// Racks T2's sheet, once support reaches any depth (draft PR #5256): the frame by six; joists in `j1` and `j2`; a
