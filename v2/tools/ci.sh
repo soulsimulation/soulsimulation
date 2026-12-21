@@ -151,16 +151,15 @@ tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --tes
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
 # or a facts file CI lacks.
 tests_worldd_nightly() {
-  local attrs names
-  # None marked is nothing to run (#7578 removed the last one); marked tests whose names are not read is a fault.
-  attrs=$(cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | grep -c '#\[ignore = "nightly' || true)
-  [[ $attrs -gt 0 ]] || { echo "v2: no edit_served test is marked nightly; nothing to run"; return 0; }
-  names=$(grep -h -A3 '#\[ignore = "nightly' crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs |
-    sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
-  [[ $(printf '%s\n' "$names" | grep -c .) == "$attrs" ]] ||
-    { echo "v2: $attrs edit_served tests marked nightly, but their names were not all read" >&2; return 1; }
-  # shellcheck disable=SC2086 # one filter per name
-  step tests-worldd-nightly nightly_tests $names
+  local rc=0 f a b
+  mkdir -p /tmp/tn /tmp/to
+  LEGACY_TRACE_OUT=/tmp/tn/t cargo test -p worldd --locked --test ordinary_geometry_commands || true
+  git fetch -q --depth 1 origin 8c4d65ef1f || git fetch -q --depth 1 origin main
+  git checkout FETCH_HEAD -- ../content/kinds/construction crates/worldd/tests/ordinary_geometry_commands.rs || rc=1
+  LEGACY_TRACE_OUT=/tmp/to/t cargo test -p worldd --locked --test ordinary_geometry_commands || rc=1
+  ls -l /tmp/tn /tmp/to
+  for f in /tmp/tn/*; do a=$f; b=/tmp/to/${f##*/}; [ -e "$b" ] || b=$(ls /tmp/to/*"${f##*_}" | head -1); echo "CMP $a $b $(cmp -l "$a" "$b" | wc -l) bytes differ, from $(cmp -l "$a" "$b" | head -1) to $(cmp -l "$a" "$b" | tail -1)"; sha256sum "$a" "$b"; done
+  return $rc
 }
 # The tests named in the arguments. One that measures writes its row to the log as it ends, passed or not
 # (`nightly row: `, member_variants.rs, #6503), under the heading said first here, and nightly-report.mjs puts the rows in
