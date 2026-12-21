@@ -165,10 +165,7 @@ fn rise_search(at: &PlaceAt, bound: i64, holds: &dyn Fn(Vec3) -> bool) -> R<Opti
     let dir = if len > 0 {
         [dx * 1_000_000 / len, dz * 1_000_000 / len]
     } else {
-        let f = at
-            .facing
-            .rotate(Vec3::new(0, 0, 1_000_000))
-            .map_err(turned)?;
+        let f = at.front()?;
         [f.x, f.z]
     };
     let out = |d: [i64; 2], k: i64| {
@@ -440,14 +437,7 @@ fn rise_clear(
     // The exit's way: from the place to its stand point, or the way the seat faces where they coincide.
     let mut out = [stands[1].x - place.x, stands[1].z - place.z];
     if out == [0, 0] {
-        let f = r
-            .here
-            .facing
-            .rotate(Vec3::new(0, 0, 1_000_000))
-            .map_err(|e| Refusal {
-                name: e.name(),
-                detail: "a slot's facing".into(),
-            })?;
+        let f = r.here.front()?;
         out = [f.x, f.z];
     }
     let own = OwnCut {
@@ -1262,14 +1252,20 @@ pub fn check_place_reach(thing: Id, height: i64, holds: &[Vec3], reach: i64) -> 
     Ok(())
 }
 
-/// A seat where it is: its thing, its kind's data, its slot's point and facing in the floor's frame (µm), and the
-/// floor's node, whose surface a body stands on to sit and is set back on.
+/// A seat where it is: its thing, its kind's data, its slot's point in the floor's frame (µm), its thing's turn and its
+/// own, and the floor's node, whose surface a body stands on to sit and is set back on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaceAt {
     pub thing: Id,
     pub place: Place,
     pub point: Vec3,
+    /// How its thing is turned in the floor's frame. The stand point and the places' offsets are in the thing's axes,
+    /// which the slot's own turn ([`PlaceAt::yaw`]) does not turn.
     pub facing: Quat,
+    /// The slot's own turn in its thing's axes, millidegrees about +y (its `yaw_mdeg`): its front is the thing's +z
+    /// turned by it ([`PlaceAt::front`]). A body in the slot is held in the thing's axes, its pose without this turn: the
+    /// page adds it as it draws the body.
+    pub yaw: i64,
     pub floor: Id,
     /// The slot's other places when it holds more than one body (E16, its `most`): each one's offset from the slot's
     /// point in the slot's own frame, µm. Empty for a slot of one body, held at its point.
@@ -1347,21 +1343,30 @@ impl PlaceAt {
         Ok(Vec3::new(end.x + d.x, end.y, end.z + d.z))
     }
 
-    /// The facing of a body that sits in this place, or stands up from it: the way the seat faces, its +z turned by
-    /// [`PlaceAt::facing`] (its out, toward its stand point: [`rise_point`]), as a body faces, its +x turned on the
-    /// level ([`crate::controller::facing_toward`]). Not the seat's own turn, which would face the body along the
-    /// seat's +x, a quarter turn off. Entries give no facing per slot, so a seat whose stand point is on another side of
-    /// its thing (a picnic table's far seats) is faced the thing's +z all the same (`v2/docs/bodies.md`).
-    pub fn sat_facing(&self) -> R<Quat> {
-        let out = self
-            .facing
-            .rotate(Vec3::new(0, 0, 1_000_000))
+    /// The way the slot faces, a level vector of 1 m in the floor's frame: the thing's +z turned by the slot's own
+    /// [`PlaceAt::yaw`], then as its thing stands ([`PlaceAt::facing`]). The page faces a sitter the same way.
+    pub fn front(&self) -> R<Vec3> {
+        slot_front(self.yaw)
+            .and_then(|f| self.facing.rotate(f))
             .map_err(|e| Refusal {
                 name: e.name(),
                 detail: "a slot's facing".into(),
-            })?;
+            })
+    }
+
+    /// The facing of a body that sits in this place, or stands up from it: the way the seat faces ([`PlaceAt::front`]),
+    /// as a body faces, its +x turned on the level ([`crate::controller::facing_toward`]). Not the seat's own turn,
+    /// which would face the body along the seat's +x, a quarter turn off.
+    pub fn sat_facing(&self) -> R<Quat> {
+        let out = self.front()?;
         crate::activity::carry::yaw_toward([out.x, out.z])
     }
+}
+
+/// The front of a slot turned `yaw` millidegrees in its thing's axes: their +z, 1 m long, turned by it. The one rule for
+/// the way a body in a slot faces ([`PlaceAt::front`] on its floor, the served world's reach in the slot's frame).
+pub fn slot_front(yaw: i64) -> Result<Vec3, replica::pose::PoseRefusal> {
+    Quat::from_yaw_mdeg(yaw)?.rotate(Vec3::new(0, 0, 1_000_000))
 }
 
 /// One request of a tick: `body` asks to take the seat of `thing` in `slot` by move `mv`, to be held there in
@@ -2957,7 +2962,7 @@ impl Slots {
         if r.stance == Stance::Sit
             && let Some(d) = moves.driver(instance)
         {
-            c.set(r.body, d, Part::Facing(at.sat_facing()?))?;
+            c.face_now(r.body, d, at.sat_facing()?)?;
         }
         let from = match &climb {
             Some((pts, to)) => self.climb_on(c, moves, at, r, pts, *to, instance, now),
@@ -4565,20 +4570,6 @@ impl Slots {
         self.give_way(c, at, floors, key, now)
     }
 
-    /// A body stood up from a sit faces the way its seat faces (P4d D5), under `driver`, so its first step does not turn
-    /// it back to the way it faced before it sat; a body that lay keeps its facing.
-    fn face_seat(&self, c: &mut Controller, at: &PlaceAt, body: Id, driver: Driver) -> R<()> {
-        let sat = self
-            .by_body
-            .get(&body)
-            .and_then(|k| self.held.get(k))
-            .is_some_and(|h| h.stance == Stance::Sit);
-        if sat {
-            c.set(body, driver, Part::Facing(at.sat_facing()?))?;
-        }
-        Ok(())
-    }
-
     /// Hands `body` from its seat `at` onto the floor under `driver`, standing: at the stand point or the first point
     /// out from it ([`rise_point`]); else it climbs out ([`climb_point`], E11d): handed onto the floor's frame at the
     /// seat's point and carried by the world at walking speed in a straight line to the floor, never appearing there
@@ -4961,10 +4952,25 @@ impl Slots {
                 ),
             );
         };
-        let placed = floor.place_built(body, frame, risen.to(), at.facing, build)?;
+        // The first floor pose is recorded at handoff, before the mover next applies its input.
+        // A sitter must face its seat's way in both records. A body that lay or stood keeps the old rule.
+        let sat = self
+            .by_body
+            .get(&body)
+            .and_then(|k| self.held.get(k))
+            .is_some_and(|h| h.stance == Stance::Sit);
+        let facing = if sat { at.sat_facing()? } else { at.facing };
+        let placed = floor.place_built(body, frame, risen.to(), facing, build)?;
         if ask {
             return Ok(None);
         }
+        let stand = |c: &mut Controller, from| {
+            let h = c.stand(body, driver, from, now)?;
+            if sat {
+                c.set(body, driver, Part::Facing(facing))?;
+            }
+            Ok::<_, Refusal>(h)
+        };
         let edge = || {
             Climb::of(&ground, here, &rise.around.own, &|_| false, build)
                 .first_on(placed.pose.position)
@@ -4975,7 +4981,7 @@ impl Slots {
             Risen::Down(_) => {
                 let mut from = placed;
                 from.pose.position = here.point;
-                let h = c.stand(body, driver, from, now)?;
+                let h = stand(c, from)?;
                 let down = self.climb_down(c, at, body, here.point, placed.pose.position, now)?;
                 self.down.insert(body, down);
                 Ok(Some(h))
@@ -4983,7 +4989,7 @@ impl Slots {
             Risen::Steps { .. } if stood => {
                 let mut from = placed;
                 from.pose.position = here.point;
-                let h = c.stand(body, driver, from, now)?;
+                let h = stand(c, from)?;
                 c.carry_out(
                     body,
                     step_down_track(at.floor, here.point, edge(), placed.pose.position),
@@ -4997,15 +5003,13 @@ impl Slots {
                 );
                 let len = (dx * dx + dz * dz).isqrt();
                 if !step_off || len < i128::from(STEP_OFF_MIN) || !way {
-                    let h = c.stand(body, driver, placed, now)?;
-                    self.face_seat(c, at, body, driver)?;
+                    let h = stand(c, placed)?;
                     return Ok(Some(h));
                 }
                 let mut from = placed;
                 from.pose.position.x = here.point.x;
                 from.pose.position.z = here.point.z;
-                let h = c.stand(body, driver, from, now)?;
-                self.face_seat(c, at, body, driver)?;
+                let h = stand(c, from)?;
                 c.glide(
                     body,
                     crate::controller::Glide {
@@ -5019,8 +5023,7 @@ impl Slots {
                 Ok(Some(h))
             }
             Risen::Beside(_) => {
-                let h = c.stand(body, driver, placed, now)?;
-                self.face_seat(c, at, body, driver)?;
+                let h = stand(c, placed)?;
                 Ok(Some(h))
             }
             Risen::Climbs(_) => {
@@ -5032,8 +5035,7 @@ impl Slots {
                 }
                 let from = up.pose.position;
                 let to = placed.pose.position;
-                let h = c.stand(body, driver, up, now)?;
-                self.face_seat(c, at, body, driver)?;
+                let h = stand(c, up)?;
                 let track = if stood {
                     step_down_track(at.floor, from, edge(), to)
                 } else {

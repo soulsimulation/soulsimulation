@@ -137,6 +137,7 @@ fn bodies_with(place: &str, point: Vec3) -> Result<Bodies, replica::effects::Ref
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     Ok(b)
 }
@@ -165,6 +166,7 @@ fn bodies_and_bed() -> Result<Bodies, replica::effects::Refusal> {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     Ok(b)
 }
@@ -1330,6 +1332,7 @@ fn multi_slot_eligibility(ranked: bool) {
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })
         .unwrap();
     }
@@ -1345,6 +1348,7 @@ fn multi_slot_eligibility(ranked: bool) {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })
     .unwrap();
     b.begin(0);
@@ -1643,6 +1647,7 @@ fn exact_slot_reach(first_is_near: bool, replace_pending: bool) {
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })
         .unwrap();
     }
@@ -2705,6 +2710,7 @@ fn bodies_waiting(point: Vec3) -> Result<Bodies, replica::effects::Refusal> {
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })?;
     }
     Ok(b)

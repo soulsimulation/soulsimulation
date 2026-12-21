@@ -68,7 +68,7 @@ pub const F_LINE_WIDTH: u64 = 17; // mm
 pub const F_WATER_LEVEL: u64 = 18; // mm
 pub const F_PARAMS: u64 = 19; // W3 (0.135): its def's params, today's JSON text as bytes, when it has any
 pub const F_PLACE_OF: u64 = 20; // what a place is derived from: area, water, shore, line, outline, landform, landmark
-pub const F_STAIRS: u64 = 21; // a floor: [[link, kind, to, width, y0, y1, [[x, z] …]] …] for each stair from it
+pub const F_STAIRS: u64 = 21; // a floor: [[link, kind, to, width, y0, y1, [[x, z] …], holds?] …] for each stair from it
 pub const F_DOORWAYS: u64 = 22; // a doorway's owning end: [[link, kind, x, z, yaw mdeg, width, height] …]
 pub const F_SCALE: u64 = 23; // a thing's scale in parts per million, when it is not 1
 pub const F_TILE_SIZE: u64 = 24; // the open ground: a terrain tile's side, mm (Eden: 64 m)
@@ -1260,9 +1260,15 @@ pub fn way_rows(
         }
     };
     let mut stairs = Vec::new();
-    let mut row = |kind: &str, path: &[[i64; 2]], bottom: i64, top: i64, width: i64, to: i64| {
+    let mut row = |kind: &str,
+                   path: &[[i64; 2]],
+                   bottom: i64,
+                   top: i64,
+                   width: i64,
+                   to: i64,
+                   holds: &[[i64; 3]]| {
         let k = stairs.len();
-        stairs.push(J::Obj(vec![
+        let mut row = vec![
             ("id".to_owned(), J::s(&format!("{id}-{kind}-{k}"))),
             ("kind".to_owned(), J::s(kind)),
             ("from".to_owned(), n(0)),
@@ -1274,11 +1280,16 @@ pub fn way_rows(
             ("width".to_owned(), n(width)),
             ("y0".to_owned(), n(bottom)),
             ("y1".to_owned(), n(top)),
-        ]));
+        ];
+        if !holds.is_empty() {
+            let rungs = holds.iter().map(|h| J::Arr(h.map(n).to_vec())).collect();
+            row.push(("holds".to_owned(), J::Arr(rungs)));
+        }
+        stairs.push(J::Obj(row));
     };
     for s in &w.stairs {
         let to = level_at(s.top, s.to);
-        row("stairs", &[s.from, s.to], s.bottom, s.top, s.width, to);
+        row("stairs", &[s.from, s.to], s.bottom, s.top, s.width, to, &[]);
     }
     // A ladder up a face is its rungs (N14): its row gives its foot twice, so the world climbs it straight up there
     // (`sim::links`), not along a slope from the foot to the face.
@@ -1292,6 +1303,7 @@ pub fn way_rows(
             l.top,
             l.width,
             to,
+            &l.holds,
         );
     }
     (floors, stairs)
@@ -1850,7 +1862,7 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
                 "ladder" => "eden:ladder",
                 _ => "eden:float",
             };
-            stair_fields.entry(a).or_default().push(Value::Array(vec![
+            let mut row = vec![
                 link.to_value(),
                 Value::Text(name(ty)?),
                 i(hi),
@@ -1858,7 +1870,9 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
                 i(int(st, "y0")?),
                 i(int(st, "y1")?),
                 points(need(st, "path")?)?,
-            ]));
+            ];
+            row.extend(st.get("holds").map(points).transpose()?);
+            stair_fields.entry(a).or_default().push(Value::Array(row));
             links.push((link, ty, [a, z]));
         }
     }
@@ -2639,6 +2653,9 @@ pub struct BodySlot {
     pub at: Vec3,
     /// The slot's stand point (the point its `stand` names), where a body stands to take it and is set back.
     pub stand: Vec3,
+    /// The slot's own turn in the thing's axes, millidegrees about +y, as `sim::slots::PlaceAt::yaw` takes it
+    /// ([`replica::kinds::defined::slot_yaw`]): its `yaw_mdeg`, or the one the thing's own slot row has.
+    pub yaw: i64,
     /// The slot's boarding reach, µm (its `board_mm`; 0 when it has none): when no body can stand at or near its stand
     /// point (a boat's side afloat), how far from the slot the clear ground it is got onto from may be.
     pub board: i64,
@@ -2738,13 +2755,14 @@ pub fn body_slots_of(
 /// Each kind's body slots, in the entry's order: (number, lie, at, stand, boarding reach, its places, and what lays them
 /// again in another box, [`Fit`]); with whether
 /// the entry is a ride that flies a loop from its stop (`sim::courses::rides::Ride::loops_aloft`), and its footprint
-/// across x and z, µm, when its geometry gives bounds.
+/// across x and z, µm, when its geometry gives bounds, and the entry itself.
 type ByKind<'a> = BTreeMap<
     &'a str,
     (
         bool,
         Option<[i64; 2]>,
         Vec<(u64, bool, Vec3, Vec3, i64, Laid, Option<Fit<'a>>)>,
+        &'a replica::rules::json::Value,
     ),
 >;
 
@@ -2901,7 +2919,10 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
             })
             .collect();
         if !found.is_empty() {
-            by_kind.insert(plain(kind), (loops_aloft(e), bounds.map(|(b, _)| b), found));
+            by_kind.insert(
+                plain(kind),
+                (loops_aloft(e), bounds.map(|(b, _)| b), found, e),
+            );
         }
     }
     by_kind
@@ -2939,7 +2960,7 @@ fn slots_on(
     out: &mut Vec<BodySlot>,
 ) -> usize {
     let entry = entry_name(kind, fields);
-    let Some((aloft, bounds, found)) = by_kind.get(entry) else {
+    let Some((aloft, bounds, found, written)) = by_kind.get(entry) else {
         return 0;
     };
     // A thing that borrows another kind's entry (field 27: a Mars chair names `eden:chair`) has its own shape: each
@@ -3007,6 +3028,7 @@ fn slots_on(
                     lie,
                     at,
                     stand,
+                    yaw: replica::kinds::defined::slot_yaw(fields, written, slot),
                     board,
                     more,
                     facings,

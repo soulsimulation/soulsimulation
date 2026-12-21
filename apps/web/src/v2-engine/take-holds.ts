@@ -7,8 +7,11 @@ import type { HoldLineTake } from '../../../../mars/viewer/app/engine-view/hold-
 import { RAMP } from '../../../../mars/viewer/app/engine-view/hold-line-pose.ts';
 
 /** One climb of a body: its record's start (world µs), its line in world mm (foot to top, then the place or the point at
- *  the foot), and its contacts. */
-export type HoldClimb = { start: number; line: [number, number, number][]; contacts: HoldLineRec['contacts'] };
+ *  the foot), and its contacts. `ladder`: up or down a ladder link (#5563), not into or out of a place. */
+export type HoldClimb = { start: number; line: [number, number, number][]; contacts: HoldLineRec['contacts']; ladder?: true };
+
+/** Whether a move is the climb of a ladder link (`sim::links` `Kind::move_name`). */
+export const isLadderClimb = (move: string): boolean => move.slice(move.indexOf(':') + 1).split('@')[0] === 'climb';
 
 /** A node's world transform: µm, unit quaternion [w, x, y, z]. */
 type Mat = { p: readonly number[]; q: readonly number[] };
@@ -21,11 +24,11 @@ function turn(q: readonly number[], v: readonly number[]): number[] {
 }
 
 /** A move record's line of holds in the world frame (mm), or null when the copy cannot place its node. */
-export function holdClimbFrom(start: number, h: HoldLineRec, world: (id: string) => Mat | null): HoldClimb | null {
+export function holdClimbFrom(start: number, h: HoldLineRec, world: (id: string) => Mat | null, ladder = false): HoldClimb | null {
   const w = world(h.on);
   if (!w) return null;
   const line = h.line.map((p) => { const v = turn(w.q, p); return [(w.p[0] + v[0]) / 1000, (w.p[1] + v[1]) / 1000, (w.p[2] + v[2]) / 1000] as [number, number, number]; });
-  return { start, line, contacts: h.contacts };
+  return { start, line, contacts: h.contacts, ...(ladder ? { ladder: true } : {}) };
 }
 
 /** Adds a climb, or (the same move's record again: at contact, cut, or ended) replaces it with the newer. */
@@ -38,11 +41,25 @@ export function recordHoldClimb(climbs: HoldClimb[], c: HoldClimb): void {
 const firstAt = (c: HoldClimb) => c.contacts.reduce((m, x) => Math.min(m, x.at), Infinity);
 const lastAt = (c: HoldClimb) => c.contacts.reduce((m, x) => Math.max(m, x.at), c.start);
 
-/** Whether a hand of the body still holds a hold after the climb's last contact (it stands at the top, holding on). */
+/** The body's climbs of ladder links as the world gives them: from when to when, and the way each faces (foot to landing,
+ *  radians, atan2(dz, dx); null when its line rises straight up). */
+export function ladderClimbs(climbs: readonly HoldClimb[] | undefined): { from: number; off: number; facing: number | null }[] {
+  return (climbs ?? []).flatMap((c, i, all) => {
+    if (!c.ladder || !c.contacts.length) return [];
+    const a = c.line[0], b = c.line[c.line.length - 1], dx = b[0] - a[0], dz = b[2] - a[2];
+    // A pause has no later contacts until a new record resumes or cuts the climb.
+    // A newer record also supersedes the predicted end of the preceding one.
+    const off = Math.min(keeps(c) ? Infinity : lastAt(c), all[i + 1]?.start ?? Infinity);
+    return { from: firstAt(c), off, facing: Math.hypot(dx, dz) < 150 ? null : Math.atan2(dz, dx) };
+  });
+}
+
+/** Whether the body is still on the line after the climb's last contact: a hand holds a hold (it stands at the top, holding
+ *  on), or a foot is on one that is not the line's end (held up part-way, #5563). */
 function keeps(c: HoldClimb): boolean {
   const now = new Map<string, number | undefined>();
   for (const x of [...c.contacts].sort((a, b) => a.at - b.at)) now.set(x.limb, x.hold);
-  return [...now].some(([limb, hold]) => hold !== undefined && /(^|[:-])hand/.test(limb));
+  return [...now].some(([limb, hold]) => hold !== undefined && (/(^|[:-])hand/.test(limb) || (c.ladder && hold !== c.line.length - 1)));
 }
 
 /** The climb the page draws at world µs t, as the take carries it (metres), or null: from RAMP before its first contact

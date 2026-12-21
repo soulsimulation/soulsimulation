@@ -1394,6 +1394,16 @@ impl Controller {
         Ok(())
     }
 
+    /// A move can start after the mover has stepped for this tick. Publish its starting turn with the
+    /// move, and keep that input for subsequent steps. A body already in a slot keeps its local pose.
+    pub(crate) fn face_now(&mut self, body: Id, driver: Driver, facing: Quat) -> R<()> {
+        self.set(body, driver, Part::Facing(facing))?;
+        if let Some(s) = self.bodies.get_mut(&body) {
+            s.moved.pose.orientation = facing;
+        }
+        Ok(())
+    }
+
     /// The world turns `body` to `facing` by its own rule, with no driver (#5067: a carrier faces where it holds its
     /// load while it carries, whatever drives its legs). Its facing input only: its velocity and stance stay its
     /// driver's, and the mover turns it as it turns to any facing input.
@@ -1943,6 +1953,11 @@ impl Controller {
     /// The points left of the track `body` is carried along, if any (a step aside's guard, #6196).
     pub fn track_line(&self, body: Id) -> Option<&[Vec3]> {
         Some(&self.bodies.get(&body)?.track.as_ref()?.line)
+    }
+
+    /// How fast the track `body` is carried along carries it, µm a second, if one does (#5563).
+    pub fn track_speed(&self, body: Id) -> Option<i64> {
+        Some(self.bodies.get(&body)?.track.as_ref()?.speed)
     }
 
     /// Whether `body` is being carried, across a link or by the world's own rule (a track or a glide).

@@ -202,6 +202,7 @@ fn walkers(s: Scene) -> Result<Bodies, replica::effects::Refusal> {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     Ok(b)
 }
@@ -1498,6 +1499,7 @@ fn walkers_and_the_vessels_seat() -> Result<Bodies, replica::effects::Refusal> {
         floor: ground(),
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     Ok(b)
 }

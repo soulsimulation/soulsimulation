@@ -14687,6 +14687,7 @@ mod joint_tests {
                 floor: ground,
                 more: Vec::new(),
                 turns: Vec::new(),
+                yaw: 0,
             })
             .expect("a place");
         let body = crate::testbodies::body();

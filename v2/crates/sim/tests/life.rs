@@ -107,6 +107,7 @@ fn world() -> World {
             floor,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })
         .expect("a slot");
     World {
