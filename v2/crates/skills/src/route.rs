@@ -1655,12 +1655,17 @@ impl Skill for Route {
         // Back from a step back: a way round the body it stepped back from, from here (never back again).
         if self.detour.is_none()
             && let Some(b) = self.retry.take()
-            && let Some((s, false, exit)) = self.way_round(host, (p, aim), b, &near, wait, space)
         {
-            self.detour = Some((s, self.leg, DETOUR_TICKS));
-            self.exit = exit;
-            self.round = Some(Round::of(b, space(&b), (p, aim), s));
-            self.try_round(&b);
+            let mut way = self.way_round(host, (p, aim), b, &near, wait, space);
+            if !wait {
+                way = self.or_round(host, way, (p, aim), &b, &near, space);
+            }
+            if let Some((s, false, exit)) = way {
+                self.detour = Some((s, self.leg, DETOUR_TICKS));
+                self.exit = exit;
+                self.round = Some(Round::of(b, space(&b), (p, aim), s));
+                self.try_round(&b);
+            }
         }
         // Held by a body standing ahead: after DETOUR_AFTER ticks, a way round it (A2-2). Not while it gives way: it
         // stands for the one it named, and a step back would end the giving uncounted (#6775).
@@ -1724,7 +1729,10 @@ impl Skill for Route {
                             && !self.vain.contains(&b.id);
                         if gives {
                             self.giving = Some((b.id, 0, 0));
-                        } else if let Some((s, back, exit)) = way {
+                        } else if let Some((s, back, exit)) = match wait {
+                            true => way,
+                            false => self.or_round(host, way, (p, aim), b, &near, space),
+                        } {
                             // #7557: stepping back again from the same body at rest on its last leg, no nearer its
                             // goal: the crowd at rest is as near as it gets. It ends here, or walks out of the rooms
                             // at rest first and ends there: at once where the walk may end (within where the crowd may
@@ -1938,13 +1946,6 @@ impl Route {
                 }
             }
         }
-        // So near `b` that every straight way beside it cuts into its space (#9252): round it, close by, a part of a turn
-        // at a time.
-        for side in [first, -first] {
-            if let Some(s) = self.point_round(host, p, (b, space), side, near, spacing) {
-                return Some((s, false, None));
-            }
-        }
         // Hemmed in, no way round from here: a step back the way it came, to look again from there; half as far when
         // a whole step back would end too near a body (#7456).
         for k in [1, 2] {
@@ -1954,6 +1955,31 @@ impl Route {
             }
         }
         None
+    }
+
+    /// `way`, the answer of [`Route::way_round`] for a walker at `p` aiming at `aim`, when it leads round `b`; else, one
+    /// so near `b` that every straight way beside it cuts into its space goes round it close by, a part of a turn at a
+    /// time (#9252), and only with none a step back.
+    fn or_round(
+        &self,
+        host: &mut dyn Host,
+        way: Option<(Vec3, bool, Option<Vec3>)>,
+        (p, aim): (Vec3, Vec3),
+        b: &Near,
+        near: &[Near],
+        spacing: impl Fn(&Near) -> i64 + Copy,
+    ) -> Option<(Vec3, bool, Option<Vec3>)> {
+        if matches!(way, Some((_, false, _))) {
+            return way;
+        }
+        let side = -Round::side(p, aim, b.position);
+        [side, -side]
+            .into_iter()
+            .find_map(|side| {
+                self.point_round(host, p, (b.position, spacing(b)), side, near, spacing)
+            })
+            .map(|s| (s, false, None))
+            .or(way)
     }
 
     /// The next point of a way round the body at `b`, passed at `space`, for a walker at `p` going to `side` of it: the
@@ -2124,14 +2150,19 @@ impl Route {
 impl Round {
     /// Round `at`, passed at `space`, for a walker at `p` aiming at `aim` whose way round begins at `s`.
     fn of(at: Near, space: i64, (p, aim): (Vec3, Vec3), s: Vec3) -> Round {
-        let across = (s.z - p.z) * (aim.x - p.x) - (s.x - p.x) * (aim.z - p.z);
         Round {
             at,
             space,
-            side: if across < 0 { -1 } else { 1 },
+            side: Round::side(p, aim, s),
             points: 0,
             turned: false,
         }
+    }
+
+    /// The side of the line from `p` to `aim` that `s` is on: 1 to its right, -1 to its left.
+    fn side(p: Vec3, aim: Vec3, s: Vec3) -> i64 {
+        let across = (s.z - p.z) * (aim.x - p.x) - (s.x - p.x) * (aim.z - p.z);
+        if across < 0 { -1 } else { 1 }
     }
 }
 
