@@ -11,30 +11,39 @@ const GATE = '99.5,112.5', SOUTH = [['Oren', '98.9,118'], ['Tam', '100.1,118.6']
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (what, r) => console.error(`kit: ${new Date().toISOString()} ${what}: ${JSON.stringify(r).slice(0, 500)}`);
 const ask = (name, ...words) => soul(name).cli(...words).catch((e) => ({ ok: false, note: String(e.message ?? e) }));
-const go = async (name, to) => { const r = await ask(name, 'walk', to, '--wait'); log(`${name} to ${to}`, { ok: r.ok, code: r.code, note: r.note, answers: r.receipt?.answers?.at(-1) }); return r; };
+/** Waits until the world has ended what `name` sent as `sequence`; → its last answer. */
+const ended = async (name, sequence) => {
+  for (let i = 0; ; i++) {
+    const end = (await ask(name, 'receipt', String(sequence))).receipt?.answers?.at(-1);
+    if ((end && end.answer !== 'accepted') || i > 600) return end ?? null;
+    await wait(250);
+  }
+};
+const go = async (name, to) => { const r = await ask(name, 'walk', to), end = r.ok ? await ended(name, r.sequence) : r; log(`${name} to ${to}`, end); return end; };
 await cast({ souls: ['Nell', 'Oren', 'Tam'].map((name) => ({ name, owner: 'admin' })) });
 await Promise.all(NORTH.map(([name, to]) => go(name, to)));
-// A larger body goes on only where it fits: out on the court, not among those who just arrived.
-const worn = await ask('Tam', 'wear', 'pip');
-for (let i = 0, end; i < 40 && end !== 'receipt' && end !== 'refused'; i++) {
-  await wait(250);
-  const r = await ask('Tam', 'receipt', String(worn.sequence)); end = r.receipt?.answers?.at(-1)?.answer;
-  if (end === 'refused') throw Error(`kit: Tam cannot wear pip: ${JSON.stringify(r.receipt.answers.at(-1)).slice(0, 300)}`);
-  if (end === 'receipt') log('Tam wears pip', r.receipt.answers.at(-1));
-}
+// A larger body goes on only where it fits and while it stands: out on the court, not among those who just arrived.
+let worn = null;
+for (let i = 0; i < 20 && worn?.answer !== 'receipt'; i++) { if (i) await wait(1000); worn = await ended('Tam', (await ask('Tam', 'wear', 'pip')).sequence); }
+log('Tam wears pip', worn);
+if (worn?.answer !== 'receipt') throw Error('kit: Tam cannot wear pip');
 await go('Nell', GATE);
 
-// how near two bodies are, from the world's own stream, as each part of it is played
+// how near two bodies are, from the world's own stream, as each part of it is played (a failure here costs only the number)
 const from = (path) => import(pathToFileURL(join(resolve(process.env.CLIP_CHECKOUT ?? '.'), path)).href);
-const { streamViewer, closeViewers, pageKey } = await from('tools/playtest/observer/new-engine/stream.mjs');
-const { worldAt } = await from('tools/playtest/arena/new-engine/director.mjs');
-let least = Infinity, passing = null;
-const viewer = await streamViewer({ world: JSON.parse(process.env.CLIP_V2), onPart: (v) => {
-  const [a, b] = ['Nell', passing].map((name) => name && worldAt(v.nodes, pageKey(soul(name).info().body)));
-  if (a && b) least = Math.min(least, Math.hypot(a[0] - b[0], a[2] - b[2]));
-} });
-await viewer.until((v) => v.node(soul('Nell').info().body));
-log('Nell stands at', worldAt(viewer.nodes, pageKey(soul('Nell').info().body)));
+let least = Infinity, passing = null, close = () => {};
+try {
+  const { streamViewer, closeViewers, pageKey } = await from('tools/playtest/observer/new-engine/stream.mjs');
+  const { worldAt } = await from('tools/playtest/arena/new-engine/director.mjs');
+  const placeOf = (v, name) => worldAt(v.nodes, pageKey(soul(name).info().body));
+  close = closeViewers;
+  const viewer = await streamViewer({ world: JSON.parse(process.env.CLIP_V2), onPart: (v) => {
+    const [a, b] = ['Nell', passing].map((name) => name && placeOf(v, name));
+    if (a && b) least = Math.min(least, Math.hypot(a[0] - b[0], a[2] - b[2]));
+  } });
+  await viewer.until((v) => v.node(soul('Nell').info().body));
+  log('Nell stands at', placeOf(viewer, 'Nell'));
+} catch (e) { log('the passes are not measured', String(e.message ?? e)); }
 
 /** `name` walks by; the nearest it came to Nell is logged. */
 async function pass(name, to) {
@@ -58,5 +67,5 @@ export default async function steps(page, { mark }) {
   mark('Nell stands in the gate');
   for (const [name, to] of SOUTH) { mark(`${name} walks past her`); await pass(name, to); await page.waitForTimeout(500); }
   await page.waitForTimeout(1000);
-  closeViewers();
+  close();
 }
