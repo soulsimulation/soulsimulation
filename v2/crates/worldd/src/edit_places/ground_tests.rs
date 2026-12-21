@@ -946,7 +946,7 @@ fn entries_in(dir: &std::path::Path, out: &mut Vec<(String, String, Json)>) {
 /// `EDEN_FACTS=<file> cargo test -p worldd --release --lib eden_judging -- --ignored --nocapture` from `v2/`; the file
 /// is Eden's export with its map (`node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json`).
 #[test]
-#[ignore = "a measure: needs the generated Eden 2026 facts file"]
+#[ignore = "needs the generated Eden 2026 facts file; it prints what a tick costs"]
 #[allow(clippy::disallowed_methods)]
 fn eden_judging_cost_a_tick() {
     use crate::places::ground_at;
@@ -1063,9 +1063,10 @@ fn eden_judging_cost_a_tick() {
         ms(all)
     );
     eprintln!("eden places after the first judging: sum {:016x}", sum(&w));
-    // No tick past its bound but by the last place's own lookups, one for each size.
+    // No tick past its bound but by the last place's own: for each size a lookup and a search round its slot, and its
+    // building's boxes read once.
     let sizes = replica::kinds::sizes::Size::ALL.len() as u32;
-    assert!(most <= GROUND_LOOKS + sizes, "{most}");
+    assert!(most <= GROUND_LOOKS + 2 * sizes + 1, "{most}");
 
     // Moves: 25 things with places and 25 without, spread over the ground's children, 100 mm and back.
     let with: BTreeSet<Id> = w.slots.every_place().map(|p| p.thing).collect();
