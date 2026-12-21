@@ -471,6 +471,10 @@ jobs:
               # packages/form-rules/cases. Picked only by content/kinds, packages/form-rules and tools/entry (ci-scope.mjs).
               node --test --test-concurrency=4 tools/entry/*.test.mjs
               node --test --test-concurrency=4 packages/form-rules/src/*.test.ts
+              # #8654: two playtest tests read the entries themselves (a face's shape, a form's effects) and need no
+              # media, so a change to an entry runs them here; the playtest job, picked only by tools/playtest, did not
+              # (#9183 changed a display's face and its own run never ran the first).
+              node --test tools/playtest/join-once/join-once.test.mjs tools/playtest/gathering/rehearse.test.mjs
               ;;
             playtest)
               # tools/playtest's unit tests (#6669), picked by tools/playtest changes (ci-scope.mjs) and the full runs; the
@@ -727,6 +731,83 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # A bay and the shade built through real clients (#9120): four released Soul clients with fake minds on a local world
+  # each send `look`, one `join`, wait, and one `leave`; the bay five times, the shade once. A run that fails, that is
+  # over six minutes or that met a client error fails the job; each writes a row to the summary, and a red run's rows go
+  # to the "Nightly battery" issue (nightly-report). Daily and manual full runs only: about 8 minutes of builds, then
+  # the runs one after another (32 minutes in all on 21 Dec). Release programs, as on soul.game: a debug world does not keep real time (old-page.mjs).
+  client-builds:
+    needs: scope
+    if: needs.scope.outputs.any == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    # The pinned `soul` client's download, as smoke's (#7312).
+    env:
+      GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Same dest, store path and key as the qualify legs, so this job reads main's pnpm store entry (restore only).
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: Locate the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Restore pnpm store
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      # Restore only: this job pulls only web,runtime, and a save under the shared key would leave out the test set.
+      - name: Restore media cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - name: Pull media (web, runtime)
+        timeout-minutes: 15
+        run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - run: pnpm --filter web build
+      - name: The people's character set, which the page's start asks for
+        run: pnpm build:viewer
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+      # No cargo cache: it holds debug builds only (the facts-worldd legs' finding, #7648).
+      - name: Build the engine's programs, release, and replica's WASM package
+        timeout-minutes: 30
+        working-directory: v2
+        run: |
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      # run.sh's own page, which the local world's front door serves the client files beside
+      - name: Build the engine's page
+        run: |
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
+      - name: Install caddy
+        run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Five bays, then the shade
+        env:
+          BRAIN_MODE: fake
+        run: |
+          rc=0
+          node tools/playtest/rack-bay/nightly.mjs --plan mars:deck_single --runs 5 || rc=1
+          node tools/playtest/rack-bay/nightly.mjs --plan mars:shade_site --runs 1 || rc=1
+          exit "$rc"
+
   # The release bundle (#6367): release-v2.yml's own install (v2/tools/ops/release/prepare.sh, the same file the release
   # runs) and its bundle step (release.sh bundle: the served client, the connector's mcp.tar, the manifest), without
   # cargo: the programs and the page's WASM are empty stand-ins (bundle-check.sh). A change that breaks the bundle, such
@@ -837,7 +918,7 @@ jobs:
   # head, and the group's combined code must compile (B1-8).
   ci-ok:
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
-    needs: [scope, repo, client-moved, qualify, smoke, release-bundle, group-check]
+    needs: [scope, repo, client-moved, qualify, smoke, client-builds, release-bundle, group-check]
     if: always()
     timeout-minutes: 5
     steps:
@@ -856,6 +937,7 @@ jobs:
           UNSCOPED: ${{ needs.scope.outputs.unscoped }}
           SMOKE: ${{ needs.smoke.result }}
           SMOKE_SELECTED: ${{ needs.scope.outputs.smoke }}
+          CLIENT_BUILDS: ${{ needs.client-builds.result }}
           GREEN: ${{ needs.scope.outputs.green }}
           EVENT: ${{ github.event_name }}
           GROUP: ${{ needs.group-check.result }}
@@ -875,5 +957,6 @@ jobs:
           if [ "$GREEN" = true ]; then test "$REPO" = skipped; else test "$REPO" = success; fi
           if [ "$ANY" = true ]; then test "$QUALIFY" = success; else test "$QUALIFY" = skipped; fi
           if [ "$SMOKE_SELECTED" = true ]; then test "$SMOKE" = success; else test "$SMOKE" = skipped; fi
+          case "${CLIENT_BUILDS:-}" in failure|cancelled) echo "client-builds: $CLIENT_BUILDS (#9120)"; exit 1;; esac
           echo "release_bundle=$BUNDLE bundle_selected=$BUNDLE_SELECTED (#6367)"
           if [ "$BUNDLE_SELECTED" = true ]; then test "$BUNDLE" = success; else test "$BUNDLE" = skipped; fi

@@ -243,11 +243,45 @@ impl Bay {
     }
 
     pub(super) fn serve(tag: &str, souls: u64) -> Bay {
-        Bay::serve_entries(tag, souls, |_| {})
+        Bay::serve_entries(tag, souls, &[], |_| {})
+    }
+
+    /// [`Bay::serve`], the world refusing a part that has no clear way into or out of its place (#8511,
+    /// `WORLDD_WAY_REFUSES`).
+    fn serve_refusing(tag: &str, souls: u64) -> Bay {
+        Bay::serve_entries(tag, souls, &[("WORLDD_WAY_REFUSES", "1")], |_| {})
+    }
+
+    /// What the world said it moved with no clear way since this was last asked (#8511, `worldd: no clear way`):
+    /// each as `in` or `out`, the part's name here, and what it passed through (a part's name here, else the world's
+    /// words), without the height.
+    fn unclear(&self) -> std::collections::BTreeSet<String> {
+        no_clear_ways(
+            &self._s,
+            &[
+                (self.frames[0], "frame-1"),
+                (self.frames[1], "frame-2"),
+                (self.low[0], "beam-low-l"),
+                (self.low[1], "beam-low-r"),
+                (self.high[0], "beam-high-l"),
+                (self.high[1], "beam-high-r"),
+                (self.joists[0], "j2"),
+                (self.joists[1], "j3"),
+                (self.joists[2], "j4"),
+                (self.sheets[0], "s1"),
+                (self.sheets[1], "s2"),
+                (self.flight, "flight"),
+            ],
+        )
     }
 
     /// [`Bay::serve`], with `more` writing the test's own entries into the world's entries folder before it is seeded.
-    fn serve_entries(tag: &str, souls: u64, more: impl FnOnce(&Path)) -> Bay {
+    fn serve_entries(
+        tag: &str,
+        souls: u64,
+        envs: &[(&str, &str)],
+        more: impl FnOnce(&Path),
+    ) -> Bay {
         let d = scratch(tag);
         let (facts, slots) = bay_world(&d, false);
         more(&d.join("entries"));
@@ -264,7 +298,7 @@ impl Bay {
         // tick after the unseat's answer every run. On the wall clock the leave came as late as the machine's load
         // made it, the unseat's track had carried the part further by then, and where it was set down decided
         // whether the next beam's ends could be walked to (`walk.stopped-short`).
-        let s = serve_clocked(&w, &socket);
+        let s = serve_clocked_env(&w, &socket, envs);
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -464,8 +498,13 @@ const HIGH_X: [i64; 2] = [-1_572, 1_572];
 const BEAM_END: i64 = 1_547;
 /// The frames' places along z, mm from the bay's middle.
 const FRAME_Z: [i64; 2] = [-1_448, 1_448];
-/// Where a holder stands beside a frame, along its own x (the client's `carry grip <frame> left|right`, 1.2 m).
-const BESIDE: i64 = 1_200;
+/// Where a holder stands beside a frame, along its own x. The stance the world publishes for a standing hold is
+/// 0.35 m beyond the frame's edge on the frame's own line (`grips::stance`), and the client's `carry grip <frame>
+/// left|right` stands 1.2 m along that line, 0.59 m from the edge: both within a grip's reach (0.7 m) of the hands.
+/// These holders also stand [`HOLDER_OUT`] off that line, clear of the beams' carriers, so at 1.2 m along they were
+/// 0.77 m from the edge, farther than either and out of reach; at 1.06 m along they are 0.67 m from it (#9110: a
+/// member out of reach holds nothing).
+const BESIDE: i64 = 1_060;
 /// Where a frame's footer and lifter stand to lower it (the client's `carry grip <frame> foot|top`): beside its base,
 /// half its width (1.219 m) and 0.42 m beyond each post's outer face.
 const LOWER_SIDE: i64 = 1_030;
@@ -651,7 +690,17 @@ impl Bay {
                 &[(a, Bay::at(LOWER_SIDE, z)), (b, Bay::at(-LOWER_SIDE, z))],
                 "a frame's lifter and footer beside its base",
             );
-            let got = self.act(a, "part:lower", c, self.frames[f]);
+            // Laid away from the bay (parameter 3, a direction on the plan): toward the bay its top would come down
+            // across the frame still standing (`raise.way-blocked`).
+            let out = if f == 0 { -1_000_000 } else { 1_000_000 };
+            let got = self.hands[a].act(
+                "part:lower",
+                c,
+                BTreeMap::from([
+                    (1, self.frames[f].to_value()),
+                    (3, Value::Array(vec![int(0), int(0), int(out)])),
+                ]),
+            );
             self.ok(got, &format!("frame {} lowered", f + 1));
             // The lowering is a track; the part lies at its end and its crew can let go.
             pass(&self.w, Duration::from_secs(8));
@@ -711,10 +760,75 @@ fn teardown_2_each_sheet_unseated_and_let_go_from_clear_of_the_bay() {
     );
 }
 
+/// Stage 3. It also holds the list of parts this bay, built and taken down by its Souls' own commands, still moves
+/// with no clear way (#8511: the world says each, `worldd: no clear way`, and refuses each once such a part can be
+/// fed with its crew walking). A part that is not on the list fails here.
 #[test]
 fn teardown_3_each_two_by_four_unseated_and_carried_away() {
     let (mut k, _) = Bay::down_to("td3", 3);
     k.joists_off();
+    let got = k.unclear();
+    println!("no clear way: {got:#?}");
+    let want: std::collections::BTreeSet<String> =
+        UNCLEAR.iter().map(|l| (*l).to_owned()).collect();
+    assert_eq!(got, want, "the parts moved with no clear way");
+}
+
+/// [`teardown_3_each_two_by_four_unseated_and_carried_away`]'s list.
+const UNCLEAR: [&str; 10] = [
+    "in: j2 would pass through beam-high-r on its way in",
+    "in: j3 would pass through beam-high-r on its way in",
+    "in: j4 would pass through beam-high-r on its way in",
+    "in: s1 would pass through j3 on its way in",
+    "in: s2 would pass through j3 on its way in",
+    "out: j2 would pass through beam-high-r on its way out",
+    "out: j3 would pass through beam-high-r on its way out",
+    "out: j4 would pass through beam-high-r on its way out",
+    "out: s1 would pass through j3 on its way out",
+    "out: s2 would pass through j3 on its way out",
+];
+
+/// #8511, the world refusing a part with no clear way (`WORLDD_WAY_REFUSES=1`). A 2x4 lifted from the ground under
+/// its slot would go up through the two beams it is to rest on: the put is refused `part.way-blocked`, naming the
+/// beam it would pass through and where it would be fed from, and the 2x4 stays in its crew's hands; the crew's
+/// leave is answered. (Fed from the place named it goes in: `deck.rs`.)
+#[test]
+fn a_part_put_with_no_clear_way_is_refused_naming_what_it_would_pass_through_and_stays_held() {
+    let mut k = Bay::serve_refusing("td-way-refused", SOULS);
+    k.frame();
+    let (j, high) = (k.joists[0], k.high);
+    let c = k.crew_at(
+        (2, 3),
+        (1_082, JOISTS_Z[0]),
+        "Souls 3 and 4 to a 2x4's ends",
+    );
+    let got = k.act(2, "part:take", c, j);
+    k.ok(got, "a 2x4 taken");
+    let got = k.put(2, c, "j2", Some(&high));
+    refused_as(&got, "part.way-blocked", "a 2x4 put from under its slot");
+    assert!(
+        high.iter().any(|b| got
+            .detail
+            .contains(&format!("would pass through {} on its way in", show(*b)))),
+        "the refusal names the beam {high:?}: {got:?}"
+    );
+    assert_eq!(
+        where_is(&k.w, j).0,
+        Some(c),
+        "the 2x4 stays in its crew's hands"
+    );
+    assert!(
+        got.detail
+            .contains("it would be fed with the crew's node at"),
+        "the refusal says where it would be fed from: {got:?}"
+    );
+    k.leave(2, c);
+    k.leave(3, c);
+    assert_eq!(
+        where_is(&k.w, j).0,
+        Some(k.w.ground),
+        "let go of, on the ground"
+    );
 }
 
 #[test]
@@ -724,29 +838,353 @@ fn teardown_4_holders_take_each_frame_then_the_high_beams_come_out() {
     k.beams_off(true);
 }
 
+/// #9110: a hold crew made by an offer on a standing frame says whose hands are on it as it starts: its holds,
+/// `souls:held` on the frame, name both its holders, so the page draws their hands and B18 counts them. On main the
+/// crew said no holds at all, and B18 counted its members as holders by membership alone.
+#[test]
+fn i9110_a_hold_crew_offered_on_a_standing_frame_says_its_holds() {
+    use sim::activity::carry::grips::{GRIPS, HELD, Holds};
+    use std::collections::BTreeSet;
+    let (mut k, _) = Bay::down_to("i9110", 4);
+    let crews = k.hold_frames();
+    for (f, (crew, (a, b))) in crews.into_iter().zip([(2, 3), (4, 5)]).enumerate() {
+        let held = logged(&k.w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&crew.to_value()))
+            .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
+            .next_back()
+            .expect("the crew says its holds");
+        let named: BTreeSet<Id> = held.holds.iter().map(|h| h.body).collect();
+        println!(
+            "#9110 frame {f}'s holders: {} on {} by {named:?}",
+            held.phase,
+            show(held.load)
+        );
+        assert_eq!(held.load, k.frames[f], "on the frame");
+        assert_eq!(held.phase, HELD);
+        assert_eq!(
+            named,
+            BTreeSet::from([body_of(&k.w, k.w.souls[a]), body_of(&k.w, k.w.souls[b])]),
+            "both holders named"
+        );
+    }
+    // Held by its two, the frames stand while the high beams come out, as before.
+    k.beams_off(true);
+}
+
+/// #9110: at an accept every member out of reach is told, each of itself alone. Soul 5 offers frame 2's hold crew
+/// from 2 m beyond where a holder stands; Soul 6 accepts standing in reach. Soul 6 holds; Soul 5, a member whose
+/// hands are on nothing, is told once with its point (`souls:hold-out-of-reach`), and Soul 6 is not told. Soul 5
+/// walks there and holds, and nothing more is said.
+#[test]
+fn i9110_the_one_who_offered_from_afar_is_told_at_the_accept_and_the_acceptor_in_reach_is_not() {
+    use sim::activity::carry::grips::{GRIPS, Holds};
+    let (mut k, _) = Bay::down_to("i9110-offerer-afar", 4);
+    let _first = k.holders(0, (2, 3));
+    let z = outside(FRAME_Z[1]);
+    k.walk(
+        &[(4, Bay::at(-BESIDE - 2_000, z)), (5, Bay::at(BESIDE, z))],
+        "Soul 5 two metres out from frame 2, Soul 6 beside it",
+    );
+    let (far, near) = (body_of(&k.w, k.w.souls[4]), body_of(&k.w, k.w.souls[5]));
+    let got = k.hands[4].act(
+        "activity:offer",
+        k.frames[1],
+        BTreeMap::from([
+            (1, pinned_activity(&k.w, "mars:carry_activity")),
+            (2, Value::Text(Name::new("mars:front").unwrap())),
+            (3, Value::Array(vec![near.to_value()])),
+        ]),
+    );
+    let entries = got.entries.clone();
+    k.ok(got, "a holder's crew offered from afar");
+    let crew = created_by(&k.w, &entries, "mars:carry_activity@");
+    let got = k.hands[5].act("activity:accept", crew, BTreeMap::new());
+    k.ok(got, "Soul 6 accepts in reach");
+    let holders = |k: &Bay| -> Vec<Id> {
+        logged(&k.w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&crew.to_value()))
+            .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
+            .next_back()
+            .expect("the crew says its holds")
+            .holds
+            .iter()
+            .map(|x| x.body)
+            .collect()
+    };
+    let told = |k: &Bay| -> Vec<(Id, Vec3)> {
+        logged(&k.w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:hold-out-of-reach"
+                    && ev.fields.get(&1) == Some(&crew.to_value())
+            })
+            .map(|ev| {
+                let Some(Value::Array(p)) = ev.fields.get(&5) else {
+                    panic!("its point: {ev:?}")
+                };
+                let n = |v: &Value| match v {
+                    Value::Uint(i) => i64::try_from(*i).unwrap(),
+                    Value::Nint(i) => -i64::try_from(*i).unwrap() - 1,
+                    _ => panic!("a point's number: {v:?}"),
+                };
+                (
+                    replica::effects::read_id(&ev.fields[&3]).unwrap(),
+                    v3(n(&p[0]), n(&p[1]), n(&p[2])),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(holders(&k), vec![near], "only the one in reach holds");
+    let said = told(&k);
+    println!("#9110 told at the accept: {said:?}");
+    assert_eq!(said.len(), 1, "the offerer alone, once: {said:?}");
+    assert_eq!(said[0].0, far);
+    k.walk(&[(4, said[0].1)], "Soul 5 to the point the world named");
+    assert_eq!(holders(&k), vec![near, far], "in reach at its walk's end");
+    assert_eq!(told(&k).len(), 1, "nothing more is said once it holds");
+}
+
+/// #9152: two members whose walks end in one tick both hold. Souls 5 and 6 form frame 2's hold crew from 2 m out on
+/// either side, the same way off: both are told where to stand, and no hold is written. They walk to their points at
+/// once, the same distance at the same pace. The crew's holds name both, in one write. Before, each walk's end wrote
+/// its holds on its own copy of the tree.
+#[test]
+fn i9152_two_members_whose_walks_end_together_both_hold() {
+    use sim::activity::carry::grips::{GRIPS, Holds};
+    let (mut k, _) = Bay::down_to("i9152-walk-in-two", 4);
+    let _first = k.holders(0, (2, 3));
+    let z = outside(FRAME_Z[1]);
+    k.walk(
+        &[
+            (4, Bay::at(-BESIDE - 2_000, z)),
+            (5, Bay::at(BESIDE + 2_000, z)),
+        ],
+        "Souls 5 and 6 two metres out on either side of frame 2",
+    );
+    let pair = [body_of(&k.w, k.w.souls[4]), body_of(&k.w, k.w.souls[5])];
+    let got = k.hands[4].act(
+        "activity:offer",
+        k.frames[1],
+        BTreeMap::from([
+            (1, pinned_activity(&k.w, "mars:carry_activity")),
+            (2, Value::Text(Name::new("mars:front").unwrap())),
+            (3, Value::Array(vec![pair[1].to_value()])),
+        ]),
+    );
+    let entries = got.entries.clone();
+    k.ok(got, "a holder's crew offered from afar");
+    let crew = created_by(&k.w, &entries, "mars:carry_activity@");
+    let got = k.hands[5].act("activity:accept", crew, BTreeMap::new());
+    k.ok(got, "Soul 6 accepts from afar");
+    let writes = |k: &Bay| -> Vec<Vec<Id>> {
+        logged(&k.w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&crew.to_value()))
+            .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
+            .map(|h| h.holds.iter().map(|x| x.body).collect())
+            .collect()
+    };
+    let told: Vec<(Id, Vec3)> = logged(&k.w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| {
+            ev.name.as_str() == "souls:hold-out-of-reach"
+                && ev.fields.get(&1) == Some(&crew.to_value())
+        })
+        .map(|ev| {
+            let Some(Value::Array(p)) = ev.fields.get(&5) else {
+                panic!("its point: {ev:?}")
+            };
+            let n = |v: &Value| match v {
+                Value::Uint(i) => i64::try_from(*i).unwrap(),
+                Value::Nint(i) => -i64::try_from(*i).unwrap() - 1,
+                _ => panic!("a point's number: {v:?}"),
+            };
+            assert_eq!(ev.fields.get(&6), None, "their hands are free");
+            (
+                replica::effects::read_id(&ev.fields[&3]).unwrap(),
+                v3(n(&p[0]), n(&p[1]), n(&p[2])),
+            )
+        })
+        .collect();
+    assert_eq!(told.len(), 2, "each told of itself: {told:?}");
+    assert!(
+        writes(&k).is_empty(),
+        "nobody in reach, no hold: {:?}",
+        writes(&k)
+    );
+    let to = |b: Id| told.iter().find(|t| t.0 == b).expect("told").1;
+    k.walk(
+        &[(4, to(pair[0])), (5, to(pair[1]))],
+        "both to the points the world named, at once",
+    );
+    let w = writes(&k);
+    println!("#9152 holds written as the two walked in: {w:?}");
+    let last = w.last().expect("the crew says its holds");
+    assert!(
+        pair.iter().all(|b| last.contains(b)) && last.len() == 2,
+        "both hold: {w:?}"
+    );
+    assert_eq!(
+        w.len(),
+        1,
+        "their walks ended in one tick: one write names both"
+    );
+    k.beams_off(true);
+}
+
+/// #9110: a member that accepts from afar holds nothing until its own walk ends within reach. Soul 6 accepts frame
+/// 2's hold crew from 2 m beyond where a holder stands: it is a member, no hold names it, and the world says so on
+/// the crew with the point to stand at (`souls:hold-out-of-reach`). It walks to that point: at its walk's end its
+/// hold is written, its hands within a grip's reach of its feet. Then Soul 5, the crew's first holder, lets go, and
+/// the high beams still come out: B18 counts the hold Soul 6 took at its walk's end like any other. Before, a member
+/// was given no hold after its accept, so with Soul 5 gone the frame was held by nobody and the first high beam's
+/// unseat was refused `support.none`.
+#[test]
+fn i9110_a_member_that_accepts_from_afar_holds_once_its_walk_ends_within_reach() {
+    use sim::activity::carry::grips::{GRIPS, HELD, Holds};
+    let (mut k, _) = Bay::down_to("i9110-walk-in", 4);
+    let first = k.holders(0, (2, 3));
+    let z = outside(FRAME_Z[1]);
+    k.walk(
+        &[(4, Bay::at(-BESIDE, z)), (5, Bay::at(BESIDE + 2_000, z))],
+        "Soul 5 beside frame 2, Soul 6 two metres further out",
+    );
+    let (near, far) = (body_of(&k.w, k.w.souls[4]), body_of(&k.w, k.w.souls[5]));
+    let got = k.hands[4].act(
+        "activity:offer",
+        k.frames[1],
+        BTreeMap::from([
+            (1, pinned_activity(&k.w, "mars:carry_activity")),
+            (2, Value::Text(Name::new("mars:front").unwrap())),
+            (3, Value::Array(vec![far.to_value()])),
+        ]),
+    );
+    let entries = got.entries.clone();
+    k.ok(got, "a holder's crew offered on frame 2");
+    let crew = created_by(&k.w, &entries, "mars:carry_activity@");
+    let got = k.hands[5].act("activity:accept", crew, BTreeMap::new());
+    k.ok(got, "Soul 6 accepts from afar");
+    let held = |k: &Bay| -> Holds {
+        logged(&k.w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&crew.to_value()))
+            .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
+            .next_back()
+            .expect("the crew says its holds")
+    };
+    let h = held(&k);
+    assert_eq!(h.phase, HELD);
+    assert_eq!(
+        h.holds.iter().map(|x| x.body).collect::<Vec<_>>(),
+        vec![near],
+        "out of reach, Soul 6 holds nothing: {h:?}"
+    );
+    // The world says so, to the crew, with where to stand.
+    let told: Vec<(Id, Vec3)> = logged(&k.w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| {
+            ev.name.as_str() == "souls:hold-out-of-reach"
+                && ev.fields.get(&1) == Some(&crew.to_value())
+        })
+        .map(|ev| {
+            assert_eq!(ev.fields.get(&2), Some(&k.frames[1].to_value()));
+            assert_eq!(ev.fields.get(&4), Some(&k.w.ground.to_value()));
+            let Some(Value::Array(p)) = ev.fields.get(&5) else {
+                panic!("its point: {ev:?}")
+            };
+            let n = |v: &Value| match v {
+                Value::Uint(i) => i64::try_from(*i).unwrap(),
+                Value::Nint(i) => -i64::try_from(*i).unwrap() - 1,
+                _ => panic!("a point's number: {v:?}"),
+            };
+            (
+                replica::effects::read_id(&ev.fields[&3]).unwrap(),
+                v3(n(&p[0]), n(&p[1]), n(&p[2])),
+            )
+        })
+        .collect();
+    println!("#9110 told out of reach: {told:?}");
+    assert_eq!(told.len(), 1, "said once, at its accept: {told:?}");
+    assert_eq!(told[0].0, far);
+    // It walks to the point it was told: its hold is written at its walk's end.
+    k.walk(&[(5, told[0].1)], "Soul 6 to the point the world named");
+    let h = held(&k);
+    assert_eq!(
+        h.holds.iter().map(|x| x.body).collect::<Vec<_>>(),
+        vec![near, far],
+        "in reach at its walk's end, Soul 6 holds: {h:?}"
+    );
+    let (copy, _) = served_copy(&k.w);
+    let t = copy.tree();
+    let x = sim::ground::scene::xform_to(
+        t,
+        t.handle(k.frames[1]).unwrap(),
+        t.handle(k.w.ground).unwrap(),
+    )
+    .unwrap();
+    drop(copy);
+    let feet = body_on(&k.w, far).1;
+    for hand in h.holds[1].hands {
+        let p = x.point(hand).unwrap();
+        let d = (i128::from(p.x - feet.x).pow(2) + i128::from(p.z - feet.z).pow(2)).isqrt();
+        assert!(
+            d <= i128::from(sim::activity::carry::GRIP_REACH),
+            "its hand {} mm from where it stands",
+            d / 1000
+        );
+    }
+    assert_ne!(
+        h.holds[0].hands[0].x.signum(),
+        h.holds[1].hands[0].x.signum(),
+        "on the frame's other end"
+    );
+    // The first holder lets go; the frame stands held by the one that walked in, while the high beams come out.
+    k.leave(4, crew);
+    let h = held(&k);
+    assert_eq!(
+        h.holds.iter().map(|x| x.body).collect::<Vec<_>>(),
+        vec![far],
+        "{h:?}"
+    );
+    let _ = first;
+    k.beams_off(true);
+}
+
 #[test]
 fn teardown_5_the_low_beams_come_out_while_the_frames_are_held() {
     let (mut k, _) = Bay::down_to("td5", 5);
     k.beams_off(false);
 }
 
-/// Gap: `part lower` is refused for the deck frame, so no frame comes out of its slot and down:
-/// `raise.no-foot`: "10:55 names no foot to turn about" (`test_deck_frame` has no `foot` point, which
-/// `sim::activity::carry::raise::Spec::of` needs). The text is from frame 1's lowering under a Soul on its standing
-/// place, where it is refused before anything else is judged.
+/// Stage 6: each frame lowered by its holders and laid on the ground. It was a gap: `part lower` was refused
+/// `raise.no-foot` for the deck frame, whose fixture named no `foot` (#9133: a kind held standing names one).
 #[test]
-#[ignore = "gap: part lower is refused raise.no-foot for the deck frame"]
-fn gap_6_part_lower_is_refused_the_deck_frame_names_no_foot() {
+fn teardown_6_each_frame_is_lowered_by_its_holders_and_laid_down() {
     let (mut k, crews) = Bay::down_to("td6", 6);
     k.frames_down(crews.unwrap());
 }
 
 /// Stage 7: everything lies on its pile: each part on the ground within 1 m of where it lay or stood before the build
 /// (a frame by its foot, where it stood).
-/// Gap: waits on gap 6 (no frame can be lowered and laid down).
+/// It waited on gap 6 (no frame could be lowered and laid down; #9133).
 #[test]
-#[ignore = "gap: waits on gap 6, the frames cannot be lowered"]
-fn gap_7_everything_back_at_its_pile_waits_on_the_frames_being_laid_down() {
+fn teardown_7_everything_lies_back_at_its_pile() {
     let (k, _) = Bay::down_to("td7", 7);
     let piles: Vec<(Id, [i64; 2])> = [
         (k.flight, [STAIR_AT[0] - FLIGHT_OFF, STAIR_AT[1]]),
@@ -1090,7 +1528,7 @@ fn take_apart_entry(entries: &Path) {
 #[test]
 #[ignore = "gap: #5453"]
 fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
-    let mut k = Bay::serve_entries("td5453", 5, take_apart_entry);
+    let mut k = Bay::serve_entries("td5453", 5, &[], take_apart_entry);
     k.frame();
     // The four members stand west of the bay, clear of its parts and piles; the opener behind them.
     let stations: Vec<(usize, Vec3)> = [-1_200, -400, 400, 1_200]

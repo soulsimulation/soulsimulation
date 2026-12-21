@@ -1,0 +1,134 @@
+{
+  "format": "souls-form-cases/1",
+  "about": "eden:wall_display (#9130): a wall of lit panels that shows the words of the thing it follows, or, while it follows nothing, its own.",
+  "cases": [
+    {
+      "name": "wall_display_show_words",
+      "act": {
+        "this": "t1",
+        "form": "show",
+        "args": {
+          "words": "w_welcome"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "t1": {
+            "kind": "eden:wall_display"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "wall_display_show_while_it_follows",
+      "act": {
+        "this": "t1",
+        "form": "show",
+        "args": {
+          "words": "w_welcome"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1",
+              "t2"
+            ]
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "t1": {
+            "kind": "eden:wall_display",
+            "links": {
+              "follows": [
+                "t2"
+              ]
+            }
+          },
+          "t2": {
+            "kind": "eden:screen_lecture"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "need": 0,
+        "reason": "already_linked",
+        "says": "follows_notice"
+      }
+    },
+    {
+      "name": "wall_display_clear",
+      "act": {
+        "this": "t1",
+        "form": "clear"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "t1": {
+            "kind": "eden:wall_display",
+            "fields": {
+              "words": {
+                "text": "w_welcome"
+              }
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    }
+  ]
+}

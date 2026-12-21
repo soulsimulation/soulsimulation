@@ -33,7 +33,14 @@ enum Layout {
     Current,
     TwoPosts,
     Neighbour,
+    /// The plan's other upright is of a length nobody has here: the loose one has one place to go, and no other.
+    OnePlace,
+    /// Its fourth joist and its second sheet are not there yet, and a body has an act of its own that takes a while.
+    JoistLater,
 }
+
+/// The act of [`Layout::JoistLater`], and how long it takes, s of world time.
+const LONG_ACT: (&str, usize) = ("eden:busy", 120);
 
 fn prepare_in(
     tag: &str,
@@ -55,6 +62,14 @@ fn prepare_in(
         } else {
             let child = r#"{"build":{"kind":"mars:carry_activity","most":1}}"#;
             set(&mut e, "children", json::parse(child).unwrap());
+            if layout == Layout::OnePlace {
+                let mut places = e.get("slots").unwrap().clone();
+                let mut other = places.get("upright_b").unwrap().clone();
+                let longer = json::parse(r#"["mars:rack_upright_6m"]"#).unwrap();
+                set(&mut other, "kinds", longer);
+                set(&mut places, "upright_b", other);
+                set(&mut e, "slots", places);
+            }
         }
         std::fs::write(path, e.to_json()).unwrap();
     }
@@ -66,6 +81,18 @@ fn prepare_in(
         set(&mut foot, "default", json::Value::Int(mm));
         set(&mut state, "member_raise_foot_mm", foot);
         set(&mut e, "state", state);
+        std::fs::write(file, e.to_json()).unwrap();
+    }
+    if layout == Layout::JoistLater {
+        let file = entries.join("humanoid.json");
+        let mut e = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let mut forms = e.get("forms").unwrap().clone();
+        let waits = vec![r#"{"step":"wait","us":10000000}"#; LONG_ACT.1 / 10].join(",");
+        let busy = format!(
+            r#"{{"who":"anyone","starts":"act","needs":[],"steps":[{waits}],"effects":[]}}"#
+        );
+        set(&mut forms, "busy", json::parse(&busy).unwrap());
+        set(&mut e, "forms", forms);
         std::fs::write(file, e.to_json()).unwrap();
     }
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
@@ -133,7 +160,8 @@ fn prepare_in(
         "s2" => (13, &["j3", "j4", "j5"]),
         _ => panic!("unknown target"),
     };
-    for &(kind, name) in &BUILT[..count] {
+    let there = |name: &str| layout != Layout::JoistLater || !matches!(name, "j4" | "s2");
+    for &(kind, name) in BUILT[..count].iter().filter(|(_, n)| there(n)) {
         let loose = name == target;
         let part = rules
             .kinds
@@ -233,7 +261,7 @@ fn prepare_in(
     };
     let stock = placed[&y.slots[target]];
     let (copy, _) = served_copy(&y.w);
-    for &(_, name) in &BUILT[..count] {
+    for &(_, name) in BUILT[..count].iter().filter(|(_, n)| there(n)) {
         let slot = y.slots[name];
         let at = in_slot(copy.tree(), site, slot);
         assert_eq!(at, (name != target).then_some(placed[&slot]));
@@ -586,6 +614,230 @@ fn private_stock_is_not_assigned() {
     assert!(!phase(&y.w, stock, "souls:lift"));
 }
 
+/// Up to four minutes of the world's time until `stock` is seated in `slot`: whether it is.
+fn seated_in(y: &Yard, site: Id, slot: u64, stock: Id) -> bool {
+    let seated = || in_slot(served_copy(&y.w).0.tree(), site, slot) == Some(stock);
+    for _ in 0..48 {
+        if seated() {
+            return true;
+        }
+        pass(&y.w, Duration::from_secs(5));
+    }
+    seated()
+}
+
+/// The last thing a build said under `name` of a place it passes over.
+fn passed_over(w: &Seeded, name: &str) -> Option<String> {
+    let parts = logged(w);
+    let events = parts.iter().flat_map(|p| &p.effects);
+    events
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|v| {
+            v.name.as_str() == "souls:member-waiting"
+                && v.fields[&2] == Value::Bytes(name.as_bytes().to_vec())
+        })
+        .filter_map(|v| match &v.fields[&3] {
+            Value::Bytes(b) => String::from_utf8(b.clone()).ok(),
+            _ => None,
+        })
+        .rfind(|words| words.contains("is passed over"))
+}
+
+/// #8774: a joined member who idles on the loose sheet its build is about to take is walked off it, with no command of
+/// its own, and the build takes the sheet and seats it. The take alone is refused `part.stood-on`: the build would
+/// wait for one who was told to decide nothing.
+#[test]
+fn i8774_an_idle_member_on_the_sheet_its_build_takes_is_walked_off_it() {
+    let (mut y, site, stock, _) = prepared("i8774-idle", "s1", 4_700, S1_Z, 3, None, false);
+    y.walk(
+        &[(2, (4_700, S1_Z))],
+        "Soul 3 to the ground under the sheet",
+    );
+    let three = body_of(&y.w, y.w.souls[2]);
+    let stood = body_at(&y.w, three);
+    let _ = join(&mut y, site, &[0, 1, 2], 3);
+    let asked = y.hands[2].sequence;
+    let seated = seated_in(&y, site, y.slots["s1"], stock);
+    let (end, why) = (body_at(&y.w, three), reason(&y.w, "part.stood-on"));
+    println!("#8774 idle member: seated {seated}, from {stood:?} to {end:?}, said {why:?}");
+    assert!(seated, "the sheet is seated");
+    let off = super::super::member_unloaded::flat(end, stood);
+    assert!(off > 600_000, "it walked off: {end:?}");
+    assert_eq!(y.hands[2].sequence, asked, "with no command of its own");
+    assert!(phase(&y.w, stock, "souls:lift"), "the sheet was lifted");
+    assert_eq!(why, None, "the build never waited for it");
+}
+
+/// #8774: somebody who did not join stands on the sheet: the build says who and passes the place over, the sheet stays,
+/// and once that one has walked off the build takes the sheet and seats it.
+#[test]
+fn i8774_a_stranger_on_the_sheet_is_named_and_the_build_goes_on_once_it_is_off() {
+    let (mut y, site, stock, _) = prepared("i8774-stranger", "s1", 4_700, S1_Z, 2, None, false);
+    y.walk(
+        &[(2, (4_700, S1_Z))],
+        "Soul 3 to the ground under the sheet",
+    );
+    let three = body_of(&y.w, y.w.souls[2]);
+    let stood = body_at(&y.w, three);
+    let parent = join(&mut y, site, &[0, 1], 2);
+    until(&y.w, || passed_over(&y.w, "part.stood-on").is_some());
+    pass(&y.w, Duration::from_secs(10));
+    let (on, first) = reason(&y.w, "part.stood-on").unwrap();
+    let words = passed_over(&y.w, "part.stood-on").unwrap();
+    println!("#8774 stranger: first {first}; then {words}");
+    assert!(
+        !first.contains("passed over"),
+        "given time to go by: {first}"
+    );
+    assert!(!words.contains("next: "), "nobody is asked: {words}");
+    assert_eq!(on, parent, "said on the build");
+    let who = replica::world_model::show(three);
+    assert!(
+        words.contains(&format!("is passed over until {who} has moved")),
+        "{words}"
+    );
+    assert!(words.contains(&format!("{who} is on ")), "{words}");
+    assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground), "the sheet stays");
+    assert_eq!(body_at(&y.w, three), stood, "nobody moves the stranger");
+    y.walk(&[(2, (4_700, S1_Z - 4_000))], "Soul 3 off the sheet");
+    assert!(
+        seated_in(&y, site, y.slots["s1"], stock),
+        "seated once it is off"
+    );
+}
+
+/// #8774: a member of the build is on the sheet it is about to take and has an act of its own to finish, so it is not
+/// walked off. The build does not wait for it: it says who is there, passes the place over for a minute and seats a
+/// joist that has come meanwhile. Once the act is over the member is walked off and the sheet is seated.
+#[test]
+fn i8774_a_member_with_an_act_of_its_own_on_the_sheet_does_not_hold_up_the_other_places() {
+    let (mut y, site, stock, _) = prepare_in(
+        "i8774-busy",
+        "s1",
+        (4_700, S1_Z),
+        3,
+        None,
+        false,
+        Layout::JoistLater,
+    );
+    y.walk(
+        &[(2, (4_700, S1_Z))],
+        "Soul 3 to the ground under the sheet",
+    );
+    let three = body_of(&y.w, y.w.souls[2]);
+    let stood = body_at(&y.w, three);
+    let _ = join(&mut y, site, &[0, 1, 2], 3);
+    y.hands[2].send(LONG_ACT.0, three, BTreeMap::new());
+    let from = world_tick(&y.w);
+    until(&y.w, || passed_over(&y.w, "part.stood-on").is_some());
+    let words = passed_over(&y.w, "part.stood-on").unwrap();
+    println!("#8774 busy member: {words}");
+    let who = replica::world_model::show(three);
+    assert!(
+        words.contains("is passed over until a minute has passed"),
+        "{words}"
+    );
+    assert!(words.contains(&format!("{who} is on ")), "{words}");
+    // The joist comes.
+    let (_, rules) = served_copy(&y.w);
+    let kind = rules
+        .kinds
+        .keys()
+        .find(|k| replica::world_model::plain(k) == "mars:two_by_four")
+        .unwrap();
+    let place = Op::Place {
+        name: 1,
+        kind: Name::new(kind).unwrap(),
+        parent: Ref::Node(y.w.ground),
+        at: Spot {
+            slot: None,
+            position: v3((y.x + 4_700) * 1000, 0, (y.z + 3_000) * 1000),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: y.w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let socket = y.w.dir.with_file_name("s");
+    super::super::member_wait::edit_more(&y.w, &socket, creator(0xe3), &[place]);
+    let joist = || in_slot(served_copy(&y.w).0.tree(), site, y.slots["j4"]);
+    while joist().is_none() {
+        assert!(
+            world_since(&y.w, from) < Duration::from_secs(LONG_ACT.1 as u64),
+            "the joist is seated while the act goes on"
+        );
+        pass(&y.w, Duration::from_secs(1));
+    }
+    assert_eq!(body_at(&y.w, three), stood, "it is not moved in its act");
+    assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground), "the sheet stays");
+    let asked = y.hands[2].sequence;
+    assert!(
+        seated_in(&y, site, y.slots["s1"], stock),
+        "the sheet is seated once its act is over"
+    );
+    let off = super::super::member_unloaded::flat(body_at(&y.w, three), stood);
+    assert!(off > 600_000, "it walked off");
+    assert_eq!(y.hands[2].sequence, asked, "with no command of its own");
+}
+
+/// #8143: somebody who did not join stands on the loose sheet nearest to its place. The build takes the other, on the far
+/// side of the bay, no place is passed over for it, and the one who stands there is not moved.
+#[test]
+fn i8143_a_sheet_somebody_stands_on_is_left_for_another() {
+    let (mut y, site, stock, _) = prepared("i8143-on", "s1", 4_700, S1_Z, 2, None, false);
+    let (copy, _) = served_copy(&y.w);
+    let loose = || {
+        let (copy, _) = served_copy(&y.w);
+        let t = copy.tree();
+        let kind = t.node(t.handle(stock).unwrap()).unwrap().kind().clone();
+        let on = t.children(t.handle(y.w.ground).unwrap()).unwrap();
+        on.iter()
+            .filter_map(|h| t.node(*h))
+            .filter(|n| n.slot().is_none() && n.kind() == &kind)
+            .map(|n| n.id())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(loose(), [stock]);
+    let t = copy.tree();
+    let sheet = Op::Place {
+        name: 1,
+        kind: t.node(t.handle(stock).unwrap()).unwrap().kind().clone(),
+        parent: Ref::Node(y.w.ground),
+        at: Spot {
+            slot: None,
+            position: y.at(-4_900, S1_Z),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: y.w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let socket = y.w.dir.parent().unwrap().join("s");
+    super::super::member_wait::edit_more(&y.w, &socket, creator(0xe3), &[sheet]);
+    let other = loose().into_iter().find(|id| *id != stock).unwrap();
+    y.walk(&[(2, (4_700, S1_Z))], "Soul 3 onto the nearer sheet");
+    let three = body_of(&y.w, y.w.souls[2]);
+    let stood = body_at(&y.w, three);
+    join(&mut y, site, &[0, 1], 2);
+    let slot = y.slots["s1"];
+    until(&y.w, || {
+        in_slot(served_copy(&y.w).0.tree(), site, slot).is_some()
+    });
+    let (copy, _) = served_copy(&y.w);
+    assert_eq!(in_slot(copy.tree(), site, slot), Some(other));
+    assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground), "the sheet stays");
+    assert_eq!(body_at(&y.w, three), stood, "nobody moves the one on it");
+    for name in ["member.part-blocked", "part.stood-on"] {
+        assert_eq!(reason(&y.w, name), None);
+    }
+}
+
 mod closing {
     use super::super::super::member_unloaded::step_points;
     use super::*;
@@ -935,4 +1187,136 @@ fn a_frame_raised_while_the_world_catches_up_30_s_is_raised_once() {
 )]
 fn a_frame_raised_while_the_world_catches_up_10_min_is_raised_once() {
     raised_once_while_catching_up("ms-catch600", Duration::from_secs(600));
+}
+
+/// #8500: somebody who is no member of a build stands close behind the foot of the frame its crew raises, where the
+/// frame passes only as it comes to stand, and stays. The build says it waits, naming that body; its wait over, the
+/// frame is laid down again, once: it is not taken up again while that body stands there, the build saying its place is
+/// passed over and for whom. The body gone, the frame is raised and seated.
+#[test]
+fn i8500_a_build_does_not_raise_again_under_a_body_that_stays() {
+    let (mut y, site, stock, _) = prepare_in(
+        "i8500-stays",
+        "upright_a",
+        (-3_200, -1_508),
+        2,
+        None,
+        false,
+        Layout::OnePlace,
+    );
+    let build = join(&mut y, site, &[0, 1], 2);
+    until(&y.w, || phase(&y.w, stock, "souls:set-down"));
+    let (stranger, ground) = (body_of(&y.w, y.hands[2].soul), y.w.ground);
+    // The frame as it lies at its place: its foot, and the way its top lies from there.
+    until(&y.w, || where_is(&y.w, stock).0 == Some(ground));
+    let lies = served_copy(&y.w).0;
+    let lies = lies
+        .tree()
+        .node(lies.tree().handle(stock).unwrap())
+        .unwrap()
+        .place()
+        .unwrap();
+    let along = lies.orientation.rotate(v3(0, M, 0)).unwrap();
+    assert!(along.y.abs() < M / 10, "it lies: {along:?}");
+    let behind = |mm: i64| {
+        v3(
+            lies.position.x - along.x * mm / 1000,
+            0,
+            lies.position.z - along.z * mm / 1000,
+        )
+    };
+    y.hands[2].walk_to(ground, behind(1_200));
+    let t0 = world_tick(&y.w);
+    while !phase(&y.w, stock, "souls:raise") {
+        pass(&y.w, Duration::from_millis(100));
+        assert!(
+            world_since(&y.w, t0) < Duration::from_secs(60),
+            "never raised"
+        );
+    }
+    let got = socket_end(&mut y.hands[2].s);
+    assert_eq!(got.kind, 1, "behind the frame's foot: {got:?}");
+    // A standard body's radius is 280 mm and half the frame's thickness 38 mm: here it is clear of the frame lying
+    // down and in the way of it standing up.
+    y.hands[2].walk_to(ground, behind(300));
+    let words = |y: &Yard| -> Vec<String> {
+        track_words(&y.w, 0, stock)
+            .into_iter()
+            .map(|w| w.0)
+            .skip_while(|w| w != "souls:raise")
+            .collect()
+    };
+    until(&y.w, || phase(&y.w, stock, "souls:raise-waits"));
+    pass(&y.w, Duration::from_secs(1));
+    // What the build's node says now: its reason, its words and the body it names.
+    let said = |y: &Yard| -> Option<(String, String, Option<Id>)> {
+        let live = served_copy(&y.w).0;
+        let node = live.tree().node(live.tree().handle(build)?)?;
+        let Some(Value::Map(f)) = node.fields().get(&sim::activity::F_MEMBER_WAIT) else {
+            return None;
+        };
+        let text = |k: u64| match f.get(&k) {
+            Some(Value::Bytes(b)) => String::from_utf8(b.clone()).unwrap(),
+            _ => String::new(),
+        };
+        let body = f.get(&5).map(|v| replica::effects::read_id(v).unwrap());
+        (!f.is_empty()).then(|| (text(2), text(3), body))
+    };
+    let first = said(&y).expect("the build says why it waits");
+    println!("#8500 the build waits: {first:?}");
+    assert_eq!(
+        (first.0.as_str(), first.2),
+        ("raise.arc-blocked", Some(stranger))
+    );
+    let t0 = world_tick(&y.w);
+    while !phase(&y.w, stock, "souls:lowered") {
+        pass(&y.w, Duration::from_millis(500));
+        assert!(
+            world_since(&y.w, t0) < Duration::from_secs(60),
+            "never laid down: {:?}, the build says {:?}",
+            words(&y),
+            said(&y)
+        );
+    }
+    pass(&y.w, Duration::from_secs(5));
+    let from = logged_all(&y.w).len();
+    pass(&y.w, Duration::from_secs(40));
+    // While nothing changes the build writes nothing: its wait was said when its part lay.
+    let again = logged_all(&y.w)[from..]
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|v| v.name.as_str() == "souls:member-waiting")
+        .count();
+    assert_eq!(again, 0, "a wait written again though nothing changed");
+    let once = words(&y);
+    let passed = said(&y).expect("the build says why it goes no further");
+    println!("#8500 45 s on: {once:?}; the build says {passed:?}");
+    assert_eq!(
+        once,
+        [
+            "souls:raise",
+            "souls:raise-waits",
+            "souls:lower",
+            "souls:lowered"
+        ],
+        "raised and laid down once"
+    );
+    assert_eq!(
+        (passed.0.as_str(), passed.2),
+        ("raise.arc-blocked", Some(stranger))
+    );
+    assert!(passed.1.contains("is passed over until"), "{passed:?}");
+    y.hands[2].walk_to(ground, behind(3_000));
+    let t0 = world_tick(&y.w);
+    while where_is(&y.w, stock).0 != Some(site) {
+        pass(&y.w, Duration::from_millis(500));
+        assert!(
+            world_since(&y.w, t0) < Duration::from_secs(60),
+            "never seated: {:?}, the build says {:?}",
+            words(&y),
+            said(&y)
+        );
+    }
+    assert!(phase(&y.w, stock, "souls:raised"));
 }

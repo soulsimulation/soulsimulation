@@ -1876,6 +1876,8 @@ type Out = (Vec<Reply>, Vec<u8>, Stamps);
 struct Tick {
     inputs: Option<Vec<u8>>,
     record: Option<Vec<u8>>,
+    /// Where the places bodies are held in are, for a tick whose record the view tier measures from bodies in (#9150).
+    placed: Option<Arc<crate::views::placed::PlacesAt>>,
     replies: Vec<Out>,
     started: Option<u64>,
     handed: Option<u64>,
@@ -2160,6 +2162,8 @@ struct Clock {
     served_from: String,
     /// The definitions at the root when [`Clock::define_activities`] last read them, by full name.
     defined_seen: Vec<String>,
+    /// Where the places bodies are held in are, as last told the view tier (#9150).
+    placed: crate::views::placed::Placed,
     /// The definitions and activity kinds to serve at the next tick, once their pins are defined.
     serve_again: Option<(Entries, Vec<replica::activity::ActivityKind>)>,
     /// #7320: the activity kinds the definitions at the root make, every revision's: one no longer made after an edit
@@ -2407,9 +2411,13 @@ impl WearRequest {
             return Err(error("body-change-stale"));
         }
         let mut old = self.basis.build;
-        sim::ground::sizes::change_size(
+        // On the ground the town keeps cut for the class (#5540): a creator's edit waits behind this check, and
+        // preparing Eden's whole open ground for it took seconds.
+        let size = self.preset.build.size;
+        let square = |i, j| self.surfaces.open_patch(size, (i, j));
+        sim::ground::sizes::change_size_on(
             copy.tree(),
-            self.ground,
+            (self.ground, &square),
             self.basis.moved.pose.frame.node,
             self.basis.moved.id,
             self.basis.moved.pose.position,
@@ -3988,11 +3996,35 @@ impl Clock {
                 self.ground_asked.insert(*t);
                 self.places_follow();
             }
-            let result = self
-                .body_of(&intent)
-                .map_err(|name| Refusal {
-                    name,
-                    detail: String::new(),
+            // #9143: an order to wait in line for a role names the role's link and how many it takes; both are checked
+            // against the thing's entry here, where the entries are, before the order is read.
+            let role = match (
+                intent.verb.as_str(),
+                &intent.target,
+                intent.parameters.get(&2),
+            ) {
+                ("souls:queue", Some(Target::Node(t)), Some(Value::Text(link))) if !hidden => {
+                    let most = self.forms.role_most(self.replica.tree(), *t, link.as_str());
+                    match (most, intent.parameters.get(&3)) {
+                        (Some(m), Some(Value::Uint(n))) if m == *n => Ok(()),
+                        (Some(m), _) => Err(Refusal {
+                            name: "order-queue-role",
+                            detail: format!("{} takes {m}: parameter 3", link.as_str()),
+                        }),
+                        (None, _) => Err(Refusal {
+                            name: "order-queue-role",
+                            detail: format!("{} is no link of this thing", link.as_str()),
+                        }),
+                    }
+                }
+                _ => Ok(()),
+            };
+            let result = role
+                .and_then(|()| {
+                    self.body_of(&intent).map_err(|name| Refusal {
+                        name,
+                        detail: String::new(),
+                    })
                 })
                 .and_then(|body| match self.bodies.as_mut() {
                     Some(_) if unnamed => Err(Refusal {
@@ -4047,6 +4079,33 @@ impl Clock {
                 &answer,
                 (vec![reply], stamps),
             );
+        }
+        // #9143: a place others wait in line for goes to the head of their line: an act that would take that role is
+        // refused to anyone else while the role has no more room than those waiting.
+        // The head it is offered to sends that act itself: its order is done, and the role is kept for it.
+        if let (Some(Target::Node(t)), Some(b), Ok(body)) =
+            (&intent.target, self.bodies.as_ref(), self.body_of(&intent))
+            && let Some(link) = crate::orders::role_at(b, *t)
+            && self
+                .forms
+                .takes_role(self.replica.tree(), *t, intent.verb.as_str(), link.as_str())
+            // A thing kept from this body is refused by the hiding rule, which says nothing of who waits there.
+            && !self.forms.hides_from(self.replica.tree(), *t, body)
+        {
+            if let Some((_, r)) = crate::orders::line_refuses(b, self.replica.tree(), body, *t) {
+                let answer = self.refused(actor, sequence, &r);
+                return self.answered(
+                    key,
+                    sequence,
+                    None,
+                    Some(value),
+                    &answer,
+                    (vec![reply], stamps),
+                );
+            }
+            if let Some(b) = self.bodies.as_mut() {
+                crate::orders::took(b, body, *t, now);
+            }
         }
         // A sit by kind (#3178) is a seat's own form, its seat bound when it starts.
         let mut by_kind = match self.bodies {
@@ -4716,7 +4775,9 @@ impl Clock {
                 let (actor, sequence) = (o.actor, o.sequence);
                 self.end(id, |c| c.refused(actor, sequence, &r));
             } else if let Some(e) = self.engine.as_mut() {
-                e.member_refused(self.replica.tree(), id, &r, now);
+                let bodies = self.bodies.as_ref();
+                let at = |b| Some(bodies?.runner.controller.body(b)?.pose.position);
+                e.member_refused(self.replica.tree(), id, &r, now, &at);
             }
         }
         let mut together = Vec::new();
@@ -5154,7 +5215,9 @@ impl Clock {
                     if let Some((id, actor, sequence)) = open {
                         self.end(id, |c| c.refused(actor, sequence, &e));
                     } else if let (Some(g), Some(id)) = (self.engine.as_mut(), r.answer_intent()) {
-                        g.member_refused(self.replica.tree(), id, &e, now);
+                        let bodies = self.bodies.as_ref();
+                        let at = |b| Some(bodies?.runner.controller.body(b)?.pose.position);
+                        g.member_refused(self.replica.tree(), id, &e, now, &at);
                     }
                 }
             }
@@ -6804,7 +6867,8 @@ impl Clock {
     /// with no run to read is put down from its own stand point at once. A thing taken off the ride meanwhile only has
     /// its course ended. One no place fits rides on with its seat and is tried again half a minute on; one walkers would go
     /// round is left on the seat (its put needs the walkers' maps made again, off the clock), and asked again only as
-    /// often. Each put is written as it is chosen, so the next thing's place is chosen clear of it.
+    /// often. Each put is written as it is chosen, so the next thing's place is chosen clear of it. Where the seat stands
+    /// is read by the clock, never at the start of a tick the world owes (#9166).
     fn left_put(&mut self, now: Micros) {
         use replica::schedule::{F_COURSE, course::Course};
         // After a restart: every thing on a course that is one of its parent's seats' own.
@@ -6814,6 +6878,9 @@ impl Clock {
         {
             return;
         }
+        // #9166: where a seat stands is judged by the clock, as the leave that left the thing on it is (#9016): a tick a
+        // restarted world still owes starts where the ride has been, and would put the thing down at a stop it has left.
+        let clock = self.opened(now);
         let riding = self.aboard.clone().unwrap_or_default();
         let mut done = Vec::new();
         let mut waits = Vec::new();
@@ -6888,18 +6955,20 @@ impl Clock {
                 .bodies
                 .as_ref()
                 .filter(|_| on_course)
-                .and_then(|b| b.slots.off_at(ride, slot, now));
+                .and_then(|b| b.slots.off_at(ride, slot, clock));
             let (floor, local) = match registered {
                 Some(None) => continue,
                 Some(Some(at)) => at,
                 // A seat the places hold no run of: as the tree and its entry have it; with no run to read at all,
                 // at its own stand point.
                 None => {
-                    if on_course && own.is_some() && !sim::setdown::rests(tree, frame, &points, now)
+                    if on_course
+                        && own.is_some()
+                        && !sim::setdown::rests(tree, frame, &points, clock)
                     {
                         continue;
                     }
-                    let stand = sim::setdown::way_off(tree, frame, &points, now)
+                    let stand = sim::setdown::way_off(tree, frame, &points, clock)
                         .or_else(|| Some(points(ride, slot)?.stand));
                     let floor = tree
                         .handle(ride)
@@ -6929,7 +6998,8 @@ impl Clock {
             let planned = match (self.engine.as_mut(), self.bodies.as_mut()) {
                 (Some(e), Some(b)) => {
                     let who = buildsafe::moving(b);
-                    let mut keep = crate::setdown::stood(tree, &self.boot, &who, &b.classes(), now);
+                    let mut keep =
+                        crate::setdown::stood(tree, &self.boot, &who, &b.classes(), clock);
                     // The stand point itself, kept free for the riders who are stood there.
                     if let Ok(x) = sim::ground::scene::xform_to(
                         tree,
@@ -8512,6 +8582,10 @@ impl Clock {
             // #5067: acts held while a carry's lift or set-down ran, whose track has ended: run again, answered now.
             acts.extend(e.reruns());
             self.engine_done.extend(e.answered());
+            // #9110: the members whose walks ended take their holds, once a crew.
+            if let Some(b) = self.bodies.as_ref() {
+                e.walk_ends_hold(self.replica.tree(), &b.runner.controller, now);
+            }
         }
         // The way thread ended: every lift still waiting for a way is refused by name, and none waits again.
         if std::mem::take(&mut self.ways_gone) {
@@ -10080,6 +10154,14 @@ impl Clock {
         let no_spot = self.bodies.as_mut().and_then(|b| b.no_spot.remove(&id));
         let said = said.or(no_spot.as_ref());
         let Some(o) = self.open.get(&id) else { return };
+        // #9110: a walk's end is when a crew's member that walked up to its part takes its hold there.
+        if self.walks.contains_key(&id) {
+            let body = o.body;
+            if let Some(e) = self.engine.as_mut() {
+                e.walk_ended(body);
+            }
+        }
+        let Some(o) = self.open.get(&id) else { return };
         let how = match self.overdue.remove(&id) {
             true => Err(TIMED_OUT.to_owned()),
             false => how,
@@ -10539,6 +10621,19 @@ impl Clock {
             .as_mut()
             .map(Bodies::moved_and_poses)
             .unwrap_or_default();
+        // #9150: who hears is measured from where a body in a place is, which the log does not say.
+        let placed = crate::views::placed::measured(&self.effects).then(|| {
+            let engine = self.engine.as_ref();
+            let points = engine.map(Engine::slot_points);
+            let bodies = self.bodies.iter().flat_map(|b| b.runner.controller.ids());
+            self.placed.read(
+                self.replica.tree(),
+                bodies,
+                engine.map(Engine::place_entries).as_ref(),
+                points.as_deref(),
+                now,
+            )
+        });
         let record = (!self.rows.is_empty()
             || !self.effects.is_empty()
             || !moved.is_empty()
@@ -10667,6 +10762,7 @@ impl Clock {
             let _ = self.answers.send(Tick {
                 inputs,
                 record,
+                placed,
                 replies,
                 started: at[0],
                 handed,
@@ -10818,6 +10914,10 @@ impl Clock {
                 .life
                 .as_ref()
                 .map_or(Some(soul), |l| l.life.body_of(soul));
+            // #9143: one who has gone holds no place in a line for a role: those behind it move up.
+            if let Some(body) = body {
+                crate::orders::gone(b, body, now);
+            }
             if let Some(body) = body
                 && self
                     .forms
@@ -11234,7 +11334,7 @@ fn answer_loop<S: Storage + 'static>(
                 }
             }
             if let (Some(v), Some(r)) = (&served, durable_part) {
-                v.record(r);
+                v.record_with(r, t.placed);
             }
             // The sync thread's copy takes the tick once it is on the disk, before its answers leave (C16).
             // As their stored bytes: the sync thread reads them back, off this thread (#5707).
@@ -12494,6 +12594,7 @@ pub fn start<S: Storage + 'static>(
         served_activities,
         served_from: String::new(),
         defined_seen,
+        placed: Default::default(),
         serve_again: None,
         defined_kinds,
         family_put: false,
@@ -12831,6 +12932,7 @@ pub fn start<S: Storage + 'static>(
                     let ran = Tick {
                         inputs: None,
                         record: None,
+                        placed: None,
                         replies: Vec::new(),
                         started: None,
                         handed: None,
@@ -14244,6 +14346,7 @@ mod tests {
         let tick = |to: Micros| Tick {
             inputs: None,
             record: Some(vec![1]),
+            placed: None,
             replies: Vec::new(),
             started: None,
             handed: None,

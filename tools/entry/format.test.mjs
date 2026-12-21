@@ -258,6 +258,24 @@ test('E301.4: a place\'s joins, a join point\'s brace and brace_levels are accep
   refused(flat, 'state.brace_levels', 'from 1');
 });
 
+test('#9133: a kind held standing that is raised names both its foot and how many raise it', () => {
+  const kinds = new Map(F.loadDir(root + 'content/kinds').map(p => JSON.parse(readFileSync(p, 'utf8'))).map(e => [e.kind, e]));
+  const standing = [...kinds.values()].filter(e => e.state?.hold_crew !== undefined && e.links === undefined).map(e => e.kind).sort();
+  assert.deepEqual(standing, ['mars:rack_upright', 'mars:rack_upright_12ft', 'mars:rack_upright_6m', 'mars:timber_bent'], 'held standing');
+  for (const k of standing) assert.deepEqual(F.validateEntry(kinds.get(k)), [], k);
+  // the timber bent says neither yet (#9172): it is put and carried standing, and passes
+  assert.equal(kinds.get('mars:timber_bent').points.foot, undefined);
+  assert.equal(kinds.get('mars:timber_bent').state.raise_crew, undefined);
+  // a part a plan joins to it (the timber rail: it declares its joining link) is not held standing
+  assert.deepEqual(F.validateEntry(kinds.get('mars:timber_rail')), []);
+  const footless = copy(kinds.get('mars:rack_upright_12ft')); delete footless.points.foot;
+  refused(footless, 'points.foot', 'names its foot');
+  const crewless = copy(kinds.get('mars:rack_upright_6m')); delete crewless.state.raise_crew;
+  refused(crewless, 'state.raise_crew', 'how many raise');
+  const one = copy(kinds.get('mars:rack_upright_12ft')); one.state.raise_crew.default = 1;
+  refused(one, 'state.raise_crew', '2 or more');
+});
+
 test('#6092: the now line\'s floor names a role or a link of the kind; anything else is refused', () => {
   const panel = load('content/kinds/hall/panel.json');
   assert.equal(panel.roles.now.floor, 'floor');
@@ -269,6 +287,21 @@ test('#6092: the now line\'s floor names a role or a link of the kind; anything 
     const bad = copy(panel); bad.roles.now.floor = floor;
     refused(bad, 'roles.now.floor', 'a role or a link');
   }
+});
+
+test('#8648: the now line\'s floor may go with a held thing: a link of most 1 from a thing; anything else is refused', () => {
+  const stand = load('content/kinds/conference/conference_question.json'), toast = load('content/kinds/celebration/toast.json');
+  for (const e of [stand, toast]) {
+    assert.deepEqual(e.roles.now.floor, {held: 'mic'}, e.kind);
+    assert.deepEqual(F.validateEntry(e), [], e.kind);
+  }
+  const with_ = (floor, link = {}) => { const e = copy(stand); e.roles.now.floor = floor; Object.assign(e.links.mic, link); return e; };
+  const why = '{"held": "<link>"}, a link of most 1 from a thing';
+  refused(with_({held: 'mic'}, {most: 2}), 'roles.now.floor', why);
+  refused(with_({held: 'mic'}, {from: 'body'}), 'roles.now.floor', why);
+  const open = with_({held: 'mic'}); delete open.links.mic.most;
+  refused(open, 'roles.now.floor', why);
+  for (const floor of [{held: 'nothing'}, {held: 1}, {}, {held: 'mic', or: 'asker'}, ['microphone'], null]) refused(with_(floor), 'roles.now.floor', why);
 });
 
 test('grip hand offsets accept the native centered millimetre vectors and omission', () => {
@@ -367,6 +400,13 @@ test('#6592: a role may say `open` and `part`; a wrong shape of either is refuse
   refused(unknown, 'roles.white.opens', 'unknown key');
 });
 
+test('#5434: a role may say `crew: false`; the carry\'s stay is apart from its crew', () => {
+  const carry = JSON.parse(readFileSync(new URL('../../content/kinds/construction/carry.json', import.meta.url), 'utf8'));
+  assert.equal(carry.roles.stay.crew, false);
+  assert.equal(carry.links.stay.most, 4);
+  for (const r of ['front', 'back', 'side']) assert.equal(carry.roles[r].crew, undefined, r);
+});
+
 test('#6373: a role may say `least` (zero or more) and `turns: false`; the carry\'s roles do not turn', () => {
   const carry = load('content/kinds/construction/carry.json');
   for (const r of ['front', 'back', 'side']) assert.equal(carry.roles[r].turns, false, r);
@@ -415,8 +455,8 @@ test('#8300: a moving part turns as its looks draw it, and a point names a part 
 test('#8880: a hand need may ask that no hand holds a kind (holds_none), alone and naming a kind', () => {
   const table = load('content/kinds/games/card_table.json');
   assert.deepEqual(F.validateEntry(table), []);
-  const p = 'forms.sit_in.needs.4';
-  const bad = (n, path, word) => { const t = copy(table); t.forms.sit_in.needs[4] = n; refused(t, path, word); };
+  const p = 'forms.draw_a_hand.needs.0';
+  const bad = (n, path, word) => { const t = copy(table); t.forms.draw_a_hand.needs[0] = n; refused(t, path, word); };
   bad({need: 'hand', holds_none: 'table hand'}, `${p}.holds_none`, 'a kind');
   bad({need: 'hand', holds_none: 'eden:table_hand', free: true}, p, 'exactly one');
 });

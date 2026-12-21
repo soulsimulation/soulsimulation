@@ -66,7 +66,9 @@ prove interrupted pending operations or crash replay.
    planned walk, `worldd::follow_walks`, #7183), a place beside it, or a place at an offset from it on the
    plan, `[x, z]` µm, parameter 4, as a carry's crew keeps its places from its front, turning toward the offset at the
    leader's goal as it nears it, `[goal x, goal z, x, z]`, parameter 5; a place at most 20 m away) and standing in a queue (`souls:queue`, its target, and
-   the act taken at its head as a parameter: "queue for this seat and sit"), and taking part in an activity.
+   the act taken at its head as a parameter: "queue for this seat and sit"; or, #9143, a line for a role: the act is
+   one the Soul sends itself, with the role's link and how many it takes as parameters 2 and 3, `sim::orders`), and
+   taking part in an activity.
    A Soul that joins a started activity asks for that activity's moves until it leaves. Each move the world gives
    it names its join as the cause. Leave is always accepted. Joined construction may keep it pending until the
    next physically safe operation checkpoint through general activity/entry semantics, not whole-building
@@ -134,7 +136,8 @@ prove interrupted pending operations or crash replay.
    It is in the answer alone, which goes to its asker; no event carries it. Today a set-down
    out of reach carries one (as its place is chosen, and again as it is written, where the body stood), a rider's set-down
    while its seat runs (the ride and the stand point of the stop it gets off at next, in the ride's own axes, with 4), and a crew's lift or take whose asker is the carrier out of reach of its
-   grip (the other carrier's answer has the words alone).
+   grip (the other carrier's answer has the words alone), and a join of an activity on an assembly from too far off
+   (`together.too-far`: ground beside the assembly, within the join's distance of its nearest place, with 3).
    Bytes refused before an actor and a sequence are read get `{3: 5, 4: reason}`. How an act
    ends later (done, failed, timed out) is I4's. A form's act is due by its run's start plus its steps' own time (its
    walk, moves and pauses, C20), a walk's by its planned route's time from when it is planned (C29), and a sit's, a
@@ -175,7 +178,10 @@ kind's `proposal_lasts`, unchanged), or started, when the joiner's role claims a
 not joined while its load is lifted (`carry-lifted`). A join at a full role is refused `role-taken` naming who holds
 it and the free places (`free: mars:back, mars:side (4)`), one at a full activity `activity-full`. A joiner stands within its
 role's `within` (else the largest of its kind's roles') twice over of the activity's first member, on one floor, or is
-refused `together.too-far`; one resting in a seat or a standing slot (a speaker at a lectern) is at its seat, on the floor
+refused `together.too-far`; an activity on an assembly (a build on its plan) is joined from as near to the assembly as
+well, whichever is nearer (#9184): on the plan to the nearest of its places, filled or open, on the floor it stands on, its
+opener being one who walks about with the work, and that refusal names where to stand beside it (answer field 9); one
+resting in a seat or a standing slot (a speaker at a lectern) is at its seat, on the floor
 the seat stands on (E106), and one riding a seat that moves is read in the ride's frame. A lapsed proposal is gone and is proposed again.
 
 While a crew's load is lifted (#5373) its carriers are bound to it: a walk names the crew in parameter 4 (it leads the

@@ -4,7 +4,9 @@
   "owner": "thing",
   "state": {
     "phase": { "n": 28, "type": "enum", "values": ["announced", "speaking", "ended"], "default": "announced", "audience": { "rule": "everyone" } },
-    "slide": { "n": 34, "type": "text", "default": null, "audience": { "rule": "everyone" } }
+    "slide": { "n": 34, "type": "text", "default": null, "audience": { "rule": "everyone" } },
+    "shown": { "n": 35, "type": "int", "unit": "count", "min": 0, "max": 10, "default": 0, "audience": { "rule": "everyone" } },
+    "slides_left": { "n": 36, "type": "int", "unit": "count", "min": 0, "max": 10, "default": 0, "audience": { "rule": "everyone" } }
   },
   "links": {
     "speaker": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } },
@@ -66,14 +68,82 @@
       "takes": { "slide": { "type": "text" } },
       "needs": [],
       "steps": [],
-      "effects": [{ "change": "set", "field": "slide", "to": { "arg": "slide" }, "event": "slide_shown" }]
+      "effects": [
+        { "change": "set", "field": "slide", "to": { "arg": "slide" }, "event": "slide_shown" },
+        { "change": "set", "field": "shown", "to": 0, "event": "deck_put_away" },
+        { "change": "set", "field": "slides_left", "to": 0, "event": "deck_count_cleared" }
+      ]
+    },
+    "prepare_deck": {
+      "who": { "link": "speaker" },
+      "starts": "act",
+      "takes": { "deck": { "type": "text" }, "slides": { "type": "count" } },
+      "needs": [],
+      "steps": [],
+      "effects": [
+        { "change": "set", "field": "slide", "to": { "arg": "deck" }, "event": "deck_prepared" },
+        { "change": "set", "field": "shown", "to": 1, "event": "first_slide_shown" },
+        { "change": "set", "field": "slides_left", "to": { "arg": "slides" }, "event": "slides_counted" }
+      ]
+    },
+    "next_slide": {
+      "who": { "link": "speaker" },
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "shown", "at_least": 1, "says": "no_deck_notice" },
+        { "need": "state", "field": "slides_left", "at_least": 2, "says": "last_slide_notice" }
+      ],
+      "steps": [],
+      "effects": [
+        { "change": "set", "field": "shown", "by": 1, "event": "next_slide_shown" },
+        { "change": "set", "field": "slides_left", "by": -1, "event": "slide_passed" }
+      ]
+    },
+    "previous_slide": {
+      "who": { "link": "speaker" },
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "shown", "at_least": 2, "says": "first_slide_notice" }],
+      "steps": [],
+      "effects": [
+        { "change": "set", "field": "shown", "by": -1, "event": "previous_slide_shown" },
+        { "change": "set", "field": "slides_left", "by": 1, "event": "slide_returned" }
+      ]
+    },
+    "clear_deck": {
+      "who": { "link": "speaker" },
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "slide", "not": null }],
+      "steps": [],
+      "effects": [
+        { "change": "set", "field": "slide", "to": null, "event": "screen_cleared" },
+        { "change": "set", "field": "shown", "to": 0, "event": "deck_put_away" },
+        { "change": "set", "field": "slides_left", "to": 0, "event": "deck_count_cleared" }
+      ]
+    },
+    "clear_left_screen": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "unlinked", "link": "speaker", "says": "speaker_clears_notice" },
+        { "need": "state", "field": "slide", "not": null }
+      ],
+      "steps": [],
+      "effects": [
+        { "change": "set", "field": "slide", "to": null, "event": "screen_cleared" },
+        { "change": "set", "field": "shown", "to": 0, "event": "deck_put_away" },
+        { "change": "set", "field": "slides_left", "to": 0, "event": "deck_count_cleared" }
+      ]
     },
     "clear_slide": {
       "who": { "link": "speaker" },
       "starts": "act",
       "needs": [{ "need": "state", "field": "slide", "not": null }],
       "steps": [],
-      "effects": [{ "change": "set", "field": "slide", "to": null, "event": "screen_cleared" }]
+      "effects": [
+        { "change": "set", "field": "slide", "to": null, "event": "screen_cleared" },
+        { "change": "set", "field": "shown", "to": 0, "event": "deck_put_away" },
+        { "change": "set", "field": "slides_left", "to": 0, "event": "deck_count_cleared" }
+      ]
     },
     "step_down": {
       "who": { "link": "speaker" },
@@ -84,6 +154,8 @@
         { "change": "unlink", "link": "speaker", "from": "actor", "event": "stepped_down" },
         { "change": "reparent", "what": "actor", "into": "here", "event": "left_the_lectern" },
         { "change": "set", "field": "slide", "to": null, "event": "screen_cleared" },
+        { "change": "set", "field": "shown", "to": 0, "event": "deck_put_away" },
+        { "change": "set", "field": "slides_left", "to": 0, "event": "deck_count_cleared" },
         { "change": "set", "field": "phase", "to": "ended", "event": "lecture_ended" }
       ]
     },
@@ -114,21 +186,29 @@
         { "kind": "box", "at": [0, 2400, -3200], "size": [3250, 1830, 40], "round": 10, "tint": "screen" }
       ],
       "faces": [
-        { "shows": "slide", "at": [0, 2400, -3175], "width": 3120, "height": 1755, "lit": true, "bg": "#f4f1e8", "ink": "#1d2a3a", "off": "#101418" }
+        { "shows": { "field": "slide", "slide": "shown" }, "at": [0, 2400, -3175], "width": 3120, "height": 1755, "lit": true, "bg": "#f4f1e8", "ink": "#1d2a3a", "off": "#101418" }
       ],
       "palette": { "wood": "#9a6b3f", "top": "#b98a57", "stand": "#2e3034", "screen": "#16181b" },
       "tags": ["hall", "lectern", "lecture"]
     }
   },
   "text": {
-    "card": "A lecture: one Soul speaks at the lectern, with slides; others sit near it.",
+    "card": "A lecture: its slide text holds parts split by ---; shown says which is up.",
     "gathering": "gathering",
     "lectern": "lectern",
     "talk": "talk",
-    "howto_give": "Take the lectern, show your slides on the screen one after another as you speak (a title, then a few short lines, each after a |), then step down: that ends it and clears the screen."
+    "howto_give": "Take the lectern, show your slides on the screen one after another as you speak (a title, then a few short lines, each after a |), then step down: that ends it and clears the screen.",
+    "howto_deck": "Take the lectern and prepare the whole deck at once: the slides in order with a line --- between them, and slides= how many there are. Each slide is a title, then a few short lines; a line picture: <id> puts a library picture beside them. Then next_slide and previous_slide as you speak, and step down.",
+    "howto_listen": "Attend to sit near it. To read the screen, inspect the lecture: its text (slide) holds the whole deck, its slides parted by lines ---, and shown says which slide is up (0: the text is one slide).",
+    "no_deck_notice": "No deck is prepared here: prepare_deck first, with the slides and how many there are.",
+    "last_slide_notice": "That was the last slide. From here: previous_slide to go back, prepare_deck for another deck, clear_deck, or step down.",
+    "first_slide_notice": "This is the first slide: there is none before it.",
+    "speaker_clears_notice": "The speaker is at the lectern: the screen is theirs to clear."
   },
   "card": { "text": "card", "category": "gathering", "synonyms": ["lectern", "talk"] },
   "howtos": {
-    "give": { "text": "howto_give", "steps": [{ "form": "take_the_lectern" }, { "form": "show_slide" }, { "form": "step_down" }] }
+    "give": { "text": "howto_give", "steps": [{ "form": "take_the_lectern" }, { "form": "show_slide" }, { "form": "step_down" }] },
+    "listen": { "text": "howto_listen", "steps": [{ "form": "attend" }] },
+    "give_with_a_deck": { "text": "howto_deck", "steps": [{ "form": "take_the_lectern" }, { "form": "prepare_deck", "args": { "slides": 4 } }, { "form": "next_slide" }, { "form": "step_down" }] }
   }
 }

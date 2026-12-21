@@ -47,7 +47,10 @@ removal end to end (W7) and who may act (F6) are not here.
    that Soul its body's entries too. The client holds such a record as
    withheld, a leaf it never reads and asks for again at every sync. The container's record, and each ancestor's up
    to its top, is served to that Soul without the withheld children's hashes, under hashes of its own, so its copy
-   neither counts nor can test them. The view tier's hub sends an entry that puts a thing into such a container, or
+   neither counts nor can test them. A thing in the open is served to it the same way, without each link it lists
+   to such a child or to anything under one (#9213), and a record from before the thing was hidden that lists one is
+   answered empty; the link is there again once the thing is out. A copy whose sync the hiding came in the middle of
+   is without that open thing until it next follows. The view tier's hub sends an entry that puts a thing into such a container, or
    touches one in it, to its actor alone. The page's public stream (#3948) asks as nobody: what such a container
    holds is out of its state, baselines included, and out of its entries, by the same rule (`Closed::hides`, and the
    hub's `Inside` for entries), until it is taken out; a part where only hidden things changed is not written. A
@@ -57,7 +60,8 @@ removal end to end (W7) and who may act (F6) are not here.
 4. **How far a voice reaches is not who may read it** (E13). Speech is an event, `souls:said {1: reference, 2: reach
    in mm}`. Ordinary speech has the public audience and a short reach; a whisper has an audience of one, the
    listener. The speaker's own client keeps what it said. Reach is measured over the floor the bodies are on: a body
-   resting in a slot (a bench, a lectern, a ride's seat) counts where its thing is now (#5788). Who hears a `say` is
+   resting in a slot (a bench, a lectern, a ride's seat) counts where that place on its thing is now, and where the
+   thing itself is when nothing gives the place a point (#5788, #9150). Who hears a `say` is
    the speaker's activity, not distance (#5880): a member of an activity with another member is heard by its
    activities' members within 30 m (`CIRCLE_REACH_MM`) and by nobody else, however near (a member links to the
    activity, or holds one of its kind's role links on its thing, as a lecture's speaker and listeners do); one in
