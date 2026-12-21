@@ -249,6 +249,12 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
                         .max()
                         .unwrap_or(i64::MIN);
                 let was = *began.entry(b.id).or_insert(inside.max(0));
+                if inside - was > r.intrudes.max(0) {
+                    let o = r.c.controller.bodies()
+                        .filter(|o| o.id != b.id && sim::walk::node_of(o) == sim::walk::node_of(b) && (o.pose.position.y - p.y).abs() < LEVEL)
+                        .min_by_key(|o| dist(o.pose.position, p)).unwrap();
+                    eprintln!("NEAR seed {seed} tick {} stepper {} at {:?} v {:?} other {} at {:?} v {:?} running {} inside {} was {}", r.ticks, b.id.counter(), (p.x/1000, p.z/1000), b.velocity, o.id.counter(), (o.pose.position.x/1000, o.pose.position.z/1000), o.velocity, r.c.runs.contains_key(&o.id), inside/1000, was/1000);
+                }
                 r.intrudes = r.intrudes.max(inside - was);
             }
         }
