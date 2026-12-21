@@ -1854,3 +1854,50 @@ fn a_body_on_the_goal_line_after_a_hold_up_is_kept_clear_and_not_moved() {
         "a carrier came within {near} µm of the body"
     );
 }
+
+/// #9306: a crate at the same place after restart, with supports
+/// under both ends or only under its long edge.
+#[test]
+fn i9306_a_restarted_crate_balances_or_moves_clear_before_it_comes_down() {
+    for (tag, edge) in [("crate-bridged", false), ("crate-edge", true)] {
+        let mut c = Case::new_with(tag, |d, text| {
+            if edge {
+                with_boxes(
+                    d,
+                    text,
+                    &[("shelf", p(4 * M + 240_000, 8 * M), [60, 650], 300)],
+                )
+            } else {
+                with_boxes(
+                    d,
+                    text,
+                    &[
+                        ("north", p(4 * M, 8 * M + 500_000), [200, 50], 300),
+                        ("south", p(4 * M, 8 * M - 500_000), [200, 50], 300),
+                    ],
+                )
+            }
+        });
+        let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+        c.carry(Vec3::new(4 * M, 0, 0));
+        let load = c.nodes["crate"];
+        assert_eq!(where_is(&c.w, load).0, Some(crew));
+        let at = where_is(&c.w, crew).2;
+        let target = p(4 * M, 8 * M);
+        assert!(
+            (at.x - target.x).abs() < 50_000 && (at.z - target.z).abs() < 50_000,
+            "{at:?}"
+        );
+        c.restart();
+        let (on, slot, rest) = where_is(&c.w, load);
+        println!("{tag}: from {at:?} to {rest:?}");
+        assert_eq!((on, slot), (Some(c.w.ground), None));
+        if edge {
+            // The nearest clear floor is west of the shelf.
+            assert_eq!(rest.y, 0);
+            assert!(rest.x + 300_000 <= target.x + 180_000);
+        } else {
+            assert_eq!(rest, Vec3::new(at.x, 300_000, at.z));
+        }
+    }
+}

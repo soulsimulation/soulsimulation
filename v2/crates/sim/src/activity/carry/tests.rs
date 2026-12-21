@@ -4540,3 +4540,50 @@ fn a_carry_handed_over_to_another_floor_keeps_every_place_in_the_world() {
     assert_eq!(carry.way.len(), before.2.len());
     assert!(carry.stopped.is_some() && before.1.is_some());
 }
+
+/// #9306: an unheld tabletop needs contact below its middle, or
+/// supports around it. A shelf under one long edge reaches both ends
+/// without bearing the table. Two corner contacts can do that too.
+#[test]
+fn i9306_a_table_balances_on_its_actual_contact_patches() {
+    use super::{Fixed, Quad, borne_at_top};
+    let rect = |x: i64, z: i64, w: i64, d: i64| {
+        [
+            [x - w, z - d],
+            [x + w, z - d],
+            [x + w, z + d],
+            [x - w, z + d],
+        ]
+    };
+    let mut table = rect(0, 0, 1_000_000, 500_000);
+    let level = 700_000;
+    let leg = |x, z| rect(x, z, 40_000, 40_000);
+    let fixed = |q: Vec<Quad>| Fixed::with_heights(q.clone(), vec![[0, level]; q.len()]);
+    let shelf = rect(0, 550_000, 1_200_000, 100_000);
+    let both = [leg(-700_000, 300_000), leg(700_000, -300_000)];
+    let across = |x| rect(x, 0, 25_000, 800_000);
+    for _ in 0..4 {
+        assert!(borne_at_top(&fixed(vec![]), 0, table));
+        assert!(borne_at_top(&fixed(vec![table]), level, table));
+        assert!(borne_at_top(&fixed(both.to_vec()), level, table));
+        assert!(borne_at_top(&fixed(vec![across(0)]), level, table));
+        assert!(borne_at_top(
+            &fixed(vec![across(-800_000), across(800_000)]),
+            level,
+            table
+        ));
+        assert!(!borne_at_top(&fixed(vec![shelf]), level, table));
+        assert!(!borne_at_top(
+            &fixed(vec![both[0], leg(700_000, -100_000)]),
+            level,
+            table
+        ));
+        assert!(!borne_at_top(&fixed(vec![across(26_000)]), level, table));
+        assert!(!borne_at_top(
+            &Fixed::with_heights(both.to_vec(), vec![[0, level], [0, level - 10_000]]),
+            level,
+            table
+        ));
+        table.rotate_left(1);
+    }
+}

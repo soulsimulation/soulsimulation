@@ -6326,6 +6326,11 @@ impl Engine {
         why: &'static str,
         by: (Micros, Actor, Cause),
     ) -> Option<Carry> {
+        // Waiting for a body to move cannot balance a load left half over a
+        // support. Look beside it as for a departed carrier, even on restart.
+        if !carry.release_borne(tree, here) {
+            return self.gone_down(c, tree, carry, here, why, by, true);
+        }
         let in_way = self.release_onto(c, tree, &carry, here.map(|h| h.0), by.0);
         let (activity, load) = (carry.activity, carry.board);
         // #7353, #7408: never comes down where its landing would be refused (a Soul it would cut off): judged off the
@@ -6444,11 +6449,12 @@ impl Engine {
         // first clear one is where it goes down; while one is out, the load is kept held.
         // A member's leave with nobody outside the crew under the load (`straight` false: judged by #7250 before it)
         // comes straight down at once, its landing judged by its own guard as it lands.
-        if in_way.is_empty() && !straight {
+        let borne = carry.release_borne(tree, here);
+        if in_way.is_empty() && borne && !straight {
             return Some(carry);
         }
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
-        if in_way.is_empty() {
+        if in_way.is_empty() && borne {
             places.push(None);
         }
         let asides = Fixed::of(t, ground)
@@ -6652,9 +6658,10 @@ impl Engine {
             None if last && self.probe_out(activity) && !self.landing_refused(activity) => {
                 match self.carries.remove(&activity) {
                     Some(k)
-                        if self
-                            .release_onto(c, tree, &k, here.map(|h| h.0), w.0)
-                            .is_empty() =>
+                        if k.release_borne(tree, here)
+                            && self
+                                .release_onto(c, tree, &k, here.map(|h| h.0), w.0)
+                                .is_empty() =>
                     {
                         self.kept.remove(&activity);
                         Some(k)

@@ -1535,6 +1535,67 @@ fn inside_by(points: &[Xz], margin: i64) -> bool {
     })
 }
 
+/// A load that nobody holds must balance on its actual contacts. A fed load with a
+/// hand still holding the other end only needs [`node_bears`]. At rest the centre
+/// must lie inside the convex hull of all patches that touch at the same height.
+/// A pair of supports may span it, but a shelf along one edge cannot (#9306).
+pub fn borne_at_top(fixed: &Fixed, top: i64, q: Quad) -> bool {
+    if top == 0 {
+        return true;
+    }
+    let mut contacts = Vec::new();
+    for i in fixed.near(bounds(&q)) {
+        let [lo, hi] = fixed.heights[i];
+        let f = &fixed.quads[i];
+        if lo < hi && hi.abs_diff(top) <= RESTS_ON as u64 && overlap(&q, f) {
+            contact_patch(&q, f, &mut contacts);
+        }
+    }
+    let centre = [q[0][0].midpoint(q[2][0]), q[0][1].midpoint(q[2][1])];
+    for p in &mut contacts {
+        p[0] -= centre[0];
+        p[1] -= centre[1];
+    }
+    // Intersections and the centre are rounded to whole micrometres. Keep
+    // three micrometres inside so rounding cannot turn a tip into a rest.
+    inside_by(&contacts, 3)
+}
+
+/// The intersection of two convex quads has only included corners and
+/// crossings of edges as vertices. Collinear edges need just their corners.
+fn contact_patch(a: &Quad, b: &Quad, out: &mut Vec<Xz>) {
+    let diff = |a: Xz, b: Xz| [a[0] - b[0], a[1] - b[1]];
+    let cross =
+        |a: Xz, b: Xz| i128::from(a[0]) * i128::from(b[1]) - i128::from(a[1]) * i128::from(b[0]);
+    let edges = |q: &Quad| [0, 1, 2, 3].map(|i| (q[i], diff(q[(i + 1) % 4], q[i])));
+    for (inner, outer) in [(a, b), (b, a)] {
+        for &p in inner {
+            let sides = edges(outer).map(|(x, d)| cross(d, diff(p, x)));
+            if sides.iter().all(|v| *v >= 0) || sides.iter().all(|v| *v <= 0) {
+                out.push(p);
+            }
+        }
+    }
+    for (x, d) in edges(a) {
+        for (y, e) in edges(b) {
+            let den = cross(d, e);
+            let delta = diff(y, x);
+            let (u, v) = (cross(delta, e), cross(delta, d));
+            let on = |n: i128| (den.min(0)..=den.max(0)).contains(&n);
+            if den != 0 && on(u) && on(v) {
+                let at = |i: usize| {
+                    i128::from(d[i])
+                        .checked_mul(u)
+                        .map(|n| x[i] + (n / den) as i64)
+                };
+                if let (Some(x), Some(z)) = (at(0), at(1)) {
+                    out.push([x, z]);
+                }
+            }
+        }
+    }
+}
+
 /// Whether two convex outlines overlap (separating axes on every edge of both); touching is not overlapping.
 pub fn overlap(a: &Quad, b: &Quad) -> bool {
     for q in [a, b] {
@@ -3804,6 +3865,27 @@ impl Carry {
         }
     }
 
+    /// A release straight down can balance on its highest contact. A lowering
+    /// already under way and a lift that goes back along its own track have
+    /// their rest already chosen. The caller judges bodies separately.
+    pub fn release_borne(&self, tree: &Tree, here: Option<((Vec3, Quat), Option<i64>)>) -> bool {
+        let Some((under, q)) = self.release_under(here) else {
+            return true;
+        };
+        let Ok(fixed) = Fixed::of(tree, self.ground) else {
+            return false;
+        };
+        let fixed = fixed.seen_from(under.y);
+        let at = (under, q);
+        match (
+            rest_top(&fixed, &self.load, at, &[]),
+            resting_outline(&self.load, at),
+        ) {
+            (Ok(top), Ok(ring)) => borne_at_top(&fixed, top, ring),
+            _ => false,
+        }
+    }
+
     /// The nearest place beside where breaking the carry off now would rest its load ([`Carry::release_landing`]) where
     /// it may rest (#7270; `rests`, given its outline there and the heights it spans resting there, judges the bodies
     /// about it, its carriers too, as its landing will for burying and contact), reached straight across at the height
@@ -3890,7 +3972,27 @@ impl Carry {
                     let s = RING * k;
                     free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
                 });
-                if way && rests(&shifted(d), resting(d)?) {
+                if !way {
+                    continue;
+                }
+                let target = shifted(d);
+                let below = resting(d)?;
+                let top = below[0] - under.y;
+                if !borne_at_top(fixed, top, target)
+                    || fixed.hit_but(&target, [top, band[1]], &[]).is_some()
+                {
+                    continue;
+                }
+                // The track goes across at the held height before lowering.
+                // The four strips swept by the edges close gaps between probes.
+                let clear = (0..4).all(|i| {
+                    let j = (i + 1) % 4;
+                    let strip = [landing[i], landing[j], target[j], target[i]];
+                    let edge = [landing[j][0] - landing[i][0], landing[j][1] - landing[i][1]];
+                    i128::from(edge[0]) * i128::from(d[1]) == i128::from(edge[1]) * i128::from(d[0])
+                        || free(&strip)
+                });
+                if clear && rests(&target, below) {
                     found.push(d);
                     if found.len() >= most {
                         return Ok(found);
