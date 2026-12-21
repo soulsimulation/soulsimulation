@@ -3,12 +3,7 @@
 use super::{Controller, Id, Load, R, Tree, Vec3, carry_room, refusal, show};
 use replica::pose::Quat;
 
-/// `carry-load-blocked`, naming the first body on `ground` (or any other the crew's frame reaches) that the material
-/// of `load` would meet as its carry's node goes from `from` to `to` (on `ground`, µm), each body where it stands
-/// now: the same sweep a carry's every step is judged by ([`carry_room::Sweep`]). A body in a place is where `places_at`
-/// has it (#9097); one whose place is not known (its thing away on its own course, a place nothing gives a point for)
-/// is left out, as a step leaves it out. Any other whose place cannot be read in the crew's frame is taken to be in
-/// the way, as a step takes it.
+/// `carry-load-blocked`, naming the first body the rise meets ([`body_in_rise`]).
 pub(super) fn bodies_clear(
     tree: &Tree,
     c: &Controller,
@@ -27,20 +22,41 @@ pub(super) fn bodies_clear(
             ),
         )
     };
+    match body_in_rise(tree, c, ground, load, [from, to], places_at, &|_| true)? {
+        Some(who) => Err(blocked(who)),
+        None => Ok(()),
+    }
+}
+
+/// The first body of those `counts` takes, on `ground` (or any other the crew's frame reaches), that the material of
+/// `load` would meet as its carry's node goes from `from` to `to` (on `ground`, µm), each body where it stands now: the
+/// same sweep a carry's every step is judged by ([`carry_room::Sweep`]). A body in a place is where `places_at` has it
+/// (#9097); one whose place is not known (its thing away on its own course, a place nothing gives a point for) is left
+/// out, as a step leaves it out. Any other whose place cannot be read in the crew's frame is taken to be in the way, as
+/// a step takes it.
+pub(super) fn body_in_rise(
+    tree: &Tree,
+    c: &Controller,
+    ground: Id,
+    load: &Load,
+    [from, to]: [(Vec3, Quat); 2],
+    places_at: &carry_room::PlacesAt,
+    counts: &dyn Fn(Id) -> bool,
+) -> R<Option<Id>> {
     let sweep = carry_room::Sweep::new(load, load.held()?, [from, to])
         .ok_or_else(|| refusal("carry-pose", "the load's rise cannot be read"))?;
     let still = |b: Id| Some([*c.body(b)?; 2]);
     for id in c.ids() {
-        if carry_room::place_unknown(c, places_at, id) {
+        if !counts(id) || carry_room::place_unknown(c, places_at, id) {
             continue;
         }
         let clear = carry_room::body_path(tree, ground, c, &still, id, Some(places_at))
             .is_some_and(|path| sweep.clear(path));
         if !clear {
-            return Err(blocked(id));
+            return Ok(Some(id));
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 #[cfg(test)]

@@ -138,6 +138,21 @@ fn a_build_stopped_on_its_approach_says_why() {
     waits("member-wait-approach", Some((Blocker::Approach, nowhere)));
 }
 
+/// #8143: a body that is no member stands over the loose part the build would take, where that part rises. The part is
+/// not taken up to hang there: with no other the build says within 10 s whose body it is, and takes the part when it
+/// has walked off; with another such part, one farther from the place, it takes that one while the body stands.
+#[test]
+fn a_part_a_body_stands_over_is_left_for_another_or_waited_for_by_name() {
+    let nowhere = Way {
+        from: Vec3::ZERO,
+        to: Vec3::ZERO,
+        other: Vec3::ZERO,
+    };
+    for tag in ["member-wait-pickup", "member-wait-pickup-other"] {
+        waits(tag, Some((Blocker::Pickup, nowhere)));
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Blocker {
     Thing,
@@ -145,6 +160,8 @@ enum Blocker {
     Fixed,
     Body,
     Approach,
+    /// A body over the loose part.
+    Pickup,
 }
 
 /// Where the carrier who walks the part in walked, in the same build with nothing in the way: from where it stood as
@@ -315,12 +332,23 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     *name = target + 1;
     at.orientation = Quat::from_yaw_mdeg(*yaw).unwrap();
     ops.push(joist);
+    // #8143: another such part 900 mm farther out.
+    let other = tag.ends_with("-other").then_some(target + 3);
+    if let Some(other) = other {
+        let mut joist = ground("mars:two_by_four", *dx, 1178 + 900);
+        let Op::Place { name, at, .. } = &mut joist else {
+            unreachable!()
+        };
+        *name = other;
+        at.orientation = Quat::from_yaw_mdeg(*yaw).unwrap();
+        ops.push(joist);
+    }
     // The thing, a metre by 1.2 m, its nearer face 150 mm from the carrier's way: clear of the part, which slides along
     // that way, and nearer than a body's radius. The body, 520 mm from it: clear of the part, within a body's room.
     let beside = blocked_by.map(|(b, way)| {
         way.beside(match b {
             Blocker::Thing | Blocker::Fixed => 750_000,
-            Blocker::Body | Blocker::Approach => 520_000,
+            Blocker::Body | Blocker::Approach | Blocker::Pickup => 520_000,
         })
     });
     eprintln!("{tag}: {blocked_by:?} beside {beside:?}");
@@ -381,6 +409,8 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         (Some(Blocker::Body), Some(at)) => at,
         // Where the crew's second carrier would come to stand with the part lifted.
         (Some(Blocker::Approach), _) => point(1_020_000, -850_000),
+        // Its feet 150 mm off the part's long axis.
+        (Some(Blocker::Pickup), _) => point(*dx * 1000, 1_328_000),
         // Clear of the crew's way, and near enough to come under the held part before the ten seconds are up.
         _ if refused => point(2_400_000, 2_600_000),
         _ => point(-10_000_000, -2_000_000),
@@ -416,6 +446,45 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         }
     };
     assert_eq!(looked(served_copy(&w).0.tree()), None);
+
+    if blocker == Some(Blocker::Pickup) {
+        let rests = || where_is(&w, stock).0 == Some(w.ground);
+        if let Some(other) = other {
+            seated_in(&w, parent, ids[&other], (site, target), tag);
+            assert!(rests(), "{tag}: the part under the body is left");
+            assert_eq!(body_at(&w, stranger), stood, "{tag}: the body is not moved");
+            return blocked_by.expect("a blocked build").1;
+        }
+        let from = world_tick(&w);
+        let said = loop {
+            let said = said_on(&w, parent);
+            if let Some(said) = said.clone().filter(|s| s.name == "member.part-blocked") {
+                break said;
+            }
+            assert!(
+                world_since(&w, from) < Duration::from_secs(10),
+                "{tag}: said within 10 s: {said:?}, the part at rest: {}",
+                rests()
+            );
+            pass(&w, Duration::from_millis(250));
+        };
+        let show = replica::world_model::show;
+        let words = format!(
+            "{} stands where {} would be lifted from",
+            show(stranger),
+            show(stock)
+        );
+        assert!(said.words.starts_with(&words), "{tag}: {said:?}");
+        for _ in 0..40 {
+            pass(&w, Duration::from_millis(250));
+            assert!(rests(), "{tag}: not taken up under the body");
+            assert_eq!(said_on(&w, parent).as_ref(), Some(&said), "{tag}");
+        }
+        assert_eq!(body_at(&w, stranger), stood, "{tag}: the body is not moved");
+        stranger_hand.walk_to(w.ground, point(-10_000_000, -2_000_000));
+        seated_in(&w, parent, stock, (site, target), tag);
+        return blocked_by.expect("a blocked build").1;
+    }
 
     let mut feet = bodies.map(|id| body_at(&w, id));
     let mut fit_from: Option<[Vec3; 4]> = None;
@@ -1302,7 +1371,7 @@ const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner"
   "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
 /// A later edit by the creator who staged the world (`place` used the first sequences).
-fn edit_more(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[Op]) {
+pub(super) fn edit_more(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[Op]) {
     let mut maker = connect_socket(socket);
     maker
         .set_read_timeout(Some(Duration::from_secs(60)))

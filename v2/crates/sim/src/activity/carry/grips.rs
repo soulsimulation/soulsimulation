@@ -109,9 +109,10 @@ pub fn stance_for(hold: &Hold, size: Size) -> Option<(Vec3, Vec3)> {
 /// in the part's own frame, and the point it faces: `said`, the entry's place for the end its hands are on (the left's
 /// at its - end), µm, as far along the part's x as `said`'s |x|, a body larger than standard as much farther out as it
 /// reaches more (as [`stance_for`] keeps its gap to the edge), and `said`'s |z| off the part's plane on `side`'s side
-/// (its sign; none is +). The world's build and its holding stance read this one rule. A Soul's client stands a seated
-/// part's holder there too (`carry.mjs`, `holdAt`), and follows for a part seated in nothing in #9114. None beyond a
-/// grip's reach of its hands.
+/// (its sign; none is +). The world's build and its holding stance read this one rule. A Soul's client walks a
+/// standing part's holder there too, seated or not (`carry.mjs`, `holdSpot`, #9114), but always to a standard body's
+/// place: no client is told its body's size, so it leaves out a larger body's extra reach. None beyond a grip's reach
+/// of its hands.
 pub fn stance_said(hold: &Hold, size: Size, said: Vec3, side: i64) -> Option<(Vec3, Vec3)> {
     let hand = hold.hands[0];
     let out = if hand.x < 0 { -1 } else { 1 };
