@@ -606,6 +606,9 @@ the part down and the words begin "place N is passed over until": the thing is m
 has passed when the reason names no thing. A member who joins also has the place
 tried again.
 
+`member.place-unreachable` with 4 = 1 says a body (5) stands on a builder's working place or in the way to it. The
+builders have nothing to do for it: the place is tried again once that body has moved, or a minute on.
+
 - **A place's `joins`**: `[{"to": <place>, "own": <join point>, "its": <join point>}]`, the joins its part makes: `to` is
   another place of the same plan, `own` this part's join point and `its` the other part's. Each pair is listed once, on
   the place whose kind declares the joining link (a beam lists its two frames). `its` is required toward a kind whose
