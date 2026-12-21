@@ -44,8 +44,9 @@ const LEAVE_MOST: i64 = 60_000_000 / TICK_US;
 enum Stock {
     /// Where the plan's fixture lists it.
     Listed,
-    /// Every piece 0.3 m off its listed point, each the next way round.
-    Off,
+    /// Every piece this many mm off its listed point, each the next way round; the first goes this many quarter turns
+    /// on from +x.
+    Off(i64, usize),
     /// Laid out from the plan by `tools/playtest/rack-bay/layout-stock.mjs`.
     FromPlan,
 }
@@ -112,8 +113,39 @@ fn variant_4_the_stock_is_laid_out_from_the_plan() {
 #[test]
 #[ignore = "gap: #9202"]
 fn variant_5_every_piece_lies_off_its_listed_point() {
-    let stock = Stock::Off;
+    let stock = Stock::Off(300, 0);
     run("stock 0.3 m off", "v5", Variant { stock, ..PLAIN });
+}
+
+/// Every piece 0.2 m off its listed point, in each of the four ways round: which piece lies nearer whose way differs
+/// with each. Before #9244 three of the four did not finish: two stopped at 3 of 13 places, one at 12.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_9_every_piece_lies_a_little_off_the_first_way_round() {
+    off("stock 0.2 m off", "v9a", 0);
+}
+
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_9_every_piece_lies_a_little_off_the_second_way_round() {
+    off("stock 0.2 m off, a quarter round", "v9b", 1);
+}
+
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_9_every_piece_lies_a_little_off_the_third_way_round() {
+    off("stock 0.2 m off, half round", "v9c", 2);
+}
+
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_9_every_piece_lies_a_little_off_the_fourth_way_round() {
+    off("stock 0.2 m off, three quarters round", "v9d", 3);
+}
+
+fn off(name: &'static str, tag: &str, turns: usize) {
+    let stock = Stock::Off(200, turns);
+    run(name, tag, Variant { stock, ..PLAIN });
 }
 
 #[test]
@@ -391,9 +423,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         Stock::FromPlan => from_plan(&root, &plan_file, &people),
         _ => staging(slots, &root, n == 13),
     };
-    if v.stock == Stock::Off {
+    if let Stock::Off(by, turns) = v.stock {
         for (k, r) in rows.iter_mut().enumerate() {
-            let (dx, dz) = [(300, 0), (0, 300), (-300, 0), (0, -300)][k % 4];
+            let (dx, dz) = [(by, 0), (0, by), (-by, 0), (0, -by)][(k + turns) % 4];
             (r.1, r.2) = (r.1 + dx, r.2 + dz);
         }
     }
