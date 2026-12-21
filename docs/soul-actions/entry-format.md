@@ -619,6 +619,11 @@ the part down and the words begin "place N is passed over until": the thing is m
 has passed when the reason names no thing. A member who joins also has the place
 tried again.
 
+A part the world itself sets down on the way, before any put, counts too, whichever crew carried it. The second time for
+the same place, the place is passed over as above under the name of that set-down: `souls:carry-blocked` with the thing
+its load met (4 = 0, 6) when one is known, or `souls:carriers-apart`. It is tried again when that thing is moved, a
+member joins or a minute has passed.
+
 `member.place-unreachable` with 4 = 1 says a body (5) stands or sits on a builder's working place, or stands in the way
 to it. The builders have nothing to do for it: the place is tried again once that body has moved, or a minute on. Where
 the ground leads nowhere (a wall, a chair or a box there), it is tried again once that ground has changed or a member

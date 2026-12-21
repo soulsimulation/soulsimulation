@@ -1530,6 +1530,135 @@ fn building(
     }
 }
 
+/// #9202, on a build that is no rack: a rail lies 4 m from its place with a row of posts between, too close for the
+/// rail and wide enough for its carriers, so each time it is taken up the world soon sets it down. From the second
+/// time on the build says why within ten seconds, naming a post, with its other rail in. Once the posts are gone it is
+/// finished with the joins it had.
+#[test]
+fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
+    let file = "carpentry/shade_site.json";
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let plan = pinned(
+        &kinds.join(file),
+        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+    );
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let posts = std::cell::RefCell::new(Vec::new());
+    let post = |entries: &Path| std::fs::write(entries.join("yard_post.json"), POST).unwrap();
+    let b = building(
+        "set-down-twice",
+        (file, slots),
+        post,
+        None,
+        |w, stock, _, edit| {
+            let (_, rules) = served_copy(w);
+            let site = |dx: i64, dz: i64| {
+                let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+                ((x + dx) * 1000, (z + dz) * 1000)
+            };
+            let mut ops: Vec<Op> = (-6..=6)
+                .map(|k| on_ground(w, &rules, "yard:post", site(-2_600, k * 1_000)))
+                .collect();
+            for (n, op) in (1..).zip(&mut ops) {
+                if let Op::Place { name, .. } = op {
+                    *name = n;
+                }
+            }
+            edit(&ops);
+            let (x, z) = site(-4_000, 0);
+            let rail = stock["rail_l"];
+            let live = served_copy(w).0;
+            let tree = live.tree();
+            let turn = tree
+                .node(tree.handle(rail).unwrap())
+                .unwrap()
+                .place()
+                .unwrap();
+            edit(&[Op::Move {
+                node: Ref::Node(rail),
+                at: Spot {
+                    slot: None,
+                    position: Vec3::new(x, 0, z),
+                    orientation: turn.orientation,
+                    support: Support::Surface {
+                        surface: w.ground,
+                        height: 0,
+                    },
+                },
+            }]);
+            let nodes = live.tree().to_state().nodes;
+            let post = |n: &replica::effects::NodeState| n.kind.as_str().starts_with("yard:post@");
+            posts.replace(
+                nodes
+                    .iter()
+                    .filter(|(_, n)| post(n))
+                    .map(|(id, _)| *id)
+                    .collect(),
+            );
+        },
+    );
+    let posts = posts.into_inner();
+    assert_eq!(posts.len(), 13, "SETUP: the row stands");
+    let (w, parent) = (&b.w, b.parent);
+    let filled = |k: u64| in_slot(served_copy(w).0.tree(), b.site, k).is_some();
+    let all = 1..=slots.len() as u64;
+    // Each time the world itself set a part down on its way.
+    let fallen = || -> Vec<i64> {
+        logged_all(w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| {
+                let v = e.events.iter().flatten();
+                v.map(|v| (v.name.as_str() == "souls:carry-set-down", e.envelope.at))
+            })
+            .filter_map(|(down, at)| down.then_some(at))
+            .collect()
+    };
+    let said = || -> Vec<(i64, Wait)> {
+        let all = waits_since(w, 0, parent).into_iter();
+        all.filter(|(_, s)| s.name == "souls:carry-blocked")
+            .collect()
+    };
+    let from = world_tick(w);
+    let until = |what: &str, secs: u64, done: &dyn Fn() -> bool| {
+        while !done() {
+            assert!(
+                world_since(w, from) < Duration::from_secs(secs),
+                "{what}: set down at {:?}, said {:?}, now {:?}",
+                fallen(),
+                said(),
+                said_on(w, parent)
+            );
+            pass(w, Duration::from_millis(500));
+        }
+    };
+    until("the cause is said", 180, &|| !said().is_empty());
+    let (fell, (at, why)) = (fallen(), said().remove(0));
+    eprintln!("set down at {fell:?}; at {at}: {why:?}");
+    let second = *fell.get(1).expect("not said before the second time");
+    assert!(
+        (second..=second + 10_000_000).contains(&at),
+        "{at} for {fell:?}"
+    );
+    assert_eq!(why.tested, Some(0), "{why:?}");
+    assert!(why.thing.is_some_and(|t| posts.contains(&t)), "{why:?}");
+    // Either rail fits either place: the one within the posts goes in, and its place is not the one named.
+    until("the other places that can be filled are", 300, &|| {
+        all.clone().filter(|k| filled(*k)).count() == slots.len() - 2
+    });
+    let short: Vec<u64> = all.clone().filter(|k| !filled(*k)).collect();
+    let named = format!("place {} is passed over until ", short[0]);
+    assert!(why.words.starts_with(&named), "{short:?} for {why:?}");
+    let gone: Vec<Op> = posts
+        .iter()
+        .map(|p| Op::Remove {
+            node: Ref::Node(*p),
+        })
+        .collect();
+    edit_more(w, &b.socket, b.author, &gone);
+    until("the build is finished", 600, &|| all.clone().all(&filled));
+}
+
 /// The stool in the world, if there is one.
 fn stool_in(w: &Seeded) -> Option<Id> {
     let nodes = served_copy(w).0.tree().to_state().nodes;
