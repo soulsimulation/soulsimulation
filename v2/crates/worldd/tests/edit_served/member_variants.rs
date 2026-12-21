@@ -70,6 +70,8 @@ struct Variant {
     /// A Soul that never joins waits at the first point (mm from the plan). Once a crew has lifted this part, it walks
     /// to the second, into that crew's way, stays there for a minute and goes (#9242).
     walks_in: Option<(&'static str, [(i64, i64); 2])>,
+    /// One piece of the stock lies here (mm from the plan), not where the plan's fixture lists it.
+    lies: Option<(&'static str, (i64, i64))>,
     /// A Soul that never joins stands where a carrier must. It moves off once the world has said for 15 s why it waits.
     bystander: bool,
 }
@@ -83,6 +85,7 @@ const PLAIN: Variant = Variant {
     change: false,
     stranger: None,
     walks_in: None,
+    lies: None,
     bystander: false,
 };
 
@@ -162,13 +165,14 @@ fn variant_11_somebody_walks_into_a_crews_way_for_a_minute() {
     run("somebody walks into the way", "v11", v);
 }
 
-/// #9242 on a plan that is no rack: the same as the four carry the shade's cloth.
+/// #9242 on a plan that is no rack: the same as the four carry the shade's cloth, which lies 6 m from its place.
 #[test]
 #[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_shade_somebody_walks_into_the_cloths_way_for_a_minute() {
     let v = Variant {
         plan: SHADE,
-        walks_in: Some(("cloth", [(0, 4_000), (0, 0)])),
+        walks_in: Some(("cloth", [(4_000, 3_000), (0, 3_000)])),
+        lies: Some(("cloth", (0, 6_000))),
         ..PLAIN
     };
     run("the shade, somebody in the way", "vs11", v);
@@ -242,7 +246,13 @@ struct InWay {
 
 impl InWay {
     fn faults(of: Option<&InWay>) -> Vec<String> {
-        let Some(InWay { since: Some(since), named, down, .. }) = of else {
+        let Some(InWay {
+            since: Some(since),
+            named,
+            down,
+            ..
+        }) = of
+        else {
             return vec!["nobody came to stand in a crew's way".into()];
         };
         let s = |ticks: i64| ticks * TICK_US / 1_000_000;
@@ -250,7 +260,10 @@ impl InWay {
         // The world counts from when the crew came no nearer, which may be a little after somebody stood there.
         match named {
             Some(t) if s(t - since) <= 12 => {}
-            said => out.push(format!("who stands in the way was said {:?} s after", said.map(|t| s(t - since)))),
+            said => out.push(format!(
+                "who stands in the way was said {:?} s after",
+                said.map(|t| s(t - since))
+            )),
         }
         match down {
             Some((t, _)) if s(t - since) <= 45 => {}
@@ -499,6 +512,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             let (dx, dz) = [(300, 0), (0, 300), (-300, 0), (0, -300)][k % 4];
             (r.1, r.2) = (r.1 + dx, r.2 + dz);
         }
+    }
+    if let Some((part, (dx, dz))) = v.lies {
+        let r = rows.iter_mut().find(|r| r.0 == part).expect("the piece");
+        (r.1, r.2) = (dx, dz);
     }
     assert_eq!(rows.iter().map(|r| &r.0).collect::<BTreeSet<_>>().len(), n);
     eprintln!("{name}: stock {rows:?}");
