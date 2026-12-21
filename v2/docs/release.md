@@ -25,12 +25,13 @@ that tree (`cargo check`).
 `scrub-guard` and `gitleaks` must still pass at the head (the queue runs them).
 
 <!-- release-checks -->
-- `v2-rust`: one of the eight CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
+- `v2-rust`: one of the nine CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
 - `v2-sim`: another of those legs
 - `v2-worldd`: another of those legs
 - `v2-worldd-long`: another of those legs (worldd's long test files, ci.sh `WORLDD_LONG`)
 - `v2-worldd-slow`: another of those legs (worldd's slow test files, ci.sh `WORLDD_SLOW`)
-- `v2-worldd-edit`: another of those legs (worldd's tests/edit_served.rs)
+- `v2-worldd-edit-0`: another of those legs (one half of worldd's tests/edit_served.rs)
+- `v2-worldd-edit-1`: another of those legs (the other half)
 - `v2-wasm`: another of those legs
 - `v2-client`: another of those legs
 - `ci-ok`: the light set of every change (build and types, bundle, smoke, affected tests)

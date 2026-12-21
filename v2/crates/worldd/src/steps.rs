@@ -8,6 +8,9 @@ const SETTLING_SAID: Micros = 5_000_000;
 /// How long the leader of a crew that has lifted its part may come no nearer the place it walks to before its build
 /// says so, µs of world time (#9201): the walk goes on, and the build says why it waits.
 pub(super) const LED_SAID: Micros = 10_000_000;
+/// How far past touching a body that held a crew's walk up stands from each of its carriers when the way counts as
+/// clear of it and the walk is asked again, µm (#9201).
+const HELD_CLEAR: i64 = 300_000;
 /// How long before the world gives that walk up, sets the part down and passes its place over (#9201): two of a
 /// walk's own limits without progress (15 s each), so a crowd that passes, or one body that steps aside when told,
 /// has had a whole second try; the place walker's own retries would hold the part up for 90 s.
@@ -837,7 +840,8 @@ impl Engine {
                         let next = match next {
                             Ok(next) => next,
                             Err(r) => {
-                                let off = self.member_under_clearance(&tree, b, a, r, &mut free)?;
+                                let off =
+                                    self.member_under_clearance(&tree, b, (a, now), r, &mut free)?;
                                 return Ok((None, off));
                             }
                         };
@@ -1146,7 +1150,7 @@ impl Engine {
         &self,
         tree: &Tree,
         b: &crate::bodies::Bodies,
-        crew: Id,
+        (crew, now): (Id, Micros),
         why: Refusal,
         free: &mut [&Member],
     ) -> R<Stations> {
@@ -1164,7 +1168,13 @@ impl Engine {
         let h = stands_on(tree, c, k.ground, h.body)?;
         let outline = k.landing(f, h)?;
         let holders: Vec<Id> = hands.iter().map(|m| m.body).collect();
-        let there = under(c, tree, (k.ground, (f.y + h.y) / 2), &outline, &holders);
+        let points = self.slot_points();
+        let places = carry_room::PlacesNow {
+            points: &*points,
+            now,
+        };
+        let on = (k.ground, (f.y + h.y) / 2);
+        let there = under(c, tree, on, &outline, &holders, places);
         for i in 0..free.len() {
             let m = free[i];
             let idle = there.contains(&m.body)
@@ -4328,7 +4338,34 @@ impl Engine {
             }
             match self.build_waits.get(&crew) {
                 Some(BuildWait::Held(join, at, r)) if *join == m.intent => {
-                    given_up = Some((*at, r.clone()));
+                    // Held up by a body that is not of the crew, the crew holds: such a body may go by. The way clear
+                    // of it, the walk is asked again; after [`LED_SAID`] it is given up as any other. Held up by what
+                    // does not leave by itself (a seated part, the ground, one of the crew), it is given up at once.
+                    let by = self.held_by.get(&crew).copied().and_then(|(id, since)| {
+                        Some((id, c.body(id)?.pose.position, since.unwrap_or(now)))
+                    });
+                    let clear = |(id, at): (Id, Vec3)| {
+                        hands.iter().all(|h| {
+                            c.body(h.body).is_none_or(|p| {
+                                apart(p.pose.position, at)
+                                    > (class_radius(c, h.body) + class_radius(c, id)) * 1000
+                                        + HELD_CLEAR
+                            })
+                        })
+                    };
+                    match by {
+                        Some((id, p, _)) if clear((id, p)) => {
+                            self.held_by.remove(&crew);
+                            self.build_waits.remove(&crew);
+                        }
+                        Some((id, _, since)) if now - since < LED_SAID => {
+                            self.held_by.insert(crew, (id, Some(since)));
+                        }
+                        _ => {
+                            self.held_by.remove(&crew);
+                            given_up = Some((*at, r.clone()));
+                        }
+                    }
                 }
                 Some(BuildWait::Off {
                     join,

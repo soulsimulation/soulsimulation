@@ -1,0 +1,36 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-21 #9188 a medium body stands at the foot of a house's and a hall's stair. Two new immutable revisions, core-house@5 and core-hall@5 (families/stair-foot.family.ts), each its revision before with make.args.stairFoot 0.94: a flight that left 0.9 m of floor at its foot is 40 mm shorter from its foot end. Walls, doors, rooms and furniture are the revision before's; the hash and the K=2 random samples change with the revision. The findings are gallery triangles alone: the widest house's is the count pinned for core-house@4, and the other two are of random samples.",
+  "findings": [
+    {
+      "def": "core-hall@5",
+      "hash": "6137d44f643737ec842bcaada7d5be2e064192f5d4077d26746dd458267afe6f",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6146 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-house@5",
+      "hash": "9bd4aeef8a4da46bddb84583af6822c3fb5edb05bec0ddf6059687fd3ae42161",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6172 > 6000",
+      "fields": [
+        "params.w.max"
+      ]
+    },
+    {
+      "def": "core-house@5",
+      "hash": "9bd4aeef8a4da46bddb84583af6822c3fb5edb05bec0ddf6059687fd3ae42161",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "6968 > 6000",
+      "fields": [
+        "random[0]"
+      ]
+    }
+  ]
+}
