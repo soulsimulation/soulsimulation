@@ -5031,11 +5031,18 @@ impl<'a> View<'a> {
     /// answer as testing every link of every building, as a link with no end on `node` is in no passage there (#8943).
     /// No building is skipped by its box on the open ground, as [`in_passage`] with no boxes skips none.
     pub fn in_passage(&self, node: Id, p: Vec3) -> bool {
+        self.in_passage_by(node, p, 0)
+    }
+
+    /// [`View::in_passage`], and `more` µm farther from each link's ends (#9251: the ground where those who wait for it
+    /// stand).
+    pub fn in_passage_by(&self, node: Id, p: Vec3, more: i64) -> bool {
+        let clears = (CLEARS.0 + more, CLEARS.1);
         let links = self.passages.on.get(&node).map_or(&[][..], |v| &v[..]);
         links.iter().any(|&(bi, li)| {
             let b = &self.buildings[bi as usize];
             let l = &b.links[li as usize];
-            link_passage(b, l, self.ground, node, p, None, false, CLEARS) != Lies::Clear
+            link_passage(b, l, self.ground, node, p, None, false, clears) != Lies::Clear
         })
     }
 
