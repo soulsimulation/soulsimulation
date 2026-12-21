@@ -1245,7 +1245,7 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
 }
 
 /// Where crew node `node`'s motion samples put it, in order (its set-in track and way back write one a tick).
-fn node_samples(w: &Seeded, node: Id) -> Vec<Vec3> {
+pub(super) fn node_samples(w: &Seeded, node: Id) -> Vec<Vec3> {
     use replica::effects::{Body, Change};
     logged(w)
         .iter()

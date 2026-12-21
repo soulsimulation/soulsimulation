@@ -3899,6 +3899,8 @@ impl Engine {
                     let installed_at = |t: &Tree| {
                         material
                             .get_or_init(|| {
+                                // The part is in its crew's hands, so no box of it is installed: nothing
+                                // is left out (the crew's own id names no part).
                                 installed(t, loads, ground, activity)
                                     .map(|(fx, parts)| (fx.seen_from(floor).into_owned(), parts))
                             })
@@ -4331,7 +4333,7 @@ impl Engine {
                     hands_free(c, &tree, &self.rules, part, needs(&check.carriers))?;
                     // #8511: a seated part leaves its place on a way clear of installed material, or stays seated.
                     self.ways_out.remove(&activity);
-                    let mut off_middle = false;
+                    let (mut off_middle, mut planned_out) = (false, None);
                     if a.verb == Verb::Unseat
                         && let Some(l) = admitted.as_ref()
                     {
@@ -4351,7 +4353,7 @@ impl Engine {
                         off_middle = way.held;
                         if let (true, Some((node, slot))) = (way.legs.len() > 1, from) {
                             let frame = replica::pose::Frame { node, slot };
-                            self.ways_out.insert(activity, (frame, way.legs, reach));
+                            planned_out = Some((frame, way.legs, reach));
                         }
                     }
                     let mut taken = asm.take(
@@ -4370,6 +4372,10 @@ impl Engine {
                     )?;
                     // #8511: its way to its carriers' middle is blocked and they reach it over where it sat: held there.
                     taken.held |= off_middle;
+                    // The take is written: its planned track is kept for the commit ([`Engine::ways_out`]).
+                    if let Some(way) = planned_out {
+                        self.ways_out.insert(activity, way);
+                    }
                     // Both ends were free of any track ([`crate::assembly::unseat_ends`]): each is carried on its walk now.
                     for w in &out {
                         if let Err(r) =
