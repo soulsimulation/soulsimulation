@@ -14,6 +14,7 @@ struct Yard {
     hands: Vec<Hand>,
     /// Each beam, and where it lay before the build.
     beams: Vec<(String, Id, Vec3)>,
+    joists: Vec<Id>,
     bodies: Vec<Id>,
     apart: Id,
     /// The creator of the yard, and the number of its next edit.
@@ -230,6 +231,7 @@ impl Yard {
             _s: s,
             hands,
             beams,
+            joists: named("joist").into_iter().map(|(_, id, _)| id).collect(),
             bodies,
             apart,
             author,
@@ -540,9 +542,8 @@ fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_c
         a.y0 >= b.y1 || b.y0 >= a.y1 || !sim::activity::carry::overlap(&a.ring, &b.ring),
         "the released beam crosses the pile"
     );
-    // #9306: the only raised support at this pile is the axis-aligned block.
-    // Mere contact with one end leaves the beam's centre over air.
-    if a.y0 != 0 {
+    // #9306: above the crossing beam, end contact alone does not support the middle.
+    if sim::activity::carry::overlap(&a.ring, &b.ring) {
         assert_eq!(a.y0, b.y1);
         for axis in 0..2 {
             let middle = a.ring[0][axis].midpoint(a.ring[2][axis]);
@@ -552,6 +553,44 @@ fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_c
                 "axis {axis}: beam middle {middle} outside support {extent:?}"
             );
         }
+    } else if a.y0 != 0 {
+        // A sideways move clear of that beam can reach the joists. Require actual
+        // contact rectangles on both sides of the centre, at least a metre out.
+        let t = copy.tree();
+        let x = a.ring[0][0].midpoint(a.ring[2][0]);
+        let z = a.ring[0][1].midpoint(a.ring[2][1]);
+        let mut supported = [false; 2];
+        for id in &y.joists {
+            let n = t.node(t.handle(*id).unwrap()).unwrap();
+            assert_eq!(n.parent(), Some(y.w.ground));
+            let at = n.place().unwrap();
+            for j in replica::kinds::solid::now(n.fields(), at.position, at.orientation).unwrap() {
+                if !sim::activity::carry::overlap(&a.ring, &j.ring) {
+                    continue;
+                }
+                println!(
+                    "after leave joist {} {:?} heights {}..{}",
+                    show(*id),
+                    j.ring,
+                    j.y0,
+                    j.y1
+                );
+                assert_eq!(j.y0, 0);
+                assert_eq!(j.y1, a.y0);
+                let centre = j.ring[0][1].midpoint(j.ring[2][1]);
+                if (centre - z).abs() >= 1_000_000 {
+                    for dx in [-5_000, 5_000] {
+                        for dz in [-5_000, 5_000] {
+                            let point = [x + dx, centre + dz];
+                            assert!(sim::ground::scene::within(&a.ring, point, 0));
+                            assert!(sim::ground::scene::within(&j.ring, point, 0));
+                        }
+                    }
+                    supported[usize::from(centre > z)] = true;
+                }
+            }
+        }
+        assert_eq!(supported, [true; 2], "the joists bear both ends");
     }
 }
 

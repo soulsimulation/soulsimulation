@@ -3150,9 +3150,9 @@ impl Engine {
                     .and_then(|s| s.get(usize::try_from(slot.checked_sub(1)?).ok()?))
                     .is_some_and(|(_, entry)| entry.get("approach_mdeg").is_none());
             let ends = if interchangeable {
-                let seat = crate::assembly::slot_turn(&asm.slot_turns, pk, slot)?;
+                let turn = crate::assembly::slot_turn(&asm.slot_turns, pk, slot)?;
                 let part = sim::ground::scene::xform_to(tree, ph, plan_h).map_err(|_| unread())?;
-                holder_ends(interchangeable, seat, part.rot)
+                holder_ends(interchangeable, turn, part.rot)
             } else {
                 [-1, 1]
             };
