@@ -1030,8 +1030,31 @@ impl Load {
             .iter()
             .map(|(_, at)| (along_of(*at), side_of(*at)))
             .collect();
-        for ((who, at), k) in sides.iter().zip(pair_sides_across(&own_at, &stood)) {
-            let Some(k) = k else { continue };
+        let paired = pair_sides_across(&own_at, &stood);
+        for ((who, at), k) in sides.iter().zip(paired.iter().copied()) {
+            // A side with no grip on the side it stands while one is free on the other holds nothing where it is:
+            // refused, with the place beside the free grip (a load with fewer grips than sides was refused above).
+            let Some(k) = k else {
+                let Some(free) = (0..own.len()).find(|j| !paired.contains(&Some(*j))) else {
+                    continue;
+                };
+                let sign = if own_at[free].1 < 0 { -1 } else { 1 };
+                let off = sign * (self.half_width + SIDE_REACH);
+                let to = Load::stand_at(middle, a, [own[free], off]);
+                return Err(NoLift::OffGrip(OffGrip {
+                    name: "carry-grip-out-of-reach",
+                    words: format!(
+                        "the side carrier {} has no grip on the side of the load it stands on: each grip there is \
+                         another carrier's; {} on its other side is free, held from ({}, {}) mm",
+                        replica::world_model::show(*who),
+                        Load::grip_name(names, free + 1),
+                        to[0] / 1000,
+                        to[1] / 1000,
+                    ),
+                    who: Holder::Side(*who),
+                    to,
+                }));
+            };
             let along = own[k];
             let u = scale(a, self.hold_along(along), l);
             let grip = [middle[0] + u[0], middle[1] + u[1]];

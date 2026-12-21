@@ -565,7 +565,7 @@ pub fn assign(
     let across = |p: Vec3| -> R<i64> { Ok(held.1.rotate(p).map_err(pose_refusal)?.z + held.0.z) };
     let along: Vec<(i64, i64)> = inner
         .iter()
-        .map(|g| Ok((x(g.at)?, across(g.at)?)))
+        .map(|g| Ok((x(g.at)?, across(g.at)? - across(load.middle)?)))
         .collect::<R<_>>()?;
     let stood: Vec<(i64, i64)> = sides.iter().map(|(_, p)| (p[0], p[1])).collect();
     for ((body, place), k) in sides.iter().zip(super::pair_sides_across(&along, &stood)) {
@@ -670,6 +670,50 @@ mod tests {
                     hold.grip
                 );
             }
+            // Where the world stands its sides (`Load::side_places`), the lift's own check pairs them the same way
+            // and finds each within reach of its grip.
+            let stood: Vec<(Id, [i64; 2])> = load
+                .side_places()
+                .into_iter()
+                .enumerate()
+                .map(|(k, p)| (id(k as u64 + 3), p))
+                .collect();
+            let [b, f] = load.places();
+            let axis = Some([load.half_length, 0]);
+            let lift = load.check_sides(6, [f, 0], [b, 0], [0, 0], axis, &stood, &g);
+            assert!(lift.is_ok(), "{lift:?}");
+            let h = assign(&g, &load, held, id(1), id(2), &stood).unwrap();
+            for (body, place) in stood {
+                let hold = h.iter().find(|h| h.body == body).expect("it holds");
+                assert_eq!(carry(hold.at).1 > 0, place[1] > 0, "{}", hold.grip);
+            }
+            // Three sides on one edge, which has two grips: the one left with none is refused at the lift and told
+            // the place beside a free grip on the other edge. It is not let through to walk along holding nothing.
+            let off = load.half_width + crate::activity::carry::SIDE_REACH;
+            let edge: Vec<(Id, [i64; 2])> = [-500_000, 0, 500_000]
+                .into_iter()
+                .enumerate()
+                .map(|(k, x)| (id(k as u64 + 3), [x, off]))
+                .collect();
+            let no = load
+                .side_grips(5, [f, 0], [b, 0], [0, 0], axis, &edge, &g)
+                .unwrap_err();
+            let crate::activity::carry::NoLift::OffGrip(no) = no else {
+                panic!("a fact beside the words: {no:?}")
+            };
+            assert_eq!(no.name, "carry-grip-out-of-reach");
+            assert_eq!(
+                no.who,
+                crate::activity::carry::Holder::Side(id(4)),
+                "{}",
+                no.words
+            );
+            assert_eq!(
+                no.to[1], -off,
+                "beside a free grip on the other edge: {}",
+                no.words
+            );
+            assert_eq!(no.to[0].abs(), 500_000, "{}", no.words);
         }
     }
 
