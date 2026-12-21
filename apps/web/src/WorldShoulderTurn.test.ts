@@ -75,6 +75,19 @@ test('nobody else is turned: one who stands, whose hand or load is another\'s, o
   for (let i = 0; i < 30; i++) {life.apply(souls, DT); assert.equal(yawOf(o.torso), 0); life.restore();}
 });
 
+test('one that inches past, slower than a walk is drawn, stays turned; one that stops beside somebody turns back', () => {
+  const b = body(), life = new WorldShoulderTurn(), other = soul('o', [0, 0, .25]);
+  const step = (x: number, activity: string) => draw(life, b, [soul('w', [x, 0, 0], {root: b.root, activity}), other], 1);
+  // as the world let one through a gate: it walks up, then 4 cm each half second, standing between
+  let x = -.3; for (; x < -.12; x += .02) step(x, 'walk');
+  for (let i = 1; i <= 150; i++) {if (i % 30 === 0) x += .04; const yaw = step(x, 'idle'); if (i > 30) assert.ok(yaw > .5, `frame ${i}: ${yaw}`);}
+  let yaw = 0; for (let i = 0; i < 180; i++) yaw = step(x, 'idle');
+  near(yaw, 0, .001, 'stopped for three seconds');
+  // one who never walked is not turned by being moved a little
+  const c = body(), still = new WorldShoulderTurn();
+  for (let i = 0; i < 60; i++) assert.equal(draw(still, c, [soul('w', [i * .003, 0, 0], {root: c.root}), other], 1), 0);
+});
+
 test('between two, a walker turns to the nearest and keeps to it while they are alike', () => {
   const b = body(), life = new WorldShoulderTurn(); let last: number | null = null;
   for (let i = 0; i < 120; i++) {

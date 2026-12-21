@@ -69,9 +69,11 @@ export default async function steps(page, { mark }) {
   await page.waitForTimeout(800);
   // round to the south side and higher: the walkers come toward the camera, their shoulders seen from above
   await page.mouse.down(); await page.mouse.move(x + 330, y + 70, { steps: 20 }); await page.mouse.up();
+  await page.waitForTimeout(600);
+  for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, -120); await page.waitForTimeout(120); }
   await page.waitForTimeout(1200);
   mark('Nell stands in the gate');
-  for (const [name, to] of [...SOUTH, ...NORTH]) { mark(`${name} walks past her`); await pass(name, to); await page.waitForTimeout(400); }
+  for (const [name, to] of SOUTH) { mark(`${name} walks past her`); await pass(name, to); await page.waitForTimeout(400); }
   await page.waitForTimeout(1000);
   close();
 }

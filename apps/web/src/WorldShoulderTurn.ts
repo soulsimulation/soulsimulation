@@ -28,6 +28,9 @@ const KEEP = .05;
 /** Bodies further apart in height than this (m) are on different floors. */
 const FLOOR = .75;
 const WALKING = /^(walk|run|jog)/;
+/** The world lets a body through a squeeze by inches, slower than the page draws as a walk. So one that came walking is
+ *  still on its way while it gets this far (m) within this long (s); one that has stopped turns back. */
+const INCH = .02, INCHING = 1.5;
 
 /** How far to turn, from 0 at the sum of the two radii or more to 1 at `FULL_AT` of it. */
 export const squeezeOf = (distance: number, radii: number) => Math.max(0, Math.min(1, (1 - distance / radii) / (1 - FULL_AT)));
@@ -38,6 +41,8 @@ type Drawn = {turn: number; arms: number; by: string | null};
 export class WorldShoulderTurn {
   private bones = new WeakMap<THREE.Object3D, Bones>();
   private drawn = new Map<string, Drawn>();
+  /** Who is on its way: where it last got to, and how long it may still stand there. */
+  private going = new Map<string, {x: number; z: number; left: number}>();
   private saved: {o: THREE.Object3D; q: THREE.Quaternion}[] = [];
   private readonly from = new THREE.Vector3(); private readonly to = new THREE.Vector3(); private readonly axis = new THREE.Vector3(); private readonly dir = new THREE.Vector3();
   private find(root: THREE.Object3D): Bones {
@@ -55,20 +60,26 @@ export class WorldShoulderTurn {
     to.normalize(); const axis = this.axis.crossVectors(to, this.dir), s = axis.length(); if (s < 1e-5) return;
     this.saved.push({o: bone, q: bone.quaternion.clone()}); turn(bone, axis.divideScalar(s), Math.atan2(s, to.dot(this.dir)) * k);
   }
+  private onItsWay(s: ShoulderSoul, dt: number): boolean {
+    const g = this.going.get(s.id), x = s.p[0], z = s.p[2];
+    if (WALKING.test(s.activity) || (g && Math.hypot(x - g.x, z - g.z) >= INCH)) {this.going.set(s.id, {x, z, left: INCHING}); return true;}
+    if (!g) return false;
+    if ((g.left -= dt) > 0) return true;
+    this.going.delete(s.id); return false;
+  }
   /** Call once per frame after people are posed (and after idle life), before the draw. */
   apply(souls: readonly ShoulderSoul[], dt: number) {
-    const turns = (s: ShoulderSoul) => !!s.root && !s.offscreen && !s.owned && WALKING.test(s.activity);
     // Bodies by the square they stand in, a square as wide as the widest pair here: only the nine around a walker are read.
-    let widest = 0, walkers = false;
-    for (const s of souls) {widest = Math.max(widest, radiusOf(s)); walkers ||= turns(s);}
+    let widest = 0; const walkers = new Set<ShoulderSoul>();
+    for (const s of souls) {widest = Math.max(widest, radiusOf(s)); if (this.onItsWay(s, dt) && s.root && !s.offscreen && !s.owned) walkers.add(s);}
     const squares = new Map<string, ShoulderSoul[]>(), cell = 2 * widest;
-    if (walkers) for (const s of souls) {
+    if (walkers.size) for (const s of souls) {
       const k = `${Math.floor(s.p[0] / cell)},${Math.floor(s.p[2] / cell)}`, in_ = squares.get(k);
       if (in_) in_.push(s); else squares.set(k, [s]);
     }
     const ease = 1 - Math.exp(-Math.max(0, Math.min(.1, dt)) / EASE);
     for (const s of souls) {
-      const was = this.drawn.get(s.id), walks = turns(s);
+      const was = this.drawn.get(s.id), walks = walkers.has(s);
       if (!s.root || s.offscreen || (!walks && !was)) {this.drawn.delete(s.id); continue;}
       let near: ShoulderSoul | null = null, least = Infinity, depth = 0;
       if (walks) {
@@ -98,5 +109,5 @@ export class WorldShoulderTurn {
   }
   /** Undo this frame's turns (call right after the draw, before idle life's restore). */
   restore() {for (let i = this.saved.length - 1; i >= 0; i--) {const {o, q} = this.saved[i]; o.quaternion.copy(q);} this.saved.length = 0;}
-  forget(ids: ReadonlySet<string>) {for (const id of this.drawn.keys()) if (!ids.has(id)) this.drawn.delete(id);}
+  forget(ids: ReadonlySet<string>) {for (const m of [this.drawn, this.going]) for (const id of m.keys()) if (!ids.has(id)) m.delete(id);}
 }
