@@ -2204,6 +2204,14 @@ impl Crew<'_> {
     }
 }
 
+/// A put just admitted that lays its part down loose, straight and as level as it is held (#9261): the part, its
+/// carriers' walks and the crew's node at each end.
+pub(crate) struct LaidLoose {
+    pub(crate) part: Id,
+    pub(crate) walks: Vec<Walk>,
+    pub(crate) nodes: [(Vec3, Quat); 2],
+}
+
 impl Setting {
     /// A track as it is when it starts, straight from `start` to `end`, each a pose of the crew's node and when it is
     /// there: nothing of it refused, stopped or paused, nobody walking. Whoever makes one writes only what differs, so
@@ -5279,14 +5287,18 @@ impl Assembly {
 
     /// The part, the walks and the crew's node at each end of a put just admitted that lays crew `activity`'s part down
     /// loose, straight and as level as it is held (#9261); None for any other.
-    pub(crate) fn laid_loose(&self, activity: Id) -> Option<(Id, Vec<Walk>, [(Vec3, Quat); 2])> {
+    pub(crate) fn laid_loose(&self, activity: Id) -> Option<LaidLoose> {
         let s = self.setting.get(&activity)?;
         let up = |q: Quat| q.rotate(Vec3::new(0, 1_000_000, 0)).ok();
         let (a, b) = (up(s.start.1)?, up(s.end.1)?);
         // A thousandth: what rounding leaves of a turn about the upright.
         let level = dist(a, b) <= 1_000;
         (s.to_surface() && s.via.is_none() && s.asides.is_empty() && level)
-            .then(|| (s.part, s.walks.clone(), [s.start, s.end]))
+            .then(|| LaidLoose {
+                part: s.part,
+                walks: s.walks.clone(),
+                nodes: [s.start, s.end],
+            })
     }
 
     /// #9261: crew `activity`'s put, just admitted, first takes `walks` in `span` µs from `now`, its carriers' steps back

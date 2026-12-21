@@ -5079,7 +5079,8 @@ impl Engine {
                     );
                     // #9261: a part laid down loose lands on no carrier's feet: those it would steps back first.
                     let mut walks = walks;
-                    if let Some((part, to_places, [start, end])) = asm.laid_loose(activity) {
+                    if let Some(laid) = asm.laid_loose(activity) {
+                        let (part, to_places, [start, end]) = (laid.part, laid.walks, laid.nodes);
                         let over = (Vec3::new(end.0.x, start.0.y, end.0.z), end.1);
                         let stands: Vec<_> = carriers
                             .iter()
