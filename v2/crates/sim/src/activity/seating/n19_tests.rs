@@ -363,9 +363,10 @@ fn n19_a3_seating_a_part_where_a_body_stands_is_refused_before_the_lift() {
             .expect("a body on the site");
         let act = w.crew(ground, &[0, 1]);
         let target = w.in_bay("upright_a", vec![], true);
+        let frame = w.frames[0];
+        w.hold(act, frame, crate::activity::carry::grips::CARRY);
         let before = (w.tree.to_state(), w.seating.parts.len());
         let mut m = w.mint.clone();
-        let frame = w.frames[0];
         let r = named(
             w.seating
                 .check(&w.tree, &w.acts, &mut m, act, frame, &target, REACH, &[]),

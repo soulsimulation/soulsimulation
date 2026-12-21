@@ -16,7 +16,7 @@
 // The output is generated: it goes under the ignored .local/ and is never committed.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { WorldModel, applyBatch, coreLibrary, correctKitDefines, type Entity } from '../../../../packages/world-compiler/src/index.ts';
 import { TileSampler, mediaTile, tileOf } from '../../../../packages/ground/src/index.ts';
 import { entriesIn, slotNumbers, withMap, withThings } from './with.ts';
@@ -62,7 +62,9 @@ const WITH = arg('--map', live ? 'content/worlds/eden/map.json' : '');
 // No map file means no `with` rows, as the backup's own map reading takes it (every thing listed with no entry).
 const withOf = WITH && existsSync(WITH) ? withMap(WITH) : null;
 const withEntry = withOf ? backup.entryMap(WITH) : null;
-const entries = withOf ? entriesIn('content/kinds') : new Map();
+// The entries by their own path: a backup's import runs this from any folder (CI's from v2/).
+const KINDS = resolve(import.meta.dirname, '../../../../content/kinds');
+const entries = withOf ? entriesIn(KINDS) : new Map();
 let tick = 1;
 const apply = (batch: unknown, what: string) => { const r = applyBatch(m, batch, 'genesis', tick++, { trusted: true }); if (!r.result.accepted) throw new Error(`${what} refused: ${JSON.stringify(r.result).slice(0, 600)}`); };
 if (g.state) apply({ ops: [{ op: 'world', state: g.state }], group: 'genesis' }, 'state');
@@ -102,7 +104,7 @@ const lineWidth = (e: Entity): number | undefined => e.shape?.width ?? (e.shape?
 // Each thing's slots numbered as the entry it goes by numbers them (with.ts `slotNumbers`): the engine's seat `n` is the
 // thing's own slot `n`. Its entry: its map row's (a backup's, or the template's `--map`), else its kind's own name as
 // the loader keys entries (`core:<name>` and `eden:eden_<name>` as `eden:<name>`, import-eden's `kind_name`).
-const slotEntries = entriesIn('content/kinds'), numbered = new Map<string, Map<string, number>>();
+const slotEntries = entriesIn(KINDS), numbered = new Map<string, Map<string, number>>();
 const entryNameOf = (e: Entity) => {
   const d = defOf(e), own = (kindOf(d.ref) ?? kindName(d.name)).replace(/^core:/, 'eden:').replace(/^eden:eden_(?=.)/, 'eden:');
   return (live?.thing(e, d) as { entry?: string } | undefined)?.entry ?? entryOf?.(d.ref) ?? own;
