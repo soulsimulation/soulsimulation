@@ -744,6 +744,11 @@ impl Bay {
     }
 
     fn serve_with(tag: &str, souls: u64, fed: bool) -> Bay {
+        Bay::serve_env(tag, souls, fed, &[])
+    }
+
+    /// [`Bay::serve_with`], the served world given `envs`.
+    fn serve_env(tag: &str, souls: u64, fed: bool, envs: &[(&str, &str)]) -> Bay {
         let d = scratch(tag);
         let (facts, slots) = bay_world_with(&d, fed);
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
@@ -755,7 +760,7 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = serve_with(&w, &socket, None);
+        let s = super::serve_env(&w, &socket, None, envs);
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -966,7 +971,7 @@ impl Bay {
 }
 
 /// The numbers after `x=` and `z=` in a refusal's detail following `words`, mm.
-fn named_place(detail: &str, words: &str) -> (i64, i64) {
+pub(super) fn named_place(detail: &str, words: &str) -> (i64, i64) {
     let rest = detail.split(words).nth(1).expect("the words");
     let num = |key: &str| -> i64 {
         let t = rest.split(key).nth(1).expect("a number");
@@ -976,6 +981,77 @@ fn named_place(detail: &str, words: &str) -> (i64, i64) {
             .expect("a whole number")
     };
     (num("x="), num("z="))
+}
+
+/// #8511, the world refusing a part with no clear way (`WORLDD_WAY_REFUSES=1`). A 2x4 fed over the near beam is
+/// seated on both 1.8 m beams. Its crew under its ends, the unseat is refused `part.way-blocked`, naming the beam it
+/// would pass through; it stays seated with both its joins, and the refusal's next step, the crew's leave, is
+/// answered.
+#[test]
+fn a_part_unseated_with_no_clear_way_is_refused_naming_what_it_would_pass_through_and_stays_seated()
+{
+    let mut k = Bay::serve_env("deck-way-refused", 4, true, &[("WORLDD_WAY_REFUSES", "1")]);
+    k.frame();
+    k.walk(
+        &[(0, Bay::at(-4_000, -1_000)), (1, Bay::at(-4_000, 1_000))],
+        "Souls 1 and 2 off west of the bay",
+    );
+    let (high, j, dz) = (k.high, k.fed[1], FED_Z[1]);
+    const PLACE: i64 = 1_082;
+    k.walk(
+        &[
+            (2, Bay::at(FED_PILE + PLACE, dz)),
+            (3, Bay::at(FED_PILE - PLACE, dz)),
+        ],
+        "Souls 3 and 4 to a 2x4's ends",
+    );
+    let c = k.crew(2, &[3]);
+    let got = k.act(2, "part:take", c, j);
+    k.ok(got, "a 2x4 taken");
+    let got = k.put(2, c, "j2", Some(&high));
+    refused_as(&got, "part.out-of-reach", "a put from its pile");
+    let (fx, fz) = named_place(&got.detail, "it would be fed with the crew's node at");
+    let (hx, hz) = (fx - testworld::SITE_X, fz - testworld::YARD_Z);
+    k.walk(
+        &[(3, Bay::at(hx - PLACE, hz)), (2, Bay::at(hx + PLACE, hz))],
+        "the 2x4 carried to where it is fed from",
+    );
+    let got = k.put(2, c, "j2", Some(&high));
+    k.ok(got, "the 2x4 fed in");
+    k.leave(2, c);
+    k.leave(3, c);
+    assert_eq!(joints_at(&k.w, j), 2, "j2 rests on both 1.8 m beams");
+    let seat = where_is(&k.w, j);
+
+    // Its crew under its ends: straight down it would pass through the beams it rests on.
+    k.walk(
+        &[(2, Bay::at(-PLACE, dz)), (3, Bay::at(PLACE, dz))],
+        "Souls 3 and 4 under the 2x4's ends",
+    );
+    let c = k.crew(2, &[3]);
+    let got = k.act(2, "part:unseat", c, j);
+    refused_as(
+        &got,
+        "part.way-blocked",
+        "the 2x4 unseated from under its ends",
+    );
+    assert!(
+        high.iter().any(|b| got
+            .detail
+            .contains(&format!("would pass through {} on its way out", show(*b)))),
+        "the refusal names the beam {high:?}: {got:?}"
+    );
+    assert!(
+        got.detail
+            .contains(&format!("next: carry leave {}", show(c))),
+        "the refusal's next step: {got:?}"
+    );
+    assert_eq!(where_is(&k.w, j), seat, "the 2x4 stays seated where it was");
+    assert_eq!(joints_at(&k.w, j), 2, "with both its joins");
+    // The next step it names is answered.
+    k.leave(2, c);
+    k.leave(3, c);
+    assert_eq!(where_is(&k.w, j), seat, "and after its crew left");
 }
 
 /// FOR-FABLE 6, in a served world by Souls' intents, each on its own connection: a 2x4 brought into a standing bay.
@@ -1169,7 +1245,7 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
 }
 
 /// Where crew node `node`'s motion samples put it, in order (its set-in track and way back write one a tick).
-fn node_samples(w: &Seeded, node: Id) -> Vec<Vec3> {
+pub(super) fn node_samples(w: &Seeded, node: Id) -> Vec<Vec3> {
     use replica::effects::{Body, Change};
     logged(w)
         .iter()
@@ -1303,7 +1379,7 @@ fn deck_bay_a_walk_off_a_fed_joist_is_refused_and_it_goes_in_on_its_two_legs() {
 ///   the first sheet's edge, hooked onto a 2x4: the declared way up;
 /// - a fifth Soul walks from the open ground up the flight onto the first sheet and across to the second: its body rows
 ///   end on each sheet's floor, at its top;
-/// - a crew unseating the sheet under it is refused `part.stood-on`, naming the body;
+/// - a crew unseating the sheet under it is refused `part.stood-on`, naming the body and the next step (#8774);
 /// - the Soul walks down to the ground, and the sheet comes out.
 #[test]
 fn deck_bay_two_sheets_seated_at_1_8_m_a_soul_walks_up_the_stair_and_across_both() {
@@ -1396,6 +1472,12 @@ fn deck_bay_two_sheets_seated_at_1_8_m_a_soul_walks_up_the_stair_and_across_both
     assert!(
         got.detail.contains(&show(walker)),
         "names the body: {got:?}"
+    );
+    // #8774: and says what to do.
+    assert!(
+        got.detail
+            .ends_with("; next: ask again once nothing is on it"),
+        "the next step: {got:?}"
     );
     assert_eq!(where_is(&k.w, sheets[1]).0, Some(k.bay), "the sheet stays");
     assert_eq!(body_on(&k.w, walker).0, decks[1], "the body where it was");

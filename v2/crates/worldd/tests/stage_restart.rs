@@ -1237,9 +1237,13 @@ struct LeftUp {
     step: i64,
 }
 
-/// A Soul boards the cable car at its valley station with a bowl in hand and leaves it on the way up to the mountain
-/// station: the bowl stays on its seat, in the cable car (#8926).
-fn left_on_the_way_up(tag: &str, skip: &[&str]) -> LeftUp {
+/// Whether the seat with this run is on its way to the station up the mountain at `at`.
+fn runs_up(run: &sim::courses::Table, at: i64) -> bool {
+    run.at(at).expect("on its run").1 != Vec3::ZERO && run.next(at, None, 1)[0].station == 1
+}
+
+/// A Soul boards the cable car at its valley station with a bowl in hand, a minute and more before it leaves there.
+fn aboard_with_a_bowl(tag: &str, skip: &[&str]) -> (LeftUp, Client) {
     use replica::schedule::F_SEAT_COURSES;
     use replica::schedule::course::Course;
     const S: i64 = 1_000_000;
@@ -1293,11 +1297,25 @@ fn left_on_the_way_up(tag: &str, skip: &[&str]) -> LeftUp {
     assert_eq!(on, ride, "aboard the cable car");
     let slot = slot.expect("in a seat");
     let run = runs.remove(&slot).expect("its seat's run");
-    let up = |at: i64| {
-        run.at(at).expect("on its run").1 != Vec3::ZERO && run.next(at, None, 1)[0].station == 1
+    let up = LeftUp {
+        d,
+        dir,
+        served: Some(served),
+        run,
+        ride,
+        bowl,
+        step,
     };
+    (up, soul)
+}
+
+/// A Soul boards the cable car at its valley station with a bowl in hand and leaves it on the way up to the mountain
+/// station: the bowl stays on its seat, in the cable car (#8926).
+fn left_on_the_way_up(tag: &str, skip: &[&str]) -> LeftUp {
+    const S: i64 = 1_000_000;
+    let (up, mut soul) = aboard_with_a_bowl(tag, skip);
     let from = answers::now();
-    while !up(answers::now() + step) {
+    while !runs_up(&up.run, answers::now() + up.step) {
         assert!(
             answers::now() - from < 200 * S,
             "the cable car's run up comes"
@@ -1306,21 +1324,13 @@ fn left_on_the_way_up(tag: &str, skip: &[&str]) -> LeftUp {
     }
     soul.act(answers::LEAVE, None, BTreeMap::new())
         .expect("a leave is never refused");
-    let put = last_put(&dir, bowl);
+    let put = last_put(&up.dir, up.bowl);
     println!("#9010 {tag}: left on the way up, its bowl at {put:?}");
     assert!(
-        put.is_some_and(|(on, _)| on == ride),
+        put.is_some_and(|(on, _)| on == up.ride),
         "{put:?}: on its seat"
     );
-    LeftUp {
-        d,
-        dir,
-        served: Some(served),
-        run,
-        ride,
-        bowl,
-        step,
-    }
+    up
 }
 
 /// The bowl left on the cable car next written, within `within` s: the stop its seat stood at then (by `run`), what
@@ -1380,6 +1390,51 @@ fn i9010_a_thing_riding_when_the_world_restarts_is_put_down_at_the_stop_after() 
     assert!(
         (250..=2_000).contains(&far),
         "beside the stand point, not on it: {far} mm"
+    );
+}
+
+/// #9166, #9207: a thing left on a ride while a restarted world still runs the ticks it owes is put down by the clock, not by
+/// one of those ticks. The world stops while the cable car stands at its valley station with a rider and starts again
+/// when it is on its way up; the rider leaves at once, in a tick that starts back at the valley. The bowl stays on its
+/// seat (#9016) through every owed tick, and is put down beside the mountain station's stand point once the seat stands
+/// there. Before, the next owed tick put it down at the valley station, which the cable car had left.
+#[test]
+fn i9207_a_thing_left_in_a_catch_up_is_not_put_down_at_the_stop_the_ride_has_left() {
+    const S: i64 = 1_000_000;
+    let (mut up, mut soul) = aboard_with_a_bowl("i9207", &[]);
+    up.served = None;
+    let at = answers::now() + up.step;
+    let stands = up.run.stopped(at).unwrap().expect("at a station");
+    assert_eq!(stands.station, 0, "it stopped at the valley station");
+    // Started again 3 s into the run up: the world owes every tick from the valley on.
+    up.step += stands.left + 3 * S;
+    std::fs::write(up.dir.with_file_name("step"), up.step.to_string()).unwrap();
+    up.served = Some(serve(&up.dir));
+    soul = connect(&up.dir, 1, soul.2, soul.3);
+    soul.act(answers::LEAVE, None, BTreeMap::new())
+        .expect("a leave is never refused");
+    let now = answers::now() + up.step;
+    assert!(runs_up(&up.run, now), "answered while it runs up");
+    println!("#9207 left with {} s owed", stands.left / S + 3);
+    // The first the bowl is written after the leave is by the station up the mountain, however many ticks are owed.
+    let left = std::iter::once(last_put(&up.dir, up.bowl))
+        .chain(std::iter::from_fn(|| {
+            std::thread::sleep(Duration::from_millis(20));
+            runs_up(&up.run, answers::now() + up.step).then(|| last_put(&up.dir, up.bowl))
+        }))
+        .find(|put| put.is_none_or(|(on, _)| on != up.ride));
+    let far = left
+        .is_none()
+        .then(|| put_off(&up, &up.run, 300, [CABLE[0] + 5_000, CABLE[1] - 59_500]));
+    let LeftUp { d, served, .. } = up;
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    assert_eq!(left, None, "put down while the cable car ran up");
+    let (stood, _, far) = far.expect("put down");
+    assert_eq!(stood, Some(1), "at the mountain station");
+    assert!(
+        (250..=2_000).contains(&far),
+        "{far} mm from the stand point"
     );
 }
 

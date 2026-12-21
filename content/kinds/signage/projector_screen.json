@@ -5,6 +5,9 @@
   "state": {
     "slide": { "n": 28, "type": "text", "default": null, "audience": { "rule": "everyone" } }
   },
+  "links": {
+    "follows": { "n": 1, "from": "thing", "most": 1, "audience": { "rule": "everyone" } }
+  },
   "points": {
     "lens": { "role": "contact", "at_mm": [0, 1085, 1360] }
   },
@@ -22,7 +25,7 @@
       "who": "anyone",
       "starts": "act",
       "takes": { "words": { "type": "text" } },
-      "needs": [],
+      "needs": [{ "need": "unlinked", "link": "follows", "says": "follows_notice" }],
       "steps": [{ "step": "move", "move": "point", "at": "lens", "from": "here" }],
       "effects": [{ "change": "set", "field": "slide", "to": { "arg": "words" }, "event": "shown" }]
     },
@@ -54,14 +57,15 @@
         { "kind": "cyl", "at": [0, 1085, 1355], "r": 45, "h": 60, "segments": 10, "pitch": 90000, "tint": "lens" }
       ],
       "faces": [
-        { "shows": "slide", "at": [0, 1600, -1488], "width": 2120, "height": 1160, "lit": true, "bg": "#f4f1e8", "ink": "#1d2a3a", "off": "#e9ebee" }
+        { "shows": { "link": "follows", "field": "slide", "else": "slide" }, "at": [0, 1600, -1488], "width": 2120, "height": 1160, "lit": true, "bg": "#f4f1e8", "ink": "#1d2a3a", "off": "#e9ebee" }
       ],
       "palette": { "leg": "#4a4f56", "panel": "#e9ebee", "body": "#d8d6d0", "lens": "#1b2230" },
       "tags": ["signage", "media", "projector", "screen", "classroom"]
     }
   },
   "text": {
-    "card": "A projector and its screen: show words on the screen, then clear it.",
+    "card": "A projector and screen: show words on it, or it shows those of what it follows.",
+    "follows_notice": "It is tied to another screen, so it takes no words of its own, whichever of the two follows: clear the tie first.",
     "media": "media",
     "projector": "projector",
     "slide_screen": "slide screen",
