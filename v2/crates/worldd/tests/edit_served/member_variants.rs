@@ -698,6 +698,53 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 }
             }
             row.places.0 = placed.len();
+            // TRIAL ONLY: where the world's own hands and feet are, in the plain build.
+            if name == "join order" && moved {
+                let mm = |p: Vec3| ((p.x / 1000 - x), p.y / 1000, (p.z / 1000 - z));
+                if tick % 4 == 0 {
+                    for c in carriers.keys() {
+                        let Some(node) = t.handle(*c).and_then(|h| t.node(h)) else { continue };
+                        let Some(h) = node
+                            .fields()
+                            .get(&sim::activity::carry::grips::F_GRIPS)
+                            .and_then(sim::activity::carry::grips::Holds::read)
+                        else {
+                            continue;
+                        };
+                        for hold in &h.holds {
+                            let Some(k) = bodies.iter().position(|b| *b == hold.body) else { continue };
+                            let at = hold.hands.map(|p| body_steps::in_world(t, h.load, p));
+                            let far = at.map(|p| p.map(|p| flat(p, feet[k]) / 1000));
+                            said(format!(
+                                "{name}: tick {} HANDS {} {:?} soul {k} feet {:?} hands {:?} flat {far:?}",
+                                tick - row.from,
+                                staged.get(&h.load).unwrap_or(&"?"),
+                                h.phase,
+                                mm(feet[k]),
+                                at.map(|p| p.map(mm)),
+                            ));
+                        }
+                    }
+                }
+                for (id, boxes) in &solid {
+                    let node = t.node(t.handle(*id).unwrap()).unwrap();
+                    if node.parent() == Some(w.ground)
+                        && node.slot().is_none()
+                        && let Some(p) = node.place()
+                    {
+                        for (k, at) in feet.iter().enumerate() {
+                            if over(boxes, p, *at) {
+                                said(format!(
+                                    "{name}: tick {} OVER soul {k} {} feet {:?}",
+                                    tick - row.from,
+                                    staged.get(id).unwrap_or(&"?"),
+                                    mm(*at)
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
             if moved || !part.effects.is_empty() {
                 inside = solid.iter().any(|(id, boxes)| {
                     let node = t.node(t.handle(*id).unwrap()).unwrap();
@@ -845,4 +892,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         ));
     }
     assert!(row.faults.is_empty(), "{name}: {}", row.faults.join("; "));
+}
+
+fn said(line: String) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
