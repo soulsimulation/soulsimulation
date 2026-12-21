@@ -1108,7 +1108,7 @@ function fieldIs(entry, w, p, err, own = null) {
 
 /** An activity's "now" line (SA-G1b, #2873), `roles.now`: a member of the activity's own section (17), so `now` is never a
  *  role's name. The role or link whose ends have the floor (a link that is no role: a panel's floor, one speaker at a time,
- *  #6092), the enum field that is its stage, and the timed field counting down to its end. Each part is optional; no other
+ *  #6092), or the holder of a linked thing (`{"held": "<link>"}`, a microphone's, #8648), the enum field that is its stage, and the timed field counting down to its end. Each part is optional; no other
  *  key. */
 function nowLine(entry, err) {
   const n = isObj(entry.roles) ? entry.roles.now : undefined;
@@ -1117,7 +1117,10 @@ function nowLine(entry, err) {
   const state = isObj(entry.state) ? entry.state : {};
   only(n, ['floor', 'stage', 'ends'], 'roles.now', err);
   const links = isObj(entry.links) ? entry.links : {};
-  if (n.floor !== undefined && !(n.floor !== 'now' && (n.floor in entry.roles || isObj(links[n.floor])))) err('roles.now.floor', 'names a role or a link of this kind');
+  // #8648: or whoever holds the thing at the end of a link: `{"held": "<link>"}`
+  const held = isObj(n.floor) && Object.keys(n.floor).length === 1 && typeof n.floor.held === 'string' && isObj(links[n.floor.held]) ? links[n.floor.held] : undefined;
+  const named = typeof n.floor === 'string' && n.floor !== 'now' && (n.floor in entry.roles || isObj(links[n.floor]));
+  if (n.floor !== undefined && !named && !(held?.from === 'thing' && held.most === 1)) err('roles.now.floor', 'names a role or a link of this kind, or is {"held": "<link>"}, a link of most 1 from a thing: whoever holds that thing has the floor');
   if (n.stage !== undefined && state[n.stage]?.type !== 'enum') err('roles.now.stage', 'names an enum field of this kind');
   if (n.ends !== undefined && state[n.ends]?.type !== 'timed') err('roles.now.ends', 'names a timed field of this kind, counting down');
 }

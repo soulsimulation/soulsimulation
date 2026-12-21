@@ -526,6 +526,7 @@ impl World {
             fields: BTreeMap::from([(F_STATE, Value::Uint(2))]),
         }];
         let mut links = Vec::new();
+        let mut bodies = Vec::new();
         for _ in 0..crew {
             let (body, link) = (self.id(), self.id());
             changes.push(Change::Link {
@@ -536,7 +537,9 @@ impl World {
                 audience: Audience::Everyone,
             });
             links.push(link);
+            bodies.push(body);
         }
+        changes.push(held_by(act, bent, &bodies));
         let k = usize::from(self.bents[1] == bent);
         self.holds[k] = Some((act, links));
         changes
@@ -566,6 +569,7 @@ impl World {
             audience: Audience::Everyone,
             fields: BTreeMap::from([(F_STATE, Value::Uint(2))]),
         });
+        let mut bodies = Vec::new();
         for _ in 0..crew {
             let (body, link) = (self.id(), self.id());
             changes.push(Change::Link {
@@ -575,7 +579,9 @@ impl World {
                 owner: End::Second,
                 audience: Audience::Everyone,
             });
+            bodies.push(body);
         }
+        changes.push(held_by(act, part, &bodies));
         self.write(self.site, changes)?;
         Ok(act)
     }
@@ -985,5 +991,70 @@ fn i9096_released_holds_or_holds_on_another_load_hold_nothing() {
         "support.none",
         "held by nobody",
         "its holds on bent b",
+    );
+}
+
+/// #9110: hold `act`'s holds on `part`, [`HELD`](crate::activity::carry::grips::HELD), naming `bodies`, as a world writes
+/// them when a hold crew starts on a standing part: B18 counts only the members its holds name.
+pub(super) fn held_by(act: Id, part: Id, bodies: &[Id]) -> Change {
+    Change::Set {
+        node: act,
+        field: crate::activity::carry::grips::F_GRIPS,
+        to: Value::Map(held(part, bodies).fields(act).expect("fields")),
+        by: None,
+    }
+}
+
+/// #9110: holds on `part`, held, naming `bodies` ([`held_by`]).
+pub(super) fn held(part: Id, bodies: &[Id]) -> crate::activity::carry::grips::Holds {
+    use crate::activity::carry::grips::{HELD, Hold, Holds};
+    Holds {
+        load: part,
+        phase: HELD.to_owned(),
+        since: 0,
+        until: None,
+        holds: bodies
+            .iter()
+            .map(|body| Hold {
+                body: *body,
+                grip: "foot".to_owned(),
+                at: Vec3::new(0, 0, 0),
+                hands: [Vec3::new(0, 1_050_000, 0), Vec3::new(0, 1_350_000, 0)],
+            })
+            .collect(),
+    }
+}
+
+/// #9110: a hold crew that says no holds holds nothing. Bent a raised with a started crew of two on it whose node says
+/// no holds is refused `support.none` ("held by nobody"); with holds naming both, as a world writes them when the crew
+/// starts, it stands. On main the two members counted as holders by membership alone.
+#[test]
+fn i9110_a_hold_crew_that_says_no_holds_holds_nothing() {
+    let mut w = World::new();
+    let bent = w.bents[0];
+    let mut changes = vec![Change::Create {
+        node: bent,
+        kind: n(&w.s.full["mars:timber_bent"]),
+        pose: pose(w.site, Some(w.s.slots["bent_a"])),
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    }];
+    let act = w.id();
+    let mut said = w.hold_changes(bent, act, 2);
+    let holds = said.pop().expect("its holds");
+    assert!(
+        matches!(&holds, Change::Set { field, .. } if *field == crate::activity::carry::grips::F_GRIPS)
+    );
+    changes.extend(said);
+    refused(
+        w.write(w.site, changes.clone()),
+        "support.none",
+        "held by nobody",
+        "a crew of two that says no holds",
+    );
+    changes.push(holds);
+    accepted(
+        w.write(w.site, changes),
+        "the same crew, its holds naming both",
     );
 }
