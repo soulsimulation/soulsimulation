@@ -532,3 +532,18 @@ fn i8486_a_rail_out_of_reach_from_beside_it_is_lifted_from_the_places_the_refusa
         true,
     );
 }
+
+/// Measurement only: the same stand by the assembly's take.
+#[test]
+fn i8486_measure_a_beam_taken_from_over_it() {
+    released(
+        "i8486-beam-over-take",
+        false,
+        Some(Beside {
+            stand: [[450, -850], [150, 1_200]],
+            small: false,
+        }),
+        How::Take,
+        false,
+    );
+}
