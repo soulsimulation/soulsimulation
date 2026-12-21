@@ -872,8 +872,7 @@ impl Skill for Route {
         let beyond = leg.link.is_none()
             && self.leg + 1 == self.legs.len()
             && gap <= CROWDED.max(self.short_within)
-            && host.in_passage(p, QUEUE_GROUND)
-            && !host.in_passage(leg.to, QUEUE_GROUND);
+            && host.in_passage(p, QUEUE_GROUND);
         let (crowded, short_within) = if beyond {
             // Beside a body that stands on its goal or by it: outside that body's room at rest (`Host::apart`), on
             // whichever side of it the walk comes.
