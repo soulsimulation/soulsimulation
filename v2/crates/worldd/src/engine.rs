@@ -1683,7 +1683,8 @@ fn way_is_ground(
         return false;
     };
     let n = (apart(a, b) / WALK_STEP).max(1);
-    (0..=n).all(|k| {
+    // Its far end first (#9186): a way is most often stopped by what stands where it would end.
+    (0..=n).rev().all(|k| {
         let at = |u: i64, v: i64| u + (i128::from(v - u) * i128::from(k) / i128::from(n)) as i64;
         floor.holds([at(a.x, b.x), at(a.z, b.z)])
     })
@@ -2539,6 +2540,11 @@ impl Engine {
     /// The crews' set-downs whose load has come to rest since the last call (#5067), by intent: each answered now.
     pub fn answered(&mut self) -> Vec<Id> {
         std::mem::take(&mut self.answered)
+    }
+
+    /// Asks act `a` again at the next tick: its put's search goes on (#9186, [`crate::assembly::SEARCHING`]).
+    pub fn ask_again(&mut self, a: Act) {
+        self.rerun.push(a);
     }
 
     /// The acts held while a carry's node was on a lift's or a set-down's track that has ended since the last call
@@ -3746,6 +3752,14 @@ impl Engine {
                             })
                     };
                     let radius = |b: Id| class_radius(bodies, b);
+                    let reads = |t: &Tree| crate::assembly::Reads {
+                        fixed: geometry(t).clone(),
+                        ground: town.versions.of(ground),
+                        carriers: carriers
+                            .iter()
+                            .map(|c| (body_class(bodies, c.body), bodies.carried(c.body)))
+                            .collect(),
+                    };
                     let feed = crate::assembly::Feed {
                         most: 2 * load.half_length + crate::assembly::PUT_REACH,
                         half_length: load.half_length,
@@ -3755,6 +3769,7 @@ impl Engine {
                         bears: &bears,
                         walk: &walk,
                         radius: &radius,
+                        reads: &reads,
                     };
                     // #5612: what a put's step of its own carrier just clear of its part is judged against, read only
                     // when one is tried: how another body is, and the fixed geometry with every part seated on it.
@@ -3793,7 +3808,7 @@ impl Engine {
                         })
                         .collect::<Result<_, _>>()?;
                     let _put = crate::measures::Span::new("ASM_PUT");
-                    let (effects, walks) = asm.put(
+                    let put = asm.put(
                         &mut tree,
                         &self.activities,
                         &self.mint,
@@ -3811,7 +3826,9 @@ impl Engine {
                         &walkable,
                         Some(&feed),
                         &around,
-                    )?;
+                    );
+                    asm.put_ended(activity, put.as_ref().err().map(|r| r.name));
+                    let (effects, walks) = put?;
                     // Before any track, grip or transfer is installed, including a straight fit. #9097: each body in a
                     // place where its entry puts it, read once for the whole check.
                     let places_at = carry_room::places_at(

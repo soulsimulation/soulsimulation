@@ -8590,6 +8590,12 @@ impl Clock {
                 // names where its front goes when its way comes back (0.135 R2).
                 Ok(()) if a.verb.deferred() || waits => {}
                 Ok(()) => self.engine_done.push(a.id),
+                // #9186: a put whose search goes on is asked again at the next tick, and answered when it ends.
+                Err(t) if t.refusal.name == crate::assembly::SEARCHING => {
+                    if let Some(e) = self.engine.as_mut() {
+                        e.ask_again(a);
+                    }
+                }
                 // #8833: with the place to stand its refusal names, when it names one.
                 Err(t) => self.end(a.id, |c| c.told(actor, sequence, a.body, &t)),
             }
