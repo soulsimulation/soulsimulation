@@ -12,10 +12,10 @@
     "face": { "role": "contact", "at_mm": [0, 2000, 70] }
   },
   "geometry": {
-    "bounds_mm": [2700, 2950, 300],
+    "bounds_mm": [2700, 3200, 300],
     "solids_mm": [
-      [-1250, 0, 50, 50, 0, 0, 2950],
-      [1250, 0, 50, 50, 0, 0, 2950]
+      [-1250, 0, 50, 50, 0, 0, 3200],
+      [1250, 0, 50, 50, 0, 0, 3200]
     ]
   },
   "forms": {
@@ -55,13 +55,13 @@
     "shape": {
       "round": 0,
       "shapes": [
-        { "kind": "box", "at": [-1250, 1475, 0], "size": [100, 2950, 100], "tint": "post" },
-        { "kind": "box", "at": [1250, 1475, 0], "size": [100, 2950, 100], "tint": "post" },
-        { "kind": "box", "at": [0, 2400, 0], "size": [2500, 1100, 120], "round": 20, "tint": "case" }
+        { "kind": "box", "at": [-1250, 1600, 0], "size": [100, 3200, 100], "tint": "post" },
+        { "kind": "box", "at": [1250, 1600, 0], "size": [100, 3200, 100], "tint": "post" },
+        { "kind": "box", "at": [0, 2500, 0], "size": [2500, 1400, 120], "round": 20, "tint": "case" }
       ],
       "faces": [
-        { "shows": "words", "at": [0, 2400, 64], "width": 2400, "height": 1000, "lit": true, "bg": "#141018", "ink": "#ffd76a", "off": "#17151a" },
-        { "shows": "words", "at": [0, 2400, -64], "width": 2400, "height": 1000, "yaw": 180000, "lit": true, "bg": "#141018", "ink": "#ffd76a", "off": "#17151a" }
+        { "shows": "words", "at": [0, 2500, 64], "width": 2400, "height": 1300, "lit": true, "bg": "#141018", "ink": "#ffd76a", "off": "#17151a" },
+        { "shows": "words", "at": [0, 2500, -64], "width": 2400, "height": 1300, "yaw": 180000, "lit": true, "bg": "#141018", "ink": "#ffd76a", "off": "#17151a" }
       ],
       "palette": { "post": "#3a3d42", "case": "#1f2125" },
       "tags": ["signage", "sign", "lit", "shop"]
