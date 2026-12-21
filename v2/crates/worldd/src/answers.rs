@@ -104,7 +104,11 @@
 //! clock and its watchdog start, so each later checkpoint and each tick's state hash hash only what changed (K20).
 //! **Lockstep** ([`Config::lockstep`]) runs the same loop on a clock the caller moves ([`Event::RunTo`]) and waits for
 //! every check, and for the checkers' copy to stand at the live version, before a tick, so a run fed the same inputs
-//! at the same ticks writes the same log: how K12's replay is checked on the real loop.
+//! at the same ticks writes the same log: how K12's replay is checked on the real loop. Within a tick, which copy a
+//! check reads follows from the tick alone (#8822): a first check reads the copy out as the tick began, pinned to it
+//! as it is sent; a re-check, and every job the edit checker is given, waits for the tick's own copy to be out.
+//! Timing could still choose in one place: a tick's copy stalled `PUBLISHED_WAIT` (60 s) or more is waited for no
+//! longer, and what was held for it reads the newest there is.
 //!
 //! **Measures** (O4, #2694, `crate::measures`): each act carries its stamps from the socket to its answer, each
 //! tick times the loop's own phases above ([`measures::PHASES`]), and every queue its oldest item; the answers thread
@@ -1164,6 +1168,13 @@ pub struct Config {
     pub clock: Option<Box<dyn Pace + Send>>,
     /// Lockstep: ticks run only when asked ([`Event::RunTo`]), each after every check is back (K18).
     pub lockstep: bool,
+    /// #8822, a test's planted pause: the clock thread sleeps this long before it publishes this tick's copy (6).
+    #[cfg(test)]
+    pub hold_publish: Option<(i64, Duration)>,
+    /// #8822, a test's planted pause: each of this world's checker threads sleeps this long before it takes a copy for
+    /// an act, as a thread held back by a busy machine would. Zero, none.
+    #[cfg(test)]
+    pub hold_check: Duration,
     /// K5's checkpoints: their folder and the log bytes between two.
     pub checkpoints: Option<(PathBuf, u64)>,
     /// The newest checkpoint of that folder, already read (S5: a serve reads it once while it builds the world's facts,
@@ -1526,6 +1537,10 @@ impl Config {
             built_bodies: None,
             clock: None,
             lockstep: false,
+            #[cfg(test)]
+            hold_publish: None,
+            #[cfg(test)]
+            hold_check: Duration::ZERO,
             checkpoints: None,
             restoring: None,
             views: false,
@@ -2092,6 +2107,14 @@ struct Clock {
     inputs: Vec<Input>,
     /// Acts on the checkers' queue, not yet back (lockstep waits for none).
     outstanding: usize,
+    /// #8822: lockstep. A first check is pinned to the copy out as it is sent ([`checkers::Act::pinned`]), and a
+    /// re-check is held to the tick's end and sent once its copy is out ([`Clock::rechecks`]), so which copy a check
+    /// reads follows from the inputs alone. On the live clock neither: a check reads the newest copy, as before.
+    lockstep: bool,
+    /// #8822: lockstep, this tick's re-checks, sent once its copy is out (6), pinned to it.
+    rechecks: Vec<Act>,
+    #[cfg(test)]
+    hold_publish: Option<(i64, Duration)>,
     /// Of those, the jobs with the edit checker's thread: never coming back once it has ended (#8788).
     edits_out: usize,
     /// #8614: the start of the newest tick due by the clock as this tick began, on a free-running clock: later than
@@ -2199,6 +2222,14 @@ struct EditQueue {
     offered: std::cell::Cell<u64>,
     /// Lockstep, in a world with bodies: the tick running (or last run, between ticks). `None` otherwise.
     running: Option<std::cell::Cell<u64>>,
+    /// #8822: lockstep, the jobs sent this tick, held until its copy is out and sent then ([`Clock::sent_at_end`]):
+    /// sent at once, a job's wait for a copy at its version or later could meet the copy out or this tick's, by the
+    /// threads' race. `None` on the live clock, where a job goes at once, as before.
+    held: Option<std::cell::RefCell<Vec<(u64, CheckJob)>>>,
+    /// Whether the checker's thread is known to be gone ([`Event::EditsGone`], or a held job it could not take): a
+    /// job given after is handed back at once, as `Sender::send` hands it back, and refused by name at intake
+    /// ([`EDIT_NO_CHECKER`]). Held, a job is never sent at its intake, so the channel cannot say so there (#8822).
+    gone: std::cell::Cell<bool>,
     /// The edits on the checker's thread, waiting or being checked (#5216): at most [`EDITS_WAITING_MOST`].
     waiting: std::cell::Cell<usize>,
 }
@@ -2258,10 +2289,16 @@ impl EditQueue {
             .map_or(self.offered.get(), std::cell::Cell::get);
         // Each of these comes back as one `Event::Edited` ([`EditQueue::back`]).
         let edit = matches!(job, CheckJob::Edit(..) | CheckJob::Reprepare(_));
-        self.tx.send((need, job)).map_err(|e| {
-            self.gone();
-            std::sync::mpsc::SendError(e.0.1)
-        })?;
+        if self.gone.get() {
+            return Err(std::sync::mpsc::SendError(job));
+        }
+        match &self.held {
+            Some(held) => held.borrow_mut().push((need, job)),
+            None => self.tx.send((need, job)).map_err(|e| {
+                self.gone();
+                std::sync::mpsc::SendError(e.0.1)
+            })?,
+        }
         if edit {
             self.waiting.set(self.waiting.get() + 1);
             measures::EDIT_CHECKS.waiting(self.waiting.get(), EDITS_WAITING_MOST);
@@ -2272,8 +2309,23 @@ impl EditQueue {
     /// The checker's thread is gone: nothing waits on it, and the next edit is refused by that name
     /// ([`EDIT_NO_CHECKER`]), not by the line's.
     fn gone(&self) {
+        self.gone.set(true);
         self.waiting.set(0);
         measures::EDIT_CHECKS.waiting(0, EDITS_WAITING_MOST);
+    }
+
+    /// #8822: lockstep, the jobs held this tick sent, in the order given: how many the checker's thread, gone, could
+    /// not take.
+    fn send_held(&self) -> usize {
+        let held = self.held.as_ref().map(|h| h.take()).unwrap_or_default();
+        let mut lost = 0;
+        for job in held {
+            if self.tx.send(job).is_err() {
+                self.gone();
+                lost += 1;
+            }
+        }
+        lost
     }
 
     /// An edit's check came back from the checker's thread.
@@ -2954,6 +3006,7 @@ fn act_of(intent: &Intent, body: Id, id: u64, cause: Cause) -> Result<Act, &'sta
         body,
         candidates,
         recheck: None,
+        pinned: None,
         spot: None,
     })
 }
@@ -2982,6 +3035,7 @@ fn spot_of(
             body: body?,
             candidates: Vec::new(),
             recheck: None,
+            pinned: None,
             spot: Some(Box::new(SpotAct {
                 sit,
                 spot,
@@ -3999,6 +4053,7 @@ impl Clock {
                         body,
                         candidates: Vec::new(),
                         recheck: None,
+                        pinned: None,
                         spot: None,
                     })
                 }),
@@ -4319,6 +4374,13 @@ impl Clock {
             Taken::Form(act) if self.bodies.is_none() || act.spot.is_some() => {
                 if let Some(m) = &self.measures {
                     m.to_check(id.counter(), stamps.0[1]);
+                }
+                // #8822: in lockstep, checked on the copy out now, which every lockstep tick waits for before it runs
+                // (the live version as the tick began): never on this tick's, published (6) while a thread may or
+                // may not have taken it yet.
+                let mut act = act;
+                if self.lockstep {
+                    act.pinned = Some(checkers::Pinned(self.publisher.latest()));
                 }
                 // Counted once a checker can answer it (#8788): a pool with no thread left takes nothing.
                 if self.acts.send(act).is_ok() {
@@ -10082,6 +10144,38 @@ impl Clock {
         }
     }
 
+    /// #8822: lockstep, once this tick's copy is published (6) and out (waited for here, as the next tick would wait
+    /// for it anyway): its re-checks sent, each pinned to that copy, and the jobs it gave the edit checker sent
+    /// ([`EditQueue::held`]), so that each of their waits for "this version or later" meets that copy only. The next
+    /// tick runs once all of them are back, so no later copy is out meanwhile. On the live clock, nothing here.
+    fn sent_at_end(&mut self) {
+        if !self.lockstep {
+            return;
+        }
+        let version = self.replica.version();
+        let copy = self.publisher.wait_for(version, PUBLISHED_WAIT);
+        for mut act in std::mem::take(&mut self.rechecks) {
+            act.recheck = Some(version);
+            act.pinned = Some(checkers::Pinned(Arc::clone(&copy)));
+            if self.acts.send(act).is_ok() {
+                self.outstanding += 1;
+            }
+        }
+        drop(copy);
+        self.send_held();
+    }
+
+    /// #8822: lockstep, the edit checker's held jobs sent ([`EditQueue::held`]): at a tick's end once its copy is out,
+    /// and between ticks, where no copy is published (a job given there, by an event the loop takes as it waits). A
+    /// job the checker's thread can no longer take is not coming back: counted back now (it was counted out as it was
+    /// held), so the loop does not wait on it.
+    fn send_held(&mut self) {
+        let lost = self.edits.as_ref().map_or(0, EditQueue::send_held);
+        for _ in 0..lost {
+            self.edit_job_back();
+        }
+    }
+
     /// Where the open time of an act taken in the tick that starts at `now` is counted from (#8614): the newest tick
     /// due by the clock, when this one runs late. A clock behind (a slow start, a held clock thread) runs its owed
     /// ticks back to back, each at its own past start: counted from there, the act's deadline was already behind the
@@ -10305,7 +10399,12 @@ impl Clock {
                         m.to_check(act.id, None);
                     }
                     act.recheck = Some(version);
-                    if self.acts.send(act).is_ok() {
+                    // #8822: in lockstep, sent once this tick's copy is out, pinned to that copy (6). Sent now, it
+                    // asks for this version or later, which the copy out may meet already or only once this tick's
+                    // is published: which one the check reads would be the threads' race.
+                    if self.lockstep {
+                        self.rechecks.push(act);
+                    } else if self.acts.send(act).is_ok() {
                         self.outstanding += 1;
                     }
                 }
@@ -10480,12 +10579,19 @@ impl Clock {
                     let _ = f.write_all(line.as_bytes());
                 }
             }
+            #[cfg(test)]
+            if let Some((tick, pause)) = self.hold_publish
+                && tick == n
+            {
+                thread::sleep(pause);
+            }
             self.publisher.publish(parts.clone());
             measures::FROZEN_KEPT.store(
                 self.publisher.counts().kept,
                 std::sync::atomic::Ordering::Relaxed,
             );
         }
+        self.sent_at_end();
         // 7. The answers thread appends, syncs, hands the synced tick to the view tier, then answers.
         let replies = std::mem::take(&mut self.replies);
         let bytes = inputs.as_ref().map_or(0, Vec::len) + record.as_ref().map_or(0, Vec::len);
@@ -12099,6 +12205,8 @@ pub fn start<S: Storage + 'static>(
                 // Only a world with bodies builds snapshots: in one without, a job never waits (`offered` stays 0).
                 running: (cfg.lockstep && (make.is_some() || make_built.is_some()))
                     .then(|| std::cell::Cell::new(0)),
+                held: cfg.lockstep.then(Default::default),
+                gone: std::cell::Cell::new(false),
                 waiting: std::cell::Cell::new(0),
             })
         })
@@ -12108,7 +12216,12 @@ pub fn start<S: Storage + 'static>(
         Some(_) => Some(way_searcher(events.clone()).map_err(io)?),
         None => None,
     };
-    let (acts, checked) = checkers::start(cfg.checkers, Arc::clone(&publisher), Arc::new(rules));
+    #[cfg(not(test))]
+    let hold = Duration::ZERO;
+    #[cfg(test)]
+    let hold = cfg.hold_check;
+    let (acts, checked) =
+        checkers::start_held(cfg.checkers, Arc::clone(&publisher), Arc::new(rules), hold);
     let fwd = events.clone();
     thread::Builder::new()
         .name("checked".into())
@@ -12319,6 +12432,10 @@ pub fn start<S: Storage + 'static>(
         scheduled: BTreeMap::new(),
         inputs: Vec::new(),
         outstanding: 0,
+        lockstep: cfg.lockstep,
+        rechecks: Vec::new(),
+        #[cfg(test)]
+        hold_publish: cfg.hold_publish,
         edits_out: 0,
         newest_due: None,
         late_at,
@@ -12631,6 +12748,9 @@ pub fn start<S: Storage + 'static>(
                     while ticker.next_tick() <= to && !stop {
                         // Every check back before the tick, so the same inputs commit at the same ticks.
                         while c.outstanding > 0 {
+                            // #8822: a job an event gave the edit checker here goes now: between ticks no copy is
+                            // published.
+                            c.send_held();
                             // The edit checker waits on the bodies of a tick whose snapshot point passed unasked:
                             // built now, as they stood there (nothing has moved a body since), S10.
                             c.offer_asked();
@@ -15496,6 +15616,54 @@ mod tests {
         assert!(first == second, "the same inputs write the same log");
     }
 
+    /// #8822: one Soul's two toggles of its one thing, taken at ticks 1 and 2, in lockstep with one checker thread;
+    /// the second is taken at the tick the first commits, which tick 2's copy (6) holds and tick 1's does not. The
+    /// checker thread is held back `check` before it takes a copy, and the clock `publish` before it publishes tick 2's
+    /// copy (each a planted pause, as a busy machine's). Run to tick 8; the log.
+    fn toggled_twice(check: Duration, publish: Duration) -> Vec<u8> {
+        let w = toggles::World::build(1, 1, 0);
+        let (body, thing) = w.pairs[0];
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.lockstep = true;
+        cfg.checkers = 1;
+        cfg.hold_publish = Some((2, publish));
+        cfg.hold_check = check;
+        let store = Held::new(Vec::new());
+        let world = start(w.replica, toggles::rules(), store.clone(), cfg).unwrap();
+        let mut answers = Vec::new();
+        for (tick, sequence) in [(1, 1), (2, 2)] {
+            let (reply, rx) = channel();
+            let bytes = encode(&toggle(body, thing, sequence, i64::MAX).to_value()).unwrap();
+            world
+                .events
+                .send(Event::ArrivalAt { tick, bytes, reply })
+                .unwrap();
+            answers.push(rx);
+        }
+        let (done, ran) = channel();
+        world.events.send(Event::RunTo { tick: 8, done }).unwrap();
+        ran.recv_timeout(Duration::from_secs(30)).unwrap();
+        let done: Vec<_> = answers.iter().map(|rx| read(&answer(rx))).collect();
+        assert!(done.iter().all(|d| d.0 == 1), "both toggles are done");
+        world.stop();
+        store.bytes()
+    }
+
+    /// #8822: in lockstep, which copy a check reads follows from the inputs alone. The second toggle, taken at tick 2,
+    /// is checked on the copy out as tick 2 began (tick 1's), whether the checker thread takes it before tick 2's copy
+    /// is out or after: the same inputs write the same log. Before, a thread held back took tick 2's copy (the first
+    /// toggle done) and the act committed at tick 3; a quick one took tick 1's, was re-checked, and committed later.
+    #[test]
+    fn i8822_a_check_held_back_past_its_ticks_copy_writes_the_same_log() {
+        let held_back = toggled_twice(Duration::from_millis(300), Duration::ZERO);
+        let quick = toggled_twice(Duration::ZERO, Duration::from_millis(300));
+        assert!(
+            !recover(&held_back).unwrap().records.is_empty(),
+            "the log holds what the toggles did"
+        );
+        assert!(held_back == quick, "the same inputs write the same log");
+    }
+
     /// #8670's world: a room, no bodies, a creator, and that creator's place of one thing in the room. Ticks of 50 ms.
     fn late_check_world(creator: Id) -> (Replica, Config, Intent) {
         use replica::edit::wire::{VERB, parameters};
@@ -16568,6 +16736,8 @@ mod tests {
             walkers,
             offered: std::cell::Cell::new(0),
             running: Some(std::cell::Cell::new(5)),
+            held: None,
+            gone: std::cell::Cell::new(false),
             waiting: std::cell::Cell::new(EDITS_WAITING_MOST),
         };
         // #8788: a full line is empty once the checker's thread is gone.
