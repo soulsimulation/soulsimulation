@@ -1740,3 +1740,51 @@ fn i9084_a_helper_with_full_hands_holds_nothing_and_the_last_holder_holds_on() {
     assert_eq!(gone.kind, 1, "Soul 2's kept leave goes through: {gone:?}");
     assert_eq!(laid.0, Some(r.w.ground), "frame 1 set down on the ground");
 }
+
+/// #9133: the 6 m upright says it takes four to raise (its card: four to six carry it flat), and the world raises with
+/// two only for now (#9152): a raise by its crew of two, and by four, is refused `raise.crew-beyond-two`, saying so,
+/// never `crew-too-small` or `crew-too-large` with a next step that cannot succeed. Before, it named no foot and was
+/// refused `raise.no-foot`.
+#[test]
+fn i9133_the_6m_upright_takes_four_and_says_the_world_raises_with_two() {
+    let mut r = Row::serve_with("i9133-6m", 4, |_| {});
+    let at = Row::at(-5_000, -6_000);
+    let half = 759_250_125;
+    let lie = Quat::new(half, -half, 0, 0).unwrap();
+    let got = r.conjure(
+        vec![r.lying(1, "mars:rack_upright_6m", v3(at.x, 38_000, at.z), lie)],
+        "a 6 m upright lying",
+    );
+    let upright = got.names[&1];
+    r.walk(
+        &(0..4)
+            .map(|s| {
+                (
+                    s,
+                    Row::at(
+                        -3_800 - 600 * (s as i64 % 2),
+                        -7_000 + 1_200 * (s as i64 / 2),
+                    ),
+                )
+            })
+            .collect::<Vec<_>>(),
+        "the four beside the upright",
+    );
+    for crew in [&[1][..], &[1, 2, 3][..]] {
+        let c = r.crew(0, crew);
+        let got = r.hands[0].act("part:raise", c, BTreeMap::from([(1, upright.to_value())]));
+        println!(
+            "#9133 a crew of {} asks part:raise: {got:?}",
+            crew.len() + 1
+        );
+        assert_eq!(got.reason, "raise.crew-beyond-two", "{got:?}");
+        assert!(
+            got.detail.contains("takes 4") && got.detail.contains("with two only for now"),
+            "{got:?}"
+        );
+        for k in std::iter::once(0).chain(crew.iter().copied()) {
+            let left = r.hands[k].act("activity:leave", c, BTreeMap::new());
+            r.ok(&left, "the crew lets go");
+        }
+    }
+}
