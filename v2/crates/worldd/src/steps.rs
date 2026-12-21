@@ -1484,6 +1484,10 @@ impl Engine {
                 let (goal, _, since) = *self.led_stalls.get(&a)?;
                 let front = self.activities.members(a)?.first()?.body;
                 (led_stalled(since, now) >= Stalled::Said).then(|| {
+                    if out {
+                        // No build slot on a withdrawal. The two destinations come from the pile below.
+                        return led_held_up(front, goal, LED_SAID / 1_000_000);
+                    }
                     if !self.led_near.contains_key(&a) {
                         let near = self.beside_way(&tree, c, a, activity);
                         self.led_near.insert(a, near);
