@@ -251,7 +251,7 @@ pub(super) fn shade_from_plan(tag: &str) {
 fn variant_shade_its_cloth_lies_behind_it() {
     let v = Variant {
         plan: SHADE,
-        stock: Stock::But("cloth", 0, 6000),
+        stock: Stock::But("cloth", 0, 7000),
         ..PLAIN
     };
     run("the shade, its cloth behind it", "vb", v);
