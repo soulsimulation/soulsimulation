@@ -702,6 +702,10 @@ impl Joint for Alone {
 /// Every body's claims, input and mover state; the only way any of them is moved or posed.
 #[derive(Default)]
 pub struct Controller {
+    /// #9097: where a place a body is held in is, as its thing's entry gives it ([`crate::setdown::body_on`]): set by
+    /// the world with its entries, read where bodies are judged against each other ([`Controller::step_crews`]'s
+    /// crossings). None: only the points things list.
+    pub slot_points: Option<std::sync::Arc<crate::setdown::SlotPoints>>,
     /// Monotonic activity-track installation identity; never reused after body removal.
     track_generation: u64,
     bodies: BTreeMap<Id, Slot>,
@@ -2455,7 +2459,7 @@ impl Controller {
                 }
             }
         }
-        self.reserve_crossings(tree, &mut paths, &mut blocked);
+        self.reserve_crossings(tree, at, &mut paths, &mut blocked);
         // The step was tried on a copy. Stand at the original supported point and
         // retain the order. No rejected sample reaches the index or the log.
         for id in blocked {
