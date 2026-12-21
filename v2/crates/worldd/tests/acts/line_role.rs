@@ -434,3 +434,40 @@ fn i9143_one_whose_client_is_away_too_long_is_out_of_the_line() {
     assert!(ends(&g, 0).is_empty() && ends(&g, 2).is_empty());
     g.world.stop();
 }
+
+/// A stand kept from a Soul in a closed container says nothing to it of who waits there: its act is refused as any act
+/// on a thing it may not see is, with the role full and with the role free and the head offered it, and never by the
+/// line's own refusal, whose words count those waiting.
+#[test]
+fn i9143_a_thing_kept_from_the_asker_says_nothing_of_its_line() {
+    let mut g = Game::with_stand_shut(by_the_stand());
+    g.all(Vec::new(), 20);
+    post(&mut g, 2, 9, 60).expect("an owner's question is up");
+    for k in 0..2 {
+        let q = g.queue_for(
+            k,
+            question_stand(),
+            "test:post_question",
+            Some(ASKER),
+            300,
+            40,
+        );
+        assert!(matches!(q.as_slice(), [Ok(_)]), "{k} waits in line: {q:?}");
+    }
+    let full = post(&mut g, 3, 7, 10).expect_err("kept from it, the role full");
+    takes_down(&mut g, 2);
+    g.all(Vec::new(), 5);
+    assert_eq!(offers(&g, 0).len(), 1, "the head is offered the place");
+    let free = post(&mut g, 3, 7, 10).expect_err("kept from it, the place offered to the head");
+    println!("#9143 hidden: full {full}; free {free}");
+    for said in [&full, &free] {
+        assert!(
+            !said.contains("place-line-waits") && !said.contains("wait in line"),
+            "nothing of the line: {said}"
+        );
+    }
+    assert_eq!(full, free, "the same refusal, whatever the line");
+    // The head, which owns the container, still takes its turn.
+    post(&mut g, 0, 1, 60).expect("the head asks");
+    g.world.stop();
+}

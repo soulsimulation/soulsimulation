@@ -409,7 +409,9 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   the act and field 5, the world time the offer stands until (20 s, `sim::orders::OFFER`, or the order's expiry). It
   is offered once; an offer withdrawn because the room went is made anew. The head's own act takes the role by the
   ordinary path: when it arrives, the order ends `souls:done` and the role is kept for that body until its link is
-  seen or 20 s have passed, and nobody behind it is offered meanwhile. A head that sends nothing is ended
+  seen or 20 s have passed, and nobody behind it is offered meanwhile. A head whose act is then refused for another
+  reason (a need of the form unmet) has used its turn: its order has ended, and to wait again it sends a new
+  `souls:queue` and stands at the back. A head that sends nothing is ended
   `souls:order-offer-lapsed` when the offer ends, and the next is the head: it costs the line that long and no more.
   While others wait, an act that would take the role (a form whose effects link it from its actor) is refused
   `place-line-waits` to any body that is not the offered head or the one the role is kept for, in the line or not,

@@ -118,6 +118,8 @@ pub(super) enum Shut {
     GroundIs(&'static [usize]),
     /// The sofa itself is a locker player `k` owns, on the open ground.
     SofaIs(usize),
+    /// #9143: the question stand stands in a locker those players own, on the open ground.
+    StandIn(&'static [usize]),
 }
 pub(super) fn locker() -> Id {
     id(750)
@@ -351,6 +353,18 @@ impl Game {
         Game::made(false, BTreeMap::new(), starts, Shut::Open, false, true)
     }
 
+    /// #9143: [`Game::with_stand`], the stand in a closed container the first three players own.
+    pub(super) fn with_stand_shut(starts: Vec<Vec3>) -> Game {
+        Game::made(
+            false,
+            BTreeMap::new(),
+            starts,
+            Shut::StandIn(&OWNERS),
+            false,
+            true,
+        )
+    }
+
     fn built(
         private_top: bool,
         fields: BTreeMap<u64, Value>,
@@ -392,12 +406,19 @@ impl Game {
                 ],
                 Some((sofa(), &OWNERS[k..=k])),
             ),
+            Shut::StandIn(ks) => (
+                vec![
+                    create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
+                    create(locker(), LOCKER, g, stand_at()),
+                ],
+                Some((locker(), ks)),
+            ),
         };
         // A table in a closed container takes nobody (`place-out-of-sight`): with the ground closed it stands outside
         // it, on the zone's place over the ground (both at the origin, so at the same point).
         let on = match shut {
             Shut::GroundIn(_) | Shut::GroundIs(_) => zone_place(),
-            Shut::Open | Shut::SofaIs(_) => g,
+            Shut::Open | Shut::SofaIs(_) | Shut::StandIn(_) => g,
         };
         built.push(create(wheel(), WHEEL, on, at));
         if let Some((_, Change::Create { fields: f, .. })) = built.last_mut() {
@@ -407,7 +428,10 @@ impl Game {
             built.push(create(second_table(), WHEEL, on, second_at()));
         }
         if stand {
-            built.push(create(question_stand(), PLANTER, on, stand_at()));
+            built.push(match shut {
+                Shut::StandIn(_) => create(question_stand(), PLANTER, locker(), Vec3::ZERO),
+                _ => create(question_stand(), PLANTER, on, stand_at()),
+            });
         }
         for (k, at) in starts.iter().enumerate() {
             built.push(create(member(k), WALKER, g, *at));
