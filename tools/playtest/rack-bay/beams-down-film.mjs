@@ -17,7 +17,8 @@ const t00 = Date.now(), lines = [];
 const say = (...a) => { const l = [((Date.now() - t00) / 1000).toFixed(1), ...a.map(x => typeof x === 'string' ? x : JSON.stringify(x))].join(' '); lines.push(l); console.log(l); };
 const cid = id => String(id).replace(/\.(\d+)$/, '-$1');
 const must = (a, what) => { if (a?.ok !== true) throw Error(`${what}: ${JSON.stringify(a).slice(0, 900)}`); return a; };
-const at = { x: 4, z: 8.5 }, plan = 'mars:deck_single', list = setupParts(plan).filter(r => /^(frame|beam)/.test(r.place));
+const at = { x: 4, z: 8.5 }, plan = 'mars:deck_single', list = setupParts(plan);
+list.find(r => r.place === 'sheet_1_1').op.at = [at.x - 2.5, 0, at.z + 5.5]; // clear of where the four stand
 const dir = await S.scratchDir();
 const harness = await S.simulatedHarness(dir);
 let takes = [], end;
@@ -38,7 +39,7 @@ try {
   act = cid(act.id);
   for (const s of seats.slice(1)) { must(await s.cli('look'), 'look'); must(await s.cli('join', act), 'join'); }
   say('joined');
-  const wanted = Object.keys(site.stock);
+  const wanted = Object.keys(site.stock).filter(k => /^(frame|beam)/.test(k));
   const seen = new Set(), began = Date.now();
   for (;;) {
     const n = await nodes();
