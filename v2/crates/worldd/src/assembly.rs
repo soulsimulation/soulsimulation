@@ -37,7 +37,8 @@
 //! - **A seating refused at its track's end or at its commit** stops where its track has it then, and goes back along
 //!   a straight track to where its set-in started ([`Assembly::stop`]); there it is handed back to the crew's carry
 //!   ([`Assembly::returned`]), and the crew may put again. The part never leaves its crew's slot. While a part is on its
-//!   way in or back, or its seating waits for its commit, its crew is not left (`crew.setting-in`, `crate::engine`);
+//!   way in or back, or its seating waits for its commit, its crew is not left (`crew.setting-in`, `crate::engine`;
+//!   one apart from it may leave a way in, #9274);
 //!   otherwise a leave breaks the carry off and the part is set down where it is (C3), so no part goes with an
 //!   activity that ends.
 //!
@@ -272,6 +273,9 @@ pub struct Setting {
     pub(crate) pre: Option<((Vec3, Quat), Micros)>,
     /// The carriers a fed set-in's slide takes out of reach, and when each lets go (the part borne from then on).
     pub fed: Vec<(Id, Micros)>,
+    /// #9131: the members apart from the crew who take hold on a fed set-in's way ([`Fed::takes`]): each one's grip
+    /// in the node's frame, when it takes it and when it lets go again, if it does.
+    pub taken: Vec<(Id, Vec3, Micros, Option<Micros>)>,
     /// Whether the walks beside a fed part's slide have been started ([`Assembly::slides`]).
     walked: bool,
     /// The steps off the part's line of those who let go ([`STEP_ASIDE`], [`Assembly::asides`]).
@@ -646,7 +650,7 @@ pub fn ways_turning(
     walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
 ) -> R<Vec<Walk>> {
     out_of_reach(carriers, (from, turn))?;
-    let turn = end_turn;
+    let (held_turn, turn) = (turn, end_turn);
     let (dx, dz) = (to.x - from.x, to.z - from.z);
     let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
     if far <= i128::from(WALK_LEAST) {
@@ -685,7 +689,16 @@ pub fn ways_turning(
             {
                 false
             }
-            _ => walkable(c.body, c.feet, beside),
+            // One walks beside the part only where it reaches its hold from there (#9131): a walk beside a part that
+            // ends above its walker's reach is no way of holding it. One that does not is judged as one who stands.
+            // Where the set-in itself tilts the part (stood on its end, say), only its rise is asked, with the turn it
+            // is held at: what the tilt adds to one end's height is not judged here, as before.
+            _ => {
+                let there = Carrier { feet: beside, ..*c };
+                let reaches = |q| out_of_reach(&[there], (to, q)).is_ok();
+                walkable(c.body, c.feet, beside)
+                    && (reaches(turn) || tilted(c.grip, held_turn, turn)? && reaches(held_turn))
+            }
         };
         if walks_it {
             walks.push(Walk {
@@ -732,6 +745,18 @@ pub fn ways_turning(
         }
     }
     Ok(walks)
+}
+
+/// Whether turning the node from `a` to `b` moves hold `grip` (the node's frame) up or down by more than
+/// [`WALK_LEAST`]: the set-in tilts the part, it does not only bring it to another height.
+fn tilted(grip: Vec3, a: Quat, b: Quat) -> R<bool> {
+    let up = |q: Quat| {
+        let g = q
+            .rotate(grip)
+            .map_err(|e| refusal("part-pose", format!("{e:?}")))?;
+        Ok(g.y)
+    };
+    Ok((up(b)? - up(a)?).abs() > WALK_LEAST)
 }
 
 /// The farthest a carrier steps toward its hold where a set-in ends, µm (#5528): a crew walk ends within 0.3 m of its
@@ -1338,6 +1363,12 @@ struct Skipped {
 
 /// #8717 part 2: how far the body in the way of a passed-over place walks before the place is tried again, µm.
 const MOVED_OFF: i64 = 100_000;
+
+/// Whether a body that stood in the way at `was` is out of it now, at `now` or gone: the one rule for trying again what
+/// it kept a build from (#8717 part 2, #9185).
+pub(crate) fn moved_off(was: Vec3, now: Option<Vec3>) -> bool {
+    now.is_none_or(|now| sim::reach::flat([now.x, now.z], [was.x, was.z]) >= MOVED_OFF)
+}
 
 fn rested(tree: &Tree, thing: Id) -> Option<Rested> {
     let n = tree.node(tree.handle(thing)?)?;
@@ -2235,6 +2266,7 @@ impl Setting {
             via: None,
             pre: None,
             fed: Vec::new(),
+            taken: Vec::new(),
             walked: true,
             asides: Vec::new(),
             paused: None,
@@ -2322,6 +2354,26 @@ impl Setting {
             .iter()
             .filter(|(_, t)| *t <= at)
             .map(|(b, _)| *b)
+            .collect()
+    }
+
+    /// #9274: the times its way in is judged at from `now` on: `now`, each tick of the track after it, and its end.
+    fn ticks_from(&self, now: Micros) -> impl Iterator<Item = Micros> {
+        let tick = sim::activity::carry::HOIST_TICK;
+        let (t0, due) = (self.t0, self.due);
+        let next = ((now - t0).max(-1)).div_euclid(tick) + 1;
+        std::iter::once(now)
+            .chain((next..).map(move |k| t0 + k * tick))
+            .take_while(move |t| *t < due)
+            .chain([due])
+    }
+
+    /// #9131: the members apart from the crew who hold the part at `at` on its way in ([`Setting::taken`]).
+    fn takes(&self, at: Micros) -> Vec<Id> {
+        self.taken
+            .iter()
+            .filter(|(_, _, from, until)| *from <= at && until.is_none_or(|u| at < u))
+            .map(|t| t.0)
             .collect()
     }
 }
@@ -2494,6 +2546,9 @@ pub struct OnTrack<'a> {
     /// The carriers of a fed set-in who have let go where the node is now ([`Setting::fed`]): not held to their reach,
     /// their holds not said.
     pub let_go: Vec<Id>,
+    /// #9131: the members apart from the crew who hold the part where the node is now ([`Setting::taken`]): held to
+    /// their reach as its carriers are, their holds said.
+    pub taken: Vec<Id>,
 }
 
 /// The words a put's refusal starts with, then `x=<mm> z=<mm> mm` and which of its crew is toward the slot, when the
@@ -2530,6 +2585,10 @@ pub struct Feed<'a, T> {
     pub walk: &'a dyn Fn(&T, Id, Vec3, Vec3) -> bool,
     /// A body's radius, mm: its size class's (#7584), so a step aside keeps the room of the two bodies it passes.
     pub radius: &'a dyn Fn(Id) -> i64,
+    /// #9131: the members of the part's activity apart from its crew, each where it stands, and the part's grips: one
+    /// apart takes a grip nobody holds once it reaches one ([`crate::held_way`]).
+    pub apart: &'a [crate::held_way::Stands],
+    pub grips: &'a [crate::held_way::Grip],
     /// What a search for another place to set the part in from reads of the world (#9186).
     pub reads: &'a dyn Fn(&T) -> Reads,
 }
@@ -2556,6 +2615,8 @@ impl<'a> Feed<'a, Tree> {
             bears,
             walk,
             radius,
+            apart: &[],
+            grips: &[],
             reads: &|_| Reads {
                 fixed: None,
                 ground: 0,
@@ -2578,6 +2639,9 @@ pub struct Fed {
     pub slide: Micros,
     pub walks: Vec<Walk>,
     pub lets: Vec<(Id, Micros)>,
+    /// #9131: each member apart from the crew who takes hold on the way: the grip it takes (the node's frame, µm),
+    /// when, and when it lets go again if it does (µs after the slide starts; before it, on the first leg).
+    pub takes: Vec<(Id, Vec3, Micros, Option<Micros>)>,
     /// Each carrier who lets go steps off the part's line from where it lets go, and when (µs after the slide starts),
     /// before a walker comes near ([`STEP_ASIDE`]).
     pub asides: Vec<(Walk, Micros)>,
@@ -2680,7 +2744,27 @@ fn fed_stating<T>(
     }
     let mut via = (Vec3::new(from.0.x, to.0.y, from.0.z), from.1);
     out_of_reach(carriers, from)?;
-    out_of_reach(carriers, via)?;
+    // A carrier out of reach where the first leg ends is said before what is in the part's way, unless one apart
+    // reaches a grip there (#9131): then who holds it is judged tick by tick, below.
+    let taken_over = |at: (Vec3, Quat)| {
+        feed.apart.iter().any(|a| {
+            feed.grips.iter().any(|g| {
+                let c = Carrier {
+                    body: a.body,
+                    feet: a.feet,
+                    reach: a.reach,
+                    grip: g.at,
+                    hands: g.hands,
+                };
+                out_of_reach(&[c], at).is_ok()
+            })
+        })
+    };
+    let reached = |at| match out_of_reach(carriers, at) {
+        Err(r) if !taken_over(at) => Err(r),
+        _ => Ok(()),
+    };
+    reached(via)?;
     let mut rise = match (via.0.y - from.0.y).abs() {
         0 => 0,
         up => set_in_time(up),
@@ -2710,7 +2794,7 @@ fn fed_stating<T>(
                 .map_err(pose)?,
             to.1,
         );
-        out_of_reach(carriers, via)?;
+        reached(via)?;
         for leg in [[from, via], [via, to]] {
             if let Err(blocked) = (feed.clear)(t, leg[0], leg[1]) {
                 *unfed = (blocked.name == WAY_BLOCKED).then_some(Unfed::Load(leg));
@@ -2726,87 +2810,129 @@ fn fed_stating<T>(
         };
     }
     let tick = sim::activity::carry::HOIST_TICK;
-    // The carriers stand until the slide starts. Judge each hand of an authored pair at
-    // every scheduled first-leg sample, including the endpoints and rotation.
-    for k in 0..=rise / tick {
-        out_of_reach(carriers, between(from, via, (0, rise), k * tick)?)?;
-    }
     let (dx, dz) = (to.0.x - via.0.x, to.0.z - via.0.z);
     let slide_far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
     let slide = set_in_time(i64::try_from(slide_far).unwrap_or(i64::MAX));
     let n = slide / tick;
     let at = |k: i64| between(via, to, (0, slide), k * tick);
-    let (mut walks, mut lets, mut held) = (Vec::new(), Vec::new(), false);
+    // #9131: the way's ticks, judged whole ([`crate::held_way`]): the first leg's samples (the carriers stand, each
+    // hand of an authored pair judged at every one, the endpoints and the turn included), then the slide's.
+    let up = rise / tick;
+    let node = |k: i64| match k <= up {
+        true => between(from, via, (0, rise), k * tick),
+        false => at(k - up - 1),
+    };
+    // A carrier who holds through the first leg and whose reach ends on the slide walks beside the part where it
+    // may: where its feet are at each tick of the slide.
+    let mut walks = Vec::new();
+    let mut walked: Vec<(Id, Vec<Vec3>)> = Vec::new();
+    let mut stuck = None;
     for c in carriers {
-        let mut out = None;
-        for k in 0..=n {
-            if out_of_reach(&[*c], at(k)?).is_err() {
-                out = Some(k);
+        let mut out = false;
+        for k in 0..=up + 1 + n {
+            if out_of_reach(&[*c], node(k)?).is_err() {
+                out = k > up;
                 break;
             }
         }
-        let Some(k) = out else {
-            held = true;
+        if !out {
             continue;
-        };
+        }
         let beside = Vec3::new(c.feet.x + dx, c.feet.y, c.feet.z + dz);
-        if walkable(c.body, c.feet, beside) {
-            let walk = Walk {
-                body: c.body,
-                from: c.feet,
-                to: beside,
-                speed: pace(c.feet, beside, slide),
-            };
-            // A clear line alone does not keep a hand on the load: the walker arrives
-            // early while the slide may also turn. Judge the exact controller steps
-            // before admitting either leg, including the ticks after arrival.
-            let mut track = sim::controller::Track {
-                link: None,
-                line: vec![walk.to],
-                speed: walk.speed,
-                to: c.body, // Position preview never uses the landing surface.
-                arrive: None,
-                hold: false,
-            };
-            let mut feet = c.feet;
-            for j in 1..=n {
-                feet = track.step_position(feet, tick)?;
-                out_of_reach(&[Carrier { feet, ..*c }], at(j)?)?;
-            }
-            walks.push(walk);
-            held = true;
+        if !walkable(c.body, c.feet, beside) {
+            stuck.get_or_insert((c.body, c.feet, beside));
             continue;
         }
-        for j in k..=n {
-            if !(feed.bears)(t, at(j)?) {
-                let p = at(j)?.0;
-                *unfed = Some(Unfed::Walk(c.body, c.feet, beside));
-                return Err(refusal(
-                    "part.feed-unborne",
-                    format!(
-                        "{} would lose its hold with the part at ({}, {}) mm, resting on nothing there",
-                        show(c.body),
-                        p.x / 1000,
-                        p.z / 1000
-                    ),
-                ));
-            }
+        let walk = Walk {
+            body: c.body,
+            from: c.feet,
+            to: beside,
+            speed: pace(c.feet, beside, slide),
+        };
+        // A clear line alone does not keep a hand on the load: the walker arrives
+        // early while the slide may also turn. Judge the exact controller steps
+        // before admitting either leg, including the ticks after arrival.
+        let mut track = sim::controller::Track {
+            link: None,
+            line: vec![walk.to],
+            speed: walk.speed,
+            to: c.body, // Position preview never uses the landing surface.
+            arrive: None,
+            hold: false,
+        };
+        let mut feet = vec![c.feet];
+        for j in 1..=n {
+            let next = track.step_position(feet[feet.len() - 1], tick)?;
+            out_of_reach(&[Carrier { feet: next, ..*c }], at(j)?)?;
+            feet.push(next);
         }
-        lets.push((c.body, k * tick));
+        walks.push(walk);
+        walked.push((c.body, feet));
     }
-    if !held {
-        return Err(refusal(
-            "part.feed-unheld",
-            "no carrier would hold the part to its slot: one stands behind it and walks it in",
-        ));
-    }
-    let asides = step_asides(t, carriers, (dx, dz), slide, &walks, &lets, feed)?;
+    let members: Vec<crate::held_way::Member> = carriers
+        .iter()
+        .map(|c| crate::held_way::Member {
+            body: c.body,
+            reach: c.reach,
+            grip: Some(c.grip),
+            hands: c.hands,
+            spare: 0,
+        })
+        .chain(feed.apart.iter().map(|a| crate::held_way::Member {
+            body: a.body,
+            reach: a.reach,
+            grip: None,
+            hands: None,
+            spare: a.spare,
+        }))
+        .collect();
+    let feet = |body: Id, k: usize| {
+        let on = usize::try_from(k as i64 - up - 1).unwrap_or(0);
+        if let Some((_, line)) = walked.iter().find(|w| w.0 == body) {
+            return line[on.min(line.len() - 1)];
+        }
+        let stands = carriers.iter().find(|c| c.body == body).map(|c| c.feet);
+        let apart = || feed.apart.iter().find(|a| a.body == body).map(|a| a.feet);
+        stands.or_else(apart).unwrap_or(Vec3::ZERO)
+    };
+    let holds = crate::held_way::held(
+        &members,
+        &crate::held_way::Way {
+            last: usize::try_from(up + 1 + n).unwrap_or(0),
+            crew: carriers.len(),
+            grips: feed.grips,
+            node: &|k| node(k as i64),
+            feet: &feet,
+            bears: &|k| node(k as i64).is_ok_and(|p| (feed.bears)(t, p)),
+        },
+    )
+    .inspect_err(|_| *unfed = stuck.map(|(body, a, b)| Unfed::Walk(body, a, b)))?;
+    // When each change of hold falls, µs after the slide starts (before it: on the first leg).
+    let when = |k: usize| match k as i64 <= up {
+        true => k as i64 * tick - rise,
+        false => (k as i64 - up - 1) * tick,
+    };
+    let carries = |b: Id| carriers.iter().any(|c| c.body == b);
+    let lets: Vec<(Id, Micros)> = holds
+        .iter()
+        .filter(|h| carries(h.body))
+        .filter_map(|h| Some((h.body, when(h.until?))))
+        .collect();
+    let takes = holds
+        .iter()
+        .filter(|h| !carries(h.body))
+        .map(|h| (h.body, h.grip, when(h.from), h.until.map(when)))
+        .collect();
+    // One who lets go on the first leg stands where it is: nobody is walked in beside a part that has not slid yet.
+    let sliding: Vec<(Id, Micros)> = lets.iter().copied().filter(|l| l.1 >= 0).collect();
+    let asides = step_asides(t, carriers, (dx, dz), slide, &walks, &sliding, feed)?;
     Ok(Fed {
         via,
         rise,
         slide,
         walks,
         lets,
+        takes,
         asides,
     })
 }
@@ -5009,6 +5135,16 @@ impl Assembly {
             .as_ref()
             .map(|f| f.lets.iter().map(|(b, t)| (*b, now + f.rise + t)).collect())
             .unwrap_or_default();
+        let taken = feeding
+            .as_ref()
+            .map(|f| {
+                let at = |t: Micros| now + f.rise + t;
+                f.takes
+                    .iter()
+                    .map(|(b, g, t, u)| (*b, *g, at(*t), u.map(at)))
+                    .collect()
+            })
+            .unwrap_or_default();
         // A fed part's walkers set off when its slide does ([`Assembly::slides`]), not while it is raised.
         let (now_walks, walked) = match &feeding {
             Some(f) if f.rise > 0 => (Vec::new(), false),
@@ -5041,6 +5177,7 @@ impl Assembly {
                 via,
                 pre,
                 fed: lets,
+                taken,
                 walked,
                 asides,
                 ..Setting::new(
@@ -5294,6 +5431,82 @@ impl Assembly {
         Some((s.t0 + (end - now) - tm).max(0))
     }
 
+    /// #9131: the members apart from crew `activity` who take hold on its part's way in, each with the grip it takes
+    /// (the node's frame, µm).
+    pub fn taking(&self, activity: Id) -> Vec<(Id, Vec3)> {
+        self.setting
+            .get(&activity)
+            .map(|s| s.taken.iter().map(|t| (t.0, t.1)).collect())
+            .unwrap_or_default()
+    }
+
+    /// #9274: the members apart from crew `activity` who hold its part on its way in at `now` or are due to later.
+    pub fn due_to_hold(&self, activity: Id, now: Micros) -> Vec<Id> {
+        let still = |t: &&(Id, Vec3, Micros, Option<Micros>)| t.3.is_none_or(|until| now < until);
+        self.setting
+            .get(&activity)
+            .map(|s| s.taken.iter().filter(still).map(|t| t.0).collect())
+            .unwrap_or_default()
+    }
+
+    /// #9274: crew `activity`'s part goes on its way in from `now` without `gone`, apart from its crew `carriers`, who
+    /// holds it no more: the way is judged again without it ([`crate::held_way::without`]; `bears`: whether the part,
+    /// its node there, rests on a fixed part). Where it holds, `gone` is off the way. Else refused `part.unheld`, saying
+    /// where the part would be held by too few, and the way is as it was.
+    pub fn goes_on_without(
+        &mut self,
+        activity: Id,
+        gone: Id,
+        carriers: &[Id],
+        now: Micros,
+        bears: &dyn Fn((Vec3, Quat)) -> bool,
+    ) -> R<()> {
+        let Some(s) = self.setting.get_mut(&activity) else {
+            return Ok(());
+        };
+        let let_go = |b: &Id| s.fed.iter().find(|l| l.0 == *b).map(|l| l.1);
+        let holds: Vec<crate::held_way::Due> = carriers
+            .iter()
+            .map(|b| crate::held_way::Due {
+                body: *b,
+                from: s.t0,
+                until: let_go(b),
+            })
+            .chain(s.taken.iter().map(|t| crate::held_way::Due {
+                body: t.0,
+                from: t.2,
+                until: t.3,
+            }))
+            .collect();
+        let borne = |t: Micros| bears(s.on(t));
+        crate::held_way::without(&holds, gone, carriers.len(), s.ticks_from(now), &borne).map_err(
+            |(t, n)| {
+                let at = s.on(t).0;
+                refusal(
+                    crate::held_way::UNHELD,
+                    format!(
+                        "{} holds the part no more; without it, with the part at ({}, {}, {}) mm, {n} of the {} it needs \
+                         would hold it",
+                        show(gone),
+                        at.x / 1000,
+                        at.y / 1000,
+                        at.z / 1000,
+                        carriers.len()
+                    ),
+                )
+            },
+        )?;
+        s.taken.retain(|t| t.0 != gone);
+        Ok(())
+    }
+
+    /// Where crew `activity`'s part, on its way in, was held as its track started, and the ground and the node it is
+    /// set in on.
+    pub fn setting_from(&self, activity: Id) -> Option<(Vec3, Id, Id)> {
+        let s = self.setting.get(&activity)?;
+        Some((s.start.0, s.ground, s.target.to.node))
+    }
+
     /// Where each crew's node is on its set-in track or its way back at `now` (#5067 item 3).
     pub fn tracks(&self, now: Micros) -> Vec<OnTrack<'_>> {
         let on = |from, to, times| between(from, to, times, now).unwrap_or(to);
@@ -5305,6 +5518,7 @@ impl Assembly {
             holding: &s.holding,
             by: s.by,
             let_go: s.let_go(now),
+            taken: s.takes(now),
         });
         let back = self
             .returning
@@ -5322,6 +5536,10 @@ impl Assembly {
                 by: s.by,
                 let_go: match s.via {
                     Some(_) => s.let_go(s.t0 + (*end - now).max(0)),
+                    None => Vec::new(),
+                },
+                taken: match s.via {
+                    Some(_) => s.takes(s.t0 + (*end - now).max(0)),
                     None => Vec::new(),
                 },
             });
@@ -6009,8 +6227,8 @@ impl Assembly {
     /// would have it tried again.
     /// `stood`: where the body the reason names stood at that refusal (#8717 part 2), as the body controller has it.
     /// None for one of the build's own members: the world itself walks one with empty hands out of the way
-    /// where it can, and nothing sends another anywhere, so its move is not waited for. With neither a thing nor such a
-    /// body it is tried again [`TRIED_AGAIN_AFTER`] `now`.
+    /// where it can, and nothing sends another anywhere, so its move is not waited for. With no thing it is tried
+    /// again [`TRIED_AGAIN_AFTER`] `now` at the latest.
     pub(crate) fn skip(
         &mut self,
         tree: &Tree,
@@ -6031,11 +6249,15 @@ impl Assembly {
         };
         let until = match (thing, stood) {
             (Some((t, _)), _) => format!("{} is moved or a member joins", show(t)),
-            (None, Some((body, _))) => format!("{} has moved or a member joins", show(body)),
+            (None, Some((body, _))) => format!(
+                "{} has moved, a minute has passed or a member joins",
+                show(body)
+            ),
             (None, None) => "a minute has passed or a member joins".to_owned(),
         };
-        // With nothing waited for, nothing's move would say that the place is worth another try: a minute does.
-        let again = (thing.is_none() && stood.is_none()).then(|| now + TRIED_AGAIN_AFTER);
+        // With no thing waited for a minute says that the place is worth another try, whether or not a body named has
+        // moved (#9185): it may sleep where it stands.
+        let again = thing.is_none().then(|| now + TRIED_AGAIN_AFTER);
         let said = Stated {
             refusal: Refusal {
                 name: reason.refusal.name,
@@ -6076,8 +6298,9 @@ impl Assembly {
     /// The places of `plan` to be tried again (#8717 part 1b) are passed over no more: one whose named thing is gone
     /// or is not where it was (its parent, slot or pose), one whose body in the way (part 2) is gone or stands
     /// [`MOVED_OFF`] or more from where it stood (`body_at`: where a body stands now), and any when a member has joined
-    /// since (`joins`: the build's members now). One whose reason names neither a thing nor a body, or one of the
-    /// build's own members, is tried again a minute on, so no place is given up for good. Never by the ground's version. A plan that is gone keeps nothing.
+    /// since (`joins`: the build's members now). One whose reason names no thing at rest is
+    /// tried again a minute on whatever else, so no body's standing still gives a place up for good. Never by the ground's
+    /// version. A plan that is gone keeps nothing.
     pub(crate) fn retry_skipped(
         &mut self,
         tree: &Tree,
@@ -6094,11 +6317,7 @@ impl Assembly {
                 return true;
             }
             let moved = s.thing.is_some_and(|(t, was)| rested(tree, t) != was)
-                || s.stood.is_some_and(|(body, was)| {
-                    body_at(body).is_none_or(|now| {
-                        sim::reach::flat([now.x, now.z], [was.x, was.z]) >= MOVED_OFF
-                    })
-                });
+                || s.stood.is_some_and(|(body, was)| moved_off(was, body_at(body)));
             let joined = !joins.is_subset(&s.joins);
             let due = s.again.is_some_and(|at| now >= at);
             if moved || joined || due {
@@ -6511,7 +6730,7 @@ mod tests {
                 plan,
                 &[a].into(),
                 &|id| (id == b).then_some(at),
-                i64::MAX,
+                TRIED_AGAIN_AFTER - 1,
             );
             assert!(
                 w.asm.skipped(plan, slot).is_some(),
@@ -6521,6 +6740,19 @@ mod tests {
         w.asm
             .retry_skipped(&w.tree, plan, &[a].into(), &|_| None, 0);
         assert!(w.asm.skipped(plan, slot).is_none(), "it is gone");
+        // #9185: it stands on where it stood, asleep: tried again a minute on all the same.
+        w.asm.skip(
+            &w.tree,
+            (plan, slot),
+            reason.clone(),
+            [a].into(),
+            Some(stood),
+            0,
+        );
+        let stays = |id| (id == b).then_some(stood);
+        w.asm
+            .retry_skipped(&w.tree, plan, &[a].into(), &stays, TRIED_AGAIN_AFTER);
+        assert!(w.asm.skipped(plan, slot).is_none(), "a minute has passed");
         w.asm.skip(
             &w.tree,
             (plan, slot),
@@ -6756,6 +6988,8 @@ mod tests {
             bears: &borne,
             walk: &ground,
             radius: &|_| sim::ground::HUMAN_RADIUS,
+            apart: &[],
+            grips: &[],
             reads: &|_| UNREAD,
         };
         let f = fed(&(), &crew, from, to, &feed).expect("fed");
@@ -6813,7 +7047,7 @@ mod tests {
             ..Feed { ..feed }
         };
         let r = fed(&(), &crew, from, to, &bare).expect_err("unborne");
-        assert_eq!(r.name, "part.feed-unborne");
+        assert_eq!(r.name, crate::held_way::UNHELD);
         assert!(r.detail.contains(&show(id(2))), "{}", r.detail);
         // Nobody behind it: both by the bay.
         let nowhere = Feed {
@@ -6822,7 +7056,8 @@ mod tests {
         };
         let r = fed(&(), &crew, from, to, &nowhere).expect_err("unheld");
         assert_eq!(
-            r.name, "part.feed-unborne",
+            r.name,
+            crate::held_way::UNHELD,
             "the one behind would let go off the beam"
         );
         // Both would let go where the part rests, and nobody would hold it to its slot.
@@ -6833,7 +7068,7 @@ mod tests {
         };
         assert_eq!(
             fed(&(), &crew, from, to, &unheld).map_err(|r| r.name).err(),
-            Some("part.feed-unheld")
+            Some(crate::held_way::UNHELD)
         );
         // The way blocked: the sweep's refusal is the feed's.
         let shut = Feed {
@@ -7222,6 +7457,8 @@ mod tests {
                     bears: &|_, _| true,
                     walk: &|_: &(), _, _, p| p.z > 0 && p.z <= width,
                     radius: &radius,
+                    apart: &[],
+                    grips: &[],
                     reads: &|_| UNREAD,
                 };
                 step_asides(
@@ -7333,6 +7570,8 @@ mod tests {
             bears: &|_, _| true,
             walk: &open,
             radius: &|_| sim::ground::HUMAN_RADIUS,
+            apart: &[],
+            grips: &[],
             reads: &|_| UNREAD,
         };
         let slide = 5_500_000;
@@ -7554,6 +7793,54 @@ mod tests {
             .expect("2.5 m either side: refused");
         assert_eq!(r.name, "part.grip-out-of-reach");
         assert!(r.detail.contains("next: stand at"), "{}", r.detail);
+    }
+
+    /// A carrier walks beside a part on its way in only where it reaches its hold from there. Two 1.4 m bodies (they
+    /// reach 1.65 m) hold a board at 1.2 m; its place is 1 m east and 2 m up, 0.35 m above their reach. Refused
+    /// `part.grip-out-of-reach`, and no place nearby is named as one it would be admitted from. On main both were let
+    /// walk beside it, the set-in was admitted and went back part way, and a refusal elsewhere promised that place.
+    #[test]
+    fn one_who_would_walk_beside_a_part_must_reach_its_hold_where_the_way_ends() {
+        let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
+        let c = |n, z: i64, reach: i64| Carrier {
+            hands: None,
+            body: id(n),
+            feet: Vec3::new(0, 0, z + if z > 0 { 350_000 } else { -350_000 }),
+            reach,
+            grip: Vec3::new(0, 0, z),
+        };
+        let (ends, turn) = ([id(1), id(2)], Quat::IDENTITY);
+        let (from, to) = (
+            Vec3::new(0, 1_200_000, 0),
+            Vec3::new(1_000_000, 2_000_000, 0),
+        );
+        let open = |_: Id, _: Vec3, _: Vec3| true;
+        let short = [c(1, 900_000, 1_648_000), c(2, -900_000, 1_648_000)];
+        let r = ways(&short, ends, from, to, turn, &open).expect_err("above their reach");
+        assert_eq!(r.name, "part.grip-out-of-reach");
+        assert_eq!(
+            admitted_from(&short, ends, (from, turn), (to, turn), &open),
+            None,
+            "no place is promised"
+        );
+        // A set-in that stands the part on its end lifts one end's hold 0.9 m by the tilt alone: judged by the part's
+        // own rise, as before, so two of 2.06 m are admitted to a middle at 1.2 m and refused one at 2.1 m.
+        let [w, _, s, _] = Quat::from_yaw_mdeg(90_000).expect("a quarter turn").parts();
+        let up = Quat::new(w, s, 0, 0).expect("the same about x");
+        let two = [c(1, 900_000, 2_060_000), c(2, -900_000, 2_060_000)];
+        let stood = |y| {
+            let to = Vec3::new(1_000_000, y, 0);
+            ways_turning(&two, ends, from, to, (turn, up), &open).map(|w| w.len())
+        };
+        assert_eq!(stood(1_200_000), Ok(2));
+        assert_eq!(
+            stood(2_100_000).map_err(|r| r.name),
+            Err("part.grip-out-of-reach")
+        );
+        // Two who reach 2.06 m walk beside it as before.
+        let tall = [c(1, 900_000, 2_060_000), c(2, -900_000, 2_060_000)];
+        let w = ways(&tall, ends, from, to, turn, &open).expect("admitted");
+        assert_eq!(w.len(), 2, "both walk beside it");
     }
 
     /// #5067: on a set-in track that moves the part on the plan, its side carriers walk beside it and its front and its
@@ -9785,6 +10072,8 @@ mod tests {
             bears: &|_: &(), _| true,
             walk: &|_: &(), _, _, _| true,
             radius: &|_| sim::ground::HUMAN_RADIUS,
+            apart: &[],
+            grips: &[],
             reads: &|_| UNREAD,
         };
         let admitted = fed(&(), &crew, from, to, &feed);

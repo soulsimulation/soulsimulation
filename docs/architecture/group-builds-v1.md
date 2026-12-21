@@ -66,6 +66,12 @@ counted with the others. Another cause starts its own time again, but all of the
 the part last came nearer its place. A put whose time is up is asked once more before the place is passed over. One wait
 has no such end: a member who has not yet come to its place.
 
+A member kept off its working place by a body standing there or in the way is such a wait too, and nobody joins again
+for it (#9185). The build names that body, does what needs another working place, and tries this one again once the body
+has moved, or a minute on when it has nothing else to do. Where the ground itself leads nowhere, for a chair as well as
+a wall, it is said once, and tried again only once the ground there has changed, a Soul named as sitting there
+has moved, or a member joins or leaves.
+
 Check which turn paths ordinary commands and construction can reach. The turn guards in #7881
 and the joint crew and load step in #7886 cover specific failures from #5851 and #6300. Keep the
 request service during overdue ticks (#6018) and verify support on the actual controller steps
