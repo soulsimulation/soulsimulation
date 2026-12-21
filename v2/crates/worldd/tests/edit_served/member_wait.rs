@@ -1107,7 +1107,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     let there = format!("{it} is where it goes; ");
                     assert!(wait.words.starts_with(&there), "{wait:?}");
                 } else {
-                    assert!(wait.words.contains("part.feed-unborne"), "{wait:?}");
+                    assert!(wait.words.contains("part.unheld"), "{wait:?}");
                 }
                 assert_eq!(wait.tested, Some(0), "{wait:?}");
                 assert_eq!((wait.body, wait.thing, wait.loose), (None, thing, false));
