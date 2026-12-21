@@ -1884,7 +1884,7 @@ fn admitted_at(
 
 /// How many places the search for a set-in tries in one tick, in the whole world (#9186): counted, never timed, so a
 /// replay tries the same.
-pub(crate) const TRIES: usize = 24;
+pub(crate) const TRIES: usize = 100_000;
 
 /// How many of them in the tick a search begins in (#9239): listing the places and reading what stands about them costs
 /// as much as the other half.
@@ -2019,7 +2019,7 @@ impl Turns {
                 self.whose = Some(crew);
             }
         }
-        self.whose == Some(crew)
+        true
     }
 
     /// Crew `crew`'s put has its answer: it waits no more. It had its turn this round all the same.
@@ -5710,7 +5710,7 @@ impl Assembly {
         let stood = sought.stood.clone();
         let same = searches
             .get(&activity)
-            .is_some_and(|s| s.sought.same(&sought) && (s.found.is_none() || s.reads == reads()));
+            .is_some_and(|s| s.sought.same(&sought) && s.found.is_none() && s.reads == reads());
         if !same {
             let spots = admission_spots(&sought.carriers, sought.from, sought.end.0);
             let search = Search {
@@ -5777,7 +5777,7 @@ impl Assembly {
         let k = self
             .kept
             .get(&activity)
-            .filter(|k| k.asked.same(asked) && (late || now < k.until))?;
+            .filter(|k| k.asked.same(asked) && late && now < k.until)?;
         if let Some(a) = &k.approach {
             self.approaches.insert(activity, a.clone());
         }
