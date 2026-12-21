@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # The crowd gate (#6523): one command, one verdict, absolute bars. Eden 2026 served in lockstep in one process
-# (`v2/crates/worldd/tests/acts/crowd_gate.rs`), three scenes of ten world-minutes, three seeds each, the first seed of
+# (`v2/crates/worldd/tests/acts/crowd_gate.rs`), four scenes of ten world-minutes, three seeds each, the first seed of
 # each run twice. Prints a table per scene and `crowd-gate: PASS` or `crowd-gate: FAIL` (exit 0 or 1), and writes
 # `.local/crowd-gate/crowd-gate.json` and the full log beside it.
 #
 #   v2/tools/bench/crowd-gate/run.sh [--fast]     # --fast: one seed a scene
 #
-# Needs Eden's facts (`EDEN_FACTS`, else `.local/import-eden/eden-2026.facts.json`), which are not in git. A local and
-# nightly command, not part of a pull request's ci.
+# Needs Eden's facts (`EDEN_FACTS`, else `.local/import-eden/eden-2026.facts.json`), which are not in git. A local
+# command, and the nightly's `v2-crowd-gate` leg, which holds the report against limits.json (check.mjs); not part of a
+# pull request's ci.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../../.." && pwd)
@@ -26,6 +27,7 @@ fi
 facts=$(cd "$(dirname "$facts")" && pwd)/$(basename "$facts")
 out=$root/.local/crowd-gate
 mkdir -p "$out"
+rm -f "$out/crowd-gate.json" # an older run's report is never read as this one's
 cd "$root/v2"
 cargo build -p worldd --release --tests --quiet
 EDEN_FACTS=$facts CROWD_GATE_SEEDS=$seeds CROWD_GATE_OUT=$out \
