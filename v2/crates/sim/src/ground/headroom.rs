@@ -4,6 +4,10 @@
 //! What the limits take from a square is read from that square's limits and the
 //! terrain under it, never from the ground elsewhere (#8713): squares cut again
 //! alone are cut as a whole build cuts them.
+//!
+//! And underfoot (#8555): what lies loose no higher than a stride clears, by square. It cuts nothing from the ground;
+//! a walker's line reads it to go round it, not along it (`crate::walk`'s `lying`).
+use super::scene::Xz;
 use super::*;
 use std::sync::Arc;
 
@@ -33,7 +37,10 @@ impl Limit {
 type Here = Vec<(Arc<Limit>, bool)>;
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Headroom(BTreeMap<Square, Arc<Here>>);
+pub(crate) struct Headroom(BTreeMap<Square, Arc<Here>>, BTreeMap<Square, Arc<Lying>>);
+
+/// The outlines (µm) of the things lying loose on one square, within a stride's height.
+type Lying = Vec<[Xz; 4]>;
 
 fn squares([x, z, u, v]: [i32; 4]) -> impl Iterator<Item = Square> {
     let s = SQUARE as i32;
@@ -77,6 +84,22 @@ impl Headroom {
         let mut out = Self::default();
         if !s.open {
             return Ok(out);
+        }
+        for ((_, _, top, ..), solid) in boxes.iter().zip(&s.solids) {
+            if !solid.loose || *top <= 0 || *top > scene::STRIDE {
+                continue;
+            }
+            let (xs, zs) = (solid.ring.map(|p| p[0]), solid.ring.map(|p| p[1]));
+            let bb = [
+                xs.iter().min(),
+                zs.iter().min(),
+                xs.iter().max(),
+                zs.iter().max(),
+            ]
+            .map(|v| v.map_or(0, |v| v.div_euclid(1000) as i32));
+            for sq in squares(bb) {
+                Arc::make_mut(out.1.entry(sq).or_default()).push(solid.ring);
+            }
         }
         let mut faces = Vec::new();
         let mut nearby: BTreeMap<Square, Vec<usize>> = BTreeMap::new();
@@ -174,6 +197,29 @@ impl Headroom {
         } else {
             self.0.remove(&sq);
         }
+        if let Some(lying) = source.1.get(&sq) {
+            self.1.insert(sq, Arc::clone(lying));
+        } else {
+            self.1.remove(&sq);
+        }
+    }
+
+    /// What lies loose within a stride's height on the squares that meet `bb` (µm), each once, by its outline's
+    /// coordinates: the same however the squares were cut (#5602).
+    pub(crate) fn lying(&self, bb: [i64; 4]) -> Vec<[Xz; 4]> {
+        if self.1.is_empty() {
+            return Vec::new();
+        }
+        let [x, z, u, v] = bb.map(|x| x.div_euclid(SQUARE * 1000) as i32);
+        let mut out: Vec<[Xz; 4]> = self
+            .1
+            .range((x, z)..=(u, v))
+            .filter(|((_, j), _)| (z..=v).contains(j))
+            .flat_map(|(_, l)| l.iter().copied())
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// The square's open ground less what its limits take from it in part, and the outlines of the solids it is

@@ -4941,7 +4941,12 @@ impl<'a> View<'a> {
                 }
                 _ => {
                     lines.forget(body.id);
-                    if !self.clear(body, [to.x, to.z], 0)? {
+                    // A straight way that runs along something lying there is the planner's to lead round (#8555).
+                    let along = || {
+                        let end = [to.x, to.z];
+                        super::lying::runs_along(&self.lying_about(body, &[p, end]), p, end)
+                    };
+                    if !self.clear(body, [to.x, to.z], 0)? || along() {
                         plans.asked.borrow_mut().push((*body, to));
                         return Ok(p);
                     }
@@ -5442,7 +5447,9 @@ impl<'a> View<'a> {
         let p = [body.pose.position.x, body.pose.position.z];
         let line = |points: Vec<[i64; 2]>, whole: bool| Line::new(body, to, points, whole);
         if self.clear(body, [to.x, to.z], 0)? {
-            return Ok(line(vec![p, [to.x, to.z]], true));
+            let mut points = vec![p, [to.x, to.z]];
+            self.round_lying(body, &mut points, None);
+            return Ok(line(points, true));
         }
         let map = self.map;
         let (has, wet) = self.wet(body);
@@ -5519,9 +5526,71 @@ impl<'a> View<'a> {
             points.push([on[0] * 1000, on[1] * 1000]);
         }
         self.round(body, &mut points);
+        let past = self.round_lying(body, &mut points, past);
         let mut l = line(points, whole);
         l.past = past;
         Ok(l)
+    }
+
+    /// What lies loose underfoot about the way `points` of `body` (#8555): none off the dry open ground.
+    fn lying_about(&self, body: &Body, points: &[[i64; 2]]) -> Vec<[[i64; 2]; 4]> {
+        // Room for a way round: past the length of what a body steps over here.
+        const ABOUT: i64 = 4_000_000;
+        if node_of(body) != self.ground || self.ground_of(body) != crate::gaits::Ground::Dry {
+            return Vec::new();
+        }
+        let Some(s) = self.surface_of(body) else {
+            return Vec::new();
+        };
+        let bb = points.iter().fold(
+            [i64::MAX, i64::MAX, i64::MIN, i64::MIN],
+            |[x, z, u, v], p| [x.min(p[0]), z.min(p[1]), u.max(p[0]), v.max(p[1])],
+        );
+        s.lying([bb[0] - ABOUT, bb[1] - ABOUT, bb[2] + ABOUT, bb[3] + ABOUT])
+    }
+
+    /// Leads the line `points` round what lies loose underfoot, where it runs along it and the ground allows
+    /// ([`super::lying`], #8555). Its straight stretch past an edge (`past`) keeps its place among the points; one led
+    /// round something is no straight stretch any more, and each part of it is ground this body can walk.
+    fn round_lying(
+        &self,
+        body: &Body,
+        points: &mut Vec<[i64; 2]>,
+        mut past: Option<Past>,
+    ) -> Option<Past> {
+        let pieces = self.lying_about(body, points);
+        if pieces.is_empty() {
+            return past;
+        }
+        let mut k = 1;
+        while k < points.len() {
+            let by = super::lying::round(&pieces, points[k - 1], points[k], |a, b| {
+                self.walks(body, a, b)
+            });
+            let n = by.len();
+            match past.as_mut() {
+                Some(p) if p.at == k && n > 0 => past = None,
+                Some(p) if p.at >= k => p.at += n,
+                _ => {}
+            }
+            points.splice(k..k, by);
+            k += n + 1;
+        }
+        past
+    }
+
+    /// Whether `body`, were it at `from`, walks straight to `to` on the surface it stands on (x and z, µm): the
+    /// controller's dry run, as [`View::straight`] from its own place.
+    fn walks(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
+        let Some(s) = self.surface_of(body) else {
+            return false;
+        };
+        let start = Vec3::new(from[0], body.pose.position.y, from[1]);
+        s.land(body, start).is_ok_and(|b| {
+            [b.pose.position.x, b.pose.position.z] == from
+                && Controller::probe(s, &b, walk([to[0] - from[0], to[1] - from[1]]), 1_000_000, 0)
+                    .is_ok_and(|b| [b.pose.position.x, b.pose.position.z] == to)
+        })
     }
 
     /// `line` (where the body stands, then its first piece's corners, the last the point `edge` on the piece's edge,

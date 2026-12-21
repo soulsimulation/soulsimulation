@@ -603,6 +603,69 @@ fn beams_laid_out_side_by_side_are_stepped_over_and_a_stride_is_110_mm() {
     }
 }
 
+/// Walks a body from `from` to `to` (mm) and gives how many ticks its middle was over a box of `things` (each on its
+/// own middle, unturned), and how many the walk took.
+fn over_on_the_way(things: &[Placed], from: [i64; 2], to: [i64; 2]) -> (usize, usize) {
+    let (mut t, ground, _) = yard(things, [-20_000, -20_000, 20_000, 20_000]);
+    let me = stood(&t, ground, id(2), from[0], from[1]).expect("a body at the start");
+    let mut c = Runner::new(TICK);
+    let goal = Vec3::new(to[0] * 1000, 0, to[1] * 1000);
+    walk(&mut c, &mut t, me, SPEED, ground, goal).expect("the walk starts");
+    let (mut over, mut ticks) = (0, 0);
+    while !c.runs.is_empty() && ticks < 4_000 {
+        c.tick(&mut t)
+            .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+        ticks += 1;
+        let p = c.controller.body(id(2)).unwrap().pose.position;
+        over += usize::from(things.iter().any(|b| {
+            let [w, _, d] = bounds(&b.entry).unwrap();
+            (p.x - b.at[0] * 1000).abs() <= w * 500 && (p.z - b.at[1] * 1000).abs() <= d * 500
+        }));
+    }
+    assert!(arrived(&c, id(2)).is_some(), "{from:?} to {to:?} arrives");
+    (over, ticks)
+}
+
+/// #8555: a body steps across a thing lying low and loose, and goes round it rather than walk along it or over a broad
+/// one. A thing that is not loose, and one it can only be reached over, are walked on as before.
+#[test]
+fn a_loose_low_thing_is_crossed_but_not_walked_along() {
+    let at = |entry: Json, at: [i64; 2]| Placed {
+        name: "lying".into(),
+        entry,
+        at,
+    };
+    let stud = || load_box("stud", [89, 38, 1_830]);
+    let sheet = || load_box("sheet", [1_220, 18, 2_440]);
+    // Across it: straight over, a few ticks.
+    let (over, ticks) = over_on_the_way(&[at(stud(), [0, 0])], [-3_000, 0], [3_000, 0]);
+    let (_, bare) = over_on_the_way(&[], [-3_000, 0], [3_000, 0]);
+    assert!((1..=3).contains(&over), "crossed in a stride: {over}");
+    assert_eq!(ticks, bare, "and no further than with nothing there");
+    // Along it, over a sheet, and along the middle one of five laid out: beside it, at most a tenth longer (the sheet:
+    // a fifth).
+    let row: Vec<Placed> = (-2..=2).map(|k| at(stud(), [560 * k, 0])).collect();
+    for (things, most) in [
+        (vec![at(stud(), [0, 0])], 110),
+        (vec![at(sheet(), [0, 0])], 120),
+        (row, 110),
+    ] {
+        for (a, b) in [([0, -3_000], [0, 3_000]), ([0, 3_000], [20, -3_000])] {
+            let (over, ticks) = over_on_the_way(&things, a, b);
+            assert_eq!(over, 0, "{} things, {a:?} to {b:?}", things.len());
+            assert!(ticks * 100 <= bare * most, "{ticks} ticks, {bare} bare");
+        }
+    }
+    // Sent onto a sheet, and off it: it goes there.
+    let (over, _) = over_on_the_way(&[at(sheet(), [0, 0])], [0, -3_000], [0, 0]);
+    assert!(over > 0, "it stands on the sheet");
+    over_on_the_way(&[at(sheet(), [0, 0])], [0, 0], [0, 3_000]);
+    // A thing nobody can carry is ground cover or a top, and is walked on as before.
+    let fixed = kit_box("board", [89, 38, 1_830]);
+    let (over, _) = over_on_the_way(&[at(fixed, [0, 0])], [0, -3_000], [0, 3_000]);
+    assert!(over > 0, "a fixed board is walked along");
+}
+
 /// #5916, slopes: on terrain rising 100 mm a metre, a box is stood on only where it is low all over. A wide box
 /// 150 mm over the ground at its middle stands 250 mm over it at its downhill side: no top, it is cut, and no body
 /// stands in it. One 100 mm over at its middle (200 mm at its downhill side) is stood on, its downhill side too. No
