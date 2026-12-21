@@ -35,7 +35,7 @@ fn a_rail_turned_back_each_time_is_set_down_and_its_place_tried_again_a_minute_l
 }
 
 /// #9185, on an assembly that is not a rack: a Soul on a carrier's station of one rail. While it stays the two bents
-/// and the other rail go up, and the cloth, which rests on both rails, waits.
+/// and the other rail go up, and the cloth, which rests on both rails, waits; once it leaves, the shade is finished.
 #[test]
 fn a_shade_waits_for_a_bystander_on_a_rails_station_and_finishes_when_it_leaves() {
     let shade = (

@@ -175,8 +175,10 @@ impl Engine {
             .map(|m| m.pose.position);
         let size = body_class(c, body);
         let members = self.activities.members(build).unwrap_or_default();
+        // One in a seat too, which [`Controller::bodies`] leaves out.
         let over: Vec<(Id, Vec3, i64)> = c
-            .bodies()
+            .ids()
+            .filter_map(|id| c.body(id))
             .filter(|o| o.id != body && (from.is_some() || o.pose.frame.slot.is_some()))
             .filter_map(|o| {
                 let (floor, [x, z]) = feet_of(tree, &self.entries, &o.pose, now);
@@ -3424,6 +3426,7 @@ fn an_activity_nodes_fields_each_take_their_own_number_with_the_worlds_own() {
         carry::F_LOAD,
         carry::F_SET_DOWN,
         carry::F_HELD,
+        carry::F_FLOOR,
         sim::activity::F_MEMBER_SCOPE,
         sim::activity::F_MEMBER_WAIT,
         F_PARKED_LEAVES,
@@ -4064,7 +4067,8 @@ impl Engine {
                 let members = self.activities.members(parent).unwrap_or_default();
                 let joins = members.iter().map(|m| m.intent).collect();
                 // Where the body in the way stood at that refusal, when the reason names one (#8717 part 2). One of the
-                // build's own members, in this crew or not, is not waited for: nothing sends it anywhere.
+                // build's own members, in this crew or not, is not waited for: the world itself walks
+                // one with empty hands out of the way where it can, and nothing sends another anywhere.
                 let stood = match (tested, given_up) {
                     (Some(sim::activity::Tested::Body(body)), _)
                         if members.iter().any(|m| m.body == body) =>
