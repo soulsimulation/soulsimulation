@@ -2374,3 +2374,41 @@ fn four_raise_and_lower(
         from = logged(&r.w).len();
     }
 }
+
+/// R2's trial: a crew's `part:take` of a beam, and its front Soul picking a peg up `n` ticks later, or a pass of it.
+#[test]
+fn r2_9256_a_part_take_and_a_pick_up_n_ticks_later() {
+    for n in 0..8i64 {
+        let mut r = Row::serve_with(&format!("r2-9256-{n}"), 2, |entries| {
+            std::fs::write(entries.join("peg.json"), PEG).unwrap();
+        });
+        let b = beams(1).into_iter().next().unwrap();
+        let (x, z) = (r.plan.x(&b), r.plan.z(&b));
+        let side = x.signum();
+        let pile = if b.contains("low") { LOW_PILE } else { HIGH_PILE };
+        let at = Row::at(side * pile, z + *BEAM_END);
+        r.walk(&[(0, at), (1, Row::at(side * pile, z - *BEAM_END))], "to the pile");
+        let lay = vec![r.lying(1, "mars:peg", v3(at.x + 350_000, 0, at.z + 350_000), Quat::IDENTITY)];
+        let peg = r.conjure(lay, "a peg").names[&1];
+        let c = r.crew(0, &[1]);
+        let beam = r.nodes[&b];
+        let socket = peer_of(&r.hands[0].s).expect("its socket");
+        let mut again = Hand::new(&socket, &r.w, r.w.souls[0]);
+        again.sequence = r.hands[0].sequence + 1;
+        r.hands[0].send("part:take", c, BTreeMap::from([(1, beam.to_value())]));
+        if n > 0 {
+            pass(&r.w, Duration::from_micros((n * TICK_US) as u64));
+        }
+        again.send("mars:snatch", peg, BTreeMap::new());
+        let snatch = socket_end(&mut again.s);
+        let take = socket_end(&mut r.hands[0].s);
+        pass(&r.w, Duration::from_secs(1));
+        let body = body_of(&r.w, r.w.souls[0]);
+        let named = r.holds(c).is_some_and(|h| h.phase != "souls:released" && h.holds.iter().any(|x| x.body == body));
+        println!(
+            "#R2 n={n}: take {} {} {} | snatch {} {} {} | the peg in its hand {} | the beam's holds name it {} | the beam in the crew {}",
+            take.kind, take.reason, take.detail, snatch.kind, snatch.reason, snatch.detail,
+            where_is(&r.w, peg).0 == Some(body), named, where_is(&r.w, beam).0 == Some(c)
+        );
+    }
+}
