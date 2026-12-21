@@ -28,7 +28,7 @@ use super::{
     yaw_toward,
 };
 use crate::ground::scene::Xz;
-use crate::ground::{BODY_HIGH, BODY_LOW};
+use crate::ground::{BODY_HIGH, BODY_LOW, CUT_ROOM};
 
 /// How many poses are tried at each margin before the search gives up.
 pub const BUDGET: usize = 1_000;
@@ -155,14 +155,33 @@ fn across(place: [i64; 2], h: Xz) -> Xz {
     [((a * x - c * z) / l) as i64, ((a * z + c * x) / l) as i64]
 }
 
+/// Where `p` stands in the frame of end carriers at `e`: `[along, across]` from their middle.
+pub fn place(e: Ends, p: Xz) -> [i64; 2] {
+    let h = [e.0[0] - e.1[0], e.0[1] - e.1[1]].map(i128::from);
+    let l = (h[0] * h[0] + h[1] * h[1]).isqrt().max(1);
+    let d = [p[0] - (e.0[0] + e.1[0]) / 2, p[1] - (e.0[1] + e.1[1]) / 2].map(i128::from);
+    [
+        ((d[0] * h[0] + d[1] * h[1]) / l) as i64,
+        ((d[1] * h[0] - d[0] * h[1]) / l) as i64,
+    ]
+}
+
+/// The point of the ground at that `place` with the end carriers at `e`.
+pub fn at_place(e: Ends, place: [i64; 2]) -> Xz {
+    let d = across(place, [e.0[0] - e.1[0], e.0[1] - e.1[1]]);
+    [(e.0[0] + e.1[0]) / 2 + d[0], (e.0[1] + e.1[1]) / 2 + d[1]]
+}
+
 /// What a crew's way is judged by, at one margin.
 struct Room<'a> {
     ask: &'a Ask,
     fixed: &'a Fixed,
     /// The load grown by the margin each way.
     fat: Load,
-    /// Half the side of a carrier's square.
+    /// How near a carrier may come to a box that the walkers' ground is cut round, and to a seated part, which it is not
+    /// cut round.
     body: i64,
+    walk: i64,
     /// The node off its carriers' middle, `[along, across]`, and its own line in their frame.
     off: [i64; 2],
     line: [i64; 2],
@@ -194,11 +213,10 @@ impl<'a> Room<'a> {
             ask,
             fixed,
             fat,
-            // A hair inside a body where no room is asked for, as a point aside is judged (#5533).
-            body: match margin {
-                0 => ask.radius - 10_000,
-                m => ask.radius + m / 2,
-            },
+            // Where the walkers' ground is cut round a box, less the 1 mm that rounds it: nearer, no carrier's own walk
+            // takes it there.
+            body: ask.radius + (CUT_ROOM - 1) * 1000 + margin / 2,
+            walk: ask.radius + margin / 2,
             off,
             line,
             began: Vec::new(),
@@ -254,12 +272,7 @@ impl<'a> Room<'a> {
 
     /// Where each carrier stands.
     fn bodies(&self, e: Ends) -> impl Iterator<Item = Xz> + '_ {
-        let h = [e.0[0] - e.1[0], e.0[1] - e.1[1]];
-        let c = [(e.0[0] + e.1[0]) / 2, (e.0[1] + e.1[1]) / 2];
-        let sides = self.ask.sides.iter().map(move |&p| {
-            let d = across(p, h);
-            [c[0] + d[0], c[1] + d[1]]
-        });
+        let sides = self.ask.sides.iter().map(move |&p| at_place(e, p));
         [e.0, e.1].into_iter().chain(sides)
     }
 
@@ -287,11 +300,19 @@ impl<'a> Room<'a> {
         for (k, (p, q)) in self.bodies(a).zip(self.bodies(b)).enumerate() {
             let near = self.fixed.near([q[0] - r, q[1] - r, q[0] + r, q[1] + r]);
             let boxes = near.into_iter().filter_map(|n| {
-                let [lo, hi] = self.fixed.heights[n];
-                (lo < BODY_HIGH * 1000 && hi > BODY_LOW * 1000).then(|| (&self.fixed.quads[n], r))
+                let ([lo, hi], f) = (self.fixed.heights[n], &self.fixed.quads[n]);
+                let met = lo < BODY_HIGH * 1000 && hi > BODY_LOW * 1000;
+                (met && !self.ask.seated.contains(f)).then_some((f, r))
             });
-            let seated = self.ask.seated.iter().map(|f| (f, r.max(self.ask.radius)));
-            if let Some((f, _)) = boxes.chain(seated).find(|(f, r)| walks_into(f, p, q, *r)) {
+            let seated = self.ask.seated.iter().map(|f| (f, self.walk));
+            // Where it is sent to stand nearer a box than the ground is cut round it, that is how near it may come.
+            let meets = |(f, r): &(&Quad, i64)| {
+                walks_into(f, p, q, *r) && {
+                    let end = self.bodies(self.ask.to).map(|e| quad_distance(f, e)).min();
+                    walks_into(f, p, q, (*r).min(end.unwrap_or(*r)).max(self.walk))
+                }
+            };
+            if let Some((f, _)) = boxes.chain(seated).find(meets) {
                 return Ok(Some(Stop::Carrier(k, *f)));
             }
         }

@@ -445,6 +445,53 @@ impl Engine {
     }
 }
 
+/// The longest piece a leg is cut in to be judged for a member who stands on it, µm.
+const LEG_PIECE: i64 = 400_000;
+
+/// One walk of a crew's way ([`Next::Go`]) in straight pieces: `crew` from where each stands, its front and back first,
+/// to its front at `goal`, the carry headed `face`. None where that is no walk ([`room::led`]).
+pub(super) fn pieces(
+    carry: &Carry,
+    crew: &[(Id, Vec3)],
+    goal: Vec3,
+    face: Quat,
+) -> Option<Vec<super::carry_room::Piece>> {
+    let [(_, front), (_, back), ..] = *crew else {
+        return None;
+    };
+    let from: Ends = ([front.x, front.z], [back.x, back.z]);
+    let span = super::apart(front, back);
+    let axis = face.rotate(Vec3::new(span, 0, 0)).ok()?;
+    let to: Ends = ([goal.x, goal.z], [goal.x - axis.x, goal.z - axis.z]);
+    let far = sim::reach::flat(from.0, to.0) + sim::reach::flat(from.1, to.1);
+    let poses = room::led(from, to, far / LEG_PIECE + 1)?;
+    let turned = |e: &Ends| {
+        let y = front.y;
+        let (f, b) = (Vec3::new(e.0[0], y, e.0[1]), Vec3::new(e.1[0], y, e.1[1]));
+        // A side carrier keeps its place in the frame of the two.
+        let place = |at: Vec3| {
+            let off = room::place(from, [at.x, at.z]);
+            let p = room::at_place(*e, off);
+            Vec3::new(p[0], y, p[1])
+        };
+        let feet = (crew.iter().enumerate())
+            .map(|(k, &(_, at))| match k {
+                0 => f,
+                1 => b,
+                _ => place(at),
+            })
+            .collect::<Vec<_>>();
+        Some((feet, carry.node_at(f, b).ok()?))
+    };
+    let at = poses.iter().map(turned).collect::<Option<Vec<_>>>()?;
+    let piece = |w: &[(Vec<Vec3>, (Vec3, Quat))]| {
+        let feet = w[0].0.iter().zip(&w[1].0).map(|(a, b)| [*a, *b]);
+        let ways = crew.iter().map(|c| c.0).zip(feet).collect();
+        (ways, [w[0].1, w[1].1])
+    };
+    Some(at.windows(2).map(piece).collect())
+}
+
 /// Each crew's way ([`Route`]), by crew.
 pub(super) type Routes = BTreeMap<Id, Route>;
 
@@ -586,6 +633,47 @@ mod tests {
             Next::Go(..)
         ));
         assert!(e.routes_asked().is_empty());
+    }
+
+    /// A leg is judged for a member who stands on it in pieces that end at its goal, each body's from where the last ends.
+    #[test]
+    fn a_leg_is_cut_into_pieces_from_the_crew_to_its_goal() {
+        let (e, _tree, _c, crew, _) = crew(&[]);
+        let carry = &e.carries[&crew];
+        let ids: Vec<Id> = (1..=3)
+            .map(|n| Id::new(crew.scope(), 900 + n).unwrap())
+            .collect();
+        let side = Vec3::new(0, 0, 700_000);
+        let bodies = [(ids[0], AT.0), (ids[1], AT.1), (ids[2], side)];
+        let goal = Vec3::new(2 * M, 0, 3 * M);
+        let face = sim::activity::carry::yaw_toward([1, 1]).unwrap();
+        let all = pieces(carry, &bodies, goal, face).unwrap();
+        assert!(all.len() > 5, "{}", all.len());
+        for w in all.windows(2) {
+            for (a, b) in w[0].0.iter().zip(&w[1].0) {
+                assert_eq!((a.0, a.1[1]), (b.0, b.1[0]));
+            }
+            assert_eq!(w[0].1[1], w[1].1[0]);
+        }
+        let (start, end) = (&all[0].0, &all[all.len() - 1].0);
+        for (k, (_, at)) in bodies.iter().enumerate() {
+            let d = super::super::apart(start[k].1[0], *at);
+            assert!(d <= 10, "it starts where it stands: {d}");
+        }
+        assert!(super::super::apart(end[0].1[1], goal) <= 10);
+        // The back 3 m behind the front and the side 0.7 m to its left, along the new heading.
+        let r = |v: f64| v as i64;
+        let back = Vec3::new(
+            goal.x - r(3e6 / 2f64.sqrt()),
+            0,
+            goal.z - r(3e6 / 2f64.sqrt()),
+        );
+        assert!(super::super::apart(end[1].1[1], back) <= 2_000);
+        let d = super::super::apart(end[2].1[1], end[0].1[1]);
+        assert!(
+            (d - (1_500_000f64.hypot(700_000f64)) as i64).abs() <= 2_000,
+            "{d}"
+        );
     }
 
     /// A walk of the way that was held up is not sent again: the way is searched from where the crew stands.
