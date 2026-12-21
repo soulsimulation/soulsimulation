@@ -54,6 +54,7 @@ pub fn add_steps(b: &mut Bodies, ground: Id) -> Result<(), replica::effects::Ref
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     let holds = STEPS_HOLDS.map(|[x, y, z]| Vec3::new(x, y, z)).to_vec();
     b.slots.set_holds(steps(), 1, holds);
