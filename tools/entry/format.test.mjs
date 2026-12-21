@@ -433,8 +433,8 @@ test('#8300: a moving part turns as its looks draw it, and a point names a part 
 test('#8880: a hand need may ask that no hand holds a kind (holds_none), alone and naming a kind', () => {
   const table = load('content/kinds/games/card_table.json');
   assert.deepEqual(F.validateEntry(table), []);
-  const p = 'forms.sit_in.needs.4';
-  const bad = (n, path, word) => { const t = copy(table); t.forms.sit_in.needs[4] = n; refused(t, path, word); };
+  const p = 'forms.draw_a_hand.needs.0';
+  const bad = (n, path, word) => { const t = copy(table); t.forms.draw_a_hand.needs[0] = n; refused(t, path, word); };
   bad({need: 'hand', holds_none: 'table hand'}, `${p}.holds_none`, 'a kind');
   bad({need: 'hand', holds_none: 'eden:table_hand', free: true}, p, 'exactly one');
 });

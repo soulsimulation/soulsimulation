@@ -5,7 +5,8 @@
 //
 // A family is a folder of content/kinds. Prints one JSON line per file with its findings, then a summary line, and
 // exits 1 if any entry has a finding. Each finding is {rule, form, field, path, reason, fix}: the rule broken, the
-// form and field at fault, and the smallest change that passes. Everything the format (format.mjs) already refuses
+// form and field at fault, and the smallest change that passes. An entry may also have `warnings` (WARNINGS), of the
+// same shape: true of a correct entry, worth a look, and never a refusal. Everything the format (format.mjs) already refuses
 // is reported under the rule it breaks; the rules the format cannot see are checked here. Nothing here reads a
 // float or a clock, and nothing here names a part of today's engine. Rules, and which the format already makes
 // impossible to break: docs/soul-actions/entry-format.md ("The check gate").
@@ -41,6 +42,11 @@ export const RULES = Object.freeze({
   refs: 'every kind it refers to is loaded, and kinds do not refer to each other in a circle',
   drawn: 'every part its shape gives a role has a role the page\'s kit draws (KIT_ROLES)',
   reach: 'a body reaches every place a hand puts at or takes from, from a stand point or seat of its kind',
+});
+
+/** What is worth a look in an entry that passes: printed beside its findings, never counted as one. */
+export const WARNINGS = Object.freeze({
+  'seat-holds-thing': 'an act that seats a Soul and also changes its thing keeps every other act off the whole thing from the walk to it on',
 });
 
 /** What "cheap" means, counted at the maximum. A kind over any of these is refused before it runs. */
@@ -263,13 +269,43 @@ function stateBytes(entry) {
   return n;
 }
 
+/**
+ * #9210: the acts that give the body a place on the thing and do more to it than that. The world holds only the place
+ * for an act that takes a place and nothing else, so several Souls come to one thing at once; for one that does more
+ * it holds the whole thing from the walk on, and whoever asks meanwhile is refused. The world's own reading of the
+ * same two lists is `slots_taken` (v2/crates/sim/src/forms/mod.rs).
+ */
+export function warnings(entry) {
+  const out = [];
+  for (const [fn, f] of Object.entries(entry.forms ?? {})) {
+    const steps = f.steps ?? [], effects = f.effects ?? [];
+    const placed = e => e.change === 'reparent' && e.what === 'actor' && (isArg(e.into) || Object.hasOwn(entry.slots ?? {}, e.into));
+    if ((f.starts ?? 'act') !== 'act' || f.stages || !(steps.some(s => s.step === 'sit') || effects.some(placed))) continue;
+    // moves made where the body stands, once it has walked to a standing place, are the body's own (a dancer's)
+    const walked = steps.findLastIndex(s => s.step === 'walk_to'), stands = !steps.some(s => s.step === 'sit');
+    const ownStep = (s, i) => ['walk_to', 'sit', 'rise', 'wait'].includes(s.step) || (s.step === 'move' && stands && i > walked && s.at === undefined && s.on === undefined);
+    const ownEffect = e => (e.change === 'reparent' && e.what === 'actor') || (e.change === 'set' && e.by === undefined)
+      || (e.change === 'link' && !(isObj(e.from) && 'next' in e.from)) || (e.change === 'unlink' && e.from !== 'all' && e.to === undefined);
+    const step = steps.findIndex((s, i) => !ownStep(s, i)), effect = effects.findIndex(e => !ownEffect(e));
+    if (step < 0 && effect < 0) continue;
+    const path = effect >= 0 ? `forms.${fn}.effects.${effect}` : `forms.${fn}.steps.${step}`;
+    const what = effect >= 0 ? `the effect "${effects[effect].change}"${typeof effects[effect].field === 'string' ? ` on "${effects[effect].field}"` : ''}` : `the step "${steps[step].step}"`;
+    out.push({
+      rule: 'seat-holds-thing', form: fn, field: where(path).field, path,
+      reason: `"${fn}" gives the body a place and also changes the thing (${what}), so the whole thing is held from the walk to it until the act ends: nobody else can take another place, or do anything here, meanwhile`,
+      fix: `let "${fn}" only take the place, and make the change in an act of its own that whoever is in the place is offered next`,
+    });
+  }
+  return out;
+}
+
 /** Check one entry's text. */
 export function checkText(text) {
   const {entry, errors} = F.parseEntry(text);
-  if (!entry) return {entry, findings: errors.map(finding)};
+  if (!entry) return {entry, findings: errors.map(finding), warnings: []};
   const findings = [...errors, ...F.validateEntry(entry)].map(finding);
   if (!findings.length) findings.push(...rules(entry));
-  return {entry, findings};
+  return {entry, findings, warnings: findings.length ? [] : warnings(entry)};
 }
 
 /** A `create` that sets the made thing's fields: each is a field of the made kind, and each value (or each choice of a
@@ -353,8 +389,8 @@ else if (isMain) {
   const files = args.length ? args.flatMap(resolve) : all;
   const rows = checkFiles(files, [...new Set([...all, ...files])]);
   let bad = 0;
-  for (const r of rows) { if (r.findings.length) bad++; console.log(JSON.stringify({file: relative(ROOT, r.file), kind: r.entry?.kind, ok: !r.findings.length, ...(r.entry && F.hatchesOf(r.entry).length ? {hatches: F.hatchesOf(r.entry).length, waiting_for_engine: true} : {}), findings: r.findings})); }
+  for (const r of rows) { if (r.findings.length) bad++; console.log(JSON.stringify({file: relative(ROOT, r.file), kind: r.entry?.kind, ok: !r.findings.length, ...(r.entry && F.hatchesOf(r.entry).length ? {hatches: F.hatchesOf(r.entry).length, waiting_for_engine: true} : {}), findings: r.findings, ...(r.warnings.length ? {warnings: r.warnings} : {})})); }
   const hatches = rows.reduce((n, r) => n + (r.entry ? F.hatchesOf(r.entry).length : 0), 0);
-  console.log(JSON.stringify({checked: rows.length, refused: bad, ok: bad === 0, hatches, waiting_for_engine: rows.filter(r => r.entry && F.hatchesOf(r.entry).length).length}));
+  console.log(JSON.stringify({checked: rows.length, refused: bad, ok: bad === 0, warned: rows.filter(r => r.warnings.length).length, hatches, waiting_for_engine: rows.filter(r => r.entry && F.hatchesOf(r.entry).length).length}));
   process.exitCode = bad ? 1 : 0;
 }
