@@ -193,6 +193,29 @@ fn a_part_a_body_stands_over_is_waited_for_by_name() {
     waits("member-wait-pickup", Some((Blocker::Pickup, nowhere)));
 }
 
+/// #9257: the same, and then that body joins the build with nothing in hand. It joined once and decides nothing, so it is
+/// walked off with no command of its own, and the only part of its kind is taken up and seated.
+#[test]
+fn i9257_an_idle_member_over_the_only_part_is_walked_off_and_the_part_seated() {
+    let nowhere = Way {
+        from: Vec3::ZERO,
+        to: Vec3::ZERO,
+        other: Vec3::ZERO,
+    };
+    waits("member-wait-pickup-idle", Some((Blocker::Pickup, nowhere)));
+}
+
+/// #9257 on a build that is no rack: the shade's cloth, with nobody but members about.
+#[test]
+fn i9257_an_idle_member_over_the_shades_only_cloth_is_walked_off() {
+    let nowhere = Way {
+        from: Vec3::ZERO,
+        to: Vec3::ZERO,
+        other: Vec3::ZERO,
+    };
+    waits("shade-wait-pickup-idle", Some((Blocker::Pickup, nowhere)));
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Blocker {
     Thing,
@@ -490,6 +513,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         (Some(Blocker::Body), Some(at)) => at,
         // Where the crew's second carrier would come to stand with the part lifted.
         (Some(Blocker::Approach), _) => point(1_020_000, -850_000),
+        (Some(Blocker::Pickup), _) if shade => point(3_500_000, *dz * 1000 + 150_000),
         // Its feet 150 mm off the part's long axis.
         (Some(Blocker::Pickup), _) => point(*dx * 1000, 1_328_000),
         // Clear of the crew's way, and near enough to come under the held part before the ten seconds are up.
@@ -563,6 +587,26 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             assert_eq!(said_on(&w, parent).as_ref(), Some(&said), "{tag}");
         }
         assert_eq!(body_at(&w, stranger), stood, "{tag}: the body is not moved");
+        if tag.ends_with("-idle") {
+            stranger_hand.send("activity:join", parent, BTreeMap::new());
+            assert_eq!(socket_end(&mut stranger_hand.s).kind, 1);
+            let asked = stranger_hand.sequence;
+            let from = world_tick(&w);
+            let seated = || in_slot(served_copy(&w).0.tree(), site, target) == Some(stock);
+            while !seated() && world_since(&w, from) < Duration::from_secs(180) {
+                pass(&w, Duration::from_millis(250));
+            }
+            let (end, took) = (body_at(&w, stranger), world_since(&w, from));
+            let said = said_on(&w, parent);
+            println!(
+                "#9257 {tag}: seated {}, {took:?}, {stood:?} to {end:?}, said {said:?}",
+                seated()
+            );
+            assert!(seated(), "{tag}: the only part is seated: {said:?}");
+            assert!(flat(end, stood) > 300_000, "{tag}: it walked off: {end:?}");
+            assert_eq!(stranger_hand.sequence, asked, "{tag}: by no command of its own");
+            return blocked_by.expect("a blocked build").1;
+        }
         stranger_hand.walk_to(w.ground, point(-10_000_000, -2_000_000));
         seated_in(&w, parent, stock, (site, target), tag);
         return blocked_by.expect("a blocked build").1;
