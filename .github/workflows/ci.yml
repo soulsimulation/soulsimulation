@@ -19,6 +19,9 @@ jobs:
         with:
           fetch-depth: 10
           persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
       - run: cargo fmt --all --check
       - run: cargo check -p skills -p sim -p worldd --tests --locked
       - run: V2_QUICK_BASE=fa8de1e989d81eb96ef02b405206cc5e9708d36b tools/ci.sh quick
@@ -34,6 +37,19 @@ jobs:
             cd "$candidate"
             if [ "$arm" = control ]; then cd ../.local/control/v2; fi
             cargo test -p sim --test crossers i6719_a_crossing -- --nocapture || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"
+      - name: Check standing places, ten seeds and stair meetings
+        if: always()
+        run: |
+          set -eo pipefail
+          candidate=$PWD
+          failed=0
+          for arm in control candidate; do
+            echo "::group::v2: $arm"
+            cd "$candidate"
+            if [ "$arm" = control ]; then cd ../.local/control/v2; fi
             cargo test -p sim --release --test turns i9251_ten -- --nocapture || failed=1
             cargo test -p sim --release --test spots -- --nocapture || failed=1
             (cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json)
