@@ -2994,6 +2994,11 @@ impl Assembly {
         self.seating.structure.is_bay(kind)
     }
 
+    /// Whether `kind` is an assembly's ([`sim::structure::Structure::is_assembly`]).
+    pub fn is_assembly(&self, kind: &str) -> bool {
+        self.seating.structure.is_assembly(kind)
+    }
+
     /// Whether slot `slot` of `bay` on `tree` takes `load` as a crew's goal (#5373, T3 of #5269): refused
     /// `goal.not-a-bay` for a node B18 reads as no bay, `slot.unknown` for a slot its kind has not, `slot.occupied`
     /// naming what the slot holds, and `child-not-admitted` when the slot's kind does not admit the load's, as the
