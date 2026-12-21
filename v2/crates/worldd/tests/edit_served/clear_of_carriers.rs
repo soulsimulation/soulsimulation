@@ -388,6 +388,11 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How, refused: b
             "#8486 {tag}: the turn toward {name} answered kind {} {} {}",
             turned.kind, turned.reason, turned.detail
         );
+        // On open ground a crew that has walked stands, and turns its load (the seated part's way is its site's).
+        assert!(
+            how == How::Unseat || turned.kind == 1,
+            "it turns: {turned:?}"
+        );
         pass(&y.w, Duration::from_secs(3));
     }
     let m = samples(&y.w, c, ids).len();

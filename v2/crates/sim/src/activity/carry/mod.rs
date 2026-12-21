@@ -695,6 +695,14 @@ impl Load {
         Ok((Vec3::new(lay.0.x + m.x, lay.0.y + m.y, lay.0.z + m.z), q))
     }
 
+    /// The load held in the carry's slot turned as it lies (`lay`) while the carry's node is turned to its carriers'
+    /// line (`line`), as a take holds one (#8486): so its carriers keep their places along that line, whatever the angle
+    /// between it and the load.
+    pub fn held_as_it_lies(&self, lay: Quat, line: Quat) -> R<Load> {
+        let turn = inverse(line)?.then(lay).map_err(pose_refusal)?;
+        Ok(Load { turn, ..*self })
+    }
+
     /// The load an entry states, read once at a world's start (#7136): `None` for an entry that states none ([`states_load`]),
     /// its load, or why the load it states does not read, so a world never starts carrying a kind it cannot read.
     pub fn stated(entry: &Json) -> Result<Option<Load>, String> {

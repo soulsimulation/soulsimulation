@@ -8915,7 +8915,7 @@ impl Engine {
             .map_err(no_lift)?;
         let mut facing = None;
         // #8486: held where it lies, off its carriers' middle, for on its way there it would go through one of them.
-        let mut off_middle = false;
+        let mut off_middle = None;
         // #5067: and each carrier within reach of the hold it will be said to have, the load lifted between
         // its front and its back: the lift admits no carrier a seating would then find out of reach.
         if let Some(grips) = self.grips.for_kind(node.kind().as_str()) {
@@ -9000,12 +9000,15 @@ impl Engine {
                         None => node,
                         Some((met, line)) => {
                             // Straight up from where it lies, when every hand reaches it all the way.
+                            let kept = load.held_as_it_lies(lay.1, node.1)?;
+                            let holding = lifted.carriers(kept.held()?)?;
+                            let from = kept.lying(lay)?;
                             let up = Carry::straight_up(from, node);
                             let reached = [from, up]
                                 .iter()
                                 .all(|at| crate::assembly::out_of_reach(&holding, *at).is_ok());
                             if !reached
-                                || sim::activity::carry::clear::meets(&load, &[from, up], &crew)?
+                                || sim::activity::carry::clear::meets(&kept, &[from, up], &crew)?
                                     .is_some()
                             {
                                 let places = load.places().map(|p| {
@@ -9017,13 +9020,13 @@ impl Engine {
                                 tree,
                                 c,
                                 ground,
-                                &load,
+                                &kept,
                                 [from, up],
                                 &crew,
                                 Some(&*self.slot_points()),
                                 now,
                             )?;
-                            off_middle = true;
+                            off_middle = Some((kept, holding));
                             up
                         }
                     }
@@ -9031,7 +9034,10 @@ impl Engine {
             };
             facing = Some((holding, node));
         }
-        Ok((load, lay, facing, off_middle))
+        if let Some((kept, holding)) = off_middle {
+            return Ok((kept, lay, facing.map(|(_, node)| (holding, node)), true));
+        }
+        Ok((load, lay, facing, false))
     }
 
     /// Whether a crew of `crew` lifts `board`, lying turned `lay` and read as `load`, by two opposed side holds
