@@ -585,7 +585,13 @@ fn i8774_nobody_stands_on_a_loose_sheet_and_one_beside_or_under_it_never_stops_i
     let onto_sheet = onto(&mut y, 2, sheet, 19, "Soul 3 onto the sheet");
     y.walk(&[(2, (5_000, 1_300))], "Soul 3 beside the sheet");
     let pair = y.crew(0, &[1]);
-    let crew_beside = y.act(0, "part:take", pair, Yard::part(sheet), "the sheet, Soul 3 beside it");
+    let crew_beside = y.act(
+        0,
+        "part:take",
+        pair,
+        Yard::part(sheet),
+        "the sheet, Soul 3 beside it",
+    );
     let back = y.ground_at(5_000, 0);
     y.ok(0, "part:put", pair, back, "the sheet laid down");
     y.leave(0, pair);

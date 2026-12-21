@@ -1399,7 +1399,8 @@ fn deck_bay_two_sheets_seated_at_1_8_m_a_soul_walks_up_the_stair_and_across_both
     );
     // #8774: and says what to do.
     assert!(
-        got.detail.ends_with("; next: ask again once nothing is on it"),
+        got.detail
+            .ends_with("; next: ask again once nothing is on it"),
         "the next step: {got:?}"
     );
     assert_eq!(where_is(&k.w, sheets[1]).0, Some(k.bay), "the sheet stays");

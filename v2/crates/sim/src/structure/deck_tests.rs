@@ -327,11 +327,7 @@ fn make(node: Id, kind: &str, on: Id, audience: Audience) -> Change {
 /// body is off the sheet comes out.
 #[test]
 fn deck_who_stands_on_a_part_is_named_only_when_they_can_be_seen() {
-    let closed = SHEET.replacen(
-        '{',
-        r#"{"closed": {"audience": {"rule": "owner"}},"#,
-        1,
-    );
+    let closed = SHEET.replacen('{', r#"{"closed": {"audience": {"rule": "owner"}},"#, 1);
     for (entry, everyone, says) in [
         (SHEET, true, None),
         (SHEET, false, Some("someone")),
@@ -363,7 +359,7 @@ fn deck_who_stands_on_a_part_is_named_only_when_they_can_be_seen() {
             )
         );
         accepted(
-            w.write_for(floor, audience, vec![Change::Remove { node: body }]),
+            w.write_for(body, audience, vec![Change::Remove { node: body }]),
             "it steps off",
         );
         accepted(
