@@ -7,10 +7,9 @@
 //! - **A way** is walked pose by pose, each pose one walk with its heading. Before each the walk is checked again as
 //!   things are then, so a post that has come since or a crew that stopped short has it searched afresh, at most
 //!   [`TRIES`] times a lift.
-//! - **No way, proven,** and nothing it read has changed: the crew sets its part down and the place is passed over
-//!   ([`crate::assembly::Assembly::skip`]), so the build goes on with another.
-//! - **None found, but none proven:** the crew is sent as before, once a part and place. The next time that place is
-//!   passed over too, so no part is lifted again and again for it.
+//! - **No way,** proven or not found within the search's tries, and nothing it read has changed: the crew sets its part
+//!   down and the place is passed over ([`crate::assembly::Assembly::skip_no_way`]), its reason saying which of the two
+//!   and what is in the way, so the build goes on with another.
 //!
 //! A body that may walk off is no part of the question: the walk waits for it. One that holds a part up stands still
 //! and is ([`room::Standing`]).
@@ -48,15 +47,17 @@ pub struct CrewAsk {
     number: u64,
     ask: Ask,
     fixed: Arc<Fixed>,
+    search: room::Search,
 }
 
 /// The way found ([`room::room_way`]), or why there is none and what is in the way ([`room::stopped_by`]).
 pub type CrewWay = Result<Vec<Ends>, (Refusal, Option<Stop>)>;
 
 impl CrewAsk {
-    pub fn search(&self) -> CrewWay {
-        room::room_way(&self.ask, &self.fixed, room::BUDGET)
-            .map_err(|why| (why, room::stopped_by(&self.ask, &self.fixed)))
+    /// A slice of its search ([`room::SLICE`]): the way or why there is none, once that is known.
+    pub fn go_on(&mut self) -> Option<CrewWay> {
+        let said = self.search.go(&self.ask, &self.fixed, room::SLICE)?;
+        Some(said.map_err(|why| (why, room::stopped_by(&self.ask, &self.fixed))))
     }
 }
 
@@ -94,8 +95,6 @@ pub(super) struct Route {
     state: State,
     read: Read,
     tries: u32,
-    /// The last search for this part and place gave up.
-    unproven: bool,
 }
 
 /// What a crew that stands with its part does next.
@@ -140,25 +139,15 @@ impl Engine {
         if !matches!(r.state, State::Asked(n) if n == ask.number) {
             return;
         }
-        r.unproven = false;
         r.state = match way {
             Ok(poses) => State::Walking(poses, 1, false),
-            Err(why) if why.refusal.name == "carry-load-blocked" => {
+            Err(why) => {
                 let stood = match why.tested {
                     Some(Tested::Body(who)) => r.read.2.iter().find(|s| s.0 == who),
                     _ => None,
                 };
                 let stood = stood.map(|(_, s)| Vec3::new(s.at[0], 0, s.at[1]));
                 State::Blocked(why, stood, r.read.clone())
-            }
-            Err(why) => {
-                eprintln!(
-                    "worldd: crew {}'s way was not found, sent as before: {}",
-                    super::show(ask.crew),
-                    why.refusal.detail
-                );
-                r.unproven = true;
-                State::Free
             }
         };
     }
@@ -313,11 +302,8 @@ impl Engine {
             return Next::Free;
         };
         if r.errand != errand {
-            // Another lift. One of the same part for the same place after a search that gave up keeps that.
-            let again = (r.errand.part, r.errand.goal) == (errand.part, errand.goal);
-            if !(again && r.unproven) {
-                self.routes.remove(&crew);
-            }
+            // Another lift.
+            self.routes.remove(&crew);
             return Next::Free;
         }
         let ends: Ends = ([at.0.x, at.0.z], [at.1.x, at.1.z]);
@@ -421,24 +407,27 @@ impl Engine {
         if room::walk_clear(&ask, &fixed) {
             return go;
         }
-        let was = self.routes.get(&crew);
-        if let Some(r) = was.filter(|r| r.unproven) {
-            if r.errand == errand {
-                return go;
-            }
+        let was = self.routes.get(&crew).filter(|r| r.errand == errand);
+        let tries = was.map_or(0, |r| r.tries);
+        if tries >= TRIES {
+            // Each way found was held up before its end.
+            let held = match self.build_waits.get(&crew) {
+                Some(super::steps::BuildWait::Held(_, _, why)) => format!(": {}", why.detail),
+                _ => String::new(),
+            };
             let refusal = super::refusal(
                 "carry-unproven",
                 format!(
-                    "no way for {} with room for it was found, and it was lifted for this place before",
-                    super::show(errand.part)
+                    "{tries} ways with room for the load were found and none was walked to its end{held}"
                 ),
             );
-            let tested = None;
-            return Next::Blocked(Stated { refusal, tested }, None);
-        }
-        let tries = was.filter(|r| r.errand == errand).map_or(0, |r| r.tries);
-        if tries >= TRIES {
-            return go;
+            return Next::Blocked(
+                Stated {
+                    refusal,
+                    tested: None,
+                },
+                None,
+            );
         }
         let fixed = Arc::new(fixed.into_owned());
         self.route_number += 1;
@@ -449,7 +438,6 @@ impl Engine {
                 state: State::Asked(self.route_number),
                 read,
                 tries: tries + 1,
-                unproven: false,
             },
         );
         self.routes_asked.push(CrewAsk {
@@ -457,6 +445,7 @@ impl Engine {
             number: self.route_number,
             ask,
             fixed,
+            search: room::Search::new(room::BUDGET),
         });
         Next::Wait
     }
@@ -569,6 +558,15 @@ mod tests {
         e.way_there(tree, c, crew, errand, AT, to)
     }
 
+    /// The whole search, slice by slice.
+    fn found(ask: &mut CrewAsk) -> CrewWay {
+        loop {
+            if let Some(way) = ask.go_on() {
+                return way;
+            }
+        }
+    }
+
     fn blocked(name: &'static str) -> CrewWay {
         Err((super::super::refusal(name, "no way"), None))
     }
@@ -589,7 +587,7 @@ mod tests {
     fn a_way_is_searched_once_and_walked_pose_by_pose() {
         let (mut e, tree, c, crew, errand) = crew(&[[600_000, 2_500_000]]);
         assert!(matches!(sent(&mut e, &tree, &c, crew, errand), Next::Wait));
-        let asked = e.routes_asked();
+        let mut asked = e.routes_asked();
         assert_eq!(asked.len(), 1);
         for _ in 0..200 {
             assert!(matches!(
@@ -598,7 +596,7 @@ mod tests {
             ));
         }
         assert!(e.routes_asked().is_empty(), "asked once");
-        let way = asked[0].search();
+        let way = found(&mut asked[0]);
         let poses = way.clone().expect("a way round one post");
         assert!(poses.len() > 2);
         e.route_back(&tree, &asked[0], way);
@@ -662,6 +660,7 @@ mod tests {
                 number: asked[0].number - 1,
                 ask: asked[0].ask.clone(),
                 fixed: asked[0].fixed.clone(),
+                search: room::Search::new(room::BUDGET),
             };
             e.route_back(&tree, &stale, blocked("carry-load-blocked"));
             assert!(matches!(
@@ -676,10 +675,10 @@ mod tests {
                 Next::Free
             ));
         }
-        assert!(matches!(
-            sent(&mut e, &tree, &c, crew, errand),
-            Next::Go(..)
-        ));
+        let Next::Blocked(why, _) = sent(&mut e, &tree, &c, crew, errand) else {
+            panic!("no fourth search in one lift");
+        };
+        assert!(why.refusal.detail.starts_with("3 ways"), "{why:?}");
         assert!(e.routes_asked().is_empty());
     }
 
@@ -729,8 +728,9 @@ mod tests {
     fn a_walk_held_up_is_not_sent_again() {
         let (mut e, tree, c, crew, errand) = crew(&[[600_000, 2_500_000]]);
         let _ = sent(&mut e, &tree, &c, crew, errand);
-        let asked = e.routes_asked();
-        e.route_back(&tree, &asked[0], asked[0].search());
+        let mut asked = e.routes_asked();
+        let way = found(&mut asked[0]);
+        e.route_back(&tree, &asked[0], way);
         let Next::Go(p, _) = e.on_route(&tree, &c, crew, errand, AT) else {
             panic!("on its way");
         };
@@ -751,8 +751,8 @@ mod tests {
     fn no_way_is_told_while_what_it_read_stands() {
         let (mut e, tree, c, crew, errand) = crew(&[[0, 5 * M]]);
         let _ = sent(&mut e, &tree, &c, crew, errand);
-        let asked = e.routes_asked();
-        let way = asked[0].search();
+        let mut asked = e.routes_asked();
+        let way = found(&mut asked[0]);
         assert_eq!(way.as_ref().unwrap_err().0.name, "carry-load-blocked");
         e.route_back(&tree, &asked[0], way);
         for _ in 0..3 {
@@ -771,36 +771,24 @@ mod tests {
         ));
     }
 
-    /// A search that gave up sends the crew as before, once: lifted again for the same place it is set down, and lifted
-    /// for another it asks afresh.
+    /// A search that gave up is told as one, not sent off all the same: the part is set down, and a lift of another place
+    /// asks afresh.
     #[test]
-    fn a_search_that_gave_up_sends_the_crew_once() {
+    fn a_search_that_gave_up_says_so() {
         let (mut e, tree, c, crew, errand) = crew(&[[600_000, 2_500_000]]);
         let _ = sent(&mut e, &tree, &c, crew, errand);
         let asked = e.routes_asked();
         e.route_back(&tree, &asked[0], blocked("carry-unproven"));
         for _ in 0..3 {
-            assert!(matches!(
-                e.on_route(&tree, &c, crew, errand, AT),
-                Next::Free
-            ));
-            assert!(matches!(
-                sent(&mut e, &tree, &c, crew, errand),
-                Next::Go(..)
-            ));
+            let Next::Blocked(why, _) = e.on_route(&tree, &c, crew, errand, AT) else {
+                panic!("not sent");
+            };
+            assert_eq!(why.refusal.name, "carry-unproven");
         }
-        let again = Errand {
-            lifted: 9,
-            ..errand
-        };
-        assert!(matches!(e.on_route(&tree, &c, crew, again, AT), Next::Free));
-        assert!(matches!(
-            sent(&mut e, &tree, &c, crew, again),
-            Next::Blocked(..)
-        ));
         let other = Errand {
             goal: (errand.goal.0, 2),
-            ..again
+            lifted: 9,
+            ..errand
         };
         assert!(matches!(e.on_route(&tree, &c, crew, other, AT), Next::Free));
         assert!(matches!(sent(&mut e, &tree, &c, crew, other), Next::Wait));

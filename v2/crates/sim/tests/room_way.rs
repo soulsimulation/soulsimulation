@@ -3,7 +3,7 @@
 
 use replica::rules::json::parse;
 use sim::activity::carry::room::{
-    Ask, BUDGET, Standing, Stop, led, room_way, stopped_by, walk_clear,
+    Ask, BUDGET, Search, Standing, Stop, led, room_way, stopped_by, walk_clear,
 };
 use sim::activity::carry::turn::Ends;
 use sim::activity::carry::{Fixed, Load, Quad, way};
@@ -289,39 +289,83 @@ fn a_carrier_keeps_the_walkers_room_off_a_post() {
     assert!(!clear(1_621, to(1_621, 3_050)), "into it");
 }
 
-/// The bay of #9202, its posts, webs and beams, with its crew on one side and sent to the other: the way leads round its
-/// end, and is found within the tries a crew's search has. So is the way round one post that stands between the carriers.
-#[test]
-fn a_way_right_round_a_bay_or_a_post_is_found() {
+/// A row of `n` bays as the deck's stands: two posts and a web at each end of a bay, and beams at two heights along it.
+fn row(n: i64) -> Fixed {
     let mut quads = Vec::new();
     let mut heights = Vec::new();
-    for z in [0, 2_896] {
+    for z in (0..=n).map(|k| k * 2_896) {
         for x in [0, 1_144] {
             quads.push(rect(x, z, x + 76, z + 76));
             heights.push([0, 3_658 * MM]);
         }
         quads.push(rect(76, z + 19, 1_144, z + 57));
         heights.push([0, 3_658 * MM]);
-    }
-    for x in [13, 1_157] {
-        for [lo, hi] in [[500, 602], [1_800, 1_902]] {
-            quads.push(rect(x, 115, x + 50, 2_857));
-            heights.push([lo * MM, hi * MM]);
+        for x in [13, 1_157].into_iter().filter(|_| z < n * 2_896) {
+            for [lo, hi] in [[500, 602], [1_800, 1_902]] {
+                quads.push(rect(x, z + 115, x + 50, z + 2_857));
+                heights.push([lo * MM, hi * MM]);
+            }
         }
     }
-    let bay = Fixed::with_heights(quads, heights);
-    let load = load("two_by_four.json");
-    let end = |x: i64| ends([x, 2_526], [x, 362]);
-    let round = ask(load, (end(2_510), end(-1_390)));
-    let way = room_way(&round, &bay, BUDGET).expect("round the bay");
-    assert!(way.len() > 2, "{way:?}");
-    assert_eq!((way[0], way[way.len() - 1]), (round.from, round.to));
+    Fixed::with_heights(quads, heights)
+}
 
-    let post = Fixed::new(vec![rect(500, 2_400, 700, 2_600)]);
-    let at = |z: i64| ends([1_500, z], [-1_500, z]);
-    let past = Ask {
-        span: 3_000 * MM,
-        ..ask(load, (at(0), at(5_000)))
+/// How far a crew's way leads round what stands before it, and what the search takes for it: one post between the
+/// carriers, two posts, right round a bay to its other side, and round the end of a row of three from its middle.
+#[test]
+fn a_way_round_a_post_a_bay_and_a_row_is_found() {
+    let joist = load("two_by_four.json");
+    let long = |z: i64| ends([1_500, z], [-1_500, z]);
+    let side = |x: i64, z: i64| ends([x, z + 1_082], [x, z - 1_082]);
+    let post = |x: i64, z: i64| rect(x, z, x + 200, z + 200);
+    let span = 3_000 * MM;
+    let past = || Ask {
+        span,
+        ..ask(joist, (long(0), long(5_000)))
     };
-    room_way(&past, &post, BUDGET).expect("round the post");
+    let cases = [
+        ("one post", past(), Fixed::new(vec![post(500, 2_400)])),
+        (
+            "two posts",
+            past(),
+            Fixed::new(vec![post(500, 2_400), post(-1_000, 2_800)]),
+        ),
+        (
+            "a bay",
+            ask(joist, (side(2_510, 1_444), side(-1_390, 1_444))),
+            row(1),
+        ),
+        (
+            "a row's end",
+            ask(joist, (side(2_510, 4_340), side(-1_390, 4_340))),
+            row(3),
+        ),
+    ];
+    for (name, ask, fixed) in cases {
+        let mut search = Search::new(BUDGET);
+        let mut slices = 1;
+        let way = loop {
+            match search.go(&ask, &fixed, 100) {
+                Some(said) => break said.unwrap_or_else(|r| panic!("{name}: {}", r.detail)),
+                None => slices += 1,
+            }
+        };
+        println!(
+            "{name}: {} poses tried, {} walks",
+            search.tried(),
+            way.len() - 1
+        );
+        assert_eq!((way[0], way[way.len() - 1]), (ask.from, ask.to), "{name}");
+        assert!(
+            way.len() > 2 && search.tried() < 2_500,
+            "{name}: {}",
+            search.tried()
+        );
+        assert!(slices > search.tried() / 100, "{name}: {slices} slices");
+        assert_eq!(
+            room_way(&ask, &fixed, BUDGET),
+            Ok(way),
+            "{name}: the same in one go"
+        );
+    }
 }
