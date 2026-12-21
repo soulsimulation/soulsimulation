@@ -568,25 +568,29 @@ fn float() -> Id {
     id(122)
 }
 
-/// #9075: a world of the berth on a thing on a course of its own, placed at `from` and gone on its course to
-/// `to` (30 m at 5 m/s, there 10 s before the world began): on a float of the vessel's kind that has the course, when
-/// `riding`, else with the course its own. The raft lies 900 mm off the stand point of a berth at `near`, and the first
+/// #9075: a course once from `from` to `to` at `speed` µm/s from world time `t0`, there for good.
+fn once(from: Vec3, to: Vec3, speed: i64, t0: i64) -> replica::schedule::course::Course {
+    use replica::schedule::course::{Course, Shape, Station};
+    Course {
+        stations: vec![Station { at: from, dwell: 0 }, Station { at: to, dwell: 0 }],
+        shape: Shape::Once,
+        speed,
+        t0,
+        within: 20_000_000,
+    }
+}
+
+/// #9075: a world of the berth on a thing on `course`, placed at its first station: on a float of the vessel's kind
+/// that has the course, when `riding`, else with the course its own. The raft lies 900 mm off the stand point of a berth at `near`, and the first
 /// walker 4 m behind that.
-fn berth_on_course(
+fn berth_on(
     riding: bool,
-    (from, to): (Vec3, Vec3),
+    course: replica::schedule::course::Course,
     near: Vec3,
     tag: &str,
 ) -> (Run, Client, Replica) {
-    use replica::schedule::course::{Course, Shape, Station};
     let put = &PUTS[1];
-    let course = Course {
-        stations: vec![Station { at: from, dwell: 0 }, Station { at: to, dwell: 0 }],
-        shape: Shape::Once,
-        speed: 5_000_000,
-        t0: -16_000_000,
-        within: 20_000_000,
-    };
+    let from = course.stations[0].at;
     let course = [(replica::schedule::F_COURSE, course.to_value())];
     let g = ground();
     let raft_at = Vec3::new(near.x, 0, near.z + put.stand * 1_000);
@@ -641,8 +645,23 @@ fn moored(
     near: Vec3,
     tag: &str,
 ) -> (Result<(), String>, String, Option<Id>) {
+    moored_on(
+        riding,
+        once(way.0, way.1, 5_000_000, -16_000_000),
+        near,
+        tag,
+    )
+}
+
+/// [`moored`] with the course given ([`berth_on`]).
+fn moored_on(
+    riding: bool,
+    course: replica::schedule::course::Course,
+    near: Vec3,
+    tag: &str,
+) -> (Result<(), String>, String, Option<Id>) {
     alone(|| {
-        let (run, mut a, made) = berth_on_course(riding, way, near, tag);
+        let (run, mut a, made) = berth_on(riding, course, near, tag);
         let (got, words) = ask(&mut a, &PUTS[1]);
         let raft = parent(&run.replay_on(made), thing()).0;
         run.stop();
@@ -688,5 +707,29 @@ fn i9075_a_put_onto_a_berth_away_on_its_own_course_says_it_is_away() {
     let away = Vec3::new(home.x + 30_000_000, 0, home.z);
     let (got, words, raft) = moored(false, (home, away), home, "i9075-away");
     assert_eq!(got, Err("boarding-frame-away".to_owned()), "{words}");
+    assert_eq!(raft, Some(ground()), "the raft is not moved");
+}
+
+/// #9075: the float plying between 30 m east and beside the raft, stopping a microsecond at each end, so it is under way whenever the Soul asks to moor the raft at the berth on
+/// it: refused as away, so no body is walked toward a moving boat (#3603), with the words' next step.
+#[test]
+fn i9075_a_put_onto_a_float_under_way_is_refused_as_away() {
+    let to = spot(0);
+    let from = Vec3::new(to.x + 30_000_000, 0, to.z);
+    let mut plies = once(from, to, 5_000_000, 0);
+    plies.shape = replica::schedule::course::Shape::Loop;
+    // A stop of a microsecond at each end: a course must reach one, and the float is otherwise always moving.
+    for s in &mut plies.stations {
+        s.dwell = 1;
+    }
+    let (got, words, raft) = moored_on(true, plies, to, "i9075-moving");
+    assert_eq!(got, Err("boarding-frame-away".to_owned()), "{words}");
+    assert!(
+        words.contains(&format!(
+            "{} is under way",
+            replica::world_model::show(float())
+        )) && words.contains("next: wait for it"),
+        "{words}"
+    );
     assert_eq!(raft, Some(ground()), "the raft is not moved");
 }

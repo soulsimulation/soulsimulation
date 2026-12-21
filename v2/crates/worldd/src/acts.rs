@@ -1224,7 +1224,8 @@ impl Sight<'_> {
         let spot = self.with_view(body, |view| {
             spots.iter().map(|(_, spot)| *spot).find(|spot| {
                 let stands = || {
-                    let (f, p) = self.carry(view, on, *spot, &|f| self.same_frame(f, floor))?;
+                    // #9075: the ground under the spot where `on` is now, as the gaps above are measured
+                    let (f, p) = self.carry_now(view, on, *spot, &|f| self.same_frame(f, floor))?;
                     let near = view.stand_near(f, p, skills::route::AT_SPOT, None)?;
                     let end =
                         view.stand_reached(f, near, (sim::walk::node_of(me), me.pose.position))?;
@@ -2346,7 +2347,8 @@ impl Geometry for Sight<'_> {
                             .unwrap_or(at)
                     })
                 })??;
-                carried(self.tree, Some(floor), stood)?
+                // #9075: a floor that rides a thing on its course where the course has it, as the holds are
+                carried_when(self.tree, Some(floor), stood, Some(self.now))?
             }
             None => {
                 let seen = self.read(body)?;
@@ -2463,7 +2465,8 @@ impl Sight<'_> {
             if own_floor {
                 return Some(p);
             }
-            self.carry(view, target, p, &|f| self.same_frame(f, floor))
+            // #9075: where the thing is now (on its course, or a thing's that carries it)
+            self.carry_now(view, target, p, &|f| self.same_frame(f, floor))
                 .map(|(_, p)| p)
                 .or_else(|| {
                     // #8563: through the tree's root only to a point in a doorway or stair joined to the body's
@@ -2497,6 +2500,28 @@ impl Sight<'_> {
     /// Point `p` of node `target`'s frame on a floor `keep` keeps, with that floor: the view's floor under it, else,
     /// for a thing of a building with floors (an inner door, #3688), from a body on that building's floor, or a loose
     /// thing the view's tree does not hold (a bench a world placed, #4072), carried from its parent.
+    /// #9075: [`Sight::carry`] with `target` where it is at the sight's world time: one on a course of its own, or on a
+    /// thing that is, or in a seat that runs, moved by its step ([`running_step`]) in its parent's frame, as
+    /// `footprint_walk` and [`Sight::read`] read it.
+    fn carry_now(
+        &self,
+        view: &View<'_>,
+        target: Id,
+        p: Vec3,
+        keep: &dyn Fn(Id) -> bool,
+    ) -> Option<(Id, Vec3)> {
+        let step = running_step(self.tree, self.kinds, target, self.now).unwrap_or(Vec3::ZERO);
+        let n = self.tree.node(self.tree.handle(target)?)?;
+        match n.parent() {
+            Some(parent) if step != Vec3::ZERO => {
+                let moved = step_in(self.tree, parent, step)?;
+                let (parent, up) = up_one(self.tree, &n, p)?;
+                self.carry(view, parent, up.plus(moved).ok()?, keep)
+            }
+            _ => self.carry(view, target, p, keep),
+        }
+    }
+
     fn carry(
         &self,
         view: &View<'_>,
@@ -4390,6 +4415,37 @@ pub(crate) fn on_course(tree: &Tree, node: Id) -> bool {
         up = n.parent();
     }
     false
+}
+
+/// #9075: the nearest node at or above `node` with a course of its own that is, at world time `now`, away from where it
+/// was placed or moving (`moving` alone: only moving), as [`sim::setdown::carried_away`] reads it.
+pub(crate) fn away_on_course(tree: &Tree, node: Id, now: Micros, moving: bool) -> Option<Id> {
+    let mut up = Some(node);
+    for _ in 0..64 {
+        let n = up.and_then(|id| tree.node(tree.handle(id)?))?;
+        if n.fields().contains_key(&replica::schedule::F_COURSE)
+            && let Some(p) = n.place()
+        {
+            let (at, speed) = replica::schedule::course::place_at(n.fields(), p.position, now);
+            if speed != Vec3::ZERO || (!moving && at != p.position) {
+                return Some(n.id());
+            }
+        }
+        up = n.parent();
+    }
+    None
+}
+
+/// #9075: when node `node`, on a thing away from its stop on its own course ([`away_on_course`]), is next back there,
+/// with `now`: `None` when it is not away, or its course never brings it back.
+fn away_back(
+    tree: &Tree,
+    bodies: Option<&crate::bodies::Bodies>,
+    node: Id,
+    now: Micros,
+) -> Option<(Micros, Micros)> {
+    let carrier = away_on_course(tree, node, now, false)?;
+    Some((bodies?.slots.back_home(carrier, now)?, now))
 }
 
 /// A position in node `frame`'s frame carried into the zone's: through each node's place up the tree, turns included,
@@ -6821,6 +6877,49 @@ impl Acts {
                     }
                 }
             }
+            // #9075: a put into a place of a thing riding one under way now (a berth on a float moving on its course) is
+            // refused as away, so no body is walked toward a moving boat (#3603); one at rest away from its home is
+            // reached where it is. Not for a body riding the same thing.
+            let puts_here = entry
+                .get("forms")
+                .and_then(|f| f.get(form))
+                .and_then(|f| f.get("effects"))
+                .and_then(Json::arr)
+                .unwrap_or(&[])
+                .iter()
+                .any(|e| {
+                    e.get("change").and_then(Json::str) == Some("reparent")
+                        && !matches!(
+                            e.get("into").and_then(Json::str),
+                            Some("actor_hand" | "here")
+                        )
+                });
+            let riding = |carrier: Id| {
+                let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
+                std::iter::successors(Some(body), up).any(|id| id == carrier)
+            };
+            if puts_here
+                && first.is_none()
+                && let Some(carrier) =
+                    away_on_course(tree, *node, now, true).filter(|c| !riding(*c))
+            {
+                let back = bodies
+                    .as_deref()
+                    .and_then(|b| b.slots.back_home(carrier, now))
+                    .map_or_else(
+                        || "; next: wait for it to stop, then ask again".to_owned(),
+                        |t| {
+                            let s = (t.saturating_sub(now) + 999_999) / 1_000_000;
+                            format!("; back at its stop at {t} us, in {s} s; next: wait for it, then ask again")
+                        },
+                    );
+                let on = replica::world_model::show(carrier);
+                first = Some(refusal(
+                    "boarding-frame-away",
+                    format!("{on} is under way{back}"),
+                ));
+                continue;
+            }
             let far_off = entry.get("forms").and_then(|f| f.get(form)).and_then(|f| {
                 selected.iter().find_map(|(key, t)| {
                     let n = tree.handle(*t).and_then(|h| tree.node(h));
@@ -7007,7 +7106,7 @@ impl Acts {
                             body,
                             (body_at, node_at),
                             *node,
-                            more,
+                            (more, away_back(tree, bodies.as_deref(), *node, now)),
                         )
                     })
                     .and_then(|()| {

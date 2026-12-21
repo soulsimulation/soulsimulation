@@ -1596,7 +1596,8 @@ fn by_hand_here(steps: &[Step]) -> bool {
 /// a thing within the body's reach (`more`, µm, how much further than a standard body it reaches, #6521); else `out_of_reach`, with the walk to the thing that would work. A body or a thing
 /// whose place the world cannot read is not refused here (unknown is not no). The body is measured at `body_at` and
 /// the thing at `node_at` when given (a rider and a target in a seat that runs, where their seats are now, #8971,
-/// #8990), else where the tree has them.
+/// #8990), else where the tree has them. `back`: when the thing, on a thing away from its stop on its own course, is
+/// next back there, with the act's world time (#9075).
 #[allow(clippy::too_many_arguments)]
 pub fn hand_reach(
     tree: &Tree,
@@ -1606,7 +1607,7 @@ pub fn hand_reach(
     body: Id,
     (body_at, node_at): (Option<Vec3>, Option<Vec3>),
     node: Id,
-    more: i64,
+    (more, back): (i64, Option<(i64, i64)>),
 ) -> Result<(), Refusal> {
     let Ok(steps) = skills::form_runner::bind_with(entry, form, args) else {
         return Ok(());
@@ -1635,15 +1636,16 @@ pub fn hand_reach(
             detail: skills::form_runner::out_of_ride(node, gap),
         });
     }
-    // #9075: a thing on a thing under way on a course of its own (a punt rowed out, a balloon aloft) is not walked to:
-    // it comes near on its course, or does not.
-    if crate::acts::on_course(tree, node) {
+    // #9075: a thing on a thing away from its stop on its own course (a punt out on its loop), which comes back there,
+    // is waited for; one that never comes back, or stands at its stop, is walked to.
+    if let Some((t, now)) = back {
         return Err(Refusal {
             name: "out_of_reach",
             detail: format!(
-                "the form's hand step is done where the body stands, and {} is beyond its reach: it is on a thing \
-                 under way; next: wait for it to come near, then ask again",
-                replica::world_model::show(node)
+                "the form's hand step is done where the body stands, and {} is beyond its reach, on a thing away from \
+                 its stop: back at its stop at {t} us, in {} s; next: wait for it, then ask again",
+                replica::world_model::show(node),
+                (t.saturating_sub(now) + 999_999) / 1_000_000
             ),
         });
     }

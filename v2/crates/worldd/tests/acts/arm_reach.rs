@@ -1404,12 +1404,8 @@ fn i9049_a_thing_on_a_vessel_under_way_is_measured_where_its_course_has_it() {
         "{answer:?}: {words}"
     );
     assert!(words.contains("beyond its reach"), "{words}");
-    // #9075: not walked to: it is on a thing under way.
-    assert!(
-        words.contains("it is on a thing under way; next: wait for it to come near")
-            && !words.contains("walk to it first"),
-        "{words}"
-    );
+    // #9075: its course ended away for good, so it never comes back: the next step is still to walk to it.
+    assert!(words.contains("walk to it first"), "{words}");
     assert_eq!(after, (Some(vessel()), None), "still in the vessel");
 }
 
@@ -1550,6 +1546,11 @@ fn vessel_from(placed: Vec3, to: Vec3) -> Replica {
         t0: 0,
         within: 20_000_000,
     };
+    vessel_from_course(placed, course)
+}
+
+/// #9075: the test world with the vessel placed at `placed` on `course`, the can in it.
+fn vessel_from_course(placed: Vec3, course: replica::schedule::course::Course) -> Replica {
     let mut all: Vec<_> = built()
         .into_iter()
         .map(|(parent, c)| match c {
@@ -1626,4 +1627,135 @@ fn i9075_a_vessel_gone_far_on_its_course_is_not_offered() {
     let (answer, words) = got.expect("the take ended within 4 s");
     assert_eq!(answer.map(|_| ()), Ok(()), "{words}");
     assert_eq!(after, (Some(vessel()), None), "still in the vessel");
+}
+
+/// #9075: the vessel on a course there and back: at home 2 s, 20 m east at 5 m/s, 2 s there, and back; a can in it.
+fn the_vessel_out_and_back() -> Replica {
+    use replica::schedule::course::{Course, Shape, Station};
+    let placed = Vec3::new(at1().x + 300_000, 0, at1().z);
+    let course = Course {
+        stations: vec![
+            Station {
+                at: placed,
+                dwell: 2_000_000,
+            },
+            Station {
+                at: Vec3::new(placed.x + 20_000_000, 0, placed.z),
+                dwell: 2_000_000,
+            },
+        ],
+        shape: Shape::ThereAndBack,
+        speed: 5_000_000,
+        t0: 0,
+        within: 20_000_000,
+    };
+    vessel_from_course(placed, course)
+}
+
+/// #9075: a thing on a vessel away from its stop on a course that brings it back is out of reach until then, and the
+/// words say when it is back and to wait for it, not to walk to it. The vessel left the first walker's side at 2 s and is
+/// out on the water at 5 s; the walker asks for the can in it from where it stands.
+#[test]
+fn i9075_a_thing_on_a_vessel_away_that_comes_back_is_waited_for() {
+    let made = the_vessel_out_and_back;
+    let run = lockstep_kinds(made(), bodies, Mem::with(Vec::new()), entries());
+    let got = asked(&run, 1, "test:take_here", can_in_the_vessel(), 100, 180);
+    let after = parent(&run.replay_on(made()), can_in_the_vessel());
+    run.stop();
+    println!("#9075 the first walker asks for the can in the vessel out and coming back: {got:?}");
+    let (answer, words) = got.expect("the take ended within 4 s");
+    assert!(
+        matches!(
+            answer.as_ref().map_err(String::as_str),
+            Err("out_of_reach" | "out-of-reach")
+        ),
+        "{answer:?}: {words}"
+    );
+    assert!(
+        words.contains("on a thing away from its stop: back at its stop at ")
+            && words.ends_with("next: wait for it, then ask again")
+            && !words.contains("walk to it first"),
+        "{words}"
+    );
+    assert_eq!(after, (Some(vessel()), None), "still in the vessel");
+}
+
+/// #9075: the planter that rides the vessel.
+fn planter_on_the_vessel() -> Id {
+    id(9076)
+}
+
+/// #9075: the vessel placed 40 m east of the first walker, come on its course to 750 mm east of it, a planter on it.
+fn a_planter_come_near() -> Replica {
+    let near = Vec3::new(at1().x + 750_000, 0, at1().z);
+    let mut all: Vec<_> = built()
+        .into_iter()
+        .map(|(parent, c)| match c {
+            Change::Create {
+                node,
+                kind,
+                mut pose,
+                audience,
+                mut fields,
+            } if node == vessel() => {
+                use replica::schedule::course::{Course, Shape, Station};
+                let placed = Vec3::new(at1().x + 40_000_000, 0, at1().z);
+                pose.position = placed;
+                let course = Course {
+                    stations: vec![
+                        Station {
+                            at: placed,
+                            dwell: 0,
+                        },
+                        Station { at: near, dwell: 0 },
+                    ],
+                    shape: Shape::Once,
+                    speed: 5_000_000,
+                    t0: 0,
+                    within: 20_000_000,
+                };
+                fields.insert(replica::schedule::F_COURSE, course.to_value());
+                (
+                    parent,
+                    Change::Create {
+                        node,
+                        kind,
+                        pose,
+                        audience,
+                        fields,
+                    },
+                )
+            }
+            c => (parent, c),
+        })
+        .collect();
+    all.push(create(
+        planter_on_the_vessel(),
+        PLANTER,
+        vessel(),
+        Vec3::ZERO,
+    ));
+    world_of(zone_place(), all)
+}
+
+/// #9075: a move at a point of a thing that rides a vessel come near on its course is measured where the vessel is
+/// ([`Sight::carry_now`], which a spot beside a thing is judged by too): the first walker presses the soil of the planter
+/// on the vessel, 750 mm off, from where it stands. On main the point was carried up from where the vessel was placed,
+/// 40 m off, and the move was refused.
+#[test]
+fn i9075_a_move_at_a_thing_on_a_vessel_come_near_is_measured_where_it_is() {
+    let made = a_planter_come_near;
+    let run = lockstep_kinds(made(), bodies, Mem::with(Vec::new()), entries());
+    let got = asked(
+        &run,
+        1,
+        "test:press_here",
+        planter_on_the_vessel(),
+        200,
+        280,
+    );
+    run.stop();
+    println!("#9075 the first walker presses the planter on the vessel come near: {got:?}");
+    let (answer, words) = got.expect("the press ended within 4 s");
+    assert_eq!(answer.map(|_| ()), Ok(()), "{words}");
 }
