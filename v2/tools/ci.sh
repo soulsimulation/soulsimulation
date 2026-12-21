@@ -150,17 +150,19 @@ tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --tes
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
 # or a facts file CI lacks.
-tests_worldd_nightly() {
-  local attrs names
-  # None marked is nothing to run (#7578 removed the last one); marked tests whose names are not read is a fault.
-  attrs=$(cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | grep -c '#\[ignore = "nightly' || true)
-  [[ $attrs -gt 0 ]] || { echo "v2: no edit_served test is marked nightly; nothing to run"; return 0; }
-  names=$(grep -h -A3 '#\[ignore = "nightly' crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs |
-    sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
-  [[ $(printf '%s\n' "$names" | grep -c .) == "$attrs" ]] ||
-    { echo "v2: $attrs edit_served tests marked nightly, but their names were not all read" >&2; return 1; }
-  # shellcheck disable=SC2086 # one filter per name
-  step tests-worldd-nightly cargo test -p worldd --locked --test edit_served -- --ignored $names
+tests_worldd_nightly() { # TRIAL BRANCH ONLY: never merged
+  local t=i9166_what_is_left_on_a_ride_while_the_world_catches_up_stays_on_its_seat F="test result|#9166|panicked|not on its seat|^error" k
+  cp crates/worldd/src/answers.rs /tmp/fixed.rs
+  python3 - <<'P'
+p='crates/worldd/src/answers.rs'; s=open(p).read()
+a="let clock = self.opened(now);\n        let mut done"
+assert s.count(a)==1
+open(p,'w').write(s.replace(a,"let clock = now;\n        let mut done"))
+P
+  for k in 1 2 3; do echo "== without the change $k"; cargo test -p worldd --locked --test stage_restart -- "$t" --nocapture 2>&1 | grep -aE "$F" || true; done
+  cp /tmp/fixed.rs crates/worldd/src/answers.rs; touch crates/worldd/src/answers.rs
+  for k in 1 2 3; do echo "== with it $k"; cargo test -p worldd --locked --test stage_restart -- "$t" --nocapture 2>&1 | grep -aE "$F" || true; done
+  for k in $(seq 20); do echo "== i9016 run $k"; cargo test -p worldd --locked --test stage_restart -- i9016 2>&1 | grep -aE "$F" || true; done
 }
 # The served slot exits (#5669, #5695): each test a served world of its own, one at a time, about 14 minutes in all.
 # Daily and manual full runs only, on a leg of its own (worldd-slots): on the worldd leg, after its 30 minutes of tests,
