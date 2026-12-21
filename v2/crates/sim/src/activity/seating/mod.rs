@@ -410,9 +410,12 @@ impl Seating {
         // #8784: a crew's node lives on the open ground, and a crew on a floor works in the floor's frame: its node's
         // sample is said in its parent's. One held in the part's place would arrive on that floor, which takes no
         // crew: not done yet, said so.
-        let on_floor = tree.handle(self.ground).and_then(|g| tree.node(g)).is_some_and(|g| {
-            replica::world_model::plain(g.kind().as_str()) == crate::ground::scene::FLOOR
-        });
+        let on_floor = tree
+            .handle(self.ground)
+            .and_then(|g| tree.node(g))
+            .is_some_and(|g| {
+                replica::world_model::plain(g.kind().as_str()) == crate::ground::scene::FLOOR
+            });
         if held && on_floor {
             return refuse(
                 "crew-on-floor",

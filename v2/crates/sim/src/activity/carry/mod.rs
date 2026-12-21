@@ -181,10 +181,10 @@ pub const F_HELD: u64 = 163;
 /// crew holds anything again. A walk that still names the crew is refused with it, never walked as its Soul's own. Only
 /// on the node, so it survives another restart and goes with its crew. 151: 150 is `structure::F_BRACED`.
 pub const F_SET_DOWN: u64 = 151;
-/// The floor a crew's load was lifted on (#8784), a field of its activity node: `[floor id]`, written with each lift
-/// (the open ground's id for a lift there). The carry works in that floor's frame; a restart, which keeps no carry,
-/// sets a load still held down on that floor. Only on the node, so it survives a restart. 164: the next free after
-/// [`F_HELD`] (163).
+/// The floor a crew's load was lifted on (#8784), a field of its activity node: `[floor id]`, written with a lift on a
+/// floor other than the node's own ground (a building's), `[]` with a lift on that ground after one. The carry works in
+/// that floor's frame; a restart, which keeps no carry, sets a load still held down on that floor. Only on the node, so
+/// it survives a restart. 164: the next free after [`F_HELD`] (163).
 pub const F_FLOOR: u64 = 164;
 /// A part's origin (#5453, task 1 of the take-down), a field of the part's own node: `[pose]`, where it lay or stood
 /// before a crew first took it up from rest (its support and the slot of it it was in, if any, its position and turn

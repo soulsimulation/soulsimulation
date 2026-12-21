@@ -286,7 +286,10 @@ async fn i8784_a_crew_offered_on_the_hall_floor_lifts_walks_and_sets_down_there(
         .expect("lifted again");
     let high = BTreeMap::from([
         (1, floor.to_value()),
-        (3, Value::Array(vec![int(here.x), int(2_500_000), int(here.z)])),
+        (
+            3,
+            Value::Array(vec![int(here.x), int(2_500_000), int(here.z)]),
+        ),
     ]);
     let put = a.act_told_at("part:put", again, high).await;
     println!("a put out of reach on the floor: {put:?}");
@@ -360,7 +363,10 @@ async fn i8784_a_crew_walked_into_a_building_is_held_at_the_doorway_and_its_memb
         panic!("never lifted by members on two floors");
     };
     assert_eq!(name, "carry-floors-apart");
-    assert!(words.len() <= 240 && words.contains("next: walk"), "{words}");
+    assert!(
+        words.len() <= 240 && words.contains("next: walk"),
+        "{words}"
+    );
     b.act("eden:walk", ground, point(places[0]))
         .await
         .expect("the back walks back to its place");
@@ -381,7 +387,9 @@ async fn i8784_a_crew_walked_into_a_building_is_held_at_the_doorway_and_its_memb
     // Bounded, and a next step in the client's own words: carried to a clear point on its floor, or set down.
     assert!(words.len() <= 240, "{} bytes: {words}", words.len());
     assert!(
-        words.contains("; next: carry ") && words.contains("carry set-down ") && !words.contains(" here"),
+        words.contains("; next: carry ")
+            && words.contains("carry set-down ")
+            && !words.contains(" here"),
         "a next step: {words}"
     );
     assert!(

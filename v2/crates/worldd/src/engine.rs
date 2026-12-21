@@ -3098,8 +3098,7 @@ impl Engine {
                     Some(Value::Array(v)) => v.iter().filter_map(|x| read_id(x).ok()).collect(),
                     _ => BTreeSet::new(),
                 };
-                let place =
-                    carry_ground(&tree, &self.rules, &kind, target("offer-needs-a-place")?);
+                let place = carry_ground(&tree, &self.rules, &kind, target("offer-needs-a-place")?);
                 // An activity its entry plays through forms on its own thing (a harvest's picks) is offered at a thing
                 // of that kind: on the open ground no member would hold its role's link there, and every form refused.
                 if let Some(at) = at_its_thing(&self.entries, &kind)
@@ -4389,9 +4388,6 @@ impl Engine {
                     // #7128: it is written with the walkers' maps at the next tick, so it starts then; one written
                     // later starts when it is ([`Engine::lift_written`]).
                     let start = now + sim::activity::carry::HOIST_TICK;
-                    // #8784: the floor it is lifted on, kept on the crew's node, so a restart sets it down there.
-                    let on = Value::Array(vec![ground.to_value()]);
-                    self.set_goal(&mut tree, start, activity, vec![(sim::activity::carry::F_FLOOR, on)])?;
                     // #8446: kept where it lies or brought to its carriers' middle, decided once above.
                     let times = carry.lift_as(&mut tree, start, f, k, lay, transfer, by_sides)?;
                     carry.sides = sides
@@ -4420,6 +4416,27 @@ impl Engine {
                         self.activities
                             .carry_way(&mut tree, activity, board, &way, by)?;
                         carry.way = way;
+                    }
+                    // #8784: a floor it is lifted on, other than its node's ground, kept on the crew's node, so a restart
+                    // sets it down there (one kept from an earlier lift cleared); written after the lift's own entries,
+                    // in its transaction. A lift on the node's own ground with none kept writes nothing more.
+                    let node = tree.handle(activity).and_then(|h| tree.node(h));
+                    let parent = node.as_ref().and_then(|n| n.parent());
+                    let kept = node.as_ref().is_some_and(|n| {
+                        matches!(n.fields().get(&sim::activity::carry::F_FLOOR),
+                            Some(Value::Array(v)) if !v.is_empty())
+                    });
+                    if parent != Some(ground) || kept {
+                        let on = match parent != Some(ground) {
+                            true => Value::Array(vec![ground.to_value()]),
+                            false => Value::Array(Vec::new()),
+                        };
+                        self.set_goal(
+                            &mut tree,
+                            start,
+                            activity,
+                            vec![(sim::activity::carry::F_FLOOR, on)],
+                        )?;
                     }
                     // #7128: the lift takes the load off its ground, so it is written with the walkers' maps, as a
                     // crew's take is: prepared off the clock, then committed in one transaction. Its carry begins
@@ -5414,13 +5431,12 @@ impl Engine {
             };
             // #8784: a crew lifted on a floor works on that floor: its load is set down there, from where the node is,
             // said in that floor's frame. The floor kept at its lift, else the one its members stand on.
-            let kept = tr
-                .handle(activity)
-                .and_then(|h| tr.node(h))
-                .and_then(|n| match n.fields().get(&sim::activity::carry::F_FLOOR) {
+            let kept = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
+                match n.fields().get(&sim::activity::carry::F_FLOOR) {
                     Some(Value::Array(v)) => v.first().and_then(|v| read_id(v).ok()),
                     _ => None,
-                });
+                }
+            });
             let (ground, here) = kept
                 .or_else(|| self.members_floor(c, activity))
                 .and_then(|f| {
@@ -10279,7 +10295,10 @@ impl Engine {
                 let bodies = crew_at(&self.activities, c, *a);
                 // #5571: points that leave the way on to the walk's goal clear; #8784: none for a goal on another
                 // floor, said in that floor's frame.
-                let to = crossing.is_none().then_some(()).and_then(|()| self.activities.members(*a))
+                let to = crossing
+                    .is_none()
+                    .then_some(())
+                    .and_then(|()| self.activities.members(*a))
                     .and_then(|m| m.first())
                     .and_then(|m| goal_ends(carry, led, m.body, (f, b)))
                     .and_then(|g| held_goal(carry, g));

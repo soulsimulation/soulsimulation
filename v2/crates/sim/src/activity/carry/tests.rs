@@ -4343,7 +4343,8 @@ fn a_pose_on_a_turned_floor_is_said_in_its_parents_frame_and_read_back() {
     assert_eq!(out.position, x.pos.plus(turned).unwrap());
     assert_eq!(out.position.y, 3_000_000, "at the floor's height");
     assert!(
-        (out.position.x + 60_000_000).abs() <= 2 && ((out.position.z - 12_000_000).abs() - 2_000_000).abs() <= 2,
+        (out.position.x + 60_000_000).abs() <= 2
+            && ((out.position.z - 12_000_000).abs() - 2_000_000).abs() <= 2,
         "2 m along the turned axis: {:?}",
         out.position
     );
@@ -4356,5 +4357,8 @@ fn a_pose_on_a_turned_floor_is_said_in_its_parents_frame_and_read_back() {
     let (a, b) = (bq.parts(), q.parts());
     let dot: i128 = (0..4).map(|i| i128::from(a[i]) * i128::from(b[i])).sum();
     let one: i128 = b.iter().map(|v| i128::from(*v).pow(2)).sum();
-    assert!(dot.abs() * 1000 >= one * 999, "turned back as it was: {bq:?} {q:?}");
+    assert!(
+        dot.abs() * 1000 >= one * 999,
+        "turned back as it was: {bq:?} {q:?}"
+    );
 }
