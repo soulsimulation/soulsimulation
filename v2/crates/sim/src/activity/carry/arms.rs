@@ -9,8 +9,10 @@
 //!   longer by what it reaches more, as every reach counted from its edge is.
 //! - **Two hands closer, then one** ([`within`]): a pair with a hand out of reach moves along the line between its two
 //!   points, on the part, to where both are in reach: as little as it can, no closer than [`BREADTH`]. Where that line
-//!   has no such room, the two are abreast at its near end, across the line, where the part is wide enough (a sheet);
-//!   else both points are the one in reach nearest where the pair was: one hand ([`super::grips::hands_of`]).
+//!   has no such room, the two go off it together, as they are, toward the body, where the part goes on that way (a
+//!   sheet held across the body); else they are abreast at the line's near end, across it, where the part is wide
+//!   enough; else both points are the one in reach nearest where the pair was: one hand
+//!   ([`super::grips::hands_of`]).
 //! - **A part out of reach**: where a holder stands is not judged here. One admitted by its grip may stand too far from
 //!   a part raised over its head for any hand on it; its hands are then where on the part they are nearest.
 //! - **Hand over hand**: a part that slides past a body moves its hands' points out of reach again and again. The
@@ -216,13 +218,40 @@ pub fn within(
     if let Some((p, q)) = pair(AHEAD).or_else(|| pair(0)) {
         return Some([along(p)?, along(q)?]);
     }
+    // A part that goes on toward the body beside that line (a sheet held across it): the pair as it is, nearer.
+    let level = hypot(d.x, d.z);
+    let nearer = |way: i64, spare: i64| {
+        let side = |t: i64, v: i64| {
+            i64::try_from(i128::from(v) * i128::from(way * t) / i128::from(level)).ok()
+        };
+        let mut t = STEP;
+        loop {
+            let (x, z) = (side(t, -d.z)?, side(t, d.x)?);
+            let hands = usual.map(|p| Vec3::new(p.x + x, p.y, p.z + z));
+            if !hands.iter().all(|p| on(*p)) {
+                return None;
+            }
+            if both(hands, spare) {
+                return Some((t, hands));
+            }
+            t += STEP;
+        }
+    };
+    let least = |spare: i64| {
+        let ways = [-1, 1].into_iter().filter_map(|way| nearer(way, spare));
+        ways.min_by_key(|(t, _)| *t).map(|(_, hands)| hands)
+    };
+    if level > 0
+        && let Some(hands) = least(AHEAD).or_else(|| least(0))
+    {
+        return Some(hands);
+    }
     // The point of the line nearest a shoulder, and the two hands abreast there, across the line.
     let near = |t: &i64| {
         let p = along(*t).and_then(place);
         p.map_or(i64::MAX, |p| reach.past(-1, p).min(reach.past(1, p)))
     };
     let here = along((first..=last).step_by(STEP as usize).min_by_key(near)?)?;
-    let level = hypot(d.x, d.z);
     let abreast = (level > 0).then(|| {
         let wide =
             |v: i64| v * (scaled(holder.build, SHOULDER_SIDE) / 1000) / (level / 1000).max(1);
@@ -394,6 +423,25 @@ mod tests {
         // Held straight before it, each hand is within reach of its own shoulder.
         let usual = [at(-100_000), at(100_000)];
         assert_eq!(within(h, usual, usual, &place, &on), Some(usual));
+    }
+
+    #[test]
+    fn a_sheet_held_across_a_body_is_held_nearer_its_edge_as_it_goes_overhead() {
+        // A sheet 2.44 m by 1.22 m, its grip 0.3 m in from the end a standard body stands 45 mm off, facing it.
+        let h = bodies()[1];
+        let on = |p: Vec3| p.x.abs() <= 1_219_000 && p.z.abs() <= 610_000;
+        let usual = [-100_000, 100_000].map(|z| Vec3::new(914_000, 0, z));
+        let say = |up: i64| {
+            let place = |p: Vec3| Some(Vec3::new(1_264_000 - p.x, up, p.z));
+            let said = within(h, usual, usual, &place, &on).expect("in reach");
+            let ahead = Vec3::new(350_000, 0, 0);
+            assert!(Reach::new(h, ahead).beyond(said.map(|p| place(p).unwrap())) <= 0);
+            said
+        };
+        assert_eq!(say(1_094_000), usual, "low, as its grip has them");
+        let [a, b] = say(2_000_000);
+        assert!(a.x > usual[0].x && a.x == b.x, "both nearer: {a:?} {b:?}");
+        assert_eq!([a.z, b.z], usual.map(|p| p.z), "as far apart as before");
     }
 
     #[test]
