@@ -98,13 +98,30 @@ fn a_body_that_stays_in_the_way_is_waited_for_a_minute_and_the_place_tried_again
     waits("member-wait-body-stays", Some((Blocker::Body, clear)));
 }
 
-/// #8717, the body beside the way is a member of the build and none of the crew that holds the part: it joins while they
-/// wait. It holds nothing and nothing sends it anywhere, so its move is not waited for: the build says the place is passed
-/// over until a minute has passed, and takes the part up again a minute on, with that member still where it stood.
+/// #9197, the body beside the way is a member of the build who joins while the crew waits, holds nothing and idles. It is
+/// walked off with no command of its own, and the put goes on: the place is never passed over.
+#[test]
+fn i9197_an_idle_member_in_the_way_of_the_part_is_walked_off_and_the_part_seated() {
+    let clear = waits("member-wait-clear-l", None);
+    waits("member-wait-member-idle", Some((Blocker::Body, clear)));
+}
+
+/// #8717, #9197, that member is at an act of its own: nothing sends it anywhere, so its move is not waited for. The build
+/// says the place is passed over until a minute has passed, and takes the part up again a minute on, with that member
+/// still where it stood.
 #[test]
 fn a_member_outside_the_crew_who_stays_in_the_way_has_the_place_tried_again_a_minute_later() {
-    let clear = waits("member-wait-clear-l", None);
+    let clear = waits("member-wait-clear-m", None);
     waits("member-wait-member-stays", Some((Blocker::Body, clear)));
+}
+
+/// #9197, a member of the build who holds nothing stands under the held part when the world sets it down. It joined once
+/// and decides nothing, so it is walked off with no command of its own, the part rests and the place is passed over. A
+/// stranger there is waited for ([`a_set_down_refused_for_a_body_is_the_builds_wait_until_the_body_goes`]).
+#[test]
+fn i9197_an_idle_member_under_a_part_the_build_sets_down_is_walked_off() {
+    let clear = waits("member-wait-clear-n", None);
+    waits("member-wait-fixed-refused-idle", Some((Blocker::Fixed, clear)));
 }
 
 /// #8717 part 2, a thing that can be carried away stands beside the way and nobody takes it: a minute of world time
@@ -280,6 +297,19 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         entries.join("humanoid.json"),
     )
     .unwrap();
+    if tag.ends_with("-member-stays") {
+        // An act of 200 s: longer than that test.
+        let file = entries.join("humanoid.json");
+        let mut e = json::parse(&fs::read_to_string(&file).unwrap()).unwrap();
+        let mut forms = e.get("forms").unwrap().clone();
+        let steps = vec![r#"{"step":"wait","us":10000000}"#; 20].join(",");
+        let busy = format!(
+            r#"{{"who":"anyone","starts":"act","needs":[],"steps":[{steps}],"effects":[]}}"#
+        );
+        super::member_steps::set(&mut forms, "busy", json::parse(&busy).unwrap());
+        super::member_steps::set(&mut e, "forms", forms);
+        fs::write(file, e.to_json()).unwrap();
+    }
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
         &d,
@@ -753,9 +783,25 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     replayed_state(&w, &live);
                     return blocked_by.expect("a blocked build").1;
                 }
+                if tag.ends_with("-member-idle") {
+                    let got = stranger_hand.act("activity:join", parent, BTreeMap::new());
+                    assert_eq!(got.kind, 1, "{got:?}");
+                    let asked = stranger_hand.sequence;
+                    seated_in(&w, parent, stock, (site, target), tag);
+                    let off = flat(body_at(&w, stranger), stood);
+                    eprintln!("{tag}: the member walked {} mm off", off / 1000);
+                    assert!(off > 0, "{tag}: it was walked off");
+                    assert_eq!(stranger_hand.sequence, asked, "with no command of its own");
+                    let said = waits_since(&w, cursor, parent);
+                    let over = said.iter().find(|(_, s)| s.words.starts_with("place "));
+                    assert_eq!(over, None, "{tag}: the place is not passed over");
+                    replayed_state(&w, &served_copy(&w).0);
+                    return blocked_by.expect("a blocked build").1;
+                }
                 if tag.ends_with("-member-stays") {
                     let got = stranger_hand.act("activity:join", parent, BTreeMap::new());
                     assert_eq!(got.kind, 1, "{got:?}");
+                    stranger_hand.send("eden:busy", stranger, BTreeMap::new());
                     let passed =
                         passed_over_in(&w, parent, stock, &mut || world_since(&w, blocked_at), tag);
                     assert!(
@@ -934,6 +980,11 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     // the thing is not on: less than a body's radius, so the part would come down on it.
                     let (f, k) = (body_at(&w, bodies[0]), body_at(&w, bodies[1]));
                     let (x, z) = ((f.x + k.x) / 2, (f.z + k.z) / 2);
+                    let idle = tag.ends_with("-idle");
+                    if idle {
+                        let got = stranger_hand.act("activity:join", parent, BTreeMap::new());
+                        assert_eq!(got.kind, 1, "{got:?}");
+                    }
                     let off = 250_000 * (z - beside.expect("the thing's place").z).signum();
                     stranger_hand.walk_to(w.ground, Vec3::new(x, 0, z + off));
                     let got = socket_end(&mut stranger_hand.s);
@@ -943,6 +994,29 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         "it stands there before the ten seconds are up"
                     );
                     let stood = body_at(&w, stranger);
+                    if idle {
+                        assert_ne!(where_is(&w, stock).0, Some(w.ground), "the crew holds it");
+                        let asked = stranger_hand.sequence;
+                        let mut decided = None;
+                        while where_is(&w, stock).0 != Some(w.ground) || decided.is_none() {
+                            assert!(
+                                world_since(&w, blocked_at) < Duration::from_secs(40),
+                                "{tag}: the member goes and the part comes down: {:?}, {:?}, it stood at {stood:?} \
+                                 and is at {:?}",
+                                where_is(&w, stock),
+                                looked(served_copy(&w).0.tree()),
+                                body_at(&w, stranger)
+                            );
+                            pass(&w, Duration::from_millis(250));
+                            decided = decided.or_else(&passed_over);
+                        }
+                        let off = flat(body_at(&w, stranger), stood);
+                        eprintln!("{tag}: down; the member walked {} mm off", off / 1000);
+                        assert!(off > 0, "{tag}: it was walked off");
+                        assert_eq!(stranger_hand.sequence, asked, "with no command of its own");
+                        replayed_state(&w, &served_copy(&w).0);
+                        return blocked_by.expect("a blocked build").1;
+                    }
                     while world_since(&w, blocked_at) < Duration::from_secs(16) {
                         pass(&w, Duration::from_millis(250));
                         assert_ne!(where_is(&w, stock).0, Some(w.ground), "the crew holds it");
