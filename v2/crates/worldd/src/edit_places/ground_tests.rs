@@ -1339,7 +1339,7 @@ fn r2_eden_list() {
         let split = town.split(1);
         let shared = split.shared;
         use sim::mover::Floors;
-        let build = sim::controller::Build::STANDARD;
+        let build = replica::kinds::sizes::Build::STANDARD;
         places.iter().map(|p| {
             let Some(floor) = shared.for_build(build).and_then(|f| f.get(&p.floor)) else { return true };
             let around = Arc::new(sim::slots::Around {
