@@ -2,7 +2,7 @@
 //! each given a place of their own; one that walks off its place, and one at an instrument, are players still.
 //! `cargo test -p worldd --test acts band_places -- --nocapture`.
 use super::act_while_walked::{args, linked};
-use super::table_leave::{Game, band, band_at, member, seated, table_at};
+use super::table_leave::{Game, Sent, band, band_at, member, seated, table_at};
 use super::*;
 
 /// The band's place `body` stands in, by its slot's number.
@@ -51,9 +51,10 @@ fn i8139_a_player_off_its_place_and_one_at_an_instrument_play_the_next_tune() {
         Vec3::new(b.x + 1_000_000, 0, b.z + 4_000_000),
         by_table,
     ]);
-    let ok = |g: &mut Game, sent, ticks| {
+    let ok = |g: &mut Game, sent: Sent, ticks| {
+        let what = sent.1;
         let a = g.all(vec![sent], ticks);
-        assert!(a[0].is_ok(), "{a:?}");
+        assert!(a[0].is_ok(), "{what}: {a:?}");
     };
     ok(&mut g, on(0, "test:join_leader"), 200);
     ok(&mut g, on(1, "test:join_player"), 300);
