@@ -55,13 +55,13 @@ pub const BUDGET: usize = 200;
 pub const GREED: i64 = 2;
 
 /// A pose on the lattice: the middle's steps along x and z from the middle at the lift, and the heading's.
-type State = (i64, i64, i64);
+pub(super) type State = (i64, i64, i64);
 
 /// Where each carrier stands, `(front, back)` on the open ground's plan, µm.
 pub type Ends = (Xz, Xz);
 
-fn square(p: Xz, d: Xz) -> Quad {
-    let u = scale(d, BODY_HALF, len(d));
+fn square(p: Xz, d: Xz, half: i64) -> Quad {
+    let u = scale(d, half, len(d));
     let n = [-u[1], u[0]];
     [
         [p[0] + u[0] + n[0], p[1] + u[1] + n[1]],
@@ -73,8 +73,8 @@ fn square(p: Xz, d: Xz) -> Quad {
 
 /// Whether both carriers' bodies stay clear of what a walking body meets as they walk from `a` to `b`, at every
 /// twice [`SWEEP_STEP`] of either: a body between two of those is within half that, 50 mm, of one, and the square
-/// checked there is 50 mm wider than the body's 0.28 m.
-fn bodies_clear(fixed: &Fixed, a: Ends, b: Ends) -> bool {
+/// checked there is 50 mm wider than the body's 0.28 m (`half`: half its side, [`BODY_HALF`]).
+pub(super) fn bodies_clear(fixed: &Fixed, a: Ends, b: Ends, half: i64) -> bool {
     let moved = |p: Xz, q: Xz| len([q[0] - p[0], q[1] - p[1]]);
     let n = moved(a.0, b.0)
         .max(moved(a.1, b.1))
@@ -87,12 +87,12 @@ fn bodies_clear(fixed: &Fixed, a: Ends, b: Ends) -> bool {
     (0..=n).all(|k| {
         let (f, r) = (between(a.0, b.0, k), between(a.1, b.1, k));
         let d = [f[0] - r[0], f[1] - r[1]];
-        fixed.hit(&square(f, d)).is_none() && fixed.hit(&square(r, d)).is_none()
+        fixed.hit(&square(f, d, half)).is_none() && fixed.hit(&square(r, d, half)).is_none()
     })
 }
 
 /// The distance from `p` to the segment `a`–`b`, µm.
-fn off_segment(p: Xz, a: Xz, b: Xz) -> i64 {
+pub(super) fn off_segment(p: Xz, a: Xz, b: Xz) -> i64 {
     let d = [i128::from(b[0] - a[0]), i128::from(b[1] - a[1])];
     let v = [i128::from(p[0] - a[0]), i128::from(p[1] - a[1])];
     let dd = d[0] * d[0] + d[1] * d[1];
@@ -106,6 +106,78 @@ fn off_segment(p: Xz, a: Xz, b: Xz) -> i64 {
         a[1] + (d[1] * t / dd.max(1)) as i64,
     ];
     len([p[0] - q[0], p[1] - q[1]])
+}
+
+/// The poses of a search about where a crew stands: its middle [`STEP`] apart, [`TURNS`] headings.
+pub(super) struct Lattice {
+    middle: Xz,
+    /// Half the carriers' span, µm.
+    pub(super) half: i64,
+    halves: Vec<Xz>,
+}
+
+impl Lattice {
+    pub(super) fn new((front, back): Ends) -> R<Lattice> {
+        let middle = [(front[0] + back[0]) / 2, (front[1] + back[1]) / 2];
+        let h = Vec3::new(front[0] - middle[0], 0, front[1] - middle[1]);
+        let halves = (0..TURNS)
+            .map(|k| {
+                let v = Quat::from_yaw_mdeg(k * 360_000 / TURNS)
+                    .and_then(|q| q.rotate(h))
+                    .map_err(pose_refusal)?;
+                Ok([v.x, v.z])
+            })
+            .collect::<R<_>>()?;
+        Ok(Lattice {
+            middle,
+            half: len([h.x, h.z]),
+            halves,
+        })
+    }
+
+    pub(super) fn middle_of(&self, s: State) -> Xz {
+        [self.middle[0] + s.0 * STEP, self.middle[1] + s.1 * STEP]
+    }
+
+    pub(super) fn ends(&self, s: State) -> Ends {
+        let c = self.middle_of(s);
+        let v = self.halves[s.2 as usize];
+        ([c[0] + v[0], c[1] + v[1]], [c[0] - v[0], c[1] - v[1]])
+    }
+
+    /// The moves from `s`, each with its cost: one step of the middle, eight ways, or one turn about it.
+    pub(super) fn next(&self, s: State) -> impl Iterator<Item = (State, i64)> + use<> {
+        const DIAG: i64 = STEP * 1_414_214 / 1_000_000;
+        let steps = [
+            (1, 0, STEP),
+            (-1, 0, STEP),
+            (0, 1, STEP),
+            (0, -1, STEP),
+            (1, 1, DIAG),
+            (1, -1, DIAG),
+            (-1, 1, DIAG),
+            (-1, -1, DIAG),
+        ];
+        let turns = [1, TURNS - 1].map(|d| {
+            let k = (s.2 + d) % TURNS;
+            let (a, b) = (self.halves[s.2 as usize], self.halves[k as usize]);
+            ((s.0, s.1, k), len([b[0] - a[0], b[1] - a[1]]))
+        });
+        steps
+            .map(|(i, j, cost)| ((s.0 + i, s.1 + j, s.2), cost))
+            .into_iter()
+            .chain(turns)
+    }
+}
+
+/// The states from a search's start to `s`, in order.
+pub(super) fn turn_from(best: &BTreeMap<State, (i64, Option<State>)>, s: State) -> Vec<State> {
+    let mut out = vec![s];
+    while let Some(&(_, Some(p))) = best.get(&out[out.len() - 1]) {
+        out.push(p);
+    }
+    out.reverse();
+    out
 }
 
 /// A way for `load`, its carriers at `front` and `back`, to carry its front to within [`STEP`] of `to` (each on the
@@ -151,26 +223,15 @@ fn search_counted(
         half: Vec3::new(h.x + MARGIN, h.y + MARGIN, h.z + MARGIN),
         ..*load
     };
-    let c0 = [(front[0] + back[0]) / 2, (front[1] + back[1]) / 2];
-    let h0 = Vec3::new(front[0] - c0[0], 0, front[1] - c0[1]);
-    let mut halves = Vec::new();
-    for k in 0..TURNS {
-        let v = Quat::from_yaw_mdeg(k * 360_000 / TURNS)
-            .and_then(|q| q.rotate(h0))
-            .map_err(pose_refusal)?;
-        halves.push([v.x, v.z]);
-    }
-    let ends = |s: State| -> Ends {
-        let c = [c0[0] + s.0 * STEP, c0[1] + s.1 * STEP];
-        let v = halves[s.2 as usize];
-        ([c[0] + v[0], c[1] + v[1]], [c[0] - v[0], c[1] - v[1]])
-    };
-    let band = len([h0.x, h0.z]) + ROOM;
+    let lattice = Lattice::new((front, back))?;
+    let ends = |s: State| lattice.ends(s);
+    let band = lattice.half + ROOM;
     let within = |s: State| {
-        let c = [c0[0] + s.0 * STEP, c0[1] + s.1 * STEP];
+        let c = lattice.middle_of(s);
         off_segment(c, back, front).min(off_segment(c, front, to)) <= band
     };
-    let fits = |e: Ends| way(fixed, &fat, e, e, &[]).is_ok() && bodies_clear(fixed, e, e);
+    let fits =
+        |e: Ends| way(fixed, &fat, e, e, &[]).is_ok() && bodies_clear(fixed, e, e, BODY_HALF);
     let goal = |e: Ends| len([e.0[0] - to[0], e.0[1] - to[1]]) <= STEP;
     let guess = |e: Ends| GREED * len([e.0[0] - to[0], e.0[1] - to[1]]);
 
@@ -185,20 +246,13 @@ fn search_counted(
     let mut best: BTreeMap<State, (i64, Option<State>)> = BTreeMap::from([(start, (0, None))]);
     let mut fit: BTreeMap<State, bool> = BTreeMap::from([(start, true)]);
     let mut open = BinaryHeap::from([Reverse((guess(ends(start)), 0i64, start))]);
-    let diag = STEP * 1_414_214 / 1_000_000;
     while let Some(Reverse((_, g, s))) = open.pop() {
         if best.get(&s).is_some_and(|b| b.0 < g) {
             continue;
         }
         let here = ends(s);
         if goal(here) {
-            let mut way_back = vec![s];
-            let mut at = s;
-            while let Some(&(_, Some(p))) = best.get(&at) {
-                way_back.push(p);
-                at = p;
-            }
-            way_back.reverse();
+            let way_back = turn_from(&best, s);
             let mut out = vec![first];
             // A run of the same step is one straight walk for both carriers: only its ends are kept.
             for w in way_back.windows(3) {
@@ -220,26 +274,7 @@ fn search_counted(
                 format!("{budget} poses tried and no way found yet"),
             );
         }
-        let mut next: Vec<(State, i64)> = Vec::new();
-        for (di, dj) in [
-            (1, 0),
-            (-1, 0),
-            (0, 1),
-            (0, -1),
-            (1, 1),
-            (1, -1),
-            (-1, 1),
-            (-1, -1),
-        ] {
-            let cost = if di != 0 && dj != 0 { diag } else { STEP };
-            next.push(((s.0 + di, s.1 + dj, s.2), cost));
-        }
-        for dk in [1, TURNS - 1] {
-            let k = (s.2 + dk) % TURNS;
-            let (a, b) = (halves[s.2 as usize], halves[k as usize]);
-            next.push(((s.0, s.1, k), len([b[0] - a[0], b[1] - a[1]])));
-        }
-        for (n, cost) in next {
+        for (n, cost) in lattice.next(s) {
             let ng = g + cost;
             if best.get(&n).is_some_and(|b| b.0 <= ng) || !within(n) {
                 continue;
@@ -248,7 +283,7 @@ fn search_counted(
             let ok = *fit.entry(n).or_insert_with(|| fits(there));
             if !ok
                 || way(fixed, &fat, here, there, &[]).is_err()
-                || !bodies_clear(fixed, here, there)
+                || !bodies_clear(fixed, here, there, BODY_HALF)
             {
                 continue;
             }

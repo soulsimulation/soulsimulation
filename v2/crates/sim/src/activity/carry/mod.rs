@@ -97,6 +97,7 @@
 
 pub mod grips;
 pub mod raise;
+pub mod room;
 #[cfg(test)]
 mod tall_tests;
 #[cfg(test)]
