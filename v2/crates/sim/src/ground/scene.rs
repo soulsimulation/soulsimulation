@@ -2454,6 +2454,57 @@ fn cover_of(
     Ok(low.then_some(s))
 }
 
+/// #8774: the surfaces of the floors `thing` holds, in the frame of `node`: none where it does not lie on that node.
+pub fn floors_held(tree: &Tree, thing: Id, node: Id) -> Vec<Surface> {
+    let (Some(top), Some(frame)) = (tree.handle(thing), tree.handle(node)) else {
+        return Vec::new();
+    };
+    let kids = tree.children(top).unwrap_or(&[]).iter();
+    let mut floors = kids.filter(|c| kind_of(tree, **c) == FLOOR).peekable();
+    if floors.peek().is_none() {
+        return Vec::new();
+    }
+    let Ok(x) = xform_to(tree, top, frame) else {
+        return Vec::new();
+    };
+    let of = floors.filter_map(|f| surfaces_of(tree, *f, &x).ok());
+    of.flatten().collect()
+}
+
+/// Whether feet at `at` are on one of `floors`, in one frame: inside its outline, or within `room` µm of it, and within
+/// a [`STEP`] of its top (what stands under a high floor is not on it).
+pub fn stood_on(floors: &[Surface], at: Vec3, room: i64) -> bool {
+    floors
+        .iter()
+        .any(|s| (s.y - at.y).abs() <= STEP * 1000 && within(&s.ring, [at.x, at.z], room))
+}
+
+/// #8774: the first of `bodies` (each a body, the node it stands on and where its feet are there) on a floor `thing`
+/// holds: on the floor's own node, or, where the floor is ground cover, on the ground it lies on ([`stood_on`]).
+pub fn on_floor_of(
+    tree: &Tree,
+    thing: Id,
+    bodies: impl Iterator<Item = (Id, Id, Vec3)>,
+) -> Option<Id> {
+    let kids = tree.children(tree.handle(thing)?)?.iter();
+    let own: Vec<Id> = kids
+        .filter(|c| kind_of(tree, **c) == FLOOR)
+        .filter_map(|c| Some(tree.node(*c)?.id()))
+        .collect();
+    if own.is_empty() {
+        return None;
+    }
+    // Read once for each node a body stands on.
+    let mut held: BTreeMap<Id, Vec<Surface>> = BTreeMap::new();
+    let mut on = bodies.filter(|(_, node, at)| {
+        let floors = held
+            .entry(*node)
+            .or_insert_with(|| floors_held(tree, thing, *node));
+        own.contains(node) || stood_on(floors, *at, 0)
+    });
+    on.next().map(|(body, ..)| body)
+}
+
 /// Every thing in the subtree at `top` (itself included), in the frame `frame`: its boxes, and, when `footprints` is
 /// given, the floors it holds as footprints, or as cover when they are ground cover. A door standing in a doorway is the link's, never an obstacle. Floors are
 /// not walked into when footprints are taken (their things stand on those floors, not here).
