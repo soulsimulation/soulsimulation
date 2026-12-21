@@ -9,13 +9,13 @@ mod common;
 
 use common::{arrived, dist, id, stand, walk};
 use replica::effects::{
-    Actor, Body as EffectBody, Cause, Effect, Envelope, Part, Rest, TransferRec,
+    Actor, Body as EffectBody, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest, TransferRec,
 };
-use replica::encode::{Value, encode};
+use replica::encode::{Name, Value, encode};
 use replica::ids::Id;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::time::Micros;
-use replica::world_model::{Audience, show};
+use replica::world_model::{Audience, End, show};
 use sim::host::Runner;
 use sim::links::Kind;
 use sim::walk::World;
@@ -60,8 +60,32 @@ const YARD: &str = r#"{
   "byRef": {"core-site@1": 2, "core-sheet@1": 1, "core-flight@1": 1}
 }"#;
 
+/// `bodies`' effects, each on its node, as one part numbered from the zone's next sequence.
+fn part_of(t: &Town, bodies: Vec<(Id, EffectBody)>) -> Part {
+    let effect = |(k, (node, body)): (usize, (Id, EffectBody))| Effect {
+        envelope: Envelope {
+            sequence: t.tree.next() + k as u64,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node,
+        },
+        body,
+        events: None,
+        rest: Rest::new(),
+    };
+    let effects = bodies.into_iter().enumerate().map(effect);
+    let bytes = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(t.doors.header.hash().to_bytes())),
+        (2, Value::Array(effects.map(|e| e.to_value()).collect())),
+    ])))
+    .unwrap();
+    Part::read(&bytes).unwrap()
+}
+
 /// `node` moved to `to` at `at`, as a seating writes it: one transfer, its leave by the node and its arrive by where
-/// it goes, numbered from the zone's next sequence.
+/// it goes.
 fn moved(t: &Town, node: Id, to: Frame, at: Vec3, transfer: Id) -> Part {
     let h = &t.doors.header;
     let pose = Pose {
@@ -76,49 +100,31 @@ fn moved(t: &Town, node: Id, to: Frame, at: Vec3, transfer: Id) -> Part {
             },
         },
     };
-    let effect = |k: u64, node: Id, body: EffectBody| Effect {
-        envelope: Envelope {
-            sequence: t.tree.next() + k,
-            at: 0,
-            cause: Cause::World,
-            actor: Actor::World,
-            audience: Audience::Everyone,
-            node,
-        },
-        body,
-        events: None,
+    let leave = TransferRec::Leave {
+        transfer,
+        node,
+        lineage: h.lineage,
+        zone: h.zone,
+        pose,
+    };
+    let arrive = TransferRec::Arrive {
+        transfer,
+        carried: Vec::new(),
+    };
+    let bodies = vec![
+        (node, EffectBody::Transfer(leave)),
+        (to.node, EffectBody::Transfer(arrive)),
+    ];
+    part_of(t, bodies)
+}
+
+/// One change to `node`.
+fn change(t: &Town, node: Id, change: Change) -> Part {
+    let rec = ChangeRec {
+        change,
         rest: Rest::new(),
     };
-    let effects = [
-        effect(
-            0,
-            node,
-            EffectBody::Transfer(TransferRec::Leave {
-                transfer,
-                node,
-                lineage: h.lineage,
-                zone: h.zone,
-                pose,
-            }),
-        ),
-        effect(
-            1,
-            to.node,
-            EffectBody::Transfer(TransferRec::Arrive {
-                transfer,
-                carried: Vec::new(),
-            }),
-        ),
-    ];
-    let bytes = encode(&Value::Map(BTreeMap::from([
-        (1, Value::Bytes(h.hash().to_bytes())),
-        (
-            2,
-            Value::Array(effects.iter().map(Effect::to_value).collect()),
-        ),
-    ])))
-    .unwrap();
-    Part::read(&bytes).unwrap()
+    part_of(t, vec![(node, EffectBody::Changes(vec![rec]))])
 }
 
 /// The part committed with its ground: rebuilt from the tree as the part leaves it, installed in the same call (G3).
@@ -355,4 +361,129 @@ fn a_sheet_seated_while_the_world_runs_is_a_floor_and_a_flight_set_beside_it_the
         .map_err(|e| e.name);
     println!("7. a walk down with the flight gone: {down:?}");
     assert!(down.is_err());
+}
+
+/// A post, a plank and a sheet at a yard's site, not a rack. The post holds a standing place 2 m up on each of its two
+/// sides, z 0.1 to 1.0 m out. The site's slots: 1 the post's; 3 a plank under the middle of the +z place, its top at
+/// the place's height; 4 the same 51 mm lower; 7 the same 60 mm higher; 5 a plank at the right height under the
+/// place's edge; 6 a sheet over it.
+const POSTS: &str = r#"{
+  "format": "souls/import-eden/1",
+  "kinds": [{"ref": "core-site@1", "hash": "aa", "name": "core:site", "form": "point"},
+            {"ref": "core-post@1", "hash": "bb", "name": "core:post", "form": "point"},
+            {"ref": "core-plank@1", "hash": "cc", "name": "core:plank", "form": "point"},
+            {"ref": "core-sheet@1", "hash": "dd", "name": "core:sheet", "form": "point"}],
+  "things": [
+    {"id": "e_site", "def": "core-site@1", "ref": "core-site@1", "parent": null, "pose": [20000, 0, 0, 0],
+     "world": [20000, 0, 0, 0], "scale_ppm": 1000000, "name": "test-site",
+     "slots": [{"n": 1, "at": [0, 0, 0], "yaw": 0, "capacity": 1},
+               {"n": 3, "at": [0, 1900, 550], "yaw": 0, "capacity": 1},
+               {"n": 4, "at": [0, 1849, 550], "yaw": 0, "capacity": 1},
+               {"n": 5, "at": [0, 1900, 950], "yaw": 0, "capacity": 1},
+               {"n": 6, "at": [0, 2000, 550], "yaw": 0, "capacity": 1},
+               {"n": 7, "at": [0, 1960, 550], "yaw": 0, "capacity": 1}]},
+    {"id": "e_other", "def": "core-site@1", "ref": "core-site@1", "parent": null, "pose": [12000, 0, -8000, 0],
+     "world": [12000, 0, -8000, 0], "scale_ppm": 1000000, "name": "test-other-site",
+     "slots": [{"n": 9, "at": [0, 0, 0], "yaw": 0, "capacity": 1}]},
+    {"id": "e_post", "def": "core-post@1", "ref": "core-post@1", "parent": null, "pose": [28000, 0, 0, 0],
+     "world": [28000, 0, 0, 0], "scale_ppm": 1000000, "name": "test-post",
+     "floors": [{"level": 1, "y": 2000, "polygon": [[-500, 100], [500, 100], [500, 1000], [-500, 1000]], "while_joined": true},
+                {"level": 2, "y": 2000, "polygon": [[-500, -1000], [500, -1000], [500, -100], [-500, -100]], "while_joined": true}],
+     "solids": [[0, 0, 50, 50, 0, 0, 3000]]},
+    {"id": "e_plank", "def": "core-plank@1", "ref": "core-plank@1", "parent": null, "pose": [28000, 0, 6000, 0],
+     "world": [28000, 0, 6000, 0], "scale_ppm": 1000000, "name": "test-plank",
+     "solids": [[0, 0, 1000, 50, 0, 0, 100]]},
+    {"id": "e_sheet", "def": "core-sheet@1", "ref": "core-sheet@1", "parent": null, "pose": [28000, 0, 9000, 0],
+     "world": [28000, 0, 9000, 0], "scale_ppm": 1000000, "name": "test-sheet",
+     "floors": [{"level": 1, "y": 18, "polygon": [[-1000, -600], [1000, -600], [1000, 600], [-1000, 600]]}]}
+  ],
+  "doors": [],
+  "places": [{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
+              "polygon": [[8000, -12000], [36000, -12000], [36000, 16000], [8000, 16000]]}],
+  "ground": {"tileM": 2, "tiles": [{"tx": 0, "tz": 0, "heights": "AAAAAOgDAADQBwAAAAAAAOgDAADQBwAADP7///QBAADcBQAA", "classes": "AAECAw=="}]},
+  "bake": {"things": 5, "doors": 0, "rooms": 0, "floors": 3, "floor surfaces": 3, "solids": 2, "slots": 7, "windows": 0, "doorways": 0},
+  "byRef": {"core-site@1": 2, "core-post@1": 1, "core-plank@1": 1, "core-sheet@1": 1}
+}"#;
+
+/// #9140: nobody stands on air. A standing place (`while_joined`) is ground only while a part seated in the same
+/// assembly lies under its middle, that part's top at the place's height. The plank is joined to the post throughout.
+/// Each step seats one part as a Soul's put does and reads both of the post's places, the +z one the plank is seated
+/// under and the -z one that never has anything under it.
+#[test]
+fn a_standing_place_is_ground_only_with_a_part_under_it() {
+    let im = import_eden::load(POSTS).expect("loads");
+    let (site, post, plank, sheet) = (
+        im.nodes["e_site"],
+        im.nodes["e_post"],
+        im.nodes["e_plank"],
+        im.nodes["e_sheet"],
+    );
+    let places = [im.nodes["e_post/floor-1"], im.nodes["e_post/floor-2"]];
+    let top = im.nodes["e_sheet/floor-1"];
+    let (mut t, _) = common::town_of(im, b"souls/standing-place/1");
+    let joint = Change::Link {
+        link: id(300),
+        ty: Name::new("test:joint").unwrap(),
+        ends: [plank, post],
+        owner: End::First,
+        audience: Audience::Everyone,
+    };
+    let part = change(&t, plank, joint);
+    commit(&mut t, &part, "the plank joined to the post");
+    let read = |t: &Town| places.map(|f| t.surfaces.contains_key(&f));
+    let mut wrong = Vec::new();
+    let steps = [
+        (post, 1, [false; 2], "the post alone"),
+        (
+            plank,
+            3,
+            [true, false],
+            "the plank under the +z place, its top at the place",
+        ),
+        (plank, 4, [false; 2], "the plank 51 mm lower: feet over it"),
+        (plank, 7, [false; 2], "the plank 60 mm higher: feet in it"),
+        (plank, 5, [false; 2], "the plank under the place's edge"),
+        (plank, 3, [true, false], "the plank back under it"),
+        (sheet, 6, [false; 2], "a sheet over it"),
+        (sheet, 9, [true, false], "the sheet taken up again"),
+    ];
+    for (k, (part, slot, want, what)) in steps.into_iter().enumerate() {
+        let to = Frame {
+            node: site,
+            slot: Some(slot),
+        };
+        let part = moved(&t, part, to, Vec3::ZERO, id(200 + k as u64));
+        commit(&mut t, &part, what);
+        let got = read(&t);
+        println!(
+            "{what}: ground on the +z side {}, on the -z side {}",
+            got[0], got[1]
+        );
+        if got != want {
+            wrong.push((what, got));
+        }
+        if slot == 6 {
+            assert!(t.surfaces.contains_key(&top), "a body stands on the sheet");
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "ground where it is not, or none where it is: {wrong:?}"
+    );
+    // A body stands over the plank, not at the place's edge.
+    let on = Frame {
+        node: places[0],
+        slot: None,
+    };
+    let stands = |z: i64| {
+        let at = Vec3::new(0, 2 * M, z);
+        t.surfaces[&places[0]]
+            .place(id(3), on, at, Quat::IDENTITY)
+            .is_ok()
+    };
+    assert!(stands(550_000) && !stands(900_000));
+    // A creator removes the plank: the place beside it is read again though the post itself is not changed.
+    let part = change(&t, plank, Change::Remove { node: plank });
+    commit(&mut t, &part, "the plank removed");
+    assert_eq!(read(&t), [false; 2], "the plank removed");
 }

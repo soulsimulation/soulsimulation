@@ -81,8 +81,8 @@ pub fn solids_for_entry(entry: &replica::rules::json::Value) -> Result<Option<Va
             .collect(),
     )])))
 }
-/// A floor that is ground only while a part joined to its thing sits at its height (racks T6: a frame's standing place,
-/// there while a beam braces the frame at that level; [`braced`]). Import-eden's `F_WHILE_JOINED`.
+/// A floor that is ground only while a part of the same assembly lies under it, its top at the floor's height (racks T6:
+/// a standing place; [`braced`]). Import-eden's `F_WHILE_JOINED`.
 pub const F_WHILE_JOINED: u64 = 104;
 /// A thing given no box under its slots ([`under_slots`]): its kind's entry says `geometry.under: "open"`.
 pub use replica::kinds::defined::F_UNDER_OPEN;
@@ -1572,12 +1572,10 @@ fn off_one_line(legs: &[([Xz; 4], i64, i64)]) -> bool {
 /// top rather than standing in a row.
 const OFF_LINE: i64 = 100_000;
 
-/// Whether floor `floor` is ground now: every floor is, but one marked [`F_WHILE_JOINED`] only while a part linked
-/// to its thing, beside it in the same parent (a beam beside a frame in its bay, joined to it), sits at the floor's
-/// height in the thing's frame, within half that part's own height (its walk boxes', none: exactly), and while
-/// nothing else in that parent lies over it within a standing body's height ([`BODY_HIGH`]): a box of another part,
-/// or another part's floor (a sheet's top). A frame's standing place is there while a beam braces the frame at that
-/// level, and gone once the beam comes out; one on a frame's inner face, under a deck, is never there.
+/// Whether floor `floor` is ground now: every floor is, but one marked [`F_WHILE_JOINED`] only while a part seated in
+/// the same assembly as its thing lies under its middle, that part's top at the floor's height ([`borne`]: nobody
+/// stands on air, #9140), and while nothing else in that parent lies over it within a standing body's height
+/// ([`BODY_HIGH`]): a box of another part, or another part's floor (a sheet's top).
 pub fn braced(tree: &Tree, floor: Handle) -> bool {
     let marked = tree
         .node(floor)
@@ -1585,7 +1583,7 @@ pub fn braced(tree: &Tree, floor: Handle) -> bool {
     if !marked {
         return true;
     }
-    joined_at(tree, floor) && headroom(tree, floor)
+    borne(tree, floor) && headroom(tree, floor)
 }
 
 /// A floor's rectangle in the frame of its thing's parent: [x0, z0, x1, z1] and its height, µm (none for a floor with
@@ -1673,69 +1671,40 @@ fn headroom(tree: &Tree, floor: Handle) -> bool {
     true
 }
 
-/// Whether floor `floor` is not marked [`F_WHILE_JOINED`], or a part joined to its thing sits at its height (see
-/// [`braced`]).
-fn joined_at(tree: &Tree, floor: Handle) -> bool {
-    let Some(n) = tree.node(floor) else {
-        return false;
-    };
-    if !n.fields().contains_key(&F_WHILE_JOINED) {
-        return true;
-    }
-    let Some(y) = n
-        .fields()
-        .get(&F_SURFACES)
-        .and_then(|v| row(v).first())
-        .and_then(|s| row(s).first())
-        .and_then(um)
+/// How far, µm, a part's top may lie off a standing place's height and still bear it: under what a foot shows.
+const TOP_OFF: i64 = 10_000;
+
+/// Whether something lies under a body in the middle of floor `floor`, its feet on it (see [`braced`]): a box of a part
+/// seated beside the floor's thing in the same parent holds the floor's middle, seen from above, and ends at the
+/// floor's height.
+fn borne(tree: &Tree, floor: Handle) -> bool {
+    let Some(thing) = tree
+        .node(floor)
+        .and_then(|n| n.parent())
+        .and_then(|p| tree.handle(p))
     else {
         return false;
     };
-    let Some((thing, th)) = n.parent().and_then(|p| Some((p, tree.handle(p)?))) else {
+    let Some(parent) = tree
+        .node(thing)
+        .and_then(|n| n.parent())
+        .and_then(|p| tree.handle(p))
+    else {
         return false;
     };
-    let parent = tree.node(th).and_then(|t| t.parent());
-    tree.links_at(thing).iter().any(|e| {
-        let Some((_, ends, ..)) = tree.link(e.link) else {
-            return false;
-        };
-        let other = if ends[0] == thing { ends[1] } else { ends[0] };
-        let Some(oh) = tree.handle(other) else {
-            return false;
-        };
-        let Some(o) = tree.node(oh) else {
-            return false;
-        };
-        let Some(ph) = parent.filter(|p| o.parent() == Some(*p) && o.slot().is_some()) else {
-            return false;
-        };
-        let Some(ph) = tree.handle(ph) else {
-            return false;
-        };
-        // Both read in the parent's frame: the part's place, and the floor's height on its thing.
-        let (Ok(at), Ok(on)) = (xform_to(tree, oh, ph), xform_to(tree, th, ph)) else {
-            return false;
-        };
-        let Ok(level) = on.point(Vec3::new(0, y, 0)) else {
-            return false;
-        };
-        // Half the part's own height, from its walk boxes ([cx, cz, hx, hz, yaw, y0, y1, ...] mm).
-        let half = o
-            .fields()
-            .get(&F_SOLIDS)
-            .map(|v| {
-                row(v)
+    let Some((bb, y)) = plan_in_parent(tree, floor, parent) else {
+        return false;
+    };
+    let mid = [(bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2];
+    tree.children(parent).unwrap_or(&[]).iter().any(|&part| {
+        part != thing
+            && tree.node(part).is_some_and(|n| n.slot().is_some())
+            && !carried(tree, part)
+            && solids_under(tree, part, parent).is_ok_and(|boxes| {
+                boxes
                     .iter()
-                    .filter_map(|b| match row(b) {
-                        [_, _, _, _, _, y0, y1, ..] => Some(um(y1)? - um(y0)?),
-                        _ => None,
-                    })
-                    .max()
-                    .unwrap_or(0)
-                    / 2
+                    .any(|b| b.y0 < y && (b.y1 - y).abs() <= TOP_OFF && within(&b.ring, mid, 0))
             })
-            .unwrap_or(0);
-        (at.pos.y - level.y).abs() <= half
     })
 }
 
