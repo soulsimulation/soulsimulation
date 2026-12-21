@@ -1257,6 +1257,75 @@ fn holds_at_samples(w: &Seeded, crew: Id) -> Vec<(Vec3, usize)> {
     out
 }
 
+/// MEASURE: the world stopped while two feed a 2x4 into the bay, its middle not yet over the near beam, and served again.
+#[test]
+fn a_part_cut_off_half_over_a_beam_by_a_restart_does_not_rest_on_that_beam_alone() {
+    let mut k = Bay::serve_fed("deck-in-restart", 4);
+    k.frame();
+    const PLACE: i64 = 1_082;
+    let (high, j, dz) = (k.high, k.fed[1], FED_Z[1]);
+    k.walk(
+        &[(0, Bay::at(-4_000, -1_000)), (1, Bay::at(-4_000, 1_000))],
+        "Souls 1 and 2 off west",
+    );
+    k.walk(
+        &[
+            (2, Bay::at(FED_PILE + PLACE, dz)),
+            (3, Bay::at(FED_PILE - PLACE, dz)),
+        ],
+        "Souls 3 and 4 to a 2x4's ends",
+    );
+    let c = k.crew(2, &[3]);
+    let got = k.act(2, "part:take", c, j);
+    k.ok(got, "a 2x4 taken");
+    const FROM: i64 = 2_300;
+    k.walk(
+        &[
+            (3, Bay::at(FROM - PLACE, dz)),
+            (2, Bay::at(FROM + PLACE, dz)),
+        ],
+        "the 2x4 carried to where it is fed from",
+    );
+    let put = BTreeMap::from([
+        (1, k.bay.to_value()),
+        (2, Value::Uint(k.slots["j2"])),
+        (4, Value::Array(high.iter().map(|h| h.to_value()).collect())),
+    ]);
+    k.hands[2].send("part:put", c, put);
+    let site = testworld::SITE_X * 1000;
+    let until = std::time::Instant::now() + Duration::from_secs(40);
+    let before = loop {
+        let at = *node_samples(&k.w, c).last().unwrap();
+        if at.x - site <= 1_000_000 {
+            break at;
+        }
+        assert!(std::time::Instant::now() < until, "never half-way: {at:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let socket = k.w.dir.with_file_name("r");
+    k.hands.clear();
+    let _ = k._s.child.kill();
+    let _ = k._s.child.wait();
+    k._s = super::serve_env(&k.w, &socket, None, &[]);
+    k._s.line("listening ", 120);
+    std::thread::sleep(Duration::from_secs(8));
+    let (parent, slot, at) = where_is(&k.w, j);
+    println!(
+        "the crew's node was at x {} y {} mm; served again the 2x4 is under {parent:?} (ground {:?}, crew {c:?}) slot {slot:?} at x {} y {} mm from the bay's middle",
+        (before.x - site) / 1000,
+        before.y / 1000,
+        k.w.ground,
+        (at.x - site) / 1000,
+        at.y / 1000
+    );
+    // The near beam's middle is 572 mm east of the bay's. On one beam a 2x4 rests only with its middle over it.
+    assert!(
+        at.y < 300_000 || (at.x - site - 572_000).abs() <= 45_000,
+        "it rests on one beam with its middle {} mm outside it",
+        (at.x - site) / 1000 - 572
+    );
+}
+
 /// FOR-FABLE 6, in a served world by Souls' intents, each on its own connection: a 2x4 brought into a standing bay.
 ///
 /// - the bay's two 12 ft frames stand on their four beams, their holders gone; five 2x4s lie east of it;
