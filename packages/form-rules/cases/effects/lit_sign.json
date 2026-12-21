@@ -1,0 +1,163 @@
+{
+  "format": "souls-effect-cases/1",
+  "about": "eden:lit_sign (#9130): kept, written, wiped and given up.",
+  "cases": [
+    {
+      "name": "lit_sign_kept_written_wiped_given_up",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "t1"
+            ]
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "t1": {
+            "kind": "eden:lit_sign"
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "keep"
+          },
+          "receipt": "rlitsignk",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "keeper",
+                "n": 1,
+                "end": "b1"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:sign_kept",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "write",
+            "args": {
+              "words": "w_open"
+            }
+          },
+          "receipt": "rlitsignw",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "words",
+                "n": 28,
+                "to": {
+                  "text": "w_open"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:sign_written",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "wipe"
+          },
+          "receipt": "rlitsignx",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "words",
+                "n": 28
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:sign_wiped",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "give_up"
+          },
+          "receipt": "rlitsigng",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "keeper",
+                "n": 1,
+                "end": "b1"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:sign_given_up",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:lit_sign",
+          "fields": {},
+          "links": {
+            "keeper": []
+          }
+        }
+      }
+    }
+  ]
+}
