@@ -552,6 +552,14 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             point(4_500_000, 3_000_000),
             point(4_500_000, -3_000_000),
         ]
+    } else if shut {
+        // Each carrier on its own end's side, so neither asks the one over the part to let it by.
+        [
+            point(7_000_000, -7_500_000),
+            point(2_500_000, -7_500_000),
+            point(1_022_000, 850_000),
+            point(-2_480_000, -850_000),
+        ]
     } else {
         [
             point(959_500, 1_448_000),
