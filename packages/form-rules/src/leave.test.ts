@@ -107,6 +107,17 @@ test('each role need has its rule for leaving, and the talk uses only the closed
   assert.equal(outcome('required').length, 0, 'a required role leaving never leaves it running');
 });
 
+test('#8648: the floor that goes with a held thing is whoever has it in a hand, and nobody once it is set down', () => {
+  const held = structuredClone(kinds), talk = held['test:talk'] as Activity;
+  (talk.links as Record<string, unknown>).mic = { n: 9, from: 'thing', most: 1, audience: 'public' };
+  talk.now = { ...talk.now, floor: { held: 'mic' } };
+  const floor = (nodes: State['nodes']) => { const r = nowLine({ kinds: held, state: { nodes }, node: 't1', asker: { sees: 'all' } }); return r.verdict === 'yes' ? r.now.floor : r; };
+  const t1 = { kind: 'test:talk', links: { speaker: ['b1'], mic: ['m1'] } };
+  assert.deepEqual(floor({ t1, m1: {}, b2: { hands: { left: null, right: 'm1' } } }), ['b2']);
+  assert.deepEqual(floor({ t1, room: { loose: ['m1'] }, m1: {}, b2: {} }), []);
+  assert.deepEqual(floor({ t1: { ...t1, links: { speaker: ['b1'] } }, b2: {} }), [], 'none linked yet');
+});
+
 test('the now line leaves out what the asker may not see and never throws', () => {
   const state = { nodes: { t1: { kind: 'test:talk', links: { speaker: ['b1'] } } } };
   const hidden = structuredClone(kinds);

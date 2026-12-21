@@ -2042,6 +2042,52 @@ impl Activities {
         self.emit(tree, node, audience, by, event, fields, Vec::new())
     }
 
+    /// The world's word that member `body` of crew `activity` holds nothing of `part` yet (#9110): it stands out of a
+    /// grip's reach of its end. `souls:hold-out-of-reach`, `{1: activity, 2: part, 3: body, 4: ground, 5: [x, y, z]}`:
+    /// the point on `ground` (µm) where it stands to hold its end; its hold is taken when its walk ends within reach.
+    /// Said at the crew's node to its audience.
+    pub fn hold_out_of_reach(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        part: Id,
+        body: Id,
+        (ground, at): (Id, Vec3),
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        let audience = self
+            .live
+            .get(&activity)
+            .map_or(Audience::Everyone, |l| l.audience);
+        let fields = BTreeMap::from([
+            (1, activity.to_value()),
+            (2, part.to_value()),
+            (3, body.to_value()),
+            (4, ground.to_value()),
+            (
+                5,
+                Value::Array(
+                    [at.x, at.y, at.z]
+                        .into_iter()
+                        .map(|v| {
+                            u64::try_from(v)
+                                .map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+                        })
+                        .collect(),
+                ),
+            ),
+        ]);
+        self.emit(
+            tree,
+            activity,
+            audience,
+            by,
+            "souls:hold-out-of-reach",
+            fields,
+            Vec::new(),
+        )
+    }
+
     /// The world's word that crew `activity` keeps holding `load` (#7250, #7259): breaking its carry off (`why`, its
     /// break-off's name; by member `leaver`'s leave, when one) would set the load down where the bodies `in_way` stand,
     /// none of them holding it. `souls:set-down-waiting`, `{1: activity, 2: load, 3: edit.would-bury, 4: why, 5:
@@ -2131,6 +2177,22 @@ impl Activities {
         why: Option<&'static str>,
         by: (Micros, Actor, Cause),
     ) -> R<()> {
+        self.carry_track_naming(tree, activity, load, phase, (t0, t1), (why, None), by)
+    }
+
+    /// [`Activities::carry_track`], naming in field 7 what is in its way when there is something (#9144: the body a
+    /// part given up would be laid down onto).
+    #[allow(clippy::too_many_arguments)]
+    pub fn carry_track_naming(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        load: Id,
+        phase: &'static str,
+        (t0, t1): (Micros, Micros),
+        (why, in_way): (Option<&'static str>, Option<Id>),
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
         let audience = self
             .live
             .get(&activity)
@@ -2145,6 +2207,9 @@ impl Activities {
         ]);
         if let Some(why) = why {
             fields.insert(6, Value::Text(name(why)));
+        }
+        if let Some(in_way) = in_way {
+            fields.insert(7, in_way.to_value());
         }
         let node = if tree.handle(activity).is_some() {
             activity
