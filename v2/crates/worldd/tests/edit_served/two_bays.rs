@@ -1823,6 +1823,123 @@ fn hands_in_reach(w: &Seeded, part: Id, holds: &Holds, what: &str) -> i64 {
 /// foot and no raise is possible (`raise.no-foot`).
 #[test]
 fn i9152_four_souls_raise_the_6m_upright_and_lay_it_down_every_hand_where_the_world_says() {
+    let Four {
+        mut r,
+        upright,
+        crew,
+        bodies,
+        lying,
+        standing,
+        foot,
+    } = four_at_the_upright("i9152-6m");
+    four_raise_and_lower(&mut r, upright, crew, &bodies, lying, standing);
+    // It lies where it lay, and its crew lets go.
+    let (parent, _, at) = where_is(&r.w, upright);
+    assert_eq!(parent, Some(r.w.ground));
+    assert!(
+        apart_mm(at, foot) <= 50,
+        "it lies with its foot where it was: {at:?}"
+    );
+    for k in 0..4 {
+        r.leave(k, crew, "the upright lies");
+    }
+}
+
+/// #9152: one of four leaves while the part leans. Leave is always accepted: Soul 4, a lifter, asks to leave two
+/// seconds into the raise. It is not refused; it is kept, the Soul holding on, and no hold is let go while the part
+/// leans: every hold said on the way up still names all four. Its leave is answered once the part stands, and then
+/// the holds name the three that stay, still held.
+#[test]
+fn i9152_one_of_four_leaves_while_the_upright_leans_and_holds_on_until_it_stands() {
+    let Four {
+        mut r,
+        upright,
+        crew,
+        bodies,
+        ..
+    } = four_at_the_upright("i9152-6m-leave");
+    let from = logged(&r.w).len();
+    let got = r.hands[0].act(
+        "part:raise",
+        crew,
+        BTreeMap::from([(1, upright.to_value())]),
+    );
+    r.ok(&got, "part:raise");
+    pass(&r.w, Duration::from_secs(2));
+    let leaning = holds_said(&r.w, crew, from);
+    assert_eq!(
+        leaning.last().map(|h| h.phase.as_str()),
+        Some(RAISE),
+        "on its way up"
+    );
+    let up = part_pose(&r.w, upright).rot.rotate(v3(0, M, 0)).unwrap();
+    assert!(up.y > M / 50 && up.y < M - M / 10, "it leans: {up:?}");
+    // The test's clock runs the world until the leave is answered.
+    let left = r.hands[3].act("activity:leave", crew, BTreeMap::new());
+    println!("#9152 a lifter's leave while it leans: {left:?}");
+    assert_eq!(left.kind, 1, "leave is always accepted: {left:?}");
+    let up = part_pose(&r.w, upright).rot.rotate(v3(0, M, 0)).unwrap();
+    assert!(up.y >= M - M / 100, "answered once it stands: {up:?}");
+    // The raise's last second of holds runs out, and they are said held.
+    pass(&r.w, Duration::from_secs(2));
+    let said = holds_said(&r.w, crew, from);
+    let released = sim::activity::carry::grips::RELEASED;
+    // On the way: the raise's own holds, before its end (the hold said as it comes to stand names when it ends).
+    let on_the_way: Vec<&Holds> = said
+        .iter()
+        .filter(|h| h.phase == RAISE && h.until.is_none())
+        .collect();
+    assert!(on_the_way.len() > leaning.len(), "the raise went on");
+    for h in &on_the_way {
+        assert_eq!(
+            h.holds.iter().map(|x| x.body).collect::<Vec<_>>(),
+            bodies,
+            "while it leans all four hold, the leaver too: {h:?}"
+        );
+    }
+    assert!(said.iter().all(|h| h.phase != released), "never let go");
+    // As it comes to stand the leaver goes: from then on the three that stay, never fewer, and never four again.
+    let names: Vec<usize> = said.iter().map(|h| h.holds.len()).collect();
+    let gone = names.iter().position(|n| *n == 3).expect("the leaver goes");
+    assert!(
+        names[..gone].iter().all(|n| *n == 4) && names[gone..].iter().all(|n| *n == 3),
+        "four, then the three that stay: {names:?}"
+    );
+    for h in &said[gone..] {
+        assert!(
+            h.until.is_some() || h.phase == HELD,
+            "no hold of three while it is on its way: {h:?}"
+        );
+        assert_eq!(
+            h.holds.iter().map(|x| x.body).collect::<Vec<_>>(),
+            bodies[..3]
+        );
+    }
+    let last = said.last().unwrap();
+    println!("#9152 after the leave: {last:?}");
+    assert_eq!(last.phase, HELD);
+    assert_eq!(
+        last.holds.iter().map(|x| x.body).collect::<Vec<_>>(),
+        bodies[..3],
+        "the three that stay hold it standing"
+    );
+    hands_in_reach(&r.w, upright, last, "held standing by three");
+}
+
+/// What [`four_at_the_upright`] sets up.
+struct Four {
+    r: Row,
+    upright: Id,
+    crew: Id,
+    bodies: Vec<Id>,
+    lying: [Vec3; 4],
+    standing: [Vec3; 4],
+    foot: Vec3,
+}
+
+/// A 6 m upright lying west of the row, four Souls at their places beside it, a crew of two refused, a crew of four
+/// formed.
+fn four_at_the_upright(tag: &str) -> Four {
     use replica::kinds::sizes::Size;
     use sim::activity::carry::raise::Raise;
     // The shipped 6 m upright names no join point yet (its beam seats are #9142's), and the structure rule reads a
@@ -1837,7 +1954,7 @@ fn i9152_four_souls_raise_the_6m_upright_and_lay_it_down_every_hand_where_the_wo
         "at_mm": [0, 3000, 38], "yaw_mdeg": 0},"#;
     let patched = shipped.replacen("\"points\": {", seat, 1);
     assert_ne!(patched, shipped, "its points were found");
-    let mut r = Row::serve_with("i9152-6m", 4, |entries| {
+    let mut r = Row::serve_with(tag, 4, |entries| {
         std::fs::write(entries.join("rack_upright_6m.json"), &patched).unwrap();
         std::fs::write(entries.join("test_tie.json"), TIE_6M).unwrap();
     });
@@ -1912,8 +2029,27 @@ fn i9152_four_souls_raise_the_6m_upright_and_lay_it_down_every_hand_where_the_wo
         r.ok(&left, "the two let go");
     }
 
-    // Four: raised, then laid down again, by their own commands.
     let crew = r.crew(0, &[1, 2, 3]);
+    Four {
+        r,
+        upright,
+        crew,
+        bodies,
+        lying,
+        standing,
+        foot,
+    }
+}
+
+/// Four: raised, then laid down again, by their own commands.
+fn four_raise_and_lower(
+    r: &mut Row,
+    upright: Id,
+    crew: Id,
+    bodies: &[Id],
+    lying: [Vec3; 4],
+    standing: [Vec3; 4],
+) {
     let mut from = logged(&r.w).len();
     for (verb, word, ends) in [
         ("part:raise", RAISE, standing),
@@ -2022,15 +2158,5 @@ fn i9152_four_souls_raise_the_6m_upright_and_lay_it_down_every_hand_where_the_wo
             );
         }
         from = logged(&r.w).len();
-    }
-    // It lies where it lay, and its crew lets go.
-    let (parent, _, at) = where_is(&r.w, upright);
-    assert_eq!(parent, Some(r.w.ground));
-    assert!(
-        apart_mm(at, foot) <= 50,
-        "it lies with its foot where it was: {at:?}"
-    );
-    for k in 0..4 {
-        r.leave(k, crew, "the upright lies");
     }
 }
