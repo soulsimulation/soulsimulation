@@ -221,3 +221,8 @@ test('P5d review: a seat sample a tick after the record\'s contact does not flic
     seatMoves: [{ kind: 'rise', start: us(2), contact: us(2.5), end: us(2.8) }] };
   for (const s of ticksIn(2, 2.45)) assert.equal(activityAt(lying, us(s)), 'lie', `lying until its contact at ${s}`);
 });
+
+test('#9194: a body whose catalogue row gives a size class carries it in the take; a standard one has no word of it', () => {
+  const take = chunkOf([{ ...walker, size: 'medium' }, stander], FROM, frame).take as unknown as Take, at = sampleTake(take, 0.5).entities;
+  assert.deepEqual([at.v2_a_1.state.bodySize, at.v2_a_2.state.bodySize], ['medium', undefined]);
+});

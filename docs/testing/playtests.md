@@ -192,11 +192,13 @@ template's reading hall, with a fixed script and no mind:
 node tools/playtest/gathering/rehearse.mjs --dir .local/<fresh folder>
 ```
 
-Five scripted Souls (a host, a helper who agrees, a helper who declines, a guest, a late guest) use only the pinned
-client's ordinary commands: the host's public line and a calendar notice, asking by speech, a table pushed in and
-chairs carried over from the houses, one round at the card table with a late arrival and a hand left mid-turn, then
-everyone leaves, the borrowed chair goes home and the next person sits down to a new round. The setup stores one
-card table on the square and a notice board on the commons before the world starts; nothing is built.
+Six scripted Souls (a host, a helper who agrees, a helper who declines, a guest, a late guest, a guest who says no)
+use only the pinned client's ordinary commands: the host's public line and a calendar notice, each guest asked by name
+with `invite` from where the host stands (three say yes, one says no, and the host reads each answer), a favour asked
+by speech, a table pushed in and chairs carried over from the houses, one round at the card table with a late arrival
+and a hand left mid-turn, then everyone leaves, the borrowed chair goes home and the next person sits down to a new
+round. The setup stores one card table on the square and a notice board on the commons before the world starts;
+nothing is built.
 
 Each step records who sent which words, the world's answer, and what the public stream showed meanwhile (each body's
 place in each part of the stream, read with `observer/new-engine/stream.mjs`). It is looked at once it shows the moment
@@ -204,7 +206,7 @@ of the answer; a step whose picture came more than 2 s late says so and is count
 on a failed check: a body that changes place without the way between, a thing taken or put down out of reach. The
 run goes on after a failure and names the first of each kind: `refusal` (the world said no, with a reason), `setup`
 (the scenario's own) or `defect`. It writes `steps.md` and `steps.json` (names, words, outcomes and checks) and
-`rehearsal-private.json` (every answer; private). It runs five Soul clients, about ten minutes: use a machine that
+`rehearsal-private.json` (every answer; private). It runs six Soul clients, about ten minutes: use a machine that
 may run that many. A pass is a rehearsal, not a voluntary return, and its return is minutes later, not a day.
 
 ### A conversation carried across a walk and an interruption

@@ -465,6 +465,10 @@ fn entries() -> Json {
         &r#"{ "format": "souls-entry/1", "kind": "test:vessel", "owner": "thing",
       "points": { "grip": { "role": "grip", "at_mm": [0, 100, 0] } },
       "forms": { "take": { "who": "anyone", "steps": [{ "step": "take", "move": "press", "at": "grip" }] },
+        "pick_it_up": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
+          "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "picked_up" }] },
+        "rinse": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "empty": true }], "steps": [],
+          "effects": [{ "change": "timer", "form": "hum", "after_us": 2000000, "event": "rinsed" }] },
         "sip": { "who": "anyone", "steps": [{ "step": "move", "move": "consume", "at": "grip" }] },
         "chime": { "who": "anyone", "starts": "act", "steps": [],
           "effects": [{ "change": "timer", "form": "hum", "after_us": 2000000, "event": "will_hum" }] },
@@ -3271,6 +3275,7 @@ fn n1_a_body_found_off_the_ground_walks_out() {
         y0: 0,
         y1: 2_000_000,
         loose: false,
+        lying: false,
     });
     let patch = cut_floor(&scene, HUMAN_RADIUS, GroundTurn::NONE).expect("the new ground");
     b.town

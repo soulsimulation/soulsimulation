@@ -7,7 +7,7 @@
 // draws the same layout via `buildingGen.layout`.
 import { n, s, b, segmentColliders, rectPoly } from './geom.ts';
 import type { Baked, BakedSlot, Generator, LocalOBB, Opening, Room, Slot, Surface, Vec2, Link } from './types.ts';
-import { autoPlan, explicitPlan, stairClearOf, SLAB, FLOOR0 } from './building-plan.ts';
+import { autoPlan, explicitPlan, stairClearOf, stairFootOf, SLAB, FLOOR0 } from './building-plan.ts';
 import { realize, architectureChecks, type Layout, type Checks } from './building-layout.ts';
 
 export const BUILDING_STYLES = ['cottage', 'townhouse', 'hall', 'barn', 'tower', 'pavilion', 'greenhouse', 'shed', 'shop', 'chapel'] as const;
@@ -80,7 +80,7 @@ export function buildingLayout(params: Record<string, unknown>, args: Record<str
   const W = turned ? d : w, D = turned ? w : d;
   const common = { W, D, t, fh, floors, balcony: b(params.balcony, false), porch: n(params.porch, 0), density: n(params.windows, 0.6) };
   const usePlan = !!params.plan && typeof params.plan === 'object' && Array.isArray((params.plan as { floors?: unknown }).floors);
-  const plan = usePlan ? explicitPlan(params.plan, { ...common, W: w, D: d }) : autoPlan({ ...common, style }, args);
+  const plan = usePlan ? explicitPlan(params.plan, { ...common, W: w, D: d }, stairFootOf(args)) : autoPlan({ ...common, style }, args);
   // a bare doorway (leaf: false) only where the def revision opts in (core/hall@2, #2282); older revisions draw every leaf
   if (!args.bareDoors) for (const e of plan.ext) delete e.leaf;
   // #2434 (doorThings 2): every doorway takes a real door, so inside doorways are made as wide as an outside one
@@ -130,7 +130,10 @@ export function buildingPhysics(params: Record<string, unknown>, args: Record<st
       const [x0, z0, x1, z1] = st.rect, cc = R([(x0 + x1) / 2, (z0 + z1) / 2]);
       colliders.push({ c: cc, half: [(x1 - x0) / 2, (z1 - z0) / 2], yaw: L.yaw, y0: st.y0 - FLOOR0, y1: st.y1 - 0.05, tag: `stairs:${st.id}` });
     } else if (st.c && st.r !== undefined) {
-      const segs = 8;
+      // with a gap between the flights, one block to a riser, as the stair is drawn: the first block of a flight then stands
+      // no more than a step over the floor the last flight arrives on, beside its way off the stair (8 blocks a flight stood
+      // 0.33 m over it, #8772). A revision without the gap keeps its 8
+      const segs = st.gap ? st.risers : 8;
       for (let i = 0; i < segs; i++) {
         const a0 = st.a0! + (st.sweep! * i) / segs, a1 = st.a0! + (st.sweep! * (i + 1)) / segs, am = (a0 + a1) / 2;
         const chord = 2 * st.r * Math.sin((a1 - a0) / 2) + 0.1;

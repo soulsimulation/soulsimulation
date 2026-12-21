@@ -439,6 +439,24 @@ fn static_creator(w: &Seeded, creator: Id) {
     .unwrap();
 }
 
+/// What the served world said it moved with no clear way into or out of its place since this was last asked (#8511,
+/// `worldd: no clear way`): each as `in` or `out`, the part by its name in `named`, and what it passed through (a
+/// part's name, else the world's words), without the height.
+fn no_clear_ways(s: &Served, named: &[(Id, &str)]) -> std::collections::BTreeSet<String> {
+    // The world writes its line before it answers the act; the reader's thread passes it on a moment later.
+    std::thread::sleep(Duration::from_millis(500));
+    s.lines
+        .try_iter()
+        .filter_map(|l| l.strip_prefix("worldd: no clear way ").map(str::to_owned))
+        .map(|l| {
+            let l = l.split(", ").next().unwrap_or("").to_owned();
+            named.iter().fold(l, |l, (id, name)| {
+                l.replace(replica::world_model::show(*id).as_str(), name)
+            })
+        })
+        .collect()
+}
+
 fn serve_with(w: &Seeded, socket: &Path, bucket: Option<&Path>) -> Served {
     serve_env(w, socket, bucket, &[])
 }
@@ -485,6 +503,10 @@ fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &s
                 // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.
                 // A stream that stops, or is held back, while the world goes on is always shown (#9104): a wait on it
                 // says nothing of why.
+                // #8511: each part moved with no clear way, as the world says it.
+                if l.starts_with("worldd: no clear way") {
+                    println!("served: {l}");
+                }
                 if l.starts_with("worldd: k18d-edit-stage ")
                     || l.starts_with("worldd: the public stream ")
                     || std::env::var_os("SERVED_ECHO").is_some()
@@ -4094,6 +4116,10 @@ mod asked_places;
 mod body_family;
 #[path = "edit_served/closed_followed.rs"]
 mod closed_followed;
+#[path = "edit_served/closed_links.rs"]
+mod closed_links;
+#[path = "edit_served/closed_named.rs"]
+mod closed_named;
 #[path = "edit_served/closed_public.rs"]
 mod closed_public;
 #[path = "edit_served/creator_timed.rs"]
@@ -4163,6 +4189,8 @@ mod member_shade;
 mod member_steps;
 #[path = "edit_served/member_unloaded.rs"]
 mod member_unloaded;
+#[path = "edit_served/member_variants.rs"]
+mod member_variants;
 #[path = "edit_served/member_wait.rs"]
 mod member_wait;
 #[path = "edit_served/put_off_surface.rs"]
@@ -10264,9 +10292,18 @@ fn a_frame_carried_from_the_pile_is_turned_set_down_at_its_slot_and_raised_into_
     }
     println!("turned {} degrees: {got:?}", (turn.to_degrees()).round());
     assert_eq!(got.kind, 1, "the turn: {got:?}");
-    std::thread::sleep(Duration::from_secs(5));
-    let (_, rot) = pose_of(frame);
-    let len = rot.rotate(Vec3::new(0, M, 0)).unwrap();
+    // Until the turn has ended (its length outward, and at rest there), however slowly the world runs here.
+    let from = std::time::Instant::now();
+    let mut last = None;
+    let len = loop {
+        std::thread::sleep(Duration::from_millis(250));
+        let (_, rot) = pose_of(frame);
+        let len = rot.rotate(Vec3::new(0, M, 0)).unwrap();
+        if (len.z < -990_000 && last == Some(len)) || from.elapsed() > Duration::from_secs(20) {
+            break len;
+        }
+        last = Some(len);
+    };
     let (n1, _) = pose_of(crew);
     println!("turned: its length {len:?}, the crew's node from {n0:?} to {n1:?}");
     assert!(len.z < -990_000, "its length outward, along -z: {len:?}");
@@ -10436,10 +10473,12 @@ fn apart_mm(a: Vec3, b: Vec3) -> i64 {
     ((i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() / 1000) as i64
 }
 
-/// A frame a creator places live stands on its two posts, as a seeded one does (its import's solids, one box a post),
-/// not on one box its whole width: a Soul walks through it, between the posts, to its middle and out the other side.
+/// A frame a creator places live on the open ground lies on its face, as a load comes to rest, 2.4 m long and no higher
+/// than a stride. A Soul sent straight across its middle, over a panel 1.07 m wide, walks round its end instead and
+/// arrives (#8555). (It never stood here since a load placed is laid; between a standing frame's posts there is no way:
+/// its braces are solid, #8319.)
 #[test]
-fn a_soul_walks_between_the_posts_of_a_live_placed_frame() {
+fn a_soul_walks_round_the_end_of_a_live_placed_frame_that_lies() {
     let d = scratch("liveposts");
     let (facts, _) = yard_world(&d);
     let w = seed_entries(&d, &facts, 1, (52, -20), Some(&d.join("entries")));
@@ -10473,20 +10512,21 @@ fn a_soul_walks_between_the_posts_of_a_live_placed_frame() {
     let frame = got.names[&1];
     let (copy, _) = served_copy(&w);
     let t = copy.tree();
-    let solids = t
-        .node(t.handle(frame).unwrap())
-        .unwrap()
-        .fields()
-        .get(&12)
-        .cloned();
+    let lies =
+        sim::ground::scene::xform_to(t, t.handle(frame).unwrap(), t.handle(w.ground).unwrap())
+            .unwrap();
     drop(copy);
-    println!("the live-placed frame's solids: {solids:?}");
+    let up = lies.rot.rotate(Vec3::new(0, M, 0)).unwrap();
+    println!("the live-placed frame at {lies:?}, its posts along {up:?}");
+    assert!(
+        up.y.abs() < M / 100 && up.x.abs() > M * 99 / 100,
+        "the frame lies, its posts along x: {up:?}"
+    );
     let mut hand = Hand::new(&socket, &w, w.souls[0]);
-    // To 3 m in front of the frame, then straight through it to 3 m behind: its way crosses the frame's line between
-    // the posts (572 mm either side of its middle, 38 mm thick), not round an end of one box 1219 mm wide.
+    // To 3 m in front of the frame, then to 3 m behind it: its way crosses the frame's line past an end of it.
     for (at, what) in [
         (v3(x, 0, z - 3_000_000), "in front of the frame"),
-        (v3(x, 0, z + 3_000_000), "through it, out behind"),
+        (v3(x, 0, z + 3_000_000), "round it, out behind"),
     ] {
         hand.walk_to(w.ground, at);
         let end = socket_end(&mut hand.s);
@@ -10515,10 +10555,23 @@ fn a_soul_walks_between_the_posts_of_a_live_placed_frame() {
         (crossed - x) / 1000
     );
     assert!(
-        (crossed - x).abs() < 572_000 - 38_000,
-        "between the posts: {} mm from the middle",
+        (1_219_000..1_800_000).contains(&(crossed - x).abs()),
+        "round the near end: {} mm from the middle",
         (crossed - x) / 1000
     );
+    // All the way, not at that crossing alone: never over the frame, 2.438 by 1.067 m.
+    let over = way
+        .windows(2)
+        .flat_map(|p| {
+            (0..=50).map(|k| {
+                [
+                    p[0].x + (p[1].x - p[0].x) * k / 50,
+                    p[0].z + (p[1].z - p[0].z) * k / 50,
+                ]
+            })
+        })
+        .find(|p| (p[0] - x).abs() < 1_219_000 && (p[1] - z).abs() < 533_000);
+    assert_eq!(over, None, "the Soul's way goes over the frame");
     let p = body_at(&w, body);
     assert!(p.z > z + 2_500_000, "out behind the frame: {p:?}");
 }

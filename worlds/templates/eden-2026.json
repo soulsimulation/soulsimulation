@@ -1792,7 +1792,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-house-1",
           "p": [
             34,
@@ -1849,7 +1849,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-house-1-kitchen",
           "p": [
             34,
@@ -1906,7 +1906,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-house-1-bedroom",
           "p": [
             30.1,
@@ -1956,7 +1956,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-house-1-study",
           "p": [
             37.9,
@@ -2006,7 +2006,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-house-2",
           "p": [
             52,
@@ -2063,7 +2063,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-house-2-kitchen",
           "p": [
             52,
@@ -2143,7 +2143,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-house-2-bedroom",
           "p": [
             48.1,
@@ -2193,7 +2193,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-house-2-study",
           "p": [
             55.9,
@@ -2249,7 +2249,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-house-3",
           "p": [
             34,
@@ -2306,7 +2306,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-house-3-kitchen",
           "p": [
             34,
@@ -2386,7 +2386,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-house-3-bedroom",
           "p": [
             29.6,
@@ -2436,7 +2436,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-house-3-study",
           "p": [
             38.4,
@@ -2502,7 +2502,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-house-4",
           "p": [
             54,
@@ -2559,7 +2559,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-house-4-kitchen",
           "p": [
             54,
@@ -2639,7 +2639,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-house-4-bedroom",
           "p": [
             49.6,
@@ -2695,7 +2695,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-house-4-study",
           "p": [
             58.4,
@@ -2761,7 +2761,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-courtyard-quarter-house-1",
           "p": [
             -116,
@@ -2818,7 +2818,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-courtyard-quarter-house-1-kitchen",
           "p": [
             -116,
@@ -2875,7 +2875,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-courtyard-quarter-house-1-bedroom",
           "p": [
             -122.4,
@@ -2925,7 +2925,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-courtyard-quarter-house-1-study",
           "p": [
             -109.6,
@@ -2975,7 +2975,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-courtyard-quarter-house-2",
           "p": [
             -136,
@@ -3032,7 +3032,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-courtyard-quarter-house-2-kitchen",
           "p": [
             -136,
@@ -3118,7 +3118,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-courtyard-quarter-house-2-bedroom",
           "p": [
             -141.4,
@@ -3168,7 +3168,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-courtyard-quarter-house-2-study",
           "p": [
             -130.6,
@@ -3218,7 +3218,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-courtyard-quarter-house-3",
           "p": [
             -116,
@@ -3276,7 +3276,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-courtyard-quarter-house-3-kitchen",
           "p": [
             -116,
@@ -3357,7 +3357,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-courtyard-quarter-house-3-bedroom",
           "p": [
             -109.6,
@@ -3408,7 +3408,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-courtyard-quarter-house-3-study",
           "p": [
             -122.4,
@@ -3459,7 +3459,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-courtyard-quarter-house-4",
           "p": [
             -138,
@@ -3517,7 +3517,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-courtyard-quarter-house-4-kitchen",
           "p": [
             -138,
@@ -3604,7 +3604,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-courtyard-quarter-house-4-bedroom",
           "p": [
             -130.6,
@@ -3655,7 +3655,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-courtyard-quarter-house-4-study",
           "p": [
             -145.4,
@@ -3706,7 +3706,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-abbey-cloister",
           "p": [
             -162,
@@ -3763,7 +3763,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-abbey-cloister-kitchen",
           "p": [
             -162,
@@ -3843,7 +3843,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-abbey-cloister-bedroom",
           "p": [
             -169.4,
@@ -3893,7 +3893,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-abbey-cloister-study",
           "p": [
             -154.6,
@@ -3943,7 +3943,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-library-1",
           "p": [
             74,
@@ -3991,7 +3991,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "eden-office-1",
           "p": [
             92,
@@ -4215,7 +4215,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "int-cafe",
           "p": [
             101.5,
@@ -4262,7 +4262,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "int-music-room",
           "p": [
             101.1,
@@ -4336,7 +4336,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "int-games-room",
           "p": [
             86.5,
@@ -4389,7 +4389,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "int-bakery",
           "p": [
             77.5,
@@ -4485,7 +4485,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "int-chapel",
           "p": [
             86.5,
@@ -4545,7 +4545,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "int-clinic",
           "p": [
             64.5,
@@ -4598,7 +4598,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "int-bathhouse",
           "p": [
             83.5,
@@ -4651,7 +4651,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "int-potting-shed",
           "p": [
             44,
@@ -4879,7 +4879,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "eden-tower-house",
           "p": [
             69,
@@ -4900,7 +4900,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-old-town-domed-hall",
           "p": [
             166,
@@ -4980,7 +4980,7 @@
         },
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "region-old-town-bell-tower",
           "p": [
             114,
@@ -5001,7 +5001,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-sports-ground-clubhouse",
           "p": [
             22.5,
@@ -5201,7 +5201,7 @@
         },
         {
           "op": "place",
-          "def": "core/lighthouse@3",
+          "def": "core/lighthouse@4",
           "name": "region-harbour-lighthouse",
           "p": [
             96,
@@ -5230,7 +5230,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-harbour-fish-market",
           "p": [
             20.5,
@@ -5435,7 +5435,7 @@
         },
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "region-vineyard-villa-tower",
           "p": [
             82.6,
@@ -5479,7 +5479,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-artists-village-warehouse-studio",
           "p": [
             -92,
@@ -5835,7 +5835,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-railway-station-station-building",
           "p": [
             142,
@@ -6031,7 +6031,7 @@
         },
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "region-botanic-garden-pagoda",
           "p": [
             -88,
@@ -6096,7 +6096,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-observatory-dome",
           "p": [
             92,
@@ -6302,7 +6302,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-east-crossroads-pub",
           "p": [
             292,
@@ -6382,7 +6382,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-golf-course-clubhouse",
           "p": [
             186,
@@ -6439,7 +6439,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-festival-meadow-big-top",
           "p": [
             277,
@@ -6501,7 +6501,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-alpine-valley-station",
           "p": [
             -4,
@@ -6557,7 +6557,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-alpine-mountain-station",
           "p": [
             6,
@@ -6763,7 +6763,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-campus-library-annex",
           "p": [
             -12,
@@ -6883,7 +6883,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-campus-east-hall",
           "p": [
             13,
@@ -6962,7 +6962,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "region-campus-west-hall",
           "p": [
             -37,
@@ -7041,7 +7041,7 @@
         },
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "region-campus-clock-tower",
           "p": [
             -1,
@@ -11902,7 +11902,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "seafront-hotel-1",
           "p": [
             120,
@@ -12081,7 +12081,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "seafront-hotel-2",
           "p": [
             134.5,
@@ -12260,7 +12260,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "seafront-hotel-3",
           "p": [
             149,
@@ -12439,7 +12439,7 @@
         },
         {
           "op": "place",
-          "def": "core/hall@4",
+          "def": "core/hall@5",
           "name": "seafront-hotel-4",
           "p": [
             163.5,
@@ -12681,7 +12681,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "castle-keep",
           "p": [
             -165,
@@ -12703,7 +12703,7 @@
         },
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "castle-tower-1",
           "p": [
             -178.57,
@@ -12725,7 +12725,7 @@
         },
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "castle-tower-2",
           "p": [
             -161.018,
@@ -12747,7 +12747,7 @@
         },
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "castle-tower-3",
           "p": [
             -168.982,
@@ -12769,7 +12769,7 @@
         },
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "castle-tower-4",
           "p": [
             -151.43,
@@ -13076,7 +13076,7 @@
         },
         {
           "op": "place",
-          "def": "core/house@4",
+          "def": "core/house@5",
           "name": "suburb-house-1",
           "p": [
             180,
@@ -13176,7 +13176,7 @@
         },
         {
           "op": "place",
-          "def": "core/house@4",
+          "def": "core/house@5",
           "name": "suburb-house-2",
           "p": [
             193,
@@ -13276,7 +13276,7 @@
         },
         {
           "op": "place",
-          "def": "core/house@4",
+          "def": "core/house@5",
           "name": "suburb-house-3",
           "p": [
             219,
@@ -13376,7 +13376,7 @@
         },
         {
           "op": "place",
-          "def": "core/house@4",
+          "def": "core/house@5",
           "name": "suburb-house-4",
           "p": [
             232,
@@ -13476,7 +13476,7 @@
         },
         {
           "op": "place",
-          "def": "core/house@4",
+          "def": "core/house@5",
           "name": "suburb-house-5",
           "p": [
             180,
@@ -13576,7 +13576,7 @@
         },
         {
           "op": "place",
-          "def": "core/house@4",
+          "def": "core/house@5",
           "name": "suburb-house-6",
           "p": [
             180,
@@ -13681,7 +13681,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/house@4",
+          "def": "core/house@5",
           "name": "suburb-house-7",
           "p": [
             193,
@@ -13781,7 +13781,7 @@
         },
         {
           "op": "place",
-          "def": "core/house@4",
+          "def": "core/house@5",
           "name": "suburb-house-8",
           "p": [
             193,
@@ -13880,7 +13880,7 @@
         },
         {
           "op": "place",
-          "def": "core/house@4",
+          "def": "core/house@5",
           "name": "suburb-house-9",
           "p": [
             219,
@@ -13980,7 +13980,7 @@
         },
         {
           "op": "place",
-          "def": "core/house@4",
+          "def": "core/house@5",
           "name": "suburb-house-10",
           "p": [
             219,
@@ -14079,7 +14079,7 @@
         },
         {
           "op": "place",
-          "def": "core/house@4",
+          "def": "core/house@5",
           "name": "suburb-house-11",
           "p": [
             232,
@@ -14179,7 +14179,7 @@
         },
         {
           "op": "place",
-          "def": "core/house@4",
+          "def": "core/house@5",
           "name": "suburb-house-12",
           "p": [
             232,
@@ -14278,7 +14278,7 @@
         },
         {
           "op": "place",
-          "def": "core/house@4",
+          "def": "core/house@5",
           "name": "suburb-house-13",
           "p": [
             180,
@@ -14377,7 +14377,7 @@
         },
         {
           "op": "place",
-          "def": "core/house@4",
+          "def": "core/house@5",
           "name": "suburb-house-14",
           "p": [
             193,
@@ -14482,7 +14482,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/house@4",
+          "def": "core/house@5",
           "name": "suburb-house-15",
           "p": [
             219,
@@ -14581,7 +14581,7 @@
         },
         {
           "op": "place",
-          "def": "core/house@4",
+          "def": "core/house@5",
           "name": "suburb-house-16",
           "p": [
             232,

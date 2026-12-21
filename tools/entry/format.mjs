@@ -164,6 +164,57 @@ function segmentDistance(q, a, b) {
   return Math.hypot(...[0, 1, 2].map(i => v[i] - u[i] * t));
 }
 
+/** #8654: a face that draws a live board from a template (`shows: {"board": {...}}`): whose turn it is, rows of words
+ *  and number, a list of a link's holders. It reads only fields and links of this entry whose audience is everyone, so
+ *  what is kept from some (a hand of cards) can never be drawn; its words are keys of the text table. */
+function board(b, p, state, links, text, err) {
+  if (!isObj(b)) return err(p, 'a board is an object: {"turn", "idle", "rows", "list"}');
+  only(b, ['turn', 'idle', 'rows', 'list'], p, err);
+  const words = (k, at) => { if (!(typeof k === 'string' && typeof text[k] === 'string')) err(at, 'kind.board-no-words: names an entry of the text table'); };
+  const open = (x, at, what) => { if (isObj(x) && x.audience?.rule !== 'everyone') err(at, `kind.board-not-public: ${what} is not for everyone; a board is seen by all who see its face, so it draws only what everyone may read`); };
+  const link = (name, at) => { const l = typeof name === 'string' ? links[name] : undefined; if (!isObj(l)) err(at, 'kind.board-no-link: names a link of this entry'); else open(l, at, `link "${name}"`); return isObj(l) ? l : null; };
+  const field = (name, at) => { const f = typeof name === 'string' ? state[name] : undefined; if (!isObj(f)) err(at, 'kind.board-no-field: names a field of this entry\'s state'); else open(f, at, `field "${name}"`); return isObj(f) ? f : null; };
+  if (isObj(state.board)) err(p, 'kind.board-field-name: a field named "board" and a board would share one name where a display follows them; name the field otherwise');
+  if (!('turn' in b) && !('rows' in b) && !('list' in b)) err(p, 'kind.board-empty: a board draws a turn, rows or a list');
+  if ('idle' in b) words(b.idle, `${p}.idle`);
+  if ('turn' in b) {
+    const t = b.turn, at = `${p}.turn`;
+    if (!isObj(t)) err(at, 'a turn is an object: {"link" or "field", "says", "while"}');
+    else {
+      only(t, ['link', 'field', 'says', 'while'], at, err);
+      words(t.says, `${at}.says`);
+      if (typeof text[t.says] === 'string' && !text[t.says].includes('{name}')) err(`${at}.says`, 'kind.board-turn-no-name: the words hold {name}, where the holder\'s name goes');
+      if (('link' in t) === ('field' in t)) err(at, 'one of link (a link of most 1: its holder has the turn) or field (an enum whose values name such links)');
+      const one = (name, where) => { const l = link(name, where); if (l && l.most !== 1) err(where, `kind.board-turn-many: link "${name}" takes ${l.most}; a turn has one holder (most 1)`); };
+      if ('link' in t) one(t.link, `${at}.link`);
+      if ('field' in t) {
+        const f = field(t.field, `${at}.field`);
+        if (f && !(f.type === 'enum' && Array.isArray(f.values) && f.values.every(v => isObj(links[v])))) err(`${at}.field`, `kind.board-turn-not-links: "${t.field}" is an enum whose every value names a link of this entry (the side to move)`);
+        else if (f) f.values.forEach(v => one(v, `${at}.field`));
+      }
+      if ('while' in t) {
+        if (!isObj(t.while)) err(`${at}.while`, '{"field": <enum field>, "is": <value>}: the turn is drawn only then');
+        else { only(t.while, ['field', 'is'], `${at}.while`, err); const f = field(t.while.field, `${at}.while.field`); if (f && !(f.type === 'enum' && f.values?.includes(t.while.is))) err(`${at}.while.is`, 'a value of that enum field'); }
+      }
+    }
+  }
+  if ('rows' in b) {
+    if (!(Array.isArray(b.rows) && b.rows.length >= 1 && b.rows.length <= 4)) err(`${p}.rows`, 'one to four rows, each {"says", "field"}');
+    else b.rows.forEach((r, i) => {
+      const at = `${p}.rows.${i}`;
+      if (!isObj(r)) return err(at, 'a row is {"says", "field"}');
+      only(r, ['says', 'field'], at, err); words(r.says, `${at}.says`);
+      const f = field(r.field, `${at}.field`);
+      if (f && f.type !== 'int') err(`${at}.field`, `kind.board-row-not-number: "${r.field}" is ${f.type}; a row shows an int field`);
+    });
+  }
+  if ('list' in b) {
+    const at = `${p}.list`;
+    if (!isObj(b.list)) err(at, 'a list is {"says", "link"}');
+    else { only(b.list, ['says', 'link'], at, err); words(b.list.says, `${at}.says`); link(b.list.link, `${at}.link`); }
+  }
+}
+
 /** #9130: `looks.shape.faces`, each a flat face that shows words. `shows` is one of the entry's own text fields, or
  *  `{"link", "field", "else"}`: text field `field` of the thing at the end of this thing's own link `link` (a display
  *  that follows a source), and, while it follows nothing, its own text field `else`. Nothing is copied: the words are
@@ -183,7 +234,26 @@ function faces(entry, state, links, forms, err) {
     if (!isObj(f)) return err(p, 'a face is an object');
     const s = f.shows;
     if (typeof s === 'string') return own(s, `${p}.shows`);
-    if (!isObj(s)) return err(`${p}.shows`, 'a text field of this entry, or {"link", "field"}: a text field of the thing its link names');
+    if (!isObj(s)) return err(`${p}.shows`, 'a text field of this entry, {"field", "slide"}: one slide of a deck it holds, or {"link", "field"}: a text field of the thing its link names');
+    // #8654: a live board. An entry has one board: a second face (its other side) shows the same one.
+    if ('board' in s) {
+      only(s, ['board'], `${p}.shows`, err);
+      if (list.some((g, j) => j < i && isObj(g?.shows) && 'board' in g.shows && JSON.stringify(g.shows.board) !== JSON.stringify(s.board))) return err(`${p}.shows`, 'kind.board-differs: an entry has one board; every face that shows it gives the same board');
+      return board(s.board, `${p}.shows.board`, state, links, isObj(entry.text) ? entry.text : {}, err);
+    }
+    // #9129: a deck. The text field holds the slides in order, a line `---` between them; the int field says which is
+    // shown (1 the first; 0 or 1 of a text without that line shows it whole). A face that follows this field on
+    // this thing (#9130) draws the same slide: which slide is the source's fact, never the display's.
+    if (!('link' in s)) {
+      only(s, ['field', 'slide'], `${p}.shows`, err);
+      own(s.field, `${p}.shows.field`);
+      const n = typeof s.slide === 'string' ? state[s.slide] : undefined;
+      if (!isObj(n)) err(`${p}.shows.slide`, 'kind.face-no-slide-field: names an int field of this entry\'s state: which slide of the deck is shown');
+      else if (n.type !== 'int' || n.unit !== 'count' || n.min !== 0) err(`${p}.shows.slide`, `kind.face-slide-not-count: "${s.slide}" is the number of the slide shown: an int in unit count with a min of 0`);
+      else if (isObj(state[s.field]) && JSON.stringify(n.audience) !== JSON.stringify(state[s.field].audience)) err(`${p}.shows.slide`, `kind.face-slide-audience: "${s.slide}" is for the same audience as "${s.field}": who reads the deck reads which slide is shown`);
+      list.forEach((g, j) => { if (j < i && isObj(g?.shows) && !('link' in g.shows) && g.shows.field === s.field && g.shows.slide !== s.slide) err(`${p}.shows.slide`, `kind.face-slide-differs: face ${j} shows "${s.field}" by "${g.shows.slide}"; a deck has one slide shown`); });
+      return;
+    }
     only(s, ['link', 'field', 'else'], `${p}.shows`, err);
     const l = typeof s.link === 'string' ? links[s.link] : undefined;
     if (!isObj(l)) err(`${p}.shows.link`, 'kind.face-no-link: names a link of this entry (from "thing", most 1, for everyone): the thing whose field the face shows');
@@ -1048,12 +1118,15 @@ function roles(entry, err) {
     const p = `roles.${name}`;
     if (!(isObj(links[name]) && (links[name].from === 'body' || links[name].from === 'soul'))) err(p, 'a role is a link type of this kind whose from end is a body or a Soul');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "places"}'); continue; }
-    only(r, ['need', 'least', 'turns', 'places', 'move', 'on_beat', 'follows', 'open', 'part', 'turn', 'leads'], p, err);
+    only(r, ['need', 'least', 'turns', 'crew', 'places', 'move', 'on_beat', 'follows', 'open', 'part', 'turn', 'leads'], p, err);
     // #6373: how many members the role needs before the activity starts (absent: none when optional, else one), and
     // `turns: false` when its members are never turned to face the others (hands on a load).
     if (r.least !== undefined && !(isInt(r.least) && r.least >= 0)) err(`${p}.least`, 'a whole number, zero or more, or left out');
     else if (isInt(r.least) && r.least > (isInt(links[name]?.most) ? links[name].most : 1)) err(`${p}.least`, 'at most the role\'s places (its link\'s most)');
     if (r.turns !== undefined && r.turns !== false) err(`${p}.turns`, 'false, or left out');
+    // #5434: `crew: false` when its members are apart from the activity's crew: one who takes a load from another
+    // level is never its front, back or side and is not counted in its size.
+    if (r.crew !== undefined && r.crew !== false) err(`${p}.crew`, 'false, or left out');
     // #6592: a plain join may take this role (left out: only when the role is optional).
     if (r.open !== undefined && typeof r.open !== 'boolean') err(`${p}.open`, 'true or false, or left out');
     rolePart(entry, r.part, `${p}.part`, err, r.places);

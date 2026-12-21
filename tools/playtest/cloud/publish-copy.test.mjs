@@ -44,6 +44,28 @@ test('a token in the copy stops the commit (exit 3), names only the file, and le
   assert.ok(!existsSync(dest), 'nothing left to commit'); assert.deepEqual(snapshot(out), before);
 });
 
+test('with or without --scrub no file that holds a Soul\'s token is in the copy; the run keeps them', (t) => {
+  for (const mode of [[], ['--scrub']]) {
+    const { out, dest } = finishedRun(t), run = join(out, 's3-steer-r1', 'playtest');
+    mkdirSync(join(run, 'home', '.souls'), { recursive: true });
+    for (const f of ['.eden-god.json', join('home', '.souls', 'credentials.json'), join('server', 'data', 'souls.tokens'), join('server', 'data', 'tokens')]) writeFileSync(join(run, f), '{"token":"planted"}');
+    const before = snapshot(out), r = publish(out, dest, ...mode);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(walk(dest).filter((f) => readFileSync(f, 'utf8').includes('planted')).map((f) => relative(dest, f)), [], `mode ${mode}`);
+    assert.ok(existsSync(join(dest, 's3-steer-r1', 'playtest', 'seats', 'ada', 'transcript.jsonl')), 'the rest is published');
+    assert.deepEqual(snapshot(out), before);
+  }
+});
+
+test('a Soul\'s token as worlds make them now, and an account\'s key, stop the commit in any file', (t) => {
+  for (const note of [`soul-${'5d'.repeat(16)}-2.${'a1'.repeat(32)}`, `sacct_${'Zx9-_q'.repeat(6)}`]) {
+    const { out, dest } = finishedRun(t, { note });
+    const r = publish(out, dest);
+    assert.equal(r.status, 3, r.stderr); assert.match(r.stdout, /transcript\.jsonl/); assert.ok(!r.stdout.includes(note), 'never the value');
+    assert.ok(!existsSync(dest));
+  }
+});
+
 test('without --scrub only the guard runs, still on the copy; a bad destination is refused', (t) => {
   const { out, dest } = finishedRun(t), before = snapshot(out);
   assert.equal(publish(out, dest).status, 0);

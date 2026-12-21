@@ -156,6 +156,11 @@ pub trait Geometry {
     fn step_position(&self, _body: Id, _input: ControllerInput, _dt: Micros) -> Option<Vec3> {
         None
     }
+    /// Whether a body at `at` of the floor `body` stands on is in the way of a link ([`Host::in_passage`], #9251);
+    /// `false` by default.
+    fn in_passage(&self, _body: Id, _at: Vec3, _more: i64) -> bool {
+        false
+    }
     /// How far apart `body` and `other` keep at rest, µm ([`Host::apart`], #7359); `None` by default.
     fn apart(&self, _body: Id, _other: Id) -> Option<i64> {
         None
@@ -453,6 +458,11 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
     fn step_position(&self, input: ControllerInput, dt: Micros) -> Option<Vec3> {
         self.count();
         self.geometry.step_position(self.body, input, dt)
+    }
+
+    fn in_passage(&self, at: Vec3, more: i64) -> bool {
+        self.count();
+        self.geometry.in_passage(self.body, at, more)
     }
 
     fn apart(&self, other: Id) -> Option<i64> {
@@ -1255,6 +1265,12 @@ impl Geometry for Here<'_> {
         )
     }
 
+    fn in_passage(&self, body: Id, at: Vec3, more: i64) -> bool {
+        self.controller
+            .body(body)
+            .is_some_and(|b| self.town.in_passage_by(crate::walk::node_of(b), at, more))
+    }
+
     fn apart(&self, body: Id, other: Id) -> Option<i64> {
         // A pair taking its places for a touch keeps the ordinary passing guard;
         // its roles set the distance between them, as in the spot tables (#5605).
@@ -1320,7 +1336,8 @@ impl Geometry for Here<'_> {
 
 /// The other bodies not carried across a link, on `body`'s node within `radius` of it (x and z), in id order, as
 /// the controller's index holds them: where the mover left them at the end of the last tick (N16). Then the points of
-/// each load being carried over that node within `radius` ([`Carried`]), unless `body` carries it, in load order.
+/// each load being carried over that node within `radius` ([`Carried`]), unless `body` carries it or stands under it, in
+/// load order.
 fn near(
     controller: &Controller,
     carried: &[Carried],
@@ -1353,6 +1370,13 @@ fn near(
             if high <= feet || low >= feet + me.height_mm * 1000 {
                 continue;
             }
+        }
+        // #8774: one already under the load has its points on every side and could take no step at all. Where it may
+        // step is then the load's own check, tick by tick.
+        if c.outline
+            .is_some_and(|(ring, _)| crate::ground::scene::within(&ring, p, 0))
+        {
+            continue;
         }
         for q in &c.points {
             if i128::from(q.x - p[0]).pow(2) + i128::from(q.z - p[1]).pow(2) <= r {
@@ -2049,18 +2073,33 @@ impl Runner {
             &mut staged.controls,
             self.tick,
             (self.slot_points.as_deref(), self.now),
-            &|id, other| {
-                if !self.carried.iter().any(|load| load.carriers.contains(&id)) {
-                    return Town::follow_room(&self.activity_memberships, id, other);
-                }
-                // A common build or activity gives no permission to touch another worker.
-                if self.shares_claim(id, other) {
-                    return None;
-                }
-                let a = self.controller.build(id)?.size;
-                let b = self.controller.build(other)?.size;
-                Some(a.apart_mm(b) * 1000 + skills::route::SLACK)
-            },
+            &|id, other| self.order_room(id, other),
+        )
+    }
+
+    /// How far apart a standing follow keeps `id` from `other`; none for a body it shares its load or activity with.
+    fn order_room(&self, id: Id, other: Id) -> Option<i64> {
+        if !self.carried.iter().any(|load| load.carriers.contains(&id)) {
+            return Town::follow_room(&self.activity_memberships, id, other);
+        }
+        // A common build or activity gives no permission to touch another worker.
+        if self.shares_claim(id, other) {
+            return None;
+        }
+        let a = self.controller.build(id)?.size;
+        let b = self.controller.build(other)?.size;
+        Some(a.apart_mm(b) * 1000 + skills::route::SLACK)
+    }
+
+    /// #8776: whether a body stands where [`Runner::guard_order_inputs`] would stop `id`'s follow on its straight way
+    /// to `to`, by the same room and the same reading of where each body is.
+    pub fn follow_way_held(&self, town: &Town, id: Id, to: Vec3) -> Result<bool, Refusal> {
+        town.follower_way_held(
+            &self.controller,
+            id,
+            to,
+            (self.slot_points.as_deref(), self.now),
+            &|id, other| self.order_room(id, other),
         )
     }
 

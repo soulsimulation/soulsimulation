@@ -142,6 +142,14 @@ fn follower_bound(p: Vec3, want: Vec3, tick: Micros, near: &[(Vec3, i64)], round
     Vec3::new(v[0] as i64, 0, v[1] as i64)
 }
 
+/// Whether one of `near` stands in the straight way from `p` to `to`: ahead, and nearer the way than its room.
+pub(crate) fn way_held(p: Vec3, to: Vec3, near: &[(Vec3, i64)]) -> bool {
+    let d = |a: i64, b: i64| i128::from(a) - i128::from(b);
+    near.iter().any(|(q, room)| {
+        d(q.x, p.x) * d(to.x, p.x) + d(q.z, p.z) * d(to.z, p.z) > 0 && to_segment(*q, p, to) < *room
+    })
+}
+
 const FOLLOW_ROOM: i64 = 2 * skills::route::ROOM + skills::route::SLACK;
 
 #[cfg(test)]
@@ -1457,19 +1465,15 @@ impl Town {
         refused
     }
 
-    fn follower_input(
-        &mut self,
+    /// The bodies on `body`'s level that a follower keeps clear of, in its frame, each with the room `room` gives it.
+    fn near_follower(
+        &self,
         controller: &Controller,
-        id: Id,
-        want: Vec3,
+        body: &Body,
         room: &dyn Fn(Id, Id) -> Option<i64>,
-        tick: Micros,
         at: &BTreeMap<Id, Vec3>,
-    ) -> Result<Vec3, Refusal> {
+    ) -> Result<Vec<(Vec3, i64)>, Refusal> {
         let bad = |s: String| refusal("follow.body-check", s);
-        let body = controller
-            .body(id)
-            .ok_or_else(|| bad("no follower body".into()))?;
         let frame = self
             .tree
             .handle(body.pose.frame.node)
@@ -1482,8 +1486,8 @@ impl Town {
             Quat::new(w, -x, -y, -z).map_err(|e| bad(format!("{e:?}")))?
         };
         let mut near = Vec::new();
-        for other in controller.ids().filter(|other| *other != id) {
-            let Some(gap) = room(id, other) else {
+        for other in controller.ids().filter(|other| *other != body.id) {
+            let Some(gap) = room(body.id, other) else {
                 continue;
             };
             // #8844: a body whose place is not known ([`Town::bodies_at`]) is in no follower's way here.
@@ -1502,6 +1506,41 @@ impl Town {
                 near.push((p, gap));
             }
         }
+        Ok(near)
+    }
+
+    /// #8776: whether a body stands in follower `id`'s straight way to `to` (its own frame), so that the guard above
+    /// would stop it short: ahead of it, and nearer that way than `room` gives. A body beside or behind it is not.
+    pub(crate) fn follower_way_held(
+        &self,
+        controller: &Controller,
+        id: Id,
+        to: Vec3,
+        places: (Option<&crate::setdown::SlotPoints>, Micros),
+        room: &dyn Fn(Id, Id) -> Option<i64>,
+    ) -> Result<bool, Refusal> {
+        let body = controller
+            .body(id)
+            .ok_or_else(|| refusal("follow.body-check", "no follower body"))?;
+        let near =
+            self.near_follower(controller, body, room, &self.bodies_at(controller, places))?;
+        Ok(way_held(body.pose.position, to, &near))
+    }
+
+    fn follower_input(
+        &mut self,
+        controller: &Controller,
+        id: Id,
+        want: Vec3,
+        room: &dyn Fn(Id, Id) -> Option<i64>,
+        tick: Micros,
+        at: &BTreeMap<Id, Vec3>,
+    ) -> Result<Vec3, Refusal> {
+        let bad = |s: String| refusal("follow.body-check", s);
+        let body = controller
+            .body(id)
+            .ok_or_else(|| bad("no follower body".into()))?;
+        let near = self.near_follower(controller, body, room, at)?;
         let p = body.pose.position;
         let view = self.view_for(id)?;
         let surface = view
@@ -3322,6 +3361,7 @@ impl Town {
                 ground: self.ground,
                 entry: self.entry,
                 water: &self.water,
+                index: &self.basis.index,
             },
             scratches: &mut self.scratches[..workers],
             lines: &mut self.lines,
@@ -3354,6 +3394,7 @@ pub struct Shared<'a> {
     ground: Id,
     entry: Option<(Id, Vec3)>,
     water: &'a Water,
+    index: &'a Index,
 }
 
 impl crate::mover::Floors for Shared<'_> {
@@ -3478,6 +3519,7 @@ impl<'a> Shared<'a> {
             ground: self.ground,
             entry: self.entry,
             water: (size == Size::Standard).then_some(self.water),
+            index: self.index,
         })
     }
 }
@@ -3521,14 +3563,15 @@ impl Lines<'_> {
 
     /// Forgets `id`'s line (K18b): its next corner is asked for as a new line's. A thread's run cannot take an entry
     /// out of its kept part, so that line is left aimed at no point a walk asks for, which reads as none. So is a
-    /// line whose walker was refused a stretch past an edge (#5650): the line found next reads what was refused.
+    /// line whose walker was refused a stretch past an edge (#5650) or led round anew (#8555): the line found next
+    /// reads that.
     fn forget(&mut self, id: Id) {
         let nowhere = Vec3::new(i64::MIN, i64::MIN, i64::MIN);
         match self {
             Lines::All(v) => {
                 if let Ok(i) = v.binary_search_by_key(&id, |e| e.0) {
-                    if v[i].1.refused.is_some() {
-                        // Kept for what it was refused alone: no corner of it is given ([`Town::next_corner`]).
+                    if v[i].1.refused.is_some() || v[i].1.again.is_some() {
+                        // Kept for what it remembers alone: no corner of it is given ([`Town::next_corner`]).
                         v[i].1.to = nowhere;
                         v[i].1.points.clear();
                     } else {
@@ -3539,6 +3582,7 @@ impl Lines<'_> {
             Lines::Part(kept, new) => {
                 if let Ok(i) = kept.binary_search_by_key(&id, |e| e.0) {
                     kept[i].1.to = nowhere;
+                    kept[i].1.points.clear();
                 }
                 new.retain(|e| e.0 != id);
             }
@@ -3563,6 +3607,8 @@ pub struct View<'a> {
     entry: Option<(Id, Vec3)>,
     /// Who may wade or swim and who stands in the water (#3225); none for a class that never leaves dry ground.
     water: Option<&'a Water>,
+    /// The open ground's scene by child.
+    index: &'a Index,
 }
 
 /// A corner is reached within this, µm.
@@ -3575,6 +3621,13 @@ pub const OFF_LINE: i64 = 1_000_000;
 /// A straight walk to the next corner is checked once in this many of a walker's corner calls (a second at 20 ticks
 /// a second); each walker's first check is staggered by its id.
 pub const CHECK: u32 = 20;
+/// Whether a walker still goes round what lies there as it should is asked once in this many of its corner calls.
+const LEAVE: u32 = 4;
+/// How far a step aside past somebody goes at most, µm: twice the range of a push, and a little.
+const ASIDE: i64 = 2_500_000;
+/// How near the points asked for a walk of [`View::walks`] must land and end, µm: a walk up or down a slope covers a
+/// little less level ground than it was sent.
+const ON_POINT: i64 = 5_000;
 
 /// A walker's line of corners toward `to` on `node` (#3167): where the body stood when it was searched for, then
 /// the corners, x and z µm. It ends at `to` (`whole`), or where the route leaves the piece the search began on.
@@ -3589,10 +3642,17 @@ pub struct Line {
     /// Corner calls until the next straight-walk check.
     check: u32,
     /// Its straight stretch past the edge of the piece it was searched on, where it has one with another way.
-    past: Option<Past>,
+    past: Option<Box<Past>>,
     /// A straight stretch past an edge its walker was refused ([`Past::stretch`]): a line that offers it again goes
     /// by the next piece's own line ([`Line::reroute`]).
     refused: Option<[[i64; 2]; 2]>,
+    /// Those of its points that only lead it round something lying there ([`View::round_lying`], #8555). No edge is
+    /// there: such a point is left as soon as the straight way on has no more underfoot than the way by it, so one
+    /// another body stands beside holds nobody up.
+    led: Vec<[i64; 2]>,
+    /// The end toward which its walker, pushed aside, was led round what lies there anew ([`View::led_astray`]): once
+    /// for each end, kept from line to line. Led back each time, one pushed by a body that stays never got past it.
+    again: Option<Vec3>,
 }
 
 /// A line's straight stretch past the edge of the piece it was searched on (#5650): from the edge to the next portal
@@ -3635,6 +3695,8 @@ impl Line {
             check: CHECK + (body.id.counter() % u64::from(CHECK)) as u32,
             past: None,
             refused: None,
+            led: Vec::new(),
+            again: None,
         }
     }
 
@@ -3648,6 +3710,15 @@ impl Line {
         self.points = past.by_route;
         self.refused = Some(refused);
         true
+    }
+
+    /// Whether `to` is a step aside for its walker at `p`: near, and not where this line leads, whose end it has not
+    /// reached. A line kept for what it remembers alone leads nowhere ([`Lines::forget`]).
+    fn steps_aside(&self, p: [i64; 2], to: Vec3) -> bool {
+        !self.points.is_empty()
+            && self.to != to
+            && dist2_xz(p, [to.x, to.z]) <= sq(ASIDE)
+            && dist2_xz(p, [self.to.x, self.to.z]) > sq(AT_CORNER)
     }
 
     /// Moves on past the corners `p` has reached or gone past. Why the line no longer serves, if it does not: `p` is
@@ -4850,6 +4921,14 @@ impl<'a> View<'a> {
         r
     }
 
+    /// The corners of `body`'s kept line after the one it aims at, in order (#8776).
+    pub(crate) fn corners_ahead(&self, body: Id) -> Vec<[i64; 2]> {
+        self.lines
+            .borrow_mut()
+            .get_mut(body)
+            .map_or(Vec::new(), |l| l.points[l.next + 1..].to_vec())
+    }
+
     /// Check continuous level support for a possible leg around a stationary obstacle.
     pub(crate) fn clear_level_from(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
         let Some(surface) = self.surface_of(body) else {
@@ -4925,6 +5004,7 @@ impl<'a> View<'a> {
         let why = match lines.get_mut(body.id) {
             Some(l) if l.node == node && l.to == to => match l.follow(p) {
                 Some(why) => why,
+                None if self.led_astray(body, l)? => Why::Off,
                 None => {
                     let c = l.points[l.next];
                     l.check -= 1;
@@ -4952,10 +5032,26 @@ impl<'a> View<'a> {
             Why::End => s.lines_end += 1,
             Why::Blocked => s.lines_blocked += 1,
         });
+        // A step aside from the way it is on counts as open only where it is sent to that point itself: whatever lies
+        // loose there is stepped on (#8555).
+        let aside = lines
+            .get_mut(body.id)
+            .is_some_and(|l| l.node == node && l.steps_aside(p, to))
+            && self.clear(body, [to.x, to.z], 0)?;
+        // A straight way that runs along something lying there is the planner's to lead round (#8555).
+        let along = || {
+            let end = [to.x, to.z];
+            super::lying::runs_along(&self.lying_about(body, &[p, end]), p, end)
+        };
         let mut l = match plans {
+            _ if aside => Line::new(body, to, vec![p, [to.x, to.z]], true),
             None => self.search(body, to)?,
             Some(plans) => match plans.found.get(&body.id).filter(|(t, _)| *t == to) {
                 Some((_, Ok(l))) if l.node == node => l.clone(),
+                // Asked for a way round something lying there, it knows none: the straight way is as open as before.
+                Some((_, Err(_))) if self.clear(body, [to.x, to.z], 0)? && along() => {
+                    Line::new(body, to, vec![p, [to.x, to.z]], true)
+                }
                 // The planner's search was refused: the walk hears it by name, as from its own search.
                 Some((_, Err(e))) => {
                     lines.forget(body.id);
@@ -4963,7 +5059,7 @@ impl<'a> View<'a> {
                 }
                 _ => {
                     lines.forget(body.id);
-                    if !self.clear(body, [to.x, to.z], 0)? {
+                    if !self.clear(body, [to.x, to.z], 0)? || along() {
                         plans.asked.borrow_mut().push((*body, to));
                         return Ok(p);
                     }
@@ -4973,7 +5069,9 @@ impl<'a> View<'a> {
         };
         // The straight stretch past an edge that this walker was refused is not walked again (#5650): where the new
         // line offers it, the walker goes by the next piece's own line. The line it replaces holds what was refused.
-        let refused = lines.get_mut(body.id).and_then(|old| old.refused);
+        let old = lines.get_mut(body.id);
+        let (refused, again) = old.map_or((None, None), |old| (old.refused, old.again));
+        l.again = again;
         if let Some(refused) = refused
             && l.reroute(refused)
         {
@@ -5024,13 +5122,28 @@ impl<'a> View<'a> {
     /// Whether `p` (µm, `node`'s frame) lies in a doorway's clearance or on a stair ([`in_passage`] with no boxes):
     /// only the links with an end on `node` are tested, through the town's index of them ([`Passages`]), the same
     /// answer as testing every link of every building, as a link with no end on `node` is in no passage there (#8943).
-    /// No building is skipped by its box on the open ground, as [`in_passage`] with no boxes skips none.
     pub fn in_passage(&self, node: Id, p: Vec3) -> bool {
+        self.in_passage_by(node, p, 0)
+    }
+
+    /// [`View::in_passage`], and `more` µm farther from each link's ends (#9251: the ground where those who wait for it
+    /// stand). On the open ground a building whose box ([`ground_boxes`]) ends more than `more` from `p` is skipped, the
+    /// same answer: `more` reaches round the ends alone, and the box holds each end widened by what it is tested within.
+    pub fn in_passage_by(&self, node: Id, p: Vec3, more: i64) -> bool {
+        let clears = (CLEARS.0 + more, CLEARS.1);
         let links = self.passages.on.get(&node).map_or(&[][..], |v| &v[..]);
         links.iter().any(|&(bi, li)| {
+            if node == self.ground
+                && let Some(bx) = self.passages.boxes.get(bi as usize)
+                && bx.is_none_or(|r| {
+                    p.x < r[0] - more || p.z < r[1] - more || p.x > r[2] + more || p.z > r[3] + more
+                })
+            {
+                return false;
+            }
             let b = &self.buildings[bi as usize];
             let l = &b.links[li as usize];
-            link_passage(b, l, self.ground, node, p, None, false, CLEARS) != Lies::Clear
+            link_passage(b, l, self.ground, node, p, None, false, clears) != Lies::Clear
         })
     }
 
@@ -5039,6 +5152,12 @@ impl<'a> View<'a> {
     /// want of one (#7671). One lookup, no route search.
     pub fn on_map(&self, node: Id, at: Vec3) -> bool {
         self.map.spot_for(node, at, 0).is_some()
+    }
+
+    /// #8852: the boxes on the open ground (its frame, µm) of every child of it whose part of the scene meets `bb`
+    /// (x and z, µm: least, then most) but `skip`'s, from the scene the walk map is cut from: no tree is read.
+    pub fn ground_solids_near(&self, bb: [i64; 4], skip: Id) -> Vec<crate::ground::scene::Solid> {
+        self.index.solids_near(bb, skip).cloned().collect()
     }
 
     /// Where a body may stand within `reach` of `at` (µm, `node`'s frame) to act there, for `from` (C15, #3447):
@@ -5464,7 +5583,11 @@ impl<'a> View<'a> {
         let p = [body.pose.position.x, body.pose.position.z];
         let line = |points: Vec<[i64; 2]>, whole: bool| Line::new(body, to, points, whole);
         if self.clear(body, [to.x, to.z], 0)? {
-            return Ok(line(vec![p, [to.x, to.z]], true));
+            let mut points = vec![p, [to.x, to.z]];
+            let (_, led) = self.round_lying(body, &mut points, None);
+            let mut l = line(points, true);
+            l.led = led;
+            return Ok(l);
         }
         let map = self.map;
         let (has, wet) = self.wet(body);
@@ -5541,9 +5664,114 @@ impl<'a> View<'a> {
             points.push([on[0] * 1000, on[1] * 1000]);
         }
         self.round(body, &mut points);
+        let (past, led) = self.round_lying(body, &mut points, past);
         let mut l = line(points, whole);
-        l.past = past;
+        (l.past, l.led) = (past.map(Box::new), led);
         Ok(l)
+    }
+
+    /// What lies loose underfoot about the way `points` of `body` (#8555): none off the dry open ground.
+    fn lying_about(&self, body: &Body, points: &[[i64; 2]]) -> Vec<[[i64; 2]; 4]> {
+        // Room for a way round: past the length of what a body steps over here.
+        const ABOUT: i64 = 4_000_000;
+        if node_of(body) != self.ground || self.ground_of(body) != crate::gaits::Ground::Dry {
+            return Vec::new();
+        }
+        let Some(s) = self.surface_of(body) else {
+            return Vec::new();
+        };
+        let bb = points.iter().fold(
+            [i64::MAX, i64::MAX, i64::MIN, i64::MIN],
+            |[x, z, u, v], p| [x.min(p[0]), z.min(p[1]), u.max(p[0]), v.max(p[1])],
+        );
+        let about = [bb[0] - ABOUT, bb[1] - ABOUT, bb[2] + ABOUT, bb[3] + ABOUT];
+        s.lying(about, super::lying::WORKED)
+    }
+
+    /// Leads the line `points` round what lies loose underfoot, where it runs along it and the ground allows
+    /// ([`super::lying`], #8555). Its straight stretch past an edge (`past`) keeps its place among the points; one led
+    /// round something is no straight stretch any more, and each part of it is ground this body can walk. The points it
+    /// put in are given too.
+    fn round_lying(
+        &self,
+        body: &Body,
+        points: &mut Vec<[i64; 2]>,
+        mut past: Option<Past>,
+    ) -> (Option<Past>, Vec<[i64; 2]>) {
+        let mut led = Vec::new();
+        let pieces = self.lying_about(body, points);
+        if pieces.is_empty() {
+            return (past, led);
+        }
+        let mut k = 1;
+        while k < points.len() {
+            let by = super::lying::round(&pieces, points[k - 1], points[k], |a, b| {
+                self.walks(body, a, b)
+            });
+            let n = by.len();
+            match past.as_mut() {
+                Some(p) if p.at == k && n > 0 => past = None,
+                Some(p) if p.at >= k => p.at += n,
+                _ => {}
+            }
+            led.extend_from_slice(&by);
+            points.splice(k..k, by);
+            k += n + 1;
+        }
+        (past, led)
+    }
+
+    /// Keeps `body` on its line `l` round what lies there, asked once in [`LEAVE`] calls. It moves on past a point that
+    /// only leads it round something once a straight walk to the point after it has no more underfoot than the way by
+    /// it ([`Line::led`]). Whether the line no longer serves: pushed aside, it would walk along something that its line
+    /// goes beside, and it was not led round anew on its way there yet ([`Line::again`]).
+    fn led_astray(&self, body: &Body, l: &mut Line) -> Result<bool, Refusal> {
+        if !l.check.is_multiple_of(LEAVE) {
+            return Ok(false);
+        }
+        let p = [body.pose.position.x, body.pose.position.z];
+        let (from, by) = (l.points[l.next - 1], l.points[l.next]);
+        let on = l.points.get(l.next + 1).copied();
+        let pieces = self.lying_about(body, &[p, by, on.unwrap_or(by)]);
+        if pieces.is_empty() {
+            return Ok(false);
+        }
+        let underfoot = |way: &[[i64; 2]]| super::lying::underfoot(&pieces, way);
+        if let Some(on) = on.filter(|_| l.led.contains(&by))
+            && underfoot(&[p, on]) <= underfoot(&[p, by, on])
+            && self.clear(body, on, 0)?
+        {
+            l.points[l.next] = p;
+            l.next += 1;
+            return Ok(false);
+        }
+        let along = |a: [i64; 2]| super::lying::runs_along(&pieces, a, by);
+        if l.again == Some(l.to) || !along(p) || along(from) {
+            return Ok(false);
+        }
+        l.again = Some(l.to);
+        Ok(true)
+    }
+
+    /// Whether `body`, were it at `from`, walks straight to `to` on the surface it stands on (x and z, µm): the
+    /// controller's dry run, as [`View::straight`] from its own place.
+    fn walks(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
+        let Some(s) = self.surface_of(body) else {
+            return false;
+        };
+        let start = Vec3::new(from[0], body.pose.position.y, from[1]);
+        let at = |b: &Body, p| dist2_xz([b.pose.position.x, b.pose.position.z], p) <= sq(ON_POINT);
+        s.land(body, start).is_ok_and(|b| {
+            at(&b, from)
+                && Controller::probe(
+                    s,
+                    &b,
+                    walk([to[0] - from[0], to[1] - from[1]]),
+                    1_000_000,
+                    0,
+                )
+                .is_ok_and(|b| at(&b, to))
+        })
     }
 
     /// `line` (where the body stands, then its first piece's corners, the last the point `edge` on the piece's edge,
