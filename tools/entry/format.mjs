@@ -372,18 +372,22 @@ function scan(v, path, err) {
  *  places (`carry_mm`, back then front) and its two holders' (`hold_mm`, left then right), each [x, y, z] whole mm in
  *  its own frame, and how far outside a place's line its crew stops to put it in (`put_off_mm`). */
 export const CREW_KEYS = ['carry_mm', 'put_off_mm', 'hold_mm'];
+/** The most any crew number may be from zero, mm: a kind's bounds' limit (replica::kinds::defined::BOUNDS_MOST_MM). The
+ *  Rust check takes the same range and gives the same words (#9070). */
+export const CREW_MOST_MM = 1_000_000;
 function crew(entry, err) {
   const c = entry.crew;
   if (c === undefined) return;
   if (!isObj(c)) { err('crew', 'an object of carry_mm, put_off_mm and hold_mm'); return; }
   only(c, CREW_KEYS, 'crew', err);
   if (!CREW_KEYS.some((k) => c[k] !== undefined)) err('crew', 'says at least one of carry_mm, put_off_mm and hold_mm');
-  const isPt = (q) => Array.isArray(q) && q.length === 3 && q.every(isInt);
+  const mm = (n) => isInt(n) && Math.abs(n) <= CREW_MOST_MM;
+  const isPt = (q) => Array.isArray(q) && q.length === 3 && q.every(mm);
   for (const k of ['carry_mm', 'hold_mm']) {
     const v = c[k];
-    if (v !== undefined && !(Array.isArray(v) && v.length === 2 && v.every(isPt) && v[0].join() !== v[1].join())) err(`crew.${k}`, 'two different places, each [x, y, z] in whole millimetres');
+    if (v !== undefined && !(Array.isArray(v) && v.length === 2 && v.every(isPt) && v[0].join() !== v[1].join())) err(`crew.${k}`, `two different places, each [x, y, z] in whole millimetres from -${CREW_MOST_MM} to ${CREW_MOST_MM}`);
   }
-  if (c.put_off_mm !== undefined && !(isInt(c.put_off_mm) && c.put_off_mm > 0)) err('crew.put_off_mm', 'whole millimetres above zero');
+  if (c.put_off_mm !== undefined && !(mm(c.put_off_mm) && c.put_off_mm > 0)) err('crew.put_off_mm', `whole millimetres from 1 to ${CREW_MOST_MM}`);
 }
 
 function section(entry, key, err) {

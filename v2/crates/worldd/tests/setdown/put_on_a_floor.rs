@@ -41,11 +41,16 @@ const LOW_Y: i64 = 400;
 /// A deck high enough to stand under (#8964), above a body's height, so the open ground beneath it is not cut.
 const LOFT: [i64; 2] = [-16_000, -8_000];
 const LOFT_Y: i64 = 2_400;
-/// Where the bowls lie, mm, one for each put, 0.6 m apart along x.
+/// #9014: a deck 2.4 m up as the loft is, over ground that is level under it and rises past its east (+x) edge, 0.4 m a
+/// metre from 1 m past it, to 2 m: its own terrain tile, [`SLOPE_TILE`], so no other deck's ground moves.
+const SLOPE: [i64; 2] = [-70_000, 70_000];
+/// The tile under [`SLOPE`]: x -80 to -60 m, z 60 to 80 m, in 1 m cells.
+const SLOPE_TILE: [i64; 2] = [-4, 3];
 /// #9034: two levels of one thing side by side (storey 0 at 0.3 m, west; storey 1 at 0.6 m, east, with steps).
 const SPLIT: [i64; 2] = [16_000, 8_000];
 const SPLIT_LO_Y: i64 = 300;
 const SPLIT_HI_Y: i64 = 600;
+/// Where the bowls lie, mm, one for each put, 0.6 m apart along x.
 const BOWLS: i64 = 14;
 const BOWLS_AT: [i64; 2] = [-4_000, 12_000];
 
@@ -261,7 +266,7 @@ fn split() -> Json {
     .unwrap()
 }
 
-fn facts() -> String {
+fn facts(slope: bool) -> String {
     let mut f = json::parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
     let Json::Obj(top) = &mut f else {
         panic!("facts")
@@ -280,6 +285,9 @@ fn facts() -> String {
                 a.push(deck("low", LOW, LOW_Y));
                 a.push(deck("loft", LOFT, LOFT_Y));
                 a.push(split());
+                if slope {
+                    a.push(deck("slope", SLOPE, LOFT_Y));
+                }
                 let [x, z] = BOWLS_AT;
                 a.extend((0..BOWLS).map(|n| {
                     let x = x + 600 * n;
@@ -302,7 +310,57 @@ fn facts() -> String {
             _ => {}
         }
     }
+    // #9014: the slope's own terrain tile; the ground is level wherever there is none.
+    if slope {
+        top.push(("ground".into(), slope_ground()));
+    }
     f.to_json()
+}
+
+/// The ground of [`SLOPE_TILE`]: 21 by 21 heights, mm, level at 0 to 1 m past the slope deck's east edge (x -66 m),
+/// rising 0.4 m a metre to 2 m at x -61 m.
+fn slope_ground() -> Json {
+    let x0 = SLOPE_TILE[0] * 20;
+    let mut heights = Vec::new();
+    for _z in 0..=20 {
+        for i in 0..=20i64 {
+            let x = x0 + i;
+            heights.extend(
+                ((x + 66).clamp(0, 5) * 400)
+                    .to_le_bytes()
+                    .iter()
+                    .take(4)
+                    .copied(),
+            );
+        }
+    }
+    let [tx, tz] = SLOPE_TILE;
+    json::parse(&format!(
+        r#"{{"tileM":20,"tiles":[{{"tx":{tx},"tz":{tz},"heights":"{}","classes":"{}"}}]}}"#,
+        b64(&heights),
+        b64(&[0; 400])
+    ))
+    .unwrap()
+}
+
+/// Standard base64, as the facts carry terrain.
+fn b64(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = c
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (k, b)| n | u32::from(*b) << (16 - 8 * k));
+        for k in 0..4 {
+            out.push(if k <= c.len() {
+                A[(n >> (18 - 6 * k) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
 }
 
 /// One served world, its creator and its two Souls.
@@ -320,7 +378,13 @@ type Came = Result<(Id, [i64; 3]), String>;
 
 impl Run {
     fn open(tag: &str) -> Run {
-        let text = facts();
+        Run::open_with(tag, false)
+    }
+
+    /// [`Run::open`], with the slope deck and its own ground tile when `slope` (#9014): a world with a terrain tile judges
+    /// places off it otherwise, so only the test that needs it has it.
+    fn open_with(tag: &str, slope: bool) -> Run {
+        let text = facts(slope);
         let im = import_eden::load(&text).expect("the facts load");
         let lineage = im.nodes["world"].scope();
         let d = std::env::temp_dir().join(format!("put-floor-{tag}-{}", std::process::id()));
@@ -998,5 +1062,51 @@ fn i8992_from_a_deck_a_place_deep_under_it_is_reached_by_getting_down_first() {
     println!("#8992 put: {done:?}; the bowl on {parent:?} at {p:?}");
     done.expect("put down from the place named");
     assert_eq!(parent, ground, "the bowl is on the open ground");
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// #9014: "get down first" only from another level than the place's own. A place on the open ground under a deck 2.4 m
+/// up, asked from the open ground 1.6 m up the slope east of it, 8 m from the place: the body stands on the place's own
+/// ground, so it is told to walk nearer, never to get down (a walk from that high on the slope is judged by its height
+/// and may end on the deck, so on main it was told to get down first, though it stands on the ground).
+#[test]
+fn i9014_from_the_ground_up_a_slope_a_place_under_a_deck_is_walked_nearer_to() {
+    let mut r = Run::open_with("slope-under", true);
+    let under = r.place(SLOPE, None);
+    let (ground, bowl) = (r.id("ground"), r.id("bowl_0"));
+    let dir = r.dir.clone();
+    let (soul, body) = &mut r.souls[0];
+    let body = *body;
+    let thing = Value::Array(vec![Value::Bytes(b"thing".to_vec()), bowl.to_value()]);
+    soul.act(
+        "eden:pick_up",
+        Some(body),
+        BTreeMap::from([(1, Value::Array(vec![thing]))]),
+    )
+    .expect("a bowl in hand");
+    soul.walk(ground, [SLOPE[0] + 8_000, 1_600, SLOPE[1]]);
+    let (on, at) = placed(&dir, body).expect("the body is in the log");
+    let w = in_world(&r.im.tree, on, at).expect("placed");
+    println!("#9014 up the slope: on {on:?} at {w:?}");
+    assert_eq!(on, ground, "it stands on the open ground");
+    assert!(w.y > 1_200_000, "well up the slope: {w:?}");
+    let place = Value::Text(Name::new("place:in").unwrap());
+    let words = BTreeMap::from([(1, place), (2, under.to_value())]);
+    let (soul, _) = &mut r.souls[0];
+    let why = soul
+        .act("hands:set-down", Some(bowl), words)
+        .expect_err("out of reach from up the slope");
+    let stand = STAND.with(std::cell::Cell::get);
+    println!("#9014 from up the slope: {why}; field 9 {stand:?}");
+    assert!(why.starts_with("out-of-reach"), "{why}");
+    assert!(
+        !why.contains("get down"),
+        "never get down from the ground: {why}"
+    );
+    assert!(
+        why.ends_with("; next: walk nearer to that place, then ask again"),
+        "walk nearer: {why}"
+    );
+    assert_eq!(stand, None, "no place to stand as a fact");
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }

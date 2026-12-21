@@ -762,16 +762,13 @@ fn courses_cached(
 }
 
 /// #8928, #8951: the line a world prints once at start for `rules` (`which`: the entries' kinds its writes are asked
-/// by, or the loaded kinds its commits are checked by): each plain name two or more of them hold, which nothing finds
-/// a kind by. None when every plain name has one kind.
+/// by, or the loaded kinds its commits are checked by): each plain name two or more of them hold. In the entries'
+/// kinds no plain-name lookup finds a kind by such a name (the index leaves it out); in the loaded kinds, the pins a
+/// resumed world or a fork keeps, the entry a thing borrows by it is still found, as the rules were built
+/// ([`replica::tree::Rules::lends`], #9029, #9050). None when every plain name has one kind.
 fn shared_line(which: &str, rules: &replica::tree::Rules) -> Option<String> {
     let shared = rules.shared();
-    (!shared.is_empty()).then(|| {
-        format!(
-            "{which} sharing a plain name, found by full name alone: [{}]",
-            shared.join(", ")
-        )
-    })
+    (!shared.is_empty()).then(|| format!("{which} sharing a plain name: [{}]", shared.join(", ")))
 }
 
 fn build(facts: &str, entries: &[(String, Json)]) -> R<Built> {
@@ -936,7 +933,10 @@ fn build_from(
         false => Vec::new(),
     };
     let carried = im.tree.carried_kinds().clone();
-    let rules = im.rules;
+    let mut rules = im.rules;
+    // #9050: the entry a thing borrows is the one these kinds, read from the entries as the world's writes read them,
+    // hold by its plain name, whatever pins `adopt` or a fork's kept revisions add to them later.
+    rules.lend_as_built();
     Ok(Built {
         header,
         part,
@@ -1468,16 +1468,16 @@ fn boot_files(boot: &[u8]) -> Option<Vec<String>> {
 }
 
 /// A fork's kinds as its start serves them (#7715): each kind its header pins that this build makes by another
-/// revision (how code makes a kind from an unchanged entry changed since) is served from the fork's kept kinds text,
-/// [`KEPT_KINDS`] as the fork wrote it and each start since kept it ([`kept_revisions`]), never made again by this
-/// build's rules; then [`fork_support`] refuses by name a pin neither this build makes nor the fork keeps.
+/// revision (how code makes a kind from an unchanged entry changed since) is taken from the fork's kept kinds text,
+/// [`KEPT_KINDS`] as the fork wrote it and each start since kept it ([`kept_revisions`]), and read as this build reads
+/// its entry (#9078); then [`fork_support`] refuses by name a pin neither this build makes nor the fork keeps.
 fn fork_kinds(dir: &Path, header: &Header, built: &mut Built) -> R<()> {
     let kept = std::fs::read_to_string(dir.join(KEPT_KINDS)).unwrap_or_default();
     let taken = kept_revisions(&kept, header, built);
     if !taken.is_empty() {
         let shown: Vec<&str> = taken.iter().map(Name::as_str).collect();
         println!(
-            "kinds: {} pinned revisions served as the fork keeps them [{}]",
+            "kinds: {} pinned revisions the fork keeps, read as this build reads their entries [{}]",
             taken.len(),
             shown.join(", ")
         );
@@ -1487,15 +1487,30 @@ fn fork_kinds(dir: &Path, header: &Header, built: &mut Built) -> R<()> {
 }
 
 /// A world's kinds text (`world.kinds`): a fork's, written at the fork from its template and at each start, keeps the
-/// line of each kind its header pins by that revision ([`kept_revisions`]).
+/// line of each kind its header pins by that revision ([`kept_revisions`]), as a kind line or a [`KEPT_LINE`].
 const KEPT_KINDS: &str = "world.kinds";
 
+/// #9078: the comment a fork's kinds text keeps a pinned revision's line under when this build reads that entry
+/// otherwise, `# souls-kind-kept <line>`: kept for the next start, never read as a kind by a creator's copy.
+const KEPT_LINE: &str = "# souls-kind-kept ";
+
 /// The pins of `header` this build does not make that `kept` (a kinds text, one kind a line, each named on its own as
-/// the import names it; a name may have two revisions) holds, by the same revision: each is served from its kept line,
-/// its rules read from it (with what this build adds to a line of that name: the activities on it, a body on the
-/// ground) and its line put in `built`'s kinds text in place of this build's other revision of it, so the next start
-/// keeps it too and a creator's copy checks it as the world does. Returns the pins taken; a pin `kept` does not hold
-/// is left to [`fork_support`]'s refusal.
+/// the import names it; a name may have two revisions; a line may be a [`KEPT_LINE`]) holds, by the same revision.
+/// Returns the pins taken; a pin `kept` does not hold is left to [`fork_support`]'s refusal.
+///
+/// #9078: one reading of each entry for every judge of what a place admits. Where this build makes one other revision
+/// of the pin's plain name (the entry is this build's to read), the pin's rules are that revision's: this build's
+/// reading, as [`adopt`] gives a resumed world's pin. The write reads the world's entries so (its put check and its
+/// last check), and the commit, the world's edit check and a creator's copy now read the pin so too: the commit by
+/// these rules, a thing borrowing the entry by the one definition its two pins share, and the creator's copy by the
+/// text's `# souls-kind-taken <pin> <revision>` line (`replica::world_model::take_revisions`), the revision's own line
+/// kept in the text. The pin's kept line stays in the text as a [`KEPT_LINE`], so the next start takes it again and
+/// no copy reads it as a kind. Why this build's reading and not the kept one: every write reads the entries as this
+/// build does, a resumed world's changed kinds are read so already, and the kept line is only the revision's proof.
+///
+/// A pin whose plain name this build makes by no other revision, or by several, has no one reading of this build: its
+/// rules are its kept line's, with what this build adds to a line of that name (the activities on it, a body on the
+/// ground), and its line is put in `built`'s kinds text in place of this build's other revisions of it (#7715).
 fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
     let missing: Vec<&Name> = header
         .kinds
@@ -1507,6 +1522,7 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
     }
     let lines = |text: &str| -> BTreeMap<String, (String, replica::world_model::Kind)> {
         text.lines()
+            .map(|l| l.strip_prefix(KEPT_LINE).unwrap_or(l))
             .filter_map(|l| {
                 let (name, kind) = parse_kinds(l).ok()?.into_iter().next()?;
                 Some((name, (l.to_owned(), kind)))
@@ -1515,11 +1531,42 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
     };
     let (kept, today) = (lines(kept), lines(&built.kinds_text));
     let mut taken = Vec::new();
+    let mut replacing = Vec::new();
     let mut added = String::new();
-    for pin in missing {
+    for pin in &missing {
         let Some((line, kind)) = kept.get(pin.as_str()) else {
             continue;
         };
+        // This build's other revisions of the pin's plain name, the header pinning none of them.
+        let ours: Vec<&String> = today
+            .keys()
+            .filter(|k| {
+                plain(k) == plain(pin.as_str())
+                    && !header.kinds.iter().any(|h| h.as_str() == k.as_str())
+            })
+            .collect();
+        // Paired only one to one and owned alike: a header that misses two revisions of one name (Eden pins two of
+        // `eden:hall`) never has both read as this build's one, nor a kept kind of one owner as a kind of another.
+        let alone = missing
+            .iter()
+            .filter(|m| plain(m.as_str()) == plain(pin.as_str()))
+            .count()
+            == 1;
+        if alone
+            && let [ours] = ours.as_slice()
+            && let Some(now) = built.rules.kinds.get(ours.as_str()).cloned()
+            && now.owner == kind.owner
+        {
+            built.rules.kinds.insert(pin.as_str().to_owned(), now);
+            added.push_str(&format!(
+                "{KEPT_LINE}{line}\n# souls-kind-taken {} {ours}\n",
+                pin.as_str()
+            ));
+            taken.push((*pin).clone());
+            continue;
+        }
+        // Not paired: the kept reading, served in place of this build's lines of the name. A `# souls-boot-body` line
+        // may then still name this build's ground revision, whose line is left out here.
         let mut kind = kind.clone();
         for (made, (_, read)) in today
             .iter()
@@ -1533,7 +1580,8 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
         built.rules.kinds.insert(pin.as_str().to_owned(), kind);
         added.push_str(line);
         added.push('\n');
-        taken.push(pin.clone());
+        replacing.push((*pin).clone());
+        taken.push((*pin).clone());
     }
     let replaced = |l: &str| {
         parse_kinds(l)
@@ -1541,7 +1589,7 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
             .and_then(|k| k.into_keys().next())
             .is_some_and(|name| {
                 !header.kinds.iter().any(|k| k.as_str() == name)
-                    && taken.iter().any(|t| plain(t.as_str()) == plain(&name))
+                    && replacing.iter().any(|t| plain(t.as_str()) == plain(&name))
             })
     };
     let mut text: String = built
@@ -4780,7 +4828,8 @@ fn serve(args: &[String]) -> R<()> {
     }
     built.activities.extend(made);
     // #8951: the same of the kinds the world loaded, which its commits are checked by: they hold a kind under each
-    // pin the world keeps, so a plain name two pins share finds no entry a thing borrows there.
+    // pin the world keeps. The entry a thing borrows by a name two pins share is the one the rules lent as they were
+    // built, before those pins were added (#9050), so the commit lends its places as the write does.
     if let Some(line) = shared_line("loaded kinds", &built.rules) {
         println!("{line}");
     }
@@ -9209,6 +9258,43 @@ mod header_tests {
             vec![create(id(1), &shelf, pose(root, None), borrows)],
         )
         .expect("the shelf");
+        // #9050: God Mode's check (`edit::check`, by the world's loaded kinds, as `serve` gives them) takes a tag into
+        // the shelf's borrowed tags' place as the commit does, and refuses one into its jars' place.
+        let god_mode = |tree: &replica::tree::Tree, slot: u64| {
+            let creator = Id::new(Scope([0xc0; 16]), 1).unwrap();
+            let copy = replica::apply::Replica::restored(world.clone(), tree.frozen(), 1);
+            let edit = replica::edit::Edit {
+                intent: Id::new(Scope([0x11; 16]), 1).unwrap(),
+                actor: Actor::Creator(creator),
+                planned: copy.version(),
+                ops: vec![replica::edit::Op::Place {
+                    name: 1,
+                    kind: Name::new(&tag).unwrap(),
+                    parent: replica::edit::Ref::Node(id(1)),
+                    at: replica::edit::Spot {
+                        slot: Some(slot),
+                        position: Vec3::ZERO,
+                        orientation: Quat::IDENTITY,
+                        support: Support::Slot,
+                    },
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                }],
+                claim: None,
+            };
+            let world = replica::edit::World {
+                creator,
+                kinds: b.rules.kinds.clone(),
+            };
+            replica::edit::check(edit, &copy, &world).map(|_| ())
+        };
+        assert_eq!(
+            god_mode(&tree, tags),
+            Ok(()),
+            "God Mode puts a tag into the borrowed tags' place"
+        );
+        let refused = god_mode(&tree, jars).expect_err("the jars' place");
+        assert_eq!(refused.name, "edit.child-not-admitted", "{refused:?}");
         assert_eq!(
             commit(
                 &mut tree,
@@ -9235,6 +9321,414 @@ mod header_tests {
         )
         .expect_err("the jars' place");
         assert_eq!(refused.name, "child-not-admitted", "{refused:?}");
+    }
+
+    /// #9078 (#9050 before it): a fork whose header pins `holder`'s entry by a revision an older build read otherwise,
+    /// the kept line's place for `fits` taking `other` in its stead. [`kept_revisions`] takes the pin. A thing of the
+    /// fork's pin (the place its own) and a thing of `borrower`, of no places of its own, borrowing `holder`'s entry
+    /// (field 27, the place borrowed, as an imported map row does) are each given a `fits` and an `other` in that
+    /// place, and each put is asked of every judge of what a place admits:
+    /// - the write: its put check (`place_takes`) and its last check (`Structure::admits`), rules read from the
+    ///   world's entries as this build reads them;
+    /// - the commit, by the world's loaded rules;
+    /// - the world's edit check (God Mode's `edit::check`, by the loaded kinds, as `serve` gives them);
+    /// - a creator's copy: the same check by the kinds the start serves (`world.kinds`), read as the client reads them
+    ///   (each kind line, then its `# souls-kind-taken` lines, `take_revisions`). The client's own `editCheck` is
+    ///   asked of a text of this shape in `replica`'s `editCheckForked` vectors.
+    ///
+    /// Every judge answers every put alike, and by this build's reading: `fits` taken, `other` refused
+    /// `child-not-admitted`. Before, the commit, the world's edit check and the creator's copy judged the fork's own
+    /// thing by the kept reading (the fork's tray took a jar and refused a tag), the write by this build's.
+    fn fork_judged(
+        facts: &str,
+        entries: &[(String, Json)],
+        holder: &str,
+        borrower: &str,
+        fits: &str,
+        other: &str,
+    ) {
+        use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Envelope, Part, Rest};
+        use replica::pose::{Pose, Quat, Support};
+        let mut b = build(facts, entries).expect("builds");
+        let pinned = |b: &Built, p: &str| {
+            b.header
+                .kinds
+                .iter()
+                .map(|k| k.as_str().to_owned())
+                .find(|k| plain(k) == p)
+                .unwrap_or_else(|| panic!("{p} pinned"))
+        };
+        let (ours, lender, fit, odd) = (
+            pinned(&b, holder),
+            pinned(&b, borrower),
+            pinned(&b, fits),
+            pinned(&b, other),
+        );
+        let takes = |k: &replica::world_model::Kind, slot: u64, p: &str| {
+            k.slots
+                .get(&slot)
+                .is_some_and(|l| l.iter().any(|n| plain(n) == p))
+        };
+        let slot = *b.rules.kinds[&ours]
+            .slots
+            .iter()
+            .find(|(_, l)| l.iter().any(|n| plain(n) == fits))
+            .unwrap_or_else(|| panic!("a place of {holder} for {fits}"))
+            .0;
+        assert!(
+            !takes(&b.rules.kinds[&ours], slot, other),
+            "this build's place {slot} takes no {other}"
+        );
+        assert!(
+            b.rules.kinds[&lender].slots.is_empty(),
+            "{borrower} has no places of its own"
+        );
+        // The fork was made when an older build read the unchanged entry otherwise: its kinds text keeps that reading,
+        // whose place takes `other`, not `fits`, and its header pins the holder by that reading's revision.
+        let line = b
+            .kinds_text
+            .lines()
+            .find(|l| {
+                parse_kinds(l)
+                    .ok()
+                    .and_then(|k| k.into_keys().next())
+                    .is_some_and(|n| n == ours)
+            })
+            .expect("the holder's line")
+            .replace(&fit, other)
+            .replace(&format!("\"{fits}\""), &format!("\"{other}\""));
+        let (theirs, kept) = parse_kinds(&line)
+            .expect("the kept line reads")
+            .into_iter()
+            .next()
+            .expect("its kind");
+        assert_ne!(theirs, ours, "another revision");
+        assert!(
+            takes(&kept, slot, other) && !takes(&kept, slot, fits),
+            "the kept reading's place {slot} takes {other}, not {fits}: {line}"
+        );
+        let world = kinds_of(&b.header, |k| {
+            for n in k.iter_mut().filter(|n| **n == ours) {
+                *n = theirs.clone();
+            }
+        });
+        let taken = kept_revisions(&format!("{line}\n"), &world, &mut b);
+        assert_eq!(taken.len(), 1, "the fork's {holder} is kept: {line}");
+        let ground = b
+            .rules
+            .kinds
+            .iter()
+            .find(|(k, r)| {
+                r.owner == "place"
+                    && r.children.contains("thing")
+                    && world.kinds.iter().any(|w| w.as_str() == k.as_str())
+            })
+            .map(|(k, _)| k.clone())
+            .expect("a ground that takes things");
+        let root = world.zone;
+        let id = |n: u64| Id::new(Scope([0x6c; 16]), n).unwrap();
+        let pose = |node: Id, slot: Option<u64>| Pose {
+            frame: Frame { node, slot },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: if slot.is_some() {
+                Support::Slot
+            } else {
+                Support::None
+            },
+        };
+        let create =
+            |node: Id, kind: &str, at: Pose, fields: BTreeMap<u64, Value>| Change::Create {
+                node,
+                kind: Name::new(kind).unwrap(),
+                pose: at,
+                audience: Audience::Everyone,
+                fields,
+            };
+        let part = |tree: &replica::tree::Tree, on: Id, changes: Vec<Change>| {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: on,
+                },
+                body: Body::Changes(
+                    changes
+                        .into_iter()
+                        .map(|change| ChangeRec {
+                            change,
+                            rest: Rest::new(),
+                        })
+                        .collect(),
+                ),
+                events: None,
+                rest: Rest::new(),
+            };
+            Part::read(
+                &encode(&Value::Map(
+                    [
+                        (1, Value::Bytes(world.hash().to_bytes())),
+                        (2, Value::Array(vec![effect.to_value()])),
+                    ]
+                    .into(),
+                ))
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        // The write's rules: the world's entries, read as this build reads them.
+        let write = sim::structure::Structure::from_entries(&json::Value::Obj(entries.to_vec()));
+        // A creator's copy's kinds: the served text's kind lines, then its kinds taken at the world's revision.
+        let mut client: BTreeMap<String, replica::world_model::Kind> = b
+            .kinds_text
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| parse_kinds(l).ok())
+            .flatten()
+            .collect();
+        replica::world_model::take_revisions(&b.kinds_text, &mut client).expect("taken lines");
+        let mut tree = replica::tree::Tree::start(root, Name::new(&ground).unwrap());
+        let borrows = BTreeMap::from([(27, Value::Text(Name::new(holder).unwrap()))]);
+        let mut n = 0;
+        let mut answers = Vec::new();
+        for (whose, holder_kind, fields) in [
+            ("own", theirs.as_str(), BTreeMap::new()),
+            ("borrowed", lender.as_str(), borrows),
+        ] {
+            for (put, wanted) in [(&fit, None), (&odd, Some("child-not-admitted"))] {
+                n += 3;
+                let (on, thing, loose) = (id(n), id(n + 1), id(n + 2));
+                let made = part(
+                    &tree,
+                    root,
+                    vec![
+                        create(on, holder_kind, pose(root, None), fields.clone()),
+                        create(loose, put, pose(root, None), BTreeMap::new()),
+                    ],
+                );
+                tree.commit(&world, &made, &b.rules)
+                    .expect("the holder and a loose thing");
+                let into = part(
+                    &tree,
+                    on,
+                    vec![create(thing, put, pose(on, Some(slot)), BTreeMap::new())],
+                );
+                let edit = |kinds: &BTreeMap<String, replica::world_model::Kind>| {
+                    let creator = Id::new(Scope([0xc0; 16]), 1).unwrap();
+                    let copy = replica::apply::Replica::restored(world.clone(), tree.frozen(), 1);
+                    let edit = replica::edit::Edit {
+                        intent: Id::new(Scope([0x11; 16]), n).unwrap(),
+                        actor: Actor::Creator(creator),
+                        planned: copy.version(),
+                        ops: vec![replica::edit::Op::Place {
+                            name: 1,
+                            kind: Name::new(put).unwrap(),
+                            parent: replica::edit::Ref::Node(on),
+                            at: replica::edit::Spot {
+                                slot: Some(slot),
+                                position: Vec3::ZERO,
+                                orientation: Quat::IDENTITY,
+                                support: Support::Slot,
+                            },
+                            audience: Audience::Everyone,
+                            fields: BTreeMap::new(),
+                        }],
+                        claim: None,
+                    };
+                    let world = replica::edit::World {
+                        creator,
+                        kinds: kinds.clone(),
+                    };
+                    replica::edit::check(edit, &copy, &world)
+                        .err()
+                        .map(|r| r.name.strip_prefix("edit.").unwrap_or(r.name))
+                };
+                let judged = [
+                    (
+                        "the write's put check",
+                        sim::forms::amounts::place_takes(&tree, write.takes(), loose, on, slot)
+                            .map(|r| r.name),
+                    ),
+                    (
+                        "the write's last check",
+                        write.admits(&tree, &into.effects).err().map(|r| r.name),
+                    ),
+                    ("the world's edit check", edit(&b.rules.kinds)),
+                    ("a creator's copy", edit(&client)),
+                    // Last: a put it takes is in the tree after it.
+                    (
+                        "the commit",
+                        tree.commit(&world, &into, &b.rules).err().map(|r| r.name),
+                    ),
+                ];
+                for (judge, got) in judged {
+                    answers.push(format!(
+                        "{holder} {whose} place {slot}, {}: {judge} {}{}",
+                        plain(put),
+                        got.unwrap_or("ok"),
+                        if got == wanted { "" } else { " WRONG" }
+                    ));
+                }
+            }
+        }
+        println!("{}", answers.join("\n"));
+        let wrong: Vec<&String> = answers.iter().filter(|a| a.ends_with(" WRONG")).collect();
+        assert!(
+            wrong.is_empty(),
+            "every judge reads the entry as this build does (a fit taken, the other refused): {wrong:#?}"
+        );
+        // The served text keeps the kept line for the next start, never as a kind line, and reads the pin as this
+        // build's revision.
+        assert!(
+            b.kinds_text
+                .lines()
+                .any(|l| l == format!("{KEPT_LINE}{line}"))
+        );
+        assert!(!b.kinds_text.lines().any(|l| l == line));
+        assert!(
+            b.kinds_text
+                .lines()
+                .any(|l| l == format!("# souls-kind-taken {theirs} {ours}"))
+        );
+    }
+
+    /// #9078: the judges of what a place admits in a fork that keeps an old reading of a tray's entry
+    /// ([`fork_judged`]): #9029's tray, shelf, tag and jar.
+    #[test]
+    fn i9078_a_forks_kept_entry_is_read_one_way_by_every_judge_of_a_place() {
+        let facts = testworld::generate(1, 0).expect("test world").text;
+        let front = r#""points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
+            "geometry": { "bounds_mm": [1000, 900, 400] }"#;
+        let entry = |kind: &str, rest: &str| {
+            (
+                kind.to_owned(),
+                json::parse(&format!(
+                    r#"{{ "format": "souls-entry/1", "kind": "{kind}", "owner": "thing", {front}{rest} }}"#
+                ))
+                .expect("an entry"),
+            )
+        };
+        let entries = [
+            entry(
+                "trial:tray",
+                r#", "slots": {
+                "jars": { "admits": "thing", "kinds": ["trial:jar"], "most": 1, "at_mm": [300, 800, 0],
+                  "stand": "front" },
+                "tags": { "admits": "thing", "kinds": ["trial:tag"], "most": 1, "at_mm": [-300, 800, 0],
+                  "stand": "front" } }"#,
+            ),
+            entry("trial:shelf", ""),
+            entry("trial:tag", ""),
+            entry("trial:jar", ""),
+        ];
+        fork_judged(
+            &facts,
+            &entries,
+            "trial:tray",
+            "trial:shelf",
+            "trial:tag",
+            "trial:jar",
+        );
+    }
+
+    /// #9078: a kept pin is read as this build's revision only one to one and owned alike. A kept tray owned as a place
+    /// (this build's is a thing), and a header that pins two kept revisions of the tray, each keep their kept readings:
+    /// their lines served as kind lines, none taken as this build's revision.
+    #[test]
+    fn i9078_a_kept_pin_is_read_as_this_builds_only_one_to_one_and_owned_alike() {
+        let facts = testworld::generate(1, 0).expect("test world").text;
+        let tray = json::parse(
+            r#"{ "format": "souls-entry/1", "kind": "trial:tray", "owner": "thing",
+            "points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
+            "geometry": { "bounds_mm": [1000, 900, 400] },
+            "slots": { "tags": { "admits": "thing", "kinds": ["trial:tray"], "most": 1, "at_mm": [0, 800, 0],
+              "stand": "front" } } }"#,
+        )
+        .expect("an entry");
+        let fresh = || build(&facts, &[("trial:tray".to_owned(), tray.clone())]).expect("builds");
+        let b = fresh();
+        let ours = b
+            .header
+            .kinds
+            .iter()
+            .map(|k| k.as_str().to_owned())
+            .find(|k| plain(k) == "trial:tray")
+            .expect("the tray pinned");
+        let line = b
+            .kinds_text
+            .lines()
+            .find(|l| {
+                parse_kinds(l)
+                    .ok()
+                    .and_then(|k| k.into_keys().next())
+                    .is_some_and(|n| n == ours)
+            })
+            .expect("the tray's line")
+            .to_owned();
+        let pin = |l: &str| parse_kinds(l).unwrap().into_keys().next().unwrap();
+        let changed = |from: &str, to: &str| {
+            let l = line.replacen(from, to, 1);
+            assert_ne!(l, line, "{from} is in the tray's line: {line}");
+            l
+        };
+        let place = changed("2: \"thing\"", "2: \"place\"");
+        let (a, z) = (
+            changed("[\"trial:tray\"]", "[\"trial:a\"]"),
+            changed("[\"trial:tray\"]", "[\"trial:z\"]"),
+        );
+        for (case, kept) in [
+            ("owned otherwise", vec![place]),
+            ("two kept revisions", vec![a, z]),
+        ] {
+            let pins: Vec<String> = kept.iter().map(|l| pin(l)).collect();
+            assert!(pins.iter().all(|p| *p != ours), "{case}: other revisions");
+            let world = kinds_of(&b.header, |k| {
+                k.retain(|n| *n != ours);
+                k.extend(pins.iter().cloned());
+            });
+            let mut b = fresh();
+            let text: String = kept.iter().map(|l| format!("{l}\n")).collect();
+            let taken = kept_revisions(&text, &world, &mut b);
+            assert_eq!(taken.len(), kept.len(), "{case}: every kept pin taken");
+            for (l, p) in kept.iter().zip(&pins) {
+                assert_eq!(
+                    b.rules.kinds[p],
+                    parse_kinds(l).unwrap()[p],
+                    "{case}: {p} keeps its kept reading"
+                );
+                assert!(
+                    b.kinds_text.lines().any(|t| t == l),
+                    "{case}: its line is a kind line"
+                );
+            }
+            assert!(
+                !b.kinds_text
+                    .lines()
+                    .any(|t| t.starts_with("# souls-kind-taken ") || t.starts_with(KEPT_LINE)),
+                "{case}: none is taken as this build's revision"
+            );
+        }
+    }
+
+    /// #9078 on a real assembly that is no rack: the repository's shade site (`content/kinds/carpentry`), whose bent's
+    /// place an older build is taken to have read as a rail's; a shade cloth borrows the site's entry.
+    #[test]
+    fn i9078_a_forks_kept_shade_site_is_read_one_way_by_every_judge_of_a_place() {
+        let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+        let mut found = Vec::new();
+        entries(Path::new(&format!("{root}/content/kinds")), &mut found).expect("entries");
+        let facts = testworld::generate(1, 0).expect("test world").text;
+        fork_judged(
+            &facts,
+            &found,
+            "mars:shade_site",
+            "mars:shade_cloth",
+            "mars:timber_bent",
+            "mars:timber_rail",
+        );
     }
 
     #[test]
@@ -9421,12 +9915,12 @@ mod header_tests {
     }
 
     /// #7715: a fork made on a build that makes two kinds by one revision, started on a build that makes those
-    /// unchanged entries' kinds by another, serves the fork's pins from its kept kinds text, never this build's rules:
-    /// the start takes them (before, `served-fork-support-mismatch: the world's header pins …, which this build does
-    /// not make`); the thing's rules are the kept line's, so placing a thing in a slot only this build's revision has
-    /// is refused `child-not-admitted` (and admitted by this build's, the control); the ground keeps what this build
-    /// adds to it beyond its line (a body, each activity); the kinds text it serves holds the kept lines in place of
-    /// this build's; and the next start, reading that text, takes them again.
+    /// unchanged entries' kinds by another, takes the fork's pins from its kept kinds text: the start takes them
+    /// (before, `served-fork-support-mismatch: the world's header pins …, which this build does not make`). #9078: each
+    /// is read as this build's revision of its entry, its rules that revision's, so placing a thing in a slot only this
+    /// build's revision has is admitted (the kept line's has no such slot); the ground keeps what this build adds to it
+    /// (a body, each activity); the kinds text it serves holds this build's lines, each kept line as a comment and each
+    /// pin taken as this build's revision; and the next start, reading that text, takes them again.
     #[test]
     fn a_fork_serves_a_pin_this_build_makes_otherwise_from_its_kept_line() {
         let (d, header, [thing, ground]) = forked_on_another_build("fork-kept");
@@ -9434,24 +9928,19 @@ mod header_tests {
             let mut b = built();
             fork_kinds(&d, &header, &mut b).unwrap_or_else(|e| panic!("{start}: {e}"));
             let slot = *built().rules.kinds[&thing.0].slots.keys().next().unwrap();
-            let mut b2 = b.rules.kinds.clone();
-            b2.insert(thing.0.clone(), built().rules.kinds[&thing.0].clone());
-            let admits = |kinds: &BTreeMap<String, replica::world_model::Kind>, kind: &str| {
-                let k = &kinds[kind];
-                k.slots.get(&slot).is_some_and(|a| a.contains("thing"))
-            };
+            let kept = parse_kinds(&thing.2).unwrap();
             assert!(
-                !admits(&b.rules.kinds, &thing.1),
+                !kept[&thing.1].slots.contains_key(&slot),
                 "{start}: the kept thing has no slot {slot}"
             );
-            assert!(
-                admits(&b2, &thing.0),
-                "{start}: this build's revision has it"
-            );
-            let refused = refusal_placing(&b.rules.kinds, &ground.1, &thing.1, slot, &thing.1);
-            assert_eq!(refused.as_deref(), Some("child-not-admitted"), "{start}");
-            let control = refusal_placing(&b2, &ground.1, &thing.0, slot, &thing.0);
-            assert_eq!(control, None, "{start}: this build's revision admits it");
+            for (ours, theirs, ..) in [&thing, &ground] {
+                assert_eq!(
+                    b.rules.kinds[theirs], b.rules.kinds[ours],
+                    "{start}: {theirs} is read as {ours}"
+                );
+            }
+            let placed = refusal_placing(&b.rules.kinds, &ground.1, &thing.1, slot, &thing.1);
+            assert_eq!(placed, None, "{start}: the fork's thing has slot {slot}");
             let g = &b.rules.kinds[&ground.1];
             assert!(
                 g.children.contains("body"),
@@ -9464,17 +9953,30 @@ mod header_tests {
                     a.name.as_str()
                 );
             }
-            for (ours, _, kept, ours_line) in [&thing, &ground] {
-                assert!(b.kinds_text.lines().any(|l| l == kept), "{start}: {ours}");
+            for (ours, theirs, kept, ours_line) in [&thing, &ground] {
+                let has = |want: &str| b.kinds_text.lines().any(|l| l == want);
+                assert!(has(&format!("{KEPT_LINE}{kept}")), "{start}: {theirs}");
+                assert!(!has(kept), "{start}: {theirs} is no kind line");
+                assert!(has(ours_line), "{start}: {ours}");
                 assert!(
-                    !b.kinds_text.lines().any(|l| l == ours_line),
-                    "{start}: {ours}"
+                    has(&format!("# souls-kind-taken {theirs} {ours}")),
+                    "{start}: {theirs} taken as {ours}"
                 );
             }
-            let was = parse_kinds(&std::fs::read_to_string(d.join(KEPT_KINDS)).unwrap()).unwrap();
             assert!(
-                parse_kinds(&b.kinds_text).unwrap().keys().eq(was.keys()),
-                "{start}: the served text makes each kind by the kept revision"
+                parse_kinds(&b.kinds_text)
+                    .unwrap()
+                    .keys()
+                    .eq(parse_kinds(&built().kinds_text).unwrap().keys()),
+                "{start}: the served text's kind lines are this build's"
+            );
+            // A creator's copy reads each pin as the world does.
+            let mut copy = parse_kinds(&b.kinds_text).unwrap();
+            replica::world_model::take_revisions(&b.kinds_text, &mut copy).unwrap();
+            assert_eq!(
+                copy[&thing.1],
+                parse_kinds(&thing.3).unwrap()[&thing.0],
+                "{start}"
             );
             // As the start writes it.
             std::fs::write(d.join(KEPT_KINDS), &b.kinds_text).unwrap();
@@ -9502,11 +10004,11 @@ mod header_tests {
         loaded.kinds.insert("t:tray@other".to_owned(), tray);
         assert_eq!(
             shared_line("loaded kinds", &loaded).as_deref(),
-            Some("loaded kinds sharing a plain name, found by full name alone: [t:tray]")
+            Some("loaded kinds sharing a plain name: [t:tray]")
         );
         assert_eq!(
             shared_line("kinds", &replica::tree::Rules::of_kinds(loaded.kinds)).as_deref(),
-            Some("kinds sharing a plain name, found by full name alone: [t:tray]")
+            Some("kinds sharing a plain name: [t:tray]")
         );
     }
 

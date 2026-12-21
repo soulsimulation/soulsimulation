@@ -529,6 +529,9 @@ pub struct Activities {
     /// let go by its kind's stand-in ([`stand_in`], kept in `kinds` and listed withdrawn), told
     /// [`ACTIVITY_KIND_UNKNOWN`].
     unknown: BTreeSet<Id>,
+    /// #8844: a slot's point as the world's entries give it, for a taker seated in a place its thing lists no point
+    /// for: a give reaches it there ([`crate::setdown::body_on`]). Set by the world from its entries.
+    pub slot_points: Option<std::sync::Arc<crate::setdown::SlotPoints>>,
 }
 
 impl Activities {
@@ -641,6 +644,7 @@ impl Activities {
             structure: Structure::default(),
             next,
             stream: Vec::new(),
+            slot_points: None,
             kinds: kinds.into_iter().map(|k| (k.name.clone(), k)).collect(),
             live: BTreeMap::new(),
             member_scopes: BTreeSet::new(),

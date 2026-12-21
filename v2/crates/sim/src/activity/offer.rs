@@ -783,7 +783,9 @@ impl Activities {
             (Some((fa, pa)), Some((thing, _))) if seated(tree, body) && !seated(tree, o.asker) => {
                 standing(tree, thing)
                     .filter(|(floor, _)| *floor == fa && !seated(tree, thing))
-                    .and_then(|_| on_floor(tree, body, fa))
+                    .and_then(|_| {
+                        seated_on_floor(tree, body, fa, self.slot_points.as_deref(), ask.at)
+                    })
                     .map(|pb| (pa, pb))
             }
             _ => None,
@@ -1205,12 +1207,30 @@ fn seated(tree: &Tree, body: Id) -> bool {
         .is_some_and(|n| n.slot().is_some())
 }
 
-/// Where `body` is in the frame of `floor`, an ancestor of it: the poses between carried down, a slot's point included
-/// (`ground::scene::xform_to`, as sight carries a seated body). `None` when `floor` is not above it. A give reads it
-/// only for a seat standing right on the giver's floor, never one on a floor above or below it.
-fn on_floor(tree: &Tree, body: Id, floor: Id) -> Option<replica::pose::Vec3> {
-    let x = crate::ground::scene::xform_to(tree, tree.handle(body)?, tree.handle(floor)?).ok()?;
-    x.point(replica::pose::Vec3::ZERO).ok()
+/// #8844: where `body`, seated in a slot of a thing standing on `floor`, is in `floor`'s frame: its place as
+/// [`crate::setdown::body_on`] says (the slot's point from the thing or, where the thing lists none, from the world's
+/// entries `points`), carried down by the thing's pose. `None` when that is not known: no point anywhere, or the thing
+/// away on its own course. A give reads it only for a seat standing right on the giver's floor.
+fn seated_on_floor(
+    tree: &Tree,
+    body: Id,
+    floor: Id,
+    points: Option<&crate::setdown::SlotPoints>,
+    now: replica::time::Micros,
+) -> Option<replica::pose::Vec3> {
+    let n = tree.node(tree.handle(body)?)?;
+    let frame = replica::pose::Frame {
+        node: n.parent()?,
+        slot: n.slot(),
+    };
+    if crate::setdown::carried_away(tree, frame, now) {
+        return None;
+    }
+    let given = |thing: Id, slot: u64| points.and_then(|f| f(tree, thing, slot));
+    let at = crate::setdown::body_on(tree, frame, n.place()?.position, &given, now).ok()?;
+    let x =
+        crate::ground::scene::xform_to(tree, tree.handle(frame.node)?, tree.handle(floor)?).ok()?;
+    x.point(at).ok()
 }
 
 /// A distance from its square in µm², in metres to one decimal (`1.9`), by whole numbers.
