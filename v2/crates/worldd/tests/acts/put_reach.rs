@@ -20,7 +20,13 @@ const BERTH: &str = r#"{ "format": "souls-entry/1", "kind": "test:berth", "owner
   "motion": { "how": "fixed" } }"#;
 const RAFT: &str = r#"{ "format": "souls-entry/1", "kind": "test:raft", "owner": "thing",
   "points": { "fore": { "role": "grip", "at_mm": [0, 200, -700] }, "aft": { "role": "grip", "at_mm": [0, 200, 700] } },
-  "geometry": { "bounds_mm": [2400, 250, 1600] }, "motion": { "how": "wheeled" }, "loose": { "ever": true } }"#;
+  "geometry": { "bounds_mm": [2400, 250, 1600] }, "motion": { "how": "wheeled" }, "loose": { "ever": true },
+  "forms": { "drift_in": { "who": "anyone", "starts": "act",
+    "takes": { "at": { "type": "slot", "select": { "of": "free_slots", "in": "here", "anchor": "me", "order": "nearest",
+      "rank": 1 } } },
+    "needs": [{ "need": "slot_free", "slot": { "arg": "at" } }],
+    "steps": [{ "step": "walk_to", "point": { "arg": "at" } }, { "step": "put", "slot": { "arg": "at" } }],
+    "effects": [{ "change": "reparent", "what": "this", "into": { "arg": "at" }, "event": "moored" }] } } }"#;
 
 /// One put: the act, its argument, the entry it is asked of and of the thing it moves, the stand point's z (mm, from
 /// the place) and the reach (the thing's half size and 1.5 m).
@@ -561,4 +567,210 @@ fn i8744_what_is_refused_out_of_reach_is_as_before() {
             run.stop();
         },
     );
+}
+
+/// #9075: the float the berth rides on in [`berth_on_course`], of the vessel's kind.
+fn float() -> Id {
+    id(122)
+}
+
+/// #9075: a course once from `from` to `to` at `speed` µm/s from world time `t0`, there for good.
+fn once(from: Vec3, to: Vec3, speed: i64, t0: i64) -> replica::schedule::course::Course {
+    use replica::schedule::course::{Course, Shape, Station};
+    Course {
+        stations: vec![Station { at: from, dwell: 0 }, Station { at: to, dwell: 0 }],
+        shape: Shape::Once,
+        speed,
+        t0,
+        within: 20_000_000,
+    }
+}
+
+/// #9075: a world of the berth on a thing on `course`, placed at its first station: on a float of the vessel's kind
+/// that has the course, when `riding`, else with the course its own. The raft lies 900 mm off the stand point of a berth at `near`, and the first
+/// walker 4 m behind that.
+fn berth_on(
+    riding: bool,
+    course: replica::schedule::course::Course,
+    near: Vec3,
+    tag: &str,
+) -> (Run, Client, Replica) {
+    let put = &PUTS[1];
+    let from = course.stations[0].at;
+    let course = [(replica::schedule::F_COURSE, course.to_value())];
+    let g = ground();
+    let raft_at = Vec3::new(near.x, 0, near.z + put.stand * 1_000);
+    let mut all = built();
+    if riding {
+        let (on, mut c) = create(float(), VESSEL, g, from);
+        if let Change::Create { fields, .. } = &mut c {
+            fields.extend(course.clone());
+        }
+        all.extend([
+            (on, c),
+            // The node's kind is the one this world's tree rules give a place that takes a raft (as `put_world`'s);
+            // its entry is the berth's.
+            borrowing(create(place(), RACK, float(), Vec3::ZERO), put.place, &[]),
+        ]);
+    } else {
+        all.push(borrowing(
+            create(place(), VESSEL, g, from),
+            put.place,
+            &course,
+        ));
+    }
+    all.push(borrowing(
+        create(thing(), PLANK, g, raft_at),
+        put.thing,
+        &[],
+    ));
+    let walkers_at = (Vec3::new(near.x - 800_000, 0, near.z + 4_000_000), at2());
+    for (_, c) in &mut all {
+        if let Change::Create { node, pose, .. } = c {
+            if *node == w1() {
+                pose.position = walkers_at.0;
+            } else if *node == w2() {
+                pose.position = walkers_at.1;
+            }
+        }
+    }
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        walkers(None, walkers_at)
+    }));
+    cfg.engine = Some((tree_rules(), Vec::new()));
+    let made = world_of(zone_place(), all);
+    let (run, a, _) = serve_world(tag, made.frozen(), with_these(), cfg, Mem::with(Vec::new()));
+    (run, a, made)
+}
+
+/// The moor asked in a world of [`berth_on_course`]: its answer, its words, and where the raft is then.
+fn moored(
+    riding: bool,
+    way: (Vec3, Vec3),
+    near: Vec3,
+    tag: &str,
+) -> (Result<(), String>, String, Option<Id>) {
+    moored_on(
+        riding,
+        once(way.0, way.1, 5_000_000, -16_000_000),
+        near,
+        tag,
+    )
+}
+
+/// [`moored`] with the course given ([`berth_on`]).
+fn moored_on(
+    riding: bool,
+    course: replica::schedule::course::Course,
+    near: Vec3,
+    tag: &str,
+) -> (Result<(), String>, String, Option<Id>) {
+    alone(|| {
+        let (run, mut a, made) = berth_on(riding, course, near, tag);
+        let (got, words) = ask(&mut a, &PUTS[1]);
+        let raft = parent(&run.replay_on(made), thing()).0;
+        run.stop();
+        println!("#9075 {tag}: {got:?}: {words}; the raft then in {raft:?}");
+        (got, words, raft)
+    })
+}
+
+/// #9075: a put onto a thing on a float under way is measured where the float's course has it. The float was placed
+/// 30 m east and has come on its course to beside the raft, the berth on it; the Soul asks to moor the raft. It is done:
+/// the raft is in the berth. On main the put's reach was measured from the berth's stand point where the float was
+/// placed, 30 m from the raft, and refused `out-of-reach` before any walk.
+#[test]
+fn i9075_a_put_onto_a_float_come_near_on_its_course_is_measured_where_it_is() {
+    let to = spot(0);
+    let from = Vec3::new(to.x + 30_000_000, 0, to.z);
+    let (got, words, raft) = moored(true, (from, to), to, "i9075-near");
+    assert_eq!(got, Ok(()), "{words}");
+    assert_eq!(raft, Some(place()), "the raft is moored in the berth");
+}
+
+/// #9075: the float placed beside the raft and gone 30 m east on its course, the berth on it: the put is refused
+/// `out-of-reach` before any walk, the raft measured 30 m from where the berth's stand point is now. On main it was
+/// measured from where the float was placed, 900 mm off: admitted, and the walk planned to where the berth no longer was.
+#[test]
+fn i9075_a_put_onto_a_float_gone_far_on_its_course_is_refused_where_it_is() {
+    let home = spot(0);
+    let away = Vec3::new(home.x + 30_000_000, 0, home.z);
+    let (got, words, raft) = moored(true, (home, away), home, "i9075-far");
+    assert_eq!(got, Err("out-of-reach".to_owned()), "{words}");
+    assert!(
+        words.contains("30000 mm to"),
+        "measured where it is: {words}"
+    );
+    assert_eq!(raft, Some(ground()), "the raft is not moved");
+}
+
+/// #9075: the berth itself on the course, gone 30 m from the raft: refused as away from its stop (#3603), which says
+/// when it is back, not as a put too far with a stand point on a thing under way.
+#[test]
+fn i9075_a_put_onto_a_berth_away_on_its_own_course_says_it_is_away() {
+    let home = spot(0);
+    let away = Vec3::new(home.x + 30_000_000, 0, home.z);
+    let (got, words, raft) = moored(false, (home, away), home, "i9075-away");
+    assert_eq!(got, Err("boarding-frame-away".to_owned()), "{words}");
+    assert_eq!(raft, Some(ground()), "the raft is not moved");
+}
+
+/// #9075: the float plying between 30 m east and beside the raft, stopping a microsecond at each end, so it is under way whenever the Soul asks to moor the raft at the berth on
+/// it: refused as away, so no body is walked toward a moving boat (#3603), with the words' next step.
+#[test]
+fn i9075_a_put_onto_a_float_under_way_is_refused_as_away() {
+    let to = spot(0);
+    let from = Vec3::new(to.x + 30_000_000, 0, to.z);
+    let mut plies = once(from, to, 5_000_000, 0);
+    plies.shape = replica::schedule::course::Shape::Loop;
+    // A stop of a microsecond at each end: a course must reach one, and the float is otherwise always moving.
+    for s in &mut plies.stations {
+        s.dwell = 1;
+    }
+    let (got, words, raft) = moored_on(true, plies, to, "i9075-moving");
+    assert_eq!(got, Err("boarding-frame-away".to_owned()), "{words}");
+    assert!(
+        words.ends_with(&format!(
+            "{} is under way; it never rests at a stop long enough to board; next: choose a place or thing not on it",
+            replica::world_model::show(float())
+        )),
+        "{words}"
+    );
+    assert_eq!(raft, Some(ground()), "the raft is not moved");
+}
+
+/// #9075: an act of the raft on the ground (`drift_in`, #8745's place on another thing, chosen by its select) whose
+/// place is the berth riding a float under way: refused as away, as a put asked of the berth is; the raft not moved.
+#[test]
+fn i9075_a_place_chosen_on_a_float_under_way_is_refused_as_away() {
+    // Plying 1.5 m to and fro beside the raft at 0.5 m/s, a microsecond at each end: always under way, and always near
+    // enough that the place is chosen whatever the world's clock reads.
+    let to = spot(0);
+    let from = Vec3::new(to.x + 1_500_000, 0, to.z);
+    let mut plies = once(from, to, 500_000, 0);
+    plies.shape = replica::schedule::course::Shape::Loop;
+    for s in &mut plies.stations {
+        s.dwell = 1;
+    }
+    let (got, words, raft) = alone(|| {
+        let (run, mut a, made) = berth_on(true, plies, to, "i9075-chosen");
+        let got = a
+            .act("test:drift_in", Some(thing()), BTreeMap::new())
+            .map(|_| ());
+        let words = a.detail().unwrap_or_default();
+        let raft = parent(&run.replay_on(made), thing()).0;
+        run.stop();
+        println!("#9075 drift_in toward the berth on the float under way: {got:?}: {words}");
+        (got, words, raft)
+    });
+    assert_eq!(got, Err("boarding-frame-away".to_owned()), "{words}");
+    assert!(
+        words.contains(&format!(
+            "{} is under way",
+            replica::world_model::show(float())
+        )),
+        "{words}"
+    );
+    assert_eq!(raft, Some(ground()), "the raft is not moved");
 }

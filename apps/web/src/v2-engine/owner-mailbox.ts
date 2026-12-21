@@ -299,7 +299,9 @@ export class NothingOwned extends Error {
 
 /** The directory's session exchange (V13b, v2/web/src/source/socket.ts `exchange`): a short-lived view token, held in
  *  memory alone, and the grants it may watch. Throws `NothingOwned` for a signed-in person with no Soul. */
-export async function viewToken(place: MailboxPlace, post: typeof fetch = fetch, signedIn: () => Promise<string | null> = () => pageSession().getToken()): Promise<ViewAnswer> {
+/** #9081: it asks for this page's world (`world`, the directory's name for it), so the token holds that world's grants
+ *  alone and an account of any size signs in; with none (an old-engine page) the account's whole. */
+export async function viewToken(place: MailboxPlace, post: typeof fetch = fetch, signedIn: () => Promise<string | null> = () => pageSession().getToken(), world: string | null = v2WorldName()): Promise<ViewAnswer> {
   let name = 'testName' in place.session ? place.session.testName : null, bearer: string | null = null;
   if (!name) {
     const t = await signedIn().catch(() => null);
@@ -310,13 +312,13 @@ export async function viewToken(place: MailboxPlace, post: typeof fetch = fetch,
   // socket, the creator's check and mailbox, each Soul's box: five at once on an owner's page load); keyed by the
   // directory and this sign-in, so another account never gets this one's grants
   if (!watchingViews && typeof window !== 'undefined' && typeof document !== 'undefined') { watchingViews = true; watchAccountChanges(() => { sharedViews = new WeakMap(); }); }
-  const key = `${place.directory} ${name === null ? `bearer ${bearer}` : `name ${name}`}`;
+  const key = `${place.directory} ${world ?? ''} ${name === null ? `bearer ${bearer}` : `name ${name}`}`;
   const shared = sharedViews.get(post) ?? new Map<string, SharedView>();
   sharedViews.set(post, shared);
   const held = shared.get(key), now = Date.now();
   if (held && !held.got) return held.asked;
   if (held?.got && now - held.at < VIEW_SHARED_MS && held.got.expires * 1000 - now > VIEW_LEFT_MS) return held.got;
-  const view: SharedView = { at: now, got: null, asked: askView(place, post, name, bearer) };
+  const view: SharedView = { at: now, got: null, asked: askView(place, post, name, bearer, world) };
   shared.set(key, view);
   view.asked.then((g) => { view.got = g; }, () => { if (shared.get(key) === view) shared.delete(key); });
   return view.asked;
@@ -332,10 +334,11 @@ const VIEW_SHARED_MS = 10_000, VIEW_LEFT_MS = 60_000;
 const VIEW_MOST_MS = 20_000;
 let sharedViews = new WeakMap<typeof fetch, Map<string, SharedView>>(), watchingViews = false;
 
-async function askView(place: MailboxPlace, post: typeof fetch, name: string | null, bearer: string | null): Promise<ViewAnswer> {
+async function askView(place: MailboxPlace, post: typeof fetch, name: string | null, bearer: string | null, world: string | null): Promise<ViewAnswer> {
+  const asked = { ...(bearer ? {} : { name }), ...(world ? { world } : {}) };
   const res = await post(`${place.directory}/v1/account/view-token`, { method: 'POST',
-    headers: bearer ? { authorization: `Bearer ${bearer}` } : { 'content-type': 'application/json' },
-    ...(bearer ? {} : { body: JSON.stringify({ name }) }), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(VIEW_MOST_MS) });
+    headers: { ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...(Object.keys(asked).length ? { 'content-type': 'application/json' } : {}) },
+    ...(Object.keys(asked).length ? { body: JSON.stringify(asked) } : {}), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(VIEW_MOST_MS) });
   const body = await res.json() as { token?: unknown; expires?: unknown; owned?: { grant: string }[]; refused?: string };
   if (body.refused === 'nothing-owned' || (res.ok && typeof body.token !== 'string' && Array.isArray(body.owned) && !body.owned.length)) throw new NothingOwned();
   if (!res.ok || typeof body.token !== 'string') throw new Error(`no view: the directory said ${body.refused ?? res.status}`);

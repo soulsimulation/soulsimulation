@@ -644,7 +644,7 @@ pub fn check(
     // (`souls:timer-refused`) names no step, and keeps the change as data.
     let changes = verdict.get("detail").and_then(|d| d.get("changes"));
     let by_world = f.get("who").and_then(Value::str) == Some("world");
-    let words = match words.split_once("; next: ") {
+    let words = match words.rsplit_once("; next: ") {
         Some((said, _)) if by_world => said.to_owned(),
         _ => words,
     };
@@ -1515,7 +1515,7 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
 /// The words of a refusal with the world's own change after them ([`changes_said`]): one `next:`, last, the fix's step
 /// and then the wait, "next: hush, or wait 2 s, then ask again".
 fn with_wait(words: &str, when: &str) -> String {
-    match (words.split_once("; next: "), when.split_once("; next: ")) {
+    match (words.rsplit_once("; next: "), when.rsplit_once("; next: ")) {
         (Some((said, step)), Some((change, wait))) => {
             format!("{said}{change}; next: {step}, or {wait}")
         }
@@ -1596,7 +1596,8 @@ fn by_hand_here(steps: &[Step]) -> bool {
 /// a thing within the body's reach (`more`, µm, how much further than a standard body it reaches, #6521); else `out_of_reach`, with the walk to the thing that would work. A body or a thing
 /// whose place the world cannot read is not refused here (unknown is not no). The body is measured at `body_at` and
 /// the thing at `node_at` when given (a rider and a target in a seat that runs, where their seats are now, #8971,
-/// #8990), else where the tree has them.
+/// #8990), else where the tree has them. `back`: when the thing is on a thing under way on its own course, when that
+/// next rests at a stop (none: never long enough to board), with the act's world time (#9075).
 #[allow(clippy::too_many_arguments)]
 pub fn hand_reach(
     tree: &Tree,
@@ -1606,7 +1607,7 @@ pub fn hand_reach(
     body: Id,
     (body_at, node_at): (Option<Vec3>, Option<Vec3>),
     node: Id,
-    more: i64,
+    (more, back): (i64, Option<(Option<i64>, i64)>),
 ) -> Result<(), Refusal> {
     let Ok(steps) = skills::form_runner::bind_with(entry, form, args) else {
         return Ok(());
@@ -1633,6 +1634,26 @@ pub fn hand_reach(
         return Err(Refusal {
             name: "out_of_reach",
             detail: skills::form_runner::out_of_ride(node, gap),
+        });
+    }
+    // #9075: a thing on a thing under way on its own course (a punt out on its loop) is waited for until that thing
+    // rests at a stop; one that never rests that long is said so; one at rest anywhere is walked to.
+    if let Some((rest, now)) = back {
+        let show = replica::world_model::show(node);
+        let detail = match rest {
+            Some(t) => format!(
+                "the form's hand step is done where the body stands, and {show} is beyond its reach, on a thing under \
+                 way: at rest at a stop at {t} us, in {} s; next: wait for it, then ask again",
+                (t.saturating_sub(now) + 999_999) / 1_000_000
+            ),
+            None => format!(
+                "the form's hand step is done where the body stands, and {show} is beyond its reach, on a thing under \
+                 way that never rests at a stop long enough to board; next: choose a thing not on it"
+            ),
+        };
+        return Err(Refusal {
+            name: "out_of_reach",
+            detail,
         });
     }
     Err(Refusal {
@@ -1879,6 +1900,36 @@ mod tests {
               "fix": {"form": "stop"}}"#);
         let w = say(Some(&need), "field_differs", &verdict, &p("{}"), &p("{}"));
         assert_eq!(w, "its music is happy; it must be silent; next: stop");
+        // #9085: the kind author's own words come first and may be long; cut to an answer's 240 bytes, the step stays.
+        let guitar = p(&format!(
+            r#"{{"text": {{"loud": "{}"}}}}"#,
+            "The guitar is still ringing from the last song, and a sad one cannot start over it. "
+                .repeat(4)
+        ));
+        let verdict = p(r#"{"verdict": "no", "reason": "field_differs", "need": 2,
+              "detail": {"field": "music", "found": "happy", "wanted": {"is": "silent"}},
+              "fix": {"form": "stop"}, "says": "loud"}"#);
+        let w = say(Some(&need), "field_differs", &verdict, &guitar, &p("{}"));
+        assert!(
+            w.len() > replica::intents::DETAIL_MOST && w.ends_with("; next: stop"),
+            "{w}"
+        );
+        let said = replica::intents::answer_detail(&w).unwrap();
+        assert!(said.len() <= replica::intents::DETAIL_MOST, "{said}");
+        assert!(
+            said.starts_with("its music is happy; it must be silent: The guitar"),
+            "{said}"
+        );
+        assert!(said.ends_with("…; next: stop"), "{said}");
+        // An author's own words that hold "; next: " leave the step, the last, as the step (as `answer_detail` reads it).
+        assert_eq!(
+            with_wait(
+                "it is wet: Wait; next: dry it; next: stop",
+                "; its rain becomes 0 in 2 s, when its trip ends; next: wait 2 s, then ask again"
+            ),
+            "it is wet: Wait; next: dry it; its rain becomes 0 in 2 s, when its trip ends; next: stop, or wait 2 s, \
+             then ask again"
+        );
         // A bass guitar not in hand (`held_by_actor`, an empty detail), and a yes-or-no field.
         let verdict = p(
             r#"{"verdict": "no", "reason": "not_held", "need": 0, "detail": {},

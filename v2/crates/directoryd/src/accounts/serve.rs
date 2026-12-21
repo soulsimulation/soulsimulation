@@ -6,8 +6,11 @@
 //! - `POST /v1/account/test-sign-in` with `{"name": "<test person>"}`: only with the sign-in for test worlds on.
 //!
 //! - `POST /v1/account/view-token` (V13b), signed in either way: `{"token", "expires", "owned": [{"grant", "follow"}]}`,
-//!   a short-lived view token for the gateways ([`super::view`]) scoped to what the account owns. A signed-out
-//!   session, or one whose token has expired, gets none; an account that owns nothing gets `{"owned": []}`, no token.
+//!   a short-lived view token for the gateways ([`super::view`]) scoped to what the account owns. With `{"world"}`
+//!   (#9081), to what it owns in that world: its Souls paired for it (and those whose world was never said) and its
+//!   creator grant if it is that world's creator, so the token never grows with the account's other worlds. A
+//!   signed-out session, or one whose token has expired, gets none; an account that owns nothing there gets
+//!   `{"owned": []}`, no token.
 //! - `POST /v1/account/sign-out` with the provider's session: that session gets no view token again.
 //!
 //! The first two answer `{"account", "principal"}`. The mailbox's (R13, #2753; [`super::mailbox`]):
@@ -1061,6 +1064,17 @@ fn route(req: &Request, app: &App) -> (u16, Value, String) {
     let Some(key) = &app.view_key else {
         return refuse(404, "no-view-key");
     };
+    // #9081: the page names its world (`{"world"}`), and its token holds that world's grants alone, so it never grows
+    // with the account's other worlds; a request naming none (an older page, a tool) gets the whole account's.
+    let world = serde_json::from_slice::<Value>(&req.body)
+        .ok()
+        .and_then(|v| v.get("world").and_then(Value::as_str).map(str::to_owned));
+    if world
+        .as_deref()
+        .is_some_and(|w| !crate::pairing::souls::is_world(w))
+    {
+        return refuse(400, "world");
+    }
     let owned = match app.store.grants(&a.account) {
         Ok(g) if !g.is_empty() => {
             // #7591: the list is read once for all of the account's creator grants, not once a grant.
@@ -1076,7 +1090,7 @@ fn route(req: &Request, app: &App) -> (u16, Value, String) {
                 .worlds
                 .as_ref()
                 .filter(|_| !creators.is_empty())
-                .map(|w| w.created_by_each(&creators));
+                .map(|w| w.created_by_each_in(&creators, world.as_deref()));
             g.into_iter()
                 .filter(|(grant, _)| {
                     !grant.starts_with("creator-")
@@ -1086,6 +1100,7 @@ fn route(req: &Request, app: &App) -> (u16, Value, String) {
                                 .and_then(|c| each.get(&c))
                                 .is_some_and(|worlds| worlds.as_ref().is_ok_and(|w| !w.is_empty())),
                             Some(Err(_)) => false,
+                            // without the list (one gateway, no registry) its worlds have no names: kept for any
                             None => creator_worlds_of(grant, app)
                                 .is_some_and(|worlds| !worlds.is_empty()),
                         }
@@ -1097,15 +1112,42 @@ fn route(req: &Request, app: &App) -> (u16, Value, String) {
     };
     // #9071: a retired Soul's grant stays on the account for good; it leaves the token, which otherwise grew with every
     // Soul the account ever had until the gateway refused its sign-in frame (1009) and every card said World unavailable.
-    let owned = match &app.pairing {
-        Some(p) => match p.retired_among(owned.iter().map(|(g, _)| g.as_str())) {
-            Ok(retired) => owned
+    // #9081: so does a Soul of another world, when the page names its own.
+    // A resident the cutover brought over is in its world's token by its import's world (`imported_souls_v1`).
+    let mut imported =
+        std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
+    if world.is_some() {
+        match app.store.imported_souls(&a.account) {
+            Ok(rows) => {
+                for (grant, w, ..) in rows {
+                    imported.entry(grant).or_default().insert(w);
+                }
+            }
+            Err(_) => return refuse(500, "store"),
+        }
+    }
+    let owned: Vec<_> = match &app.pairing {
+        Some(p) => match p.left_out_of_view(
+            owned.iter().map(|(g, _)| g.as_str()),
+            world.as_deref(),
+            &imported,
+        ) {
+            Ok(left) => owned
                 .into_iter()
-                .filter(|(g, _)| !retired.contains(g))
+                .filter(|(g, _)| !left.contains(g))
                 .collect(),
             Err(_) => return refuse(500, "store"),
         },
-        None => owned,
+        None => owned
+            .into_iter()
+            .filter(|(g, _)| {
+                world.as_deref().is_none_or(|w| {
+                    imported
+                        .get(g)
+                        .is_none_or(|b| b.is_empty() || b.contains(w))
+                })
+            })
+            .collect(),
     };
     // Signed in and owning nothing yet is a normal state (a new person, or one whose Souls stayed behind): no token,
     // and no error for the page to show or retry on.
