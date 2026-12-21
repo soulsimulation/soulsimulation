@@ -156,6 +156,7 @@ fn judge_place(
     let (floor, point, facing) = view.on_floor(s.thing, s.at)?;
     let mut place = PlaceAt {
         turns: s.turns.clone(),
+        yaw: s.yaw,
         thing: s.thing,
         place: replica::moves::Place {
             slot: s.slot,

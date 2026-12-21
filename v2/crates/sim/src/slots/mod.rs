@@ -165,10 +165,7 @@ fn rise_search(at: &PlaceAt, bound: i64, holds: &dyn Fn(Vec3) -> bool) -> R<Opti
     let dir = if len > 0 {
         [dx * 1_000_000 / len, dz * 1_000_000 / len]
     } else {
-        let f = at
-            .facing
-            .rotate(Vec3::new(0, 0, 1_000_000))
-            .map_err(turned)?;
+        let f = at.front()?;
         [f.x, f.z]
     };
     let out = |d: [i64; 2], k: i64| {
@@ -440,14 +437,7 @@ fn rise_clear(
     // The exit's way: from the place to its stand point, or the way the seat faces where they coincide.
     let mut out = [stands[1].x - place.x, stands[1].z - place.z];
     if out == [0, 0] {
-        let f = r
-            .here
-            .facing
-            .rotate(Vec3::new(0, 0, 1_000_000))
-            .map_err(|e| Refusal {
-                name: e.name(),
-                detail: "a slot's facing".into(),
-            })?;
+        let f = r.here.front()?;
         out = [f.x, f.z];
     }
     let own = OwnCut {
@@ -1262,14 +1252,20 @@ pub fn check_place_reach(thing: Id, height: i64, holds: &[Vec3], reach: i64) -> 
     Ok(())
 }
 
-/// A seat where it is: its thing, its kind's data, its slot's point and facing in the floor's frame (µm), and the
-/// floor's node, whose surface a body stands on to sit and is set back on.
+/// A seat where it is: its thing, its kind's data, its slot's point in the floor's frame (µm), its thing's turn and its
+/// own, and the floor's node, whose surface a body stands on to sit and is set back on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaceAt {
     pub thing: Id,
     pub place: Place,
     pub point: Vec3,
+    /// How its thing is turned in the floor's frame. The stand point and the places' offsets are in the thing's axes,
+    /// which the slot's own turn ([`PlaceAt::yaw`]) does not turn.
     pub facing: Quat,
+    /// The slot's own turn in its thing's axes, millidegrees about +y (its `yaw_mdeg`): its front is the thing's +z
+    /// turned by it ([`PlaceAt::front`]). A body in the slot is held in the thing's axes, its pose without this turn: the
+    /// page adds it as it draws the body.
+    pub yaw: i64,
     pub floor: Id,
     /// The slot's other places when it holds more than one body (E16, its `most`): each one's offset from the slot's
     /// point in the slot's own frame, µm. Empty for a slot of one body, held at its point.
@@ -1347,21 +1343,30 @@ impl PlaceAt {
         Ok(Vec3::new(end.x + d.x, end.y, end.z + d.z))
     }
 
-    /// The facing of a body that sits in this place, or stands up from it: the way the seat faces, its +z turned by
-    /// [`PlaceAt::facing`] (its out, toward its stand point: [`rise_point`]), as a body faces, its +x turned on the
-    /// level ([`crate::controller::facing_toward`]). Not the seat's own turn, which would face the body along the
-    /// seat's +x, a quarter turn off. Entries give no facing per slot, so a seat whose stand point is on another side of
-    /// its thing (a picnic table's far seats) is faced the thing's +z all the same (`v2/docs/bodies.md`).
-    pub fn sat_facing(&self) -> R<Quat> {
-        let out = self
-            .facing
-            .rotate(Vec3::new(0, 0, 1_000_000))
+    /// The way the slot faces, a level vector of 1 m in the floor's frame: the thing's +z turned by the slot's own
+    /// [`PlaceAt::yaw`], then as its thing stands ([`PlaceAt::facing`]). The page faces a sitter the same way.
+    pub fn front(&self) -> R<Vec3> {
+        slot_front(self.yaw)
+            .and_then(|f| self.facing.rotate(f))
             .map_err(|e| Refusal {
                 name: e.name(),
                 detail: "a slot's facing".into(),
-            })?;
+            })
+    }
+
+    /// The facing of a body that sits in this place, or stands up from it: the way the seat faces ([`PlaceAt::front`]),
+    /// as a body faces, its +x turned on the level ([`crate::controller::facing_toward`]). Not the seat's own turn,
+    /// which would face the body along the seat's +x, a quarter turn off.
+    pub fn sat_facing(&self) -> R<Quat> {
+        let out = self.front()?;
         crate::activity::carry::yaw_toward([out.x, out.z])
     }
+}
+
+/// The front of a slot turned `yaw` millidegrees in its thing's axes: their +z, 1 m long, turned by it. The one rule for
+/// the way a body in a slot faces ([`PlaceAt::front`] on its floor, the served world's reach in the slot's frame).
+pub fn slot_front(yaw: i64) -> Result<Vec3, replica::pose::PoseRefusal> {
+    Quat::from_yaw_mdeg(yaw)?.rotate(Vec3::new(0, 0, 1_000_000))
 }
 
 /// One request of a tick: `body` asks to take the seat of `thing` in `slot` by move `mv`, to be held there in

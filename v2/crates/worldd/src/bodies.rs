@@ -4499,7 +4499,7 @@ impl Bodies {
             .filter(|n| n.parent() == Some(at.floor))
             .and_then(|n| n.place())
             .map_or(at.point, |p| p.position);
-        let f = at.facing.rotate(Vec3::new(0, 0, 1_000_000)).ok()?;
+        let f = at.front().ok()?;
         Some(StepBack {
             floor: at.floor,
             centre,

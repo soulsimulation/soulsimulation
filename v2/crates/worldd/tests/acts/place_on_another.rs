@@ -215,6 +215,7 @@ fn walkers((town, ground): (Town, Id)) -> Result<Bodies, replica::effects::Refus
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     Ok(all)
 }
@@ -2851,6 +2852,7 @@ fn i8991_one_aboard_a_hidden_carrier_steers_it_and_one_not_aboard_is_told_it_is_
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })?;
         b.slots.restore(
             &mut b.runner.controller,
@@ -2951,6 +2953,7 @@ fn tray_to_sit_by(owned: bool) -> Laid {
             floor: g,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })?;
         Ok(all)
     }));

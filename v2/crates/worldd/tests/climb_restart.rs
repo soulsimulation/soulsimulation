@@ -178,6 +178,7 @@ fn restart(own: bool) {
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })
         .expect("its seat");
         let (x0, x1, z0, z1) = (off.x - 300_000, near.x, off.z - 300_000, off.z + 300_000);
@@ -346,6 +347,7 @@ fn a_restart_with_no_clean_way_on_seats_the_body_again_and_it_rises_by_name() {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })
     .expect("its seat");
     let (x0, x1, z0, z1) = (
@@ -482,6 +484,7 @@ fn a_restart_reseats_a_body_in_the_place_it_was_climbing_out_of() {
             floor: ground,
             more: vec![second],
             turns: Vec::new(),
+            yaw: 0,
         })
         .expect("the bench");
         let (x0, x1, z0, z1) = (
@@ -586,6 +589,7 @@ fn a_restart_beside_an_away_cabin_places_the_body_out_of_it_and_it_walks() {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     };
     b.add_place(seat.clone()).expect("its seat");
     // Its cabin runs there and back between its own stop and one 3 m on, 10 s at each, at 1 m/s: 11 s in, it is
@@ -1482,6 +1486,7 @@ fn restart_under(town: Town, ground: Id, bench: Id) {
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })
         .expect("its seat");
     }
@@ -1893,6 +1898,7 @@ fn i8470_a_restart_lets_a_body_out_of_a_place_it_cannot_rise_from_and_it_walks()
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })
         .expect("its place");
         if own {

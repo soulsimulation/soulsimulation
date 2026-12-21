@@ -99,6 +99,7 @@ fn table_places(meal: &Json, thing: Id, at: Vec3, ground: Id) -> Vec<sim::slots:
                 floor: ground,
                 more: Vec::new(),
                 turns: Vec::new(),
+                yaw: 0,
             }
         })
         .collect()

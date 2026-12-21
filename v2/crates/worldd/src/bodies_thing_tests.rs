@@ -759,6 +759,7 @@ fn a_body_stood_up_at_a_moved_thing_steps_back_from_where_the_thing_is_now() {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })
     .expect("its slot");
     let now = b.runner.now;

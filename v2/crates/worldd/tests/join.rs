@@ -383,6 +383,7 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     Ok(b)
 }

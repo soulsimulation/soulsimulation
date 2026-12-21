@@ -1220,6 +1220,7 @@ impl Stage {
                         floor: ground_id(),
                         more: s.more,
                         turns: s.turns,
+                        yaw: s.yaw,
                     })
                 })
                 .collect()

@@ -3255,8 +3255,8 @@ impl Reach for Sight<'_> {
     }
 
     /// P4e R3: the side of `body` the thing its aimed move aims at lies on (the thing [`Reach::aimed`] gives, else
-    /// `target`): the body's forward `f` is its facing turning +x on the level (in a slot, the thing's +z, the way
-    /// its seat faces), `d` runs from the body to the target,
+    /// `target`): the body's forward `f` is its facing turning +x on the level (in a slot, the way its slot faces: the
+    /// thing's +z turned by the slot's own yaw), `d` runs from the body to the target,
     /// both on the body's floor (x and z), `cross = f.x * d.z - f.z * d.x`; `cross > 0` is the right, `< 0` the left.
     /// None within about 10° of straight ahead or behind (`cross² * 100 <= 3 * |f|² * |d|²`), for a body in a slot of
     /// a thing that moves (a ride), or with no position for either.
@@ -3281,10 +3281,18 @@ impl Reach for Sight<'_> {
             .flatten()
         };
         let (floor, a) = on(&me.pose)?;
-        // A body faces along its +x; one in a slot (seated, lying, or standing at a lectern) faces the way its seat
-        // faces, the thing's +z (`sim::slots::PlaceAt::sat_facing`), its pose being the slot's frame.
-        let forward = match me.pose.support {
-            replica::pose::Support::Slot => Vec3::new(0, 0, 1_000_000),
+        // A body faces along its +x; one in a slot (seated, lying, or standing at a lectern) faces the way its slot
+        // does, the thing's +z turned by the slot's own yaw (`sim::slots::PlaceAt::front`), its pose being in the
+        // thing's axes.
+        let forward = match (me.pose.support, me.pose.frame.slot) {
+            (replica::pose::Support::Slot, Some(slot)) => {
+                let node = me.pose.frame.node;
+                let yaw = self.entry_at(node).map_or(0, |e| {
+                    let n = self.tree.handle(node).and_then(|h| self.tree.node(h));
+                    n.map_or(0, |n| replica::kinds::defined::slot_yaw(n.fields(), &e, slot))
+                });
+                sim::slots::slot_front(yaw).ok()?
+            }
             _ => Vec3::new(1_000_000, 0, 0),
         };
         let mut ahead = me.pose;
