@@ -1081,16 +1081,12 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
         assert_eq!(where_is(&w, apple).0, Some(bodies[3]));
     }
 
-    // A separate walker reserves the first point at lift time. The place
-    // planner offers the idle member a nearby spot short of the request.
-    let outside = point(1_020_000, -7_150_000);
+    // A separate walker reserves the first point at lift time, from where it
+    // stands 12 m off. The place planner offers the idle member a nearby spot
+    // short of the request. The world picks the idle member's place once the
+    // crew's first put is answered, up to 2.4 s after the lift ends (#9186:
+    // 1,129 places at 24 a tick), and the walker is still on its way then.
     let contested = point(1_020_000, -2_950_000);
-    if reserved {
-        opener.walk_to(w.ground, outside);
-        let got = socket_end(&mut opener.s);
-        assert_eq!(got.kind, 1, "outside approach: {got:?}");
-    }
-
     let mut outside_crew = Vec::new();
     if boxed {
         for (i, at) in [
@@ -1234,6 +1230,13 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
                             if !reserved {
                                 assert!(old.is_none());
                             } else if !refused {
+                                if old.is_none() {
+                                    let on = body_at(&w, body_of(&w, opener.soul));
+                                    assert!(
+                                        flat(on, contested) > 2_000_000,
+                                        "the walker is still on its way as the place is picked: {on:?}"
+                                    );
+                                }
                                 assert_eq!(at, contested);
                                 if old.is_some() {
                                     retries += 1;
