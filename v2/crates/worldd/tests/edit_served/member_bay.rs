@@ -23,6 +23,7 @@ fn a1_v1_thirteen_places_with_east_final_sheet_preparation_after_four_joins() {
 /// #8143: neither a rack nor the shade. An open trellis of two spans that share a middle bent: three timber bents and
 /// four timber rails, seven places and eight joints, on four joins and no edit after the first.
 #[test]
+#[ignore = "nightly: trial"]
 fn i8143_a_two_span_timber_trellis_after_four_joins() {
     build(
         "trellis",
