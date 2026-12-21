@@ -20,7 +20,7 @@
 // gets), film.mp4 (one take from the page, real speed, from before the start to after the end), seats/<Soul>.jsonl.
 // Needs what eden-showcase/showcase.mjs needs. Loopback only; every world mind is fake.
 import { spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { join } from 'node:path';
 import { isMain } from '../../lib/is-main.mjs';
@@ -129,11 +129,21 @@ function chatOf({ seat, home, startAt, endAt, live, model, capUsd, things, where
   return { seat, events, lines, usd: () => usd, close: () => chat.close() };
 }
 
+const PAGE_TICK_MS = 50;   // apps/web/src/v2-engine/tick.ts: a world time is the page's tick times this
+/** How far, ms, the world's stream and the page are behind the clock (a world's time is the wall's), every 10 s of the
+ *  film: the world's own word in its health file, the newest world time the page has, and the one it draws. */
+async function readClocks(page, health) {
+  const p = await page.evaluate(() => ({ now: Date.now(), newest: window.__soulsV2?.newestTo ?? null, tick: window.__soulsShot?.tick?.() ?? null }));
+  const w = JSON.parse(readFileSync(health, 'utf8'));
+  return { worldWroteAgo: Date.now() - w.at_unix_ms, streamBehind: w.stream_behind_ms ?? null,
+    pageHas: p.newest === null ? null : Math.round(p.now - p.newest / 1000), pageDraws: p.tick === null ? null : Math.round(p.now - p.tick * PAGE_TICK_MS) };
+}
+
 export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 0, film = true, log = (s) => console.error(s) }) {
   const quiet = quietMinutes(cast), dir = join(REPO_ROOT, '.local/rehearsal', `${cast.name}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
   mkdirSync(join(dir, 'seats'), { recursive: true });
   const t0 = Date.now(), say = (s) => log(`${cast.name}: [${Math.round((Date.now() - t0) / 1000)} s] ${s}`);
-  const run = { cast: cast.name, issue: cast.issue, mode: live ? `live (${model})` : 'dry: fake chats, no model', startedAt: new Date(t0).toISOString(), quietMinutes: quiet, load: [], scripted: [], watched: [], after: {}, seats: [] };
+  const run = { cast: cast.name, issue: cast.issue, mode: live ? `live (${model})` : 'dry: fake chats, no model', startedAt: new Date(t0).toISOString(), quietMinutes: quiet, load: [], clocks: [], scripted: [], watched: [], after: {}, seats: [] };
   const save = () => writeFileSync(join(dir, 'run.json'), JSON.stringify(run, null, 1));
   const { startEden } = await import('../activities/measure.mjs');
   const eden = await startEden({ dir, n: 0, dress: false, log: say });
@@ -183,11 +193,14 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
     const scripted = (s) => runSteps({ steps: setOut(s.steps, where), startAt: s.after ? endAt + cast.after_min * MIN : startAt, endAt: s.after ? Infinity : endAt, things, run: (words) => homeFor[s.soul].cli(...words, '--soul', s.soul) })
       .then((did) => { run.scripted.push({ soul: s.soul, part: s.part, did: did.map((d) => ({ s: Math.round((d.at - startAt) / 1000), did: d.words.map((w) => w.replace(/\{(\w+)\}/, '$1')).join(' '), code: d.code, tries: d.tries })) }); save(); });
     const members = Promise.all((cast.scripted ?? []).filter((s) => !s.after).map(scripted));
+    const clocked = (page) => timers.push(setInterval(() => {
+      readClocks(page, join(dir, 'world/world/world/health.json')).then((c) => { run.clocks.push({ s: Math.round((Date.now() - startAt) / 1000), ...c }); }, () => {});
+    }, 10_000));
     const filming = film ? (async () => {
       await sleep(Math.max(0, startAt - 90_000 - Date.now()));   // the page takes up to a minute to load
       const { capture } = await import('../../launch-video/capture.mjs'), { cameraShot } = await import('../../launch-video/scene.mjs');
       const seconds = cast.lasts_min * 60 + 45, shot = cameraShot(cameraOf(cast.camera), seconds, 16 / 9);
-      const side = await capture({ url: eden.world.page, music: true, out: join(dir, 'film.mp4'), seconds, size: '1280x720', fps: 30, mbps: 8, hour: '12:00', shot, preset: 'veryfast', onReady: () => startAt - FILM_BEFORE * 1000, log: say });
+      const side = await capture({ url: eden.world.page, music: true, out: join(dir, 'film.mp4'), seconds, size: '1280x720', fps: 30, mbps: 8, hour: '12:00', shot, preset: 'veryfast', onReady: () => startAt - FILM_BEFORE * 1000, onPlay: clocked, log: say });
       const { slowBySecond: _each, ...pacing } = side.pacing ?? {};
       run.film = { seconds, pacing, volume: side.volume ?? null };
     })().catch((e) => { run.film = { failed: String(e.message).split('\n')[0] }; say(`the film: ${run.film.failed}`); }) : null;
@@ -209,7 +222,8 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
     if (cast.scripted?.some((s) => s.after)) { const state = {}; for (const [name, id] of Object.entries(things)) state[name] = await stateOf(id); run.afterCheck = state; }
     await filming;
     save();
-    const table = tableOf(run, { member: first });
+    const late = run.clocks.map((c) => c.pageDraws).filter(Number.isFinite);
+    const table = tableOf(run, { member: first }) + (late.length ? `\nThe page drew the world at most ${(Math.max(...late) / 1000).toFixed(1)} s late.` : '');
     writeFileSync(join(dir, 'table.md'), table + '\n');
     return { dir, run, table };
   } finally { save(); await eden.stop(); }
