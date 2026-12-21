@@ -46,6 +46,9 @@ use worldd::bodies::Bodies;
 use worldd::checkers::Rules;
 
 mod body_steps;
+/// #9283: a thing that stood before its kind's rungs moved is climbed on the new ones.
+#[path = "setdown/moved_rungs.rs"]
+mod moved_rungs;
 /// #8886: a put in a place on a raised deck rests on the deck; reach between floors counts height.
 #[path = "setdown/put_on_a_floor.rs"]
 mod put_on_a_floor;

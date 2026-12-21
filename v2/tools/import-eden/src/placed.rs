@@ -410,6 +410,32 @@ fn way_facts(entry: &replica::rules::json::Value) -> R<Option<(Vec<Json>, Vec<Js
     Ok(Some((read(floors)?, read(stairs)?)))
 }
 
+/// A ladder as a thing of its kind has it in field 21, mm: its row's path and heights, and its holds.
+pub struct LadderHolds {
+    pub path: Vec<Vec<i64>>,
+    pub bottom: i64,
+    pub top: i64,
+    pub holds: Vec<[i64; 3]>,
+}
+
+/// The ladders `entry` declares (`geometry.ladders`), each as [`way_ops`] writes its row (#9283); none for an entry that
+/// declares no ways.
+pub fn ladder_holds(entry: &replica::rules::json::Value) -> R<Vec<LadderHolds>> {
+    let Some((_, w, half)) = crate::entry_ways(entry)? else {
+        return Ok(Vec::new());
+    };
+    let of = |l: &replica::kinds::ways::Ladder| {
+        let [foot, top] = l.path(half).map(|p| p.to_vec());
+        LadderHolds {
+            path: vec![foot.clone(), foot, top],
+            bottom: l.bottom,
+            top: l.top,
+            holds: l.holds.clone(),
+        }
+    };
+    Ok(w.ladders.iter().map(of).collect())
+}
+
 /// For a place of a kind whose entry declares ways (racks, lane C: a frame's ladders and standing places, a sheet's
 /// top, a stair flight), the floors and the stair and ladder links the import makes for a seeded thing of the kind
 /// ([`crate::way_rows`]), as operations of the same batch under the placed `thing`: a floor (a place of kind

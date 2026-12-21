@@ -126,6 +126,50 @@ pub fn point_of(tree: &Tree, entries: &Json, thing: Id, slot: u64) -> Option<sim
         })
 }
 
+/// #9283: the holds ladder link `link` has by the entry of the thing it is of, as that entry gives them now, µm in the
+/// frame of the floor its row is on. The row was written when the thing was placed; its kind's text can have changed
+/// since. None where the entry gives no ladder with the row's own line (its path and heights: one the thing was given
+/// itself, one its kind has moved) or gives that ladder no holds: the row says, as before.
+pub fn holds_of(tree: &Tree, entries: &Json, link: Id) -> Option<Vec<Vec3>> {
+    use replica::encode::Value;
+    let int = |v: &Value| match v {
+        Value::Uint(n) => i64::try_from(*n).ok(),
+        Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n),
+        _ => None,
+    };
+    fn list(v: Option<&Value>) -> &[Value] {
+        match v {
+            Some(Value::Array(a)) => a,
+            _ => &[],
+        }
+    }
+    let points = |v: Option<&Value>| -> Vec<Vec<i64>> {
+        let point = |p: &Value| list(Some(p)).iter().filter_map(int).collect();
+        list(v).iter().map(point).collect()
+    };
+    let (_, ends, owner, _) = tree.link(link)?;
+    let floor = ends[usize::from(owner == replica::world_model::End::Second)];
+    let floor = tree.node(tree.handle(floor)?)?;
+    let row = list(floor.fields().get(&sim::links::F_STAIRS))
+        .iter()
+        .map(|r| list(Some(r)))
+        .find(|r| r.first().is_some_and(|l| *l == link.to_value()))?;
+    let thing = tree.node(tree.handle(floor.parent()?)?)?;
+    let entry = entry_of(tree, entries, thing.kind().as_str(), thing.fields())?;
+    let given = import_eden::placed::ladder_holds(&entry).ok()?;
+    let line = (
+        points(row.get(6)),
+        row.get(4).and_then(int)?,
+        row.get(5).and_then(int)?,
+    );
+    let holds = given
+        .into_iter()
+        .find(|l| (&l.path, l.bottom, l.top) == (&line.0, line.1, line.2))?
+        .holds;
+    let um = |[x, y, z]: [i64; 3]| Vec3::new(x * 1000, y * 1000, z * 1000);
+    (!holds.is_empty()).then(|| holds.into_iter().map(um).collect())
+}
+
 /// Each place's slot with its line of holds and its grips ([`declared`]).
 type Lines = Vec<(u64, Vec<Vec3>, Vec<Vec3>)>;
 
