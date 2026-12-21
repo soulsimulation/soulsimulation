@@ -5527,3 +5527,6 @@ impl<S: ObjectStore> PublicWriter<S> {
         false
     }
 }
+
+#[cfg(test)]
+mod l10_cost;
