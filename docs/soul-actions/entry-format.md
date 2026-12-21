@@ -189,7 +189,16 @@ tried again once a tick while the walkers' maps go stale (bodies moving near it)
 never turned back for it; past that the raise stops held where it stands: `souls:carry-track` `souls:raise-held` why
 `souls:map-busy`, then `souls:carry-grips` `souls:held`, the ask refused `raise.map-busy` if still open. Asked again
 (`part raise` by a member of the crew), it is seated as its end would have been; `part lower` lays it down from there
-(`souls:lower` why `souls:lower-asked`). A raise whose ticks fail in a row is given up: `souls:carry-track`
+(`souls:lower` why `souls:lower-asked`). A part on its way up or down never turns through a body: while one is where its
+next step would pass, its own crew included, it stands still, says `souls:carry-track` `souls:raise-waits` why
+`souls:arc-blocked` naming that body (field 7) once a second has passed, and goes on by itself when the body has moved
+clear (its phase again, why `souls:arc-clear`); a crew that asks meanwhile is refused `raise.arc-blocked`, and a build
+gives the same as its wait. After 10 s a raise turns back (`souls:lower` why `souls:arc-blocked`) and a lowering stops
+held where it leans (`souls:raise-held` why `souls:lower-blocked`, naming the body) until its crew asks `part lower`
+again, refused `raise.lower-blocked` while the body is still there, or `part raise`, which stands it up again
+(`souls:raise` why `souls:raise-asked`). A member's leave asked while it waits is kept, its crew's
+`souls:member-waiting` saying `raise.arc-blocked` and the body, and is answered once the part lies.
+A raise whose ticks fail in a row is given up: `souls:carry-track`
 `souls:raise-given-up` why `souls:raise-ticks-failed`, then `souls:carry-grips` `souls:released`, the part where its
 last sample had it. Another slot named is refused `raise.not-at-slot`, a holder out of reach
 `part.grip-out-of-reach`; a leave is refused `raise.under-way` until it is seated or laid down; a world started again
@@ -397,7 +406,10 @@ A role is one of the kind's link types whose `from` is `body` or `soul`; members
 many the role takes. `need` is `required` (the activity cannot start without it), `replaceable` (required, and another
 may take it while it runs) or `optional`. `places` says where a member may be: `in: "this"`, the kind's own `slots` in the
 order listed, each admitting a body; `in: "here"`, body slots of things in the same place within `within_mm` (whole
-millimetres above zero) of the activity, nearest first. Either may name a `posture` (`sit`, `lie`). Entering is an
+millimetres above zero) of the activity, nearest first. `crew: false` (#5434) says its members are apart from the
+activity's crew: in an activity that carries, such a member (one who takes the load from another level) is never its
+front, back or side and is not counted in its size; it is a member in every other way, and may join while the load is
+lifted, from within `within_mm` of the opener measured with height. Either may name a `posture` (`sit`, `lie`). Entering is an
 ordinary form that links the role to the actor and reparents the actor into a slot argument; the world moves no body.
 On the new engine (0.135 G3), a role's `slots` (`in: "here"` may list them too) are where its members stand when the
 activity starts: each slot's `stand` point, else the slot, in the activity's own frame. If all members stand on one
@@ -727,7 +739,29 @@ already serves, so nothing a Soul types is loaded as an address, and nothing is 
 picture and stays on the face as the line the speaker typed (`slide.picture-unknown` on the page); the world does not refuse it when the
 deck is prepared, because it does not read the words. `node tools/entry/deck.mjs <file> [count]` reads a deck ahead
 of sending and names what is wrong (`deck.picture-unknown`, `deck.count-differs`, `deck.too-many-slides`,
-`deck.too-long`, `deck.empty`, `deck.picture-twice`).
+`deck.too-long`, `deck.empty`, `deck.picture-twice`). The rule and the list are that one library file (its `deck` and its
+rows), and each world serves them to its clients after its entries (`souls-slides/1`, #9218).
+**A face that draws a live board** (#8654): `"shows": {"board": {...}}` draws, from what the thing publishes, who has
+the turn and how a game stands, so that someone watching can tell. The board has up to three parts and reads nothing
+else: `"turn": {"link": "<link>", "says": "<text key>"}` names the one holder of a link of `most` 1, or
+`{"field": "<enum field>", "says"}` the holder of the link the enum's value names (every value names a link of `most`
+1: `white`, `black`), with an optional `"while": {"field": "<enum field>", "is": "<value>"}` when the turn means
+something only then; the words under `says` hold `{name}` ("{name}'s turn"). `"rows": [{"says": "<text key>",
+"field": "<int field>"}]`, one to four, each its words and a number. `"list": {"says": "<text key>", "link": "<link>"}`
+names a link's holders, the one that has the turn marked. `"idle": "<text key>"` is the title while nobody has the turn.
+A board is seen by everyone who sees its face, so every field and link it names must be for everyone:
+`kind.board-not-public` names the one that is not (a hand of cards, a hidden score), and the page reads no such field
+even from an entry that was never checked. Further refusals by name: `kind.board-no-link`, `kind.board-no-field`,
+`kind.board-turn-many`, `kind.board-turn-not-links`, `kind.board-turn-no-name`, `kind.board-row-not-number`,
+`kind.board-no-words`, `kind.board-empty`, `kind.board-differs` (an entry has one board; a second face, its other
+side, shows the same one) and `kind.board-field-name`. A name is the holder's body's as the page names it
+(its public name, or the page's own "Soul <n>" until that arrives), put in as plain words; a holder whose body the
+reader's stream does not hold is not named, and then the turn's line is left out: the idle words are drawn only when
+nobody has the turn. A board hung over a table declares `geometry.solids_mm`, or the world takes the whole footprint
+as solid up to the board's top. The page keeps the board's words under the key `board`
+and draws them as any slide (`apps/web/src/v2-engine/board-words.ts`); a display that follows (`"field": "board"`)
+shows the board of the thing it is linked to. The world does nothing for a board: it is drawn from fields and links
+already published. The card table and the chess table carry the first two.
 
 **The code hatch** (SA-F9, [#2850](https://github.com/soulsimulation/soulsimulation/issues/2850); Engine v2 F8
 [#2823](https://github.com/soulsimulation/soulsimulation/issues/2823), T9 [#2663](https://github.com/soulsimulation/soulsimulation/issues/2663)).
@@ -1381,6 +1415,12 @@ also changes the thing (an amount moved, a thing made or taken away, a timer, a 
 from the walk to it until it ends, so of four Souls who set off for one card table together three were refused. An act
 that only takes the place holds that place alone. The way out: let the act only seat the Soul, and make the change in an
 act of its own, offered to whoever sits there (the card table's `sit_in`, then `draw_a_hand`).
+
+While a body is still on its way to a place it only takes, an act by another at the same thing goes ahead unless it
+could make that walk end wrong (#9214): it moves, takes or removes the thing, takes or fills that place, or writes a
+field or a link that the walker's act needs or writes. So a leader calls a tune while the listeners walk to their seats.
+What an act needs of the thing's fields and links is decided when it is asked and again as its walk ends; if it no
+longer holds, the act ends with the need's own reason and nothing of it done.
 
 A state field that no form of the kind sets to some declared value is taken as set from outside, so a need on it is not
 a dead end (the kettle's water is filled by something else). A field or value argument stands for each of its choices,
