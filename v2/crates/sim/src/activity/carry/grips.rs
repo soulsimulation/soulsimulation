@@ -70,22 +70,31 @@ pub const HOLD_HANDS: [i64; 2] = [1_050_000, 1_350_000];
 /// part joining its faces goes.
 pub const HOLD_STAND: i64 = 350_000;
 
+/// How far below the holder above it on the same end of a standing part a further holder's hands are, µm (#9152): a
+/// crew of more than two has two on an end, and no two hands share a place.
+pub const HOLD_BELOW: i64 = 400_000;
+
 /// The holds of a standing part's holders ([`HELD`], after a put or a raise; #5067, E209): each holder keeps its end
 /// (the side of the part its hands are on now) and holds it there, in the part's own plane, as it is held when carried
 /// standing ([`assign`]): both hands on that end's outer edge at [`HOLD_HANDS`] above its foot, the lower first. `half`
-/// is half the part in its own frame, its plane its x and y.
+/// is half the part in its own frame, its plane its x and y. In a crew of more than two (#9152), of two holders on one end
+/// the one whose hands are higher now keeps that place, and the other's are [`HOLD_BELOW`] under it, so their hands
+/// never cross; a crew of two is held as it always was.
 pub fn standing(holds: &[Hold], half: Vec3) -> Vec<Hold> {
+    let minus = |h: &Hold| h.hands[0].x + h.hands[1].x < 0;
+    let up = |h: &Hold| h.hands[0].y + h.hands[1].y;
     holds
         .iter()
         .map(|h| {
-            let x = half.x
-                * if h.hands[0].x + h.hands[1].x < 0 {
-                    -1
-                } else {
-                    1
-                };
+            // How many on its end hold higher than it now, in a crew of more than two. A crew of two keeps the one
+            // standing height it always had, on one end or two.
+            let above = holds
+                .iter()
+                .filter(|o| holds.len() > 2 && minus(o) == minus(h) && up(o) > up(h))
+                .count() as i64;
+            let x = half.x * if minus(h) { -1 } else { 1 };
             Hold {
-                hands: HOLD_HANDS.map(|y| Vec3::new(x, y, 0)),
+                hands: HOLD_HANDS.map(|y| Vec3::new(x, (y - above * HOLD_BELOW).max(0), 0)),
                 ..h.clone()
             }
         })
@@ -256,9 +265,9 @@ impl Hold {
 
 /// #9096: who holds `part`, by a crew's holds `holds` (its field [`F_GRIPS`]): the bodies they name while they are on
 /// `part` and not [`RELEASED`]. Holds released, or on another load, hold nothing: an empty set. `None` when the crew
-/// has said no holds at all; a crew made on a standing part by an offer writes none yet, so whoever reads this counts
-/// its members then (B18) until it does. The one reading of holders: B18 ([`crate::structure`]), a kept leave's
-/// lay-down and the page's hands all ask it.
+/// has said no holds at all, which holds nothing either (#9110: every crew on a standing part says its holds, a hold
+/// crew made by an offer as it starts); the engine keeps a crew's join order then. The one reading of holders: B18
+/// ([`crate::structure`]), a kept leave's lay-down and the page's hands all ask it.
 pub fn holders_of(holds: Option<&Holds>, part: Id) -> Option<std::collections::BTreeSet<Id>> {
     let h = holds?;
     Some(match h.load == part && h.phase != RELEASED {

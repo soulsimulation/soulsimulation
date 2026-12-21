@@ -29,6 +29,14 @@
       "audience": {
         "rule": "everyone"
       }
+    },
+    "mic": {
+      "n": 3,
+      "from": "thing",
+      "most": 1,
+      "audience": {
+        "rule": "everyone"
+      }
     }
   },
   "geometry": {
@@ -66,6 +74,11 @@
       "places": {
         "in": "here",
         "within_mm": 15000
+      }
+    },
+    "now": {
+      "floor": {
+        "held": "mic"
       }
     }
   },
