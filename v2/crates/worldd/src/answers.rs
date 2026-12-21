@@ -8016,6 +8016,7 @@ impl Clock {
             // each walk said as its step once it is under way.
             let mut joins = e.member_joins(&todo);
             let regular = todo.len();
+            let began_9239 = std::time::Instant::now();
             e.member_builds(
                 self.replica.tree(),
                 &self.engine_acts,
@@ -8031,6 +8032,16 @@ impl Clock {
                 },
                 &place_walks,
             );
+            {
+                use std::io::Write;
+                thread_local!(static F: std::cell::RefCell<Option<std::fs::File>> = const { std::cell::RefCell::new(None) });
+                let us = began_9239.elapsed().as_micros();
+                F.with(|f| {
+                    let mut f = f.borrow_mut();
+                    let f = f.get_or_insert_with(|| std::fs::File::create(format!("/tmp/t9239.{}", std::process::id())).unwrap());
+                    let _ = writeln!(f, "{us}");
+                });
+            }
             let (mut taken, walked) = b.take_places_by(&todo, &joins);
             e.build_places_taken(
                 self.replica.tree(),
