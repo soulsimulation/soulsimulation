@@ -503,6 +503,29 @@ fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_c
         Some(y.w.ground),
         "the block was never moved"
     );
+    let (copy, _) = served_copy(&y.w);
+    let [a, b] = [beam, block].map(|id| {
+        let t = copy.tree();
+        let n = t.node(t.handle(id).unwrap()).unwrap();
+        let at = n.place().unwrap();
+        let mut boxes =
+            replica::kinds::solid::now(n.fields(), at.position, at.orientation).unwrap();
+        assert_eq!(boxes.len(), 1);
+        let shape = boxes.pop().unwrap();
+        println!(
+            "after leave {} at {:?} with outline {:?}, heights {}..{}",
+            show(id),
+            at.position,
+            shape.ring,
+            shape.y0,
+            shape.y1
+        );
+        shape
+    });
+    assert!(
+        a.y0 >= b.y1 || b.y0 >= a.y1 || !sim::activity::carry::overlap(&a.ring, &b.ring),
+        "the released beam crosses the pile"
+    );
 }
 
 /// A standing frame cannot be assigned to holders or named in a shared wait if it is private.
