@@ -8527,6 +8527,10 @@ impl Clock {
             // #5067: acts held while a carry's lift or set-down ran, whose track has ended: run again, answered now.
             acts.extend(e.reruns());
             self.engine_done.extend(e.answered());
+            // #9110: the members whose walks ended take their holds, once a crew.
+            if let Some(b) = self.bodies.as_ref() {
+                e.walk_ends_hold(self.replica.tree(), &b.runner.controller, now);
+            }
         }
         // The way thread ended: every lift still waiting for a way is refused by name, and none waits again.
         if std::mem::take(&mut self.ways_gone) {
@@ -10098,8 +10102,8 @@ impl Clock {
         // #9110: a walk's end is when a crew's member that walked up to its part takes its hold there.
         if self.walks.contains_key(&id) {
             let body = o.body;
-            if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_ref()) {
-                e.walk_ended(self.replica.tree(), &b.runner.controller, body, now);
+            if let Some(e) = self.engine.as_mut() {
+                e.walk_ended(body);
             }
         }
         let Some(o) = self.open.get(&id) else { return };

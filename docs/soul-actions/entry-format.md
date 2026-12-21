@@ -163,9 +163,16 @@ none). A kind *held standing* (it states `state.hold_crew` and declares no joini
 it, as to a frame or a bent, while a beam or a rail joins down to others) that says one of the two must say both
 (#9133): the entry check refuses a `foot` contact point (`points.foot`) without an int `state.raise_crew` whose
 default is 2 or more, and the reverse. One that says neither (the timber bent, until #9172) is put and carried
-standing, and no crew can lay it down. The world raises with two only for
-now: a kind whose `raise_crew` is more than two (the 6 m upright's four) is refused `raise.crew-beyond-two`, by any
-crew, until a raise takes the crew its entry says (#9152). The Soul who asks is the lifter and stands beside the part's top end; the other, the footer, stands beside its base
+standing, and no crew can lay it down. A raise takes the crew its entry says (#9152), and no more than
+the part has grips and places for: one foots it, one lifts at each post's top, and a third lifts the asker's post at the
+grip nearest the middle of its length (the 6 m upright's four). Of the others, the one standing nearest the footer's
+place foots it; each lifter has its own hold and its own line beside its post, ending a 0.5 m step behind another of the
+crew that has the place on the base line, and the world walks them all as the part turns. Every one of them is named in
+the part's holds on every tick; any one out of reach of its hold turns the raise back. A crew too small or too large,
+one out of reach (the refusal names where it stands to reach) and two on one side in the wrong order are refused by
+name (`raise.crew-too-small`, `raise.crew-too-large`, `part.grip-out-of-reach`, `raise.crew-out-of-order`); a kind that
+asks for more than it has places for is refused `raise.crew-no-places`. Standing, of two holders on one end the one
+whose hands were higher holds at the standing height and the other 0.4 m below. The Soul who asks is the lifter and stands beside the part's top end; the other, the footer, stands beside its base
 on the other side, each 0.42 m beyond a post. The world walks the lifter beside the part at 0.4 m/s and the part turns
 as far as the lifter has come, at most 0.9 degrees a tick: the foot never moves on the plan. Raised, the part stands on
 its foot with its crew holding it; a crew too small, a carrier more than 0.7 m from its hold, a part not lying (or not
