@@ -2411,9 +2411,13 @@ impl WearRequest {
             return Err(error("body-change-stale"));
         }
         let mut old = self.basis.build;
-        sim::ground::sizes::change_size(
+        // On the ground the town keeps cut for the class (#5540): a creator's edit waits behind this check, and
+        // preparing Eden's whole open ground for it took seconds.
+        let size = self.preset.build.size;
+        let square = |i, j| self.surfaces.open_patch(size, (i, j));
+        sim::ground::sizes::change_size_on(
             copy.tree(),
-            self.ground,
+            (self.ground, &square),
             self.basis.moved.pose.frame.node,
             self.basis.moved.id,
             self.basis.moved.pose.position,

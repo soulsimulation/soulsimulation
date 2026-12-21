@@ -16,7 +16,7 @@ use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Quat, Vec3};
 use replica::world_model::Audience;
 use sim::ground::scene::F_TILES;
-use sim::ground::sizes::change_size;
+use sim::ground::sizes::{change_size, change_size_on};
 use sim::walk::town::Town;
 
 const M: i64 = 1_000_000;
@@ -152,8 +152,13 @@ fn stands(t: &Town, at: Vec3) -> bool {
 /// to change, so only a body standing and refused is wrong.
 #[test]
 fn a_size_change_on_the_open_ground_finds_the_body_on_and_beside_every_line() {
-    let (flat, _) = town_of(empty(), b"lines-flat");
-    let (steep, _) = town_of(steep_past_64(), b"lines-steep");
+    let (mut flat, _) = town_of(empty(), b"lines-flat");
+    let (mut steep, _) = town_of(steep_past_64(), b"lines-steep");
+    for t in [&mut flat, &mut steep] {
+        t.prepare_classes([Size::Small, Size::Large])
+            .expect("the classes");
+    }
+    let kept = [flat.basis(), steep.basis()];
     let mut wrong = Vec::new();
     let mut n = 0;
     for d in OFFS {
@@ -169,7 +174,7 @@ fn a_size_change_on_the_open_ground_finds_the_body_on_and_beside_every_line() {
         ));
         for (t, name, at) in pts {
             let want = stands(t, at);
-            for to in [Size::Small, Size::Standard] {
+            for to in [Size::Small, Size::Standard, Size::Large] {
                 let mut build = Build::STANDARD;
                 let got = change_size(
                     &t.tree,
@@ -180,8 +185,20 @@ fn a_size_change_on_the_open_ground_finds_the_body_on_and_beside_every_line() {
                     &mut build,
                     to,
                 );
+                // #5540: the ground the town keeps cut for the class answers as a cut of its own does.
+                let basis = &kept[usize::from(std::ptr::eq(t, &steep))];
+                let mut again = Build::STANDARD;
+                let square = |i, j| basis.open_patch(to, (i, j));
+                let on = (t.ground, &square as &dyn Fn(i32, i32) -> _);
+                let same = change_size_on(&t.tree, on, t.ground, common::id(2), at, &mut again, to);
+                if want && (same != got || again != build) {
+                    wrong.push(format!(
+                        "{name} to {}: on the kept ground {same:?}, on its own cut {got:?}",
+                        to.name()
+                    ));
+                }
                 n += usize::from(want);
-                if want && got.is_err() {
+                if want && to != Size::Large && got.is_err() {
                     wrong.push(format!(
                         "{name} to {}: stands {want}, size change {:?}",
                         to.name(),
