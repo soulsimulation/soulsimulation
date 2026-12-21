@@ -118,7 +118,7 @@ fn variant_5_every_piece_lies_off_its_listed_point() {
 }
 
 /// Every piece 0.2 m off its listed point, in each of the four ways round: which piece lies nearer whose way differs
-/// with each. Before #9202's long slide (#9244) two of the four stopped at 3 of 13.
+/// with each. Before #9244 three of the four did not finish: two stopped at 3 of 13 places, one at 12.
 #[test]
 #[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_9_every_piece_lies_a_little_off_the_first_way_round() {
