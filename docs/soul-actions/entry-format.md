@@ -126,7 +126,10 @@ carry the same place at least every 200 ms, as a walk's do. A restart reads no r
 its last row off the link has it.
 
 A part with someone on its floor cannot be taken out of its bay (`part.stood-on`), and nor can a part under it
-(`support.none`). The rows are in the kind's hash (section 7's keys 4 to 6).
+(`support.none`). The first says what is on it and the next step; a body not everyone may see is "someone", and such a
+thing, or what a closed part holds, is "something". A loose thing is refused the same way while a body stands on it: a
+walk to it by name is refused `no-surface`, but one to the ground under a thin sheet ends there, on it. Whoever takes it
+may stand on it. The rows are in the kind's hash (section 7's keys 4 to 6).
 
 `howtos` declares recipe metadata: a text key and an ordered chain of this kind's forms. A step may give the values its
 act is sent with, `{"form": "move_white", "args": {"from": 12, "to": 28, "promotion": 0}}`: a count or duration the form
@@ -700,6 +703,53 @@ A shape tagged `beat` (#6220, the dance floor and the dance hall) keeps time on 
 is true: its `wheel` part turns once every 8 s and its `light` parts pulse once every half-second beat, both a pure
 function of world time (`apps/web/src/gen-mesh/vocab-look.ts` `beatAt`); when `playing` is false they rest.
 
+**A face that shows one slide of a deck** (#9129): `"shows": {"field": "<text field>", "slide": "<int field>"}`. The
+text field holds a deck, its slides in order with a line `---` between them (on one command line a line ends at `|`,
+so ` | --- | `), at most ten; the int field (unit count, min 0, the same audience as the text) says which slide is
+shown, 1 the first. 0, or a text without that line, shows the text as one slide, so a kind's older "show one slide"
+form keeps working on the same field. The count is the thing's own fact: a face of another thing that follows this
+field (#9130) draws the same slide, with nothing copied and nothing declared on the display. A count past the deck's
+end draws an empty face, never another slide. Refused by name: `kind.face-no-slide-field`,
+`kind.face-slide-not-count`, `kind.face-slide-audience`, `kind.face-slide-differs` (two faces of one deck by two
+counts). The world keeps words by reference and never reads them, so it does not count a deck's slides: the form that
+prepares a deck takes the count as an argument (the lecture's `prepare_deck deck=<text> slides=<n>`; a count above
+the field's max is refused `out-of-range`), and its forms turn the slide by needs on int fields alone (`shown`, and
+`slides_left`, the slides from the one shown to the end), each refusal with words of its own (`says`). A deck is one text,
+so at most 2,000 bytes: ten slides of a title and three short lines fit. The deck is one text for its audience:
+from the moment it is prepared every Soul that reads the field, and the public stream, hold all its slides, also
+those not yet shown. A kind whose later slides must stay unseen needs one text per slide, each written when it is
+shown; a talk's deck is not such a secret. A text put up by a one-slide form that holds a line `---` shows its first
+part only.
+
+A slide may name one picture by a line `picture: <id>`, an id of `content/library/pictures.json` (with or without
+its `picture:` prefix; rows are only appended). The page draws it beside the words; each row is a file the site's build
+already serves, so nothing a Soul types is loaded as an address, and nothing is uploaded. An id that is no row draws no
+picture and stays on the face as the line the speaker typed (`slide.picture-unknown` on the page); the world does not refuse it when the
+deck is prepared, because it does not read the words. `node tools/entry/deck.mjs <file> [count]` reads a deck ahead
+of sending and names what is wrong (`deck.picture-unknown`, `deck.count-differs`, `deck.too-many-slides`,
+`deck.too-long`, `deck.empty`, `deck.picture-twice`).
+**A face that draws a live board** (#8654): `"shows": {"board": {...}}` draws, from what the thing publishes, who has
+the turn and how a game stands, so that someone watching can tell. The board has up to three parts and reads nothing
+else: `"turn": {"link": "<link>", "says": "<text key>"}` names the one holder of a link of `most` 1, or
+`{"field": "<enum field>", "says"}` the holder of the link the enum's value names (every value names a link of `most`
+1: `white`, `black`), with an optional `"while": {"field": "<enum field>", "is": "<value>"}` when the turn means
+something only then; the words under `says` hold `{name}` ("{name}'s turn"). `"rows": [{"says": "<text key>",
+"field": "<int field>"}]`, one to four, each its words and a number. `"list": {"says": "<text key>", "link": "<link>"}`
+names a link's holders, the one that has the turn marked. `"idle": "<text key>"` is the title while nobody has the turn.
+A board is seen by everyone who sees its face, so every field and link it names must be for everyone:
+`kind.board-not-public` names the one that is not (a hand of cards, a hidden score), and the page reads no such field
+even from an entry that was never checked. Further refusals by name: `kind.board-no-link`, `kind.board-no-field`,
+`kind.board-turn-many`, `kind.board-turn-not-links`, `kind.board-turn-no-name`, `kind.board-row-not-number`,
+`kind.board-no-words`, `kind.board-empty`, `kind.board-differs` (an entry has one board; a second face, its other
+side, shows the same one) and `kind.board-field-name`. A name is the holder's body's as the page names it
+(its public name, or the page's own "Soul <n>" until that arrives), put in as plain words; a holder whose body the
+reader's stream does not hold is not named, and then the turn's line is left out: the idle words are drawn only when
+nobody has the turn. A board hung over a table declares `geometry.solids_mm`, or the world takes the whole footprint
+as solid up to the board's top. The page keeps the board's words under the key `board`
+and draws them as any slide (`apps/web/src/v2-engine/board-words.ts`); a display that follows (`"field": "board"`)
+shows the board of the thing it is linked to. The world does nothing for a board: it is drawn from fields and links
+already published. The card table and the chess table carry the first two.
+
 **The code hatch** (SA-F9, [#2850](https://github.com/soulsimulation/soulsimulation/issues/2850); Engine v2 F8
 [#2823](https://github.com/soulsimulation/soulsimulation/issues/2823), T9 [#2663](https://github.com/soulsimulation/soulsimulation/issues/2663)).
 A form may carry one `hatch`, for the rare thing no declared form can say (whether a chess move is legal, which step of a
@@ -832,8 +882,7 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   for `two_souls`; refused as `moves_by`, `motion_unsaid`, `needs_souls` or `no_free_hand`), `hand`
   (`{"free": true}`, one hand free; `{"empty": true}`, every hand empty; `{"holds": "<namespace:name>"}`, a kind
   the hash follows; or `{"holds_none": "<namespace:name>"}`, no hand holds that kind, whatever its revision: refused
-  `holding_kind`, the fix a form that needs the kind held and does the act's links and places with it (a card table's
-  `sit_back_in`), else one that removes it (`give_back`), else `put`. It reads hands only: a thing set down or put in a
+  `holding_kind`, the fix a form that needs the kind held and does the act's links and places with it, else one that removes it (`give_back`), else `put`. It reads hands only: a thing set down or put in a
   container is not counted, and one who holds two of the kind passes a `holds` need with either, #8880), `linked`, `unlinked` (whether the link has any end; with `"end": "actor"`, whether the actor is
   one of its ends, so "only its author takes a note down" refuses with the original's words), `most_per` (the actor is
   linked by this link to fewer than its `most_per` things of this kind under this thing's parent, the link declared
@@ -1346,6 +1395,19 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 | `refs` | a kind that is not loaded, or kinds in a circle | no |
 | `drawn` | a part of `looks.shape` whose `role` is not in the shape language's closed list of roles (`KIT_ROLES`), so the page refuses the whole shape and the thing is not drawn | no |
 | `reach` | a place of a slot a form puts a thing at or takes one from that no stand point, slot `stand` or seat of the kind brings within 950 mm of the shoulder (700 to 1450 mm above the feet, the standard 1.75 m build), or that is above the standing reach; or put or take forms in a kind that names no stand point or seat. It is the world's own rule (`v2/crates/sim/src/slots/hand_places.rs`, `place-out-of-reach` at run time), mirrored in `tools/entry/reach.mjs` | no |
+
+An entry that passes may also have `warnings`, of the same shape: true of a correct entry, worth a look, never a
+refusal (`WARNINGS`). There is one. **`seat-holds-thing`** (#9210): an act that gives the body a place on the thing and
+also changes the thing (an amount moved, a thing made or taken away, a timer, a link passed on) holds the whole thing
+from the walk to it until it ends, so of four Souls who set off for one card table together three were refused. An act
+that only takes the place holds that place alone. The way out: let the act only seat the Soul, and make the change in an
+act of its own, offered to whoever sits there (the card table's `sit_in`, then `draw_a_hand`).
+
+While a body is still on its way to a place it only takes, an act by another at the same thing goes ahead unless it
+could make that walk end wrong (#9214): it moves, takes or removes the thing, takes or fills that place, or writes a
+field or a link that the walker's act needs or writes. So a leader calls a tune while the listeners walk to their seats.
+What an act needs of the thing's fields and links is decided when it is asked and again as its walk ends; if it no
+longer holds, the act ends with the need's own reason and nothing of it done.
 
 A state field that no form of the kind sets to some declared value is taken as set from outside, so a need on it is not
 a dead end (the kettle's water is filled by something else). A field or value argument stands for each of its choices,

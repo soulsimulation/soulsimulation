@@ -224,8 +224,11 @@ test('#8854: between two card tables no card is lost and neither can be emptied:
   // putting a hand down on the ground and picking it up are the body's own acts, not the table's
   const held = () => state.nodes.b1.hands as Record<string, string | null>;
   const loose = () => (state.nodes.room as unknown as { loose: string[] }).loose;
-  // one who holds a table hand sits in with it (#8880): it is never dealt a second
-  const sit = (t: string) => act(t, Object.values(held()).some((h) => h !== null) ? 'sit_back_in' : 'sit_in', { seat: 'south' });
+  // one who holds a table hand sits in with it (#8880): it draws no second
+  const sit = (t: string) => {
+    act(t, 'sit_in', { seat: 'south' });
+    if (Object.values(held()).every((h) => h === null)) act(t, 'draw_a_hand');
+  };
   for (let trip = 0; trip < 10; trip++) {
     sit('b');
     const side = Object.keys(held()).find((k) => held()[k])!, down = held()[side]!;
