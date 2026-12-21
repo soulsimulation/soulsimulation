@@ -1876,6 +1876,8 @@ type Out = (Vec<Reply>, Vec<u8>, Stamps);
 struct Tick {
     inputs: Option<Vec<u8>>,
     record: Option<Vec<u8>>,
+    /// Where the places bodies are held in are, for a tick whose record the view tier measures from bodies in (#9150).
+    placed: Option<Arc<crate::views::placed::PlacesAt>>,
     replies: Vec<Out>,
     started: Option<u64>,
     handed: Option<u64>,
@@ -2160,6 +2162,8 @@ struct Clock {
     served_from: String,
     /// The definitions at the root when [`Clock::define_activities`] last read them, by full name.
     defined_seen: Vec<String>,
+    /// Where the places bodies are held in are, as last told the view tier (#9150).
+    placed: crate::views::placed::Placed,
     /// The definitions and activity kinds to serve at the next tick, once their pins are defined.
     serve_again: Option<(Entries, Vec<replica::activity::ActivityKind>)>,
     /// #7320: the activity kinds the definitions at the root make, every revision's: one no longer made after an edit
@@ -10080,6 +10084,14 @@ impl Clock {
         let no_spot = self.bodies.as_mut().and_then(|b| b.no_spot.remove(&id));
         let said = said.or(no_spot.as_ref());
         let Some(o) = self.open.get(&id) else { return };
+        // #9110: a walk's end is when a crew's member that walked up to its part takes its hold there.
+        if self.walks.contains_key(&id) {
+            let body = o.body;
+            if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_ref()) {
+                e.walk_ended(self.replica.tree(), &b.runner.controller, body, now);
+            }
+        }
+        let Some(o) = self.open.get(&id) else { return };
         let how = match self.overdue.remove(&id) {
             true => Err(TIMED_OUT.to_owned()),
             false => how,
@@ -10539,6 +10551,19 @@ impl Clock {
             .as_mut()
             .map(Bodies::moved_and_poses)
             .unwrap_or_default();
+        // #9150: who hears is measured from where a body in a place is, which the log does not say.
+        let placed = crate::views::placed::measured(&self.effects).then(|| {
+            let engine = self.engine.as_ref();
+            let points = engine.map(Engine::slot_points);
+            let bodies = self.bodies.iter().flat_map(|b| b.runner.controller.ids());
+            self.placed.read(
+                self.replica.tree(),
+                bodies,
+                engine.map(Engine::place_entries).as_ref(),
+                points.as_deref(),
+                now,
+            )
+        });
         let record = (!self.rows.is_empty()
             || !self.effects.is_empty()
             || !moved.is_empty()
@@ -10667,6 +10692,7 @@ impl Clock {
             let _ = self.answers.send(Tick {
                 inputs,
                 record,
+                placed,
                 replies,
                 started: at[0],
                 handed,
@@ -11234,7 +11260,7 @@ fn answer_loop<S: Storage + 'static>(
                 }
             }
             if let (Some(v), Some(r)) = (&served, durable_part) {
-                v.record(r);
+                v.record_with(r, t.placed);
             }
             // The sync thread's copy takes the tick once it is on the disk, before its answers leave (C16).
             // As their stored bytes: the sync thread reads them back, off this thread (#5707).
@@ -12494,6 +12520,7 @@ pub fn start<S: Storage + 'static>(
         served_activities,
         served_from: String::new(),
         defined_seen,
+        placed: Default::default(),
         serve_again: None,
         defined_kinds,
         family_put: false,
@@ -12831,6 +12858,7 @@ pub fn start<S: Storage + 'static>(
                     let ran = Tick {
                         inputs: None,
                         record: None,
+                        placed: None,
                         replies: Vec::new(),
                         started: None,
                         handed: None,
@@ -14244,6 +14272,7 @@ mod tests {
         let tick = |to: Micros| Tick {
             inputs: None,
             record: Some(vec![1]),
+            placed: None,
             replies: Vec::new(),
             started: None,
             handed: None,

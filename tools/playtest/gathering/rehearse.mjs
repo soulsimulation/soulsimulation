@@ -408,10 +408,16 @@ export async function perform({ seats, viewer, onPart, log = () => {}, record = 
     const was = await Promise.all(others.map(own));
     await step('C interruption', interrupted, ['leave', ids.table], { note: 'leaves while holding the turn',
       check: async (_, settle) => { await settle(1200); const t = table(), now = t.links.find((l) => l.link === 'turn')?.who; return [{ name: 'turn passed', pass: !!now && now !== interrupted.name && !t.links.some((l) => l.link === 'player' && l.who === interrupted.name), detail: `turn ${now ?? 'nobody'}, players ${t.links.filter((l) => l.link === 'player').map((l) => l.who).join(', ')}` }, within('stood up by the table', interrupted.body, ids.table, 3)]; } });
-    const is = await Promise.all(others.map(own));
+    await step('C late guest', lena, ['join', ids.table], { note: 'the freed seat', check: seated(lena) });
+    // a client learns of another member's act when it next compares with the world (every 5 s): read once each player
+    // was told, or after 12 s. The late guest is already in the seat, so this wait does not give it more room.
+    let is = [];
+    for (const until = Date.now() + 12_000; ; await sleep(500)) {
+      is = await Promise.all(others.map(own));
+      if (Date.now() >= until || others.every((s, i) => s === lena || toldSince(was[i], is[i]).some((e) => e.what === 'your-turn' || / left;/.test(e.note ?? '')))) break;
+    }
     const finds = await Promise.all(others.map(async (s) => ((await s.cli('whatson')).souls ?? []).find((r) => r.placeId === ids.table)?.souls ?? null));
     observed.told = Object.fromEntries(others.map((s, i) => [s.name, { events: JSON.parse(namedText(JSON.stringify(toldSince(was[i], is[i])), names)), whatson: finds[i] }]));
-    await step('C late guest', lena, ['join', ids.table], { note: 'the freed seat', check: seated(lena) });
   }
   await play(3);
   await play(4);
