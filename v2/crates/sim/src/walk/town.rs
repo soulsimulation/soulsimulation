@@ -5619,8 +5619,14 @@ impl<'a> View<'a> {
         let start = Vec3::new(from[0], body.pose.position.y, from[1]);
         s.land(body, start).is_ok_and(|b| {
             [b.pose.position.x, b.pose.position.z] == from
-                && Controller::probe(s, &b, walk([to[0] - from[0], to[1] - from[1]]), 1_000_000, 0)
-                    .is_ok_and(|b| [b.pose.position.x, b.pose.position.z] == to)
+                && Controller::probe(
+                    s,
+                    &b,
+                    walk([to[0] - from[0], to[1] - from[1]]),
+                    1_000_000,
+                    0,
+                )
+                .is_ok_and(|b| [b.pose.position.x, b.pose.position.z] == to)
         })
     }
 
