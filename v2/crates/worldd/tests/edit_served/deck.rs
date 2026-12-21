@@ -966,7 +966,7 @@ impl Bay {
 }
 
 /// The numbers after `x=` and `z=` in a refusal's detail following `words`, mm.
-fn named_place(detail: &str, words: &str) -> (i64, i64) {
+pub(super) fn named_place(detail: &str, words: &str) -> (i64, i64) {
     let rest = detail.split(words).nth(1).expect("the words");
     let num = |key: &str| -> i64 {
         let t = rest.split(key).nth(1).expect("a number");

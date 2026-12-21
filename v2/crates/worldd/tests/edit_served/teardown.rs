@@ -243,11 +243,58 @@ impl Bay {
     }
 
     pub(super) fn serve(tag: &str, souls: u64) -> Bay {
-        Bay::serve_entries(tag, souls, |_| {})
+        Bay::serve_entries(tag, souls, &[], |_| {})
+    }
+
+    /// [`Bay::serve`], the world refusing a part that has no clear way into or out of its place (#8511,
+    /// `WORLDD_WAY_REFUSES`).
+    fn serve_refusing(tag: &str, souls: u64) -> Bay {
+        Bay::serve_entries(tag, souls, &[("WORLDD_WAY_REFUSES", "1")], |_| {})
+    }
+
+    /// What the world said it moved with no clear way since this was last asked (#8511, `worldd: no clear way`):
+    /// each as `in` or `out`, the part's name here, and what it passed through (a part's name here, else the world's
+    /// words), without the height.
+    fn unclear(&self) -> std::collections::BTreeSet<String> {
+        // The world writes its line before it answers the act; the reader's thread passes it on a moment later.
+        std::thread::sleep(Duration::from_millis(500));
+        let named: Vec<(String, &str)> = [
+            (self.frames[0], "frame-1"),
+            (self.frames[1], "frame-2"),
+            (self.low[0], "beam-low-l"),
+            (self.low[1], "beam-low-r"),
+            (self.high[0], "beam-high-l"),
+            (self.high[1], "beam-high-r"),
+            (self.joists[0], "j2"),
+            (self.joists[1], "j3"),
+            (self.joists[2], "j4"),
+            (self.sheets[0], "s1"),
+            (self.sheets[1], "s2"),
+            (self.flight, "flight"),
+        ]
+        .into_iter()
+        .map(|(id, name)| (show(id), name))
+        .collect();
+        self._s
+            .lines
+            .try_iter()
+            .filter_map(|l| l.strip_prefix("worldd: no clear way ").map(str::to_owned))
+            .map(|l| {
+                let l = l.split(", ").next().unwrap_or("").to_owned();
+                named
+                    .iter()
+                    .fold(l, |l, (id, name)| l.replace(id.as_str(), name))
+            })
+            .collect()
     }
 
     /// [`Bay::serve`], with `more` writing the test's own entries into the world's entries folder before it is seeded.
-    fn serve_entries(tag: &str, souls: u64, more: impl FnOnce(&Path)) -> Bay {
+    fn serve_entries(
+        tag: &str,
+        souls: u64,
+        envs: &[(&str, &str)],
+        more: impl FnOnce(&Path),
+    ) -> Bay {
         let d = scratch(tag);
         let (facts, slots) = bay_world(&d, false);
         more(&d.join("entries"));
@@ -264,7 +311,7 @@ impl Bay {
         // tick after the unseat's answer every run. On the wall clock the leave came as late as the machine's load
         // made it, the unseat's track had carried the part further by then, and where it was set down decided
         // whether the next beam's ends could be walked to (`walk.stopped-short`).
-        let s = serve_clocked(&w, &socket);
+        let s = serve_clocked_env(&w, &socket, envs);
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -711,10 +758,98 @@ fn teardown_2_each_sheet_unseated_and_let_go_from_clear_of_the_bay() {
     );
 }
 
+/// Stage 3. It also holds the list of parts this bay, built and taken down by its Souls' own commands, still moves
+/// with no clear way (#8511: the world says each, `worldd: no clear way`, and refuses each once such a part can be
+/// fed with its crew walking). A part that is not on the list fails here.
 #[test]
 fn teardown_3_each_two_by_four_unseated_and_carried_away() {
     let (mut k, _) = Bay::down_to("td3", 3);
     k.joists_off();
+    let got = k.unclear();
+    println!("no clear way: {got:#?}");
+    let want: std::collections::BTreeSet<String> =
+        UNCLEAR.iter().map(|l| (*l).to_owned()).collect();
+    assert_eq!(got, want, "the parts moved with no clear way");
+}
+
+/// [`teardown_3_each_two_by_four_unseated_and_carried_away`]'s list.
+const UNCLEAR: [&str; 0] = [];
+
+/// #8511, the world refusing a part with no clear way (`WORLDD_WAY_REFUSES=1`). A 2x4 lifted from the ground under
+/// its slot would go up through the two beams it is to rest on: the put is refused `part.way-blocked` naming the
+/// beam it would pass through and where it would be fed from, and the 2x4 stays in its crew's hands. Carried there
+/// and put again, it is fed over the near beam and seated. Its crew back under its ends, the unseat is refused the
+/// same way, naming the beam: it stays seated with both its joins, and the refusal's next step, the crew's leave, is
+/// answered.
+#[test]
+fn a_part_with_no_clear_way_is_refused_naming_what_it_would_pass_through_and_stays() {
+    let mut k = Bay::serve_refusing("td-way-refused", SOULS);
+    k.frame();
+    let (j, high) = (k.joists[0], k.high);
+    let c = k.crew_at(
+        (2, 3),
+        (1_082, JOISTS_Z[0]),
+        "Souls 3 and 4 to a 2x4's ends",
+    );
+    let got = k.act(2, "part:take", c, j);
+    k.ok(got, "a 2x4 taken");
+    let got = k.put(2, c, "j2", Some(&high));
+    refused_as(&got, "part.way-blocked", "a 2x4 put from under its slot");
+    assert!(
+        high.iter().any(|b| got
+            .detail
+            .contains(&format!("would pass through {} on its way in", show(*b)))),
+        "the refusal names the beam {high:?}: {got:?}"
+    );
+    assert_eq!(
+        where_is(&k.w, j).0,
+        Some(c),
+        "the 2x4 stays in its crew's hands"
+    );
+    let (fx, fz) = super::deck::named_place(&got.detail, "it would be fed with the crew's node at");
+    let (hx, hz) = (fx - testworld::SITE_X, fz - testworld::YARD_Z);
+    let (lead, last) = if hx < 0 { (2, 3) } else { (3, 2) };
+    let side = hx.signum();
+    k.walk(
+        &[
+            (lead, Bay::at(hx + side * 1_082, hz)),
+            (last, Bay::at(hx - side * 1_082, hz)),
+        ],
+        "the 2x4 carried to where it is fed from",
+    );
+    let got = k.put(2, c, "j2", Some(&high));
+    k.ok(got, "the 2x4 fed in");
+    k.leave(2, c);
+    k.leave(3, c);
+    assert_eq!(joints_at(&k.w, j), 2, "j2 rests on both 1.8 m beams");
+
+    let c = k.crew_at(
+        (2, 3),
+        (1_082, JOISTS_Z[0]),
+        "Souls 3 and 4 under the 2x4's ends",
+    );
+    let got = k.act(2, "part:unseat", c, j);
+    refused_as(
+        &got,
+        "part.way-blocked",
+        "the 2x4 unseated from under its ends",
+    );
+    assert!(
+        high.iter().any(|b| got
+            .detail
+            .contains(&format!("would pass through {} on its way out", show(*b)))),
+        "the refusal names the beam {high:?}: {got:?}"
+    );
+    assert!(
+        got.detail
+            .contains(&format!("next: carry leave {}", show(c))),
+        "the refusal's next step: {got:?}"
+    );
+    assert_eq!(where_is(&k.w, j).0, Some(k.bay), "the 2x4 stays seated");
+    assert_eq!(joints_at(&k.w, j), 2, "with both its joins");
+    k.leave(2, c);
+    k.leave(3, c);
+    assert_eq!(where_is(&k.w, j).0, Some(k.bay), "and after its crew left");
 }
 
 #[test]
@@ -1090,7 +1225,7 @@ fn take_apart_entry(entries: &Path) {
 #[test]
 #[ignore = "gap: #5453"]
 fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
-    let mut k = Bay::serve_entries("td5453", 5, take_apart_entry);
+    let mut k = Bay::serve_entries("td5453", 5, &[], take_apart_entry);
     k.frame();
     // The four members stand west of the bay, clear of its parts and piles; the opener behind them.
     let stations: Vec<(usize, Vec3)> = [-1_200, -400, 400, 1_200]

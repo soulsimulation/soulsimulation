@@ -1069,6 +1069,22 @@ fn along(a: Vec3, b: Vec3, step: i64) -> Vec<Vec3> {
 /// The name of a refusal for a way that is not clear. Written here and nowhere else in the engine's source but at the
 /// sites [`tests::a_blocked_way_is_named_in_one_place`] lists as still to be converted (#8717).
 pub const WAY_BLOCKED: &str = "part.way-blocked";
+/// Whether a part with no clear track into or out of its place is refused (#8511): on where the world is served
+/// with `WORLDD_WAY_REFUSES=1`, else off. A part that has a clear track always takes it (straight; up, across and
+/// down; held off its carriers' middle; fed). One that has none is refused `part.way-blocked` when this is on, naming
+/// what is in the way, and stays where it is; when it is off it moves straight, as before #8511, and the world says
+/// so each time ([`way_unclear`]). It goes on for good once a part can be fed out of its place, and one as wide as
+/// its supports are apart fed in, with its crew walking beside it.
+pub fn way_refuses() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("WORLDD_WAY_REFUSES").is_some_and(|v| v == "1"))
+}
+
+/// The world's line for a part moved with no clear track ([`way_refuses`] off): which way (`in` or `out`), the part,
+/// and what it passes through. Never silent: a served test holds the list of these.
+pub fn way_unclear(dir: &str, part: Id, words: &str) {
+    eprintln!("worldd: no clear way {dir}: {} {words}", show(part));
+}
 
 /// A refusal with what it was tested against, stated where it is made (#8717): the fact is never read back from the
 /// refusal's name or words.
@@ -3815,6 +3831,9 @@ impl Assembly {
         // A blocked straight way whose crew all stand (nobody walks beside the part) goes on the planned track
         // instead: up, across and down, every carrier reaching its grip at each turn.
         let mut planned = None;
+        // [`way_refuses`] off: the straight way's walks, kept for a part that cannot be fed either, and what a part
+        // that goes straight with no clear track passes through.
+        let (mut unswept, mut unclear) = (None, None);
         let straight = match (straight, feed.filter(|_| bay)) {
             (Ok(w), Some(feed)) => match (feed.straight)(&*tree, from, end) {
                 Ok(()) => Ok(w),
@@ -3829,7 +3848,15 @@ impl Assembly {
                             planned = Some((legs, r));
                             Ok(w)
                         }
-                        None if rests => Err(r),
+                        // A part that rests on others is fed when it can be (below); straight is what is left.
+                        None if rests => {
+                            unswept = Some(w);
+                            Err(r)
+                        }
+                        None if !way_refuses() => {
+                            unclear = Some(r);
+                            Ok(w)
+                        }
                         None => {
                             swept = Some(r);
                             Ok(w)
@@ -3851,6 +3878,10 @@ impl Assembly {
                         let w = f.walks.clone();
                         feeding = Some(f);
                         w
+                    }
+                    Err(_) if !way_refuses() && unswept.is_some() => {
+                        unclear = Some(r);
+                        unswept.take().unwrap_or_default()
                     }
                     Err(why) => {
                         // A straight set-in admitted from nearby keeps its own answer, as before the feed (the client
@@ -4023,6 +4054,9 @@ impl Assembly {
             .map_err(|r| next_put(r, activity, &target))?;
         if let Some(r) = swept {
             return Err(r);
+        }
+        if let Some(r) = &unclear {
+            way_unclear("in", part, &r.detail);
         }
         // #5528: the crew's own carriers hold the part and the set-in track is theirs: none counts as standing where
         // it goes. One that would end there is walked to its place beside the part (`places`, as a crew walk keeps

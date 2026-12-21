@@ -17,7 +17,9 @@
 //! The candidates, tried in this order, the first clear one taken:
 //! 1. straight from the place to the hands;
 //! 2. up by [`LIFT`] (or to the hands' height when that is higher), across level, then down;
-//! 3. down by [`LIFT`] (or to the hands' height when that is lower), across level, then up.
+//! 3. down by [`LIFT`] (or to the hands' height when that is lower), across level, then up;
+//! 4. straight to where its carriers hold it off their middle ([`Ask::held`]: over or under its place, as a take
+//!    holds a part it lifts straight up), when the caller gives that.
 //!
 //! A track whose level leg is longer than a standing carrier's reach is not found here: its crew walks with the part,
 //! which is a fed set-in run the other way (worldd's `assembly::fed`).
@@ -48,8 +50,18 @@ pub struct Ask<'a> {
     pub place: Pose,
     /// The carry's node with the part in its crew's hands.
     pub hands: Pose,
+    /// The carry's node with the part held off its carriers' middle, when they may hold it so: tried last.
+    pub held: Option<Pose>,
     /// Whether every carrier reaches its grip with the node there.
     pub reach: &'a dyn Fn(Pose) -> Result<(), Refusal>,
+}
+
+/// A planned track: the poses the node goes through after the place, and whether the last is [`Ask::held`] (the part
+/// held off its carriers' middle) and not [`Ask::hands`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Way {
+    pub legs: Vec<Pose>,
+    pub held: bool,
 }
 
 /// Why no track was found: the box of `fixed` the straight way meets and where the node is then, and the first reach
@@ -143,9 +155,8 @@ pub fn straight(
     meets(fixed, load, floor, place, hands, &mut passed)
 }
 
-/// The track of a part leaving its place ([`Ask`]): the poses its node goes through after `place`, the last one
-/// `hands`. Else what blocked it; nothing is changed either way.
-pub fn out(ask: &Ask) -> Result<Vec<Pose>, Blocked> {
+/// The track of a part leaving its place ([`Ask`], [`Way`]). Else what blocked it; nothing is changed either way.
+pub fn out(ask: &Ask) -> Result<Way, Box<Blocked>> {
     let (place, hands) = (ask.place, ask.hands);
     let level = |y: i64| {
         [
@@ -155,11 +166,12 @@ pub fn out(ask: &Ask) -> Result<Vec<Pose>, Blocked> {
     };
     let over = level((place.0.y + LIFT).max(hands.0.y));
     let under = level((place.0.y - LIFT).min(hands.0.y));
-    let candidates = [
-        vec![hands],
-        vec![over[0], over[1], hands],
-        vec![under[0], under[1], hands],
+    let mut candidates = vec![
+        (vec![hands], false),
+        (vec![over[0], over[1], hands], false),
+        (vec![under[0], under[1], hands], false),
     ];
+    candidates.extend(ask.held.map(|held| (vec![held], true)));
     let mut blocked = Blocked {
         met: None,
         reach: None,
@@ -169,10 +181,10 @@ pub fn out(ask: &Ask) -> Result<Vec<Pose>, Blocked> {
         Ok(k) => k,
         Err(r) => {
             blocked.pose = Some(r);
-            return Err(blocked);
+            return Err(Box::new(blocked));
         }
     };
-    'next: for mut legs in candidates {
+    'next: for (mut legs, held) in candidates {
         legs.dedup();
         if legs.first() == Some(&place) {
             legs.remove(0);
@@ -201,15 +213,15 @@ pub fn out(ask: &Ask) -> Result<Vec<Pose>, Blocked> {
                 continue 'next;
             }
         }
-        return Ok(legs);
+        return Ok(Way { legs, held });
     }
-    Err(blocked)
+    Err(Box::new(blocked))
 }
 
 /// The track of a part going into its place: [`out`]'s the other way round, the poses its node goes through after
-/// `hands`, the last one `place`.
-pub fn into(ask: &Ask) -> Result<Vec<Pose>, Blocked> {
-    let mut legs = out(ask)?;
+/// `hands`, the last one `place`. A part goes in from where its carry has it: [`Ask::held`] is not read.
+pub fn into(ask: &Ask) -> Result<Vec<Pose>, Box<Blocked>> {
+    let mut legs = out(&Ask { held: None, ..*ask })?.legs;
     legs.pop();
     legs.reverse();
     legs.push(ask.place);
@@ -267,8 +279,13 @@ mod tests {
             floor: FLOOR,
             place,
             hands,
+            held: None,
             reach,
         }
+    }
+
+    fn legs(ask: &Ask) -> Result<Vec<Pose>, Box<Blocked>> {
+        out(ask).map(|w| w.legs)
     }
 
     const ANY: &dyn Fn(Pose) -> Result<(), Refusal> = &|_| Ok(());
@@ -279,7 +296,7 @@ mod tests {
         let f = fixed(&[]);
         let l = board();
         let (place, hands) = (at(0, 1_910_000, 0), at(0, HEIGHT, 0));
-        assert_eq!(out(&ask(&f, &l, place, hands, ANY)), Ok(vec![hands]));
+        assert_eq!(legs(&ask(&f, &l, place, hands, ANY)), Ok(vec![hands]));
         assert_eq!(into(&ask(&f, &l, place, hands, ANY)), Ok(vec![place]));
     }
 
@@ -295,7 +312,7 @@ mod tests {
         let (place, hands) = (at(0, 1_910_000, 0), at(0, HEIGHT, 1_300_000));
         let met = straight(&f, &l, FLOOR, place, hands).unwrap();
         assert!(met.is_some(), "the straight way meets a rail");
-        let legs = out(&ask(&f, &l, place, hands, ANY)).unwrap();
+        let legs = legs(&ask(&f, &l, place, hands, ANY)).unwrap();
         assert_eq!(
             legs,
             vec![at(0, 1_930_000, 0), at(0, 1_930_000, 1_300_000), hands],
@@ -352,7 +369,7 @@ mod tests {
         let l = board();
         let (place, hands) = (at(0, 1_910_000, 0), at(0, HEIGHT, 0));
         assert_eq!(seated_in(&f, &l, FLOOR, place).unwrap(), vec![0]);
-        assert_eq!(out(&ask(&f, &l, place, hands, ANY)), Ok(vec![hands]));
+        assert_eq!(legs(&ask(&f, &l, place, hands, ANY)), Ok(vec![hands]));
         let f = fixed(&[post, rail(0, [1_400_000, 1_500_000])]);
         let b = out(&ask(&f, &l, place, hands, ANY)).unwrap_err();
         assert_eq!(b.met.map(|m| m.0), Some(1), "the box below, not the post");
@@ -366,6 +383,36 @@ mod tests {
         assert!(passed.is_empty(), "clear of the post");
         let back = meets(&f, &l, FLOOR, aside, place, &mut passed).unwrap();
         assert_eq!(back.map(|m| m.0), Some(0));
+    }
+
+    #[test]
+    fn a_part_whose_way_to_its_carriers_middle_is_blocked_is_held_off_it_straight_below_its_place()
+    {
+        // The crew's middle is 0.3 m to the side, where a post stands in the part's heights as carried; straight
+        // down from its place nothing is in the way, and every carrier reaches it there.
+        let post = (
+            [
+                [300_000, 500_000],
+                [300_000, 400_000],
+                [-300_000, 400_000],
+                [-300_000, 500_000],
+            ],
+            [0, 1_950_000],
+        );
+        let f = fixed(&[post]);
+        let l = board();
+        let (place, hands) = (at(0, 1_910_000, 0), at(0, HEIGHT, 300_000));
+        let below = at(0, HEIGHT, 0);
+        let mut a = ask(&f, &l, place, hands, ANY);
+        assert!(out(&a).is_err(), "no way to their middle");
+        a.held = Some(below);
+        assert_eq!(
+            out(&a),
+            Ok(Way {
+                legs: vec![below],
+                held: true
+            })
+        );
     }
 
     #[test]
@@ -403,7 +450,7 @@ mod tests {
         ]);
         let (place, hands) = (at(0, 2_402_000, 0), at(0, HEIGHT, 1_700_000));
         assert!(straight(&f, &cloth, FLOOR, place, hands).unwrap().is_some());
-        let legs = out(&ask(&f, &cloth, place, hands, ANY)).unwrap();
+        let legs = legs(&ask(&f, &cloth, place, hands, ANY)).unwrap();
         assert_eq!(legs.len(), 3);
         assert_eq!(legs[0].0.y, 2_422_000);
     }
