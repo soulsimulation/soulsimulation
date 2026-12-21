@@ -207,6 +207,27 @@ test('#9142: the row of two storeys stands on the 6.1 m frame: storey 1 as the o
   assert.ok(e.slots.beam_1_upper_l.at_mm[1] - top >= 1800);
   const grip = Math.max(...Object.values(sheet.points).filter(p => p.role === 'grip').map(p => p.at_mm[1]));
   assert.ok(e.slots.sheet_1_1_upper.at_mm[1] + grip - top <= 2060);
+  // and so are the upper beams' and joists' grips, put in from the first deck
+  for (const [place, kind] of [['beam_1_upper_l', 'mars:deck_beam'], ['joist_1_1_upper', 'mars:two_by_four']]) {
+    const up = Math.max(...Object.values(kinds.get(kind).points).filter(p => p.role === 'grip').map(p => p.at_mm[1]));
+    assert.ok(e.slots[place].at_mm[1] + up - top <= 2060, place);
+  }
+  // Not shown by any served world yet: every part of storey 2 first has to get from the ground onto the first deck by a
+  // hand-up (#9131). The plan has no stair, and nobody carries a part up a ladder.
+  // The ladder to the second deck is on the frame's front face only, and the end frames have it outward: frame 1 stands
+  // a half turn round. Each join that names two points names two that meet, the turned frame's included.
+  assert.deepEqual([e.slots.frame_1.turn_mdeg, e.slots.frame_2.turn_mdeg, e.slots.frame_3.turn_mdeg], [180000, undefined, undefined]);
+  const tall = kinds.get('mars:rack_upright_6m');
+  assert.deepEqual(tall.geometry.ladders.map(l => [l.face, l.top_mm]), [['back', 1800], ['front', 1800], ['front', 3840]]);
+  const at = (s, pt) => { const c = (s.turn_mdeg ?? 0) === 180000 ? -1 : 1; return [s.at_mm[0] + c * pt.at_mm[0], s.at_mm[1] + pt.at_mm[1], s.at_mm[2] + c * pt.at_mm[2]]; };
+  let pairs = 0;
+  for (const [n, s] of Object.entries(e.slots)) for (const j of s.joins ?? []) {
+    if (!j.own || !j.its) continue;
+    const a = at(s, kinds.get(s.kinds[0]).points[j.own]), b = at(e.slots[j.to], tall.points[j.its]);
+    assert.ok(a.every((v, i) => Math.abs(v - b[i]) <= 100), `${n} ${j.own} -> ${j.to} ${j.its}: ${a} vs ${b}`);
+    pairs++;
+  }
+  assert.equal(pairs, 24);
   assert.throws(() => P.deckRow({bays: 2, storeys: 2, stair: {bay: 1, side: 'l'}, kinds}), /no stair/);
   assert.throws(() => P.deckRow({bays: 2, storeys: 3, kinds}), /storeys is 1 or 2/);
 });

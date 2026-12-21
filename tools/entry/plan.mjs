@@ -74,7 +74,10 @@ function buildChild(kinds) {
  *  With `storeys` 2 the frames are the tall kind and each bay gets a second deck on the frame's fourth beam level: its
  *  two high beams, joists and sheets, every one after all of storey 1 (the upper sheets are laid from the deck below).
  *  It gets no low beam there: storey 1's two levels brace the frame, and a beam half a metre over the first deck would
- *  cross the floor the upper sheets' carriers stand on. */
+ *  cross the floor the upper sheets' carriers stand on. The tall frame's ladder to the second deck is on its front
+ *  face only, since it starts at the ground and a deck beside that face would lie across it: the first frame stands a
+ *  half turn round, so the row's two end frames have it on their outer faces (the frames between have it through a
+ *  deck; nobody is sent up those). */
 export function deckRow({bays, storeys = 1, deckMm = 1800, stair = storeys === 1 ? {bay: 1, side: 'l'} : null, joined = false,
   kind = joined ? undefined : `mars:deck_row_${bays}${storeys === 1 ? '' : `_storey_${storeys}`}`, kinds = libraryKinds()}) {
   if (!(Number.isSafeInteger(bays) && bays >= 1)) fail('bays is a whole number from 1');
@@ -101,20 +104,24 @@ export function deckRow({bays, storeys = 1, deckMm = 1800, stair = storeys === 1
   const joistY = deckMm + beam.entry.geometry.bounds_mm[1], sheetY = joistY + joist.entry.geometry.bounds_mm[1];
   const z0 = -bays * BAY.length / 2, frameZ = i => z0 + (i - 1) * BAY.length, mid = b => frameZ(b) + BAY.length / 2;
   const slots = {};
+  // the frame before a bay, as that bay's beams meet it: frame 1 of two storeys stands a half turn round, so the face
+  // toward the bay is its back and its left post is on the row's right
+  const turned = i => storeys === 2 && i === 1;
+  const before = (i, side, y) => turned(i) ? seat(frame, 'back', side === 'l' ? 'r' : 'l', y) : seat(frame, 'front', side, y);
   const place = (name, part, at_mm, extra = {}) => { slots[name] = {admits: 'thing', kinds: [part.kind], most: 1, at_mm, ...extra}; };
   // The middle frame lies toward -z before its near neighbour stands. Each loose frame is
   // brought to its foot when called for, not laid among all the other frames at the start.
   // Brace bay 1 before the last frame arrives, freeing its holders for the next bay.
   if (bays === 2) {
-    for (const i of [2, 1]) place(`frame_${i}`, frame, [0, 0, frameZ(i)]);
+    for (const i of [2, 1]) place(`frame_${i}`, frame, [0, 0, frameZ(i)], turned(i) ? {turn_mdeg: 180000} : {});
   } else {
-    for (let i = 1; i <= bays + 1; i++) place(`frame_${i}`, frame, [0, 0, frameZ(i)]);
+    for (let i = 1; i <= bays + 1; i++) place(`frame_${i}`, frame, [0, 0, frameZ(i)], turned(i) ? {turn_mdeg: 180000} : {});
   }
   for (let b = 1; b <= bays; b++) {
     if (bays === 2 && b === 2) place('frame_3', frame, [0, 0, frameZ(3)]);
     for (const [level, y] of [['low', low], ['high', deckMm]]) for (const side of ['l', 'r']) {
       place(`beam_${b}_${level}_${side}`, beam, [side === 'l' ? -BAY.side : BAY.side, y, mid(b)], {joins: [
-        {to: `frame_${b}`, own: ends[-1], its: seat(frame, 'front', side, y)},
+        {to: `frame_${b}`, own: ends[-1], its: before(b, side, y)},
         {to: `frame_${b + 1}`, own: ends[1], its: seat(frame, 'back', side, y)},
       ]});
     }
@@ -129,7 +136,7 @@ export function deckRow({bays, storeys = 1, deckMm = 1800, stair = storeys === 1
     const upper = levels[3], rise = upper - deckMm;
     for (let b = 1; b <= bays; b++) for (const side of ['l', 'r']) {
       place(`beam_${b}_upper_${side}`, beam, [side === 'l' ? -BAY.side : BAY.side, upper, mid(b)], {joins: [
-        {to: `frame_${b}`, own: ends[-1], its: seat(frame, 'front', side, upper)},
+        {to: `frame_${b}`, own: ends[-1], its: before(b, side, upper)},
         {to: `frame_${b + 1}`, own: ends[1], its: seat(frame, 'back', side, upper)},
       ]});
     }

@@ -10,7 +10,7 @@
     "none",
     "front_back"
    ],
-   "default": "front_back",
+   "default": "none",
    "audience": {
     "rule": "everyone"
    }
@@ -226,14 +226,6 @@
     "at_mm": -286,
     "bottom_mm": 0,
     "top_mm": 1800,
-    "width_mm": 520,
-    "run_mm": 330
-   },
-   {
-    "face": "back",
-    "at_mm": 286,
-    "bottom_mm": 0,
-    "top_mm": 3840,
     "width_mm": 520,
     "run_mm": 330
    },
