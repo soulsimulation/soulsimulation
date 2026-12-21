@@ -643,8 +643,8 @@ impl Engine {
             return Ok(vec![]);
         }
         let mut clear = None;
-        for i in 0..free.len() {
-            let id = free[i].body;
+        for (i, member) in free.iter().enumerate() {
+            let id = member.body;
             let radius = class_radius(c, id);
             // One already on its way off goes on until its whole body is clear.
             let room = match walking.contains(&(parent, id)) {
