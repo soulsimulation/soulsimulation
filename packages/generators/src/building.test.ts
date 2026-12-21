@@ -349,3 +349,18 @@ test('stair-clear (#8883): a medium body keeps its room along each flight and be
   assert.equal(flights, 14);
   assert.equal(before, 14, 'the revision before leaves a medium body no room on any of them');
 });
+
+test('stair-foot (#9188): a planned flight leaves 0.94 m at its foot, from its foot end alone; a short room keeps its flight', () => {
+  const plan = (w: number, at: number) => ({ size: [w, 8], floors: [{ rooms: [{ id: 'hall', rect: [0, 0, w, 8] }] }, { rooms: [{ id: 'landing', rect: [0, 0, w, 8] }] }], stairs: [{ from: 0, to: 1, room: 'hall', wall: 'n', at }] });
+  const made = (w: number, at: number, stairFoot?: number) => buildingLayout({ w, d: 8, floors: 2, floorHeight: 2.8, plan: plan(w, at) }, stairFoot ? { stairFoot } : {});
+  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is ${b}`);
+  const foot = (L: ReturnType<typeof made>) => L.stairs[0].rect![0] + L.W / 2 - L.t;
+  const old = made(9, 0), now = made(9, 0, 0.94);
+  near(foot(old), 0.9); near(foot(now), 0.94);
+  const [a, b] = [old.stairs[0], now.stairs[0]];
+  assert.deepEqual(b.rect!.slice(1), a.rect!.slice(1), 'its top and its band stay');
+  assert.deepEqual([b.risers, b.width, b.y0, b.y1], [a.risers, a.width, a.y0, a.y1]);
+  assert.deepEqual([now.walls, now.openings, now.rooms], [old.walls, old.openings, old.rooms]);
+  // room to spare at the foot, and a room too short for a legal tread: as they were
+  for (const [w, at] of [[14, 1], [4, 0]]) assert.deepEqual(made(w, at, 0.94).stairs, made(w, at).stairs, `${w} m room`);
+});
