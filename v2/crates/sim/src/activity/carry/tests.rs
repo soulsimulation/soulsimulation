@@ -4210,6 +4210,13 @@ mod on_its_own_floor {
                     &fixed,
                     |_| BTreeSet::new(),
                     |q, band| {
+                        // The higher path also probes rests on the barrier.
+                        // Only a rest fully across on the floor is our goal.
+                        let x = q[0][0].midpoint(q[2][0]);
+                        if (280_000..300_000).contains(&x) {
+                            assert_eq!(band[0], UP + 450_000);
+                            return false;
+                        }
                         assert_eq!(band[0], UP);
                         q.iter().all(|p| p[0] > 300_000)
                     },
