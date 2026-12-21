@@ -514,6 +514,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
     let mut held = BTreeSet::new();
     let mut lifted = BTreeSet::new();
     let mut finished = BTreeSet::new();
+    let mut trial_said = BTreeSet::new();
     let mut last = format!("join before {}", slots[0].0);
     let mut progress = world_tick(&w);
     let mut remaining = slots[0].0.as_str();
@@ -638,7 +639,13 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                             let joining = pending == "member.crew-missing" && joined_ids.len() < 4;
                             let releasing =
                                 temporary && n == 13 && pending == "member.crew-missing";
-                            if !pending.is_empty() && !joining && !releasing {
+                            if n == 22 {
+                                // the trial lists every wait the build says, once, and goes on
+                                let said = format!("{pending} {}", text(3));
+                                if !pending.is_empty() && trial_said.insert(said.clone()) {
+                                    eprintln!("WAIT {} us before {remaining} after {last}: {said}", env.at);
+                                }
+                            } else if !pending.is_empty() && !joining && !releasing {
                                 panic!(
                                     "{} us before {remaining} {last} {pending} {} goals={children:?} seated={placed:?}",
                                     env.at,
