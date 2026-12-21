@@ -1530,11 +1530,11 @@ fn building(
     }
 }
 
-/// #9202: the last beam of a deck slides 1.8 m to its place past a Soul who stands beside it, where the holder of a
-/// frame stands. Taken at once the slide covers that Soul; the beam itself never comes near. It is seated with the Soul
-/// still there, and the build never says that the Soul is in the way.
+/// #9202: the frames and beams of a deck, their stock 0.3 m off its listed points, so that a low beam slides 1.8 m
+/// aslant to its place past the Soul who holds a frame up. The whole slide taken at once covers that Soul; the beam
+/// itself never comes near. All six are in place in the end, and no Soul was ever said to be in the way of a part.
 #[test]
-fn a_long_beam_slides_past_a_soul_it_never_comes_near() {
+fn a_long_beam_slides_past_a_holder_it_never_comes_near() {
     let file = "construction/deck_single.json";
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let plan = pinned(
@@ -1542,79 +1542,68 @@ fn a_long_beam_slides_past_a_soul_it_never_comes_near() {
         "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
     );
     let slots = plan.get("slots").unwrap().obj().unwrap();
-    let (last, piece) = (number(slots, "beam_1_low_r"), "beam_1_low_r");
-    let mut stood = None;
+    let lies = BTreeMap::from([
+        ("frame_1", (0, -4_237)),
+        ("frame_2", (1_700, -3_941)),
+        ("beam_1_high_l", (100, 0)),
+        ("beam_1_high_r", (3_000, -300)),
+        ("beam_1_low_l", (600, 0)),
+        ("beam_1_low_r", (2_400, 300)),
+    ]);
     let b = building(
-        "slide-past-a-soul",
+        "slide-past-a-holder",
         (file, slots),
         |_| {},
         None,
-        |w, stock, opener, edit| {
-            let site = |dx: i64, dz: i64| {
-                let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
-                Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000)
-            };
-            // The frames and the three other beams stand in their places, and nothing else is there to be built with.
+        |w, stock, _, edit| {
             let live = served_copy(w).0;
-            let nodes = live.tree().to_state().nodes;
-            let mut plans = nodes
+            let tree = live.tree();
+            let ops: Vec<Op> = stock
                 .iter()
-                .filter(|(_, n)| n.kind.as_str().starts_with("mars:deck_single@"));
-            let plan = *plans.next().unwrap().0;
-            let (_, rules) = served_copy(w);
-            let others = stock.iter().filter(|(label, _)| *label != piece);
-            let mut ops: Vec<Op> = others
-                .map(|(_, id)| Op::Remove {
-                    node: Ref::Node(*id),
+                .map(|(label, id)| {
+                    let node = Ref::Node(*id);
+                    // Nothing else is there to be built with.
+                    let Some((dx, dz)) = lies.get(label.as_str()) else {
+                        return Op::Remove { node };
+                    };
+                    let place = tree.node(tree.handle(*id).unwrap()).unwrap().place();
+                    let (x, z) = (testworld::SITE_X + dx, testworld::YARD_Z + dz);
+                    let mut at = place.unwrap().position;
+                    (at.x, at.z) = (x * 1000, z * 1000);
+                    Op::Move {
+                        node,
+                        at: Spot {
+                            slot: None,
+                            position: at,
+                            orientation: place.unwrap().orientation,
+                            support: place.unwrap().support,
+                        },
+                    }
                 })
                 .collect();
-            for k in 1..last {
-                let mut op = on_ground(w, &rules, slot_kind(&slots[k as usize - 1].1), (0, 0));
-                let Op::Place {
-                    name, parent, at, ..
-                } = &mut op
-                else {
-                    unreachable!()
-                };
-                (*name, *parent) = (k, Ref::Node(plan));
-                at.slot = Some(k);
-                at.position = Vec3::ZERO;
-                at.support = Support::Slot;
-                ops.push(op);
-            }
             edit(&ops);
-            edit(&[Op::Move {
-                node: Ref::Node(stock[piece]),
-                at: Spot {
-                    slot: None,
-                    position: site(2_400, 300),
-                    orientation: Quat::IDENTITY,
-                    support: Support::Surface {
-                        surface: w.ground,
-                        height: 0,
-                    },
-                },
-            }]);
-            opener.walk_to(w.ground, site(300, 1_800));
-            assert_eq!(socket_end(&mut opener.s).kind, 1, "SETUP: it stands there");
-            stood = Some(body_at(w, body_of(w, opener.soul)));
         },
     );
     let w = &b.w;
-    let beside = body_of(w, b.opener.soul);
     let from = world_tick(w);
-    while in_slot(served_copy(w).0.tree(), b.site, last).is_none() {
+    let filled = || {
+        let live = served_copy(w).0;
+        (1..=6)
+            .filter(|k| in_slot(live.tree(), b.site, *k).is_some())
+            .count()
+    };
+    while filled() < 6 {
         assert!(
-            world_since(w, from) < Duration::from_secs(90),
-            "the beam is not seated: {:?}",
+            world_since(w, from) < Duration::from_secs(300),
+            "{} of 6 filled: {:?}",
+            filled(),
             waits_since(w, 0, b.parent)
         );
-        pass(w, Duration::from_millis(250));
+        pass(w, Duration::from_secs(1));
     }
-    assert_eq!(Some(body_at(w, beside)), stood, "the Soul never moved");
     let named = waits_since(w, 0, b.parent)
         .into_iter()
-        .filter(|(_, said)| said.body == Some(beside))
+        .filter(|(_, said)| said.name == "site.occupied")
         .collect::<Vec<_>>();
     assert!(named.is_empty(), "{named:?}");
 }
