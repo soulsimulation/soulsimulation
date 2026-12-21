@@ -1274,7 +1274,8 @@ fn i9166_what_is_left_on_a_ride_while_the_world_catches_up_stays_on_its_seat() {
         .map(|s| s * S)
         .find(|s| {
             let at = answers::now() + s;
-            left(&runs["cable_car"][&1].1, at).is_some_and(|(k, w)| k == 0 && (60..120).contains(&w))
+            left(&runs["cable_car"][&1].1, at)
+                .is_some_and(|(k, w)| k == 0 && (60..120).contains(&w))
                 && left(&runs["big_wheel"][&1].1, at).is_some_and(|(_, w)| (80..120).contains(&w))
         })
         .expect("a moment when both stand");
@@ -1296,12 +1297,13 @@ fn i9166_what_is_left_on_a_ride_while_the_world_catches_up_stays_on_its_seat() {
             })
         })
         .map(|t| t.join().expect("aboard"));
-    let run = |(_, body, name, ride, _): &(Client, Id, &str, Id, Id)| {
+    let seat = |(_, body, name, ride, _): &(Client, Id, &str, Id, Id)| {
         let (on, slot, ..) = last_rows(&dir)[body];
         assert_eq!(on, *ride, "aboard the {name}");
-        &runs[name][&slot.expect("in a seat")]
+        slot.expect("in a seat")
     };
-    let ((ring, turns), (_, line)) = (run(&wheel), run(&cable));
+    let (ring, turns) = &runs["big_wheel"][&seat(&wheel)];
+    let (_, line) = &runs["cable_car"][&seat(&cable)];
     // Off its platform: between stops, or standing aloft.
     let away = |at: i64| {
         left(turns, at).is_none_or(|(k, _)| ring.stations[k].at.y > 3_000_000)
@@ -1341,7 +1343,10 @@ fn i9166_what_is_left_on_a_ride_while_the_world_catches_up_stays_on_its_seat() {
         for (name, ride, bowl) in &gone {
             let put = last_put(&dir, *bowl);
             if put.is_none_or(|(on, _)| on != *ride) {
-                faults.insert(*name, format!("{name}: the bowl at {put:?}, not on its seat"));
+                faults.insert(
+                    *name,
+                    format!("{name}: the bowl at {put:?}, not on its seat"),
+                );
             }
         }
         std::thread::sleep(Duration::from_millis(100));
