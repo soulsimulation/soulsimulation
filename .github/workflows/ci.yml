@@ -28,9 +28,4 @@ jobs:
             echo "== $1 list"; run --ignored r2_eden_list
             echo "== $1 cost"; run --ignored eden_judging_cost | grep -E '^eden|panicked|^test result'
           }
-          cp "$P" /tmp/branch.rs
           go branch
-          git show 20c5d3b7dd4a6b250b70b8a83ffef9be148f815b:v2/$P > "$P"
-          go main
-          cp /tmp/branch.rs "$P"
-          echo "== branch cost again"; run --ignored eden_judging_cost | grep -E '^eden|panicked|^test result'
