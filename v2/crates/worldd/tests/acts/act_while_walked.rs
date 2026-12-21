@@ -23,7 +23,7 @@ fn linked(r: &Replica, thing: Id, ty: &str, n: usize) -> usize {
         .count()
 }
 
-/// The names of the thing's fields as its log has them: field `n` of `thing`.
+/// Field `n` of `thing`, by its number.
 fn field(r: &Replica, thing: Id, n: u64) -> Option<Value> {
     let t = r.tree();
     let node = t.handle(thing).and_then(|h| t.node(h))?;
@@ -189,5 +189,34 @@ fn i9214_a_need_that_no_longer_holds_on_arrival_ends_the_act_with_nothing_done()
     let near = |r: &Replica| r.tree().links_at(member(1)).len();
     assert_eq!(near(&r), 0, "it holds nothing");
     g.ok(1, "test:sit_in", 200);
+    g.world.stop();
+}
+
+/// Two who come to listen in one tick are each given a chair of their own: a seat of another thing that a Soul is on its
+/// way to is not free, as one of the thing's own is not.
+#[test]
+fn i9214_two_listeners_sent_in_one_tick_get_two_chairs() {
+    let t = table_at();
+    let starts = vec![
+        Vec3::new(t.x, 0, t.z - 12_000_000),
+        Vec3::new(t.x + 1_500_000, 0, t.z - 12_000_000),
+    ];
+    let mut g = Game::band(starts);
+    let sent = (0..2)
+        .map(|k| (k, "test:join_listener", Some(band()), BTreeMap::new()))
+        .collect();
+    let a = g.all_said(sent, 600);
+    println!("#9214 two in one tick: {a:?}");
+    assert!(a.iter().all(Result::is_ok), "none refused: {a:?}");
+    let r = g.now();
+    let chair = |k: usize| {
+        let t = r.tree();
+        let body = t.handle(member(k)).and_then(|h| t.node(h));
+        let body = body.expect("the body");
+        (body.parent(), body.slot())
+    };
+    assert!(seated(&r, member(0)) && seated(&r, member(1)), "both sit");
+    assert_ne!(chair(0), chair(1), "each its own");
+    assert_eq!(linked(&r, band(), ":listener", 2), 2, "both listen");
     g.world.stop();
 }
