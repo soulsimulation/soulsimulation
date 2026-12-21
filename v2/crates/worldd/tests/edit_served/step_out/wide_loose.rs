@@ -12,9 +12,17 @@ const BEYOND: i64 = 350_000;
 const TABLETOP: &str = r#"{"format": "souls-entry/1", "kind": "yard:tabletop", "owner": "thing",
   "state": {"hold_crew": {"n": 28, "type": "int", "unit": "count", "default": 1, "audience": {"rule": "everyone"}},
             "carry_crew": {"n": 29, "type": "int", "unit": "count", "default": 2, "audience": {"rule": "everyone"}}},
-  "points": {"grip_l": {"role": "grip", "at_mm": [-1000, 30, 0]}, "grip_r": {"role": "grip", "at_mm": [1000, 30, 0]}},
+  "points": {"grip_l": {"role": "grip", "at_mm": [-1000, 30, 0]}, "grip_r": {"role": "grip", "at_mm": [1000, 30, 0]},
+             "seat_l": {"role": "joint", "connector": "vase_seat", "mates": "vase_foot", "at_mm": [0, 60, 0], "yaw_mdeg": 0}},
   "geometry": {"bounds_mm": [2000, 60, 900], "solids_mm": [[0, 0, 1000, 450, 0, 0, 60]]},
   "children": {"crew": {"kind": "mars:carry_activity", "most": 2}},
+  "motion": {"how": "two_hands"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// What is joined to a tabletop, whose link names it, so the tabletop is a part a crew may take.
+const VASE: &str = r#"{"format": "souls-entry/1", "kind": "yard:vase", "owner": "thing",
+  "links": {"joint": {"n": 1, "from": "yard:tabletop", "most": 1, "most_per": 1, "audience": {"rule": "everyone"}}},
+  "points": {"foot": {"role": "joint", "connector": "vase_foot", "mates": "vase_seat", "at_mm": [0, 0, 0], "yaw_mdeg": 0}},
+  "geometry": {"bounds_mm": [100, 200, 100]},
   "motion": {"how": "two_hands"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
 /// A part laid down loose: its kind, and half its outline along and across its crew's line, µm.
@@ -32,6 +40,7 @@ fn holding(tag: &str, part: Wide, worn: [Option<&str>; 2], block: Option<i64>) -
         tag,
         &|d| {
             std::fs::write(d.join("yard_tabletop.json"), TABLETOP).unwrap();
+            std::fs::write(d.join("yard_vase.json"), VASE).unwrap();
             std::fs::write(d.join("yard_block.json"), BLOCK).unwrap();
         },
         &mut |edit, y| {
