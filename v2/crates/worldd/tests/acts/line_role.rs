@@ -114,6 +114,30 @@ fn sit_in(g: &mut Game, k: usize, ticks: i64) -> Result<(), String> {
     act(g, k, "test:sit_in", wheel(), BTreeMap::new(), ticks)
 }
 
+/// Player `k` leaves the table and walks back to where it started, off the seats' stand points (60 ticks in all): one
+/// who has left and stays standing by its chair is in the next one's way, which the world's make-way tells it.
+fn leaves(g: &mut Game, k: usize) {
+    g.ok(k, "test:leave", 40);
+    let back = by_the_table()[k];
+    let walked = g.each_at(vec![(0, (k, "eden:walk", Some(ground()), point(back)))], 20);
+    assert!(walked.iter().all(|(_, r)| r.is_ok()), "walked off: {walked:?}");
+}
+
+/// The head `k` sends its `sit_in`: seated within `ticks`, or what the world wrote about its way.
+fn head_sits(g: &mut Game, k: usize, ticks: i64) {
+    let sent = g.each_at(vec![(0, (k, "test:sit_in", Some(wheel()), BTreeMap::new()))], ticks);
+    if !seated(&g.now(), member(k)) {
+        let waits = g.events("souls:place-way-waits");
+        let told = g.events("souls:make-way");
+        panic!(
+            "{k} is not seated {ticks} ticks after its sit_in: answers {sent:?}; way waits {waits:?}; make-way {told:?}; \
+             its order ended {:?}",
+            ends(g, k)
+        );
+    }
+    assert!(sent.iter().all(|(_, r)| r.is_ok()), "{k} sits in: {sent:?}");
+}
+
 /// The four sit in, and members `waiting` each wait in line for a player's place, in that order.
 fn full_table(waiting: &[usize]) -> Game {
     let mut g = Game::from(by_the_table());
@@ -146,8 +170,9 @@ fn i9143_a_place_that_frees_at_a_full_table_goes_to_the_first_in_line_then_the_s
         "nothing is offered while the table is full"
     );
 
-    // A player leaves. Ten seconds are 200 ticks: the leave 60, the two refusals 5 each, the head's sit 120.
-    g.ok(0, "test:leave", 60);
+    // A player leaves. Ten seconds are 200 ticks: the leave and its walk off 60, the two refusals 5 each, the head's
+    // sit 120.
+    leaves(&mut g, 0);
     let offered = offers(&g, 4);
     println!("#9143 table: the head is offered {offered:?}");
     assert_eq!(offered.len(), 1, "the head is offered the place once");
@@ -160,7 +185,7 @@ fn i9143_a_place_that_frees_at_a_full_table_goes_to_the_first_in_line_then_the_s
         assert!(no.starts_with("place-line-waits"), "{no}");
         assert!(no.contains("souls:queue"), "it names the way on: {no}");
     }
-    sit_in(&mut g, 4, 120).expect("the head sits in");
+    head_sits(&mut g, 4, 120);
     assert!(seated(&g.now(), member(4)), "seated within 10 s");
     assert_eq!(holding(&g, wheel(), ":player", 7), [1, 2, 3, 4]);
     assert_eq!(ends(&g, 4), [sim::orders::DONE], "its order is done");
@@ -169,14 +194,14 @@ fn i9143_a_place_that_frees_at_a_full_table_goes_to_the_first_in_line_then_the_s
     assert!(offers(&g, 5).is_empty(), "the table is full again");
 
     // Another leaves: the second is seated.
-    g.ok(1, "test:leave", 60);
+    leaves(&mut g, 1);
     assert_eq!(offers(&g, 5).len(), 1, "offered once");
-    sit_in(&mut g, 5, 120).expect("the second sits in");
+    head_sits(&mut g, 5, 120);
     assert_eq!(holding(&g, wheel(), ":player", 7), [2, 3, 4, 5]);
     assert_eq!(ends(&g, 5), [sim::orders::DONE]);
 
     // Nobody waits: a place that frees is anyone's.
-    g.ok(2, "test:leave", 60);
+    leaves(&mut g, 2);
     sit_in(&mut g, 6, 200).expect("no line, no refusal");
     assert_eq!(holding(&g, wheel(), ":player", 7), [3, 4, 5, 6]);
     g.world.stop();
@@ -193,7 +218,7 @@ fn i9143_a_head_that_does_not_take_its_place_lapses_and_one_that_walks_off_close
     );
     // The second walks off: the third moves up at once.
     let away = Vec3::new(table_at().x + 9_000_000, 0, table_at().z - 9_000_000);
-    let walked = g.all(vec![(5, "eden:walk", Some(ground()), point(away))], 40);
+    let walked = g.each_at(vec![(0, (5, "eden:walk", Some(ground()), point(away)))], 40);
     println!(
         "#9143 walk-off: {walked:?}; 5 ended {:?}; 6 told {:?}",
         ends(&g, 5),
@@ -203,7 +228,7 @@ fn i9143_a_head_that_does_not_take_its_place_lapses_and_one_that_walks_off_close
     assert_eq!(places(&g, 6), [3, 2], "the one behind it moved up");
 
     // A place frees and the head sends nothing.
-    g.ok(0, "test:leave", 60);
+    leaves(&mut g, 0);
     let first = offers(&g, 4);
     assert_eq!(first.len(), 1, "the head is offered: {first:?}");
     assert!(offers(&g, 6).is_empty());
@@ -226,7 +251,7 @@ fn i9143_a_head_that_does_not_take_its_place_lapses_and_one_that_walks_off_close
     // The one that lapsed did not wait any more: its act is refused while another waits.
     let late = sit_in(&mut g, 4, 5).expect_err("it lost its turn");
     assert!(late.starts_with("place-line-waits"), "{late}");
-    sit_in(&mut g, 6, 120).expect("the next sits in");
+    head_sits(&mut g, 6, 120);
     assert_eq!(holding(&g, wheel(), ":player", 7), [1, 2, 3, 6]);
     g.world.stop();
 }
@@ -257,10 +282,22 @@ fn words(n: u64) -> Value {
     )]))
 }
 
-fn post(g: &mut Game, k: usize, n: u64) -> Result<(), String> {
+fn post(g: &mut Game, k: usize, n: u64, ticks: i64) -> Result<(), String> {
     let pair = Value::Array(vec![Value::Bytes(b"words".to_vec()), words(n)]);
     let args = BTreeMap::from([(1, Value::Array(vec![pair]))]);
-    act(g, k, "test:post_question", question_stand(), args, 60)
+    act(g, k, "test:post_question", question_stand(), args, ticks)
+}
+
+fn takes_down(g: &mut Game, k: usize) {
+    act(
+        g,
+        k,
+        "test:withdraw_question",
+        question_stand(),
+        BTreeMap::new(),
+        40,
+    )
+    .expect("it takes its question down");
 }
 
 /// The words on the stand.
@@ -274,39 +311,50 @@ fn shown(g: &Game) -> Option<Value> {
         .cloned()
 }
 
-/// The issue's second check, on a thing that is not a seat: three Souls wait in line to ask at the question stand;
-/// each posts its own question in turn, once the one before has taken its question down; nobody posts out of turn.
+/// The issue's second check, on a thing that is not a seat: a question is up at the stand; three Souls wait in line
+/// to ask; each posts its own question in turn, once the one before has taken its question down; nobody posts out of
+/// turn, and when the line is gone the stand is anyone's again.
 #[test]
 fn i9143_three_wait_in_line_at_the_question_stand_and_each_asks_in_turn() {
     let mut g = Game::with_stand(by_the_stand());
     // The world's places are read in its first ticks.
     g.all(Vec::new(), 20);
+    post(&mut g, 3, 9, 60).expect("a question is up");
     for k in 0..3 {
-        let q = g.queue_for(k, question_stand(), "test:post_question", Some(ASKER), 300, 120);
+        let q = g.queue_for(k, question_stand(), "test:post_question", Some(ASKER), 300, 40);
         assert!(matches!(q.as_slice(), [Ok(_)]), "{k} waits in line: {q:?}");
     }
     println!(
-        "#9143 stand: places told {:?} {:?} {:?}; offered {:?}",
+        "#9143 stand: places told {:?} {:?} {:?}",
         places(&g, 0),
         places(&g, 1),
-        places(&g, 2),
-        offers(&g, 0)
+        places(&g, 2)
     );
     assert_eq!(
         (places(&g, 0), places(&g, 1), places(&g, 2)),
         (vec![1], vec![2], vec![3])
     );
+    assert!(
+        offers(&g, 0).is_empty(),
+        "not offered while a question is up"
+    );
+    let mut asker = 3;
     for turn in 0..3 {
-        // Nobody asks: the head is offered the stand, and it alone.
+        // The one who asked takes its question down: the head is offered the stand, and it alone.
+        takes_down(&mut g, asker);
         let offered = offers(&g, turn);
+        println!("#9143 stand: {turn} is offered {offered:?}");
         assert_eq!(offered.len(), 1, "{turn} is offered once: {offered:?}");
         assert_eq!(offered[0].0, "test:post_question");
-        for other in (turn + 1)..4 {
-            assert!(offers(&g, other).is_empty(), "{other} is not offered yet");
-            let no = post(&mut g, other, 90 + other as u64).expect_err("out of turn");
+        for other in (0..4).filter(|k| *k != turn) {
+            assert!(
+                other < turn || offers(&g, other).is_empty(),
+                "{other} is not offered yet"
+            );
+            let no = post(&mut g, other, 90 + other as u64, 5).expect_err("out of turn");
             assert!(no.starts_with("place-line-waits"), "{other}: {no}");
         }
-        post(&mut g, turn, turn as u64 + 1).expect("the head asks");
+        post(&mut g, turn, turn as u64 + 1, 60).expect("the head asks");
         assert_eq!(holding(&g, question_stand(), ":asker", 4), [turn]);
         assert_eq!(shown(&g), Some(words(turn as u64 + 1)), "its own words");
         assert_eq!(ends(&g, turn), [sim::orders::DONE]);
@@ -321,18 +369,11 @@ fn i9143_three_wait_in_line_at_the_question_stand_and_each_asks_in_turn() {
                 "but not offered the stand while a question is up"
             );
         }
-        act(
-            &mut g,
-            turn,
-            "test:withdraw_question",
-            question_stand(),
-            BTreeMap::new(),
-            40,
-        )
-        .expect("it takes its question down");
+        asker = turn;
     }
     // The line is gone: the stand is anyone's.
-    post(&mut g, 3, 7).expect("no line, no refusal");
+    takes_down(&mut g, asker);
+    post(&mut g, 3, 7, 60).expect("no line, no refusal");
     assert_eq!(holding(&g, question_stand(), ":asker", 4), [3]);
     g.world.stop();
 }
