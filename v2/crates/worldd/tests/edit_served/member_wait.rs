@@ -1622,7 +1622,8 @@ fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
             "carry-load-blocked",
             "carry-unproven",
         ];
-        all.filter(|(_, s)| whys.contains(&s.name.as_str()))
+        // The place passed over, as the wait a Soul reads from then on.
+        all.filter(|(_, s)| whys.contains(&s.name.as_str()) && s.words.starts_with("place "))
             .collect()
     };
     let from = world_tick(w);
