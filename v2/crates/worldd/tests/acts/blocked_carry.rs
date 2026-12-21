@@ -273,12 +273,12 @@ impl Clock {
         tick: i64,
         soul: Id,
         verb: &str,
-        target: Id,
+        target: impl Into<Option<Id>>,
         parameters: BTreeMap<u64, Value>,
     ) -> Receiver<Vec<u8>> {
         let sequence = self.sequences.entry(soul).or_default();
         *sequence += 1;
-        let bytes = intent_bytes(soul, *sequence, verb, Some(target), parameters);
+        let bytes = intent_bytes(soul, *sequence, verb, target.into(), parameters);
         let (reply, rx) = channel();
         self.run
             .world
@@ -680,9 +680,9 @@ fn i9097_a_soul_seated_by_its_entry_holds_no_crew() {
 }
 
 /// #9224: a Soul sits down, in a seat only the sofa's entry gives a point for, under a load two others hold. A set-down
-/// asked then is refused by name (`edit.buries`) and names it, and the crew goes on holding the load; a turn of the
-/// load is refused, naming it too. Once it is up and gone, the load is set down. Read by the point the sofa lists
-/// (none), it was under no load and in no turn's way.
+/// asked then is refused as over anybody (`edit.would-bury`) and names it, and the crew goes on holding the load; a turn
+/// that brings the load against it is refused. Once it is up and gone, the load is set down. Read by the point the sofa
+/// lists (none), it was under no load, and the set-down was refused only by where it could walk out to.
 #[test]
 fn i9224_a_soul_seated_by_its_entry_under_a_load_is_named() {
     let g = ground();
@@ -800,12 +800,15 @@ fn i9224_a_soul_seated_by_its_entry_under_a_load_is_named() {
     assert_eq!(rule, "carry-turn-way-occupied", "{words}");
     assert_eq!(held(&clock).0, holding, "the crew holds the load still");
 
-    let away = point(Vec3::new(comer_from().x, 0, comer_from().z + 1_000_000));
-    let up = clock.ask(147, comer(), "eden:walk", g, away);
+    let up = clock.ask(147, comer(), "eden:rise", None, BTreeMap::new());
     clock.to(260);
-    terminal(&up).expect("up and away");
-    let down = clock.ask(261, front, "carry:set-down", crew, BTreeMap::new());
-    clock.to(320);
+    terminal(&up).expect("up");
+    let away = point(Vec3::new(comer_from().x, 0, comer_from().z + 1_000_000));
+    let gone = clock.ask(261, comer(), "eden:walk", g, away);
+    clock.to(360);
+    terminal(&gone).expect("away");
+    let down = clock.ask(361, front, "carry:set-down", crew, BTreeMap::new());
+    clock.to(420);
     terminal(&down).expect("set down once nobody is under it");
     assert_eq!(held(&clock).0, (Some(g), None), "on the ground");
     clock.run.world.stop();
