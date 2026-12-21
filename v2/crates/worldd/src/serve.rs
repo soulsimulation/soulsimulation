@@ -1954,6 +1954,8 @@ fn seed_in(args: &[String]) -> R<String> {
             (x * 1000.0) as i64 + k as i64 * APART_MM,
             (z * 1000.0) as i64,
         );
+        // TRIAL: all but the first six in a crowd on the square, 1.2 m apart.
+        let (xm, zm) = if k < 6 { (xm, zm) } else { (-12_000 + ((k as i64 - 6) % 20) * 1_200, -9_000 + ((k as i64 - 6) / 20) * 1_200) };
         rows.push(format!("[{counter}, {xm}, {zm}{body}]"));
         let mut secret = [0u8; 32];
         std::io::Read::read_exact(&mut urandom, &mut secret).map_err(|e| e.to_string())?;
