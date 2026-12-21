@@ -220,6 +220,9 @@ fn world(tag: &str, crews: usize) -> Figures {
                                 Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
                                 _ => String::new(),
                             };
+                            if n < 2 {
+                                eprintln!("SAID crew {n} of {crews} at {} lifted {:?}: {} | {}", (tick - from) as f64 / 20.0, lifted[n].map(|t| (t - from) as f64 / 20.0), text(2), text(3));
+                            }
                             match (lifted[n], text(2).as_str()) {
                                 (_, "") => {}
                                 (Some(at), ANSWER) => {
@@ -252,6 +255,9 @@ fn world(tag: &str, crews: usize) -> Figures {
     let places = (1..=slots.len() as u64)
         .filter(|k| in_slot(copy.tree(), ids[&1], *k).is_some())
         .count();
+    if let Some((site, joist)) = others.first() {
+        eprintln!("END {crews} joist on the ground {}, its place filled {}", where_is(&w, *joist).0 == Some(w.ground), in_slot(copy.tree(), *site, 7).is_some());
+    }
     // `health.json` is written every two seconds of the machine's own time: the next one but one holds every tick.
     let read = || std::fs::read_to_string(w.dir.join("health.json")).unwrap_or_default();
     let written = |h: &str| json::parse(h).ok().and_then(|h| int_of(h.get("written")?));
