@@ -439,6 +439,24 @@ fn static_creator(w: &Seeded, creator: Id) {
     .unwrap();
 }
 
+/// What the served world said it moved with no clear way into or out of its place since this was last asked (#8511,
+/// `worldd: no clear way`): each as `in` or `out`, the part by its name in `named`, and what it passed through (a
+/// part's name, else the world's words), without the height.
+fn no_clear_ways(s: &Served, named: &[(Id, &str)]) -> std::collections::BTreeSet<String> {
+    // The world writes its line before it answers the act; the reader's thread passes it on a moment later.
+    std::thread::sleep(Duration::from_millis(500));
+    s.lines
+        .try_iter()
+        .filter_map(|l| l.strip_prefix("worldd: no clear way ").map(str::to_owned))
+        .map(|l| {
+            let l = l.split(", ").next().unwrap_or("").to_owned();
+            named.iter().fold(l, |l, (id, name)| {
+                l.replace(replica::world_model::show(*id).as_str(), name)
+            })
+        })
+        .collect()
+}
+
 fn serve_with(w: &Seeded, socket: &Path, bucket: Option<&Path>) -> Served {
     serve_env(w, socket, bucket, &[])
 }
@@ -485,6 +503,10 @@ fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &s
                 // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.
                 // A stream that stops, or is held back, while the world goes on is always shown (#9104): a wait on it
                 // says nothing of why.
+                // #8511: each part moved with no clear way, as the world says it.
+                if l.starts_with("worldd: no clear way") {
+                    println!("served: {l}");
+                }
                 if l.starts_with("worldd: k18d-edit-stage ")
                     || l.starts_with("worldd: the public stream ")
                     || std::env::var_os("SERVED_ECHO").is_some()
@@ -4094,6 +4116,8 @@ mod asked_places;
 mod body_family;
 #[path = "edit_served/closed_followed.rs"]
 mod closed_followed;
+#[path = "edit_served/closed_links.rs"]
+mod closed_links;
 #[path = "edit_served/closed_public.rs"]
 mod closed_public;
 #[path = "edit_served/creator_timed.rs"]

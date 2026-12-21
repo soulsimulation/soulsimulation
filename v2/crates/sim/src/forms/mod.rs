@@ -2507,7 +2507,7 @@ impl Forms {
                 true => Refusal {
                     name: "thing-reserved",
                     detail: format!(
-                        "{} is held by {}, on its way to it{}: this act would change what that needs there; next: ask \
+                        "{} is held by {}, on its way to it{}: this act could change what that needs there; next: ask \
                          again once it is there",
                         show(node),
                         show(other.body),

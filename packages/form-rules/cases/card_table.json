@@ -484,6 +484,35 @@
       },
       "asker": {"sees": ["public"]},
       "expect": {"verdict": "yes", "read": [["t1/link/1", 1], ["t1/slot/south", 0]]}
+    },
+    {
+      "name": "give_back_a_hand_left_with_one",
+      "act": {"this": "t1", "form": "give_back"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "fields": {"cards": 2}},
+          "b1": {"hands": {"left": "h1", "right": null}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 5}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes"}
+    },
+    {
+      "name": "give_back_holding_no_hand_of_the_tables",
+      "act": {"this": "t1", "form": "give_back"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "fields": {"cards": 2}},
+          "b1": {"hands": {"left": null, "right": null}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "not_holding_kind", "need": 1}
     }
   ]
 }
