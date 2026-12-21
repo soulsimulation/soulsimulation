@@ -111,7 +111,7 @@ fn variant_3_the_four_join_from_15_m_beyond_the_stock() {
 }
 
 #[test]
-#[ignore = "gap: #9202"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_4_the_stock_is_laid_out_from_the_plan() {
     let stock = Stock::FromPlan;
     run("stock from the plan", "v4", Variant { stock, ..PLAIN });
@@ -189,7 +189,7 @@ fn variant_8_a_stranger_stands_beside_a_lifted_parts_way() {
 }
 
 #[test]
-#[ignore = "gap: #9185"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_7_a_bystander_stands_where_a_carrier_must() {
     let bystander = true;
     run("bystander", "v7", Variant { bystander, ..PLAIN });
@@ -228,7 +228,7 @@ fn variant_shade_one_leaves_while_carrying_and_a_fifth_joins() {
 /// The shade's stock laid out as a site list lays it: its bents lie on the ground and are raised (#9133), where the
 /// listed stock stands them up.
 #[test]
-#[ignore = "gap: #9172"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_shade_from_stock_laid_out_from_the_plan() {
     let v = Variant {
         plan: SHADE,
