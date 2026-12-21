@@ -717,7 +717,7 @@ impl Engine {
         // Where the part passes as it is lifted: none where that is not known, as on another floor than its crew's.
         let front = self.activities.members(crew).and_then(|m| m.first());
         let rise = || {
-            let n = lies?;
+            let n = tree.node(tree.handle(stock)?)?;
             let at = n.place()?;
             let (on, feet) = stands(c, front?.body).ok()?;
             let load = self.loads.get(plain(n.kind().as_str()))?;
