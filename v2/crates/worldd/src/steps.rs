@@ -5,6 +5,33 @@ use super::*;
 /// How long a crew that holds its part may have a carrier still on its way to its place by it before its build says
 /// so, µs of world time (#8717): the carrier goes on, and the build says why it waits.
 const SETTLING_SAID: Micros = 5_000_000;
+/// How long the leader of a crew that has lifted its part may come no nearer the place it walks to before its build
+/// says so, µs of world time (#9201): the walk goes on, and the build says why it waits.
+pub(super) const LED_SAID: Micros = 10_000_000;
+/// How far past touching a body that held a crew's walk up stands from each of its carriers when the way counts as
+/// clear of it and the walk is asked again, µm (#9201).
+const HELD_CLEAR: i64 = 300_000;
+/// How long before the world gives that walk up, sets the part down and passes its place over (#9201): two of a
+/// walk's own limits without progress (15 s each), so a crowd that passes, or one body that steps aside when told,
+/// has had a whole second try; the place walker's own retries would hold the part up for 90 s.
+pub(super) const LED_GIVEN_UP: Micros = 30_000_000;
+/// How far beyond the room a carried part's way takes a body may stand to be the one whose move has the place tried
+/// again, µm.
+const LED_NEAR: i64 = 1_000_000;
+/// How much nearer its place a leader has to come for that to count as progress, µm.
+const LED_NEARER: i64 = 100_000;
+
+fn led_held_up(leader: Id, goal: Vec3, secs: Micros) -> Refusal {
+    refusal(
+        "member.crew-held-up",
+        format!(
+            "{} leads its crew's lifted part to ({}, {}) mm and has come no nearer for {secs} s",
+            show(leader),
+            goal.x / 1000,
+            goal.z / 1000,
+        ),
+    )
+}
 /// #8774: how long a body on the part a crew is about to take, whom the build does not walk off, is given to go by
 /// before the place is passed over, µs of world time.
 const CROSSING: Micros = 5_000_000;
@@ -181,6 +208,10 @@ impl Engine {
             let Some(&join) = joins.get(&key).filter(|_| walked.contains(&key)) else {
                 continue;
             };
+            // #9201: a step clear is its Soul's leave going on, not a step of the build's.
+            if !self.join_current(activity, body, join) || self.step_clears.contains_key(&body) {
+                continue;
+            }
             if self.carries.contains_key(&activity) && member_parent(live, activity).is_some() {
                 let heading = face
                     .rotate(Vec3::new(1_000_000, 0, 0))
@@ -259,6 +290,226 @@ type Carried<'a> = (&'a Carry, &'a [Member], (Id, u64));
 
 type Place = (Id, Id, Id, Id, Vec3, Quat);
 
+/// How far beyond the room a carried part's way takes a Soul that left its crew steps clear of it (#9201), µm.
+const STEP_CLEAR_MORE: i64 = 300_000;
+/// How far that Soul stands off a place of the build and off the length of a loose part a crew may take next, µm:
+/// a carrier stands within a hold's reach of the part, and a body its own room from that carrier.
+const STEP_CLEAR_WORK: i64 = sim::activity::carry::GRIP_REACH + 500_000;
+/// The step of that search, µm, and how far out it looks at most.
+const STEP_CLEAR_PITCH: i64 = 250_000;
+const STEP_CLEAR_MOST: i64 = 8_000_000;
+
+/// A led walk's stall after what is seen `now`: its goal, the nearest its leader has come to it and since when it has
+/// come no nearer. A new goal, or [`LED_NEARER`] nearer than the nearest so far, starts the count again (#9201). A
+/// goal within [`LED_NEARER`] of the first is the same goal: a walk asked again may be given a point a little off.
+pub(super) fn led_seen(
+    was: Option<(Vec3, i64, Micros)>,
+    goal: Vec3,
+    off: i64,
+    now: Micros,
+) -> (Vec3, i64, Micros) {
+    match was {
+        Some((g, best, since)) if apart(g, goal) < LED_NEARER && off + LED_NEARER > best => {
+            (g, best, since)
+        }
+        _ => (goal, off, now),
+    }
+}
+
+/// What a led walk that has come no nearer since `since` is owed `now` (#9201).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Stalled {
+    /// Nothing yet.
+    Going,
+    /// The build says so ([`LED_SAID`]).
+    Said,
+    /// The walk is given up and the part set down ([`LED_GIVEN_UP`]).
+    GivenUp,
+}
+
+pub(super) fn led_stalled(since: Micros, now: Micros) -> Stalled {
+    match now - since {
+        t if t >= LED_GIVEN_UP => Stalled::GivenUp,
+        t if t >= LED_SAID => Stalled::Said,
+        _ => Stalled::Going,
+    }
+}
+
+#[cfg(test)]
+mod led_tests {
+    use super::*;
+
+    /// #9201: a leader that shuffles within 100 mm for half a minute is said at 10 s and given up at 30 s; one that
+    /// comes 100 mm nearer, or is sent to another goal, starts the count again.
+    #[test]
+    fn i9201_a_led_walk_that_comes_no_nearer_is_said_at_10_s_and_given_up_at_30_s() {
+        let goal = Vec3::new(5_000_000, 0, 0);
+        let sec = 1_000_000;
+        let mut stall = None;
+        let mut said = Vec::new();
+        for t in 0..=31 {
+            // 70 mm in the first second, then a shuffle of under 100 mm, as the stalled crew of the joined bay did.
+            let off = 2_000_000 - 70_000 - (t % 2) * 20_000;
+            let seen = led_seen(stall, goal, if t == 0 { 2_000_000 } else { off }, t * sec);
+            stall = Some(seen);
+            said.push(led_stalled(seen.2, t * sec));
+        }
+        assert_eq!(
+            stall.unwrap().2,
+            0,
+            "a shuffle does not start the count again"
+        );
+        assert!(said[..10].iter().all(|s| *s == Stalled::Going));
+        assert!(said[10..30].iter().all(|s| *s == Stalled::Said));
+        assert_eq!(said[30], Stalled::GivenUp);
+        let off = Vec3::new(goal.x + 60_000, 0, goal.z);
+        assert_eq!(
+            led_seen(stall, off, 1_930_000, 31 * sec).2,
+            0,
+            "a goal 60 mm off is the same goal"
+        );
+        let nearer = led_seen(stall, goal, 2_000_000 - LED_NEARER, 31 * sec);
+        assert_eq!(nearer.2, 31 * sec, "100 mm nearer starts the count again");
+        let other = led_seen(stall, Vec3::new(0, 0, 5_000_000), 2_000_000, 31 * sec);
+        assert_eq!(other.2, 31 * sec, "another goal starts the count again");
+    }
+}
+
+/// A stretch on the ground and how far a body stands clear of it, µm (#9201).
+pub(super) type Way = ([Vec3; 2], i64);
+
+/// #9201: a Soul that left a joined build's crew steps clear of the part it carried, as the last part of its leave:
+/// off the part where it is and its way to its place, off the build's places and off the loose parts a crew of the
+/// build may take next, by the shortest clear walk, under its join, its leave's answer saying where to and how far. The leave is answered before it and never waits
+/// for it: with no clear point, or once its Soul asks its body anything else, the step is dropped. A rise steps clear
+/// of its seat's stand point the same way (#8853).
+pub(super) struct StepClear {
+    /// The build it left: its walk is one of that build's place walks while it lasts.
+    build: Id,
+    soul: Id,
+    /// Its join: the cause of the walk, as of every move the world gives a member.
+    join: Id,
+    /// Its leave: its answer says the walk ([`sim::activity::Engine::stepping_clear`]).
+    leave: Id,
+    pub(super) ground: Id,
+    /// Where it steps to, chosen as the leave is carried out.
+    pub(super) to: (Vec3, Quat),
+    /// The walk is given, and said under its join.
+    said: bool,
+    /// When the leave was carried out: the step starts on a later pass, the leave's answer written.
+    since: Micros,
+}
+
+impl StepClear {
+    pub(super) fn new(
+        build: Id,
+        (soul, join, leave): (Id, Id, Id),
+        ground: Id,
+        to: (Vec3, Quat),
+        since: Micros,
+    ) -> Self {
+        Self {
+            build,
+            soul,
+            join,
+            leave,
+            ground,
+            to,
+            said: false,
+            since,
+        }
+    }
+}
+
+/// #9201: where `id`, standing on `ground`, steps to clear of `ways`: the nearest point clear of them and of every
+/// other body that it may walk to, straight away from the first way first, then to its other side, then along it
+/// either way, within [`STEP_CLEAR_MOST`]. None when it stands clear already, or there is no such point.
+pub(super) fn step_clear_to(
+    c: &Controller,
+    town: &sim::walk::town::Town,
+    id: Id,
+    ground: Id,
+    ways: &[Way],
+) -> Option<(Vec3, Quat)> {
+    let body = c.body(id)?;
+    if body.pose.frame.node != ground || body.pose.frame.slot.is_some() {
+        return None;
+    }
+    let at = body.pose.position;
+    let radius = class_radius(c, id);
+    let more = radius * 1000 + STEP_CLEAR_MORE;
+    let clear = |p: Vec3| ways.iter().all(|(way, by)| off_way(p, *way) >= by + more);
+    if clear(at) {
+        return None;
+    }
+    let &([a, z], _) = ways.first()?;
+    let (dx, dz) = (z.x - a.x, z.z - a.z);
+    let len = (((dx as i128).pow(2) + (dz as i128).pow(2)) as u128).isqrt() as i64;
+    let along = if len == 0 {
+        (1_000, 0)
+    } else {
+        (dx * 1_000 / len, dz * 1_000 / len)
+    };
+    let across = (-along.1, along.0);
+    let side = (at.x - a.x) as i128 * across.0 as i128 + (at.z - a.z) as i128 * across.1 as i128;
+    let own = if side < 0 {
+        (-across.0, -across.1)
+    } else {
+        across
+    };
+    let back = (-own.0, -own.1);
+    let mix = |p: (i64, i64), q: (i64, i64)| ((p.0 + q.0) * 707 / 1_000, (p.1 + q.1) * 707 / 1_000);
+    let fore = (-along.0, -along.1);
+    let dirs = [
+        own,
+        mix(own, fore),
+        mix(own, along),
+        fore,
+        along,
+        mix(back, fore),
+        mix(back, along),
+        back,
+    ];
+    let vacant = |p: Vec3| {
+        c.bodies().all(|other| {
+            other.id == id
+                || other.pose.frame.node != ground
+                || apart(other.pose.position, p) > (radius + class_radius(c, other.id)) * 1000
+        })
+    };
+    (1..=STEP_CLEAR_MOST / STEP_CLEAR_PITCH)
+        .flat_map(|k| dirs.map(|(wx, wz)| (k * STEP_CLEAR_PITCH, wx, wz)))
+        .find_map(|(d, wx, wz)| {
+            let p = Vec3::new(at.x + wx * d / 1_000, at.y, at.z + wz * d / 1_000);
+            (clear(p) && vacant(p) && town.may_walk_to(body, p)).then(|| {
+                (
+                    p,
+                    sim::controller::facing_toward(at, p).unwrap_or(Quat::IDENTITY),
+                )
+            })
+        })
+}
+
+/// How far `p` is from the stretch `a` to `b`, on the ground plane, µm.
+fn off_way(p: Vec3, [a, b]: [Vec3; 2]) -> i64 {
+    let (dx, dz) = ((b.x - a.x) as i128, (b.z - a.z) as i128);
+    let (px, pz) = ((p.x - a.x) as i128, (p.z - a.z) as i128);
+    let len2 = dx * dx + dz * dz;
+    let t = if len2 == 0 {
+        0
+    } else {
+        (px * dx + pz * dz).clamp(0, len2)
+    };
+    // The nearest point of the stretch, scaled by `len2` to stay in whole numbers.
+    let (nx, nz) = if len2 == 0 {
+        (0, 0)
+    } else {
+        (dx * t / len2, dz * t / len2)
+    };
+    let (ex, ez) = (px - nx, pz - nz);
+    ((ex * ex + ez * ez) as u128).isqrt() as i64
+}
+
 /// Retain a refusal for as long as it applies. Once the place walker gives up, the same join cannot
 /// launch another round of retries to that same place on the next tick.
 #[derive(PartialEq, Eq)]
@@ -329,6 +580,120 @@ impl Engine {
         self.activities
             .everyone(a)
             .is_some_and(|ms| ms.iter().any(|m| m.body == body && m.intent == id))
+            || self
+                .step_clears
+                .get(&body)
+                .is_some_and(|s| s.build == a && s.join == id)
+    }
+
+    /// #9201: what one who leaves crew `activity` of a joined build steps clear of ([`StepClear`]): the ground, and
+    /// each stretch with how far from it. First what the crew carries: from the part's middle now to its place, by
+    /// half the part's length. Then the build's places, and each loose thing on the ground that one of its places
+    /// takes, along its length, each by [`STEP_CLEAR_WORK`]. None when the crew carries nothing or names no place.
+    pub(super) fn carried_way(&self, tree: &Tree, activity: Id) -> Option<(Id, Vec<Way>)> {
+        let parent = member_parent(tree, activity)?;
+        self.build_parent(tree, parent)?;
+        let carry = self.carries.get(&activity)?;
+        let (f, b) = carry.ends().ok()??;
+        let (plan, slot) = goal_of(tree, activity)?;
+        let gh = tree.handle(carry.ground)?;
+        let site = tree.node(tree.handle(plan)?)?;
+        let places = sim::ground::scene::slot_points(tree, tree.handle(plan)?, gh).ok()?;
+        let to = places.iter().find(|(k, _)| *k == slot)?.1;
+        let from = Vec3::new((f[0] + b[0]) / 2, to.y, (f[1] + b[1]) / 2);
+        let half = (((f[0] - b[0]) as i128).pow(2) + ((f[1] - b[1]) as i128).pow(2)) as u128;
+        let mut ways = vec![([from, to], half.isqrt() as i64 / 2)];
+        ways.extend(places.iter().map(|(_, p)| ([*p, *p], STEP_CLEAR_WORK)));
+        let takes = self.rules.kinds.get(site.kind().as_str())?;
+        for h in tree.children(gh).unwrap_or(&[]) {
+            let Some(n) = tree.node(*h).filter(|n| n.slot().is_none()) else {
+                continue;
+            };
+            let kind = plain(n.kind().as_str());
+            if !takes.slots.values().any(|allowed| allowed.contains(kind)) {
+                continue;
+            }
+            let (Some(load), Some(place)) = (self.loads.get(kind), n.place()) else {
+                continue;
+            };
+            let end = |sign: i64| {
+                let off = Vec3::new(
+                    load.middle.x + sign * load.long.x,
+                    load.middle.y + sign * load.long.y,
+                    load.middle.z + sign * load.long.z,
+                );
+                place
+                    .orientation
+                    .rotate(off)
+                    .ok()?
+                    .plus(place.position)
+                    .ok()
+            };
+            if let (Some(a), Some(z)) = (end(-1), end(1)) {
+                ways.push(([a, z], STEP_CLEAR_WORK));
+            }
+        }
+        Some((carry.ground, ways))
+    }
+
+    /// #9201: the places of the Souls stepping clear ([`StepClear`]), added to the build's place walks, each under
+    /// its join. One whose Soul's body does anything else is dropped.
+    fn step_clear_places(
+        &mut self,
+        live: &Tree,
+        queued: &[Act],
+        b: &crate::bodies::Bodies,
+        now: Micros,
+        todo: &mut Vec<Place>,
+        joins: &mut BTreeMap<(Id, Id), Id>,
+    ) {
+        let c = &b.runner.controller;
+        let mut steps = std::mem::take(&mut self.step_clears);
+        steps.retain(|&id, s| {
+            let Some(body) = c.body(id) else {
+                return false;
+            };
+            let frame = body.pose.frame;
+            if frame.node != s.ground
+                || frame.slot.is_some()
+                || c.carried(id)
+                || self.activities.holder(id).is_some()
+                || b.asking(id)
+                || b.moving(id).is_some_and(|m| m != s.join)
+                || queued.iter().any(|q| q.body == id && q.id != s.leave)
+            {
+                return false;
+            }
+            if now <= s.since {
+                return true;
+            }
+            let (to, face) = s.to;
+            // The move itself names its join as the cause, as every move the world gives a member does: said once, as
+            // the walk is given.
+            if !s.said {
+                s.said = true;
+                let far = apart(body.pose.position, to);
+                let by = (now, Actor::Soul(s.soul), Cause::Intent(s.join));
+                match self.member_tree(live) {
+                    Ok(mut tree) => {
+                        self.activities.next = tree.next();
+                        let at = (s.ground, to, far);
+                        match self
+                            .activities
+                            .stepping_clear(&mut tree, s.build, id, at, by)
+                        {
+                            Ok(()) => self.collect(None),
+                            Err(r) => eprintln!("worldd: a step clear was not said: {r}"),
+                        }
+                    }
+                    Err(r) => eprintln!("worldd: a step clear was not said: {r}"),
+                }
+            }
+            todo.push((s.build, id, s.soul, s.ground, to, face));
+            joins.insert((s.build, id), s.join);
+            true
+        });
+        self.step_clears = steps;
     }
 
     /// The plan is the actual parent. An activity of the same kind on open ground is an ordinary crew.
@@ -356,6 +721,7 @@ impl Engine {
         busy: impl Fn(Id, Id) -> bool,
         walking: &BTreeSet<(Id, Id)>,
     ) {
+        self.step_clear_places(live, queued, b, now, todo, joins);
         let candidates: Vec<_> = self
             .activities
             .memberships()
@@ -459,6 +825,29 @@ impl Engine {
             }
             let c = &b.runner.controller;
             if child.is_some_and(|a| self.working(c, a, now)) {
+                // #9201: a begun lift a body holds is said on the build too, past [`SETTLING_SAID`]; no fact stated,
+                // the carry's own word says the same (`souls:lift-waiting`).
+                if let Some(a) = child
+                    && self
+                        .lift_held_for(a, now)
+                        .is_some_and(|t| t >= SETTLING_SAID)
+                {
+                    let part = self.carries.get(&a).map_or(a, |k| k.board);
+                    let held = refusal(
+                        "member.lift-held",
+                        format!(
+                            "{}'s lift of {} waits for a body to stand clear of it",
+                            show(a),
+                            show(part)
+                        ),
+                    );
+                    self.build_wait(
+                        &mut tree,
+                        activity,
+                        Some(BuildWait::Refused(held, None)),
+                        now,
+                    );
+                }
                 continue;
             }
             // #8717 part 1b: a passed-over place is tried again when what was in its way has moved or a member has joined,
@@ -594,9 +983,17 @@ impl Engine {
                 continue;
             }
             // #8717: a crew with a carrier still on its way to its place by the part says so while it goes on.
+            // #9201: a crew whose leader has come no nearer its place for [`LED_SAID`] says so too, no fact stated.
+            let led = child.and_then(|a| {
+                let (goal, _, since) = *self.led_stalls.get(&a)?;
+                let front = self.activities.members(a)?.first()?.body;
+                (led_stalled(since, now) >= Stalled::Said)
+                    .then(|| led_held_up(front, goal, LED_SAID / 1_000_000))
+            });
             let short = child
                 .and_then(|a| self.asm.as_ref()?.short(a))
-                .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested));
+                .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested))
+                .or(led.map(|r| BuildWait::Refused(r, None)));
             self.build_wait(&mut tree, activity, short, now);
             for (m, (node, point, facing)) in free.iter().zip(places) {
                 let key = (activity, m.body);
@@ -1208,6 +1605,25 @@ impl Engine {
         if places.is_empty() {
             return;
         }
+        // #9201: a step clear ends with its walk, on its point or off it; it is no place of the build's work.
+        for key in taken.placed.iter().chain(&taken.off) {
+            if self
+                .step_clears
+                .get(&key.1)
+                .is_some_and(|s| s.build == key.0)
+            {
+                self.step_clears.remove(&key.1);
+            }
+        }
+        let stepping = |key: &(Id, Id)| {
+            places.iter().any(|p| (p.0, p.1) == *key)
+                && !self
+                    .activities
+                    .members(key.0)
+                    .is_some_and(|ms| ms.iter().any(|m| m.body == key.1))
+        };
+        taken.placed.retain(|key| !stepping(key));
+        taken.off.retain(|key| !stepping(key));
         let owns = |&(a, b): &(Id, Id)| places.iter().find(|p| p.0 == a && p.1 == b);
         taken.placed.retain(|key| owns(key).is_none());
         taken.off.retain(|key| {
@@ -3272,6 +3688,14 @@ impl Engine {
         {
             eprintln!("worldd: why a leave waits was not said: {r}");
         }
+        // #9201: a joined build stands still while one of its members' leaves waits: the build says that reason too,
+        // and takes it back with it.
+        if let Some(parent) =
+            member_parent(tree, activity).filter(|p| self.build_parent(tree, *p).is_some())
+        {
+            let wait = why.map(|r| BuildWait::Refused(r.clone(), None));
+            self.build_wait(tree, parent, wait, now);
+        }
     }
 
     /// The commit of kept leave `intent`'s own safe step: written (`why` None) or refused for `why`, at its commit or
@@ -3849,7 +4273,113 @@ impl Engine {
         if carry.is_some() && self.working_part(tree, c, crew, now).is_none() {
             return Err(stale());
         }
-        if walking.contains(&(crew, m.body))
+        // #9201: the leader's walk with the part lifted, counted while it comes no nearer its place. Given up (by this
+        // count, by the place walker, or held up), nothing more walks: the world asks the ordinary set-down below.
+        let led_goal = self
+            .led
+            .get(&crew)
+            .filter(|l| l.walk == m.intent && l.front == m.body)
+            .and_then(|l| l.goal);
+        let mut given_up = None;
+        if carry.is_some() {
+            // The count starts only while the walk is going or waits to be tried again: a leader that has arrived, or
+            // whose crew waits on a refused put (#8717 counts that), is not stalled on its way. Once the build has said
+            // it, the count runs on through the pause between a walk given up and the next.
+            let said = self
+                .led_stalls
+                .get(&crew)
+                .is_some_and(|l| led_stalled(l.2, now) > Stalled::Going);
+            match led_goal.filter(|g| {
+                apart(front, *g) > skills::route::AT_SPOT
+                    && (said
+                        || walking.contains(&(crew, m.body))
+                        || b.retrying_place(crew, m.body, *g))
+            }) {
+                Some(goal) => {
+                    let seen = led_seen(
+                        self.led_stalls.get(&crew).copied(),
+                        goal,
+                        apart(front, goal),
+                        now,
+                    );
+                    self.led_stalls.insert(crew, seen);
+                }
+                None => {
+                    self.led_stalls.remove(&crew);
+                }
+            }
+            match self.build_waits.get(&crew) {
+                Some(BuildWait::Held(join, at, r)) if *join == m.intent => {
+                    // Held up by a body that is not of the crew, the crew holds: such a body may go by. The way clear
+                    // of it, the walk is asked again; after [`LED_SAID`] it is given up as any other. Held up by what
+                    // does not leave by itself (a seated part, the ground, one of the crew), it is given up at once.
+                    let by = self.held_by.get(&crew).copied().and_then(|(id, since)| {
+                        Some((id, c.body(id)?.pose.position, since.unwrap_or(now)))
+                    });
+                    let clear = |(id, at): (Id, Vec3)| {
+                        hands.iter().all(|h| {
+                            c.body(h.body).is_none_or(|p| {
+                                apart(p.pose.position, at)
+                                    > (class_radius(c, h.body) + class_radius(c, id)) * 1000
+                                        + HELD_CLEAR
+                            })
+                        })
+                    };
+                    // Given up only once the walk asked again from where the crew stands is the same walk (below):
+                    // another approach from here is walked first.
+                    match by {
+                        Some((id, p, _)) if clear((id, p)) => {
+                            self.held_by.remove(&crew);
+                            self.held_over.remove(&crew);
+                            self.build_waits.remove(&crew);
+                        }
+                        _ if self.held_over.remove(&crew) => {
+                            self.held_by.remove(&crew);
+                            given_up = Some((*at, r.clone()));
+                        }
+                        _ => {}
+                    }
+                }
+                Some(BuildWait::Off {
+                    join,
+                    body,
+                    node,
+                    at,
+                }) if *join == m.intent => {
+                    given_up = Some((*at, off_place(*body, *node, *at)));
+                }
+                _ => {}
+            }
+            if given_up.is_none()
+                && let Some(&(goal, _, since)) = self.led_stalls.get(&crew)
+                && led_stalled(since, now) == Stalled::GivenUp
+            {
+                given_up = Some((goal, led_held_up(m.body, goal, LED_GIVEN_UP / 1_000_000)));
+            }
+        } else {
+            self.led_stalls.remove(&crew);
+            self.led_near.remove(&crew);
+        }
+        // Who stood nearest the part's way as the walk was given up, of those that are no members of the build: no
+        // cause is claimed, the place is tried again once that body has moved.
+        if given_up.is_some() && !self.led_near.contains_key(&crew) {
+            let near = self.carried_way(tree, crew).and_then(|(ground, ways)| {
+                let (way, half) = *ways.first()?;
+                let members = self.activities.members(parent).unwrap_or_default();
+                c.bodies()
+                    .filter(|o| o.pose.frame.node == ground && o.pose.frame.slot.is_none())
+                    .filter(|o| !members.iter().any(|m| m.body == o.id))
+                    .map(|o| (off_way(o.pose.position, way), o.id, o.pose.position))
+                    .filter(|(off, id, _)| *off <= half + class_radius(c, *id) * 1000 + LED_NEAR)
+                    .min_by_key(|(off, id, _)| (*off, *id))
+                    .map(|(_, id, at)| (id, at))
+            });
+            self.led_near.insert(crew, near);
+        } else if given_up.is_none() {
+            self.led_near.remove(&crew);
+        }
+        if given_up.is_none()
+            && walking.contains(&(crew, m.body))
             && let Some(led) = self
                 .led
                 .get(&crew)
@@ -3869,13 +4399,15 @@ impl Engine {
             }
             return Ok(Some(ApproachWalk::Lead(m, ground, goal, face)));
         }
-        if hands.iter().any(|h| {
-            busy(crew, h.body)
-                || b.asking(h.body)
-                || b.moving(h.body).is_some()
-                || c.body(h.body).is_none_or(|p| p.linear != Vec3::ZERO)
-                || c.input(h.body).is_none_or(|v| v.velocity != Vec3::ZERO)
-        }) {
+        if given_up.is_none()
+            && hands.iter().any(|h| {
+                busy(crew, h.body)
+                    || b.asking(h.body)
+                    || b.moving(h.body).is_some()
+                    || c.body(h.body).is_none_or(|p| p.linear != Vec3::ZERO)
+                    || c.input(h.body).is_none_or(|v| v.velocity != Vec3::ZERO)
+            })
+        {
             // #8717: the crew holds its part, its leader's walk is over, and a carrier is still on its way to its
             // place by the part. Past [`SETTLING_SAID`] the build says so, the reason alone. The carrier goes on all
             // the same: saying is not giving up. Whenever that is not so, nothing is kept of it.
@@ -3917,6 +4449,36 @@ impl Engine {
             let a = at_member(&m, crew, verb, params);
             e.act(tree, c, &mut b.slots, &b.town, &a, now)
         };
+        // #9201: the walk given up, the part is set down where it is and its place passed over, as a stalled put's is
+        // (#8717 part 1b). A set-down refused (a body where the part would rest) leaves the crew holding: that refusal
+        // is the build's wait, asked again each pass.
+        if let Some((_, why)) = given_up {
+            act(self, Verb::SetDown, BTreeMap::new())?;
+            if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
+                return Err(why);
+            }
+            self.led_stalls.remove(&crew);
+            self.led.remove(&crew);
+            let near = self.led_near.remove(&crew).flatten();
+            let joins = self
+                .activities
+                .members(parent)
+                .map(|ms| ms.iter().map(|m| m.intent).collect())
+                .unwrap_or_default();
+            let asm = self.asm.as_mut().ok_or_else(stale)?;
+            let reason = crate::assembly::Stated {
+                refusal: why,
+                tested: near.map(|(body, _)| sim::activity::Tested::Body(body)),
+            };
+            return Err(asm.skip(
+                tree,
+                (plan, slot),
+                reason,
+                joins,
+                near.map(|(_, at)| at),
+                now,
+            ));
+        }
         let Some(carry) = carry else {
             if n.parent() != Some(ground) || n.slot().is_some() {
                 return Err(stale());
@@ -4122,6 +4684,16 @@ impl Engine {
                 return Ok(None);
             }
             Some(BuildWait::Held(join, at, _)) if (*join, *at) == (m.intent, point) => {
+                // #9201: the same walk again would be held up again. For a body that may go by the crew holds up to
+                // [`LED_SAID`]; else, and after that, the walk is given up on the next pass.
+                match self.held_by.get(&crew).copied() {
+                    Some((id, since)) if now - since.unwrap_or(now) < LED_SAID => {
+                        self.held_by.insert(crew, (id, Some(since.unwrap_or(now))));
+                    }
+                    _ => {
+                        self.held_over.insert(crew);
+                    }
+                }
                 return Ok(None);
             }
             _ => {}

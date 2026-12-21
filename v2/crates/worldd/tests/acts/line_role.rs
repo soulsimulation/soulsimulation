@@ -207,6 +207,49 @@ fn i9143_a_place_that_frees_at_a_full_table_goes_to_the_first_in_line_then_the_s
     assert_eq!(holding(&g, wheel(), ":player", 7), [2, 3, 4, 5]);
     assert_eq!(ends(&g, 5), [sim::orders::DONE]);
 
+    // What each of the two who waited is sent, read from the view tier and not from the log: its own order's record,
+    // its places, its offer and its end, and nothing of the other's order, though the two stood 1.1 m apart.
+    let views = g.views(&[member(4), member(5)]);
+    for (k, other, told) in [(4, 5, vec![1]), (5, 4, vec![2, 1])] {
+        let (view, near) = &views[k - 4];
+        let own = |name: &str| -> Vec<&BTreeMap<u64, Value>> {
+            view.iter()
+                .filter(|(node, n, _)| *node == member(k) && n == name)
+                .map(|(_, _, f)| f)
+                .collect()
+        };
+        let places: Vec<u64> = own(sim::orders::PLACE)
+            .iter()
+            .filter_map(|f| match f.get(&2) {
+                Some(Value::Uint(n)) => Some(*n),
+                _ => None,
+            })
+            .collect();
+        println!(
+            "#9143 view of {k}: places {places:?}, offers {}, orders {}, ends {}",
+            own(sim::orders::TAKE).len(),
+            own("souls:order").len(),
+            own("souls:order-ended").len()
+        );
+        assert_eq!(places, told, "{k} is sent its places");
+        assert_eq!(own(sim::orders::TAKE).len(), 1, "{k} is sent its offer");
+        assert_eq!(own("souls:order").len(), 1, "{k}: its order's record");
+        assert_eq!(own("souls:order-ended").len(), 1, "{k}: its end");
+        let others: Vec<&String> = view
+            .iter()
+            .filter(|(node, n, _)| *node == member(other) && n.starts_with("souls:order"))
+            .map(|(_, n, _)| n)
+            .collect();
+        assert!(
+            others.is_empty(),
+            "{k} is sent nothing of {other}'s order: {others:?}"
+        );
+        assert!(
+            near.contains(&member(other)),
+            "{other} was in the interest set of {k}: near enough to be sent what is for all near it"
+        );
+    }
+
     // Nobody waits: a place that frees is anyone's.
     leaves(&mut g, 2);
     sit_in(&mut g, 6, 200).expect("no line, no refusal");
