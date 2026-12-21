@@ -759,6 +759,8 @@ pub struct Engine {
     mint: Minter,
     /// Entries written and not yet applied.
     out: Vec<Effect>,
+    /// What the forms wrote this tick before the engine's acts, not yet applied either ([`Engine::forms_wrote`]).
+    forms_out: Vec<Effect>,
     /// The start's bay waits (#5374), each to be written in a part of its own ([`Engine::start_waits`]).
     waits: Vec<Effect>,
     /// Whether a creator's edit was committed since the last tick: the assemblies' facts are written again (E209).
@@ -3419,6 +3421,7 @@ impl Engine {
             moves: Moves::new(),
             mint: Minter::new(scope),
             out: Vec::new(),
+            forms_out: Vec::new(),
             waits: Vec::new(),
             edited: false,
             steered: BTreeSet::new(),
@@ -3943,9 +3946,12 @@ impl Engine {
     ) -> Result<(), Told> {
         // A leave reads the memberships and the whole pending-leave field. Earlier acts may
         // already have changed both this tick, including rows awaiting their answer context.
-        let current = (a.verb == Verb::Leave && !self.out.is_empty())
-            .then(|| self.member_tree(live))
-            .transpose()?;
+        // Any other act reads the hands as this tick has left them so far (#9223), or as they stood where that cannot be read.
+        let current = if a.verb == Verb::Leave && !self.out.is_empty() {
+            Some(self.member_tree(live)?)
+        } else {
+            self.as_written(live)
+        };
         self.told = None;
         let r = self.act_on(current.as_ref().unwrap_or(live), c, slots, town, a, now);
         // #8833: the place to stand this act's own refusal named, if it named one: made as it was refused, and gone
@@ -9436,7 +9442,8 @@ impl Engine {
             })
             .collect();
         for (activity, soul, intent, of) in crews {
-            let mut tree = live.frozen();
+            // The hands as this tick has left them so far (#9223).
+            let mut tree = self.as_written(live).unwrap_or_else(|| live.frozen());
             let by = (now, Actor::Soul(soul), Cause::Intent(intent));
             match self.hold_on_part(&mut tree, c, activity, &of, false, by) {
                 Ok(()) => self.collect(Some((intent, soul))),
@@ -12366,7 +12373,30 @@ impl Engine {
 
     /// The entries written since the last call, in order, to be numbered and applied.
     pub fn out(&mut self) -> Vec<Effect> {
+        self.forms_out.clear();
         std::mem::take(&mut self.out)
+    }
+
+    /// What the forms wrote this tick, `effects`, told before the engine's acts run (#9223): they are written in one part
+    /// with the acts' entries, before them, so an act finds in a hand what a form has put there. Kept until
+    /// [`Engine::out`], and only when it changes what a hand holds.
+    pub fn forms_wrote(&mut self, effects: &[Effect]) {
+        if steps::changes_hands(effects) {
+            self.forms_out = effects.to_vec();
+        }
+    }
+
+    /// The world with what this tick has written so far, when that changes what a hand holds or what it is on; none when
+    /// it does not, or cannot be read: the world is then as it stood.
+    pub fn as_written(&self, live: &Tree) -> Option<Tree> {
+        (self.hands_written())
+            .then(|| self.member_tree(live).ok())
+            .flatten()
+    }
+
+    /// Whether what this tick has written so far, not yet applied, changes what a hand holds or what it is on.
+    fn hands_written(&self) -> bool {
+        !self.forms_out.is_empty() || steps::changes_hands(&self.out)
     }
 
     /// The gives in what [`Engine::out`] gave are written, all but those refused ([`Engine::give_unwritten`]) (#8867).
