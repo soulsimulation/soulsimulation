@@ -29,6 +29,15 @@ pub(super) fn second_table() -> Id {
     id(760)
 }
 
+/// #9143: the conference's question stand, 5 m east of the table ([`Game::with_stand`]).
+pub(super) fn question_stand() -> Id {
+    id(770)
+}
+
+pub(super) fn stand_at() -> Vec3 {
+    Vec3::new(table_at().x + 5_000_000, 0, table_at().z)
+}
+
 pub(super) fn second_at() -> Vec3 {
     Vec3::new(table_at().x - 4_000_000, 0, table_at().z)
 }
@@ -87,6 +96,8 @@ pub(super) struct Game {
     locker: bool,
     /// #8934: whether the world has a second table ([`Game::two_tables`]).
     second: bool,
+    /// #9143: whether the world has the conference's question stand ([`Game::with_stand`]).
+    stand: bool,
 }
 
 /// #8941: a closed container whose owners alone see into it ([`Game::standing`]).
@@ -138,7 +149,9 @@ fn opened(
     starts: &[Vec3],
     locker: bool,
     second: bool,
+    stand: bool,
 ) -> answers::World {
+    const STAND: &str = include_str!("../../../../../content/kinds/conference/conference_question.json");
     const TABLE: &str = include_str!("../../../../../content/kinds/games/card_table.json");
     const HAND: &str = include_str!("../../../../../content/kinds/games/table_hand.json");
     let at = table_at();
@@ -169,8 +182,12 @@ fn opened(
     let Json::Obj(mut rules) = entries() else {
         unreachable!()
     };
+    // #9143: content's question stand, read as written, as `test:planter`.
+    let asked = parse(&STAND.replace("\"eden:conference_question\"", "\"test:planter\"")).unwrap();
     for (kind, e) in &mut rules {
-        if kind == WHEEL {
+        if kind == PLANTER && stand {
+            *e = asked.clone();
+        } else if kind == WHEEL {
             *e = table.clone();
         } else if kind == CAN {
             *e = held.clone();
@@ -228,6 +245,23 @@ fn opened(
                     stand: [0, 640_000],
                 },
                 point: Vec3::new(at.x + dx, 460_000, at.z + dz),
+                facing: Quat::IDENTITY,
+                floor: ground,
+                more: Vec::new(),
+                turns: Vec::new(),
+            })?;
+        }
+        // #9143: the question stand's standing place, 150 mm behind its `front` stand point.
+        if stand {
+            let at = stand_at();
+            b.add_place(sim::slots::PlaceAt {
+                thing: question_stand(),
+                place: replica::moves::Place {
+                    slot: 1,
+                    height: 0,
+                    stand: [0, 150_000],
+                },
+                point: Vec3::new(at.x, 0, at.z + 750_000),
                 facing: Quat::IDENTITY,
                 floor: ground,
                 more: Vec::new(),
@@ -306,12 +340,28 @@ impl Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, false)
     }
 
+    /// #9143: [`Game::from`] with the conference's question stand 5 m east of the table ([`question_stand`]).
+    pub(super) fn with_stand(starts: Vec<Vec3>) -> Game {
+        Game::made(false, BTreeMap::new(), starts, Shut::Open, false, true)
+    }
+
     fn built(
         private_top: bool,
         fields: BTreeMap<u64, Value>,
         starts: Vec<Vec3>,
         shut: Shut,
         second: bool,
+    ) -> Game {
+        Game::made(private_top, fields, starts, shut, second, false)
+    }
+
+    fn made(
+        private_top: bool,
+        fields: BTreeMap<u64, Value>,
+        starts: Vec<Vec3>,
+        shut: Shut,
+        second: bool,
+        stand: bool,
     ) -> Game {
         let at = table_at();
         let g = ground();
@@ -349,6 +399,9 @@ impl Game {
         }
         if second {
             built.push(create(second_table(), WHEEL, on, second_at()));
+        }
+        if stand {
+            built.push(create(question_stand(), PLANTER, on, stand_at()));
         }
         for (k, at) in starts.iter().enumerate() {
             built.push(create(member(k), WALKER, g, *at));
@@ -389,7 +442,7 @@ impl Game {
         }
         let store = Mem::with(Vec::new());
         Game {
-            world: opened(&initial, &store, &starts, closed.is_some(), second),
+            world: opened(&initial, &store, &starts, closed.is_some(), second, stand),
             initial,
             store,
             seq: vec![0; starts.len()],
@@ -397,6 +450,7 @@ impl Game {
             starts,
             locker: closed.is_some(),
             second,
+            stand,
         }
     }
 
@@ -410,6 +464,7 @@ impl Game {
                 &self.starts,
                 self.locker,
                 self.second,
+                self.stand,
             ),
             initial: self.initial,
             store: self.store,
@@ -418,6 +473,7 @@ impl Game {
             starts: self.starts,
             locker: self.locker,
             second: self.second,
+            stand: self.stand,
         }
     }
 
@@ -513,12 +569,31 @@ impl Game {
         secs: i64,
         ticks: i64,
     ) -> Vec<Result<Vec<u64>, String>> {
+        self.queue_for(k, thing, act, None, secs, ticks)
+    }
+
+    /// #9143: [`Game::queue`], waiting for `role`: its link's name on the tree and how many it takes (parameters 2
+    /// and 3).
+    pub(super) fn queue_for(
+        &mut self,
+        k: usize,
+        thing: Id,
+        act: &str,
+        role: Option<(&str, u64)>,
+        secs: i64,
+        ticks: i64,
+    ) -> Vec<Result<Vec<u64>, String>> {
+        let mut parameters = BTreeMap::from([(1, Value::Text(name(act)))]);
+        if let Some((link, most)) = role {
+            parameters.insert(2, Value::Text(name(link)));
+            parameters.insert(3, Value::Uint(most));
+        }
         self.seq[k] += 1;
         let i = Intent {
             actor: Actor::Soul(member(k)),
             verb: name("souls:queue"),
             target: Some(Target::Node(thing)),
-            parameters: BTreeMap::from([(1, Value::Text(name(act)))]),
+            parameters,
             sequence: self.seq[k],
             basis: Version {
                 lineage: LINEAGE,

@@ -4099,6 +4099,7 @@ impl Clock {
             }
         }
         // A sit by kind (#3178) is a seat's own form, its seat bound when it starts.
+        let mut by_kind = match self.bodies {
             Some(_) => {
                 kind_sit(&intent).or_else(|| bare_form(&intent).map(|f| Ok(vec![Rank::Offered(f)])))
             }
