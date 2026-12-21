@@ -148,10 +148,10 @@ tests_worldd_slow() { tests_worldd_files WORLDD_SLOW tests-worldd-slow; }
 tests_worldd_edit() {
   local bad=0
   step trial-unit cargo test -p worldd --release --locked --lib -- engine::route a_fed_part || bad=1
-  step compare-variants cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --test-threads=1 variant_1_ variant_4_ variant_shade_ || bad=1
-  step compare-bays cargo test -p worldd --release --locked --test edit_served -- --test-threads=1 --nocapture a1_v1_thirteen six_souls_build_two_bays || bad=1
-  SERVED_ECHO=1 step trial-rail cargo test -p worldd --release --locked --test edit_served -- --test-threads=1 a_rail_ shade_stopped rear_ || bad=1
-  step trial-member cargo test -p worldd --release --locked --test edit_served -- member || bad=1
+  TURN=1 step both-turned-1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture variant_4_the_stock || bad=1
+  TURN=3 step both-turned-3 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture variant_4_the_stock || bad=1
+  step both-variants cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --test-threads=1 variant_1_ variant_4_ variant_shade_ || bad=1
+  step both-member cargo test -p worldd --release --locked --test edit_served -- member || bad=1
   return $bad
 }
 # The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
