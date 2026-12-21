@@ -36,10 +36,10 @@
 //!   `support.none` (the part, and what it would hang by), each part named by its kind's name and id, each brace by its
 //!   entry's name. The verdict is computed each time, never stored.
 //! - **Nothing leaves with someone on it** (racks T6, T9): a part taken out of its assembly, or removed from it, while
-//!   anything is on it is refused `part.stood-on`, naming what is on it (by [`named`]) and the part. On it: a child of the part that
-//!   is not a crew holding it (a body in a standing place the part gives, a thing in its slot), and whoever or
-//!   whatever is on a floor the part holds (a body standing on a seated sheet; a floor's rooms, windows and places
-//!   are the floor's own). What leaves in the same change does not count. With `support.none` under it, nobody is
+//!   anything is on it is refused `part.stood-on`, naming the part and what is on it (by [`named`]; "something" for what a
+//!   closed part holds), with the next step. On it: a child of the part that is not a crew holding it (a body in a
+//!   standing place the part gives, a thing in its slot), and whoever or whatever is on a floor the part holds (a body
+//!   standing on a seated sheet; a floor's rooms, windows and places are the floor's own). What leaves in the same change does not count. With `support.none` under it, nobody is
 //!   left standing on nothing: the part under a body's feet stays, and so does every part that one rests on.
 //!
 //! - **A part moved by a transfer** (B19, `crate::activity::seating`): a leave and arrive inside the zone is read as
@@ -226,6 +226,9 @@ pub struct Structure {
     connectors: BTreeMap<String, BTreeSet<(String, String)>>,
     /// The kinds a standing part admits among its children, by plain name: its crews (B19's holders, 0.135 A2).
     crews: BTreeSet<String>,
+    /// The closed kinds, by plain name (an entry's `closed` section, but one everyone sees into): what is in one is
+    /// never named (#8774).
+    closed: BTreeSet<String>,
     checks: std::sync::Arc<AtomicU64>,
     /// #8809: every kind the rule read and what each takes, as a commit's rules hold them (none for the default): the
     /// write's last check that a thing put into a slot is taken there ([`Structure::admits`]). Held once, as the clock
@@ -452,6 +455,15 @@ impl Structure {
                 },
             );
         }
+        s.closed = entry
+            .iter()
+            .filter(|(_, e)| {
+                e.get("closed")
+                    .and_then(|c| c.get("audience")?.get("rule")?.str())
+                    .is_some_and(|rule| rule != "everyone")
+            })
+            .map(|(k, _)| plain(k).to_owned())
+            .collect();
         // A standing part's crew: a kind its entry names among its children (a frame admits the crew that holds it).
         for k in &defs {
             if s.stands(k.name.as_str()) {
@@ -764,11 +776,18 @@ impl Structure {
                 continue;
             }
             if let Some(on) = Self::on_it(tree, part, &leaving) {
+                // Who takes the part sees the part, and so what is on it, but not what a closed part holds.
+                let closed =
+                    node(part).is_some_and(|n| self.closed.contains(plain(n.kind().as_str())));
+                let on = if closed {
+                    "something".to_owned()
+                } else {
+                    named(tree, &BTreeSet::from([on]))
+                };
                 return Err(Refusal {
                     name: "part.stood-on",
                     detail: format!(
-                        "{} is on {}; next: ask again once nothing is on it",
-                        named(tree, &BTreeSet::from([on])),
+                        "{on} is on {}; next: ask again once nothing is on it",
                         show(part)
                     ),
                 });

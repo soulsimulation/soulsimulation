@@ -85,7 +85,7 @@ use replica::moves::{Move, Place};
 use replica::pose::{Frame, HandOff, Quat, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
-use replica::world_model::{named, show};
+use replica::world_model::show;
 
 use crate::controller::{Controller, Driver, Part, Stance};
 use crate::mover::{Floors, Surface};
@@ -1042,69 +1042,16 @@ pub fn slot_taken(thing: Id, slot: u64, most: usize) -> Refusal {
 
 /// Refuses [`THING_IN_USE`] when one of `used` (a thing, its user) is `thing` or rests on it in `tree`.
 fn free_in(used: &[(Id, Id)], tree: &Tree, thing: Id, by: &[Id]) -> R<()> {
-    match used.iter().find(|(t, _)| held_by(tree, *t, thing)) {
+    let on = |t: Id| {
+        let up = |n: &Id| tree.handle(*n).and_then(|h| tree.node(h)?.parent());
+        std::iter::successors(Some(t), up)
+            .take(64)
+            .any(|n| n == thing)
+    };
+    match used.iter().find(|(t, _)| on(*t)) {
         Some(&(t, user)) => Err(thing_in_use(by.contains(&user).then_some(user), t, user)),
         None => Ok(()),
     }
-}
-
-/// Each thing `effects` move or remove, with what it goes to (none for one removed).
-fn moved_by(effects: &[Effect]) -> Vec<(Id, Option<Id>)> {
-    let mut moved = Vec::new();
-    for e in effects {
-        match &e.body {
-            Body::Transfer(TransferRec::Leave { node, pose, .. }) => {
-                moved.push((*node, Some(pose.frame.node)));
-            }
-            Body::Changes(changes) => moved.extend(changes.iter().filter_map(|c| {
-                Some(match &c.change {
-                    Change::Reparent { node, pose, .. } => (*node, Some(pose.frame.node)),
-                    Change::Remove { node } => (*node, None),
-                    _ => return None,
-                })
-            })),
-            _ => {}
-        }
-    }
-    moved
-}
-
-/// Whether node `at` is `thing` or is held by it, at any depth, in `tree`.
-fn held_by(tree: &Tree, at: Id, thing: Id) -> bool {
-    let up = |n: &Id| tree.handle(*n).and_then(|h| tree.node(h)?.parent());
-    std::iter::successors(Some(at), up)
-        .take(64)
-        .any(|n| n == thing)
-}
-
-/// The refusal of a move of a thing a body stands on (#8774): its floor goes with it, and nobody is carried off.
-pub const THING_STOOD_ON: &str = "thing-stood-on";
-
-/// [`THING_STOOD_ON`] when `effects` move a thing that one of `standing` (each body standing on a surface, with that
-/// surface's node) stands on in `tree`, the tree before them: who, on what, and the next step. None when nobody does.
-/// It only words a refusal already made ([`crate::walk::town::Rebuilt::prepare_rebind_surfaces`]: the ground as it
-/// would be holds no floor for such a body): it refuses nothing by itself.
-pub fn thing_stood_on(
-    tree: &Tree,
-    effects: &[Effect],
-    standing: impl Iterator<Item = (Id, Id)> + Clone,
-) -> Option<Refusal> {
-    moved_by(effects).into_iter().find_map(|(thing, _)| {
-        let on: BTreeSet<Id> = standing
-            .clone()
-            .filter(|(_, floor)| held_by(tree, *floor, thing))
-            .map(|(body, _)| body)
-            .collect();
-        (!on.is_empty()).then(|| Refusal {
-            name: THING_STOOD_ON,
-            detail: format!(
-                "{} stand{} on {}; next: ask again once nobody stands on it",
-                named(tree, &on),
-                if on.len() == 1 { "s" } else { "" },
-                show(thing)
-            ),
-        })
-    })
 }
 
 /// #8794: the refusal of a place nobody can stand at to take it ([`Slots::set_ground`]).
@@ -2299,7 +2246,22 @@ impl Slots {
     /// since the check, and a crew's landing or a put is never held up in its hands. `by`: the bodies that ask, besides
     /// whoever a thing goes to.
     pub fn still_free(&self, c: &Controller, tree: &Tree, effects: &[Effect], by: &[Id]) -> R<()> {
-        let moved = moved_by(effects);
+        let mut moved: Vec<(Id, Option<Id>)> = Vec::new();
+        for e in effects {
+            match &e.body {
+                Body::Transfer(TransferRec::Leave { node, pose, .. }) => {
+                    moved.push((*node, Some(pose.frame.node)));
+                }
+                Body::Changes(changes) => moved.extend(changes.iter().filter_map(|c| {
+                    Some(match &c.change {
+                        Change::Reparent { node, pose, .. } => (*node, Some(pose.frame.node)),
+                        Change::Remove { node } => (*node, None),
+                        _ => return None,
+                    })
+                })),
+                _ => {}
+            }
+        }
         if moved.is_empty() {
             return Ok(());
         }
