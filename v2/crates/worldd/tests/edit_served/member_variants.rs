@@ -392,7 +392,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     }
     let ids = place(&w, &socket, author, &ops);
     let site = ids[&1];
-    let stock: BTreeSet<Id> = ids.values().copied().filter(|id| *id != site).collect();
+    // Names past these are the pieces a kind comes with.
+    let stock: BTreeSet<Id> = (2..=n as u64 + 1).map(|name| ids[&name]).collect();
     assert_eq!(stock.len(), n);
 
     // Where everybody starts.
