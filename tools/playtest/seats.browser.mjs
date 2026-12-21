@@ -4,7 +4,7 @@ import { readFileSync, statSync } from 'node:fs';
 const dist='apps/web/dist', mars='mars/viewer/public', pkg='v2/target/wasm-load/pkg';
 const root=process.env.SCENES+'/chess';
 const meta=JSON.parse(readFileSync(root+'/views/world.json'));
-const cfg={worldId:'v2:proof',v2World:'proof',v2Stream:'/s/w/proof/'+meta.stream,v2Replica:'/pkg/replica.js',v2Views:false};
+const cfg={worldKey:'proof',worldPath:'/w/proof',authProvider:'none',worldEngine:true,worldId:'v2:proof',v2World:'proof',v2Stream:'/s/w/proof/'+meta.stream,v2Replica:'/pkg/replica.js',v2Views:false};
 const html=readFileSync(dist+'/index.html','utf8').replace('<head>','<head><script>window.__simConfig='+JSON.stringify(cfg)+'</script>');
 const {chromium}=resolvePlaywright({serverRoot:process.cwd()});
 const browser=await chromium.launch({headless:true,args:launchArgs({gpu:'swiftshader'}).args});
@@ -19,6 +19,7 @@ try {
     const url=new URL(r.request().url());
     const q=decodeURIComponent(url.pathname);
     if(url.origin!==base||q.includes('..'))return r.abort();
+    if(q.endsWith('/v1/config'))return r.fulfill({json:cfg});
     if(q==='/__lv/shot.json')return r.fulfill({json:shot});
     if(q==='/w/proof/')return r.fulfill({contentType:'text/html',body:html});
     const candidates=q.startsWith('/s/w/proof/')?[root+q.slice('/s/w/proof'.length)]:q.startsWith('/pkg/')?[pkg+q.slice(4)]:[dist+q,mars+q,mars+q.replace(/^\/mars/,'')];
@@ -33,11 +34,27 @@ try {
     const seconds=120,hz=2,position=[x+dx,dy,31+dz],target=[x,.88,31];
     const samples=Array.from({length:seconds*hz+1},(_,i)=>({t:i/hz,position,target,fov:38,key:'desired',cut:false,valid:true,readability:1}));
     shot={schema:'souls-shot/1',live:true,seconds,aspect:1120/760,move:'still',track:{schema:'mars-camera-track/1',hz,duration:seconds,samples}};
-    await page.goto(base+'/w/proof/?hour=14:00&track=/__lv/shot.json&dpr=1',{waitUntil:'domcontentloaded'});
-    await page.waitForFunction(()=>window.__soulsShot && document.querySelector('.viewer-history[data-viewer-ready="true"]'),null,{timeout:25000}).catch(()=>{});
-    console.log(name,await page.evaluate(()=>[document.body.innerText.slice(0,170),window.__soulsShot?.play()]));
-    await page.waitForTimeout(3600);
-    await page.screenshot({path:'screens/'+name+'.png'});
+    await page.goto(base+'/w/proof/?hour=14:00&camera-log=1&track=/__lv/shot.json&dpr=1',{waitUntil:'domcontentloaded'});
+
+    const canvas = page.locator('canvas[aria-label="Live 3D view of the world"]');
+    try {
+      await page.waitForFunction(()=>window.__soulsShot && document.querySelector('.viewer-history[data-viewer-ready="true"]')&&!document.querySelector('.viewer-arrival'),null,{timeout:80000});
+      await page.evaluate(()=>window.__soulsShot.play());
+      await page.waitForFunction(()=>document.querySelector('canvas[data-camera-shot="track:still"]')&&window.__soulsCameraLog,null,{timeout:12000});
+      await page.waitForTimeout(4200);
+      const shown=await page.evaluate(()=>{
+        const a=window.__soulsCameraLog.drain(), row=a.rows.at(-1)??[];
+        const points=Array.from({length:row[a.frame.indexOf('n')]??0},(_,i)=>row.slice(a.frame.length+i*a.subject.length+1,a.frame.length+i*a.subject.length+6));
+        return {points,eye:row.slice(3,6)};
+      });
+      console.log('showing',JSON.stringify(shown));
+      if(shown.points.filter(([u,,v])=>Math.hypot(x-u,31-v)<2).length < (x===0?2:x<0?4:1))throw Error('Seated group missing');
+      await canvas.waitFor({state:'visible'});
+      await canvas.screenshot({path:'screens/'+name+'.png'});
+    } catch(e) {
+      console.log('misses',Array.from(misses).slice(0,12),'errors',Array.from(problems).slice(0,9),await page.evaluate(()=>document.body.innerText.slice(125,420)));
+      throw e;
+    }
     console.log([...misses].slice(0,12),[...problems].slice(0,8));
   }
 } finally { await browser.close(); }
