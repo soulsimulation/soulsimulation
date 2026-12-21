@@ -456,10 +456,10 @@ mod tests {
         }
     }
 
-    /// #9213: a thing in the open lists a link to a cup beside it, one to a floor of a closed building and one to
-    /// another thing in the open. A Soul's copy never names the floor, and names the cup until it is put in the
+    /// #9213: a thing in the open lists a link to a token beside it, one to a floor of a closed building and one to
+    /// another thing in the open. A Soul's copy never names the floor, and names the token until it is put in the
     /// building and again once it is taken out; the link to the thing in the open stays throughout, and the creator's
-    /// copy holds all of it. A copy from before the cup was hidden, one whose sync the hiding came in the middle of
+    /// copy holds all of it. A copy from before the token was hidden, one whose sync the hiding came in the middle of
     /// (the open thing changed too, so the record it asks for is an older one) and one begun after end the same.
     #[test]
     fn a_link_to_a_thing_in_a_closed_container_is_left_out_of_a_souls_copy_while_it_is_inside() {
@@ -486,7 +486,8 @@ mod tests {
             .iter()
             .map(|h| named(*h))
             .filter(|id| *id != building);
-        let [open, other, cup] = [(); 3].map(|()| beside.next().expect("three things in the open"));
+        let [open, other, token] =
+            [(); 3].map(|()| beside.next().expect("three things in the open"));
         let id = |n: u64| Id::new(root.scope(), 9_213_000 + n).unwrap();
         let link = |n, a, b, owner| Change::Link {
             link: id(n),
@@ -515,7 +516,7 @@ mod tests {
             };
             entry(node, Body::Changes(cs.into_iter().map(rec).collect()))
         };
-        // The cup carried from where it is into `to`: a leave and an arrive.
+        // The token carried from where it is into `to`: a leave and an arrive.
         let carried = |n, to| {
             let pose = Pose {
                 frame: Frame {
@@ -531,7 +532,7 @@ mod tests {
             };
             let leave = TransferRec::Leave {
                 transfer: id(n),
-                node: cup,
+                node: token,
                 lineage: header.lineage,
                 zone: header.zone,
                 pose,
@@ -541,7 +542,7 @@ mod tests {
                 carried: Vec::new(),
             };
             [
-                entry(cup, Body::Transfer(leave)),
+                entry(token, Body::Transfer(leave)),
                 entry(to, Body::Transfer(arrive)),
             ]
         };
@@ -596,7 +597,7 @@ mod tests {
             link(1, open, floor, End::First),
             link(2, floor, open, End::Second),
             link(4, open, other, End::First),
-            link(5, open, cup, End::First),
+            link(5, open, token, End::First),
         ];
         let its_own = changes(floor, vec![link(3, floor, open, End::First)]);
         apply(&mut im.tree, &mut kept, vec![changes(open, ties), its_own]);
@@ -604,21 +605,27 @@ mod tests {
         let mut w = Withhold::new(Closed::of(&[(kind, rule)]));
         let soul = Some(Actor::Soul(Id::new(Scope([9; 16]), 1).unwrap()));
         let creator = Some(Actor::Creator(Id::new(Scope([9; 16]), 2).unwrap()));
-        // What a Soul's copy and the creator's say of each link, with the cup in the open or inside.
-        let look = |tree: &Tree, copy: &sync::Copy, full: &sync::Copy, cup_seen: bool| {
-            for (n, seen) in [(1, false), (2, false), (3, false), (4, true), (5, cup_seen)] {
+        // What a Soul's copy and the creator's say of each link, with the token in the open or inside.
+        let look = |tree: &Tree, copy: &sync::Copy, full: &sync::Copy, token_seen: bool| {
+            for (n, seen) in [
+                (1, false),
+                (2, false),
+                (3, false),
+                (4, true),
+                (5, token_seen),
+            ] {
                 assert_eq!(naming(copy, id(n)), usize::from(seen), "link {n}");
                 assert_eq!(naming(full, id(n)), 1, "the creator's link {n}");
             }
             assert_eq!(naming(copy, floor), 0, "the floor is named nowhere");
-            assert_eq!(naming(copy, cup) > 0, cup_seen, "the cup");
-            assert!(tree.handle(cup).is_some());
+            assert_eq!(naming(copy, token) > 0, token_seen, "the token");
+            assert!(tree.handle(token).is_some());
         };
         let (mut before, mut cut, mut full) = Default::default();
         sync(&im.tree, &kept, &mut w, 1, soul, &mut before);
         sync(&im.tree, &kept, &mut w, 1, creator, &mut full);
         look(&im.tree, &before, &full, true);
-        // The other's sync begins: it is told the top's hash, and asks for the rest after the cup is put away.
+        // The other's sync begins: it is told the top's hash, and asks for the rest after the token is put away.
         let mut half = {
             let mut src = Withheld {
                 served: Served {
@@ -657,8 +664,8 @@ mod tests {
                 }
                 let got = src.records(&asked).unwrap();
                 assert!(
-                    !got.iter().any(|r| has(r, cup)),
-                    "a record from before the cup was hidden is not given after"
+                    !got.iter().any(|r| has(r, token)),
+                    "a record from before the token was hidden is not given after"
                 );
                 cut.take(&mut half, &asked, got).unwrap();
             }

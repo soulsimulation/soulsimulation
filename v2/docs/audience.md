@@ -47,7 +47,9 @@ removal end to end (W7) and who may act (F6) are not here.
    that Soul its body's entries too. The client holds such a record as
    withheld, a leaf it never reads and asks for again at every sync. The container's record, and each ancestor's up
    to its top, is served to that Soul without the withheld children's hashes, under hashes of its own, so its copy
-   neither counts nor can test them. The view tier's hub sends an entry that puts a thing into such a container, or
+   neither counts nor can test them. A thing in the open is served to it the same way, without each link it lists
+   to such a child or to anything under one (#9213), and a record from before the thing was hidden that lists one is
+   answered empty; the link is there again once the thing is out. The view tier's hub sends an entry that puts a thing into such a container, or
    touches one in it, to its actor alone. The page's public stream (#3948) asks as nobody: what such a container
    holds is out of its state, baselines included, and out of its entries, by the same rule (`Closed::hides`, and the
    hub's `Inside` for entries), until it is taken out; a part where only hidden things changed is not written. A
