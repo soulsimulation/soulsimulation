@@ -199,6 +199,15 @@ pub fn walk_clear(ask: &Ask, fixed: &Fixed) -> bool {
     Room::new(ask, fixed, 0).is_ok_and(|room| room.walks(ask.from, ask.to))
 }
 
+/// The same before the crew sets off, with room to spare from the bodies that stand: its back carrier trails its place while
+/// the crew turns, and a body that holds something does not step aside for the load that then swings nearer to it.
+pub fn sets_off(ask: &Ask, fixed: &Fixed) -> bool {
+    Room::new(ask, fixed, 0).is_ok_and(|mut room| {
+        room.spare = MARGIN;
+        room.walks(ask.from, ask.to)
+    })
+}
+
 /// The first thing that keeps the crew from where it is sent: there, or else on its one walk there. None where only the
 /// way round is closed, or what stops the load is not one box.
 pub fn stopped_by(ask: &Ask, fixed: &Fixed) -> Option<Stop> {
@@ -274,6 +283,8 @@ struct Room<'a> {
     began: Vec<(Quad, i64)>,
     /// What the grown load is in where it stands now: for these the load itself is asked for.
     near: Vec<Quad>,
+    /// How much more room than a step asks is kept from each standing body, µm.
+    spare: i64,
     /// How far the load and the nearest carrier are from each standing body now: nearer than its room, they may only
     /// move off.
     close: Vec<(i64, i64)>,
@@ -307,6 +318,7 @@ impl<'a> Room<'a> {
             seated: Vec::new(),
             began: Vec::new(),
             near: Vec::new(),
+            spare: margin,
             close: Vec::new(),
         };
         // A way strays at most [`AROUND`] and a pose from the straight line between its ends, the crew about it.
@@ -420,7 +432,8 @@ impl<'a> Room<'a> {
         }
         for (k, (s, was)) in self.ask.standing.iter().zip(&self.close).enumerate() {
             let now = self.off_body(b, s)?;
-            if now.0 < s.load.min(was.0) || now.1 < s.carrier.min(was.1) {
+            let [load, carrier] = [s.load, s.carrier].map(|r| r + self.spare);
+            if now.0 < load.min(was.0) || now.1 < carrier.min(was.1) {
                 return Ok(Some(Stop::Standing(k)));
             }
         }
@@ -649,8 +662,8 @@ impl<'a> Room<'a> {
         ))
     }
 
-    /// How far each step of the lattice's middle is from where the crew is sent, µm, going round the boxes its load meets
-    /// ([`CLOSE`]), but for those the middle is as near where it stands or is sent. An estimate: nothing is proven by it.
+    /// How far each step of the lattice's middle is from where the crew is sent, µm, going round the boxes its load or its
+    /// carriers meet ([`CLOSE`]), but for those the middle is as near where it stands or is sent. An estimate: nothing is proven by it.
     fn left(&self, lattice: &Lattice, band: i64) -> R<BTreeMap<(i64, i64), i64>> {
         const DIAG: i64 = STEP * 1_414_214 / 1_000_000;
         let (from, to) = (self.ask.from, self.ask.to);
@@ -661,7 +674,9 @@ impl<'a> Room<'a> {
             let near = (self.fixed).near([c[0] - CLOSE, c[1] - CLOSE, c[0] + CLOSE, c[1] + CLOSE]);
             near.into_iter().any(|n| {
                 let ([lo, hi], f) = (self.fixed.heights[n], &self.fixed.quads[n]);
-                let met = lo < high[1] && hi > high[0];
+                let met = [high, [BODY_LOW * 1000, BODY_HIGH * 1000]]
+                    .iter()
+                    .any(|h| lo < h[1] && hi > h[0]);
                 let closes = |p: Xz| quad_distance(f, p) < CLOSE;
                 met && closes(c) && !ends.into_iter().any(closes)
             })
