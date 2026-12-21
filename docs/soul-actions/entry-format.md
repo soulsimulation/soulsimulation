@@ -739,7 +739,8 @@ already serves, so nothing a Soul types is loaded as an address, and nothing is 
 picture and stays on the face as the line the speaker typed (`slide.picture-unknown` on the page); the world does not refuse it when the
 deck is prepared, because it does not read the words. `node tools/entry/deck.mjs <file> [count]` reads a deck ahead
 of sending and names what is wrong (`deck.picture-unknown`, `deck.count-differs`, `deck.too-many-slides`,
-`deck.too-long`, `deck.empty`, `deck.picture-twice`).
+`deck.too-long`, `deck.empty`, `deck.picture-twice`). The rule and the list are that one library file (its `deck` and its
+rows), and each world serves them to its clients after its entries (`souls-slides/1`, #9218).
 **A face that draws a live board** (#8654): `"shows": {"board": {...}}` draws, from what the thing publishes, who has
 the turn and how a game stands, so that someone watching can tell. The board has up to three parts and reads nothing
 else: `"turn": {"link": "<link>", "says": "<text key>"}` names the one holder of a link of `most` 1, or
