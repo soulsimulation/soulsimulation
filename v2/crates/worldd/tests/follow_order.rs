@@ -520,6 +520,48 @@ fn a_follower_beside_a_leader_that_keeps_walking_past_a_doorway_catches_it_up() 
     assert!(worst <= 1_500_000, "and stays so: {worst} µm");
 }
 
+/// #9121: a larger body's place beside its leader is farther off, and it is not walked after it from there. A giant
+/// beside a leader of today's size comes as near as its body lets it (2.1 m between their middles) and its follow
+/// is taken up again; the leader walks 1 m on four times, and each time the giant is beside it again, the follow
+/// open and not paused. Read by the distance for two bodies of today's size (1.5 m), the giant at its own place was
+/// out of reach: walked after its leader without end, and after three walks its follow ended `souls:follow-lost-place`.
+#[test]
+fn a_giant_beside_its_leader_is_within_reach_at_its_own_place() {
+    let (mut b, ground, _) = world(
+        (false, Vec3::new(2 * M, 0, 30 * M)),
+        (false, Vec3::new(5 * M, 0, 30 * M)),
+        Size::Giant,
+    );
+    let mut walks = Walks::default();
+    let (mut now, mut next) = (0, 1_000);
+    let beside = BTreeMap::from([(3, Value::Uint(800_000))]);
+    worldd::orders::accept(&mut b, &follow(beside), id(2), id(100), now).unwrap();
+    for leg in 0..5_i64 {
+        for _ in 0..100 {
+            tick(&mut b, &mut walks, &mut now, &mut next);
+            assert_eq!(ended(&b), None, "the follow goes on, leg {leg}");
+        }
+        let gap = apart(at(&b, id(1)).1, at(&b, id(2)).1);
+        println!(
+            "leg {leg}: by {} ms the giant is {} mm from its leader; paused: {}",
+            now / 1000,
+            gap / 1000,
+            b.orders.paused(id(2))
+        );
+        assert!(
+            !b.orders.paused(id(2)),
+            "its follow is its own again, leg {leg}"
+        );
+        assert!(
+            b.moving(id(2)).is_none(),
+            "no walk of the world's is left, leg {leg}"
+        );
+        assert!(gap <= 2_520_000, "beside its leader, leg {leg}: {gap} µm");
+        let to = Vec3::new(2 * M, 0, (30 - leg - 1) * M);
+        walk(&mut b, 11 + leg as u64, ground, to);
+    }
+}
+
 #[test]
 fn a_follower_beside_a_leader_that_walks_far_on_past_a_doorway_comes_to_it() {
     let (inside, gap) = stops_inside(Vec3::new(13 * M, 0, -2 * M));
