@@ -901,6 +901,9 @@ struct Measured {
     stuck: Vec<(String, String, usize, i64)>,
     /// Bar 4: pairs at rest nearer than 540 mm: (a, b, mm, tick).
     rest_pairs: Vec<(usize, usize, i64, i64)>,
+    /// Reported (#8114): bar 4's pairs with a body still under an order when they are first seen: one that waits on
+    /// its way, not one whose walk ended there.
+    rest_waiting: usize,
     /// Bar 5: pair-ticks with a walking body's centre within 300 mm of another's, and the first; not a body under a
     /// sit or rise order, nor a walker squeezing past a still body one radius and slack off (E16, #6719).
     walk_close: usize,
@@ -1634,6 +1637,7 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                 if still && !moving[a] && !moving[b] {
                     if d < REST_APART_UM && rest_seen.insert((a, b)) {
                         m.rest_pairs.push((a, b, d / 1000, t));
+                        m.rest_waiting += usize::from(doing(a, t).or(doing(b, t)).is_some());
                     }
                     if d < radii {
                         let o = m.overlaps.entry(pair).or_default();
@@ -2154,6 +2158,12 @@ fn overlaps(runs: &[Measured]) -> Vec<String> {
             )
         })
         .collect();
+    let (pairs, waiting) = runs.iter().fold((0, 0), |(p, w), m| {
+        (p + m.rest_pairs.len(), w + m.rest_waiting)
+    });
+    out.push(format!(
+        "bar 4's pairs: {waiting} of {pairs} with a body still under an order"
+    ));
     for m in runs {
         for (name, done, last) in &m.gathered {
             let last = last.map_or("not all before it broke up".into(), |s| {
