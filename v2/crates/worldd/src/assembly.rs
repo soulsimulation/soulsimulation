@@ -247,6 +247,8 @@ pub struct Setting {
     // #8414: the last jointly admitted sample, including any controller catch-up steps.
     pub(crate) checked: (Micros, (Vec3, Quat)),
     pub(crate) blocked: Option<Refusal>,
+    /// Whether its last step on the way back was refused: it stands until what is in its way leaves.
+    pub(crate) halted: bool,
     explicit: bool,
     target: Target,
     due: Micros,
@@ -1773,9 +1775,10 @@ impl Crew<'_> {
 }
 
 impl Setting {
-    /// Whether its way back is stopped, waiting for what is in the way to leave ([`Assembly::pause_return`]).
+    /// Whether its way back is stopped, waiting for what is in the way to leave: its own step refused, or its carriers'
+    /// walks interrupted ([`Assembly::pause_return`]).
     pub(crate) fn stopped(&self) -> bool {
-        self.paused.is_some()
+        self.halted || self.paused.is_some()
     }
 
     pub(crate) fn to_surface(&self) -> bool {
@@ -4241,6 +4244,7 @@ impl Assembly {
                 part,
                 checked: (now, from),
                 blocked: None,
+                halted: false,
                 explicit: false,
                 target,
                 due: now + span,
