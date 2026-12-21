@@ -765,17 +765,30 @@ fn i9201_a_crew_held_up_by_a_passer_by_holds_and_goes_on_once_it_has_gone_by() {
     );
 }
 
-/// The carry phases of `part` so far, in order.
-fn phases(w: &Seeded, part: Id) -> Vec<String> {
+/// The carry phases of `part` so far and what its build said between them, in order, each with its world time in ms.
+fn told(w: &Seeded, part: Id) -> Vec<(i64, String)> {
+    let text = |v: Option<&Value>| match v {
+        Some(Value::Text(t)) => t.as_str().to_owned(),
+        Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+        _ => String::new(),
+    };
     let parts = logged(w);
-    let events = parts
-        .iter()
-        .flat_map(|p| &p.effects)
-        .flat_map(|e| e.events.iter().flatten());
-    events
-        .filter(|ev| ev.name.as_str() == "souls:carry-track" && ev.fields[&2] == part.to_value())
-        .filter_map(|ev| match &ev.fields[&3] {
-            Value::Text(t) => Some(t.as_str().to_owned()),
+    let effects = parts.iter().flat_map(|p| &p.effects);
+    effects
+        .flat_map(|e| {
+            e.events
+                .iter()
+                .flatten()
+                .map(|ev| (e.envelope.at / 1000, ev))
+        })
+        .filter_map(|(at, ev)| match ev.name.as_str() {
+            "souls:carry-track" if ev.fields[&2] == part.to_value() => {
+                Some((at, text(ev.fields.get(&3))))
+            }
+            "souls:member-waiting" => {
+                let (name, words) = (text(ev.fields.get(&2)), text(ev.fields.get(&3)));
+                Some((at, format!("{name}: {words}")))
+            }
             _ => None,
         })
         .collect()
@@ -812,15 +825,17 @@ fn i9201_a_body_that_stays_in_a_crews_way_has_the_sheet_set_down_after_10_s() {
     y.walk(&[(2, (2_400, S1_Z - 4_000))], "Soul 3 goes");
     let gone = world_tick(&y.w);
     let seated = seated_in(&y, site, y.slots["s1"], stock);
-    let went = phases(&y.w, stock);
-    let last = reason(&y.w, "souls:crew-held-up");
+    let went = told(&y.w, stock);
     println!(
-        "#9278 seated {seated}, {:?} after the body went; {went:?}; last held up: {last:?}",
+        "#9278 seated {seated}, {:?} after the body went",
         world_since(&y.w, gone)
     );
+    for (at, what) in went.iter().take(80) {
+        println!("#9278 {at} ms {what}");
+    }
     assert!(seated, "seated once it has gone");
-    let downs = went.iter().filter(|p| *p == "souls:set-down").count();
-    assert_eq!(downs, 1, "set down for the body alone: {went:?}");
+    let downs = went.iter().filter(|(_, p)| p == "souls:set-down").count();
+    assert_eq!(downs, 1, "set down for the body alone");
     assert_eq!(
         [0, 1].map(|i| y.hands[i].sequence),
         asked,
