@@ -105,9 +105,9 @@ pub const CROWD_AT: i64 = 1_500_000;
 pub const KEEP: i64 = 400_000;
 /// Somebody who waits for nothing has been in a link's mouth this many ticks in a row: held there by those who wait
 /// round its end, who back away from it (#9193). One not held is out of the mouth in half a second.
-pub const SHUT_IN: u32 = 20;
+pub const SHUT_IN: u32 = 40;
 /// They back away to this far from the link's end, µm (#9193).
-pub const BACK_OFF: i64 = 700_000;
+pub const BACK_OFF: i64 = 900_000;
 /// A walker without leave stands behind a waiting body for the same link this near and nearer the end, µm.
 pub const BEHIND: i64 = 700_000;
 /// A granted standing spot is reached within this, µm (N9).
