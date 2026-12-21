@@ -661,7 +661,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         let mut past = None;
         while !seated() && past.is_none() && world_since(&w, from) < Duration::from_secs(90) {
             pass(&w, Duration::from_millis(250));
-            {
+            if shut && world_since(&w, from).as_millis() % 1_000 == 0 {
                 let rel = |p: Vec3| ((p.x - x * 1000) / 1000, p.y / 1000, (p.z - z * 1000) / 1000);
                 let copy = served_copy(&w);
                 let st = copy.0.tree().node(copy.0.tree().handle(stock).unwrap()).unwrap();
