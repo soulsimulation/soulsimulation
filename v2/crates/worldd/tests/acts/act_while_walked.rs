@@ -8,7 +8,7 @@ use super::table_leave::{Game, band, band_at, held_by, member, seated, start_of,
 use super::*;
 
 /// Named arguments as an intent carries them.
-fn args(named: &[(&str, &str)]) -> BTreeMap<u64, Value> {
+pub(super) fn args(named: &[(&str, &str)]) -> BTreeMap<u64, Value> {
     let bytes = |t: &str| Value::Bytes(t.as_bytes().to_vec());
     let pairs = named
         .iter()
@@ -17,7 +17,7 @@ fn args(named: &[(&str, &str)]) -> BTreeMap<u64, Value> {
 }
 
 /// How many of the first `n` members hold link `ty` of `thing`.
-fn linked(r: &Replica, thing: Id, ty: &str, n: usize) -> usize {
+pub(super) fn linked(r: &Replica, thing: Id, ty: &str, n: usize) -> usize {
     (0..n)
         .filter(|k| link_of(r, thing, ty, member(*k)).is_some())
         .count()
