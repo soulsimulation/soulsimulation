@@ -606,11 +606,25 @@ fn beams_laid_out_side_by_side_are_stepped_over_and_a_stride_is_110_mm() {
 /// Walks a body from `from` to `to` (mm) and gives how many ticks its middle was over a box of `things` (each on its
 /// own middle, unturned), and how many the walk took.
 fn over_on_the_way(things: &[Placed], from: [i64; 2], to: [i64; 2]) -> (usize, usize) {
+    over_past(things, from, to, None)
+}
+
+/// As [`over_on_the_way`], with another body standing at `by`.
+fn over_past(
+    things: &[Placed],
+    from: [i64; 2],
+    to: [i64; 2],
+    by: Option<[i64; 2]>,
+) -> (usize, usize) {
     let (mut t, ground, _) = yard(things, [-20_000, -20_000, 20_000, 20_000]);
     let me = stood(&t, ground, id(2), from[0], from[1]).expect("a body at the start");
     let mut c = Runner::new(TICK);
     let goal = Vec3::new(to[0] * 1000, 0, to[1] * 1000);
     walk(&mut c, &mut t, me, SPEED, ground, goal).expect("the walk starts");
+    if let Some([x, z]) = by {
+        let other = stood(&t, ground, id(3), x, z).expect("room for the other");
+        c.add_body(common::humanoid(), other).unwrap();
+    }
     let (mut over, mut ticks) = (0, 0);
     while !c.runs.is_empty() && ticks < 4_000 {
         c.tick(&mut t)
@@ -655,6 +669,13 @@ fn a_loose_low_thing_is_crossed_but_not_walked_along() {
             assert_eq!(over, 0, "{} things, {a:?} to {b:?}", things.len());
             assert!(ticks * 100 <= bare * most, "{ticks} ticks, {bare} bare");
         }
+    }
+    // One stands where the way beside the thing begins: the walker goes on by it, and is not held up for that point.
+    for x in [-345, 345] {
+        let by = Some([x, -1_215]);
+        let (over, ticks) = over_past(&[at(stud(), [0, 0])], [0, -3_000], [0, 3_000], by);
+        assert_eq!(over, 0, "past the one at {x}");
+        assert!(ticks * 100 <= bare * 115, "{ticks} ticks, {bare} bare");
     }
     // Sent onto a sheet, and off it: it goes there.
     let (over, _) = over_on_the_way(&[at(sheet(), [0, 0])], [0, -3_000], [0, 0]);
