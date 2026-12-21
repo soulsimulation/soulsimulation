@@ -85,7 +85,9 @@ const REMAINING: [Entry; 3] = [
         // Main trace with the 29 Nov entry: 61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642.
         // #9133 adds its foot and raise_crew. Only the 32-byte entry digest differs (entry was 4a6812ff, trace
         // 8601895f).
-        expected_trace_sha: "7079b414110c92899ee3186e905794b8fe357624962fb5d2109be373d78477c7",
+        // #9142 adds its beam seats, ladders, rungs and walk boxes. Only the entry digest differs (entry was ef743bb3,
+        // trace 7079b414).
+        expected_trace_sha: "07ba1b754a013c47c7c1d72b5d49dc1b9ba51ccd2817e54d3f623ac0324e4bc4",
     },
     Entry {
         label: "timber_bent",
