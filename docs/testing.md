@@ -343,13 +343,13 @@ the tools' folders that need no Rust, media, ffmpeg or browser (`TOOL_DIRS` in `
 `mars-engine` those beside the renderer's sources. The few too slow for a pull request (`SLOW`) run daily, in `packages`.
 What only a person starts is listed by name with its reason (`BY_HAND` in `.github/scripts/tests-not-run.mjs`).
 
-**Engine v2 (`v2/`).** Eight parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
+**Engine v2 (`v2/`).** Nine parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
 on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that file and `v2/Cargo.lock` (every cargo build in `ci.yml` keeps line numbers only,
 `CARGO_PROFILE_DEV_DEBUG=line-tables-only`, which the key's `lt` names, so the target and the cache stay small, #8947; every leg
 restores it; `v2-rust` saves it on main, on a miss: an entry saved from a pull request would evict main's); they skip the pnpm install. `v2-rust` runs format, Clippy, the small checks
 and every package's tests but sim's and worldd's; `v2-sim` and `v2-worldd` run those two packages' tests, all but
-worldd's `tests/edit_served.rs`, which runs on its own as `v2-worldd-edit` (about 23 minutes on 29 Nov: in one job
-worldd's tests came within minutes of the 45-minute limit), and worldd's long test files (`v2/tools/ci.sh`
+worldd's `tests/edit_served.rs`, which runs in two halves, every second test of its list each, as `v2-worldd-edit-0` and
+`-1` (31 to 39 minutes in one job on 21 Dec, and past the 45-minute limit on a slow runner, #9266), and worldd's long test files (`v2/tools/ci.sh`
 `WORLDD_LONG`, about 16 minutes on 7 Dec), which run as `v2-worldd-long` (#6793), and its slow ones (`WORLDD_SLOW`,
 about 19 minutes on 20 Dec: with them `v2-worldd` took 42 to 44 of its 45 minutes), which run as `v2-worldd-slow`
 (#8947). A new test file runs in `v2-worldd`; one that takes minutes there moves to a list by its time in that job's
