@@ -112,6 +112,7 @@ fn i7767_six_joins_build_two_bays() {
     let (mut waited, mut moved, mut progress) = (0, world_tick(&w), world_tick(&w));
     let mut feet: BTreeMap<Id, Vec3> = BTreeMap::new();
     let mut track = None;
+    let mut shown = 0;
     let told = |v: &Value| match v {
         Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
         v => format!("{v:?}"),
@@ -131,6 +132,17 @@ fn i7767_six_joins_build_two_bays() {
             crc: chunk.last_crc,
         };
         let now = world_tick(&w);
+        if now >= shown + 100 {
+            shown = now;
+            let at = feet
+                .iter()
+                .map(|(b, p)| format!("{}:({},{})", b.counter(), p.x / 1000, p.z / 1000));
+            eprintln!(
+                "TRIAL {} bodies {}",
+                now * TICK_US,
+                at.collect::<Vec<_>>().join(" ")
+            );
+        }
         for bytes in chunk.records {
             if sim::recorder::is_input(&bytes) {
                 continue;
@@ -184,8 +196,29 @@ fn i7767_six_joins_build_two_bays() {
                             eprintln!("{} {last}", env.at);
                             moved = now;
                         }
-                        "souls:member-step" | "souls:activity-started" => moved = now,
-                        _ => {}
+                        "souls:member-step" | "souls:activity-started" => {
+                            moved = now;
+                            let mut t = format!(
+                                "{} {} on {} by {:?} {f:?}",
+                                env.at,
+                                v.name.as_str(),
+                                env.node.counter(),
+                                env.actor
+                            );
+                            t.truncate(t.char_indices().nth(420).map_or(t.len(), |c| c.0));
+                            eprintln!("TRIAL {t}");
+                        }
+                        _ => {
+                            let mut t = format!(
+                                "{} {} on {} by {:?} {f:?}",
+                                env.at,
+                                v.name.as_str(),
+                                env.node.counter(),
+                                env.actor
+                            );
+                            t.truncate(t.char_indices().nth(420).map_or(t.len(), |c| c.0));
+                            eprintln!("TRIAL {t}");
+                        }
                     }
                 }
             }
