@@ -768,6 +768,16 @@ impl Bay {
         (fed, helped): (bool, bool),
         envs: &[(&str, &str)],
     ) -> Bay {
+        Bay::serve_on(tag, souls, (fed, helped), envs, false)
+    }
+
+    fn serve_on(
+        tag: &str,
+        souls: u64,
+        (fed, helped): (bool, bool),
+        envs: &[(&str, &str)],
+        clocked: bool,
+    ) -> Bay {
         let d = scratch(tag);
         let (facts, slots) = bay_world_with(&d, fed, helped);
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
@@ -779,7 +789,11 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = super::serve_env(&w, &socket, None, envs);
+        let s = if clocked {
+            serve_clocked_env(&w, &socket, envs)
+        } else {
+            super::serve_env(&w, &socket, None, envs)
+        };
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -1190,7 +1204,7 @@ fn walker_and_due(k: &Bay, c: Id) -> (usize, usize) {
         {
             return (*n, 5 - *n);
         }
-        std::thread::sleep(Duration::from_millis(100));
+        pass(&k.w, Duration::from_millis(100));
     }
     panic!(
         "the 2x4 is never held by one alone: {:?}",
@@ -1274,13 +1288,19 @@ fn a_part_fed_out_whose_due_carrier_asks_to_walk_off_is_refused_and_the_part_com
 /// both joints and free the crew, even when the obstruction stays (#7793).
 #[test]
 fn i7793_a_blocked_part_past_its_support_goes_back_into_its_seat() {
-    let mut k = Bay::serve_env("deck-fed-back-in", 4, true, &[("WORLDD_WAY_REFUSES", "1")]);
+    let mut k = Bay::serve_on(
+        "deck-fed-back-in",
+        4,
+        (true, false),
+        &[("WORLDD_WAY_REFUSES", "1")],
+        true,
+    );
     let (j, dz, seat, (hx, hz)) = fed_in(&mut k);
     k.walk(&[(0, Bay::at(hx + 900, hz - 1_300))], "beside the feed");
     let high = k.high;
     let (mut k, c, j, before, _) = fed_out_from_there(k, j, dz, seat, high, FED_HALF);
     let (walker, due) = walker_and_due(&k, c);
-    let from = std::time::Instant::now();
+    let from = world_tick(&k.w);
     loop {
         let samples = node_samples(&k.w, c);
         if let Some(first) = samples.get(before)
@@ -1289,21 +1309,21 @@ fn i7793_a_blocked_part_past_its_support_goes_back_into_its_seat() {
             break;
         }
         assert!(
-            from.elapsed() < Duration::from_secs(12),
+            world_since(&k.w, from) < Duration::from_secs(12),
             "still over the bay"
         );
-        std::thread::sleep(Duration::from_millis(100));
+        pass(&k.w, Duration::from_millis(100));
     }
     k.hands[0].walk_to(k.w.ground, Bay::at(hx + 900, hz));
     let got = socket_end(&mut k.hands[0].s);
     assert_eq!(got.kind, 1, "the blocker arrived: {got:?}");
-    let blocked = std::time::Instant::now();
+    let blocked = world_tick(&k.w);
     loop {
         let part = where_is(&k.w, j);
         if part == seat {
             break;
         }
-        let elapsed = blocked.elapsed();
+        let elapsed = world_since(&k.w, blocked);
         assert_eq!(part.0, Some(c), "held until seated at {elapsed:?}");
         assert!(
             elapsed < Duration::from_secs(85),
@@ -1311,15 +1331,15 @@ fn i7793_a_blocked_part_past_its_support_goes_back_into_its_seat() {
             where_is(&k.w, j),
             node_samples(&k.w, c).last()
         );
-        std::thread::sleep(Duration::from_secs(1));
+        pass(&k.w, Duration::from_secs(1));
     }
-    assert!(blocked.elapsed() >= Duration::from_secs(50));
+    assert!(world_since(&k.w, blocked) >= Duration::from_secs(50));
     let track = node_samples(&k.w, c).split_off(before);
     let first = track.first().expect("a withdrawal");
     let far = track.iter().map(|p| (p.x - first.x).abs()).max().unwrap();
     println!(
         "turned back in at {far} µm, seated after {:?}",
-        blocked.elapsed()
+        world_since(&k.w, blocked)
     );
     assert!(
         (632_000..1_790_000).contains(&far),
@@ -1343,11 +1363,12 @@ fn i7793_a_blocked_part_past_its_support_goes_back_into_its_seat() {
 /// where it is and says why. Neither waits for the other for good, and both carriers' leaves are answered.
 #[test]
 fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
-    let mut k = Bay::serve_env(
+    let mut k = Bay::serve_on(
         "deck-fed-out-walker",
         4,
-        true,
+        (true, false),
         &[("WORLDD_WAY_REFUSES", "1")],
+        true,
     );
     let (j, dz, seat, (hx, hz)) = fed_in(&mut k);
     // Soul 1 beside the line the 2x4 is fed along, 950 mm off it. Cross early while both low beams can bear the load.
@@ -1363,23 +1384,23 @@ fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
     let got = socket_end(&mut k.hands[0].s);
     assert_eq!(got.kind, 1, "the blocker arrived: {got:?}");
     let ground = k.w.ground;
-    let blocked = std::time::Instant::now();
+    let blocked = world_tick(&k.w);
     loop {
         let part = where_is(&k.w, j);
         if part.0 == Some(ground) {
             break;
         }
         let samples = node_samples(&k.w, c);
-        let elapsed = blocked.elapsed();
+        let elapsed = world_since(&k.w, blocked);
         assert!(
             part.0 == Some(c) && elapsed < Duration::from_secs(85),
             "held until set down: {part:?}, {elapsed:?}, first {:?}, furthest {:?}",
             samples.get(before),
             samples.iter().skip(before).max_by_key(|p| p.x),
         );
-        std::thread::sleep(Duration::from_secs(1));
+        pass(&k.w, Duration::from_secs(1));
     }
-    assert!(blocked.elapsed() >= Duration::from_secs(50));
+    assert!(world_since(&k.w, blocked) >= Duration::from_secs(50));
     let said = logged(&k.w)
         .iter()
         .flat_map(|p| p.effects.iter())
@@ -1390,10 +1411,10 @@ fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
                     == Some(&Value::Text(Name::new("souls:way-back-held").unwrap()))
         });
     assert!(said, "the world says why the crew let go");
-    println!("set down after {:?}", blocked.elapsed());
-    std::thread::sleep(Duration::from_secs(8));
+    println!("set down after {:?}", world_since(&k.w, blocked));
+    pass(&k.w, Duration::from_secs(8));
     let (parent, _, at) = where_is(&k.w, j);
-    std::thread::sleep(Duration::from_secs(3));
+    pass(&k.w, Duration::from_secs(3));
     let later = where_is(&k.w, j).2;
     println!("walker blocked: at rest under {parent:?} at {at:?}");
     assert!(
