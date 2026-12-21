@@ -10601,10 +10601,9 @@ impl Engine {
                     _ => continue,
                 },
             };
-            let (Ok(l), Ok(Some((f, b)))) = (
-                stands_on(tree, c, carry.ground, led.front),
-                carry.ends(),
-            ) else {
+            let (Ok(l), Ok(Some((f, b)))) =
+                (stands_on(tree, c, carry.ground, led.front), carry.ends())
+            else {
                 continue;
             };
             // #8998: the bodies round it, read only once a carrier is held up, one pass over the controller's.
@@ -12559,7 +12558,10 @@ mod one_frame_tests {
         let mut carry = Carry::new(id(), id(), ground, everyone, header, rules);
         carry.span = 2 * M;
         assert!(!carry.stretched(fo, ko), "2 m apart, as at the lift");
-        assert!(carry.stretched(raw.1, ko), "main: read as written, torn apart");
+        assert!(
+            carry.stretched(raw.1, ko),
+            "main: read as written, torn apart"
+        );
         // The bodies round it: where a load would land just inside the door.
         let q = |dx: i64, dz: i64| [f.x + dx, f.z + dz];
         let outline = [q(-M, -M), q(M, -M), q(M, M), q(-M, M)];
