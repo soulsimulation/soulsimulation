@@ -66,7 +66,8 @@ fn world(tag: &str, crews: usize) -> Figures {
     let author = creator(0xe9);
     static_creator(&w, author.0);
     let socket = d.join("s");
-    let server = serve_clocked(&w, &socket);
+    let refuses = std::env::var("T9234").unwrap_or_default();
+    let server = serve_clocked_env(&w, &socket, &[("WORLDD_WAY_REFUSES", refuses.as_str())]);
     server.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let at = |dx: i64, dz: i64| Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000);
@@ -221,6 +222,9 @@ fn world(tag: &str, crews: usize) -> Figures {
                                 Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
                                 _ => String::new(),
                             };
+                            if n < 2 {
+                                eprintln!("SAID crew {n} of {crews} at {} lifted {:?}: {} | {}", (tick - from) as f64 / 20.0, lifted[n].map(|t| (t - from) as f64 / 20.0), text(2), text(3));
+                            }
                             match (lifted[n], text(2).as_str()) {
                                 (_, "") => {}
                                 (Some(at), ANSWER) => {
@@ -253,6 +257,9 @@ fn world(tag: &str, crews: usize) -> Figures {
     let places = (1..=slots.len() as u64)
         .filter(|k| in_slot(copy.tree(), ids[&1], *k).is_some())
         .count();
+    if let Some((site, joist)) = others.first() {
+        eprintln!("END {crews} joist on the ground {}, its place filled {}", where_is(&w, *joist).0 == Some(w.ground), in_slot(copy.tree(), *site, 7).is_some());
+    }
     // `health.json` is written every two seconds of the machine's own time: the next one but one holds every tick.
     let read = || std::fs::read_to_string(w.dir.join("health.json")).unwrap_or_default();
     let written = |h: &str| json::parse(h).ok().and_then(|h| int_of(h.get("written")?));
@@ -347,6 +354,9 @@ fn ten_crews_that_wait_and_one_build_that_goes_on() {
     let among = world("ten-crews", CREWS);
     (row.build, row.places.0) = (among.build, among.places);
     let faults = &mut row.faults;
+    for (what, f) in [("alone", &alone), ("one", &single), ("ten", &among)] {
+        eprintln!("SPREAD {what}: builds {:?} ticks {:?}, the shade {} of 5 in {} ticks", spread(&f.health, "builds"), spread(&f.health, "ticks"), f.places, f.build);
+    }
     for (what, f) in [("alone", &alone), ("beside ten", &among)] {
         if f.places != 5 {
             faults.push(format!("{what} the build filled {} of 5 places", f.places));
