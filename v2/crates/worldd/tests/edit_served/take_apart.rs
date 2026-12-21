@@ -228,6 +228,32 @@ impl Yard {
     }
 }
 
+/// What the world said of walks that ended and of waits, from its `from`th part on.
+fn said(w: &Seeded, from: usize) -> (usize, String) {
+    let parts = logged(w);
+    let mut out = String::new();
+    for e in parts.iter().skip(from).flat_map(|p| p.effects.iter()) {
+        for ev in e.events.iter().flatten() {
+            let name = ev.name.as_str();
+            if ["move-ended", "waiting", "wait", "set-down", "partner"]
+                .iter()
+                .any(|k| name.contains(k))
+            {
+                let f: Vec<String> = ev
+                    .fields
+                    .iter()
+                    .map(|(k, v)| match v {
+                        Value::Bytes(b) => format!("{k}={}", String::from_utf8_lossy(b)),
+                        v => format!("{k}={v:?}"),
+                    })
+                    .collect();
+                out += &format!("\n    {name} by {:?}: {}", e.envelope.cause, f.join("; "));
+            }
+        }
+    }
+    (parts.len(), out)
+}
+
 /// The four beams come down by the four joins, each to where it lay.
 #[test]
 fn i7793_four_joins_take_the_shipped_bays_beams_down_in_the_batterys_yard() {
@@ -235,11 +261,37 @@ fn i7793_four_joins_take_the_shipped_bays_beams_down_in_the_batterys_yard() {
     let from = world_tick(&y.w);
     let mut seen = BTreeSet::new();
     let mut last = from;
+    let (mut read, _) = said(&y.w, 0);
+    let (copy, _) = served_copy(&y.w);
+    for id in nodes(copy.tree(), y.w.ground) {
+        let (on, slot, p) = place_in(copy.tree(), y.w.ground, id);
+        if on == Some(y.w.ground) {
+            let o = at(0, 0);
+            let k = copy
+                .tree()
+                .node(copy.tree().handle(id).unwrap())
+                .unwrap()
+                .kind()
+                .to_owned();
+            println!(
+                "  {} {} {slot:?} at {} {}",
+                show(id),
+                k.as_str(),
+                (p.x - o.x) / 1000,
+                (p.z - o.z) / 1000
+            );
+        }
+    }
     while seen.len() < y.beams.len() {
         pass(&y.w, Duration::from_secs(1));
+        if world_since(&y.w, last) < Duration::from_secs(60) {
+            let (n, words) = said(&y.w, read);
+            read = n;
+            println!("{:?}:{}{words}", world_since(&y.w, from), y.seen());
+        }
         for k in y.down() {
-            println!("{k} down after {:?}", world_since(&y.w, from));
-            if seen.insert(k) {
+            if seen.insert(k.clone()) {
+                println!("{k} down after {:?}", world_since(&y.w, from));
                 last = world_tick(&y.w);
             }
         }
@@ -247,11 +299,15 @@ fn i7793_four_joins_take_the_shipped_bays_beams_down_in_the_batterys_yard() {
             println!("still for a minute:{}", y.seen());
             pass(&y.w, Duration::from_secs(60));
             println!("a minute on:{}", y.seen());
-            for (k, h) in y.hands.iter_mut().take(4).enumerate() {
-                let got = h.act("activity:leave", y.apart, BTreeMap::new());
-                println!("Soul {} leaves: {got:?}", k + 1);
+            for h in y.hands.iter_mut().take(4) {
+                h.send("activity:leave", y.apart, BTreeMap::new());
             }
-            println!("after the leaves:{}", y.seen());
+            for _ in 0..6 {
+                pass(&y.w, Duration::from_secs(15));
+                let (n, words) = said(&y.w, read);
+                read = n;
+                println!("after the leaves:{}{words}", y.seen());
+            }
             panic!("{} of the four beams down", seen.len());
         }
     }
