@@ -1861,7 +1861,8 @@ impl Controller {
     /// [`LANDING_ROOM`] of where its next step ends, on the floor its line is drawn in or the one it lands on. None when
     /// there is none; else whether the step waits, as it would bring the crossing nearer. A crossing is carried, so no
     /// walk's guard keeps that room for it. One held [`SQUEEZE_AFTER`] ticks passes as near as a shoulder turn does
-    /// ([`SQUEEZE`]): a body nobody can move aside does not shut the link. Its last step is the landing's to judge.
+    /// ([`SQUEEZE`]): a body nobody can move aside does not shut the link. Its last step is the landing's to judge, and so,
+    /// for a carry taken in turns, is a body within that room of its line's end: it lands on a free spot along the end.
     fn beside_line(
         &self,
         body: Id,
@@ -1872,6 +1873,7 @@ impl Controller {
         let s = self.get(body).filter(|s| !s.returning())?;
         let mut t = s.track.clone().filter(|t| t.link.is_some())?;
         let now = s.moved.pose;
+        let end = *t.line.last()?;
         let next = t.step_line(now.position, dt, false).ok()?;
         if t.line.is_empty() {
             return None;
@@ -1882,15 +1884,15 @@ impl Controller {
             LANDING_ROOM
         };
         let here = crate::walk::node_of(&s.moved);
-        let mut on = vec![(here, now.position, next)];
+        let mut on = vec![(here, now.position, next, end)];
         if t.to != here {
             let there = |position| returning::point(tree, t.to, Pose { position, ..now }, places);
-            if let (Some(a), Some(b)) = (there(now.position), there(next)) {
-                on.push((t.to, a, b));
+            if let (Some(a), Some(b), Some(end)) = (there(now.position), there(next), there(end)) {
+                on.push((t.to, a, b, t.arrive.unwrap_or(end)));
             }
         }
         let mut waits = None;
-        for (node, a, b) in on {
+        for (node, a, b, end) in on {
             for (o, d) in self.near.bodies_within(node, [b.x, b.z], LANDING_ROOM) {
                 // A body in a place is where its entry puts it; one not known is in nobody's way (#9097).
                 let at = (self.body(o).filter(|_| o != body))
@@ -1898,6 +1900,9 @@ impl Controller {
                 let Some(q) = at.filter(|q| (q.y - b.y).abs() < LEVEL) else {
                     continue;
                 };
+                if s.along.is_some() && dist2(Vec3 { y: end.y, ..q }, end) < i128::from(LANDING_ROOM).pow(2) {
+                    continue;
+                }
                 let was = i128::from(a.x - q.x).pow(2) + i128::from(a.z - q.z).pow(2);
                 let nearer = d < room && i128::from(d).pow(2) < was;
                 waits = Some(waits.unwrap_or(false) || nearer);
