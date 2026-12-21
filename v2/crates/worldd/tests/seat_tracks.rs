@@ -166,6 +166,7 @@ fn world_of(
                 floor: ground,
                 more: Vec::new(),
                 turns: Vec::new(),
+                yaw: 0,
             })?;
         }
     }
