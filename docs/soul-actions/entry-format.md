@@ -1191,6 +1191,10 @@ other key is refused by name. A role has `need`, `most` (its link's most) and `p
   or `howto`, and has no case file. `{"in": "here", "within_mm"}` (no posture, no slots) is a member who stays where
   it is (a band's player at its instrument, #6484): its join is the link alone, which the world does from within
   `within_mm` of the thing, walking a body farther off there first (#7914), and its leave the unlink alone.
+  Such a role's `join` may carry `slots`, written as an activity's own are (#8139: a band's two standing players): the
+  join walks the member to a free one and stands it there, and it stays a member while it walks about within
+  `within_mm`; its leave is the unlink alone. A form that seats it elsewhere with a link of its own (a piano's `play`)
+  ends its membership, so a role for one who plays from a seat is a second one with no `slots` (`seated_player`).
 - Two forms, `join_<role>` (walk to a free own slot, or to a free seat in the place and sit; link; reparent) and
   `leave_<role>` (rise if seated; unlink; reparent into the place). Where two or more roles have places of the
   activity's own, a join's `place` lists its role's own as its choices (`of`, #7036): another role's place is refused
