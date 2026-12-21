@@ -162,10 +162,10 @@ assert s.count(a)==1
 open(p,'w').write(s.replace(a,"        if !self.carries.is_empty() {\n            return Err(why);\n        }\n"+a))
 P
   echo "== without the change"
-  cargo test -p worldd --locked --test edit_served -- i9197 --nocapture 2>&1 | grep -aE "$F" -A2 | cut -c1-700 || true
+  cargo test -p worldd --locked --test edit_served -- i9197 --nocapture 2>&1 | grep -aE "$F" -A2 | grep -av ' track at ' | cut -c1-700 || true
   cp /tmp/fixed.rs crates/worldd/src/steps.rs; touch crates/worldd/src/steps.rs
   echo "== with it"
-  cargo test -p worldd --locked --test edit_served -- i9197 --nocapture 2>&1 | grep -aE "$F" -A2 | cut -c1-700 || true
+  cargo test -p worldd --locked --test edit_served -- i9197 --nocapture 2>&1 | grep -aE "$F" -A2 | grep -av ' track at ' | cut -c1-700 || true
   echo "== every test of a member's build, and #8774's"
   cargo test -p worldd --locked --test edit_served -- member_ i8774 2>&1 | grep -aE "test result|FAILED|failed|panicked|^error" -A3 | cut -c1-700 || true
 }
