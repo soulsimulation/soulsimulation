@@ -1933,7 +1933,11 @@ fn i9306_a_requested_set_down_over_an_edge_keeps_the_grips_for_a_retry() {
     let got = c.set_down(crew);
     assert_ne!(got.kind, 1, "{got:?}");
     assert!(
-        got.why.contains("carry.unbalanced") && got.why.contains("carry:set-down"),
+        got.why.contains("carry.unbalanced")
+            && got.why.contains(&format!(
+                "carry to {id} <x,z>, then carry set-down {id}",
+                id = replica::world_model::show(crew)
+            )),
         "{got:?}"
     );
     assert_eq!(where_is(&c.w, crew), at);

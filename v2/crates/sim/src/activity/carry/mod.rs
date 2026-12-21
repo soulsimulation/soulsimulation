@@ -4089,7 +4089,10 @@ impl Carry {
         if requested && top > 0 && !borne_at_top(&fixed, top, resting_outline(load, (c, q))?) {
             return refuse(
                 "carry.unbalanced",
-                "the load would tip here. Carry it to level ground and try carry:set-down again",
+                format!(
+                    "the load would tip here. Move it over level ground. next: carry to {crew} <x,z>, then carry set-down {crew}",
+                    crew = replica::world_model::show(self.activity)
+                ),
             );
         }
         Ok(top)
