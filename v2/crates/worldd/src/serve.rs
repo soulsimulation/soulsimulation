@@ -9699,11 +9699,15 @@ mod header_tests {
                     parse_kinds(l).unwrap()[p],
                     "{case}: {p} keeps its kept reading"
                 );
-                assert!(b.kinds_text.lines().any(|t| t == l), "{case}: its line is a kind line");
+                assert!(
+                    b.kinds_text.lines().any(|t| t == l),
+                    "{case}: its line is a kind line"
+                );
             }
             assert!(
-                !b.kinds_text.lines().any(|t| t.starts_with("# souls-kind-taken ")
-                    || t.starts_with(KEPT_LINE)),
+                !b.kinds_text
+                    .lines()
+                    .any(|t| t.starts_with("# souls-kind-taken ") || t.starts_with(KEPT_LINE)),
                 "{case}: none is taken as this build's revision"
             );
         }
