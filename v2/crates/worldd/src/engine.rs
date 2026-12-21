@@ -440,6 +440,8 @@ impl sim::controller::Joint for CarryJoint<'_> {
         // Sample before the first crew moves. Unprocessed and refused crews
         // still occupy their old material pose in either admission order.
         self.loads.clear();
+        // One joint serves every tick the bodies catch up in: a body seated since the last is read where it is now.
+        self.places_at = None;
         // A landing prepared on a copy still occupies the live slot until commit.
         for (&key, carry) in e.carries.iter().chain(&e.carry_landings) {
             let pose = carry
@@ -5689,7 +5691,9 @@ impl Engine {
             // outlives its carry (set down, then taking another part). A step into it stops the carry, its load set
             // down where its last sample had it.
             let unread = self.read_fixed(tr, versions);
-            let places_at = carry_room::places_at(tr, c, Some(&*self.slot_points()), now);
+            let points = self.slot_points();
+            // Read when a carry is first checked here: most are checked in the controller's tick.
+            let mut places_at = None;
             let mut blocked = Vec::new();
             for (activity, ends, f, k) in step {
                 // #6300: why a tick of the controller held its crew where it stood, if one did: it stops from there.
@@ -5718,6 +5722,9 @@ impl Engine {
                     let from = carry.ends().ok().flatten();
                     let to = ([f.x, f.z], [k.x, k.z]);
                     let to = carry.held_ends(to).unwrap_or(to);
+                    let places_at = &*places_at.get_or_insert_with(|| {
+                        carry_room::places_at(tr, c, Some(&*points), now)
+                    });
                     let done = match self.fixed.get(&carry.ground) {
                         // A new lift, or a tick without controller motion, can still move material.
                         Some(_)
@@ -5733,7 +5740,7 @@ impl Engine {
                                         ends,
                                         Some(&s),
                                         (&self.loads, &self.grips),
-                                        &places_at,
+                                        places_at,
                                     )
                                 }) =>
                         {

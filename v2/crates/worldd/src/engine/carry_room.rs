@@ -810,4 +810,32 @@ mod tests {
         assert!(!apart(tall, across(3_000_000)));
         assert!(!sweep.clear(tall));
     }
+
+    /// #9097 (R2): one joint serves every tick of the controller the bodies catch up in. A Soul seated between two of
+    /// them, in a place its thing lists no point for, is read at the next: it does not hold the crew as one whose place
+    /// was never asked about. Read once a joint, it held the crew for the rest of the step.
+    #[test]
+    fn i9097_a_body_seated_between_two_ticks_of_one_joint_holds_no_crew() {
+        use super::super::turning::support_tests::{fixture, humanoid, town};
+        use replica::kinds::sizes::Build;
+        use replica::pose::Support;
+        use sim::controller::Joint;
+        let (mut e, tree, mut c, act) = fixture(None, 400_000);
+        let key = act.target.unwrap();
+        let town = town(&e, &tree, &act);
+        let mut seated = *c.body(act.body).unwrap();
+        let mut joint = e.joint(&tree, &town.versions);
+        let mut admitted = |c: &Controller, at| {
+            let crews = joint.crews(at);
+            assert!(crews.iter().any(|(k, _)| *k == key), "its crew is asked");
+            joint.admit(key, at, c, &|id| Some([*c.body(id)?; 2]))
+        };
+        assert!(admitted(&c, 6_050_000), "nobody seated");
+        seated.id = Id::new(replica::ids::Scope([0x97; 16]), 1).unwrap();
+        seated.pose.frame.slot = Some(1);
+        seated.pose.support = Support::Slot;
+        seated.pose.position = Vec3::ZERO;
+        c.add_built(humanoid(), seated, Build::STANDARD).unwrap();
+        assert!(admitted(&c, 6_100_000), "one seated since the last tick");
+    }
 }
