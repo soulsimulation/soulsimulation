@@ -4597,8 +4597,17 @@ impl Engine {
                         .unwrap_or_else(|| refusal("raise.not-at-slot", show(stock))),
                 };
                 // #9242: at its place and refused the turn it is raised from, as a part put down there leaves it: the
-                // crew holds no longer than for a refused put (#8717), and then its part goes down the same way.
-                let (off, cause) = (apart(actual.0, lay.0), crate::assembly::Stall::of(None));
+                // crew holds no longer than for a refused put (#8717), and then its part goes down the same way. For a
+                // body in the turn's way it says who stands there, and holds no longer than on a walk (#9201).
+                let near = (refused.name == "carry-turn-way-occupied")
+                    .then(|| self.beside_way(tree, c, crew, parent))
+                    .flatten();
+                let refused = beside_its_way(refused, near.map(|(id, _)| id));
+                let cause = match near {
+                    Some(_) => (crate::assembly::Stall::Body, LED_GIVEN_UP),
+                    None => crate::assembly::Stall::of(None),
+                };
+                let off = apart(actual.0, lay.0);
                 let asm = self.asm.as_mut().ok_or_else(stale)?;
                 if !asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
                     return Err(refused);
@@ -4612,11 +4621,12 @@ impl Engine {
                 let joins = members.iter().map(|m| m.intent).collect();
                 let reason = crate::assembly::Stated {
                     refusal: refused,
-                    tested: None,
+                    tested: near.map(|(body, _)| sim::activity::Tested::Body(body)),
                 };
                 let asm = self.asm.as_mut().ok_or_else(stale)?;
                 asm.set_down_short(stock, now);
-                return Err(asm.skip(tree, (plan, slot), reason, joins, None, now));
+                let stood = near.map(|(_, at)| at);
+                return Err(asm.skip(tree, (plan, slot), reason, joins, stood, now));
             }
             (at, face)
         } else {
