@@ -27,13 +27,16 @@ fn rungs(at: &[i64]) -> String {
 
 /// A loft 3 m up, 3 m square, with a ladder up its front.
 fn entry(at: &[i64]) -> String {
+    let holds = if at.is_empty() {
+        String::new()
+    } else {
+        format!(r#", "holds_mm": {}"#, rungs(at))
+    };
     format!(
         r#"{{"format": "souls-entry/1", "kind": "eden:loft", "owner": "thing",
             "geometry": {{"bounds_mm": [3000, 3000, 3000],
                           "floors": [{{"top_mm": 3000, "size_mm": [3000, 3000]}}],
-                          "ladders": [{{"face": "front", "bottom_mm": 0, "top_mm": 3000, "run_mm": 600,
-                                        "holds_mm": {}}}]}}}}"#,
-        rungs(at)
+                          "ladders": [{{"face": "front", "bottom_mm": 0, "top_mm": 3000, "run_mm": 600{holds}}}]}}}}"#
     )
 }
 
