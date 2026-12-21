@@ -57,3 +57,11 @@ fn a_shade_waits_for_a_bystander_among_its_loose_parts_and_finishes_when_it_leav
     super::member_wait::station_kept("shade-station-goes", shade, "rail_l", true, 0);
     super::member_wait::station_kept("shade-station-stays", shade, "rail_l", false, 4);
 }
+
+/// #9172: the cloth lies where the generator lays it, beside the shade and facing the other way. Its crew turns it half
+/// round, a quarter on the way and a quarter where it is to be fed from, and two of them walk on between the posts of the
+/// frames as it goes in.
+#[test]
+fn i9172_a_cloth_laid_facing_away_is_turned_and_fed_in_through_the_open_frames() {
+    super::member_variants::shade_from_plan("i9172");
+}

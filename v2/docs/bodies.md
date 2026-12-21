@@ -387,7 +387,7 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   queue's head is not offered its freed seat while its sit would be refused for its way (the head before it just
   risen onto the stand point): it waits at the head of its line, legs held, logs `souls:order-waits` with that refusal
   (its name as `souls:place-way-taken` or `souls:place-way-crossing`: before #9020 the bare name was refused by the
-  world, and the entry and its make-way were never written) when the reason changes (its last reason, for its agent), and is offered the seat once the way is clear
+  world, and the entry and its make-way were never written) when the reason changes (its last reason, for the log), and is offered the seat once the way is clear
   (`Slots::way_refused`). That entry and the head's `souls:order-take` are public and logged, so where the thing is a
   closed container or in one they name it nowhere, by the make-way's rule: field 2 is left out of both, and the wait's
   words begin with who is in the way (#9020). The order's own record (`souls:order`), which a restart reads the order
@@ -400,7 +400,9 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
 - **Who is sent an order's entries (#9143).** An order's record, its place in a line, its offer and its end
   (`sim::orders::TO_ITS_SOUL`) are written on its body, change nothing and name the order, not a body, in field 1.
   The view tier sends these to that body's own Soul and to no other, however near (`worldd::views::subscription`,
-  rule 2): what a Soul asked for and waits for is its own affair. They stay in the public log where their audience
+  rules 2 and 5): what a Soul asked for and waits for is its own affair. They go in the queue of things addressed to
+  one Soul, so they arrive once at every level of its view, a crowd's lowered one included (#9271), and name a thing in
+  a closed container only where that container shows it to this Soul. They stay in the public log where their audience
   is everyone. An order's inputs and waits are in the log only. A make-way names the body it asks and goes to
   those near, as before.
 - **A line for a role (#9143).** `souls:queue` also waits for a role that is full: parameter 1 is then an act the
