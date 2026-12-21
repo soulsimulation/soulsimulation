@@ -929,6 +929,10 @@ struct Measured {
     radii_walk: usize,
     /// Reported (#8114): the same by the two bodies' classes, the smaller first.
     overlaps: BTreeMap<(Size, Size), Overlap>,
+    /// Reported (#5643), by a key of words: how many, the nearest in mm, ticks in all and the longest in ticks. Pairs
+    /// at rest inside their room by how each of the two came to rest; a walker passing a still body under the walk's
+    /// own distance, each passing counted once; pair-ticks walking inside the room by how deep and where.
+    tally: BTreeMap<String, [i64; 4]>,
     /// Reported: each gathering's place, its bodies whose walk there was done, and the seconds to its last answer
     /// (None: a body had none when it broke up).
     gathered: Vec<(String, usize, Option<f64>)>,
@@ -1601,6 +1605,24 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
             .filter(|&i| t < v[i].1)
             .map(|i| v[i].2)
     };
+    // #5643: each body's orders with their answers, by the tick sent.
+    let mut ended: Vec<Vec<(i64, i64, Verb, Option<Result<(), String>>)>> = vec![Vec::new(); n];
+    for o in orders {
+        let (until, how) = match &o.answered {
+            Some((t, a)) => (*t, Some(a.clone())),
+            None => (end, None),
+        };
+        ended[o.body].push((o.sent, until, o.verb, how));
+    }
+    for v in &mut ended {
+        v.sort_by_key(|(t, ..)| *t);
+    }
+    let check = s.check.borrow();
+    // A pair at rest inside its room: first and last tick seen so, the nearest, and how each came to rest.
+    let mut resting: BTreeMap<(usize, usize), (i64, i64, i64, String)> = BTreeMap::new();
+    // A walker passing a still body under the walk's distance: first and last tick, the nearest.
+    let mut passing: BTreeMap<(usize, usize), (i64, i64, i64)> = BTreeMap::new();
+    let mut passed: Vec<((Size, Size), i64, i64)> = Vec::new();
     let mut ticks: BTreeSet<i64> = tr.iter().flatten().map(|r| r.tick).collect();
     ticks.insert(end);
     let mut idx = vec![0usize; n];
@@ -1643,6 +1665,44 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                         let o = m.overlaps.entry(pair).or_default();
                         o.rest += usize::from(radii_rest.insert((a, b)));
                         o.rest_mm = o.rest_mm.min(d / 1000);
+                        // #5643: how each of the two came to rest, read when the pair is first seen so.
+                        let came = |k: usize| -> String {
+                            let v = &ended[k];
+                            let Some(i) = v.partition_point(|(s, ..)| *s <= t).checked_sub(1)
+                            else {
+                                return "started there".into();
+                            };
+                            let (_, until, verb, how) = &v[i];
+                            if t < *until || how.is_none() {
+                                return match verb {
+                                    Verb::Walk | Verb::Away => "held on a walk",
+                                    Verb::Sit => "held on the way to a seat",
+                                    Verb::Rise => "rising",
+                                }
+                                .into();
+                            }
+                            if moved_at[k] > *until + STILL_TICKS {
+                                return "moved with no order".into();
+                            }
+                            match (verb, how) {
+                                (Verb::Walk | Verb::Away, Some(Ok(()))) => "walk done".into(),
+                                (Verb::Rise, Some(Ok(()))) => "rose from a seat".into(),
+                                (Verb::Sit, Some(Ok(()))) => "sat".into(),
+                                (Verb::Walk | Verb::Away, Some(Err(e))) => {
+                                    format!("walk refused {e}")
+                                }
+                                (Verb::Sit, Some(Err(e))) => format!("sit refused {e}"),
+                                (Verb::Rise, Some(Err(e))) => format!("rise refused {e}"),
+                                (_, None) => unreachable!(),
+                            }
+                        };
+                        let e = resting.entry((a, b)).or_insert_with(|| {
+                            let (x, y) = (came(a), came(b));
+                            let (x, y) = if x <= y { (x, y) } else { (y, x) };
+                            (t, t, d, format!("{x} + {y}"))
+                        });
+                        e.1 = t;
+                        e.2 = e.2.min(d);
                     }
                 }
                 if moving[a] || moving[b] {
@@ -1705,12 +1765,115 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                         let o = m.overlaps.entry(pair).or_default();
                         o.walk += 1;
                         o.walk_mm = o.walk_mm.min(d / 1000);
+                        // #5643: how deep, as a share of the room, and where. Where: no moving one of the two is
+                        // under a walk; else one's walk is answered within 3 s; else whether the ground has a place for
+                        // a moving one at the whole room from the other, straight away from it.
+                        let deep = if 2 * d < radii {
+                            "under half the room"
+                        } else if 3 * d < 2 * radii {
+                            "half to two thirds of the room"
+                        } else {
+                            "two thirds of the room to all of it"
+                        };
+                        let walks = |k: usize| {
+                            moving[k] && matches!(doing(k, t), Some(Verb::Walk | Verb::Away))
+                        };
+                        let ends = |k: usize| {
+                            let v = &ended[k];
+                            v.partition_point(|(s, ..)| *s <= t)
+                                .checked_sub(1)
+                                .is_some_and(|i| v[i].3.is_some() && v[i].1 - t <= 3 * TPS)
+                        };
+                        let room_for = |k: usize, o: usize| {
+                            d > 0 && {
+                                let out = radii - d;
+                                let q = Vec3::new(
+                                    pos[k].x + (pos[k].x - pos[o].x) * out / d,
+                                    pos[k].y,
+                                    pos[k].z + (pos[k].z - pos[o].z) * out / d,
+                                );
+                                on_ground(&check, s.ground, s.sizes[k], q)
+                            }
+                        };
+                        let place = if !walks(a) && !walks(b) {
+                            "moving with no walk order"
+                        } else if (walks(a) && ends(a)) || (walks(b) && ends(b)) {
+                            "within 3 s of a walk's end"
+                        } else if (walks(a) && room_for(a, b)) || (walks(b) && room_for(b, a)) {
+                            "open ground"
+                        } else {
+                            "narrow way"
+                        };
+                        let e = m
+                            .tally
+                            .entry(format!(
+                                "walking|{} and {}|{deep}|{place}",
+                                pair.0.name(),
+                                pair.1.name()
+                            ))
+                            .or_insert([0, i64::MAX, 0, 0]);
+                        e[0] += 1;
+                        e[1] = e[1].min(d / 1000);
+                        e[2] += 1;
+                    }
+                    // #5643: one walking past one still, under the walk's own distance: a passing, counted once.
+                    let still_one = if moving[a] { b } else { a };
+                    if moving[a] != moving[b]
+                        && t - moved_at[still_one] >= STILL_TICKS
+                        && d < 2 * skills::route::ROOM + skills::route::SLACK
+                    {
+                        let e = passing.entry((a, b)).or_insert((t, t, d));
+                        if t - e.1 > TPS {
+                            passed.push((pair, e.1 - e.0 + 1, e.2));
+                            *e = (t, t, d);
+                        }
+                        e.1 = t;
+                        e.2 = e.2.min(d);
                     }
                 }
             }
         }
     }
     m.radii_rest = radii_rest.len();
+    for (&(a, b), &(from, to, d, ref how)) in &resting {
+        let pair = (s.sizes[a].min(s.sizes[b]), s.sizes[a].max(s.sizes[b]));
+        let e = m
+            .tally
+            .entry(format!(
+                "at rest|{} and {}|{how}",
+                pair.0.name(),
+                pair.1.name()
+            ))
+            .or_insert([0, i64::MAX, 0, 0]);
+        e[0] += 1;
+        e[1] = e[1].min(d / 1000);
+        e[2] += to - from + 1;
+        e[3] = e[3].max(to - from + 1);
+    }
+    passed.extend(passing.iter().map(|(&(a, b), &(from, to, d))| {
+        let pair = (s.sizes[a].min(s.sizes[b]), s.sizes[a].max(s.sizes[b]));
+        (pair, to - from + 1, d)
+    }));
+    for (pair, ticks, d) in passed {
+        let deep = match d {
+            d if d < 200_000 => "under 200 mm",
+            d if d < 250_000 => "200 to 250 mm",
+            d if d < 300_000 => "250 to 300 mm",
+            _ => "300 to 315 mm",
+        };
+        let e = m
+            .tally
+            .entry(format!(
+                "passing one still|{} and {}|nearest {deep}",
+                pair.0.name(),
+                pair.1.name()
+            ))
+            .or_insert([0, i64::MAX, 0, 0]);
+        e[0] += 1;
+        e[1] = e[1].min(d / 1000);
+        e[2] += ticks;
+        e[3] = e[3].max(ticks);
+    }
     // #6718: a probe (nothing measured reads it). The traced pair's orders, events and rows before it came to rest.
     if let Some((_, a, b)) = pair_traced().filter(|p| p.0 == seed) {
         let t0 = m
@@ -2164,6 +2327,18 @@ fn overlaps(runs: &[Measured]) -> Vec<String> {
     out.push(format!(
         "bar 4's pairs: {waiting} of {pairs} with a body still under an order"
     ));
+    // #5643: the tallies, one line a key: how many, the nearest, ticks in all, the longest.
+    let mut tally: BTreeMap<&str, [i64; 4]> = BTreeMap::new();
+    for (k, v) in runs.iter().flat_map(|m| &m.tally) {
+        let e = tally.entry(k).or_insert([0, i64::MAX, 0, 0]);
+        e[0] += v[0];
+        e[1] = e[1].min(v[1]);
+        e[2] += v[2];
+        e[3] = e[3].max(v[3]);
+    }
+    for (k, v) in tally {
+        out.push(format!("5643|{k}|{}|{}|{}|{}", v[0], v[1], v[2], v[3]));
+    }
     for m in runs {
         for (name, done, last) in &m.gathered {
             let last = last.map_or("not all before it broke up".into(), |s| {
