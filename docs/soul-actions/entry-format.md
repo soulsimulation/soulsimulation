@@ -520,7 +520,19 @@ this kind under one parent, not across the world: one signature per Soul per gue
 `most_per` need reads it (below); a world-wide `most_per` is not read from one thing. `within_mm`, on a link from a `body` or a
 `soul`, says how far from the thing that Soul may be and keep it (#9221): once it is farther, or its client has been away two
 minutes, the world takes the link down and leaves the thing's fields as they are (a question stays up when its asker has
-gone, and is nobody's). It is for a Soul that is about a thing without a place at it; a role's place says its own. A record that points at a Soul or a thing is never a list item:
+gone, and is nobody's). It is for a Soul that is about a thing without a place at it; a role's place says its own. A public body link with `most: 1` and `within_mm` can also follow an activity.
+For example, a question stand uses
+`"while_member": {"roles":["listener","speaker"],"lead":"speaker","member_field":"asked_as","lead_field":"asked_under"}`.
+When the link is made, the world looks for exactly one matching public role held by that body in a public activity.
+The activity's `roles.now.floor` must name the specified lead role with one public holder. Losing either the original role
+or that lead ends the link. A replacement speaker starts a different talk, even on the same stand after a restart.
+
+Give each such link two separate public `int` fields in unit `count`, minimum and default −1, maximum 9007199254740991.
+These save the original role and lead link counters in the new link's scope. The lead field stays −1 when they are the
+same link. The world resets both on unlink. A missing or ambiguous match, a different scope, or an old record with no
+counters keeps the distance and absence rules alone. Joining a talk later never attaches an existing question to it.
+
+A record that points at a Soul or a thing is never a list item:
 it is a child node, declared in `children` (section 11) with a bound, and the Soul is a link on it. A sign-up sheet has up to 20
 `eden:signup_slot` children; who signed a slot is its `signed` link, found from the Soul and, through its children, from
 the sheet (`content/kinds/signup/`). What a thing admits is a check at commit by plain kind name (or category), never a hashed reference: the parent's hash covers its own `children` list but does not follow into the child kind. Holding is a change of parent, not a link.

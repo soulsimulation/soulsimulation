@@ -5720,7 +5720,7 @@ impl Acts {
             } else if a
                 .membership
                 .as_ref()
-                .is_some_and(|m| m.ended(tree, a.node, link))
+                .is_some_and(|m| m.ended(tree, a.node, link, a.body))
             {
                 "souls:membership-ended"
             } else {

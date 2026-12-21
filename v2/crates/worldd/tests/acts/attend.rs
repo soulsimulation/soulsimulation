@@ -69,7 +69,11 @@ const QUEUE_ENTRY: &str = r#"{
   "format": "souls-entry/1",
   "kind": "test:queue",
   "owner": "thing",
-  "links": { "waiting": { "n": 1, "from": "body", "most": 5, "audience": { "rule": "everyone" } } },
+  "links": {
+    "waiting": { "n": 1, "from": "body", "most": 5, "audience": { "rule": "everyone" } },
+    "helper": { "n": 2, "from": "body", "most": 1, "within_mm": 15000, "audience": { "rule": "everyone" } },
+    "caller": { "n": 3, "from": "body", "most": 1, "within_mm": 40000, "audience": { "rule": "everyone" } }
+  },
   "points": { "head": { "role": "stand", "at_mm": [0, 0, 2000], "yaw_mdeg": 0 } },
   "slots": {
     "in_line": {
@@ -83,6 +87,14 @@ const QUEUE_ENTRY: &str = r#"{
   "geometry": { "bounds_mm": [1200, 200, 4800] },
   "roles": { "waiting": { "need": "optional", "places": { "in": "this", "slots": ["in_line"] } } },
   "forms": {
+    "help_here": {
+      "who": "anyone", "starts": "act", "needs": [], "steps": [],
+      "effects": [{ "change": "link", "link": "helper", "from": "actor", "event": "helping" }]
+    },
+    "call_here": {
+      "who": "anyone", "starts": "act", "needs": [], "steps": [],
+      "effects": [{ "change": "link", "link": "caller", "from": "actor", "event": "calling" }]
+    },
     "join_the_line": {
       "who": "anyone",
       "starts": "act",

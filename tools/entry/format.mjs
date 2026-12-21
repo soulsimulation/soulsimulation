@@ -309,6 +309,7 @@ export function validateEntry(entry) {
   if (entry.vehicle !== undefined) vehicle(entry, err);
   if (entry.ride !== undefined) ride(entry, err);
   if (entry.vehicle !== undefined && entry.ride !== undefined) err('ride', 'a kind is a vehicle (steered) or a ride (a set trip), not both');
+  const savedRoles = new Set();
   for (const [name, l] of Object.entries(links)) {
     const p = `links.${name}`;
     if (!isObj(l)) { err(p, 'a link type is an object'); continue; }
@@ -333,9 +334,10 @@ export function validateEntry(entry) {
         const counters = [w.member_field, w.lead_field];
         if (counters[0] === counters[1] || !counters.every(n => {
           const f = state[n];
-          return f?.type === 'int' && f.unit === 'count' && f.default === -1 && f.min === -1 &&
+          return typeof n === 'string' && !savedRoles.has(n) && f?.type === 'int' && f.unit === 'count' && f.default === -1 && f.min === -1 &&
             f.max === Number.MAX_SAFE_INTEGER && f.audience?.rule === 'everyone';
-        })) err(at, 'name two different public count fields, each from -1 to 9007199254740991 and initially -1');
+        })) err(at, 'name two separate public count fields for each link, each from -1 to 9007199254740991 and initially -1');
+        else for (const n of counters) savedRoles.add(n);
       }
     }
     audience(l, p, links, err);

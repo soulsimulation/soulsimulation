@@ -22,6 +22,28 @@ fn public(def: &Json) -> bool {
         == Some("everyone")
 }
 
+/// Reading a private role would disclose its presence through the public link.
+fn role(entry: &Json, name: &str) -> Option<String> {
+    entry.get("roles")?.get(name)?;
+    let def = entry.get("links")?.get(name)?;
+    if !public(def) || def.get("from")?.str()? != "body" {
+        return None;
+    }
+    Some(replica::audience::link_type(
+        entry.get("kind")?.str()?,
+        name,
+    ))
+}
+
+fn unique<T>(mut ids: impl Iterator<Item = T>) -> Option<T> {
+    let first = ids.next()?;
+    ids.next().is_none().then_some(first)
+}
+
+fn public_owner(tree: &Tree, link: Id, owner: Id) -> bool {
+    matches!(tree.link(link), Some((_, [_, node], End::Second, Audience::Everyone)) if node == owner)
+}
+
 impl Membership {
     pub(super) fn read(entry: &Json, link: &str) -> Option<Self> {
         let def = entry.get("links")?.get(link)?;
@@ -64,44 +86,60 @@ impl Membership {
     // Only consider the activity's own public role links. The lead must be present
     // and unique. An unbound question remains unbound for its entire lifetime.
     fn held(&self, kinds: &Json, tree: &Tree, body: Id, link: Id) -> [Option<Id>; 2] {
-        let mut matches = tree.links_at(body).iter().filter_map(|r| {
-            if r.audience != Audience::Everyone || r.link.scope() != link.scope() { return None; }
+        unique(tree.links_at(body).iter().filter_map(|r| {
+            if r.audience != Audience::Everyone || !public_owner(tree, r.link, r.other) {
+                return None;
+            }
             let node = tree.node(tree.handle(r.other)?)?;
-            if node.audience() != Audience::Everyone { return None; }
-            let e = entry_as_written(kinds, tree, &node)?;
-            let kind = e.get("kind")?.str()?;
-            let role = |name: &str| {
-                e.get("roles")?.get(name)?;
-                let def = e.get("links")?.get(name)?;
-                (public(def) && def.get("from")?.str()? == "body").then(|| replica::audience::link_type(kind, name))
-            };
-            if !self.roles.iter().any(|name| role(name).as_deref() == Some(tree.ty(r).as_str())) { return None; }
-            let lead = role(&self.lead)?;
-            let owned = |id| matches!(tree.link(id), Some((_, [_, owner], End::Second, Audience::Everyone)) if owner == r.other);
-            if !owned(r.link) { return None; }
-            let mut leaders = tree.links_at(r.other).iter().filter(|l| l.audience == Audience::Everyone && tree.ty(l).as_str() == lead && owned(l.link));
-            let first = leaders.next()?.link;
-            (first.scope() == link.scope() && leaders.next().is_none()).then_some([Some(r.link), (first != r.link).then_some(first)])
-        });
-        let found = matches.next().unwrap_or_default();
-        if matches.next().is_none() {
-            found
-        } else {
-            [None; 2]
-        }
+            if node.audience() != Audience::Everyone {
+                return None;
+            }
+            let entry = entry_as_written(kinds, tree, &node)?;
+            if entry.get("roles")?.get("now")?.get("floor")?.str()? != self.lead
+                || !self
+                    .roles
+                    .iter()
+                    .any(|name| role(&entry, name).as_deref() == Some(tree.ty(r).as_str()))
+            {
+                return None;
+            }
+            let lead = role(&entry, &self.lead)?;
+            let leader = unique(tree.links_at(r.other).iter().filter(|l| {
+                l.audience == Audience::Everyone
+                    && tree.ty(l).as_str() == lead
+                    && public_owner(tree, l.link, r.other)
+            }))?;
+            Some((r.link, leader.link))
+        }))
+        .map(|(member, lead)| counters(link, member, lead))
+        .unwrap_or_default()
     }
 
-    pub(super) fn ended(&self, tree: &Tree, node: Id, link: Id) -> bool {
+    pub(super) fn ended(&self, tree: &Tree, node: Id, link: Id, body: Id) -> bool {
         let Some(owner) = tree.handle(node).and_then(|h| tree.node(h)) else {
             return false;
         };
-        self.fields.iter().any(|field| {
-            let Some(Value::Uint(n)) = owner.fields().get(field) else {
-                return false;
+        let [member, lead] = self.fields.map(|field| {
+            let Value::Uint(n) = owner.fields().get(&field)? else {
+                return None;
             };
-            Id::new(link.scope(), *n).is_some_and(|id| tree.link(id).is_none())
-        })
+            Id::new(link.scope(), *n)
+        });
+        let Some(member) = member else { return false };
+        let Some((_, [who, activity], End::Second, Audience::Everyone)) = tree.link(member) else {
+            return true;
+        };
+        who != body || lead.is_some_and(|leader| !public_owner(tree, leader, activity))
     }
+}
+
+/// The watched link provides the scope. Even a fork with reused counter values
+/// cannot bind a link from a different scope. The leader may be the member.
+fn counters(link: Id, member: Id, lead: Id) -> [Option<Id>; 2] {
+    if member.scope() != link.scope() || lead.scope() != link.scope() {
+        return [None, None];
+    }
+    [Some(member), (lead != member).then_some(lead)]
 }
 
 impl Acts {
@@ -164,5 +202,35 @@ impl Acts {
             }
             changes.extend(sets);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use replica::ids::Scope;
+    use replica::rules::json::parse;
+
+    #[test]
+    fn i9221_public_roles_only_and_no_implicit_choice_or_counter_alias() {
+        let lecture = include_str!("../../../../../content/kinds/hall/screen_lecture.json");
+        let original = parse(lecture).unwrap();
+        for name in ["listener", "speaker"] {
+            assert!(role(&original, name).is_some());
+            let hidden = parse(&lecture.replace("everyone", "owner")).unwrap();
+            assert_eq!(role(&hidden, name), None);
+        }
+        let id = |s, n| Id::new(Scope([s; 16]), n).unwrap();
+        let posted = id(1, 42);
+        let member = id(1, 0);
+        let lead = id(1, COUNTER_LIMIT - 1);
+        assert_eq!(counters(posted, member, lead), [Some(member), Some(lead)]);
+        assert_eq!(counters(posted, lead, lead), [Some(lead), None]);
+        assert_eq!(counters(posted, id(2, 0), lead), [None, None]);
+        assert_eq!(
+            counters(posted, member, id(2, COUNTER_LIMIT - 1)),
+            [None, None]
+        );
+        assert_eq!(unique([member, lead].into_iter()), None);
     }
 }

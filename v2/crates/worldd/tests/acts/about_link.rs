@@ -283,3 +283,53 @@ fn i9221_leaving_or_ending_the_talk_frees_a_nearby_question_across_restart() {
         world.stop();
     }
 }
+
+/// A helper stays within 15 m of the line, a caller within 40 m. One body can do both.
+#[test]
+fn i9221_two_link_limits_are_independent_even_when_the_second_refuses() {
+    for (tag, restart, full) in [
+        ("two-bounds", false, false),
+        ("two-restart", true, false),
+        ("two-refused", false, true),
+        ("two-refused-restart", true, true),
+    ] {
+        let (world, store, initial, _) = hall(tag, true);
+        let call = |who, n| intent_bytes(who, n, "test:call_here", Some(queue()), BTreeMap::new());
+        let help = intent_bytes(w1(), 1, "test:help_here", Some(queue()), BTreeMap::new());
+        let (helped, mut t) = send(&world, 0, help);
+        helped.expect("near helper");
+        if full {
+            let (other, at) = send(&world, t, call(w2(), 1));
+            other.expect("another caller");
+            t = at;
+        }
+        let (called, t) = send(&world, t, call(w1(), 2));
+        if full {
+            let why = called.expect_err("already full");
+            assert!(why.starts_with("link-full"), "{why}");
+        } else {
+            called.expect("both links held");
+        }
+        let count = |r: &Replica| (linked(r, queue(), ":helper"), linked(r, queue(), ":caller"));
+        assert_eq!(count(&replay(&initial, &store)), (1, 1));
+        let (world, store, t) = if restart {
+            world.stop();
+            let (world, store, _, _) = hall_on(tag, true, store);
+            let (_, t, _) = run_to(&world, 0, None);
+            (world, store, t)
+        } else {
+            (world, store, t)
+        };
+        walk_off(&world, t, w1(), 3);
+        let r = replay(&initial, &store);
+        assert_eq!(count(&r), (0, 1), "{tag}");
+        let caller = r
+            .tree()
+            .links_at(queue())
+            .iter()
+            .find(|e| r.tree().ty(e).as_str() == "test:caller")
+            .unwrap();
+        assert_eq!(caller.other, if full { w2() } else { w1() });
+        world.stop();
+    }
+}
