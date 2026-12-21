@@ -37,6 +37,7 @@
       "stand_in": [
         {"at_s": -55, "do": ["join", "{meal}", "diner"]},
         {"at_s": 90, "do": ["act", "take_bread:{meal}", "--wait"]},
+        {"at_s": 95, "do": ["inspect", "{meal}"]},
         {"at_s": 100, "do": ["act", "pass_bread:{meal}", "place=bread_west_b", "--wait"]}
       ]
     },
@@ -62,8 +63,8 @@
     },
     {
       "soul": "Tove",
-      "lines": [{"say": "Tove: there's dinner tonight; go if you like", "at_min": 5}],
-      "stand_in": [{"at_s": 330, "do": ["join", "{meal}", "diner"]}]
+      "lines": [{"say": "Tove: there's dinner tonight; go if you like", "at_min": 6.5}],
+      "stand_in": [{"at_s": 420, "do": ["join", "{meal}", "diner"]}]
     }
   ],
   "scripted": [
