@@ -540,6 +540,24 @@ fn side_contacts(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// TRIAL ONLY: what holds a crew's step, when it changes.
+pub(super) fn held_by(what: String, crew: &[(Id, Path)]) {
+    thread_local!(static LAST: std::cell::RefCell<std::collections::BTreeMap<u64, (String, u32)>> = Default::default());
+    let who = crew.first().map_or(0, |c| c.0.counter);
+    let key = what.split(" at ").next().unwrap_or("").to_owned();
+    LAST.with_borrow_mut(|l| {
+        let e = l.entry(who).or_default();
+        if e.0 != key {
+            *e = (key, 0);
+        }
+        e.1 += 1;
+        if e.1 <= 2 || e.1 == 200 {
+            let feet: Vec<_> = crew.iter().map(|c| (c.0.counter, c.1.feet)).collect();
+            eprintln!("HELD {} times by {what}; crew {feet:?}", e.1);
+        }
+    });
+}
+
 pub(super) fn clear(
     tree: &Tree,
     controller: &Controller,
@@ -575,6 +593,7 @@ pub(super) fn clear(
                 ))
             };
             if side_contacts(tree, stance, carry, entries, &crew, &sweep, *s) != Some(true) {
+                held_by("side contacts".into(), &crew);
                 return false;
             }
             Some(sweep)
@@ -596,6 +615,20 @@ pub(super) fn clear(
         if crew.iter().any(|(_, p)| !apart(*p, other))
             || load.as_ref().is_some_and(|s| !s.clear(other))
         {
+            let c: Vec<_> = crew
+                .iter()
+                .filter(|(_, p)| !apart(*p, other))
+                .map(|c| c.0.counter)
+                .collect();
+            held_by(
+                format!(
+                    "body {} at {:?}, too near carriers {c:?}, load clear {:?}, load samples {sample:?}",
+                    id.counter,
+                    other.feet[0],
+                    load.as_ref().map(|s| s.clear(other))
+                ),
+                &crew,
+            );
             return false;
         }
     }

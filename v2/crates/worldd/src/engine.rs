@@ -620,6 +620,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
             .map(|m| m.body)
             .chain(carry.sides.iter().map(|s| s.0));
         if !carry_room::avoids(&self.loads, key, self.live, controller, path, crew) {
+            carry_room::held_by(format!("another crew's load, crew {}", show(key)), &[]);
             carry.hold_lift(at);
             return false;
         }

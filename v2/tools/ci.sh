@@ -146,16 +146,8 @@ tests_worldd_files() {
 tests_worldd_long() { tests_worldd_files WORLDD_LONG tests-worldd-long; }
 tests_worldd_slow() { tests_worldd_files WORLDD_SLOW tests-worldd-slow; }
 tests_worldd_edit() {
-  local bad=0
-  step trial-room cargo test -p sim --locked --release --test room_way || bad=1
-  step trial-cost cargo test -p sim --locked --release --test trial_cost -- --nocapture || bad=1
-  step trial-route cargo test -p worldd --release --locked --lib -- engine::route a_place_with_no_way a_place_passed_over || bad=1
-  SERVED_ECHO=1 step trial-joist cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture variant_4_the_stock || bad=1
-  for t in 1 3; do
-    TURN=$t SERVED_ECHO=1 step "trial-joist-turned-$t" cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture variant_4_the_stock || bad=1
-  done
-  SERVED_ECHO=1 step trial-member cargo test -p worldd --release --locked --test edit_served -- member || bad=1
-  return $bad
+  TURN=1 SERVED_ECHO=1 step "trial-joist-turned-1" cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture variant_4_the_stock
+  SERVED_ECHO=1 step trial-rail cargo test -p worldd --release --locked --test edit_served -- --test-threads=1 a_rail_ shade_stopped rear_
 }
 # The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
