@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-14 #8143. The mars:timber_trellis plan uses three existing timber bents and four rails. The two spans share a middle bent and declare eight joints. No checks or budgets changed.",
+  "findings": []
+}
