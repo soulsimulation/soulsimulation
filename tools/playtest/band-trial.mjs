@@ -23,7 +23,7 @@ try {
   const sat = show('plays the piano', await cli('act', `play:${piano}`, '--wait'));
   assert.equal(sat.ok, true);
   assert.equal(sat.part_ended?.length, 1, 'told that its part ended');
-  assert.match(sat.part_ended[0], new RegExp(`^your own \\`play\\` ended your part as player at .*to be in it again from where you are: \\`join ${band} seated_player\\`$`));
+  assert.match(sat.part_ended[0], new RegExp(`^your own \`play\` ended your part as player at .*to be in it again from where you are: \`join ${band} seated_player\`$`));
   const command = [...sat.part_ended[0].matchAll(/`([^`]+)`/g)].at(-1)[1];
   const back = show(`runs ${command}`, await cli(...command.split(' ')));
   assert.equal(back.role, 'seated_player');

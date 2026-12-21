@@ -487,7 +487,7 @@ export async function rehearseLocal({ plan, list = setupParts(plan), signal, bui
   return result;
 }
 
-async function scratchDir() {
+export async function scratchDir() {
   const local = join(REPO_ROOT, '.local');
   await mkdir(local, { recursive: true, mode: 0o700 });
   // A linked .local could move disposable homes outside the checkout.
@@ -495,7 +495,7 @@ async function scratchDir() {
   return mkdtemp(join(local, 'rack-site-'));
 }
 
-async function simulatedHarness(dir, signal) {
+export async function simulatedHarness(dir, signal) {
   const { startOldPage } = await import('../arena/new-engine/old-page.mjs');
   const { creatorGrantOf, newWorld, pairFolder, testOwner } = await import('./staged.mjs');
   const cleanups = [];
