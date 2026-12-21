@@ -5309,6 +5309,7 @@ impl Assembly {
             via,
             pre,
             fed: Vec::new(),
+            taken: Vec::new(),
             walked: true,
             asides: Vec::new(),
             paused: None,
