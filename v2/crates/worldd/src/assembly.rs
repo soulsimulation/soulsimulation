@@ -5293,12 +5293,11 @@ impl Assembly {
         let (a, b) = (up(s.start.1)?, up(s.end.1)?);
         // A thousandth: what rounding leaves of a turn about the upright.
         let level = dist(a, b) <= 1_000;
-        (s.to_surface() && s.via.is_none() && s.asides.is_empty() && level)
-            .then(|| LaidLoose {
-                part: s.part,
-                walks: s.walks.clone(),
-                nodes: [s.start, s.end],
-            })
+        (s.to_surface() && s.via.is_none() && s.asides.is_empty() && level).then(|| LaidLoose {
+            part: s.part,
+            walks: s.walks.clone(),
+            nodes: [s.start, s.end],
+        })
     }
 
     /// #9261: crew `activity`'s put, just admitted, first takes `walks` in `span` µs from `now`, its carriers' steps back
