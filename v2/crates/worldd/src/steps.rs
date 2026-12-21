@@ -4044,7 +4044,7 @@ impl Engine {
             else {
                 return Err(r);
             };
-            let (hint, mut across) = (hint.approach, false);
+            let (hint, mut across) = (hint.approach.clone(), false);
             let (at, face) = match hint {
                 crate::assembly::Approach::Passage(w) => {
                     return Ok(Some(ApproachWalk::Passage(w, r)));
