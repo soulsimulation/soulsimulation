@@ -22,10 +22,13 @@ use replica::ids::Id;
 use replica::pose::{Quat, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
+use sim::activity::Tested;
 use sim::activity::carry::room::{self, Ask, Standing, Stop};
 use sim::activity::carry::turn::Ends;
 use sim::activity::carry::{Carry, Fixed, Quad};
 use sim::controller::Controller;
+
+use crate::assembly::Stated;
 
 use super::{Engine, body_class, class_radius, holds_on};
 use skills::route::AT_SPOT;
@@ -68,7 +71,7 @@ enum State {
     /// Walking the way: its poses, and the next to go to.
     Walking(Vec<Ends>, usize),
     /// Proven that there is none, with what the search read.
-    Blocked(Refusal, Read),
+    Blocked(Stated, Option<Vec3>, Read),
     /// Nothing asked: walked to its end, or the search gave up.
     Free,
 }
@@ -101,8 +104,8 @@ pub(super) enum Next {
     Go(Vec3, Quat),
     /// It turns where it stands, to that heading.
     Turn([i64; 2]),
-    /// It has no way: its part is set down and the place passed over.
-    Blocked(Refusal),
+    /// It has no way: its part is set down and the place passed over. Why, and where the body it names stands.
+    Blocked(Stated, Option<Vec3>),
 }
 
 impl Engine {
@@ -113,11 +116,19 @@ impl Engine {
 
     /// A crew's way come back. One its crew no longer waits for is dropped.
     pub fn route_back(&mut self, ask: &CrewAsk, way: CrewWay) {
-        let way = way.map_err(|(mut why, stop)| {
-            if let Some(said) = stop.and_then(|s| self.stopped(ask, s)) {
-                why.detail = format!("{said}: {}", why.detail);
+        let way = way.map_err(|(mut refusal, stop)| {
+            let at_rest = Tested::AtRest {
+                thing: None,
+                loose: false,
+            };
+            let (said, tested) = stop
+                .and_then(|s| self.stopped(ask, s))
+                .unwrap_or((String::new(), at_rest));
+            if !said.is_empty() {
+                refusal.detail = format!("{said}: {}", refusal.detail);
             }
-            why
+            let tested = Some(tested);
+            Stated { refusal, tested }
         });
         let Some(r) = self.routes.get_mut(&ask.crew) else {
             return;
@@ -128,12 +139,19 @@ impl Engine {
         r.unproven = false;
         r.state = match way {
             Ok(poses) => State::Walking(poses, 1),
-            Err(why) if why.name == "carry-load-blocked" => State::Blocked(why, r.read.clone()),
+            Err(why) if why.refusal.name == "carry-load-blocked" => {
+                let stood = match why.tested {
+                    Some(Tested::Body(who)) => r.read.2.iter().find(|s| s.0 == who),
+                    _ => None,
+                };
+                let stood = stood.map(|(_, s)| Vec3::new(s.at[0], 0, s.at[1]));
+                State::Blocked(why, stood, r.read.clone())
+            }
             Err(why) => {
                 eprintln!(
                     "worldd: crew {}'s way was not found, sent as before: {}",
                     super::show(ask.crew),
-                    why.detail
+                    why.refusal.detail
                 );
                 r.unproven = true;
                 State::Free
@@ -143,7 +161,7 @@ impl Engine {
 
     /// What keeps the crew of `ask` from its place, by name where it has one: a seated part and what holds it, or a body
     /// that holds something in place. Any other box is told by where it is, in the refusal's own words.
-    fn stopped(&self, ask: &CrewAsk, stop: Stop) -> Option<String> {
+    fn stopped(&self, ask: &CrewAsk, stop: Stop) -> Option<(String, Tested)> {
         use super::show;
         let members = self.activities.members(ask.crew)?;
         let ground = self.carries.get(&ask.crew)?.ground;
@@ -151,21 +169,30 @@ impl Engine {
         let part = |q: &Quad| {
             let n = seated.fixed.quads.iter().position(|f| f == q)?;
             let (part, holder, _) = seated.parts.get(n)?;
-            Some(format!("{}, seated in {}", show(*part), show(*holder)))
+            let said = format!("{}, seated in {}", show(*part), show(*holder));
+            Some((said, Some(*part)))
+        };
+        let at_rest = |thing| Tested::AtRest {
+            thing,
+            loose: false,
         };
         match stop {
             Stop::Carrier(k, q) => {
                 let who = show(members.get(k)?.body);
-                let into = part(&q).unwrap_or_else(|| {
+                let (into, thing) = part(&q).unwrap_or_else(|| {
                     let mid = |i: usize| q.iter().map(|p| p[i]).sum::<i64>() / 4_000;
-                    format!("the box at ({}, {}) mm", mid(0), mid(1))
+                    (format!("the box at ({}, {}) mm", mid(0), mid(1)), None)
                 });
-                Some(format!("{who} would walk into {into}"))
+                Some((format!("{who} would walk into {into}"), at_rest(thing)))
             }
-            Stop::Load(q) => Some(format!("its load would meet {}", part(&q)?)),
+            Stop::Load(q) => {
+                let (into, thing) = part(&q)?;
+                Some((format!("its load would meet {into}"), at_rest(thing)))
+            }
             Stop::Standing(k) => {
-                let (who, _) = self.routes.get(&ask.crew)?.read.2.get(k)?;
-                Some(format!("{} stands there, holding", show(*who)))
+                let (who, _) = *self.routes.get(&ask.crew)?.read.2.get(k)?;
+                let said = format!("{} stands there, holding", show(who));
+                Some((said, Tested::Body(who)))
             }
         }
     }
@@ -281,14 +308,14 @@ impl Engine {
         let to = match &mut r.state {
             State::Asked(_) => return Next::Wait,
             State::Free => return Next::Free,
-            State::Blocked(why, read) => {
-                let (why, read) = (why.clone(), read.clone());
+            State::Blocked(why, stood, read) => {
+                let (why, stood, read) = (why.clone(), *stood, read.clone());
                 // Proven of what was read: where that has changed since, it is asked again as any other.
                 let same = self
                     .crew_ask(tree, c, crew, at, ends)
                     .is_some_and(|(_, _, now)| now == read);
                 if same {
-                    return Next::Blocked(why);
+                    return Next::Blocked(why, stood);
                 }
                 self.route_over(crew);
                 return Next::Free;
@@ -374,13 +401,15 @@ impl Engine {
             if r.errand == errand {
                 return go;
             }
-            return Next::Blocked(super::refusal(
+            let refusal = super::refusal(
                 "carry-unproven",
                 format!(
                     "no way for {} with room for it was found, and it was lifted for this place before",
                     super::show(errand.part)
                 ),
-            ));
+            );
+            let tested = None;
+            return Next::Blocked(Stated { refusal, tested }, None);
         }
         let tries = was.filter(|r| r.errand == errand).map_or(0, |r| r.tries);
         if tries >= TRIES {
@@ -588,10 +617,11 @@ mod tests {
         assert_eq!(way.as_ref().unwrap_err().0.name, "carry-load-blocked");
         e.route_back(&asked[0], way);
         for _ in 0..3 {
-            let Next::Blocked(why) = e.on_route(&tree, &c, crew, errand, AT) else {
+            let Next::Blocked(why, _) = e.on_route(&tree, &c, crew, errand, AT) else {
                 panic!("no way");
             };
-            assert!(why.detail.contains("meets the box at"), "{}", why.detail);
+            let said = &why.refusal.detail;
+            assert!(said.contains("meets the box at"), "{said}");
         }
         for f in e.fixed.values_mut() {
             f.1.push((errand.part, 1));
@@ -627,7 +657,7 @@ mod tests {
         assert!(matches!(e.on_route(&tree, &c, crew, again, AT), Next::Free));
         assert!(matches!(
             sent(&mut e, &tree, &c, crew, again),
-            Next::Blocked(_)
+            Next::Blocked(..)
         ));
         let other = Errand {
             goal: (errand.goal.0, 2),
