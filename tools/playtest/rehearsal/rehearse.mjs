@@ -113,7 +113,7 @@ function chatOf({ seat, home, startAt, endAt, live, model, capUsd, things, dir, 
   let env = home.env, bin = 'claude';
   if (!live) {
     const brief = join(dir, 'seats', `${seat.soul}.stand-in.json`);
-    writeFileSync(brief, JSON.stringify({ soul: seat.soul, startAt, endAt, things, steps: seat.stand_in }));
+    writeFileSync(brief, JSON.stringify({ soul: seat.soul, startAt, endAt, things, steps: seat.stand_in, listens: seat.listens === true }));
     bin = STAND_IN; env = { ...env, REHEARSAL_STAND_IN: brief };
   }
   const chat = liveSession({ cwd, model: live ? model : null, bin, env, flags: FLAGS, onBetween: seen });
@@ -154,6 +154,11 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
     if (live && run.load[0].one >= QUIET) throw Error(`the machine is busy (load average ${run.load[0].one}; under ${QUIET} for ${quiet} minutes): no seat was started`);
     timers.push(setInterval(load, 15_000));
 
+    // the scene's own set-up, by the world's creator, before the event is posted
+    for (const words of cast.setup ?? []) {
+      const a = await eden.god(...words.map((w) => w.replace(/\{(\w+)\}/g, (_, k) => things[k])));
+      if (a?.ok !== true) throw Error(`set-up "${words.join(' ')}": ${JSON.stringify(a).slice(0, 400)}`);
+    }
     const startAt = await post({ eden, cast, things, dir }), endAt = startAt + cast.lasts_min * MIN;
     Object.assign(run, { startAt, endAt });
     say(`the event is posted; it starts in ${cast.ahead_min} min and lasts ${cast.lasts_min}`);
@@ -196,7 +201,7 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
     run.counted = live && run.loadMax < QUIET;
     for (const c of chats) c.close();
     await members;
-    for (const c of chats) run.seats.push({ ...seatRow({ soul: c.seat.soul, events: c.events, things, title: cast.event.text ?? cast.event.programme.title, endAt }), usd: Math.round(c.usd() * 1000) / 1000, doingAfter: run.after[c.seat.soul]?.doing });
+    for (const c of chats) run.seats.push({ ...seatRow({ soul: c.seat.soul, events: c.events, things, title: cast.event.text ?? cast.event.programme.title, endAt, startAt, listens: live || c.seat.listens === true }), usd: Math.round(c.usd() * 1000) / 1000, doingAfter: run.after[c.seat.soul]?.doing });
     save();
     await Promise.all((cast.scripted ?? []).filter((s) => s.after).map(scripted));
     if (cast.scripted?.some((s) => s.after)) { const state = {}; for (const [name, id] of Object.entries(things)) state[name] = await stateOf(id); run.afterCheck = state; }

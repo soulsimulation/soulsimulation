@@ -31,6 +31,8 @@ test('a cast that breaks a rule is refused by name', () => {
   assert.match(broken((c) => { c.homes[0].push('Tove'); }), /homes/);
   assert.match(broken((c) => { delete c.scripted[0].part; }), /each says its part/);
   assert.match(broken((c) => { c.seats[0].stand_in[0].do = ['join', '{pot}']; }), /no thing named pot/);
+  assert.match(broken((c) => { c.seats[1].stand_in.push({ when: 'event-started', do: ['look'] }); }), /needs "listens"/);
+  assert.match(broken((c) => { c.setup = [['place', 'eden:bread_roll', '--in', '{pot}']]; }), /setup\[0\]: no thing named pot/);
   assert.match(broken((c) => { c.event.place = 'pot'; }), /event/);
 });
 
@@ -65,7 +67,7 @@ test('the table: found by, commands to join, refusals, and no id or path in what
     ...bash(4000, 'd', `node ~/.souls/soul.mjs Pip join ${T}`, { ok: false, code: 'daemon-not-answering' }),
     ...bash(5000, 'e', `node ~/.souls/soul.mjs join ${T} --soul Pip`, { ok: true, joined: T }),
     { type: 'result', at: 6000, result: 'Pip sat down.' }, { type: 'result', at: 90_000, result: 'It is over.' },
-    { type: 'user', at: 89_000, message: { content: [{ type: 'text', text: 'ended (entry-ended)' }] } }];
+    { type: 'user', at: 89_000, message: { content: [{ type: 'text', text: 'the event ended, so it is over for everyone there: you have been let out of your place' }] } }];
   assert.deepEqual(commandsOf(events, 'Pip').map((c) => c.words[0]), ['help', 'whatson', 'act', 'join', 'join']);
   const row = seatRow({ soul: 'Pip', events, things: { meal: T }, title: 'Dinner tonight', endAt: 88_000 });
   assert.deepEqual([row.foundBy, row.joinedBy, row.joinedAfterS, row.commandsToJoin, row.turns, row.ownTurns, row.refusals, row.toldItEnded],

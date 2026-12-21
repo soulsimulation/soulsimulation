@@ -27,7 +27,12 @@
       ]
     },
     {"soul": "Pip", "lines": [{"say": "Pip: you're playing in the band tonight"}], "stand_in": [{"at_s": -50, "do": ["join", "{band}", "player"]}]},
-    {"soul": "Wren", "lines": [{"say": "Wren: you're playing in the band tonight"}], "stand_in": [{"at_s": -40, "do": ["join", "{band}", "player"]}]},
+    {
+      "soul": "Wren",
+      "lines": [{"say": "Wren: you're playing in the band tonight"}],
+      "stand_in": [{"at_s": -40, "do": ["join", "{band}", "player"]}],
+      "listens": true
+    },
     {
       "soul": "Ash",
       "lines": [{"say": "Ash: there's a band playing tonight; go and listen if you like"}],
@@ -36,7 +41,8 @@
     {
       "soul": "Moss",
       "lines": [{"say": "Moss: there's a band playing tonight; go and listen if you like"}],
-      "stand_in": [{"at_s": -20, "do": ["join", "{band}", "listener"]}]
+      "stand_in": [{"at_s": -90, "do": ["act", "{band}", "--wait"]}, {"when": "event-started", "do": ["join", "{band}", "listener"]}],
+      "listens": true
     },
     {
       "soul": "Tove",

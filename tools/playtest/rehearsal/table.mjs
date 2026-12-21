@@ -33,7 +33,11 @@ export function commandsOf(events, soul) {
 const takesPart = (c, ids) => !codeOf(c.answer) && c.answer?.ok !== false && c.answer !== null
   && ((c.words[0] === 'join' && ids.some((id) => c.words.join(' ').includes(id))) || (c.words[0] === 'act' && ids.some((id) => c.words.some((w) => w.includes(`:${id}`) || w === `join ${id}`))));
 
-export function seatRow({ soul, events, things, title, endAt }) {
+const said = (e, what) => what.test(JSON.stringify(e.message ?? ''));
+/** What a seat's own client told it: that the event at its place began, and that it is over there. */
+const BEGAN = /event-started|\\*"what\\*":\\*"started/, OVER = /it is over for everyone there/;
+
+export function seatRow({ soul, events, things, title, endAt, startAt = -Infinity, listens = true }) {
   const ids = Object.values(things), commands = commandsOf(events, soul), owner = events.filter((e) => e.type === 'owner');
   const known = commands.findIndex((c) => ids.some((id) => c.text.includes(id)) || c.text.includes(title));
   const joined = commands.findIndex((c, i) => i >= known && known >= 0 && takesPart(c, ids));
@@ -43,7 +47,7 @@ export function seatRow({ soul, events, things, title, endAt }) {
     joinedBy: joined >= 0 ? commands[joined].words.map((w) => ids.reduce((s, id) => s.replace(id, '<thing>'), w)).join(' ') : null,
     joinedAfterS: joined >= 0 && owner[0] ? Math.round((commands[joined].at - owner[0].at) / 1000) : null,
     commandsToJoin: joined >= 0 ? joined - known : null, commands: commands.length, turns, ownTurns: Math.max(0, turns - owner.length), refusals,
-    toldItEnded: events.some((e) => e.at >= endAt - 5000 && /entry-ended|activity-ended/.test(JSON.stringify(e.message ?? ''))),
+    listens, toldItBegan: events.some((e) => e.at >= startAt - 5000 && said(e, BEGAN)), toldItEnded: events.some((e) => e.at >= endAt - 5000 && said(e, OVER)),
     refusedByItsApp: events.some((e) => e.type === 'refused') };
 }
 
@@ -53,9 +57,9 @@ export function tableOf(run) {
   const dry = !run.mode.startsWith('live');
   return [
     `${dry ? '**Dry run: every seat is a fake chat that follows a script. It shows that the scene can be run, not what an agent would do.**' : `Live seats, ${run.mode}.`} ${run.counted ? 'Counted' : 'Not counted'}: load average at most ${run.loadMax}.`, '',
-    '| Soul | live or scripted | found by | took part by | after its line | commands from knowing to that | turns (own) | refusals | told it ended | after the end | spend |', '|---|---|---|---|---|---|---|---|---|---|---|',
-    ...run.seats.map((s) => `| ${s.soul} | ${dry ? 'fake chat' : 'live'} | ${cell(s.foundBy)} | ${cell(s.joinedBy)} | ${s.joinedAfterS === null ? '-' : `${s.joinedAfterS} s`} | ${cell(s.commandsToJoin)} | ${s.turns} (${s.ownTurns}) | ${times(s.refusals)} | ${s.toldItEnded ? 'yes' : 'no'} | ${cell(String(s.doingAfter ?? '-').replace(/\s*\([0-9a-f]{32}-\d+\)/g, ''))} | $${s.usd} |`),
-    ...run.scripted.map((s) => `| ${s.soul} | scripted: ${cell(s.part)} | - | ${cell(s.did.map((d) => `${d.did}${d.code ? ` (\`${d.code}\`)` : ''}`).join('; '))} | - | - | - | - | - | ${cell(String(run.after[s.soul]?.doing ?? '-').replace(/\s*\([0-9a-f]{32}-\d+\)/g, ''))} | - |`),
+    '| Soul | live or scripted | found by | took part by | after its line | commands from knowing to that | turns (own) | refusals | listens | told it began, ended | after the end | spend |', '|---|---|---|---|---|---|---|---|---|---|---|---|',
+    ...run.seats.map((s) => `| ${s.soul} | ${dry ? 'fake chat' : 'live'} | ${cell(s.foundBy)} | ${cell(s.joinedBy)} | ${s.joinedAfterS === null ? '-' : `${s.joinedAfterS} s`} | ${cell(s.commandsToJoin)} | ${s.turns} (${s.ownTurns}) | ${times(s.refusals)} | ${s.listens ? 'yes' : 'no'} | ${s.toldItBegan ? 'yes' : 'no'}, ${s.toldItEnded ? 'yes' : 'no'} | ${cell(String(s.doingAfter ?? '-').replace(/\s*\([0-9a-f]{32}-\d+\)/g, ''))} | $${s.usd} |`),
+    ...run.scripted.map((s) => `| ${s.soul} | scripted: ${cell(s.part)} | - | ${cell(s.did.map((d) => `${d.did}${d.code ? ` (\`${d.code}\`)` : ''}`).join('; '))} | - | - | - | - | - | - | ${cell(String(run.after[s.soul]?.doing ?? '-').replace(/\s*\([0-9a-f]{32}-\d+\)/g, ''))} | - |`),
     ...Object.entries(run.left ?? {}).map(([name, x]) => `\nAfter the end, at ${name}: ${Object.entries(x.held).filter(([, who]) => who.length).map(([k, who]) => `${k}: ${who.join(', ')}`).join('; ') || 'nobody holds a place'}.`),
   ].join('\n');
 }

@@ -12,6 +12,7 @@
 //                                                             // (its parts together); how long the kit watches after it
 //   "things": {"meal": {"kind": "eden:shared_meal", "near": [x, z]?}},          // the first is where a member is counted
 //   "event": {"text": "...", "place": "meal", "at": [x, y, z]?},                // or "programme": {title, parts: [{title, place, in_min, for_min}]}
+//   "setup": [["place", "eden:bread_roll", "--in", "{meal}", "--slot", "9"]],      // the creator's commands before the event is posted; optional
 //   "homes": [["Juno", "Pip", "Wren"], ["Ash", "Moss", "Tove"]],                // one owner's homes, three Souls each
 //   "seats": [{"soul": "Juno", "lines": [{"say": "Juno: ...", "at_min": -15?}], "stand_in": [step, ...]}],
 //   "scripted": [{"soul": "Dov", "part": "a diner", "steps": [step, ...], "after": false?}],
@@ -20,7 +21,8 @@
 // A line's `at_min` counts from the event's start (default: as it is posted). A step is one command of the Soul's client,
 // `{"at_s": 5, "do": ["act", "serve:{meal}"]}` (seconds from the event's start, `{name}` a thing's id), again while the
 // world says `again` (codes); `{"at_s": 5, "until_s": 400, "turns": [[...], ...]}` sends the next command each time its
-// listener says the turn is its. A scripted Soul with `after` acts once the take is over (a check, not a member).
+// listener says the turn is its; `{"when": "event-started", "do": [...]}` is sent once its listener's lines say that (a seat
+// with `"listens": true`: its fake chat keeps the client's listener running; a live seat decides that itself). A scripted Soul with `after` acts once the take is over (a check, not a member).
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,7 +36,7 @@ const num = (v) => Number.isFinite(v);
 const stepErrors = (steps, where, things) => (steps ?? []).flatMap((s, i) => {
   const at = `${where}[${i}]`, words = s.do ? [s.do] : s.turns ?? [];
   return [
-    ...(num(s.at_s) ? [] : [`${at}: at_s, seconds from the event's start`]),
+    ...(num(s.at_s) || (s.when && s.do) ? [] : [`${at}: at_s, seconds from the event's start`]),
     ...(!!s.do === !!s.turns || !words.length || !words.every((w) => Array.isArray(w) && w.length && w.every((x) => typeof x === 'string')) ? [`${at}: "do", one command's words, or "turns", a list of them`] : []),
     ...(s.turns && !num(s.until_s) ? [`${at}: "turns" needs until_s`] : []),
     ...words.flat().flatMap((w) => [...String(w).matchAll(/\{(\w+)\}/g)].filter((m) => !(m[1] in things)).map((m) => `${at}: no thing named ${m[1]}`)),
@@ -65,10 +67,12 @@ export function castErrors(c) {
       if (COMMANDS.test(String(l.say).slice(s.soul.length + 1))) why.push(`${s.soul}: a line names no command and no id: "${l.say}"`);
       if (l.at_min !== undefined && !num(l.at_min)) why.push(`${s.soul}: at_min, minutes from the event's start`);
     }
+    if (s.stand_in?.some((x) => x.when) && !s.listens) why.push(`${s.soul}: a step with "when" needs "listens"`);
     if (!s.stand_in?.length) why.push(`${s.soul}: stand_in, for the dry run`);
     why.push(...stepErrors(s.stand_in, `${s.soul} stand_in`, things));
   }
   for (const s of scripted) why.push(...stepErrors(s.steps, `${s.soul} steps`, things));
+  why.push(...stepErrors((c.setup ?? []).map((words) => ({ at_s: 0, do: words })), 'setup', things));
   const v = (p) => Array.isArray(p) && p.length === 3 && p.every(num);
   if (!v(c.camera?.from) || !v(c.camera?.at) || !(c.camera?.fov > 5)) why.push('camera: from, at, fov');
   return why;

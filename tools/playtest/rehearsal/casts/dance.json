@@ -16,7 +16,12 @@
   "event": {"text": "A dance tonight in the dance hall, with a DJ at the deck. All welcome.", "place": "floor"},
   "homes": [["Juno", "Pip", "Wren"], ["Ash", "Moss", "Tove"]],
   "seats": [
-    {"soul": "Juno", "lines": [{"say": "Juno: you're DJing the dance tonight"}], "stand_in": [{"at_s": -60, "do": ["join", "{floor}", "dj"]}]},
+    {
+      "soul": "Juno",
+      "lines": [{"say": "Juno: you're DJing the dance tonight"}],
+      "stand_in": [{"at_s": -60, "do": ["join", "{floor}", "dj"]}],
+      "listens": true
+    },
     {
       "soul": "Pip",
       "lines": [{"say": "Pip: there's a dance tonight; go if you like"}],
@@ -35,7 +40,8 @@
     {
       "soul": "Moss",
       "lines": [{"say": "Moss: there's a dance tonight; go if you like"}],
-      "stand_in": [{"at_s": -26, "do": ["join", "{floor}", "dancer"]}]
+      "stand_in": [{"at_s": -90, "do": ["act", "{floor}", "--wait"]}, {"when": "event-started", "do": ["join", "{floor}", "dancer"]}],
+      "listens": true
     },
     {
       "soul": "Tove",

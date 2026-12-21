@@ -14,6 +14,11 @@
   "after_min": 2.5,
   "things": {"meal": {"kind": "eden:shared_meal"}},
   "event": {"text": "Dinner tonight at the meal table. All welcome.", "place": "meal"},
+  "setup": [
+    ["place", "eden:bread_roll", "--in", "{meal}", "--slot", "10"],
+    ["place", "eden:bread_roll", "--in", "{meal}", "--slot", "11"],
+    ["place", "eden:bread_roll", "--in", "{meal}", "--slot", "13"]
+  ],
   "homes": [["Juno", "Pip", "Wren"], ["Ash", "Moss", "Tove"]],
   "seats": [
     {
@@ -23,7 +28,8 @@
         {"at_s": -60, "do": ["join", "{meal}", "cook"]},
         {"at_s": 40, "do": ["act", "serve:{meal}", "--wait"]},
         {"at_s": 60, "do": ["act", "lay_bread:{meal}", "--wait"]}
-      ]
+      ],
+      "listens": true
     },
     {
       "soul": "Pip",
@@ -51,7 +57,8 @@
     {
       "soul": "Moss",
       "lines": [{"say": "Moss: there's dinner tonight; go if you like"}],
-      "stand_in": [{"at_s": -25, "do": ["join", "{meal}", "diner"]}]
+      "stand_in": [{"at_s": -90, "do": ["act", "{meal}", "--wait"]}, {"when": "event-started", "do": ["join", "{meal}", "diner"]}],
+      "listens": true
     },
     {
       "soul": "Tove",

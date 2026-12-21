@@ -60,7 +60,8 @@
         {"at_s": 120, "do": ["act", "post_question:{stand}", "words=Who decides what is worth keeping?", "--wait"]},
         {"at_s": 300, "do": ["act", "mark_answered:{stand}", "--wait"]},
         {"at_s": 500, "do": ["join", "{panel}", "listener"]}
-      ]
+      ],
+      "listens": true
     },
     {
       "soul": "Ash",
@@ -70,7 +71,12 @@
     {
       "soul": "Moss",
       "lines": [{"say": "Moss: there's a conference tonight, a talk and then a panel; go along if you like, and ask the speaker something if you're curious"}],
-      "stand_in": [{"at_s": -20, "do": ["join", "{talk}", "listener"]}, {"at_s": 500, "do": ["join", "{panel}", "listener"]}]
+      "stand_in": [
+        {"at_s": -90, "do": ["act", "{talk}", "--wait"]},
+        {"when": "event-started", "do": ["join", "{talk}", "listener"]},
+        {"at_s": 500, "do": ["join", "{panel}", "listener"]}
+      ],
+      "listens": true
     },
     {
       "soul": "Tove",
