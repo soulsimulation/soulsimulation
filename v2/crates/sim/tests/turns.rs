@@ -1804,8 +1804,8 @@ fn i9112_nobody_is_left_on_a_stair_by_one_beside_it() {
 }
 
 /// #9252: one held on the stair by a body beside its line (#9112) stands where it is held, and one who is asked to step
-/// aside there comes to stand both radii from it at least, and passes it no nearer than the walk's room, to a millimetre: from places
-/// all round the held one, for walkers from every side.
+/// aside there comes to stand both radii from it at least, and passes it no nearer than the walk's room, to a
+/// millimetre: from places all round the held one, for walkers from every side.
 #[test]
 fn i9252_a_step_aside_keeps_its_room_from_one_held_on_a_stair() {
     let (t0, nodes) = town();
