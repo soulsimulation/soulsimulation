@@ -14243,7 +14243,16 @@ mod seated_floor_tests {
             );
             let im = import_eden::load(&facts).unwrap();
             let (tree, upper) = (&im.tree, im.nodes["e_hall/floor-1"]);
-            let (part, stand) = (im.nodes["e_part"], im.nodes["e_stand"]);
+            let part = im.nodes["e_part"];
+            // Its holder is the topmost thing on the floor that holds it: the stand's room.
+            let up = |n: Id| {
+                tree.node(tree.handle(n).unwrap())
+                    .unwrap()
+                    .parent()
+                    .unwrap()
+            };
+            let room = up(im.nodes["e_stand"]);
+            assert_eq!(up(room), upper);
             let node = tree.node(tree.handle(part).unwrap()).unwrap();
             let kind = node.kind();
             let load = Load {
@@ -14255,7 +14264,7 @@ mod seated_floor_tests {
             // A body of radius 0.25 m walks at the part's middle, and at a point 0.8 m along it, from a metre south.
             [3_000_000, 3_800_000].map(|x| {
                 let got = s.met([x, 2_000_000], [x, 2_800_000], 250_000);
-                assert!(got.is_none_or(|g| g == (part, stand)), "{got:?}");
+                assert!(got.is_none_or(|g| g == (part, room)), "{got:?}");
                 got.is_some()
             })
         };
