@@ -2,7 +2,8 @@
 //! container. From then on the public is told nothing that names the thing: the public stream's state holds neither
 //! the thing nor the display's link to it, no entry of the stream names it, and neither does what the view tier sends
 //! a second Soul who stands by. So a page that reads the public stream finds no link at the display, and its face is
-//! off (`apps/web/src/v2-engine/followed-text.ts`, `display.unlinked`). The thing here is a mug: what is hidden with a
+//! off (`apps/web/src/v2-engine/followed-text.ts`, `display.unlinked`). Taken out again, the thing and the link are
+//! in the public's state as before. The thing here is a mug: what is hidden with a
 //! thing is the thing whole, its fields with it (#8861), so its words are not this test's subject; the link is.
 use super::closed_public::{entries, entry_of, has, stream_past, watch};
 use super::*;
@@ -137,10 +138,12 @@ async fn i9130_a_followed_thing_put_in_a_closed_container_leaves_no_link_in_publ
             _ => None,
         })
         .expect("the mug went into the stump");
-    // The hider stands on a while, so that the stream has parts that end after the hiding.
+    // A second passes with the mug inside; then the hider searches the stump, which takes the mug out again.
+    let inside_until = hid + 1_000_000;
+    stream_past(&w, inside_until);
     let got = hider.act("eden:search", stump, BTreeMap::new());
-    println!("#9130 closed: a search after the hiding answers {got:?}");
-    let last = newest(&w).max(hid + 1);
+    assert_eq!(got.kind, 1, "the hider finds the mug again: {got:?}");
+    let last = newest(&w).max(inside_until + 1);
 
     // The public stream as its reader plays it: after each part, whether the public's state names the mug at all (a
     // node, or a link's end at the display), and each entry it carries.
@@ -176,7 +179,9 @@ async fn i9130_a_followed_thing_put_in_a_closed_container_leaves_no_link_in_publ
         );
         spans.push((p.from, p.to, nodes, links));
     }
-    println!("#9130 closed: tied at {tied}, hid at {hid}; parts (from, to, nodes name the mug, links name it): {spans:?}");
+    println!(
+        "#9130 closed: tied at {tied}, hid at {hid}; parts (from, to, nodes name the mug, links name it): {spans:?}"
+    );
     assert!(
         spans
             .iter()
@@ -184,7 +189,8 @@ async fn i9130_a_followed_thing_put_in_a_closed_container_leaves_no_link_in_publ
         "while the mug stands in the open the public's state holds it and the display's link to it: {spans:?}"
     );
     let mut tells = Vec::new();
-    for (from, to, nodes, links) in spans.iter().filter(|s| s.1 > hid) {
+    let inside = |to: i64| to > hid && to <= inside_until;
+    for (from, to, nodes, links) in spans.iter().filter(|s| inside(s.1)) {
         if *nodes || *links {
             tells.push(format!(
                 "the public's state after the part {from}..{to} names the mug (among the nodes: {nodes}; among the links: {links})"
@@ -192,8 +198,13 @@ async fn i9130_a_followed_thing_put_in_a_closed_container_leaves_no_link_in_publ
         }
     }
     assert!(
-        spans.iter().any(|s| s.1 > hid),
-        "a part of the stream ends after the hiding: {spans:?}"
+        spans.iter().any(|s| inside(s.1)),
+        "a part of the stream ends while the mug is inside: {spans:?}"
+    );
+    // Found, the mug stands in the open again, and the public's state has it and the display's link as before.
+    assert!(
+        spans.iter().any(|s| s.1 > inside_until && s.2 && s.3),
+        "once the mug is taken out the public's state holds it and the link again: {spans:?}"
     );
     let said = |b: &[u8]| {
         entry_of(&decode(b).unwrap().value).map_or_else(
@@ -204,7 +215,10 @@ async fn i9130_a_followed_thing_put_in_a_closed_container_leaves_no_link_in_publ
             },
         )
     };
-    for (at, b) in entries.iter().filter(|(at, b)| *at > hid && has(b, mug)) {
+    for (at, b) in entries
+        .iter()
+        .filter(|(at, b)| inside(*at) && has(b, mug))
+    {
         tells.push(format!(
             "the public stream names the mug {} us after it was hidden: {}",
             at - hid,
@@ -213,11 +227,14 @@ async fn i9130_a_followed_thing_put_in_a_closed_container_leaves_no_link_in_publ
     }
     for (_, b) in entries.iter().filter(|(at, _)| *at == hid) {
         if has(b, mug) && has(b, stump) {
-            tells.push(format!("the public stream says the mug went into the stump: {}", said(b)));
+            tells.push(format!(
+                "the public stream says the mug went into the stump: {}",
+                said(b)
+            ));
         }
     }
     let seen = anothers.lock().unwrap().clone();
-    for (at, b) in seen.iter().filter(|(at, b)| *at > hid && has(b, mug)) {
+    for (at, b) in seen.iter().filter(|(at, b)| inside(*at) && has(b, mug)) {
         tells.push(format!(
             "another Soul's view names the mug {} us after it was hidden: {}",
             at - hid,
