@@ -3574,8 +3574,8 @@ pub struct Line {
     /// by the next piece's own line ([`Line::reroute`]).
     refused: Option<[[i64; 2]; 2]>,
     /// Those of its points that only lead it round something lying there ([`View::round_lying`], #8555). No edge is
-    /// there: such a point is left as soon as the way on from where the walker is runs along nothing, so one another
-    /// body stands beside holds nobody up.
+    /// there: such a point is left as soon as the straight way on has no more underfoot than the way by it, so one
+    /// another body stands beside holds nobody up.
     led: Vec<[i64; 2]>,
 }
 
@@ -5593,17 +5593,17 @@ impl<'a> View<'a> {
     }
 
     /// Moves `body` on past a point of its line `l` that only leads it round something lying there, once a straight
-    /// walk to the point after it runs along nothing ([`Line::led`]). Asked once in [`LEAVE`] calls.
+    /// walk to the point after it has no more underfoot than the way by it ([`Line::led`]). Asked once in [`LEAVE`] calls.
     fn leave_led(&self, body: &Body, l: &mut Line) -> Result<(), Refusal> {
         let led = l.next + 1 < l.points.len() && l.led.contains(&l.points[l.next]);
         if !led || !l.check.is_multiple_of(LEAVE) {
             return Ok(());
         }
         let p = [body.pose.position.x, body.pose.position.z];
-        let on = l.points[l.next + 1];
-        if !super::lying::runs_along(&self.lying_about(body, &[p, on]), p, on)
-            && self.clear(body, on, 0)?
-        {
+        let (by, on) = (l.points[l.next], l.points[l.next + 1]);
+        let pieces = self.lying_about(body, &[p, by, on]);
+        let underfoot = |way: &[[i64; 2]]| super::lying::underfoot(&pieces, way);
+        if underfoot(&[p, on]) <= underfoot(&[p, by, on]) && self.clear(body, on, 0)? {
             l.points[l.next] = p;
             l.next += 1;
         }
