@@ -81,7 +81,7 @@ const REMAINING: [Entry; 3] = [
     Entry {
         label: "rack_upright_6m",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_6m.json"),
-        sha: "5b84912bf66a9b5c09d61351166d46083abbbe22c2bbf8f6bfcd73b32dd630a1",
+        sha: "45f781717d9878fba7dc71cb8a09c3f1b1527378a80c7bcb1fac76a0ca2e41d8",
         // Main trace with the 29 Nov entry: 61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642.
         // #9133 adds its foot and raise_crew. Only the 32-byte entry digest differs (entry was 4a6812ff, trace
         // 8601895f).

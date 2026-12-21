@@ -92,7 +92,11 @@ export function deckRow({bays, storeys = 1, deckMm = 1800, stair = storeys === 1
   }
   const [frame, beam, joist, sheet, flight] = [storeys === 2 ? 'tall' : 'frame', 'beam', 'joist', 'sheet', 'flight'].map(p => ({kind: PARTS[p], entry: need(kinds, PARTS[p])}));
   if (stair && !(Number.isSafeInteger(stair.bay) && stair.bay >= 1 && stair.bay <= bays && ['l', 'r'].includes(stair.side))) fail(`the stair goes on a bay from 1 to ${bays}, side l or r`);
-  const levels = [...new Set(joints(frame.entry).map(([, p]) => p.at_mm[1]))].sort((a, b) => a - b);
+  // a level is where a beam's underside goes: the frame's seat meets the beam's end point, `endY` above that underside
+  const endYs = [...new Set(joints(beam.entry).map(([, p]) => p.at_mm[1]))];
+  if (endYs.length !== 1) fail(`${beam.kind} has its ends at ${endYs.join(', ')} mm, not one height`);
+  const [endY] = endYs;
+  const levels = [...new Set(joints(frame.entry).map(([, p]) => p.at_mm[1] - endY))].sort((a, b) => a - b);
   if (storeys === 2) {
     if (levels.length < 4) fail(`${frame.kind} seats beams at ${levels.join(', ')} mm; two storeys take four levels`);
     deckMm = levels[1];
@@ -121,8 +125,8 @@ export function deckRow({bays, storeys = 1, deckMm = 1800, stair = storeys === 1
     if (bays === 2 && b === 2) place('frame_3', frame, [0, 0, frameZ(3)]);
     for (const [level, y] of [['low', low], ['high', deckMm]]) for (const side of ['l', 'r']) {
       place(`beam_${b}_${level}_${side}`, beam, [side === 'l' ? -BAY.side : BAY.side, y, mid(b)], {joins: [
-        {to: `frame_${b}`, own: ends[-1], its: before(b, side, y)},
-        {to: `frame_${b + 1}`, own: ends[1], its: seat(frame, 'back', side, y)},
+        {to: `frame_${b}`, own: ends[-1], its: before(b, side, y + endY)},
+        {to: `frame_${b + 1}`, own: ends[1], its: seat(frame, 'back', side, y + endY)},
       ]});
     }
   }
@@ -136,8 +140,8 @@ export function deckRow({bays, storeys = 1, deckMm = 1800, stair = storeys === 1
     const upper = levels[3], rise = upper - deckMm;
     for (let b = 1; b <= bays; b++) for (const side of ['l', 'r']) {
       place(`beam_${b}_upper_${side}`, beam, [side === 'l' ? -BAY.side : BAY.side, upper, mid(b)], {joins: [
-        {to: `frame_${b}`, own: ends[-1], its: before(b, side, upper)},
-        {to: `frame_${b + 1}`, own: ends[1], its: seat(frame, 'back', side, upper)},
+        {to: `frame_${b}`, own: ends[-1], its: before(b, side, upper + endY)},
+        {to: `frame_${b + 1}`, own: ends[1], its: seat(frame, 'back', side, upper + endY)},
       ]});
     }
     for (let b = 1; b <= bays; b++) BAY.joists.forEach((z, k) => place(`joist_${b}_${k + 1}_upper`, joist, [0, joistY + rise, mid(b) + z], {joins: [{to: `beam_${b}_upper_l`}, {to: `beam_${b}_upper_r`}]}));

@@ -914,7 +914,7 @@ mod from_entry {
     #[test]
     fn e202_each_end_carrier_stands_off_its_own_end_of_a_low_load() {
         for (file, places) in [
-            ("rack_beam.json", [-1_711_500, 1_711_500]),
+            ("rack_beam.json", [-1_750_000, 1_750_000]),
             ("two_by_four.json", [-1_254_500, 1_254_500]),
             ("plywood_sheet.json", [-1_254_500, 1_254_500]),
             ("rack_upright.json", [-1_559_000, 1_559_000]),
@@ -1398,7 +1398,7 @@ mod from_entry {
         assert_eq!(
             beam,
             Load {
-                half_length: 1_371_500,
+                half_length: 1_410_000,
                 half_width: 51_000,
                 grips: [-1_197_000, 1_197_000],
                 crew: 2,
@@ -1458,7 +1458,7 @@ mod from_entry {
             (
                 "beam",
                 "rack_beam.json",
-                Vec3::new(0, 0, 1_371_500),
+                Vec3::new(0, 0, 1_410_000),
                 Vec3::new(25_500, 0, 0),
                 Vec3::new(0, 51_000, 0),
             ),
@@ -2682,8 +2682,7 @@ mod turning {
 
     /// #2814 A2: twenty starts along the wall (moved along it and away from it, either end first), each carried into
     /// the room through the doorway; no move of any of them meets fixed geometry. E202 (#5424): the beam's end carriers
-    /// stand 0.34 m off its ends, 3.42 m apart, and from start 15 the search finds no way within its budget: that lift
-    /// is refused `carry-unproven` before anything moves, and the other nineteen are carried in.
+    /// stand 0.34 m off its ends, 3.5 m apart.
     #[test]
     fn r2_twenty_runs_never_meet_fixed_geometry() {
         let (load, fixed) = (beam(), room(1_200_000));
@@ -2698,18 +2697,13 @@ mod turning {
             };
             let to = [(k % 3 - 1) * 500_000, 5 * M];
             let (way, n) = search(&load, &fixed, front, back, to, BUDGET);
-            if k == 15 {
-                let r = way.expect_err("run 15: no way within the budget");
-                assert_eq!(r.name, "carry-unproven", "run 15: {r:?}");
-                continue;
-            }
             let way = way.unwrap_or_else(|r| panic!("run {k}: {r:?}"));
             tried = tried.max(n);
             poses += walked(&fixed, &load, &way);
             assert!(way.last().unwrap().1[1] > 200_000, "run {k}: inside");
         }
         println!(
-            "R2: 19 runs carried in, {poses} poses, none meeting fixed geometry; at most {tried} tried"
+            "R2: 20 runs carried in, {poses} poses, none meeting fixed geometry; at most {tried} tried"
         );
     }
 

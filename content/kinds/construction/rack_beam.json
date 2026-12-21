@@ -29,14 +29,14 @@
    "role": "joint",
    "connector": "beam_end",
    "mates": "beam_seat",
-   "at_mm": [0, 51, -1372],
+   "at_mm": [0, 51, -1410],
    "yaw_mdeg": 180000
   },
   "end_r": {
    "role": "joint",
    "connector": "beam_end",
    "mates": "beam_seat",
-   "at_mm": [0, 51, 1372],
+   "at_mm": [0, 51, 1410],
    "yaw_mdeg": 0
   },
   "grip_l2": {
@@ -70,7 +70,7 @@
  },
  "geometry": {
   "under": "open",
-  "bounds_mm": [51, 102, 2743]
+  "bounds_mm": [51, 102, 2820]
  },
  "looks": {
   "shape": {
@@ -78,9 +78,9 @@
    "palette": {"beam": "#e0782a", "clip": "#3b3d40"},
    "tags": ["rack", "beam"],
    "shapes": [
-    {"kind": "box", "at": [0, 51, 0], "size": [51, 102, 2623], "tint": "beam"},
-    {"kind": "box", "at": [0, 51, -1341], "size": [51, 102, 60], "tint": "clip"},
-    {"kind": "box", "at": [0, 51, 1341], "size": [51, 102, 60], "tint": "clip"}
+    {"kind": "box", "at": [0, 51, 0], "size": [51, 102, 2700], "tint": "beam"},
+    {"kind": "box", "at": [0, 51, -1380], "size": [51, 102, 60], "tint": "clip"},
+    {"kind": "box", "at": [0, 51, 1380], "size": [51, 102, 60], "tint": "clip"}
    ]
   }
  },
