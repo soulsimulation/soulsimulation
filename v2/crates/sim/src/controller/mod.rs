@@ -1900,7 +1900,9 @@ impl Controller {
                 let Some(q) = at.filter(|q| (q.y - b.y).abs() < LEVEL) else {
                     continue;
                 };
-                if s.along.is_some() && dist2(Vec3 { y: end.y, ..q }, end) < i128::from(LANDING_ROOM).pow(2) {
+                if s.along.is_some()
+                    && dist2(Vec3 { y: end.y, ..q }, end) < i128::from(LANDING_ROOM).pow(2)
+                {
                     continue;
                 }
                 let was = i128::from(a.x - q.x).pow(2) + i128::from(a.z - q.z).pow(2);
