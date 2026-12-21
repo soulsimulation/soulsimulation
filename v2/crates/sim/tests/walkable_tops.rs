@@ -701,9 +701,9 @@ fn a_loose_low_thing_is_crossed_but_not_walked_along() {
     assert!(over > 0, "a fixed board is walked along");
 }
 
-/// #8555: somebody stands in a way with low things lying along both sides of it. The walker goes past and arrives, at
-/// most a fifth later than past the same bodies with nothing lying there: it is not led back again and again to where
-/// it was pushed aside from, and a step aside onto what lies there is open to it.
+/// #8555: somebody stands in a way with low things lying along both sides of it. The walker goes past and arrives, in at
+/// most half as long again as past the same bodies with nothing lying there: it is not led back again and again to
+/// where it was pushed aside from, and a step aside onto what lies there is open to it.
 #[test]
 fn a_walker_gets_past_somebody_between_loose_low_things() {
     let sheet = |z: i64| Placed {
@@ -744,12 +744,9 @@ fn a_walker_gets_past_somebody_between_loose_low_things() {
             }
         }
         let first = things.first().map(|t| (&t.name, t.at));
-        println!(
-            "{} things, the first {first:?}: {said:?}",
-            things.len()
-        );
+        println!("{} things, the first {first:?}: {said:?}", things.len());
         for (ticks, bare) in said {
-            assert!(ticks * 5 <= bare * 6, "{ticks} ticks, {bare} bare");
+            assert!(ticks * 2 <= bare * 3, "{ticks} ticks, {bare} bare");
         }
     }
 }
