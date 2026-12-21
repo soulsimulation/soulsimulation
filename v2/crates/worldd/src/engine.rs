@@ -5996,8 +5996,8 @@ impl Engine {
     }
 
     /// Crew `activity`'s holds with each carrier's hands where its own arm reaches the load, its node at `node` on the
-    /// crew's ground (#9225, [`sim::activity::carry::arms`]); None when they are there already. One whose arm reaches
-    /// no point of the load along its hands keeps the ones said: whether it still carries is not judged here.
+    /// crew's ground (#9225, [`sim::activity::carry::arms`]); None when they are there already. Whether one whose arm
+    /// reaches no point of it still carries is not judged here.
     fn hands_in_reach(
         &self,
         tree: &Tree,

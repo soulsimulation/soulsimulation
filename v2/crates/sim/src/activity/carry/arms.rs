@@ -9,8 +9,10 @@
 //!   longer by what it reaches more, as every reach counted from its edge is.
 //! - **Two hands closer, then one** ([`within`]): a pair with a hand out of reach moves along the line between its two
 //!   points, on the part, to where both are in reach: as little as it can, no closer than [`BREADTH`]. Where that line
-//!   has no such room, both points are the one in reach nearest where the pair was: one hand
-//!   ([`super::grips::hands_of`]).
+//!   has no such room, the two are abreast at its near end, across the line, where the part is wide enough (a sheet);
+//!   else both points are the one in reach nearest where the pair was: one hand ([`super::grips::hands_of`]).
+//! - **A part out of reach**: where a holder stands is not judged here. One admitted by its grip may stand too far from
+//!   a part raised over its head for any hand on it; its hands are then where on the part they are nearest.
 //! - **Hand over hand**: a part that slides past a body moves its hands' points out of reach again and again. The
 //!   hands take hold [`AHEAD`] inside the reach where there is room, so they are said anew every few ticks, not at
 //!   each. A pair the grips' own rule gives, once in reach by that much, is said as it was.
@@ -89,8 +91,8 @@ impl Reach {
         (by(x * ax + z * az), by(z * ax - x * az))
     }
 
-    /// Whether the hand at shoulder `side` (-1 or 1) reaches `p` with `spare` µm of its arm left.
-    fn hand(&self, side: i64, p: Vec3, spare: i64) -> bool {
+    /// How far `p` is past what the hand at shoulder `side` (-1 or 1) reaches, µm; below 0 what its arm has left.
+    fn past(&self, side: i64, p: Vec3) -> i64 {
         let build = self.holder.build;
         let up = p.y - self.holder.feet.y;
         let (before, aside) = self.seen(p);
@@ -103,7 +105,7 @@ impl Reach {
             aside - side * scaled(build, SHOULDER_SIDE),
         );
         let along = (up - high).max(low - up).max(0);
-        hypot(across, along) <= scaled(build, ARM) - spare
+        hypot(across, along) - scaled(build, ARM)
     }
 
     /// The shoulders the hands at `a` and `b` belong to: each its own side, so its arms do not cross.
@@ -115,14 +117,15 @@ impl Reach {
         }
     }
 
-    /// Whether both hands reach the points they are said at; two at one point are one hand, either of them.
-    pub fn both(&self, hands: [Vec3; 2], spare: i64) -> bool {
+    /// How far the farther of two hands is past what its arm reaches, µm; below 0 what both arms have left. Two at one
+    /// point are one hand, whichever is nearer.
+    pub fn beyond(&self, hands: [Vec3; 2]) -> i64 {
         let [a, b] = hands;
         if a == b {
-            return [-1, 1].iter().any(|s| self.hand(*s, a, spare));
+            return self.past(-1, a).min(self.past(1, a));
         }
         let [l, r] = self.sides(hands);
-        self.hand(l, a, spare) && self.hand(r, b, spare)
+        self.past(l, a).max(self.past(r, b))
     }
 }
 
@@ -130,8 +133,8 @@ impl Reach {
 /// two last said (all in the load's own frame, µm). `place` takes a point of the load to the frame of the holder's
 /// feet, and `on` says whether a point of the line through `usual` is still on the load.
 ///
-/// `usual` when both are in reach, `now` while both still are, else the module's rule. Points of no reach at all are
-/// `None`: no point of that line is one this body's hand could be on.
+/// `usual` when both are in reach, `now` while both still are, else the module's rule. `None` when `place` has no
+/// place for them.
 pub fn within(
     holder: Holder,
     usual: [Vec3; 2],
@@ -142,11 +145,8 @@ pub fn within(
     let [a, b] = usual;
     let middle = place(Vec3::new((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2))?;
     let reach = Reach::new(holder, middle);
-    let both = |[a, b]: [Vec3; 2], spare: i64| {
-        place(a)
-            .zip(place(b))
-            .is_some_and(|(a, b)| reach.both([a, b], spare))
-    };
+    let beyond = |[a, b]: [Vec3; 2]| Some(reach.beyond([place(a)?, place(b)?]));
+    let both = |hands, spare: i64| beyond(hands).is_some_and(|d| d <= -spare);
     // Its usual hands: at once when it holds by them already, or never held; else once they are well in reach.
     if both(usual, if now == usual { 0 } else { AHEAD }) {
         return Some(usual);
@@ -158,7 +158,7 @@ pub fn within(
     let apart = hypot(hypot(d.x, d.y), d.z);
     if apart == 0 {
         // One hand by its entry (#8800): it has no line to move along.
-        return both(usual, 0).then_some(usual);
+        return Some(usual);
     }
     let along = |t: i64| {
         let s = |v: i64| i64::try_from(i128::from(v) * i128::from(t) / i128::from(apart)).ok();
@@ -177,7 +177,7 @@ pub fn within(
     let run = |side: i64, to: i64, spare: i64| -> Option<(i64, i64)> {
         let ok = |t: i64| {
             let p = along(t).and_then(place);
-            t <= last && p.is_some_and(|p| reach.hand(side, p, spare))
+            t <= last && p.is_some_and(|p| reach.past(side, p) <= -spare)
         };
         let far = |(lo, hi): (i64, i64)| (lo - to).max(to - hi).max(0);
         let (mut best, mut open) = (None::<(i64, i64)>, None::<i64>);
@@ -216,13 +216,37 @@ pub fn within(
     if let Some((p, q)) = pair(AHEAD).or_else(|| pair(0)) {
         return Some([along(p)?, along(q)?]);
     }
+    // The point of the line nearest a shoulder, and the two hands abreast there, across the line.
+    let near = |t: &i64| {
+        let p = along(*t).and_then(place);
+        p.map_or(i64::MAX, |p| reach.past(-1, p).min(reach.past(1, p)))
+    };
+    let here = along((first..=last).step_by(STEP as usize).min_by_key(near)?)?;
+    let level = hypot(d.x, d.z);
+    let abreast = (level > 0).then(|| {
+        let wide = |v: i64| v * (scaled(holder.build, SHOULDER_SIDE) / 1000) / (level / 1000).max(1);
+        let (x, z) = (wide(-d.z), wide(d.x));
+        [
+            Vec3::new(here.x - x, here.y, here.z - z),
+            Vec3::new(here.x + x, here.y, here.z + z),
+        ]
+    });
+    let abreast = abreast.filter(|h| h.iter().all(|p| on(*p)));
+    if let Some(h) = abreast.filter(|h| both(*h, 0)) {
+        return Some(h);
+    }
     // One hand, whichever is nearer.
     let half = apart / 2;
     let one = [-1, 1]
         .into_iter()
         .filter_map(|s| run(s, half, 0).map(|(lo, hi)| half.clamp(lo, hi)))
-        .min_by_key(|t| (t - half).abs())?;
-    Some([along(one)?; 2])
+        .min_by_key(|t| (t - half).abs());
+    if let Some(t) = one {
+        return Some([along(t)?; 2]);
+    }
+    // None of it is in reach: where it stands, its hands are as near as they come, said anew when that is nearer.
+    let best = abreast.unwrap_or([here; 2]);
+    Some(if beyond(now)? <= beyond(best)? + 2 * STEP { now } else { best })
 }
 
 #[cfg(test)]
@@ -256,7 +280,7 @@ mod tests {
     /// Whether `h`, facing along x, reaches both points `hands` of a part at `near` before it and `up` high.
     fn held(h: Holder, up: i64, near: i64, hands: [Vec3; 2]) -> bool {
         let at = |p: Vec3| Vec3::new(near + p.x, up, p.z);
-        Reach::new(h, at(Vec3::new(130_000, 0, 0))).both(hands.map(at), 0)
+        Reach::new(h, at(Vec3::new(130_000, 0, 0))).beyond(hands.map(at)) <= 0
     }
 
     /// A 2x4 4 m long held level at `up`, its near end `near` before the body's middle, the grip 0.13 m along it.
@@ -360,7 +384,7 @@ mod tests {
         assert_ne!(said, usual);
         let there = said.map(|p| place(p).expect("a place"));
         let ahead = Vec3::new(450_000, 0, 200_000);
-        assert!(Reach::new(h, ahead).both(there, 0), "{said:?}");
+        assert!(Reach::new(h, ahead).beyond(there) <= 0, "{said:?}");
         assert_eq!(said[0], said[1], "one hand");
         // Held straight before it, each hand is within reach of its own shoulder.
         let usual = [at(-100_000), at(100_000)];
@@ -368,7 +392,7 @@ mod tests {
     }
 
     #[test]
-    fn a_line_with_room_for_one_hand_takes_one_and_one_out_of_reach_none() {
+    fn a_line_with_room_for_one_hand_takes_one_and_one_out_of_reach_its_near_end() {
         let h = bodies()[1];
         // A 60 mm long piece overhead: one hand.
         let at = |x: i64| Vec3::new(x, 0, 0);
@@ -380,6 +404,20 @@ mod tests {
         };
         let [a, b] = say(300_000).expect("one hand");
         assert_eq!(a, b);
-        assert_eq!(say(600_000), None);
+        assert_eq!(say(600_000), Some([at(0); 2]));
+    }
+
+    #[test]
+    fn a_sheet_over_the_head_is_held_with_the_hands_abreast_at_its_edge() {
+        let h = bodies()[1];
+        // Its near edge 0.3 m before the body, the grip's two hands one behind the other, 2.0 m up.
+        let at = |x: i64, z: i64| Vec3::new(x, 0, z);
+        let usual = [at(20_000, 0), at(220_000, 0)];
+        let on = |p: Vec3| (0..=2_400_000).contains(&p.x) && p.z.abs() <= 600_000;
+        let place = |p: Vec3| Some(Vec3::new(300_000 + p.x, 2_000_000, p.z));
+        let said = within(h, usual, usual, &place, &on).expect("a place");
+        assert_eq!(said.map(|p| (p.x, p.z.abs())), [(0, 150_000); 2]);
+        let there = said.map(|p| place(p).expect("a place"));
+        assert!(Reach::new(h, Vec3::new(420_000, 0, 0)).beyond(there) <= 0);
     }
 }
