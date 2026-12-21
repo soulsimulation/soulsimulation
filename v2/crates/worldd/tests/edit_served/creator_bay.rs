@@ -1256,3 +1256,53 @@ fn rows_of(w: &Seeded, body: Id) -> Vec<(Id, Vec3)> {
     }
     out
 }
+
+/// Exploring #8508 (prints only): ordinary walks round installed low beams.
+#[tokio::test(flavor = "multi_thread")]
+async fn i8508_explore_walks_round_installed_beams() {
+    for (tag, parts) in [("low", 4usize), ("whole", 13)] {
+        let mut site = Site::serve_souls(&format!("i8508-{tag}"), 1).await;
+        let ops: Vec<Op> = BUILT[..parts]
+            .iter()
+            .enumerate()
+            .map(|(k, (kind, slot))| site.place(k as u64 + 1, kind, slot))
+            .collect();
+        let got = site.edit(1, ops).await;
+        assert_eq!(got.kind, 1, "accepted: {got:?}");
+        let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+        let g = site.w.ground;
+        let mut hand = Hand::new(&site.socket, &site.w, site.w.souls[0]);
+        let body = body_of(&site.w, site.w.souls[0]);
+        for (dx, dz) in [
+            (1_264, -612),
+            (-1_264, -612),
+            (1_264, -612),
+            (938, -612),
+            (-1_264, -612),
+            (-938, -612),
+            (1_264, -612),
+            (1_264, 607),
+            (-1_264, 607),
+            (938, 607),
+            (-938, 607),
+            (938, 0),
+            (-938, 0),
+            (0, 0),
+            (1_264, -612),
+        ] {
+            let t0 = Instant::now();
+            hand.walk_to(g, v3((x + dx) * 1000, 0, (z + dz) * 1000));
+            let e = socket_end(&mut hand.s);
+            let (_, p) = body_on(&site.w, body);
+            println!(
+                "#8508 {tag}: to ({dx}, {dz}): kind {} {:?} {:?} in {:.1} s, stands ({}, {})",
+                e.kind,
+                e.reason,
+                e.detail,
+                t0.elapsed().as_secs_f64(),
+                p.x / 1000 - x,
+                p.z / 1000 - z
+            );
+        }
+    }
+}
