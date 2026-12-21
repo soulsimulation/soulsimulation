@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BinaryHeap};
 
 use replica::pose::{Quat, Vec3};
 
+use super::trail::trailing;
 use super::turn::{Ends, GREED, Lattice, MARGIN, STEP, State, off_segment, turn_from};
 use super::{
     Fixed, Load, Quad, R, SWEEP_STEP, bounds, depth_in, len, outline, outline_at, refuse, scale,
@@ -81,6 +82,8 @@ pub struct Ask {
     pub seated: Vec<Quad>,
     /// How far ahead of each carrier its walk looks for one of those, µm.
     pub ahead: i64,
+    /// How fast its front walks, µm a second.
+    pub pace: i64,
 }
 
 /// What keeps a crew from where it is sent ([`stopped_by`]).
@@ -199,15 +202,6 @@ pub fn walk_clear(ask: &Ask, fixed: &Fixed) -> bool {
     Room::new(ask, fixed, 0).is_ok_and(|room| room.walks(ask.from, ask.to))
 }
 
-/// The same before the crew sets off, with room to spare from the bodies that stand: its back carrier trails its place while
-/// the crew turns, and a body that holds something does not step aside for the load that then swings nearer to it.
-pub fn sets_off(ask: &Ask, fixed: &Fixed) -> bool {
-    Room::new(ask, fixed, 0).is_ok_and(|mut room| {
-        room.spare = MARGIN;
-        room.walks(ask.from, ask.to)
-    })
-}
-
 /// The first thing that keeps the crew from where it is sent: there, or else on its one walk there. None where only the
 /// way round is closed, or what stops the load is not one box.
 pub fn stopped_by(ask: &Ask, fixed: &Fixed) -> Option<Stop> {
@@ -215,7 +209,9 @@ pub fn stopped_by(ask: &Ask, fixed: &Fixed) -> Option<Stop> {
     room.stop(ask.from, ask.to, ask.to).or_else(|| {
         let poses = led(ask.from, ask.to, 100)?;
         let on = poses.windows(2).find_map(|w| room.stop(w[0], w[0], w[1]));
+        let swung = || room.swings_into(ask.from, ask.to).ok()?;
         on.or_else(|| room.ahead(&poses).map(|(k, f)| Stop::Carrier(k, f)))
+            .or_else(|| swung().map(Stop::Standing))
     })
 }
 
@@ -283,8 +279,6 @@ struct Room<'a> {
     began: Vec<(Quad, i64)>,
     /// What the grown load is in where it stands now: for these the load itself is asked for.
     near: Vec<Quad>,
-    /// How much more room than a step asks is kept from each standing body, µm.
-    spare: i64,
     /// How far the load and the nearest carrier are from each standing body now: nearer than its room, they may only
     /// move off.
     close: Vec<(i64, i64)>,
@@ -318,7 +312,6 @@ impl<'a> Room<'a> {
             seated: Vec::new(),
             began: Vec::new(),
             near: Vec::new(),
-            spare: margin,
             close: Vec::new(),
         };
         // A way strays at most [`AROUND`] and a pose from the straight line between its ends, the crew about it.
@@ -430,11 +423,32 @@ impl<'a> Room<'a> {
                 return Ok(Some(Stop::Carrier(k, *f)));
             }
         }
+        Ok(self.by_standing(b)?.map(Stop::Standing))
+    }
+
+    /// The first of the bodies that stand still which the crew at `e` is too near.
+    fn by_standing(&self, e: Ends) -> R<Option<usize>> {
         for (k, (s, was)) in self.ask.standing.iter().zip(&self.close).enumerate() {
-            let now = self.off_body(b, s)?;
-            let [load, carrier] = [s.load, s.carrier].map(|r| r + self.spare);
-            if now.0 < load.min(was.0) || now.1 < carrier.min(was.1) {
-                return Ok(Some(Stop::Standing(k)));
+            let now = self.off_body(e, s)?;
+            if now.0 < s.load.min(was.0) || now.1 < s.carrier.min(was.1) {
+                return Ok(Some(k));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The body that stands still which one walk from `a` to `b` comes too near with its back trailing ([`trailing`]).
+    /// Such a body never makes room, so a load that swings into it stands there for good.
+    fn swings_into(&self, a: Ends, b: Ends) -> R<Option<usize>> {
+        // The whole crew and its load stay within two spans of its front.
+        let near =
+            |s: &Standing| off_segment(s.at, a.0, b.0) < 2 * self.ask.span + s.load.max(s.carrier);
+        if !self.ask.standing.iter().any(near) {
+            return Ok(None);
+        }
+        for e in trailing(a, b, self.ask.pace) {
+            if let Some(k) = self.by_standing(e)? {
+                return Ok(Some(k));
             }
         }
         Ok(None)
@@ -533,7 +547,9 @@ impl<'a> Room<'a> {
         ];
         let far = len([b.0[0] - a.0[0], b.0[1] - a.0[1]]) + len(turned);
         led(a, b, far / PIECE + 1).is_some_and(|poses| {
-            self.ahead(&poses).is_none() && poses.windows(2).all(|w| self.goes(w[0], w[1]))
+            self.ahead(&poses).is_none()
+                && poses.windows(2).all(|w| self.goes(w[0], w[1]))
+                && matches!(self.swings_into(a, b), Ok(None))
         })
     }
 

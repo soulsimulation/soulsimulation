@@ -102,6 +102,7 @@ pub mod room;
 mod tall_tests;
 #[cfg(test)]
 mod tests;
+pub mod trail;
 pub mod turn;
 
 use std::collections::{BTreeMap, BTreeSet};

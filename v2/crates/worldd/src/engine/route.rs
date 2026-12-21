@@ -286,6 +286,7 @@ impl Engine {
                 .map(|(q, _)| *q)
                 .collect(),
             ahead: super::CREW_PACE * super::SEATED_AHEAD / 1_000_000,
+            pace: super::CREW_PACE,
         };
         // Read from its carriers' height, as its steps read it (#8784).
         let fixed = fixed.seen_from((from.0.y + from.1.y) / 2);
@@ -437,7 +438,7 @@ impl Engine {
         let Some((ask, fixed, read)) = self.crew_ask(tree, c, crew, at, (front, back)) else {
             return go;
         };
-        if room::sets_off(&ask, &fixed) {
+        if room::walk_clear(&ask, &fixed) {
             return go;
         }
         let was = self.routes.get(&crew).filter(|r| r.errand == errand);

@@ -3,8 +3,9 @@
 
 use replica::rules::json::parse;
 use sim::activity::carry::room::{
-    Ask, BUDGET, Search, Standing, Stop, led, room_way, sets_off, stopped_by, walk_clear,
+    Ask, BUDGET, Search, Standing, Stop, led, room_way, stopped_by, walk_clear,
 };
+use sim::activity::carry::trail::trailing;
 use sim::activity::carry::turn::Ends;
 use sim::activity::carry::{Fixed, Load, Quad, way};
 
@@ -36,6 +37,7 @@ fn ask(load: Load, (from, to): (Ends, Ends)) -> Ask {
         standing: Vec::new(),
         seated: Vec::new(),
         ahead: 140 * MM,
+        pace: 1_400 * MM,
     }
 }
 
@@ -370,33 +372,59 @@ fn a_way_round_a_post_a_bay_and_a_row_is_found() {
     }
 }
 
-/// A body that holds something stands 60 mm further from the load's walk than a step asks. The back carrier trails its
-/// place while a crew turns, so before it sets off the crew asks for more, and the way it finds keeps that.
+/// Where the back carrier is on a walk that turns its crew: as a served world had it (the turned bay's second frame, its
+/// front 62326, -22329), and further off its place the longer the crew is.
 #[test]
-fn a_crew_sets_off_with_room_to_spare_from_a_body_that_stands() {
-    let joist = load("two_by_four.json");
-    let mut ask = ask(
-        joist,
-        (
-            ends([1_500, 0], [-1_500, 0]),
-            ends([1_500, 5_000], [-1_500, 5_000]),
-        ),
-    );
-    ask.span = 3_000 * MM;
-    let stands = |x: i64| Standing {
-        at: [x * MM, 2_500 * MM],
+fn a_back_carrier_is_off_its_place_while_its_crew_turns() {
+    let far =
+        |a: [i64; 2], b: [i64; 2]| ((a[0] - b[0]) as f64).hypot((a[1] - b[1]) as f64) / 1000.0;
+    let from = ends([62_699, -21_126], [66_419, -21_126]);
+    let to = ends([62_043, -23_241], [64_674, -20_610]);
+    let real = trailing(from, to, 1_400_000);
+    let held = [62_326_256, -22_329_606];
+    let near = |e: &&Ends| far(e.0, held) as i64;
+    let there = real.iter().min_by_key(near).unwrap();
+    assert!(far(there.0, held) < 5.0, "{there:?}");
+    let off = far(there.1, [65_742_978, -20_817_335]);
+    assert!(off < 20.0, "{off} mm from where it was");
+    assert!(far(real[real.len() - 1].1, to.1) < 50.0, "it arrives");
+    // The most either crew's back is off its place at the same share of the way.
+    let most = |span: i64| {
+        let part = span * 707 / 1000;
+        let (a, b) = (
+            ends([0, 0], [-span, 0]),
+            ends([0, 2_000], [-part, 2_000 + part]),
+        );
+        let places = led(a, b, 2_000).unwrap();
+        let place = |f: [i64; 2]| places[(f[1] / 1000).clamp(0, 2_000) as usize].1;
+        let off = trailing(a, b, 1_400_000)
+            .into_iter()
+            .map(|e| far(place(e.0), e.1));
+        off.fold(0.0, f64::max) as i64
+    };
+    let [short, long] = [1_500, 3_720].map(most);
+    println!("off its place: {short} mm in a crew of 1.5 m, {long} mm in one of 3.72 m");
+    assert!(long > short, "{short} {long}");
+}
+
+/// The turned bay, measured on a served world: its second frame is carried past the body that holds the first. By its
+/// carriers' places the walk is clear of that body; with the back trailing its place the load swings into it.
+#[test]
+fn a_load_that_swings_into_a_holder_is_led_round_it() {
+    let load = load("rack_upright_12ft.json");
+    let from = ends([62_699, -21_126], [66_419, -21_126]);
+    let mut ask = ask(load, (from, ends([62_043, -23_241], [64_673, -20_610])));
+    ask.standing = vec![Standing {
+        at: [64_040 * MM, -22_552 * MM],
         load: 280 * MM,
         carrier: 560 * MM,
-    };
+    }];
     let fixed = Fixed::new(Vec::new());
-    // A carrier passes 620 mm from it.
-    ask.standing = vec![stands(2_120)];
-    assert!(walk_clear(&ask, &fixed));
-    assert!(!sets_off(&ask, &fixed));
+    assert!(!walk_clear(&ask, &fixed));
+    assert_eq!(stopped_by(&ask, &fixed), Some(Stop::Standing(0)));
     let way = room_way(&ask, &fixed, BUDGET).unwrap();
     assert!(way.len() > 2, "{way:?}");
-    // 700 mm is room enough.
-    ask.standing = vec![stands(2_200)];
-    assert!(sets_off(&ask, &fixed));
-    assert_eq!(room_way(&ask, &fixed, BUDGET), Ok(vec![ask.from, ask.to]));
+    // As if every carrier stood at its place at once, the same walk was clear.
+    ask.pace = 0;
+    assert!(walk_clear(&ask, &fixed));
 }
