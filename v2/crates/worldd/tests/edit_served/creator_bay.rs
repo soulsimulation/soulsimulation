@@ -1256,3 +1256,108 @@ fn rows_of(w: &Seeded, body: Id) -> Vec<(Id, Vec3)> {
     }
     out
 }
+
+/// TRIAL (never merged): a world made with the entries as they were before #8550, its bay built, then taken to the
+/// new entries as a release takes it; one old beam is then replaced by a new one, and the bay is finished.
+#[tokio::test(flavor = "multi_thread")]
+async fn r2_a_running_world_with_old_beams_takes_the_new_entries() {
+    let d = scratch("r2-old-bay");
+    let (facts, slots) = plan_world(&d, true);
+    let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/edit_served/r2old");
+    for f in ["rack_beam", "deck_beam", "rack_upright_12ft"] {
+        std::fs::copy(old.join(format!("{f}.json")), d.join("entries").join(format!("{f}.json"))).unwrap();
+    }
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(&d, &facts, 1, ((x - 4_000) / 1000, (z - 5_000) / 1000), Some(&d.join("entries")));
+    let (c, actor) = creator(0xc5);
+    static_creator(&w, c);
+    let bay = import_eden::load(&facts).unwrap().nodes["deck-bay"];
+    let kinds_now = |w: &Seeded| {
+        let (_, rules) = served_copy(w);
+        let mut m: BTreeMap<String, Vec<Name>> = BTreeMap::new();
+        for k in rules.kinds.keys().filter(|k| k.starts_with("mars:")) {
+            m.entry(replica::world_model::plain(k).to_owned()).or_default().push(Name::new(k).unwrap());
+        }
+        m
+    };
+    let show = |w: &Seeded, what: &str| {
+        let (copy, _) = served_copy(w);
+        let t = copy.tree();
+        let ground = t.handle(w.ground).unwrap();
+        let mut at: BTreeMap<u64, Vec<[i64; 6]>> = BTreeMap::new();
+        for h in t.children(t.handle(bay).unwrap()).unwrap_or(&[]) {
+            let n = t.node(*h).unwrap();
+            let Some(slot) = n.slot() else { continue };
+            let boxes: Vec<[i64; 6]> = sim::ground::scene::solids_under(t, *h, ground).unwrap().iter().map(|s| {
+                let v = |i: usize| (s.ring.iter().map(|p| p[i]).min().unwrap(), s.ring.iter().map(|p| p[i]).max().unwrap());
+                let ((x0, x1), (z0, z1)) = (v(0), v(1));
+                [x0, x1, z0, z1, s.y0, s.y1]
+            }).collect();
+            println!("R2 {what}: slot {slot} {} boxes {:?}", n.kind().as_str(), boxes);
+            at.insert(slot, boxes);
+        }
+        for beam in ["beam_low_l", "beam_low_r", "beam_high_l", "beam_high_r"] {
+            let Some(b) = at.get(&slots[beam]) else { continue };
+            for frame in ["upright_a", "upright_b"] {
+                let gap = b.iter().flat_map(|p| at[&slots[frame]].iter().map(move |q| {
+                    (0..3).map(|i| (p[2 * i] - q[2 * i + 1]).max(q[2 * i] - p[2 * i + 1])).max().unwrap()
+                })).min();
+                println!("R2 {what}: gap {beam} to {frame}: {gap:?} um");
+            }
+        }
+    };
+    let made = |kinds: &BTreeMap<String, Vec<Name>>, w: &Seeded, socket: PathBuf, s: Served, maker: Ws| {
+        println!("R2 kinds: beam {:?} frame {:?}", kinds["mars:deck_beam"], kinds["mars:rack_upright_12ft"]);
+        Site {
+            w: Seeded { dir: w.dir.clone(), souls: w.souls.clone(), root: w.root, zone: w.zone, ground: w.ground, wall: w.wall.clone() },
+            _s: s, socket, maker, actor, bay, slots: slots.clone(),
+            kinds: kinds.iter().map(|(k, v)| (k.clone(), v[0].clone())).collect(),
+        }
+    };
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let (url, tokens) = gateway(&socket, &[actor]).await;
+    let maker = sign_in(&url, &tokens[0]).await;
+    let first = kinds_now(&w);
+    let mut site = made(&first, &w, socket, s, maker);
+    let mut seq = 0;
+    let ops: Vec<Op> = BUILT[..6].iter().enumerate().map(|(k, (kind, slot))| site.place(k as u64 + 1, kind, slot)).collect();
+    let got = site.edit_next(&mut seq, ops).await;
+    assert_eq!(got.kind, 1, "the old frame and beams: {got:?}");
+    let old_beam = got.names[&3];
+    show(&w, "old");
+    drop(site);
+    // the release's step
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let release = d.join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    for f in std::fs::read_dir(root.join("construction")).unwrap() {
+        let p = f.unwrap().path();
+        if p.extension().is_some_and(|x| x == "json") {
+            std::fs::copy(&p, release.join(p.file_name().unwrap())).unwrap();
+        }
+    }
+    let (status, out) = entries_cmd("stage", &w.dir, &release);
+    println!("R2 stage {status}: {}", out.replace('\n', " | "));
+    assert_eq!(status, 0);
+    supervisor::deploy::swap_entries(&w.dir, true).unwrap();
+    let socket = d.join("s2");
+    let s = serve_with(&w, &socket, None);
+    println!("R2 start: {}", s.line("header: ", 120));
+    s.line("listening ", 120);
+    let (url, tokens) = gateway(&socket, &[actor]).await;
+    let maker = sign_in(&url, &tokens[0]).await;
+    let after = kinds_now(&w);
+    let mut site = made(&first, &w, socket, s, maker);
+    println!("R2 kinds after: {:?}", after.get("mars:deck_beam"));
+    show(&w, "after the release");
+    let ops = vec![Op::Remove { node: Ref::Node(old_beam) }, site.place(1, "mars:deck_beam", "beam_low_l")];
+    let got = site.edit_next(&mut seq, ops).await;
+    println!("R2 an old beam replaced by a new one: kind {} reason {:?} {:?}", got.kind, got.reason, got.detail);
+    show(&w, "one new beam");
+    let ops: Vec<Op> = BUILT[6..].iter().enumerate().map(|(k, (kind, slot))| site.place(k as u64 + 1, kind, slot)).collect();
+    let got = site.edit_next(&mut seq, ops).await;
+    println!("R2 the rest of the bay: kind {} reason {:?} {:?}", got.kind, got.reason, got.detail);
+    show(&w, "finished");
+}
