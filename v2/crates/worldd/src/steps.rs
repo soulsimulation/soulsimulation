@@ -1668,19 +1668,13 @@ fn stations(
                     )
                 };
                 // #9070: where the entry stands its holders, the one at its - end at `hold_mm`'s left, the other at its
-                // right, as far out of its plane as it says; a larger body as much farther along as it reaches more
-                // (as `grips::stance_for` keeps its gap to the edge), within a grip's reach of its hands.
+                // right ([`grips::stance_said`], the rule the holding stance reads too, #9091). A part taken from the
+                // ground is seated in nothing, so its holders stand on the side of its plane `hold_mm`'s z says.
                 if let Some([left, right]) = crew.as_ref().and_then(|c| c.hold_mm) {
-                    let hand = ends[i].hands[0];
-                    let p = if hand.x < 0 { left } else { right };
-                    let out = um(p[0])?
-                        .checked_add(p[0].signum() * size.reach_more_mm() * 1000)
-                        .ok_or_else(invalid_station)?;
-                    let point = Vec3::new(out, 0, um(p[2])?);
-                    let off = sim::spots::flat(point, Vec3::new(hand.x, 0, hand.z));
-                    if off > sim::activity::carry::GRIP_REACH {
-                        return Err(beyond());
-                    }
+                    let p = if ends[i].hands[0].x < 0 { left } else { right };
+                    let said = Vec3::new(um(p[0])?, 0, um(p[2])?);
+                    let (point, _) =
+                        grips::stance_said(&ends[i], size, said, said.z).ok_or_else(beyond)?;
                     return world(point);
                 }
                 let (point, _) = grips::stance_for(&ends[i], size).ok_or_else(beyond)?;
