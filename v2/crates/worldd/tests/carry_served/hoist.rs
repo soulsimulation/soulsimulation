@@ -835,14 +835,30 @@ async fn check_grip_height(tag: &str, hover: [i64; 2], target: i64) {
         let hash_byte = if hover[i] == 0 { 0x33 } else { 0x22 };
         assert_eq!(worn[body], Value::Bytes(vec![hash_byte; 32]));
     }
-    let [up, released] = held.as_slice() else {
-        panic!("unexpected holds {held:?}")
-    };
-    assert_eq!(
-        (up.phase.as_str(), released.phase.as_str()),
-        (CARRY, RELEASED)
+    // #9225: where one floats and one walks, the walker's far hand comes nearer once, to where its arm reaches the beam
+    // between them. The grips and their own points stay, and the beam is let go of as it was held last.
+    let (up, rest) = held.split_first().expect("the holds are said");
+    let (released, between) = rest.split_last().expect("and said as let go");
+    let mixed = hover[0] != hover[1];
+    assert_eq!(between.len(), usize::from(mixed), "holds {held:?}");
+    let last = between.last().unwrap_or(up);
+    assert!(
+        [up, last].iter().all(|h| h.phase == CARRY),
+        "holds {held:?}"
     );
-    assert_eq!(up.holds, released.holds);
+    assert_eq!(released.phase, RELEASED);
+    assert_eq!(last.holds, released.holds);
+    for (was, now) in up.holds.iter().zip(&last.holds) {
+        assert_eq!((was.body, &was.grip, was.at), (now.body, &now.grip, now.at));
+        assert_eq!((was.usual, now.by_rule()), (None, was.hands));
+        let who = bodies.iter().position(|b| *b == now.body).unwrap();
+        let moved = now.hands != was.hands;
+        assert_eq!(moved, mixed && hover[who] == 0, "{now:?}");
+        if moved {
+            let apart = (now.hands[0].z - now.hands[1].z).abs();
+            assert!((100_000..200_000).contains(&apart), "{now:?}");
+        }
+    }
     assert_eq!(up.holds.len(), 2);
     for (body, name, z) in [
         (bodies[0], "grip_r", 1_197_000),
