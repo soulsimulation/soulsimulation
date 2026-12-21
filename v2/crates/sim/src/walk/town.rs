@@ -3553,6 +3553,8 @@ pub const OFF_LINE: i64 = 1_000_000;
 /// A straight walk to the next corner is checked once in this many of a walker's corner calls (a second at 20 ticks
 /// a second); each walker's first check is staggered by its id.
 pub const CHECK: u32 = 20;
+/// Whether a point that only leads round something lying there can be left is asked once in this many corner calls.
+const LEAVE: u32 = 4;
 
 /// A walker's line of corners toward `to` on `node` (#3167): where the body stood when it was searched for, then
 /// the corners, x and z µm. It ends at `to` (`whole`), or where the route leaves the piece the search began on.
@@ -3571,6 +3573,10 @@ pub struct Line {
     /// A straight stretch past an edge its walker was refused ([`Past::stretch`]): a line that offers it again goes
     /// by the next piece's own line ([`Line::reroute`]).
     refused: Option<[[i64; 2]; 2]>,
+    /// Those of its points that only lead it round something lying there ([`View::round_lying`], #8555). No edge is
+    /// there: such a point is left as soon as the way on from where the walker is runs along nothing, so one another
+    /// body stands beside holds nobody up.
+    led: Vec<[i64; 2]>,
 }
 
 /// A line's straight stretch past the edge of the piece it was searched on (#5650): from the edge to the next portal
@@ -3613,6 +3619,7 @@ impl Line {
             check: CHECK + (body.id.counter() % u64::from(CHECK)) as u32,
             past: None,
             refused: None,
+            led: Vec::new(),
         }
     }
 
@@ -4904,6 +4911,7 @@ impl<'a> View<'a> {
             Some(l) if l.node == node && l.to == to => match l.follow(p) {
                 Some(why) => why,
                 None => {
+                    self.leave_led(body, l)?;
                     let c = l.points[l.next];
                     l.check -= 1;
                     if l.check > 0 {
@@ -5448,8 +5456,10 @@ impl<'a> View<'a> {
         let line = |points: Vec<[i64; 2]>, whole: bool| Line::new(body, to, points, whole);
         if self.clear(body, [to.x, to.z], 0)? {
             let mut points = vec![p, [to.x, to.z]];
-            self.round_lying(body, &mut points, None);
-            return Ok(line(points, true));
+            let (_, led) = self.round_lying(body, &mut points, None);
+            let mut l = line(points, true);
+            l.led = led;
+            return Ok(l);
         }
         let map = self.map;
         let (has, wet) = self.wet(body);
@@ -5526,9 +5536,9 @@ impl<'a> View<'a> {
             points.push([on[0] * 1000, on[1] * 1000]);
         }
         self.round(body, &mut points);
-        let past = self.round_lying(body, &mut points, past);
+        let (past, led) = self.round_lying(body, &mut points, past);
         let mut l = line(points, whole);
-        l.past = past;
+        (l.past, l.led) = (past, led);
         Ok(l)
     }
 
@@ -5551,16 +5561,18 @@ impl<'a> View<'a> {
 
     /// Leads the line `points` round what lies loose underfoot, where it runs along it and the ground allows
     /// ([`super::lying`], #8555). Its straight stretch past an edge (`past`) keeps its place among the points; one led
-    /// round something is no straight stretch any more, and each part of it is ground this body can walk.
+    /// round something is no straight stretch any more, and each part of it is ground this body can walk. The points it
+    /// put in are given too.
     fn round_lying(
         &self,
         body: &Body,
         points: &mut Vec<[i64; 2]>,
         mut past: Option<Past>,
-    ) -> Option<Past> {
+    ) -> (Option<Past>, Vec<[i64; 2]>) {
+        let mut led = Vec::new();
         let pieces = self.lying_about(body, points);
         if pieces.is_empty() {
-            return past;
+            return (past, led);
         }
         let mut k = 1;
         while k < points.len() {
@@ -5573,10 +5585,29 @@ impl<'a> View<'a> {
                 Some(p) if p.at >= k => p.at += n,
                 _ => {}
             }
+            led.extend_from_slice(&by);
             points.splice(k..k, by);
             k += n + 1;
         }
-        past
+        (past, led)
+    }
+
+    /// Moves `body` on past a point of its line `l` that only leads it round something lying there, once a straight
+    /// walk to the point after it runs along nothing ([`Line::led`]). Asked once in [`LEAVE`] calls.
+    fn leave_led(&self, body: &Body, l: &mut Line) -> Result<(), Refusal> {
+        let led = l.next + 1 < l.points.len() && l.led.contains(&l.points[l.next]);
+        if !led || !l.check.is_multiple_of(LEAVE) {
+            return Ok(());
+        }
+        let p = [body.pose.position.x, body.pose.position.z];
+        let on = l.points[l.next + 1];
+        if !super::lying::runs_along(&self.lying_about(body, &[p, on]), p, on)
+            && self.clear(body, on, 0)?
+        {
+            l.points[l.next] = p;
+            l.next += 1;
+        }
+        Ok(())
     }
 
     /// Whether `body`, were it at `from`, walks straight to `to` on the surface it stands on (x and z, µm): the
