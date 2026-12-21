@@ -7,6 +7,10 @@ import { reachableFromOutside } from './reachability.ts';
 import type { Vec2 } from './types.ts';
 import { FLOOR0, SLAB, floorY, ngon, type PExt, type Plan, type Rect, type Side } from './building-plan.ts';
 
+/** How far a way on or off a spiral flight keeps from a rail, metres: a standard body's 0.28 m and its 0.06 m clearance,
+ *  and a little over for the rounding of a turned building. */
+const TURN_CLEAR = 0.4;
+
 export type LWall = {
   id: string; floor: number; axis: 'x' | 'z' | 'r';
   /** Endpoints on the centreline (exterior runs extended over the corners). */
@@ -28,7 +32,7 @@ export type LStair = {
   id: string; kind: 'straight' | 'spiral'; from: number; to: number; room: string; width: number; risers: number; y0: number; y1: number;
   /** Straight: footprint rect, rise axis and direction. Spiral: centre, mid radius, start angle and sweep. */
   rect?: Rect; axis?: 'x' | 'z'; dir?: 1 | -1;
-  c?: Vec2; r?: number; a0?: number; sweep?: number;
+  c?: Vec2; r?: number; a0?: number; sweep?: number; /** The next flight starts past this one's end (PSpiral.gap). */ gap?: true;
   /** Walk line: approach on `from`, arrival on `to`. */
   path: Vec2[];
   /** Region removed from floor `to` (the stairwell). */
@@ -116,6 +120,8 @@ function rectWalls(p: Plan, floor: number, rooms: { id: string; rect: Rect }[]):
 }
 
 const len2 = (a: Vec2, b: Vec2) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+/** How far `q` is from the segment a-b. */
+const fromSegment = (q: Vec2, a: Vec2, b: Vec2) => { const ex = b[0] - a[0], ez = b[1] - a[1], t = Math.max(0, Math.min(1, ((q[0] - a[0]) * ex + (q[1] - a[1]) * ez) / (ex * ex + ez * ez || 1))); return len2(q, [a[0] + ex * t, a[1] + ez * t]); };
 const lerp2 = (a: Vec2, b: Vec2, s: number): Vec2 => { const L = len2(a, b) || 1; return [a[0] + ((b[0] - a[0]) * s) / L, a[1] + ((b[1] - a[1]) * s) / L]; };
 
 export function realize(p: Plan): Layout {
@@ -268,7 +274,7 @@ export function realize(p: Plan): Layout {
     const at = (a: number, r: number): Vec2 => [s.c[0] + r * Math.sin(a), s.c[1] + r * Math.cos(a)];
     const path: Vec2[] = [at(s.a0, s.r - s.width / 2 - 0.35), ...Array.from({ length: n + 1 }, (_, i) => at(s.a0 + (s.sweep * i) / n, s.r)), at(s.a0 + s.sweep, s.r - s.width / 2 - 0.35)];
     const rIn = s.r - s.width / 2 - 0.02;
-    L.stairs.push({ id: s.id, kind: 'spiral', from: s.from, to: s.to, room: p.rooms.find((r) => r.floor === s.from)?.id ?? '', width: s.width, risers: s.risers, y0, y1, c: s.c, r: s.r, a0: s.a0, sweep: s.sweep, path, hole: annulus(s.c, rIn, s.r + s.width / 2 + 0.05, 24) });
+    L.stairs.push({ id: s.id, kind: 'spiral', from: s.from, to: s.to, room: p.rooms.find((r) => r.floor === s.from)?.id ?? '', width: s.width, risers: s.risers, y0, y1, c: s.c, r: s.r, a0: s.a0, sweep: s.sweep, ...(s.gap ? { gap: s.gap } : {}), path, hole: annulus(s.c, rIn, s.r + s.width / 2 + 0.05, 24) });
     // the inner disc of the upper floor gets a rail round its edge, open where the helix arrives. Each flight turns
     // 320°, so the arrival moves round the hexagon by -40° a floor and for the flight into floor 3 it falls between two
     // edges, further than 0.45 rad from both midpoints: no edge was left open and the landing sat inside six rails.
@@ -277,6 +283,14 @@ export function realize(p: Plan): Layout {
     const off = disc.map((a, i) => { const b = disc[(i + 1) % disc.length]; return Math.abs(angDiff(Math.atan2((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), arrive)); });
     const open = new Set(off.flatMap((d, i) => (d < 0.45 ? [i] : [])));
     if (!open.size) off.map((d, i) => [d, i]).sort((x, y) => x[0] - y[0]).slice(0, 2).forEach(([, i]) => open.add(i));
+    // With a gap between the flights (make.args.stairGap) a body leaves one and enters the next at two places: open every
+    // edge either way passes within a body's room of, and no other.
+    if (s.gap) {
+      const next = p.spirals.find((x) => x.from === s.to && x.to < p.floors), inn = s.r - s.width / 2 - 0.35;
+      const ways = [arrive, ...(next ? [next.a0] : [])].flatMap((a) => Array.from({ length: 21 }, (_, k) => at(a, inn + ((s.r - inn) * k) / 20)));
+      open.clear();
+      disc.forEach((a, i) => { const b = disc[(i + 1) % disc.length]; if (ways.some((q) => fromSegment(q, a, b) < TURN_CLEAR)) open.add(i); });
+    }
     disc.forEach((a, i) => { if (!open.has(i)) L.rails.push({ a, b: disc[(i + 1) % disc.length], y0: y1, y1: y1 + 1.0 }); });
   }
 

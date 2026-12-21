@@ -597,6 +597,28 @@ to place parts. The carry's `member_steps` defaults to `assembly`. A carry on op
 members' commands. A place's optional `approach_mdeg` selects the lay before a raise, independently of
 `turn_mdeg`. Omit it or use 0 for the usual lay. Use 180000 for the opposite lay of a front-back symmetric part.
 
+**What a member reads while a build waits** ([#8717](https://github.com/soulsimulation/soulsimulation/issues/8717)). The
+build's activity node carries the reason in field 162, and the event `souls:member-waiting` says the same as it
+changes. An empty record means it is not waiting. Its fields:
+
+| Field | What it holds |
+|---|---|
+| 2 | the refusal's name, such as `site.occupied` or `part.way-blocked` |
+| 3 | the reason in words, with the ids of what is in the way |
+| 4 | what the refusal was tested against: 0 what is at rest, 1 a body. Absent when the refusal states neither |
+| 5 | the body in the way, with 4 = 1 |
+| 6 | the thing in the way, with 4 = 0, where it is one thing |
+| 7 | 1 when that thing can be carried away, with 4 = 0. Absent otherwise |
+
+A body inside a closed container is never named: the outermost such container is, as the thing in the way.
+
+The world waits 10 s for a thing that cannot be carried away and 60 s for anything else, counted from the first refusal
+for that cause, and at most 60 s over all causes. Both start again when the crew brings the part nearer. A put that is
+let begin and then turned back counts the same, and once the time is up it is asked one last time. Then the world sets
+the part down and the words begin "place N is passed over until": the thing is moved or the body has moved, or a minute
+has passed when the reason names neither or names one of the build's own members. A member who joins also has the place
+tried again.
+
 - **A place's `joins`**: `[{"to": <place>, "own": <join point>, "its": <join point>}]`, the joins its part makes: `to` is
   another place of the same plan, `own` this part's join point and `its` the other part's. Each pair is listed once, on
   the place whose kind declares the joining link (a beam lists its two frames). `its` is required toward a kind whose
@@ -677,6 +699,32 @@ keeper alone writes its own words.
 A shape tagged `beat` (#6220, the dance floor and the dance hall) keeps time on the page while its bool field `playing`
 is true: its `wheel` part turns once every 8 s and its `light` parts pulse once every half-second beat, both a pure
 function of world time (`apps/web/src/gen-mesh/vocab-look.ts` `beatAt`); when `playing` is false they rest.
+
+**A face that shows one slide of a deck** (#9129): `"shows": {"field": "<text field>", "slide": "<int field>"}`. The
+text field holds a deck, its slides in order with a line `---` between them (on one command line a line ends at `|`,
+so ` | --- | `), at most ten; the int field (unit count, min 0, the same audience as the text) says which slide is
+shown, 1 the first. 0, or a text without that line, shows the text as one slide, so a kind's older "show one slide"
+form keeps working on the same field. The count is the thing's own fact: a face of another thing that follows this
+field (#9130) draws the same slide, with nothing copied and nothing declared on the display. A count past the deck's
+end draws an empty face, never another slide. Refused by name: `kind.face-no-slide-field`,
+`kind.face-slide-not-count`, `kind.face-slide-audience`, `kind.face-slide-differs` (two faces of one deck by two
+counts). The world keeps words by reference and never reads them, so it does not count a deck's slides: the form that
+prepares a deck takes the count as an argument (the lecture's `prepare_deck deck=<text> slides=<n>`; a count above
+the field's max is refused `out-of-range`), and its forms turn the slide by needs on int fields alone (`shown`, and
+`slides_left`, the slides from the one shown to the end), each refusal with words of its own (`says`). A deck is one text,
+so at most 2,000 bytes: ten slides of a title and three short lines fit. The deck is one text for its audience:
+from the moment it is prepared every Soul that reads the field, and the public stream, hold all its slides, also
+those not yet shown. A kind whose later slides must stay unseen needs one text per slide, each written when it is
+shown; a talk's deck is not such a secret. A text put up by a one-slide form that holds a line `---` shows its first
+part only.
+
+A slide may name one picture by a line `picture: <id>`, an id of `content/library/pictures.json` (with or without
+its `picture:` prefix; rows are only appended). The page draws it beside the words; each row is a file the site's build
+already serves, so nothing a Soul types is loaded as an address, and nothing is uploaded. An id that is no row draws no
+picture and stays on the face as the line the speaker typed (`slide.picture-unknown` on the page); the world does not refuse it when the
+deck is prepared, because it does not read the words. `node tools/entry/deck.mjs <file> [count]` reads a deck ahead
+of sending and names what is wrong (`deck.picture-unknown`, `deck.count-differs`, `deck.too-many-slides`,
+`deck.too-long`, `deck.empty`, `deck.picture-twice`).
 
 **The code hatch** (SA-F9, [#2850](https://github.com/soulsimulation/soulsimulation/issues/2850); Engine v2 F8
 [#2823](https://github.com/soulsimulation/soulsimulation/issues/2823), T9 [#2663](https://github.com/soulsimulation/soulsimulation/issues/2663)).

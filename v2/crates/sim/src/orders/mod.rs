@@ -572,24 +572,16 @@ impl Orders {
         self.open.get(&body).is_some_and(|o| o.paused)
     }
 
-    /// Pauses `body`'s open follow along a trail (not beside, not at a place) while the world walks the body after
-    /// its leader by a planned walk, the leader standing on another node (#7183: through a doorway, up a stair, which
-    /// a trail never crosses). Its skill stops and its legs are released for the walk; its record stays open, so
-    /// expiry, a leader gone and a cancel still end it. False, and nothing changed, for any other order.
+    /// Pauses `body`'s open follow along a trail or beside its leader (not at a place) while the world walks the body
+    /// after its leader by a planned walk, the leader standing on another node (#7183: through a doorway, up a stair,
+    /// which a follow never crosses; #9121: hand in hand too). Its skill stops and its legs are released for the
+    /// walk; its record stays open, so expiry, a leader gone and a cancel still end it. False, and nothing changed,
+    /// for any other order: a place at an offset is a carry crew's, whose way through a door is its carry's.
     pub fn pause(&mut self, c: &mut Controller, body: Id) -> bool {
         let Some(o) = self.open.get_mut(&body) else {
             return false;
         };
-        if o.paused
-            || !matches!(
-                o.order.what,
-                What::Follow {
-                    beside: None,
-                    at: None,
-                    ..
-                }
-            )
-        {
+        if o.paused || !matches!(o.order.what, What::Follow { at: None, .. }) {
             return false;
         }
         o.paused = true;
