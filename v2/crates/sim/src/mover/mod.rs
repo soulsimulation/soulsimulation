@@ -395,6 +395,11 @@ impl Surface {
         Arc::make_mut(&mut self.cut).headroom = Arc::clone(h);
     }
 
+    /// What lies loose underfoot on the squares that meet `bb` (µm): [`crate::ground::Headroom::lying`].
+    pub(crate) fn lying(&self, bb: [i64; 4]) -> Vec<[crate::ground::scene::Xz; 4]> {
+        self.cut.headroom.lying(bb)
+    }
+
     pub(crate) fn check_headroom(&self, body: &Body, end: Vec3) -> R<()> {
         let start = body.pose.position;
         if !self.cut.headroom.permits(
