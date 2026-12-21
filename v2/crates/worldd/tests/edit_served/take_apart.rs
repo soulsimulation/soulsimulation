@@ -251,8 +251,28 @@ impl Yard {
         let sheet = on_ground(&self.w, &rules, "mars:plywood_sheet", (lay.x, lay.z));
         let sheet = self.edit(sheet)[&1];
         let from = world_tick(&self.w);
+        let leader = who(&self.w, crew)[0];
+        let mut stood = (body_at(&self.w, leader), from);
+        let mut said = false;
         loop {
             let reason = super::teardown::build_says(&self.w, self.apart);
+            // A new route or another spot beside the pile must not buy another ten silent seconds.
+            let feet = body_at(&self.w, leader);
+            if (feet.x - stood.0.x).abs() + (feet.z - stood.0.z).abs() >= 100_000 {
+                stood = (feet, world_tick(&self.w));
+            }
+            if world_since(&self.w, stood.1) >= Duration::from_secs(11) {
+                let words = reason
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("no word after ten seconds:{}", self.seen()));
+                if !said {
+                    println!(
+                        "after {:?} standing still, the take-down says {words}",
+                        world_since(&self.w, stood.1)
+                    );
+                    said = true;
+                }
+            }
             if reason
                 .is_some_and(|s| s.starts_with("member.lay-blocked: ") && s.contains(&show(beam)))
             {

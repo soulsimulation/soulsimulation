@@ -744,6 +744,8 @@ impl sim::controller::Joint for CarryJoint<'_> {
 /// #7793: a take-apart crew's places for laying its part down.
 #[derive(Default)]
 pub(crate) struct LayTries {
+    /// The leader's last distinct position and when it got there, across changes of route and pile offset.
+    pub(crate) stood: Option<(Vec3, Micros)>,
     /// How many it has given up.
     pub(crate) tried: usize,
     /// Whether the way to the one tried now has been searched again already.

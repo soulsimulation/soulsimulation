@@ -1374,10 +1374,32 @@ impl Engine {
                 (led_stalled(since, now) >= Stalled::Said)
                     .then(|| led_held_up(front, goal, LED_SAID / 1_000_000))
             });
+            // A change of route can restart the count for a goal while the carrier has stood still throughout.
+            // Keep the parent informed across those searches, without interrupting the walker or guessing a cause.
+            let stood = child.filter(|_| out).and_then(|a| {
+                let part = self.carries.get(&a)?.board;
+                let first = self.activities.members(a)?.first()?.body;
+                let feet = c.body(first)?.pose.position;
+                let tries = self.lay_tries.entry(a).or_default();
+                let (at, since) = tries.stood.get_or_insert((feet, now));
+                if apart(*at, feet) >= LED_NEARER {
+                    *at = feet;
+                    *since = now;
+                }
+                (now - *since >= LED_SAID).then(|| {
+                    refusal(
+                        "member.crew-held-up",
+                        format!(
+                            "{} leads its crew carrying {} back to its pile and has stood within {} mm of the same place for {} s",
+                            show(first), show(part), LED_NEARER / 1000, LED_SAID / 1_000_000,
+                        ),
+                    )
+                })
+            });
             let short = child
                 .and_then(|a| self.asm.as_ref()?.short(a))
                 .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested))
-                .or(led.map(|r| BuildWait::Refused(r, None)))
+                .or(led.or(stood).map(|r| BuildWait::Refused(r, None)))
                 .or_else(|| self.kept_lift(&tree, (activity, child?)).flatten());
             self.build_wait(&mut tree, activity, short, now);
             for (m, (node, point, facing)) in free.iter().zip(places) {
