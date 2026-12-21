@@ -10,9 +10,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: change, ref: 21ea8211a18b43bb6c8dbb664868103742111fac, what: loop }
-          - { name: main, ref: 690ef1ced7f040d43d9443eeb973d06540bf3f29, what: loop }
-          - { name: trace, ref: b8024e1ef8bda5358ab9a8bc75968ecc14dcdadb, what: trace }
+          - { name: change with the longer way, ref: bd4bf79003cdc8b657b45eb76ec4cdb04d05fad1, what: loop }
+          - { name: main with the longer way, ref: fae0a8191a49d8860c428cc4aa9daf52d4c237a5, what: loop }
+          - { name: main with a shorter way, ref: 20990a16946aaf02090d51e845265bde0cb16d44, what: loop }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
