@@ -2140,6 +2140,11 @@ impl Engine {
         })
     }
 
+    /// The entries [`Engine::slot_points`] reads now: the same allocation until a definition changes them.
+    pub(crate) fn place_entries(&self) -> Arc<Json> {
+        Arc::clone(&self.seat_entries.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
     fn update_loads(&mut self, entries: &Arc<Json>, stated: Stated) {
         let rules = [&mut self.rules, &mut self.activities.rules];
         for (rules, filled) in rules.into_iter().zip(self.held_filled.iter_mut()) {
@@ -4870,6 +4875,17 @@ impl Engine {
             return Ok(());
         }
         // #5067: a part on its way up or down hangs on both its carriers: the leave waits until it stands or lies.
+        if self.raise_given_up_held(activity).is_some() {
+            return Err(refusal(
+                "raise.under-way",
+                format!(
+                    "{} holds its part where it leans: its raise was given up; next: part lower {} to lay it down, \
+                     then leave",
+                    show(activity),
+                    show(activity)
+                ),
+            ));
+        }
         if self.raise_parked(activity) {
             return Err(refusal(
                 "raise.under-way",
@@ -5423,7 +5439,8 @@ impl Engine {
                 self.rules.clone(),
             );
             // #5067: a raise part way goes on down its own track until the part lies; never set down leaning.
-            let Some(mut carry) = self.raise_resumed(tr, activity, load, ground, here, carry, now)
+            let Some(mut carry) =
+                self.raise_resumed(tr, activity, load, ground, here, carry, c, now)
             else {
                 continue;
             };
