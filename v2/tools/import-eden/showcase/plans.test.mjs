@@ -4,6 +4,8 @@
 // creator's daemon applies each plan, `worlds/patches/eden-2026-showcase-<area>-<yyyymmdd>/batch.json`, in folder
 // order, with `souls-god.mjs apply-batch`, as the showcase does. Every op must be applied (or already there): a refused
 // op means Eden or the engine changed under the plan, and the plan is brought up to date, never forced (BUILDSAFE).
+// Then the world is asked of each place a plan's things bring (`place-classes.json`): one no standard body can stand up
+// from or step off is a place nobody is let into, and the plan that puts it there fails (#8139).
 // Run after `cargo build --release -p gatewayd -p worldd --locked` in v2/ (a debug world checks an edit on Eden slower
 // than the edit's 8 s, and the plans end `act.timed-out`), with replica's wasm-bindgen package in v2/target/wasm-load/pkg (or WORLDD, GATEWAYD and SOULS_REPLICA_PKG naming a build) and the packages the
 // export reads (`pnpm install`, or v2/tools/ci.sh's showcase-plans step). EDEN_FACTS names an export to use instead.
@@ -108,8 +110,13 @@ after(async () => {
 
 test('there are showcase plans to apply', () => assert.ok(plans.length >= 10, plans.join(', ')));
 
+const nodes = () => god('describe').at(-1)?.nodes ?? [];
+/** What stood in Eden before the plans, by id. */
+let eden;
+
 test('every showcase plan applies in full to current Eden, in folder order, every op applied or already there', () => {
   const refused = [];
+  eden = new Set(nodes().map((n) => String(n.id)));
   for (const folder of plans) {
     const lines = god('apply-batch', join(PATCHES, folder, 'batch.json'));
     const summary = lines.at(-1) ?? {};
@@ -122,4 +129,19 @@ test('every showcase plan applies in full to current Eden, in folder order, ever
   const health = join(dir, 'world', 'health.json');
   if (existsSync(health)) console.log(`edit_check ${JSON.stringify(JSON.parse(readFileSync(health, 'utf8')).edit_check)}`);
   assert.deepEqual(refused, []);
+});
+
+test('a standard body can use every place of each thing a plan places', async () => {
+  const placed = new Map(nodes().filter((n) => !eden.has(String(n.id))).map((n) => [String(n.id), n]));
+  assert.ok(placed.size > 100, `the plans placed ${placed.size} things`);
+  // The world writes its answer again just after it takes an edit in: the last plan's things are in it by now.
+  await sleep(2000);
+  let shut;
+  await waitFor(() => {
+    const classes = JSON.parse(readFileSync(join(dir, 'world', 'place-classes.json'), 'utf8'));
+    assert.ok(classes.classes.includes('standard'), 'the world judged a standard body');
+    shut = classes.places.filter((p) => placed.has(p.thing) && p.cannot.includes('standard')).map((p) => `${placed.get(p.thing).name ?? ''} (${placed.get(p.thing).kind}): ${p.slot}`);
+    return !shut.length;
+  }, 20_000).catch(() => {});
+  assert.deepEqual(shut, [], 'no standard body can stand up from or step off these places, so the world lets nobody into them: move the thing or its place');
 });

@@ -275,16 +275,8 @@ fn explicit_beam_put_answers_once_after_the_original_part_is_seated() {
     assert_eq!(ends, frames(&y));
 }
 
-#[test]
-fn explicit_put_operator_expiry_during_fit_times_out_once_and_never_seats() {
-    use replica::effects::{Body, TransferRec};
-    let (mut y, crew, site, stock, slot) = prepare_put("put-hard-expiry", false);
-    let now = world_tick(&y.w);
-    assert!(now > 0 && clock_of(&y.w.dir).is_some());
-    // Lockstep world micros, not epoch wall time. The original motion fits in about ten seconds.
-    let expiry_tick = now + 3_000_000 / TICK_US;
-    let expiry = expiry_tick * TICK_US;
-    let hand = &mut y.hands[0];
+/// `hand` asks its crew's put into `place`, its request open until `expiry` in the world's time.
+fn put_until(hand: &mut Hand, crew: Id, (site, slot): (Id, u64), expiry: i64) {
     hand.sequence += 1;
     let intent = Intent {
         actor: Actor::Soul(hand.soul),
@@ -306,6 +298,18 @@ fn explicit_put_operator_expiry_during_fit_times_out_once_and_never_seats() {
         .unwrap();
     hand.s.write_all(&bytes).unwrap();
     clock_sent(&hand.s, hand.clock.as_ref(), hand.soul, intent.sequence);
+}
+
+#[test]
+fn explicit_put_operator_expiry_during_fit_times_out_once_and_never_seats() {
+    use replica::effects::{Body, TransferRec};
+    let (mut y, crew, site, stock, slot) = prepare_put("put-hard-expiry", false);
+    let now = world_tick(&y.w);
+    assert!(now > 0 && clock_of(&y.w.dir).is_some());
+    // Lockstep world micros, not epoch wall time. The original motion fits in about ten seconds.
+    let expiry_tick = now + 3_000_000 / TICK_US;
+    let expiry = expiry_tick * TICK_US;
+    put_until(&mut y.hands[0], crew, (site, slot), expiry);
 
     pass(&y.w, Duration::from_secs(1));
     let tracks: Vec<_> = logged_all(&y.w)
@@ -834,4 +838,35 @@ fn disconnect(y: &mut Yard, crew: Id, soul: Id) {
     assert!(
         worldd::engine::steps::pending_member_leave_answers(served_copy(&y.w).0.tree()).is_empty()
     );
+}
+
+/// #9186: a put whose deadline passes while the world still looks for a place to set the part in from says so, and the
+/// same put sent again has the search's answer.
+#[test]
+fn explicit_put_whose_search_outlasts_its_deadline_says_the_world_is_still_looking() {
+    let (mut y, crew, site, stock, slot) = prepare_put("put-looking", false);
+    // Beyond a standing frame, the beam in hand: the straight way to every place by the seat crosses it.
+    for x in [-4_000, -500] {
+        y.walk(
+            &[(0, (x - 450, 5_850)), (5, (x + 450, 4_150))],
+            "round to the frame's far side",
+        );
+    }
+    let expiry = (world_tick(&y.w) + 3) * TICK_US;
+    put_until(&mut y.hands[0], crew, (site, slot), expiry);
+    pass(&y.w, Duration::from_secs(1));
+    let late = socket_end(&mut y.hands[0].s);
+    assert_eq!(
+        (late.kind, late.reason.as_str(), late.detail.as_str()),
+        (2, answers::TIMED_OUT, answers::STILL_LOOKING),
+        "{late:?}"
+    );
+    let put = BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slot))]);
+    y.hands[0].send("part:put", crew, put);
+    pass(&y.w, Duration::from_secs(5));
+    let got = socket_end(&mut y.hands[0].s);
+    println!("the same put again: {got:?}");
+    assert_eq!((got.kind, got.reason.as_str()), (2, "part.out-of-reach"));
+    unseated(&y, site, stock, slot);
+    assert_eq!(where_is(&y.w, stock).0, Some(crew));
 }
