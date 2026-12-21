@@ -4588,35 +4588,13 @@ impl Engine {
                     .rotate(Vec3::new(1_000_000, 0, 0))
                     .map_err(|_| invalid_station())?;
                 let v = [axis.x, 0, axis.z].map(replica::sky::int).to_vec();
-                let turned = act(self, Verb::Turn, BTreeMap::from([(3, Value::Array(v))]));
-                let refused = match turned {
-                    Err(r) => r,
-                    Ok(()) if self.turning_crew(c, crew) => return Ok(None),
-                    Ok(()) => admitted
+                act(self, Verb::Turn, BTreeMap::from([(3, Value::Array(v))]))?;
+                if !self.turning_crew(c, crew) {
+                    return Err(admitted
                         .err()
-                        .unwrap_or_else(|| refusal("raise.not-at-slot", show(stock))),
-                };
-                // #9242: at its place and refused the turn it is raised from, as a part put down there leaves it: the
-                // crew holds no longer than for a refused put (#8717), and then its part goes down the same way.
-                let (off, cause) = (apart(actual.0, lay.0), crate::assembly::Stall::of(None));
-                let asm = self.asm.as_mut().ok_or_else(stale)?;
-                if !asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
-                    return Err(refused);
+                        .unwrap_or_else(|| refusal("raise.not-at-slot", show(stock))));
                 }
-                let down = at_member(&m, crew, Verb::SetDown, BTreeMap::new());
-                self.act(tree, c, &mut b.slots, &b.town, &down, now)?;
-                if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
-                    return Err(refused);
-                }
-                let members = self.activities.everyone(parent).unwrap_or_default();
-                let joins = members.iter().map(|m| m.intent).collect();
-                let reason = crate::assembly::Stated {
-                    refusal: refused,
-                    tested: None,
-                };
-                let asm = self.asm.as_mut().ok_or_else(stale)?;
-                asm.set_down_short(stock, now);
-                return Err(asm.skip(tree, (plan, slot), reason, joins, None, now));
+                return Ok(None);
             }
             (at, face)
         } else {

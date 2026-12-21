@@ -196,10 +196,11 @@ fn variant_8_a_stranger_stands_beside_a_lifted_parts_way() {
 }
 
 /// #9242: a Soul that never joined walks to where the front carrier of a crew must go, once the crew has lifted the first
-/// frame, and stays there for a minute. The build says within 10 s who stands by the way. At 30 s the set-down is refused
-/// and said, as that Soul stands where the frame would rest; once it has gone the crew goes on, and the bay is finished.
+/// frame, and stays there for a minute. The build must say within 10 s who stands by the way, and set the part down at
+/// 30 s. A gap: the bay is finished, but the crew stands at its place and is refused its turn for that Soul, and the
+/// build neither names who it is nor gives the turn up.
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "gap: #9242"]
 fn variant_11_somebody_walks_into_a_crews_way_for_a_minute() {
     let walks_in = Some(("frame_1", [(1_300, 1_444), (0, 1_444)]));
     let v = Variant { walks_in, ..PLAIN };
@@ -207,9 +208,10 @@ fn variant_11_somebody_walks_into_a_crews_way_for_a_minute() {
 }
 
 /// #9242: as variant 11, but that Soul stands 0.5 m farther on, where the frame would not rest: at 30 s it is set down,
-/// the crew's hands free, its place passed over and tried again.
+/// the crew's hands free, its place passed over and tried again. A gap: all that is seen, but then the crew of the second
+/// frame lifts it and sets it down again and again.
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "gap: #6034"]
 fn variant_12_somebody_stands_just_beyond_a_crews_place_for_a_minute() {
     let walks_in = Some(("frame_1", [(1_300, 1_950), (0, 1_950)]));
     let v = Variant { walks_in, ..PLAIN };
