@@ -216,6 +216,8 @@ fn obstructed_queue(heads: usize) {
         turns: Vec::new(),
     })
     .unwrap();
+    // #8995: where the chair's free place is, the place a head's line runs to.
+    let place = b.slots.way_to(chair, 1).expect("the chair's free place");
     let mut now = 0;
     for who in [id(1), id(2), id(3)] {
         worldd::orders::accept(
@@ -287,7 +289,8 @@ fn obstructed_queue(heads: usize) {
         }
     }
     // #8853: wherever a head's wait was for a body standing still (`place-way-taken`), that body was told so by
-    // `souls:make-way` in the same tick, on the head: 1 the head, 2 its order, 3 the still body, 4 the chair.
+    // `souls:make-way` in the same tick, on the head: 1 the head, 2 its order, 3 the still body, 4 the chair, and
+    // (#8995) 5 until, its order's expiry, and 6 the place its line runs to, so its Soul steps off that line.
     let still: Vec<_> = b
         .orders
         .log
@@ -297,7 +300,7 @@ fn obstructed_queue(heads: usize) {
                 v.name.as_str() == sim::orders::WAITS
                     && v.fields.get(&3)
                         == Some(&replica::encode::Value::Text(
-                            replica::encode::Name::new("place-way-taken").unwrap(),
+                            replica::encode::Name::new("souls:place-way-taken").unwrap(),
                         ))
             })
         })
@@ -328,6 +331,24 @@ fn obstructed_queue(heads: usize) {
         let by = f.get(&3).expect("3: the still body");
         assert_ne!(by, &head.to_value());
         assert!(f.contains_key(&2), "2: its order");
+        assert_eq!(
+            f.get(&5),
+            Some(&replica::encode::Value::Uint(180_000_000)),
+            "5: until, the order's expiry"
+        );
+        let stand = replica::intents::Stand {
+            on: place.0,
+            at: [place.1.x, place.1.y, place.1.z],
+            again: false,
+            carried: false,
+        };
+        assert_eq!(f.get(&6), Some(&stand.to_value()), "6: the place");
+    }
+    if heads == 3 {
+        assert!(
+            !told.is_empty(),
+            "a head waited on a still body and told it"
+        );
     }
     if heads == 3 {
         let waits = logged(&b, sim::orders::WAITS);

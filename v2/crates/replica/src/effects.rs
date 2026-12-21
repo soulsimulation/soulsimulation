@@ -1824,6 +1824,16 @@ impl State {
                 // #8955: no nested flight to another zone, as the tree's: an open flight's old parent stays here.
                 if (*lineage, *zone) != (header.lineage, header.zone) {
                     self.no_flight_from(|n| gone.contains(&n), None)?;
+                } else if gone.contains(&pose.frame.node) {
+                    // #8977: a leave inside this zone to the leaving node or under it could never land, as the tree's.
+                    return refuse(
+                        "tree-cycle",
+                        format!(
+                            "{} leaves for {}, which leaves with it",
+                            show(*node),
+                            show(pose.frame.node)
+                        ),
+                    );
                 }
                 let nodes = gone
                     .iter()

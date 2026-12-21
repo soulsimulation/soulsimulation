@@ -180,6 +180,11 @@ pub struct Ask {
     /// The replica's version at its arrival: it is planned on a copy at least this new.
     pub planned: u64,
     pub at: Micros,
+    /// The world time the clock had got to as it was taken (#8906): the start of the newest tick due, later than `at`
+    /// when the world runs behind its clock (a restart running the ticks it owes, each at its own past start). What
+    /// moves by a formula of world time (a seat on its run, a thing on its course) is read at this time, where the
+    /// clock, and so every page, has it: never where it was at the owed tick.
+    pub clock: Micros,
 }
 
 impl Ask {
@@ -221,13 +226,14 @@ pub struct Checked {
     pub named: [Option<Id>; 2],
 }
 
-/// The ask of intent `id` driving `body`: its thing, words and facing, or the reason it is not one.
+/// The ask of intent `id` driving `body`: its thing, words and facing, or the reason it is not one. `at`: the tick's
+/// start it is taken at, and how far the clock had got by then ([`Ask::clock`]).
 pub fn read(
     intent: &Intent,
     id: Id,
     body: Id,
     planned: u64,
-    at: Micros,
+    (at, clock): (Micros, Micros),
 ) -> Result<Ask, &'static str> {
     let Some(Target::Node(thing)) = intent.target else {
         return Err("setdown.no-thing");
@@ -268,6 +274,7 @@ pub fn read(
         facing,
         planned,
         at,
+        clock,
     })
 }
 
@@ -418,7 +425,7 @@ fn standing(copy: &Replica, entries: &Json, body: Id, pose: Option<Pose>, at: Mi
 /// as [`e4::body_in_root`] has it (#8827); where neither its thing nor the thing's entry (`entries`) gives one, the
 /// thing's own place is kept clear for it. One in a seat that runs about its thing is where its run has it at world
 /// time `at` (#8849); one on a thing away on its own course is left out: it is not where the tree has it.
-fn stood(
+pub(crate) fn stood(
     tree: &Tree,
     entries: &Json,
     bodies: &[Who],
@@ -470,8 +477,8 @@ pub fn check(
         None => placed(copy.tree(), a.body)?.0.slot.is_none(),
     };
     // #8833: a rider refused while what it rides is under way is told where it gets off next as a fact too.
-    let tree = standing(copy, entries, a.body, pose, a.at)
-        .map_err(|r| way_off_told(copy.tree(), entries, a.body, pose, a.at, r))?;
+    let tree = standing(copy, entries, a.body, pose, a.clock)
+        .map_err(|r| way_off_told(copy.tree(), entries, a.body, pose, a.clock, r))?;
     let open = town.ground;
     let hand = tree
         .handle(a.thing)
@@ -484,13 +491,13 @@ pub fn check(
                 format!("{} holds no {}", show(a.body), show(a.thing)),
             )
         })?;
-    let standing = stood(&tree, entries, bodies, classes, a.at);
+    let standing = stood(&tree, entries, bodies, classes, a.clock);
     let (frame, position) = placed(&tree, a.body)?;
     let reach = reach_from(
         &tree,
         (frame, position),
         classes.get(&a.body).copied(),
-        a.at,
+        a.clock,
     )?;
     let ask = e4::Ask {
         soul: a.soul,
@@ -504,11 +511,13 @@ pub fn check(
     };
     let header = copy.header();
     let none = |_: &Name| None;
-    let planned = town.with_ground(|_, ground| {
+    // #8843: a body of another class out of reach is sent to a point on its own class's ground.
+    let planned = town.with_grounds(reach.size, |_, ground, sized| {
         let mut w = e4::World {
             tree: &tree,
             rules,
             ground,
+            sized,
             outlines: &none,
             header,
             mint,
@@ -606,7 +615,16 @@ fn far_told(n: e4::NoPlan, open: Id) -> Told {
         e4::NoPlan::Refused(r) => return r.into(),
         e4::NoPlan::Far(f) => f,
     };
-    let before = format!("{}; next: ", f.words);
+    // #8992: a place on a level the body's walk does not end on is reached by getting down first; #9014: where no walk
+    // from where it stands reaches that level, that is said plainly, with no step to take.
+    if f.next == e4::Next::NoWayDown {
+        return refusal("out-of-reach", format!("{}; {}", f.words, e4::NO_WAY_DOWN)).into();
+    }
+    let (before, bare) = if f.next == e4::Next::GetDown {
+        (format!("{}; next: {}", f.words, e4::GET_DOWN), e4::WALK_OFF)
+    } else {
+        (format!("{}; next: ", f.words), e4::WALK_NEARER)
+    };
     match f.stand {
         Some((node, p, _)) => Told::at(
             "out-of-reach",
@@ -621,10 +639,10 @@ fn far_told(n: e4::NoPlan, open: Id) -> Told {
                 node == open,
             ),
             ", then ask again",
-            e4::WALK_NEARER,
+            bare,
             Some(f.about),
         ),
-        None => refusal("out-of-reach", format!("{before}{}", e4::WALK_NEARER)).into(),
+        None => refusal("out-of-reach", format!("{before}{bare}")).into(),
     }
 }
 
@@ -671,6 +689,8 @@ pub struct MakeAsk {
     /// The replica's version at its arrival: it is planned on a copy at least this new.
     pub planned: u64,
     pub at: Micros,
+    /// As [`Ask::clock`].
+    pub clock: Micros,
 }
 
 /// One thing a make writes: its id (minted off the clock: the one committed), its kind, its parent, its pose there
@@ -769,13 +789,13 @@ pub fn check_makes(
         .find(|w| w.body == a.body)
         .map(|w| w.pose)
         .or(a.pose);
-    let before = standing(copy, entries, a.body, pose, a.at)?;
-    let standing = stood(&before, entries, bodies, classes, a.at);
+    let before = standing(copy, entries, a.body, pose, a.clock)?;
+    let standing = stood(&before, entries, bodies, classes, a.clock);
     let mut reach = reach_from(
         &before,
         placed(&before, a.body)?,
         classes.get(&a.body).copied(),
-        a.at,
+        a.clock,
     )?;
     // The tick that writes them takes a body this far off the pose they were planned from (`acts::judge_made`).
     reach.um -= skills::route::AT_GOAL;
@@ -801,6 +821,7 @@ pub fn check_makes(
                     tree: &tree,
                     rules,
                     ground: &mut *ground,
+                    sized: None,
                     outlines: &outline,
                     header,
                     mint: &mut *mint,

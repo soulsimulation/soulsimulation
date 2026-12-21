@@ -135,7 +135,8 @@ pub(super) struct Offers {
     pub(super) why: BTreeMap<Id, Refusal>,
     /// #7343: the offers that ended because their kind was withdrawn ([`Activities::end_withdrawn_offers`]): an
     /// answer to one is refused `kind-withdrawn`. With the bodies it asked (#8969): to anyone else it is an offer that
-    /// is not there, as one that never was.
+    /// is not there, as one that never was. Each is kept until the offer's lapse time and dropped then (#8991): its
+    /// lapse timer is kept for that, so the memory never outgrows the offers still within their time.
     pub(super) withdrawn: BTreeMap<Id, BTreeSet<Id>>,
     /// #8867: each give accepted and not yet written, by the accept's intent: its offer as it was, and its node's
     /// activity, put back if the give is refused where it is written ([`Activities::give_unwritten`]).
@@ -782,7 +783,9 @@ impl Activities {
             (Some((fa, pa)), Some((thing, _))) if seated(tree, body) && !seated(tree, o.asker) => {
                 standing(tree, thing)
                     .filter(|(floor, _)| *floor == fa && !seated(tree, thing))
-                    .and_then(|_| on_floor(tree, body, fa))
+                    .and_then(|_| {
+                        seated_on_floor(tree, body, fa, self.slot_points.as_deref(), ask.at)
+                    })
                     .map(|pb| (pa, pb))
             }
             _ => None,
@@ -988,8 +991,9 @@ impl Activities {
     /// #7343: each open offer of a withdrawn kind ends now, not at its lapse: no answer to it is taken again (refused
     /// `kind-withdrawn`), so neither a give nor a later accept's new pair is made of a kind the world no longer knows.
     /// One with its own node still live is told by that node's end ([`Activities::end_withdrawn`]); any other is told
-    /// here, at its place, by the world: `souls:activity-ended` why [`super::KIND_WITHDRAWN`].
-    pub fn end_withdrawn_offers(&mut self, tree: &mut Tree, due: &mut DueList, at: Micros) {
+    /// here, at its place, by the world: `souls:activity-ended` why [`super::KIND_WITHDRAWN`]. Its lapse timer is
+    /// kept: at the offer's lapse time it drops the offer from the withdrawn ones ([`Activities::lapse`], #8991).
+    pub fn end_withdrawn_offers(&mut self, tree: &mut Tree, at: Micros) {
         let ended: Vec<Id> = self
             .offers
             .open
@@ -1001,8 +1005,6 @@ impl Activities {
             let Some(o) = self.offers.open.remove(&offer) else {
                 continue;
             };
-            self.offers.timers.remove(&o.timer);
-            due.cancel((o.expires, o.timer));
             self.offers.withdrawn.insert(offer, o.asked.clone());
             if self.live.contains_key(&offer) {
                 continue;
@@ -1028,6 +1030,8 @@ impl Activities {
 
     fn lapse_offer(&mut self, tree: &mut Tree, offer: Id, now: Micros) -> R<()> {
         let Some(o) = self.offers.open.remove(&offer) else {
+            // #8991: one ended with its withdrawn kind is forgotten at its lapse time, as one that never was.
+            self.offers.withdrawn.remove(&offer);
             return Ok(());
         };
         let unanswered: Vec<&Id> = o.asked.difference(&o.answered).collect();
@@ -1203,12 +1207,30 @@ fn seated(tree: &Tree, body: Id) -> bool {
         .is_some_and(|n| n.slot().is_some())
 }
 
-/// Where `body` is in the frame of `floor`, an ancestor of it: the poses between carried down, a slot's point included
-/// (`ground::scene::xform_to`, as sight carries a seated body). `None` when `floor` is not above it. A give reads it
-/// only for a seat standing right on the giver's floor, never one on a floor above or below it.
-fn on_floor(tree: &Tree, body: Id, floor: Id) -> Option<replica::pose::Vec3> {
-    let x = crate::ground::scene::xform_to(tree, tree.handle(body)?, tree.handle(floor)?).ok()?;
-    x.point(replica::pose::Vec3::ZERO).ok()
+/// #8844: where `body`, seated in a slot of a thing standing on `floor`, is in `floor`'s frame: its place as
+/// [`crate::setdown::body_on`] says (the slot's point from the thing or, where the thing lists none, from the world's
+/// entries `points`), carried down by the thing's pose. `None` when that is not known: no point anywhere, or the thing
+/// away on its own course. A give reads it only for a seat standing right on the giver's floor.
+fn seated_on_floor(
+    tree: &Tree,
+    body: Id,
+    floor: Id,
+    points: Option<&crate::setdown::SlotPoints>,
+    now: replica::time::Micros,
+) -> Option<replica::pose::Vec3> {
+    let n = tree.node(tree.handle(body)?)?;
+    let frame = replica::pose::Frame {
+        node: n.parent()?,
+        slot: n.slot(),
+    };
+    if crate::setdown::carried_away(tree, frame, now) {
+        return None;
+    }
+    let given = |thing: Id, slot: u64| points.and_then(|f| f(tree, thing, slot));
+    let at = crate::setdown::body_on(tree, frame, n.place()?.position, &given, now).ok()?;
+    let x =
+        crate::ground::scene::xform_to(tree, tree.handle(frame.node)?, tree.handle(floor)?).ok()?;
+    x.point(at).ok()
 }
 
 /// A distance from its square in µm², in metres to one decimal (`1.9`), by whole numbers.

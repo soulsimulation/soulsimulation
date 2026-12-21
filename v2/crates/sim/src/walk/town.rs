@@ -1166,6 +1166,7 @@ impl Town {
             ground,
             surfaces,
             passages,
+            water,
             ..
         } = self;
         let tree: &Tree = tree;
@@ -1178,8 +1179,57 @@ impl Town {
             passages,
             door: None,
             mouths: true,
+            water: Some(&*water),
         };
         f(tree, &mut g)
+    }
+
+    /// [`Town::with_ground`] with the ground of body class `size` beside it, when the town prepared that class (#8843):
+    /// where a set-down sends a body of that class out of reach to stand. None for the standard class, whose ground is
+    /// the first, or a class not prepared.
+    pub fn with_grounds<T>(
+        &mut self,
+        size: Size,
+        f: impl FnOnce(&Tree, &mut dyn Ground, Option<&dyn Ground>) -> T,
+    ) -> T {
+        let Town {
+            map,
+            tree,
+            buildings,
+            ground,
+            surfaces,
+            passages,
+            water,
+            classes,
+            ..
+        } = self;
+        let tree: &Tree = tree;
+        let mut g = Grounds {
+            tree,
+            map: MapRef::Own(map),
+            surfaces,
+            buildings,
+            ground: *ground,
+            passages,
+            door: None,
+            mouths: true,
+            water: Some(&*water),
+        };
+        let sized = classes
+            .get_mut(&size)
+            .filter(|_| size != Size::Standard)
+            .map(|c| Grounds {
+                tree,
+                map: MapRef::Own(&mut c.map),
+                surfaces: &c.surfaces,
+                buildings: &c.buildings,
+                ground: *ground,
+                passages: &c.passages,
+                door: None,
+                mouths: true,
+                water: None,
+            });
+        f(tree, &mut g, sized.as_ref().map(|s| s as &dyn Ground))
     }
 
     /// What [`Town::rebuild`] reads besides the tree, as the ground stands now.
@@ -1282,10 +1332,16 @@ impl Town {
         memberships: &BTreeMap<Id, BTreeSet<Id>>,
         controls: &mut [(Id, crate::controller::Driver, ControllerInput)],
         tick: Micros,
+        places: (Option<&crate::setdown::SlotPoints>, Micros),
     ) -> Vec<(Id, Refusal)> {
-        self.guard_followers_by(controller, followers, controls, tick, &|id, other| {
-            Self::follow_room(memberships, id, other)
-        })
+        self.guard_followers_by(
+            controller,
+            followers,
+            controls,
+            tick,
+            places,
+            &|id, other| Self::follow_room(memberships, id, other),
+        )
     }
 
     pub(crate) fn follow_room(
@@ -1300,20 +1356,56 @@ impl Town {
         (!members).then_some(FOLLOW_ROOM)
     }
 
+    /// #8844: where each body of `controller` is on the root's frame, for the follower guard: a body on the ground at
+    /// its pose, a seated one where [`crate::setdown::body_on`] has it (its slot's point from the thing or, where the
+    /// thing lists none, from the world's entries `points`), never its thing's origin. One whose place is not known (a
+    /// thing it is on away on its own course, a balloon aloft; no point anywhere) is left out: it stops no follower,
+    /// and it is never taken to be where it is not. Once per guard call, not per follower: each seated body's point is
+    /// read once.
+    fn bodies_at(
+        &self,
+        controller: &Controller,
+        (points, now): (Option<&crate::setdown::SlotPoints>, Micros),
+    ) -> BTreeMap<Id, Vec3> {
+        let given = |thing: Id, slot: u64| points.and_then(|f| f(&self.tree, thing, slot));
+        controller
+            .ids()
+            .filter_map(|id| {
+                let b = controller.body(id)?;
+                let frame = b.pose.frame;
+                if crate::setdown::carried_away(&self.tree, frame, now) {
+                    return None;
+                }
+                let local =
+                    crate::setdown::body_on(&self.tree, frame, b.pose.position, &given, now)
+                        .ok()?;
+                let from = self.tree.handle(frame.node)?;
+                let root = xform_to(&self.tree, from, self.tree.root())
+                    .and_then(|x| x.point(local))
+                    .ok()?;
+                Some((id, root))
+            })
+            .collect()
+    }
+
     pub(crate) fn guard_followers_by(
         &mut self,
         controller: &Controller,
         followers: &BTreeSet<Id>,
         controls: &mut [(Id, crate::controller::Driver, ControllerInput)],
         tick: Micros,
+        places: (Option<&crate::setdown::SlotPoints>, Micros),
         room: &dyn Fn(Id, Id) -> Option<i64>,
     ) -> Vec<(Id, Refusal)> {
         let mut refused = Vec::new();
+        // #8844: where each body is, on the root's frame, worked out once for every follower of this call.
+        let mut at = None;
         for (id, _, input) in controls {
             if !followers.contains(id) || input.velocity == Vec3::ZERO {
                 continue;
             }
-            match self.follower_input(controller, *id, input.velocity, room, tick) {
+            let at = at.get_or_insert_with(|| self.bodies_at(controller, places));
+            match self.follower_input(controller, *id, input.velocity, room, tick, at) {
                 Ok(v) => input.velocity = v,
                 Err(r) => {
                     input.velocity = Vec3::ZERO;
@@ -1331,8 +1423,8 @@ impl Town {
         want: Vec3,
         room: &dyn Fn(Id, Id) -> Option<i64>,
         tick: Micros,
+        at: &BTreeMap<Id, Vec3>,
     ) -> Result<Vec3, Refusal> {
-        use crate::ground::scene;
         let bad = |s: String| refusal("follow.body-check", s);
         let body = controller
             .body(id)
@@ -1353,26 +1445,10 @@ impl Town {
             let Some(gap) = room(id, other) else {
                 continue;
             };
-            let b = controller
-                .body(other)
-                .ok_or_else(|| bad("no nearby body".into()))?;
-            let from = self
-                .tree
-                .handle(b.pose.frame.node)
-                .ok_or_else(|| bad("no nearby frame".into()))?;
-            let slot = match b.pose.frame.slot {
-                Some(slot) => scene::slot_point(&self.tree, from, slot)
-                    .ok_or_else(|| bad("no nearby slot".into()))?,
-                None => Vec3::ZERO,
+            // #8844: a body whose place is not known ([`Town::bodies_at`]) is in no follower's way here.
+            let Some(&root) = at.get(&other) else {
+                continue;
             };
-            let position = b
-                .pose
-                .position
-                .plus(slot)
-                .map_err(|e| bad(format!("{e:?}")))?;
-            let root = xform_to(&self.tree, from, self.tree.root())
-                .and_then(|x| x.point(position))
-                .map_err(&bad)?;
             let relative = Vec3::new(
                 root.x - to_root.pos.x,
                 root.y - to_root.pos.y,
@@ -3955,6 +4031,80 @@ pub fn level_part(a: Vec3, c: Vec3, y: i64) -> Option<(Vec3, Vec3)> {
     Some((at(lo), at(hi)))
 }
 
+/// Point `p` of the open ground's plan (µm, the frame of the open ground `ground`; its height is not read) in the frame
+/// of floor `node`, at y 0: the inverse of the floor's move to the ground's frame.
+fn plan_in(tree: &Tree, ground: Id, node: Id, p: Vec3) -> Option<Vec3> {
+    let ground = tree.handle(ground)?;
+    let x = xform_to(tree, tree.handle(node)?, ground).ok()?;
+    let [w, qx, qy, qz] = x.rot.parts();
+    Quat::new(w, -qx, -qy, -qz)
+        .or_else(|_| Quat::new(-w, qx, qy, qz))
+        .ok()?
+        .rotate(Vec3::new(p.x, 0, p.z).minus(x.pos).ok()?)
+        .ok()
+}
+
+/// The levels a body may stand on at a point of the open ground's plan, as one size's map has them: the one reading of
+/// a walk's level rule ([`View::level_under`]), for a walker's own view and for the spot tables' ground
+/// ([`Ground::walk_ends_on`], #8964).
+struct Levels<'a> {
+    tree: &'a Tree,
+    map: &'a Map,
+    surfaces: &'a BTreeMap<Id, Surface>,
+    ground: Id,
+}
+
+impl Levels<'_> {
+    /// [`View::level_under`] for a walker standing at `from` (a node and the point in its frame) whose map mask is
+    /// `has`, with the key it chose by: whether the walk may not reach it, and its height's gap from the walker's own
+    /// level (µm). `terrain` is the open ground's height at a point of its plan, as a body stands there.
+    fn keyed(
+        &self,
+        from: (Id, Vec3),
+        has: Mask,
+        p: Vec3,
+        terrain: impl Fn(Vec3) -> i64,
+    ) -> Option<(bool, i64, Id, Vec3)> {
+        let ground = self.tree.handle(self.ground)?;
+        let height = |node: Id, at: Vec3| -> Option<i64> {
+            let x = xform_to(self.tree, self.tree.handle(node)?, ground).ok()?;
+            Some(x.point(at).ok()?.y)
+        };
+        let own = height(from.0, from.1)?;
+        // Where its walk leaves from: a level the map joins to it by no portal or link is not one it walks to.
+        let start = self.map.spot_near(from.0, from.1, AT_EDGE);
+        let joined = |s: &Spot| start.is_none_or(|a| self.map.may_reach(a.piece, s.piece));
+        // The nearest level its walk may reach, else (none joined to it: a pocket of ground walled in) the nearest of
+        // all, which the walk then goes as near to as it can, as before.
+        let mut best: Option<(bool, i64, Id, Vec3)> = None;
+        let mut keep = |node: Id, s: Spot, y: i64| {
+            let gap = (y - own).abs();
+            let at = Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000);
+            let far = !joined(&s);
+            if best.is_none_or(|(f, g, ..)| (far, gap) < (f, g)) {
+                best = Some((far, gap, node, at));
+            }
+        };
+        if let Some(s) = self.map.spot_for(self.ground, Vec3::new(p.x, 0, p.z), has) {
+            // The open ground's pieces are a plan at 0; a body there stands on its terrain (#3227).
+            let y = terrain(Vec3::new(s.at[0] * 1000, 0, s.at[2] * 1000));
+            keep(self.ground, s, y);
+        }
+        for &node in self.surfaces.keys() {
+            if node == self.ground || !self.map.is_floor(node) {
+                continue;
+            }
+            let Some(local) = plan_in(self.tree, self.ground, node, p) else {
+                continue;
+            };
+            if let Some(s) = self.map.spot(node, local) {
+                keep(node, s, self.map.world(s.piece, s.at)[1] * 1000);
+            }
+        }
+        best
+    }
+}
+
 /// The town as the spot tables read it (N9): N5's map for walkable ground and routes, N6's surfaces for a straight
 /// walk, N4's links for doorways and stairs.
 struct Grounds<'a> {
@@ -3967,6 +4117,9 @@ struct Grounds<'a> {
     passages: &'a Passages,
     /// A door whose own doorway is not a passage here ([`in_passage_but`]).
     door: Option<Id>,
+    /// Each body's abilities and the water's grounds (#3225): a standard body's ground only; other classes never leave
+    /// dry ground.
+    water: Option<&'a Water>,
     /// Whether a place at a doorway's mouth may be told ([`Ground::mouth`]); off, a form's walk tries only places clear
     /// of every passage (the planner's first passes, [`View::stand_near_shape`]).
     mouths: bool,
@@ -4027,12 +4180,22 @@ impl ClassGround for ClassGrounds<'_> {
             .map(|g| g.overflow_at(node, p))
             .unwrap_or_default()
     }
+    fn walk_ends_on(&self, size: Size, body: Id, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
+        self.0
+            .get(&size)
+            .is_none_or(|g| g.walk_ends_on(body, from, node, p))
+    }
     fn start(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         self.0.get(&size)?.start(node, p)
     }
 }
 
 impl Grounds<'_> {
+    /// `body`'s abilities, as its own walk has them ([`View`]'s `wet`): a walker's where the town keeps none.
+    fn has(&self, body: Id) -> Mask {
+        self.water.map_or(super::water::WALKER, |w| w.has(body))
+    }
+
     /// Whether a body of class `size` standing at `p` (µm, `node`'s frame) would be in a doorway or on a stair: within
     /// [`CLEAR`] of a link's end or of its width along its line, as a walker is kept (A3: no standing place narrows a
     /// doorway or a stair for others; #5254).
@@ -4070,6 +4233,11 @@ impl Ground for Grounds<'_> {
         })
     }
 
+    /// A spot is at the point asked, in whole mm ([`Map::spot_for`]).
+    fn stands_where_asked(&self) -> bool {
+        true
+    }
+
     fn passage(&self, node: Id, p: Vec3) -> bool {
         in_passage_indexed(
             self.buildings,
@@ -4083,6 +4251,31 @@ impl Ground for Grounds<'_> {
 
     fn in_passage_itself(&self, node: Id, p: Vec3) -> bool {
         self.passage_within(node, p, Size::Standard)
+    }
+
+    fn walk_ends_on(&self, body: Id, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
+        if node != self.ground {
+            return true;
+        }
+        let frame = Frame {
+            node: self.ground,
+            slot: None,
+        };
+        let terrain = |at: Vec3| {
+            self.surfaces
+                .get(&self.ground)
+                .and_then(|g| g.place(self.ground, frame, at, Quat::IDENTITY).ok())
+                .map_or(0, |b| b.pose.position.y)
+        };
+        let levels = Levels {
+            tree: self.tree,
+            map: self.map.get(),
+            surfaces: self.surfaces,
+            ground: self.ground,
+        };
+        levels
+            .keyed(from, self.has(body), p, terrain)
+            .is_none_or(|(_, _, level, _)| level == node)
     }
 
     fn mouth(&self, node: Id, p: Vec3) -> bool {
@@ -4214,6 +4407,7 @@ impl World for Town {
             surfaces,
             classes,
             passages,
+            water,
             ..
         } = self;
         let mut gs = BTreeMap::new();
@@ -4228,6 +4422,7 @@ impl World for Town {
                 passages,
                 door: None,
                 mouths: false,
+                water: Some(&*water),
             },
         );
         for (&size, g) in classes {
@@ -4242,6 +4437,7 @@ impl World for Town {
                     passages: &g.passages,
                     door: None,
                     mouths: false,
+                    water: None,
                 },
             );
         }
@@ -4778,6 +4974,25 @@ impl<'a> View<'a> {
         sealed_on(self.map, self.entry, node, at)
     }
 
+    /// The town's buildings, as this view reads them: borrowed, so a caller that asks the view its questions and reads
+    /// the buildings beside them copies none (#8943).
+    pub fn buildings(&self) -> &'a [Building] {
+        self.buildings
+    }
+
+    /// Whether `p` (µm, `node`'s frame) lies in a doorway's clearance or on a stair ([`in_passage`] with no boxes):
+    /// only the links with an end on `node` are tested, through the town's index of them ([`Passages`]), the same
+    /// answer as testing every link of every building, as a link with no end on `node` is in no passage there (#8943).
+    /// No building is skipped by its box on the open ground, as [`in_passage`] with no boxes skips none.
+    pub fn in_passage(&self, node: Id, p: Vec3) -> bool {
+        let links = self.passages.on.get(&node).map_or(&[][..], |v| &v[..]);
+        links.iter().any(|&(bi, li)| {
+            let b = &self.buildings[bi as usize];
+            let l = &b.links[li as usize];
+            link_passage(b, l, self.ground, node, p, None, false, CLEARS) != Lies::Clear
+        })
+    }
+
     /// Whether this view's body size has dry ground at `at` (µm, `node`'s frame) on its walk map: the spot a walk's
     /// route ends at ([`Map::spot_for`], no water abilities), so a walk there is not refused `destination-gone` for
     /// want of one (#7671). One lookup, no route search.
@@ -4847,68 +5062,30 @@ impl<'a> View<'a> {
     /// [`View::level_under`] with the key it chose by: whether the walk may not reach it, and its height's gap from
     /// the body's own level (µm).
     fn level_keyed(&self, body: &Body, p: Vec3) -> Option<(bool, i64, Id, Vec3)> {
-        let ground = self.tree.handle(self.ground)?;
-        let height = |node: Id, at: Vec3| -> Option<i64> {
-            let x = xform_to(self.tree, self.tree.handle(node)?, ground).ok()?;
-            Some(x.point(at).ok()?.y)
-        };
-        let own = height(node_of(body), body.pose.position)?;
         let (has, _) = self.wet(body);
-        // Where its walk leaves from: a level the map joins to it by no portal or link is not one it walks to.
-        let start = self
-            .map
-            .spot_near(node_of(body), body.pose.position, AT_EDGE);
-        let joined = |s: &Spot| start.is_none_or(|a| self.map.may_reach(a.piece, s.piece));
-        // The nearest level its walk may reach, else (none joined to it: a pocket of ground walled in) the nearest of
-        // all, which the walk then goes as near to as it can, as before.
-        let mut best: Option<(bool, i64, Id, Vec3)> = None;
-        let mut keep = |node: Id, s: Spot, y: i64| {
-            let gap = (y - own).abs();
-            let at = Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000);
-            let far = !joined(&s);
-            if best.is_none_or(|(f, g, ..)| (far, gap) < (f, g)) {
-                best = Some((far, gap, node, at));
-            }
-        };
-        if let Some(s) = self.map.spot_for(self.ground, Vec3::new(p.x, 0, p.z), has) {
-            // The open ground's pieces are a plan at 0; a body there stands on its terrain (#3227).
-            let at = Vec3::new(s.at[0] * 1000, 0, s.at[2] * 1000);
+        let terrain = |at: Vec3| {
             let frame = Frame {
                 node: self.ground,
                 slot: None,
             };
-            let y = self
-                .surfaces
+            self.surfaces
                 .get(&self.ground)
                 .and_then(|g| g.place(body.id, frame, at, body.pose.orientation).ok())
-                .map_or(0, |b| b.pose.position.y);
-            keep(self.ground, s, y);
-        }
-        for &node in self.surfaces.keys() {
-            if node == self.ground || !self.map.is_floor(node) {
-                continue;
-            }
-            let Some(local) = self.plan_in(node, p) else {
-                continue;
-            };
-            if let Some(s) = self.map.spot(node, local) {
-                keep(node, s, self.map.world(s.piece, s.at)[1] * 1000);
-            }
-        }
-        best
+                .map_or(0, |b| b.pose.position.y)
+        };
+        let levels = Levels {
+            tree: self.tree,
+            map: self.map,
+            surfaces: self.surfaces,
+            ground: self.ground,
+        };
+        levels.keyed((node_of(body), body.pose.position), has, p, terrain)
     }
 
     /// Point `p` of the open ground's plan (µm, the ground's frame; its height is not read) in the frame of floor
     /// `node`, at y 0: the inverse of the floor's move to the ground's frame.
     fn plan_in(&self, node: Id, p: Vec3) -> Option<Vec3> {
-        let ground = self.tree.handle(self.ground)?;
-        let x = xform_to(self.tree, self.tree.handle(node)?, ground).ok()?;
-        let [w, qx, qy, qz] = x.rot.parts();
-        Quat::new(w, -qx, -qy, -qz)
-            .or_else(|_| Quat::new(-w, qx, qy, qz))
-            .ok()?
-            .rotate(Vec3::new(p.x, 0, p.z).minus(x.pos).ok()?)
-            .ok()
+        plan_in(self.tree, self.ground, node, p)
     }
 
     /// Where a walk to point `p` of the open ground goes when no ground a body may stand on lies at `p` itself
@@ -5014,6 +5191,7 @@ impl<'a> View<'a> {
             passages: self.passages,
             door: None,
             mouths: false,
+            water: self.water,
         };
         crate::spots::beside(&mut g, node, p, to)
     }
@@ -5046,6 +5224,7 @@ impl<'a> View<'a> {
             passages: self.passages,
             door,
             mouths,
+            water: self.water,
         };
         match ring {
             Some((ring, on)) => {
@@ -5147,6 +5326,7 @@ impl<'a> View<'a> {
             passages: self.passages,
             door,
             mouths: true,
+            water: self.water,
         };
         crate::spots::within_any(&mut g, Target::new(node, at), reach)
     }
@@ -5173,6 +5353,14 @@ impl<'a> View<'a> {
             *r = p;
         }
         Some((floor, ring, middle))
+    }
+
+    /// #8950: the first link on `legs` (a route a body of another class takes) too narrow for this view's class, said
+    /// as a route refused for it says it ([`Map::too_narrow_words`]).
+    pub fn too_narrow_on(&self, legs: &[Leg]) -> Option<String> {
+        legs.iter()
+            .filter_map(|l| l.link)
+            .find_map(|id| self.map.too_narrow_words(id))
     }
 
     /// The legs a form's walk takes from where `body` stands to `goal` (µm, `node`'s frame), across the links on the

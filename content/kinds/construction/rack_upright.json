@@ -502,6 +502,9 @@
    "yaw_mdeg": 180000
   }
  },
+ "crew": {
+  "hold_mm": [[-960, 0, 0], [960, 0, 0]]
+ },
  "geometry": {
   "under": "open",
   "bounds_mm": [1219, 2438, 76],

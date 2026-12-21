@@ -595,7 +595,7 @@ pub fn bounds_clear(
 ) -> Result<(), replica::edit::Refused> {
     use replica::edit::{Op, Ref, Unsafe};
     use replica::encode::Value;
-    use sim::ground::scene::{slot_point, xform_to};
+    use sim::ground::scene::xform_to;
     let bounds = |entry: &str| -> Option<[i64; 3]> {
         let b = entries
             .get(entry)?
@@ -674,13 +674,11 @@ pub fn bounds_clear(
     let feet: Vec<(&Who, Vec3)> = souls
         .iter()
         .filter_map(|w| {
-            let h = tree.handle(w.pose.frame.node)?;
-            let base = match w.pose.frame.slot {
-                Some(n) => slot_point(tree, h, n)?,
-                None => Vec3::ZERO,
-            };
-            let p = base.plus(w.pose.position).ok()?;
-            Some((w, xform_to(tree, h, gh).ok()?.point(p).ok()?))
+            let (node, p) = body_at(tree, w)?;
+            Some((
+                w,
+                xform_to(tree, tree.handle(node)?, gh).ok()?.point(p).ok()?,
+            ))
         })
         .collect();
     for (i, node, [w, h, d], skips) in bounded {
@@ -719,6 +717,7 @@ pub fn bounds_clear(
                         at: who.pose.position,
                         thing: None,
                         slot: None,
+                        place_unknown: false,
                     };
                     return Err(replica::edit::Refused {
                         op: Some(i),
@@ -754,6 +753,7 @@ pub fn bounds_clear(
                     at: who.pose.position,
                     thing: None,
                     slot: None,
+                    place_unknown: false,
                 };
                 return Err(replica::edit::Refused {
                     op: Some(i),
@@ -1474,6 +1474,25 @@ impl TownCopy {
         self.built.as_mut().and_then(|(_, _, t)| t.as_mut())
     }
 }
+/// #8844: where a Soul's body is, as a node and a point in its frame: its pose's place; in a slot, the slot's point its
+/// thing lists, else where the world's seats hold it ([`Who::rise`]: its seat's point as the thing's entry gives it, on
+/// its floor). None when neither says: BUILDSAFE ([`sim::edit::safety`]) refuses a box near such a body, so it is never
+/// passed over.
+pub fn body_at(tree: &replica::tree::Tree, w: &Who) -> Option<(Id, Vec3)> {
+    let frame = w.pose.frame;
+    let Some(slot) = frame.slot else {
+        return Some((frame.node, w.pose.position));
+    };
+    if let Some(p) = tree
+        .handle(frame.node)
+        .and_then(|h| sim::ground::scene::slot_point(tree, h, slot))
+    {
+        return Some((frame.node, p.plus(w.pose.position).ok()?));
+    }
+    let here = &w.rise.as_ref()?.here;
+    (here.thing == frame.node).then_some((here.floor, here.point))
+}
+
 /// Clock thread: each body the controller holds, as G2 judges it: where it stands, sits or lies, the link it is being
 /// carried across, and, while it walks, again standing at the next corner of its line.
 pub fn moving(bodies: &Bodies) -> Vec<Who> {

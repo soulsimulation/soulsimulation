@@ -104,7 +104,11 @@
 //! clock and its watchdog start, so each later checkpoint and each tick's state hash hash only what changed (K20).
 //! **Lockstep** ([`Config::lockstep`]) runs the same loop on a clock the caller moves ([`Event::RunTo`]) and waits for
 //! every check, and for the checkers' copy to stand at the live version, before a tick, so a run fed the same inputs
-//! at the same ticks writes the same log: how K12's replay is checked on the real loop.
+//! at the same ticks writes the same log: how K12's replay is checked on the real loop. Within a tick, which copy a
+//! check reads follows from the tick alone (#8822): a first check reads the copy out as the tick began, pinned to it
+//! as it is sent; a re-check, and every job the edit checker is given, waits for the tick's own copy to be out.
+//! Timing could still choose in one place: a tick's copy stalled `PUBLISHED_WAIT` (60 s) or more is waited for no
+//! longer, and what was held for it reads the newest there is.
 //!
 //! **Measures** (O4, #2694, `crate::measures`): each act carries its stamps from the socket to its answer, each
 //! tick times the loop's own phases above ([`measures::PHASES`]), and every queue its oldest item; the answers thread
@@ -1164,6 +1168,13 @@ pub struct Config {
     pub clock: Option<Box<dyn Pace + Send>>,
     /// Lockstep: ticks run only when asked ([`Event::RunTo`]), each after every check is back (K18).
     pub lockstep: bool,
+    /// #8822, a test's planted pause: the clock thread sleeps this long before it publishes this tick's copy (6).
+    #[cfg(test)]
+    pub hold_publish: Option<(i64, Duration)>,
+    /// #8822, a test's planted pause: each of this world's checker threads sleeps this long before it takes a copy for
+    /// an act, as a thread held back by a busy machine would. Zero, none.
+    #[cfg(test)]
+    pub hold_check: Duration,
     /// K5's checkpoints: their folder and the log bytes between two.
     pub checkpoints: Option<(PathBuf, u64)>,
     /// The newest checkpoint of that folder, already read (S5: a serve reads it once while it builds the world's facts,
@@ -1526,6 +1537,10 @@ impl Config {
             built_bodies: None,
             clock: None,
             lockstep: false,
+            #[cfg(test)]
+            hold_publish: None,
+            #[cfg(test)]
+            hold_check: Duration::ZERO,
             checkpoints: None,
             restoring: None,
             views: false,
@@ -1960,6 +1975,9 @@ struct Clock {
     /// #8871: the places still to be judged where somebody can stand at them, a bounded number of looks a tick
     /// ([`crate::edit_places::judge_ground`]).
     ground_due: crate::edit_places::GroundDue,
+    /// #8933: the things an order taken at intake names, whose places are judged before it is answered
+    /// ([`Clock::places_follow`]); those of the tick's forms and moves are read from what waits to start.
+    ground_asked: BTreeSet<Id>,
     bodies: Option<Bodies>,
     /// Move intents taken since the last tick, committed at the next (I4b).
     moving: Vec<(Id, Asked)>,
@@ -1996,6 +2014,11 @@ struct Clock {
     editing: bool,
     /// Set-downs checked since the last tick, committed (or refused) at the next (#3604).
     set_down: Vec<(Id, Result<SetDownChecked, Told>)>,
+    /// #8926: each thing a Soul left on a seat that runs about its thing, with that thing and the seat's slot: it rides
+    /// on with the seat and is put down where the seat's riders next get off ([`Clock::left_put`]). `None` until the
+    /// tree is first read for them (a restart finds those still riding). The third: no place fitted at a stop, and it
+    /// is not tried again before then (a try reads every footprint in the world).
+    aboard: Option<BTreeMap<Id, (Id, u64, Micros)>>,
     /// #8920: each set-down out at the checker, by intent: its body and the things its words named at the intake
     /// ([`crate::setdown::Ask::named`]), for the hiding rule asked at its commit whatever the checker answers.
     set_down_named: BTreeMap<Id, (Id, [Option<Id>; 2])>,
@@ -2084,6 +2107,14 @@ struct Clock {
     inputs: Vec<Input>,
     /// Acts on the checkers' queue, not yet back (lockstep waits for none).
     outstanding: usize,
+    /// #8822: lockstep. A first check is pinned to the copy out as it is sent ([`checkers::Act::pinned`]), and a
+    /// re-check is held to the tick's end and sent once its copy is out ([`Clock::rechecks`]), so which copy a check
+    /// reads follows from the inputs alone. On the live clock neither: a check reads the newest copy, as before.
+    lockstep: bool,
+    /// #8822: lockstep, this tick's re-checks, sent once its copy is out (6), pinned to it.
+    rechecks: Vec<Act>,
+    #[cfg(test)]
+    hold_publish: Option<(i64, Duration)>,
     /// Of those, the jobs with the edit checker's thread: never coming back once it has ended (#8788).
     edits_out: usize,
     /// #8614: the start of the newest tick due by the clock as this tick began, on a free-running clock: later than
@@ -2191,6 +2222,14 @@ struct EditQueue {
     offered: std::cell::Cell<u64>,
     /// Lockstep, in a world with bodies: the tick running (or last run, between ticks). `None` otherwise.
     running: Option<std::cell::Cell<u64>>,
+    /// #8822: lockstep, the jobs sent this tick, held until its copy is out and sent then ([`Clock::sent_at_end`]):
+    /// sent at once, a job's wait for a copy at its version or later could meet the copy out or this tick's, by the
+    /// threads' race. `None` on the live clock, where a job goes at once, as before.
+    held: Option<std::cell::RefCell<Vec<(u64, CheckJob)>>>,
+    /// Whether the checker's thread is known to be gone ([`Event::EditsGone`], or a held job it could not take): a
+    /// job given after is handed back at once, as `Sender::send` hands it back, and refused by name at intake
+    /// ([`EDIT_NO_CHECKER`]). Held, a job is never sent at its intake, so the channel cannot say so there (#8822).
+    gone: std::cell::Cell<bool>,
     /// The edits on the checker's thread, waiting or being checked (#5216): at most [`EDITS_WAITING_MOST`].
     waiting: std::cell::Cell<usize>,
 }
@@ -2250,10 +2289,16 @@ impl EditQueue {
             .map_or(self.offered.get(), std::cell::Cell::get);
         // Each of these comes back as one `Event::Edited` ([`EditQueue::back`]).
         let edit = matches!(job, CheckJob::Edit(..) | CheckJob::Reprepare(_));
-        self.tx.send((need, job)).map_err(|e| {
-            self.gone();
-            std::sync::mpsc::SendError(e.0.1)
-        })?;
+        if self.gone.get() {
+            return Err(std::sync::mpsc::SendError(job));
+        }
+        match &self.held {
+            Some(held) => held.borrow_mut().push((need, job)),
+            None => self.tx.send((need, job)).map_err(|e| {
+                self.gone();
+                std::sync::mpsc::SendError(e.0.1)
+            })?,
+        }
         if edit {
             self.waiting.set(self.waiting.get() + 1);
             measures::EDIT_CHECKS.waiting(self.waiting.get(), EDITS_WAITING_MOST);
@@ -2264,8 +2309,23 @@ impl EditQueue {
     /// The checker's thread is gone: nothing waits on it, and the next edit is refused by that name
     /// ([`EDIT_NO_CHECKER`]), not by the line's.
     fn gone(&self) {
+        self.gone.set(true);
         self.waiting.set(0);
         measures::EDIT_CHECKS.waiting(0, EDITS_WAITING_MOST);
+    }
+
+    /// #8822: lockstep, the jobs held this tick sent, in the order given: how many the checker's thread, gone, could
+    /// not take.
+    fn send_held(&self) -> usize {
+        let held = self.held.as_ref().map(|h| h.take()).unwrap_or_default();
+        let mut lost = 0;
+        for job in held {
+            if self.tx.send(job).is_err() {
+                self.gone();
+                lost += 1;
+            }
+        }
+        lost
     }
 
     /// An edit's check came back from the checker's thread.
@@ -2946,6 +3006,7 @@ fn act_of(intent: &Intent, body: Id, id: u64, cause: Cause) -> Result<Act, &'sta
         body,
         candidates,
         recheck: None,
+        pinned: None,
         spot: None,
     })
 }
@@ -2974,6 +3035,7 @@ fn spot_of(
             body: body?,
             candidates: Vec::new(),
             recheck: None,
+            pinned: None,
             spot: Some(Box::new(SpotAct {
                 sit,
                 spot,
@@ -3176,6 +3238,13 @@ fn bind_spot(s: Box<SpotAct>, body: Id, actor: Actor) -> Result<Asked, String> {
         ask,
         fallbacks: Vec::new(),
     })
+}
+
+/// #8926: whether a planned put-down of a thing left on a ride waits half a minute before it is tried again: no place
+/// fits, or the thing is one walkers go round (its put needs their maps made again, off the clock, and the clock does
+/// not). Only a put written now does not wait.
+fn left_tried_again(planned: &R<sim::setdown::SetDown>) -> bool {
+    !matches!(planned, Ok(p) if !p.walk)
 }
 
 impl Clock {
@@ -3881,6 +3950,12 @@ impl Clock {
                 }
                 _ => false,
             };
+            // #8933: an order is answered here, so the places of the thing it names are judged now if they wait.
+            // Not at the world's first tick, before its places are first read: they are then judged later that tick.
+            if let (Some(Target::Node(t)), true) = (&intent.target, self.carried_read) {
+                self.ground_asked.insert(*t);
+                self.places_follow();
+            }
             let result = self
                 .body_of(&intent)
                 .map_err(|name| Refusal {
@@ -3892,7 +3967,15 @@ impl Clock {
                         name: TEXT_NOT_A_NAME,
                         detail: String::new(),
                     }),
-                    Some(b) => crate::orders::accept_asked(b, &intent, body, id, now, hidden),
+                    Some(b) => crate::orders::accept_asked(
+                        b,
+                        self.replica.tree(),
+                        &intent,
+                        body,
+                        id,
+                        now,
+                        hidden,
+                    ),
                     None => Err(Refusal {
                         name: "orders-off",
                         detail: String::new(),
@@ -3970,6 +4053,7 @@ impl Clock {
                         body,
                         candidates: Vec::new(),
                         recheck: None,
+                        pinned: None,
                         spot: None,
                     })
                 }),
@@ -4016,11 +4100,14 @@ impl Clock {
             }
             // A Soul puts its held thing down (E4, #3604): checked off the clock thread, committed at a tick.
             (None, None, None, _) if intent.verb.as_str() == crate::setdown::VERB => {
-                match (&self.edits, self.body_of(&intent)) {
-                    (None, _) => Err("setdown-off"),
-                    (Some(_), Err(e)) => Err(e),
-                    (Some(_), Ok(body)) => {
-                        crate::setdown::read(&intent, id, body, self.replica.version(), now)
+                match (self.edits.is_some(), self.body_of(&intent)) {
+                    (false, _) => Err("setdown-off"),
+                    (true, Err(e)) => Err(e),
+                    (true, Ok(body)) => {
+                        // #8906: where its ride has it is read by the clock, not at a tick the world owes.
+                        let clock = self.opened(now);
+                        let planned = self.replica.version();
+                        crate::setdown::read(&intent, id, body, planned, (now, clock))
                             .map(Taken::SetDown)
                     }
                 }
@@ -4102,6 +4189,8 @@ impl Clock {
                 );
             }
             (Some(Ok((thing, word, anchor))), Taken::Form(a)) => {
+                // #8906: where its ride has it is read by the clock, not at a tick the world owes.
+                let clock = self.opened(now);
                 Taken::SetDown(crate::setdown::Ask {
                     id,
                     soul: match intent.actor {
@@ -4115,6 +4204,7 @@ impl Clock {
                     facing: replica::kinds::place::Facing::AsItWas,
                     planned: self.replica.version(),
                     at: now,
+                    clock,
                 })
             }
             (Some(Ok(_)), taken) => taken,
@@ -4221,7 +4311,9 @@ impl Clock {
             self.opened(now)
                 .saturating_add(open_for(edit, self.deadline)),
         );
-        // (`opened` may record this tick's `Late` input: after the intent's own, in a live run and its replay alike.)
+        // (`opened` records this tick's `Late` input once, at its first call: here, after the intent's own, unless a
+        // set-down's or a form's intake read the clock above (#8906), which puts it before. A live run and its replay
+        // take the same path, so they record the same order.)
         self.deadlines.open(body, id, due);
         self.in_flight.insert((key.clone(), sequence), id);
         if matches!(&taken, Taken::Engine(a) if matches!(a.verb, engine::Verb::SetDown | engine::Verb::Put))
@@ -4282,6 +4374,13 @@ impl Clock {
             Taken::Form(act) if self.bodies.is_none() || act.spot.is_some() => {
                 if let Some(m) = &self.measures {
                     m.to_check(id.counter(), stamps.0[1]);
+                }
+                // #8822: in lockstep, checked on the copy out now, which every lockstep tick waits for before it runs
+                // (the live version as the tick began): never on this tick's, published (6) while a thread may or
+                // may not have taken it yet.
+                let mut act = act;
+                if self.lockstep {
+                    act.pinned = Some(checkers::Pinned(self.publisher.latest()));
                 }
                 // Counted once a checker can answer it (#8788): a pool with no thread left takes nothing.
                 if self.acts.send(act).is_ok() {
@@ -4433,6 +4532,9 @@ impl Clock {
                 self.end(id, |c| c.refused(actor, sequence, &r));
                 continue;
             }
+            // #8906: where a rider's seat is, as the check had it: by the clock, not at a tick the world owes. Read only
+            // for a set-down being committed: a tick counted from past its start says so to the recorder.
+            let clock = self.opened(now);
             let done = checked.and_then(|(c, maps)| {
                 crate::setdown::still_held(self.replica.tree(), &c)?;
                 crate::setdown::still_near(
@@ -4440,7 +4542,7 @@ impl Clock {
                     &self.boot,
                     self.bodies.as_ref(),
                     &c,
-                    now,
+                    clock,
                 )?;
                 let bodies = match &self.bodies {
                     Some(b) => buildsafe::judged(c.souls, &buildsafe::moving(b)),
@@ -4514,7 +4616,14 @@ impl Clock {
     /// each is refused at once (`edit.no-checker`); one that places nothing (a world without the engine's rules)
     /// refuses it `setdown-off`.
     fn makes_out(&mut self, now: Micros) {
-        for (key, pose, kinds) in self.forms.make_asks() {
+        let asks = self.forms.make_asks();
+        // #8906: where a maker's ride has it is read by the clock, not at a tick the world owes. Only when one asks:
+        // a tick counted from past its start says so to the recorder.
+        let clock = match asks.is_empty() {
+            true => now,
+            false => self.opened(now),
+        };
+        for (key, pose, kinds) in asks {
             let soul = match self.open.get(&key.intent).map(|o| o.actor) {
                 Some(Actor::Soul(s)) => s,
                 _ => key.body,
@@ -4527,6 +4636,7 @@ impl Clock {
                 kinds,
                 planned: self.replica.version(),
                 at: now,
+                clock,
             };
             let sent = self
                 .edits
@@ -5030,7 +5140,27 @@ impl Clock {
     ///
     /// #8794: and a place nobody can stand at to take it is no longer offered, and is again once somebody can: those of
     /// the things moved or edited, and those by ground a commit cut again ([`crate::edit_places::judge_ground`]).
+    ///
+    /// #8933: a place of a thing that an intent starting this tick names is judged before the intent reads it, whatever
+    /// its turn: the things the waiting forms and moves name, at every rank, and those of an order at its intake.
     fn places_follow(&mut self) {
+        let mut asked = std::mem::take(&mut self.ground_asked);
+        for (id, act, ..) in &self.forming {
+            asked.extend(act.candidates.iter().map(|c| c.this));
+            if let Some((ranks, _)) = self.by_kind.get(id) {
+                asked.extend(ranks.iter().filter_map(|r| match r {
+                    Rank::Named(t, _) => Some(*t),
+                    _ => None,
+                }));
+            }
+        }
+        for (_, m) in &self.moving {
+            asked.extend(
+                std::iter::once(&m.ask)
+                    .chain(&m.fallbacks)
+                    .filter_map(|a| a.target()),
+            );
+        }
         let from = std::mem::replace(&mut self.places_followed, self.parts.len());
         let Some(b) = self.bodies.as_mut() else {
             return;
@@ -5062,7 +5192,8 @@ impl Clock {
         let follow = !moved.is_empty() || !b.slots.to_read_again(&b.runner.controller).is_empty();
         self.ground_due
             .at_tick(self.tick, crate::edit_places::GROUND_LOOKS);
-        let waiting = !self.ground_due.is_empty() && self.ground_due.left() > 0;
+        let waiting = (!self.ground_due.is_empty() && self.ground_due.left() > 0)
+            || asked.iter().any(|t| self.ground_due.waits(*t));
         if !follow && !first && edited.is_empty() && !b.town.was_recut() && !waiting {
             return;
         }
@@ -5087,6 +5218,7 @@ impl Clock {
             &self.boot,
             &judged,
             first,
+            &asked,
             &mut self.ground_due,
         ));
         if again.is_empty() {
@@ -5110,10 +5242,13 @@ impl Clock {
             return;
         };
         let now: Vec<sim::slots::PlaceAt> = b.slots.every_place().cloned().collect();
+        // #9046: until it is back, the acts do not refuse a thing of `touched` on its listing.
+        let sent = touched.clone();
         if q.send(CheckJob::PlaceClasses(Box::new((now, touched))))
             .is_ok()
         {
             self.edit_job_out();
+            self.forms.places_sent(&sent);
         }
     }
 
@@ -6391,7 +6526,9 @@ impl Clock {
         let mut leaving = Vec::new();
         if let Some(body) = self.life.as_ref().and_then(|l| l.life.body_of(soul)) {
             node = body;
-            held = self.held(body, now);
+            // #9016: what it holds is put where its ride has it by the clock, not at a tick the world owes.
+            let clock = self.opened(now);
+            held = self.held(body, clock);
             // A form's run on the body is left first, while the body is still the controller's.
             self.forms
                 .leave(self.replica.tree(), self.bodies.as_mut(), body, None, now);
@@ -6426,7 +6563,7 @@ impl Clock {
                     self.write_own(unlinks, "links left by a retire");
                 }
                 let tree = self.replica.tree();
-                held.retain(|(thing, _)| tree.handle(*thing).is_some());
+                held.retain(|(thing, ..)| tree.handle(*thing).is_some());
             }
         }
         let retired = match (self.life.as_mut(), self.bodies.as_mut()) {
@@ -6454,7 +6591,7 @@ impl Clock {
         // before the node goes: a leave never takes a thing out of the world with the body.
         let header = self.replica.header().clone();
         let mut effects = leaving;
-        for (thing, pose) in held {
+        for (thing, pose, rides) in held {
             let Some(transfer) = self.life.as_mut().and_then(|l| l.mint.mint().ok()) else {
                 continue;
             };
@@ -6482,6 +6619,28 @@ impl Clock {
                     carried: Vec::new(),
                 }),
             ));
+            // #8926: left on a seat that runs about its thing, it rides on with the seat: on the seat's own course,
+            // which every reader of a node's place follows, until the world puts it down where riders get off.
+            if let Some((slot, course)) = rides {
+                if let Some(c) = course {
+                    effects.push(entry(
+                        thing,
+                        Body::Changes(vec![ChangeRec {
+                            change: Change::Set {
+                                node: thing,
+                                field: replica::schedule::F_COURSE,
+                                to: c,
+                                by: None,
+                            },
+                            rest: Rest::new(),
+                        }]),
+                    ));
+                }
+                // Read from the tree first if nothing was yet (a leave in the first tick after a restart): what rode
+                // on from before stays aboard.
+                sim::setdown::aboard(&mut self.aboard, self.replica.tree())
+                    .insert(thing, (on, slot, 0));
+            }
         }
         effects.push(Effect {
             envelope: words::envelope(0, now, id, actor, node),
@@ -6528,11 +6687,16 @@ impl Clock {
     /// controller's, read by the one function that knows it, so one in a slot is at the slot's point and one on a rise
     /// at the rise's height (#8813); the tree's only when the controller has none in a frame the tree has. A slot
     /// its thing lists no point for is at its entry's (#8827); in one whose point is not known, the body counts as at
-    /// the thing's middle. Never refused. What a rider leaves from a seat that runs about its thing is put at once at
-    /// the stand point of the stop where that seat's riders get off next, on its floor (#8849); with no such stop, at
-    /// the thing's middle on its floor. Never in the air where the seat is, high over the ground or anywhere its seat
-    /// will leave it hanging.
-    fn held(&self, body: Id, now: Micros) -> Vec<(Id, Pose)> {
+    /// the thing's middle. Never refused.
+    ///
+    /// #8926: what a rider leaves from a seat that runs about its thing stays on the seat: put in the thing at the
+    /// point the seat's run has it at now, with the seat's slot and the seat's own course to ride on by (the third of
+    /// each: [`Clock::left_put`] puts it down where the seat's riders get off). Never at once at a stop the seat has
+    /// not come to. A seat with no way off (no stop in reach, an unreadable run, no points from its entry) leaves it at
+    /// the seat's own stand point ([`sim::setdown::left_on`]), and only with none at the thing's middle; the world then
+    /// puts it down from there, by the same check.
+    #[allow(clippy::type_complexity)]
+    fn held(&self, body: Id, now: Micros) -> Vec<(Id, Pose, Option<(u64, Option<Value>)>)> {
         let tree = self.replica.tree();
         let Some(h) = tree.handle(body) else {
             return Vec::new();
@@ -6553,22 +6717,24 @@ impl Clock {
             slot: n.slot(),
         };
         let points = |thing, slot| crate::edit_places::point_of(tree, &self.boot, thing, slot);
-        let (on, at) = told
+        let (on, at, rides) = told
             .into_iter()
             .chain([(last, birth.position, birth.support)])
             .find_map(|(frame, p, support)| {
-                if sim::setdown::slot_course(tree, frame).is_some() {
-                    let off = sim::setdown::way_off(tree, frame, &points, now);
-                    return Some((frame.node, off.unwrap_or(Vec3::ZERO)));
+                if let (Some((at, rides)), Some(slot)) =
+                    (sim::setdown::left_on(tree, frame, &points, now), frame.slot)
+                {
+                    let course = sim::setdown::slot_course(tree, frame).filter(|_| rides);
+                    return Some((frame.node, at, Some((slot, course))));
                 }
                 let mut at = sim::setdown::body_on(tree, frame, p, &points, now).ok()?;
                 // On the surface below a body above it (a jump), not in the air.
                 if let Support::Surface { height, .. } = support {
                     at.y = at.y.saturating_sub(height);
                 }
-                Some((frame.node, at))
+                Some((frame.node, at, None))
             })
-            .unwrap_or((parent, birth.position));
+            .unwrap_or((parent, birth.position, None));
         tree.children(h)
             .unwrap_or(&[])
             .iter()
@@ -6581,14 +6747,243 @@ impl Clock {
                     },
                     position: at,
                     orientation: Quat::IDENTITY,
-                    support: Support::Surface {
-                        surface: on,
-                        height: 0,
+                    support: match &rides {
+                        Some((_, Some(_))) => Support::None,
+                        _ => Support::Surface {
+                            surface: on,
+                            height: 0,
+                        },
                     },
                 };
-                Some((c.id(), pose))
+                Some((c.id(), pose, rides.clone()))
             })
             .collect()
+    }
+
+    /// #8926: each thing a Soul left on a seat that runs about its thing is put down by the world once its seat stands
+    /// where riders get off: beside that stop's stand point, by a set-down's ordinary choice of a place
+    /// ([`Engine::put_left`]: on a surface, clear of other things and of every body, the stand point itself kept free
+    /// for the riders who are stood there), and its course is ended. Until then it rides: nothing is written. A seat
+    /// with no run to read is put down from its own stand point at once. A thing taken off the ride meanwhile only has
+    /// its course ended. One no place fits rides on with its seat and is tried again half a minute on; one walkers would go
+    /// round is left on the seat (its put needs the walkers' maps made again, off the clock), and asked again only as
+    /// often. Each put is written as it is chosen, so the next thing's place is chosen clear of it.
+    fn left_put(&mut self, now: Micros) {
+        use replica::schedule::{F_COURSE, course::Course};
+        // After a restart: every thing on a course that is one of its parent's seats' own.
+        sim::setdown::aboard(&mut self.aboard, self.replica.tree());
+        if self.aboard.as_ref().is_none_or(BTreeMap::is_empty)
+            || now.rem_euclid(1_000_000) >= self.tick_us
+        {
+            return;
+        }
+        let riding = self.aboard.clone().unwrap_or_default();
+        let mut done = Vec::new();
+        let mut waits = Vec::new();
+        for (thing, (ride, slot, wait)) in riding {
+            if now < wait {
+                continue;
+            }
+            let tree = self.replica.tree();
+            let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
+                done.push(thing);
+                continue;
+            };
+            let on_course = n.fields().get(&F_COURSE).and_then(Course::read).is_some();
+            let ended = |audience| Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: now,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience,
+                    node: thing,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Set {
+                        node: thing,
+                        field: F_COURSE,
+                        to: Value::Map(BTreeMap::new()),
+                        by: None,
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            // Taken off the ride since (picked up, moved by a creator): only its course ends, in a part of its own.
+            if n.parent() != Some(ride) || n.slot().is_some() {
+                let mine = if on_course {
+                    vec![ended(n.audience())]
+                } else {
+                    Vec::new()
+                };
+                self.left_write(thing, mine, true, (&mut done, &mut waits));
+                continue;
+            }
+            let frame = Frame {
+                node: ride,
+                slot: Some(slot),
+            };
+            let points = |thing, slot| crate::edit_places::point_of(tree, &self.boot, thing, slot);
+            let own = sim::setdown::slot_course(tree, frame);
+            // Its seat's run was laid again (another start): it rides that, as its seat does.
+            if on_course
+                && let Some(c) = &own
+                && n.fields().get(&F_COURSE) != Some(c)
+            {
+                let mut e = ended(n.audience());
+                e.body = Body::Changes(vec![ChangeRec {
+                    change: Change::Set {
+                        node: thing,
+                        field: F_COURSE,
+                        to: c.clone(),
+                        by: None,
+                    },
+                    rest: Rest::new(),
+                }]);
+                self.left_write(thing, vec![e], false, (&mut done, &mut waits));
+                continue;
+            }
+            // Where its riders get off here, as the places have the stop (the stand point a rider is stood at, moved
+            // clear of a wall as the case may be).
+            let registered = self
+                .bodies
+                .as_ref()
+                .filter(|_| on_course)
+                .and_then(|b| b.slots.off_at(ride, slot, now));
+            let (floor, local) = match registered {
+                Some(None) => continue,
+                Some(Some(at)) => at,
+                // A seat the places hold no run of: as the tree and its entry have it; with no run to read at all,
+                // at its own stand point.
+                None => {
+                    if on_course && own.is_some() && !sim::setdown::rests(tree, frame, &points, now)
+                    {
+                        continue;
+                    }
+                    let stand = sim::setdown::way_off(tree, frame, &points, now)
+                        .or_else(|| Some(points(ride, slot)?.stand));
+                    let floor = tree
+                        .handle(ride)
+                        .and_then(|h| tree.node(h))
+                        .and_then(|r| Some((r.parent()?, r.place()?)));
+                    let (Some(stand), Some((floor, placed))) = (stand, floor) else {
+                        continue;
+                    };
+                    let Ok(local) = placed
+                        .orientation
+                        .rotate(stand)
+                        .and_then(|v| v.plus(placed.position))
+                    else {
+                        continue;
+                    };
+                    (floor, local)
+                }
+            };
+            // On the floor under it: the stand point's height is its entry's, and the ground there may be higher or
+            // lower (a station up a mountain, a ride on a slope).
+            let span = [local.x - 1, local.z - 1, local.x + 1, local.z + 1];
+            let local = sim::ground::scene::Terrain::within(tree, floor, span)
+                .ok()
+                .flatten()
+                .and_then(|t| t.height_at(local.x, local.z))
+                .map_or(local, |y| Vec3::new(local.x, y, local.z));
+            let planned = match (self.engine.as_mut(), self.bodies.as_mut()) {
+                (Some(e), Some(b)) => {
+                    let who = buildsafe::moving(b);
+                    let mut keep = crate::setdown::stood(tree, &self.boot, &who, &b.classes(), now);
+                    // The stand point itself, kept free for the riders who are stood there.
+                    if let Ok(x) = sim::ground::scene::xform_to(
+                        tree,
+                        tree.handle(floor).unwrap_or(tree.root()),
+                        tree.root(),
+                    ) && let Ok(p) = x.point(local)
+                    {
+                        keep.push((p, replica::kinds::sizes::Size::Standard));
+                    }
+                    e.put_left(tree, &mut b.town, thing, (floor, local), &keep)
+                }
+                _ => continue,
+            };
+            if left_tried_again(&planned) {
+                // No place fits here, or walkers go round it (its put needs their maps made again, off the clock): it
+                // rides on, and is tried again in half a minute (at this stop or the next), never each second: a try
+                // reads every footprint in the world.
+                if let Err(r) = &planned {
+                    eprintln!(
+                        "worldd: {} left on {} is not put down yet, by {local:?} of {}: {r}",
+                        replica::world_model::show(thing),
+                        replica::world_model::show(ride),
+                        replica::world_model::show(floor)
+                    );
+                }
+                waits.push(thing);
+                continue;
+            }
+            let Ok(p) = planned else { continue };
+            let audience = n.audience();
+            let course = n.fields().contains_key(&F_COURSE);
+            let mut effects: Vec<Effect> = Vec::new();
+            effects.extend(p.entries.into_iter().map(|(node, audience, body)| Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: now,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience,
+                    node,
+                },
+                body,
+                events: None,
+                rest: Rest::new(),
+            }));
+            if course {
+                effects.push(ended(audience));
+            }
+            // Written at once, so the next thing's place is chosen clear of this one (two left on one seat).
+            self.left_write(thing, effects, true, (&mut done, &mut waits));
+        }
+        if let Some(a) = self.aboard.as_mut() {
+            for t in waits {
+                if let Some(w) = a.get_mut(&t) {
+                    w.2 = now + 30_000_000;
+                }
+            }
+        }
+        if let Some(a) = self.aboard.as_mut() {
+            for t in done {
+                a.remove(&t);
+            }
+        }
+    }
+
+    /// #8926: writes `effects` for `thing`, left on a ride, as a part of their own. Once they are written, a `finished`
+    /// thing is no longer aboard (put down, or taken off the ride). A part the world refuses leaves it aboard, tried again
+    /// half a minute on.
+    fn left_write(
+        &mut self,
+        thing: Id,
+        effects: Vec<Effect>,
+        finished: bool,
+        (done, waits): (&mut Vec<Id>, &mut Vec<Id>),
+    ) {
+        let written = if effects.is_empty() {
+            Ok(())
+        } else {
+            self.try_own(effects)
+        };
+        match written {
+            Ok(()) if finished => done.push(thing),
+            Ok(()) => {}
+            Err(r) => {
+                eprintln!(
+                    "worldd: what {} left on a ride needs was not written: {r}",
+                    replica::world_model::show(thing)
+                );
+                waits.push(thing);
+            }
+        }
     }
 
     /// Writes the entry of open move `id`: event `event` with `{1: body, 2: how (once it ended; its name's bytes, since
@@ -8264,7 +8659,7 @@ impl Clock {
         self.parts_out(assembled, now);
         // The run's start/reservation must be published before its transfer is prepared.
         self.hold_solids(held, now);
-        for (id, mut how, mut why) in self.forms.ended() {
+        for (id, mut how, mut why) in self.forms.ended(self.replica.tree()) {
             self.role_parts.2.ended(id, how == "done", now);
             if self.next_listed(id, &mut why, &mut how) {
                 continue;
@@ -9118,7 +9513,15 @@ impl Clock {
                         body: None,
                         reflex: false,
                     };
-                    match crate::orders::accept(b, &order, follower, id, now) {
+                    match crate::orders::accept_in(
+                        b,
+                        self.replica.tree(),
+                        &order,
+                        follower,
+                        id,
+                        now,
+                        false,
+                    ) {
                         Ok(()) => {
                             self.follows.insert(a, (follower, id));
                         }
@@ -9336,7 +9739,7 @@ impl Clock {
                 body: None,
                 reflex: false,
             };
-            match crate::orders::accept_with_arrival(b, &order, walker, id, now, exact) {
+            match crate::orders::accept_in(b, self.replica.tree(), &order, walker, id, now, exact) {
                 Ok(()) => {
                     self.carry_follows.insert(
                         (a, walker),
@@ -9741,6 +10144,38 @@ impl Clock {
         }
     }
 
+    /// #8822: lockstep, once this tick's copy is published (6) and out (waited for here, as the next tick would wait
+    /// for it anyway): its re-checks sent, each pinned to that copy, and the jobs it gave the edit checker sent
+    /// ([`EditQueue::held`]), so that each of their waits for "this version or later" meets that copy only. The next
+    /// tick runs once all of them are back, so no later copy is out meanwhile. On the live clock, nothing here.
+    fn sent_at_end(&mut self) {
+        if !self.lockstep {
+            return;
+        }
+        let version = self.replica.version();
+        let copy = self.publisher.wait_for(version, PUBLISHED_WAIT);
+        for mut act in std::mem::take(&mut self.rechecks) {
+            act.recheck = Some(version);
+            act.pinned = Some(checkers::Pinned(Arc::clone(&copy)));
+            if self.acts.send(act).is_ok() {
+                self.outstanding += 1;
+            }
+        }
+        drop(copy);
+        self.send_held();
+    }
+
+    /// #8822: lockstep, the edit checker's held jobs sent ([`EditQueue::held`]): at a tick's end once its copy is out,
+    /// and between ticks, where no copy is published (a job given there, by an event the loop takes as it waits). A
+    /// job the checker's thread can no longer take is not coming back: counted back now (it was counted out as it was
+    /// held), so the loop does not wait on it.
+    fn send_held(&mut self) {
+        let lost = self.edits.as_ref().map_or(0, EditQueue::send_held);
+        for _ in 0..lost {
+            self.edit_job_back();
+        }
+    }
+
     /// Where the open time of an act taken in the tick that starts at `now` is counted from (#8614): the newest tick
     /// due by the clock, when this one runs late. A clock behind (a slow start, a held clock thread) runs its owed
     /// ticks back to back, each at its own past start: counted from there, the act's deadline was already behind the
@@ -9776,6 +10211,12 @@ impl Clock {
         self.late_said = false;
         if let Some(due) = self.late_at.remove(&n) {
             self.newest_due = Some(due);
+        }
+        // #9016: where a moving seat or thing stands, for a rise, a board or a leave, is judged by the clock, not at
+        // this tick's start when the world runs behind it (`Slots::judged`); read past it, it is this tick's `Late`.
+        if let Some(b) = self.bodies.as_mut() {
+            b.slots.set_clock(self.newest_due);
+            let _ = b.slots.counted_late();
         }
         // A restart finishes prior acceptance, never replays its action or infers physical success (#5911).
         // This follows checkpoint capture and precedes arrivals; replies use the normal tick sync.
@@ -9958,7 +10399,12 @@ impl Clock {
                         m.to_check(act.id, None);
                     }
                     act.recheck = Some(version);
-                    if self.acts.send(act).is_ok() {
+                    // #8822: in lockstep, sent once this tick's copy is out, pinned to that copy (6). Sent now, it
+                    // asks for this version or later, which the copy out may meet already or only once this tick's
+                    // is published: which one the check reads would be the threads' race.
+                    if self.lockstep {
+                        self.rechecks.push(act);
+                    } else if self.acts.send(act).is_ok() {
                         self.outstanding += 1;
                     }
                 }
@@ -9973,6 +10419,7 @@ impl Clock {
         self.wears(now);
         // 4c. Checked set-downs (#3604): committed with lookups only, or refused by name.
         self.set_downs(now);
+        self.left_put(now);
         self.helds(now);
         self.crews_parts(now);
         // #8385: the places of things this tick's commits moved, before a form or a move of this tick reads them.
@@ -10019,6 +10466,15 @@ impl Clock {
         // #8305: a wait the engine counted from past this tick's start read the clock as an act's open time does
         // (`opened`): the same `Late` input, once a tick, in a live run and its replay alike.
         if let Some(due) = self.engine.as_mut().and_then(|e| e.counted_late.take())
+            && !self.late_said
+        {
+            self.late_said = true;
+            self.inputs.push(Input::Late {
+                due: u64::try_from(due).unwrap_or(0),
+            });
+        }
+        // #9016: and so did a judgement of where a moving seat or thing stands (`Slots::judged`).
+        if let Some(due) = self.bodies.as_mut().and_then(|b| b.slots.counted_late())
             && !self.late_said
         {
             self.late_said = true;
@@ -10123,12 +10579,19 @@ impl Clock {
                     let _ = f.write_all(line.as_bytes());
                 }
             }
+            #[cfg(test)]
+            if let Some((tick, pause)) = self.hold_publish
+                && tick == n
+            {
+                thread::sleep(pause);
+            }
             self.publisher.publish(parts.clone());
             measures::FROZEN_KEPT.store(
                 self.publisher.counts().kept,
                 std::sync::atomic::Ordering::Relaxed,
             );
         }
+        self.sent_at_end();
         // 7. The answers thread appends, syncs, hands the synced tick to the view tier, then answers.
         let replies = std::mem::take(&mut self.replies);
         let bytes = inputs.as_ref().map_or(0, Vec::len) + record.as_ref().map_or(0, Vec::len);
@@ -11742,6 +12205,8 @@ pub fn start<S: Storage + 'static>(
                 // Only a world with bodies builds snapshots: in one without, a job never waits (`offered` stays 0).
                 running: (cfg.lockstep && (make.is_some() || make_built.is_some()))
                     .then(|| std::cell::Cell::new(0)),
+                held: cfg.lockstep.then(Default::default),
+                gone: std::cell::Cell::new(false),
                 waiting: std::cell::Cell::new(0),
             })
         })
@@ -11751,7 +12216,12 @@ pub fn start<S: Storage + 'static>(
         Some(_) => Some(way_searcher(events.clone()).map_err(io)?),
         None => None,
     };
-    let (acts, checked) = checkers::start(cfg.checkers, Arc::clone(&publisher), Arc::new(rules));
+    #[cfg(not(test))]
+    let hold = Duration::ZERO;
+    #[cfg(test)]
+    let hold = cfg.hold_check;
+    let (acts, checked) =
+        checkers::start_held(cfg.checkers, Arc::clone(&publisher), Arc::new(rules), hold);
     let fwd = events.clone();
     thread::Builder::new()
         .name("checked".into())
@@ -11885,6 +12355,7 @@ pub fn start<S: Storage + 'static>(
         carried_read: false,
         places_edited: BTreeSet::new(),
         ground_due: Default::default(),
+        ground_asked: BTreeSet::new(),
         bodies: None,
         moving: Vec::new(),
         walks: BTreeMap::new(),
@@ -11901,6 +12372,7 @@ pub fn start<S: Storage + 'static>(
         edits,
         editing,
         set_down: Vec::new(),
+        aboard: None,
         set_down_named: BTreeMap::new(),
         made: Vec::new(),
         held: BTreeMap::new(),
@@ -11960,6 +12432,10 @@ pub fn start<S: Storage + 'static>(
         scheduled: BTreeMap::new(),
         inputs: Vec::new(),
         outstanding: 0,
+        lockstep: cfg.lockstep,
+        rechecks: Vec::new(),
+        #[cfg(test)]
+        hold_publish: cfg.hold_publish,
         edits_out: 0,
         newest_due: None,
         late_at,
@@ -12063,6 +12539,9 @@ pub fn start<S: Storage + 'static>(
                 match made {
                     Ok(mut b) => {
                         b.closed = Arc::clone(&c.closed);
+                        // #8844: a body seated in a place its thing lists no point for is where the engine's entries
+                        // put it, as they are at each tick: a kind a creator re-places is read at once.
+                        b.runner.slot_points = c.engine.as_ref().map(Engine::slot_points);
                         let at = body_start;
                         b.begin(at);
                         // A free-running clock waits at most a tenth of a tick for each planner batch (K18b); a
@@ -12095,6 +12574,16 @@ pub fn start<S: Storage + 'static>(
                         if let Some(w) = &c.walkers {
                             w.offer_map(&b, c.replica.version(), 0);
                         }
+                        // #9074: a too-narrow answer names the world's own presets, each in the class `wear <name>`
+                        // gives (the catalogue may hold a name twice; `find` is what a wear by name finds). An empty
+                        // list says no body fits.
+                        b.set_presets(c.wear.iter().flat_map(|w| {
+                            w.catalogue.presets().filter_map(|p| {
+                                w.catalogue
+                                    .find(&p.name)
+                                    .map(|q| (p.name.clone(), q.build.size))
+                            })
+                        }));
                         c.bodies = Some(b);
                         // The activities the log holds, so their members speak in them and leave them again (E26).
                         if let (Some(e), Some(b)) = (c.engine.as_mut(), c.bodies.as_mut())
@@ -12191,6 +12680,7 @@ pub fn start<S: Storage + 'static>(
                         if !changed.is_empty() {
                             c.forms.places_again(c.replica.tree(), &changed);
                         }
+                        c.forms.places_back(false);
                     }
                     // The edit checker's thread ended: what it had is never coming back, so lockstep waits no longer.
                     Event::EditsGone => {
@@ -12204,6 +12694,7 @@ pub fn start<S: Storage + 'static>(
                         );
                         c.outstanding = c.outstanding.saturating_sub(c.edits_out);
                         c.edits_out = 0;
+                        c.forms.places_back(true);
                     }
                     Event::PlaceClassesFailed(why) => {
                         c.faults += 1;
@@ -12257,6 +12748,9 @@ pub fn start<S: Storage + 'static>(
                     while ticker.next_tick() <= to && !stop {
                         // Every check back before the tick, so the same inputs commit at the same ticks.
                         while c.outstanding > 0 {
+                            // #8822: a job an event gave the edit checker here goes now: between ticks no copy is
+                            // published.
+                            c.send_held();
                             // The edit checker waits on the bodies of a tick whose snapshot point passed unasked:
                             // built now, as they stood there (nothing has moved a body since), S10.
                             c.offer_asked();
@@ -13589,6 +14083,51 @@ mod tests {
         // No list open: nothing is kept.
         keep_taken(&mut taken, None, |_| true);
         assert!(taken.is_empty());
+    }
+
+    /// #8926: a thing left on a ride that walkers go round is not put down by the clock, and is asked again only half a
+    /// minute on, as one no place fits: each try reads every footprint in the world. Before, it was asked every second
+    /// its seat stood at a stop. Only a put written now does not wait.
+    #[test]
+    fn i8926_a_thing_left_on_a_ride_that_walkers_go_round_is_tried_again_only_half_a_minute_on() {
+        let id = Id::new(LINEAGE, 1).unwrap();
+        let planned = |walk| {
+            Ok(sim::setdown::SetDown {
+                chosen: sim::setdown::Chosen {
+                    thing: id,
+                    parent: id,
+                    pose: Pose {
+                        frame: Frame {
+                            node: id,
+                            slot: None,
+                        },
+                        position: Vec3::ZERO,
+                        orientation: Quat::IDENTITY,
+                        support: Support::None,
+                    },
+                    surface: id,
+                    ring: 0,
+                    k: 0,
+                },
+                entries: Vec::new(),
+                hand_off: None,
+                walk,
+                outline: Vec::new(),
+                rest: None,
+            })
+        };
+        assert!(
+            left_tried_again(&planned(true)),
+            "one walkers go round waits"
+        );
+        assert!(
+            left_tried_again(&Err(Refusal {
+                name: "setdown.no-room",
+                detail: String::new(),
+            })),
+            "one no place fits waits"
+        );
+        assert!(!left_tried_again(&planned(false)), "one put now does not");
     }
 
     #[test]
@@ -15081,6 +15620,54 @@ mod tests {
         assert!(first == second, "the same inputs write the same log");
     }
 
+    /// #8822: one Soul's two toggles of its one thing, taken at ticks 1 and 2, in lockstep with one checker thread;
+    /// the second is taken at the tick the first commits, which tick 2's copy (6) holds and tick 1's does not. The
+    /// checker thread is held back `check` before it takes a copy, and the clock `publish` before it publishes tick 2's
+    /// copy (each a planted pause, as a busy machine's). Run to tick 8; the log.
+    fn toggled_twice(check: Duration, publish: Duration) -> Vec<u8> {
+        let w = toggles::World::build(1, 1, 0);
+        let (body, thing) = w.pairs[0];
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.lockstep = true;
+        cfg.checkers = 1;
+        cfg.hold_publish = Some((2, publish));
+        cfg.hold_check = check;
+        let store = Held::new(Vec::new());
+        let world = start(w.replica, toggles::rules(), store.clone(), cfg).unwrap();
+        let mut answers = Vec::new();
+        for (tick, sequence) in [(1, 1), (2, 2)] {
+            let (reply, rx) = channel();
+            let bytes = encode(&toggle(body, thing, sequence, i64::MAX).to_value()).unwrap();
+            world
+                .events
+                .send(Event::ArrivalAt { tick, bytes, reply })
+                .unwrap();
+            answers.push(rx);
+        }
+        let (done, ran) = channel();
+        world.events.send(Event::RunTo { tick: 8, done }).unwrap();
+        ran.recv_timeout(Duration::from_secs(30)).unwrap();
+        let done: Vec<_> = answers.iter().map(|rx| read(&answer(rx))).collect();
+        assert!(done.iter().all(|d| d.0 == 1), "both toggles are done");
+        world.stop();
+        store.bytes()
+    }
+
+    /// #8822: in lockstep, which copy a check reads follows from the inputs alone. The second toggle, taken at tick 2,
+    /// is checked on the copy out as tick 2 began (tick 1's), whether the checker thread takes it before tick 2's copy
+    /// is out or after: the same inputs write the same log. Before, a thread held back took tick 2's copy (the first
+    /// toggle done) and the act committed at tick 3; a quick one took tick 1's, was re-checked, and committed later.
+    #[test]
+    fn i8822_a_check_held_back_past_its_ticks_copy_writes_the_same_log() {
+        let held_back = toggled_twice(Duration::from_millis(300), Duration::ZERO);
+        let quick = toggled_twice(Duration::ZERO, Duration::from_millis(300));
+        assert!(
+            !recover(&held_back).unwrap().records.is_empty(),
+            "the log holds what the toggles did"
+        );
+        assert!(held_back == quick, "the same inputs write the same log");
+    }
+
     /// #8670's world: a room, no bodies, a creator, and that creator's place of one thing in the room. Ticks of 50 ms.
     fn late_check_world(creator: Id) -> (Replica, Config, Intent) {
         use replica::edit::wire::{VERB, parameters};
@@ -16153,6 +16740,8 @@ mod tests {
             walkers,
             offered: std::cell::Cell::new(0),
             running: Some(std::cell::Cell::new(5)),
+            held: None,
+            gone: std::cell::Cell::new(false),
             waiting: std::cell::Cell::new(EDITS_WAITING_MOST),
         };
         // #8788: a full line is empty once the checker's thread is gone.
@@ -18227,6 +18816,7 @@ mod commit_verdict_tests {
             at: who[0].pose.position,
             thing: None,
             slot: None,
+            place_unknown: false,
         }];
         assert!(
             !set_down_on_the_clock(&in_the_way),

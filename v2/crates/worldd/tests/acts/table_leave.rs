@@ -19,6 +19,15 @@ pub(super) fn table_at() -> Vec3 {
     Vec3::new(sofa_at().x, 0, sofa_at().z + 4_000_000)
 }
 
+/// #8934: a second card table of the same kind, 4 m west of the first ([`Game::two_tables`]).
+pub(super) fn second_table() -> Id {
+    id(760)
+}
+
+pub(super) fn second_at() -> Vec3 {
+    Vec3::new(table_at().x - 4_000_000, 0, table_at().z)
+}
+
 /// Where each player starts, 2.5 m off the table.
 pub(super) fn start_of(k: usize) -> Vec3 {
     let t = table_at();
@@ -68,10 +77,45 @@ pub(super) struct Game {
     store: Mem,
     seq: [u64; 3],
     t: i64,
+    /// Where each player stands as built, and whether the world has the closed locker ([`Game::standing`]).
+    starts: [Vec3; 3],
+    locker: bool,
+    /// #8934: whether the world has a second table ([`Game::two_tables`]).
+    second: bool,
 }
 
-/// The table's world on `store`'s log, from `initial`.
-fn opened(initial: &Replica, store: &Mem) -> answers::World {
+/// #8941: a closed container whose owners alone see into it ([`Game::standing`]).
+pub(super) const LOCKER: &str = "test:locker";
+static OWNERS: [usize; 3] = [0, 1, 2];
+/// The closed node of a [`Shut`] world and the players who own it, if any.
+type Closing = Option<(Id, &'static [usize])>;
+
+/// #8941: what of [`Game::standing`]'s world is a closed container ([`LOCKER`]), and which players own it (see into it).
+#[derive(Clone, Copy)]
+pub(super) enum Shut {
+    /// Nothing.
+    Open,
+    /// The open ground and all on it but the table are in a locker player `k` owns: the others may not see it, so it
+    /// and any other are kept from each other.
+    GroundIn(usize),
+    /// The ground itself is a locker those players own; the table stands outside it.
+    GroundIs(&'static [usize]),
+    /// The sofa itself is a locker player `k` owns, on the open ground.
+    SofaIs(usize),
+}
+pub(super) fn locker() -> Id {
+    id(750)
+}
+
+/// The table's world on `store`'s log, from `initial`, its players standing at `starts` as built, with the closed
+/// locker's entry when `locker`.
+fn opened(
+    initial: &Replica,
+    store: &Mem,
+    starts: [Vec3; 3],
+    locker: bool,
+    second: bool,
+) -> answers::World {
     const TABLE: &str = include_str!("../../../../../content/kinds/games/card_table.json");
     const HAND: &str = include_str!("../../../../../content/kinds/games/table_hand.json");
     let at = table_at();
@@ -99,6 +143,17 @@ fn opened(initial: &Replica, store: &Mem) -> answers::World {
     }
     // The table's `create` names the hand by its full name; all else in an entry names a kind plainly.
     rules.push((hand, held));
+    if locker {
+        rules.push((
+            LOCKER.to_owned(),
+            parse(
+                r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
+                  "closed": { "audience": { "rule": "owner" }, "fields": [] },
+                  "geometry": { "bounds_mm": [1600, 1800, 1000] } }"#,
+            )
+            .unwrap(),
+        ));
+    }
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
@@ -108,27 +163,29 @@ fn opened(initial: &Replica, store: &Mem) -> answers::World {
             slot: None,
         };
         let mut placed = Vec::new();
-        for k in 0..3 {
-            placed.push(town.surfaces[&ground].place(
-                member(k),
-                frame,
-                start_of(k),
-                Quat::IDENTITY,
-            )?);
+        for (k, at) in starts.into_iter().enumerate() {
+            placed.push(town.surfaces[&ground].place(member(k), frame, at, Quat::IDENTITY)?);
         }
         let mut b = Bodies::new(town, 50_000)?;
         for p in placed {
             b.add_body(humanoid(), p)?;
         }
-        // The table's four seats (north, east, south, west: slots 1 to 4), as a served world registers them.
-        for (slot, dx, dz) in [
-            (1, 0, -620_000),
-            (2, 620_000, 0),
-            (3, 0, 620_000),
-            (4, -620_000, 0),
-        ] {
+        // The table's four seats (north, east, south, west: slots 1 to 4), as a served world registers them; the second
+        // table's too, when there is one.
+        let tables = [(wheel(), at), (second_table(), second_at())];
+        for ((thing, at), (slot, dx, dz)) in
+            tables[..if second { 2 } else { 1 }].iter().flat_map(|t| {
+                [
+                    (1, 0, -620_000),
+                    (2, 620_000, 0),
+                    (3, 0, 620_000),
+                    (4, -620_000, 0),
+                ]
+                .map(|s| (*t, s))
+            })
+        {
             b.add_place(sim::slots::PlaceAt {
-                thing: wheel(),
+                thing,
                 place: replica::moves::Place {
                     slot,
                     height: 460_000,
@@ -183,17 +240,93 @@ impl Game {
 
     /// [`Game::empty`], the table's fields as built `fields` (none: its defaults).
     pub(super) fn holding(private_top: bool, fields: BTreeMap<u64, Value>) -> Game {
+        Game::built(
+            private_top,
+            fields,
+            [start_of(0), start_of(1), start_of(2)],
+            Shut::Open,
+            false,
+        )
+    }
+
+    /// #8934: [`Game::holding`] with a second table of the kind, as built (a full pack), 4 m west ([`second_table`]).
+    pub(super) fn two_tables(fields: BTreeMap<u64, Value>) -> Game {
+        Game::built(
+            false,
+            fields,
+            [start_of(0), start_of(1), start_of(2)],
+            Shut::Open,
+            true,
+        )
+    }
+
+    /// #8941: the table with nobody at it, each player standing at `starts` as built, and what is closed ([`Shut`]).
+    pub(super) fn standing(starts: [Vec3; 3], shut: Shut) -> Game {
+        Game::built(false, BTreeMap::new(), starts, shut, false)
+    }
+
+    fn built(
+        private_top: bool,
+        fields: BTreeMap<u64, Value>,
+        starts: [Vec3; 3],
+        shut: Shut,
+        second: bool,
+    ) -> Game {
         let at = table_at();
         let g = ground();
-        let mut built = vec![
-            create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
-            create(wheel(), WHEEL, g, at),
-        ];
-        if let Change::Create { fields: f, .. } = &mut built[1].1 {
+        // The closed node and who owns it (an owner link each).
+        let (mut built, closed): (Vec<(Id, Change)>, Closing) = match shut {
+            Shut::Open => (vec![create(g, OPEN_GROUND, zone_place(), Vec3::ZERO)], None),
+            Shut::GroundIn(k) => (
+                vec![
+                    create(locker(), LOCKER, zone_place(), Vec3::ZERO),
+                    create(g, OPEN_GROUND, locker(), Vec3::ZERO),
+                ],
+                Some((locker(), &OWNERS[k..=k])),
+            ),
+            Shut::GroundIs(ks) => (
+                vec![create(g, LOCKER, zone_place(), Vec3::ZERO)],
+                Some((g, ks)),
+            ),
+            Shut::SofaIs(k) => (
+                vec![
+                    create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
+                    create(sofa(), LOCKER, g, sofa_at()),
+                ],
+                Some((sofa(), &OWNERS[k..=k])),
+            ),
+        };
+        // A table in a closed container takes nobody (`place-out-of-sight`): with the ground closed it stands outside
+        // it, on the zone's place over the ground (both at the origin, so at the same point).
+        let on = match shut {
+            Shut::GroundIn(_) | Shut::GroundIs(_) => zone_place(),
+            Shut::Open | Shut::SofaIs(_) => g,
+        };
+        built.push(create(wheel(), WHEEL, on, at));
+        if let Some((_, Change::Create { fields: f, .. })) = built.last_mut() {
             *f = fields;
         }
-        for k in 0..3 {
-            built.push(create(member(k), WALKER, g, start_of(k)));
+        if second {
+            built.push(create(second_table(), WHEEL, on, second_at()));
+        }
+        for (k, at) in starts.into_iter().enumerate() {
+            built.push(create(member(k), WALKER, g, at));
+        }
+        for (n, (node, k)) in closed
+            .iter()
+            .flat_map(|(node, ks)| ks.iter().map(move |k| (*node, *k)))
+            .enumerate()
+        {
+            built.push((
+                node,
+                Change::Link {
+                    link: id(751 + n as u64),
+                    ty: name(replica::audience::OWNS),
+                    ends: [member(k), node],
+                    owner: replica::world_model::End::Second,
+                    audience: Audience::Everyone,
+                },
+            ));
         }
         // A cup on the ground, off the table.
         built.push(create(
@@ -208,11 +341,14 @@ impl Game {
         }
         let store = Mem::with(Vec::new());
         Game {
-            world: opened(&initial, &store),
+            world: opened(&initial, &store, starts, closed.is_some(), second),
             initial,
             store,
             seq: [0; 3],
             t: 0,
+            starts,
+            locker: closed.is_some(),
+            second,
         }
     }
 
@@ -220,11 +356,20 @@ impl Game {
     pub(super) fn reopen(self) -> Game {
         self.world.stop();
         Game {
-            world: opened(&self.initial, &self.store),
+            world: opened(
+                &self.initial,
+                &self.store,
+                self.starts,
+                self.locker,
+                self.second,
+            ),
             initial: self.initial,
             store: self.store,
             seq: self.seq,
             t: self.t + 5,
+            starts: self.starts,
+            locker: self.locker,
+            second: self.second,
         }
     }
 
@@ -308,6 +453,56 @@ impl Game {
         out
     }
 
+    /// #9020: player `k` queues for `thing` to `act` (a standing order, `souls:queue`), arriving at the next tick and
+    /// ending `secs` s of world time after it, the world then run `ticks` on: its answers. Its expiry is in world time
+    /// (a lockstep world's starts at 0, 50 ms a tick): [`Game::all`]'s, 60 s past the machine's clock, is further off
+    /// than an order may run (`order-expiry-too-long`).
+    pub(super) fn queue(
+        &mut self,
+        k: usize,
+        thing: Id,
+        act: &str,
+        secs: i64,
+        ticks: i64,
+    ) -> Vec<Result<Vec<u64>, String>> {
+        self.seq[k] += 1;
+        let i = Intent {
+            actor: Actor::Soul(member(k)),
+            verb: name("souls:queue"),
+            target: Some(Target::Node(thing)),
+            parameters: BTreeMap::from([(1, Value::Text(name(act)))]),
+            sequence: self.seq[k],
+            basis: Version {
+                lineage: LINEAGE,
+                zone: Id::new(LINEAGE, 0).unwrap(),
+                epoch: 1,
+                sequence: 0,
+            }
+            .to_value(),
+            expiry: (self.t + 1) * 50_000 + secs * 1_000_000,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.world
+            .events
+            .send(answers::Event::ArrivalAt {
+                tick: self.t + 1,
+                bytes: encode(&i.to_value()).unwrap(),
+                reply: tx,
+            })
+            .unwrap();
+        self.t += ticks;
+        let _ = ran(&self.world, self.t);
+        rx.try_iter()
+            .filter(|f| answers::progress_of(f).is_none())
+            .map(|f| answer_in(&f).1)
+            .collect()
+    }
+
     /// `first` arriving at the next tick and `then` `gap` ticks after it, the world then run `ticks` on: each one's
     /// final answer, with who it answers, in the order they were answered.
     pub(super) fn one_then(
@@ -368,6 +563,25 @@ impl Game {
                     if ev.name.as_str() == name {
                         out.push((e.envelope.node, ev.fields.clone(), e.envelope.sequence));
                     }
+                }
+            }
+        }
+        out
+    }
+
+    /// #9055: who each entry carrying an event named `name` is for, with the node it is written on, in log order.
+    pub(super) fn audiences(&self, name: &str) -> Vec<(Id, Audience)> {
+        let mut out = Vec::new();
+        for rec in recover(&self.store.0.lock().unwrap().bytes)
+            .unwrap()
+            .records
+        {
+            if sim::recorder::is_input(&rec) {
+                continue;
+            }
+            for e in Part::read(&rec).unwrap().effects {
+                if e.events.iter().flatten().any(|ev| ev.name.as_str() == name) {
+                    out.push((e.envelope.node, e.envelope.audience));
                 }
             }
         }

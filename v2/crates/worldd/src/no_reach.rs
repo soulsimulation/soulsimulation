@@ -15,6 +15,8 @@
 //!   construction: this one reads that one. A god's edit that changes which things no class can take is told to the
 //!   clock by the edit checker, which judged it ([`crate::answers`] `Event::PlacesNoneTake`), and the acts' listing of
 //!   those things is made again ([`NoReach::thing_places`]); the served file stays as the start wrote it.
+//!   Until that judgement is back, a thing it was sent for is not refused on its listing (which may be stale: its ground
+//!   changed) but told `place-judging`, to ask again in a moment (#9046, `crate::acts::Acts::places_sent`).
 //! - **For a standard body.** The fact is judged on the standard class's ground and reach: a body of another class
 //!   (a smaller one stands closer to a solid, a larger one reaches further) is never refused by it.
 //! - **The reasons.** `no-place-to-stand`: no place a standard body may stand lies within the form's reach of the
@@ -85,7 +87,12 @@ impl NoReach {
         while let Some(h) = next.pop() {
             next.extend(tree.children(h).unwrap_or(&[]).iter().copied());
             let Some(n) = tree.node(h) else { continue };
-            if n.fields().contains_key(&replica::schedule::F_COURSE) {
+            // On a course that reads (one ended, #8926, is a thing standing where it was put).
+            let course = n.fields().get(&replica::schedule::F_COURSE);
+            if course
+                .and_then(replica::schedule::course::Course::read)
+                .is_some()
+            {
                 continue;
             }
             let name = import_eden::entry_name(n.kind().as_str(), n.fields());
@@ -295,7 +302,7 @@ impl NoReach {
 }
 
 /// An id as a client names it: its scope in hex and its counter.
-fn id_text(id: Id) -> String {
+pub(crate) fn id_text(id: Id) -> String {
     format!(
         "{}-{}",
         replica::encode::to_hex(&id.scope().0),

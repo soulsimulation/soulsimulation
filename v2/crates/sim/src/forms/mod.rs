@@ -875,6 +875,9 @@ pub struct InWay {
     pub tell: bool,
     /// When this was found, world time µs.
     pub at: Micros,
+    /// Where the waiter's line ends (#8941, [`crate::slots::Slots::way_to`]): the floor the place is reached from and
+    /// the place's point in that floor's frame, µm. Its Soul steps off that line. None when the place is not known.
+    pub to: Option<(Id, Vec3)>,
 }
 /// A round's legs (#7374) that the world's mover stopped (`skills::round`): its refusal names what is in the way.
 pub const ROUND_BLOCKED: &str = "round-blocked";
@@ -966,6 +969,9 @@ pub struct Forms {
     still_told: BTreeMap<RunId, BTreeSet<Id>>,
     /// Each wait on a still body begun since the caller last took them (#8853), for the host to tell that body's Soul.
     pub in_way: Vec<InWay>,
+    /// #8941: the body each sit refused at its wait's bound names (`place-way-taken`), for the host to say as "somebody"
+    /// to one it is kept from ([`Forms::ended`] carries the words); taken with the ending.
+    pub way_named: BTreeMap<RunId, Id>,
     /// Runs whose rise waits on a way out of a standing place (#7472), named once in [`Forms::waits`], each with when its
     /// wait ends (#7973, [`WAY_OUT_WAIT`]), the words it was named by, and whether its effects were written early.
     blocked: BTreeMap<RunId, (Micros, String, bool)>,
@@ -2349,13 +2355,24 @@ impl Forms {
             (true, _) => slots_taken(node, &steps, &effects, long.is_some()),
             (false, _) => Vec::new(),
         };
-        let reserved = |thing: Id, holder: Id| Refusal {
+        // #8941: a run that waits on a still body in its way holds its thing at most to that wait's end
+        // ([`WAY_WAIT`]); the words say for how many seconds more, at most.
+        let reserved = |thing: Id, (holder, end): (Id, Option<Micros>)| Refusal {
             name: "thing-reserved",
-            detail: format!(
-                "{} is held by {}; next: wait until it is free, then ask again",
-                show(thing),
-                show(holder)
-            ),
+            detail: match end {
+                Some(end) => format!(
+                    "{} is held by {} for at most {} s more, while its sit waits on a body in its way; next: ask \
+                     again then, or once it is free",
+                    show(thing),
+                    show(holder),
+                    (end.saturating_sub(now).max(0) + 999_999) / 1_000_000
+                ),
+                None => format!(
+                    "{} is held by {}; next: wait until it is free, then ask again",
+                    show(thing),
+                    show(holder)
+                ),
+            },
         };
         // The body's own run, which this act preempts, holds nothing against it.
         let whole_holder = |forms: &Forms, thing: Id| {
@@ -2363,15 +2380,17 @@ impl Forms {
                 .reserved
                 .get(&thing)
                 .or_else(|| forms.pending_holder(thing))
-                .and_then(|r| forms.runs.get(r))
-                .map(|fr| fr.body)
-                .filter(|h| *h != body)
+                .and_then(|r| {
+                    let fr = forms.runs.get(r)?;
+                    Some((fr.body, forms.still_way.get(r).map(|(end, _)| *end)))
+                })
+                .filter(|(h, _)| *h != body)
         };
         if reserves
             && !leaves
             && taken.is_empty()
-            && let Some(holder) =
-                whole_holder(self, node).or_else(|| self.other_seat_holder(node, body))
+            && let Some(holder) = whole_holder(self, node)
+                .or_else(|| self.other_seat_holder(node, body).map(|h| (h, None)))
         {
             return Err(reserved(node, holder));
         }
@@ -2886,9 +2905,9 @@ impl Forms {
             return Ok(());
         };
         let id = fr.intent.id;
-        let hands: Vec<u64> = controller
+        let hands = controller
             .claims(fr.body)
-            .map(|b| hands(b.family()).iter().map(|h| h.slot).collect())
+            .map(|b| hands(b.family()))
             .unwrap_or_default();
         let reserved = self.in_use_but(Some(run));
         // #8725: the things whose places bodies use, none taken or put from under its body.
@@ -3415,6 +3434,10 @@ impl Forms {
                     {
                         self.still_way.remove(&run);
                         self.still_told.remove(&run);
+                        if let Some((by, _)) = places.slots.way_body(w.controller, body, node, slot)
+                        {
+                            self.way_named.insert(run, by);
+                        }
                         let r = Refusal {
                             name: "place-way-taken",
                             detail: r.detail,
@@ -3464,6 +3487,7 @@ impl Forms {
                                 first: begun.is_none(),
                                 tell: self.still_told.entry(run).or_default().insert(by),
                                 at: now,
+                                to: places.slots.way_to(node, slot),
                             });
                             self.waits.push((
                                 run,
