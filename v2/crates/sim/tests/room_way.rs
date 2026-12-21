@@ -3,7 +3,7 @@
 
 use replica::rules::json::parse;
 use sim::activity::carry::room::{
-    Ask, BUDGET, Search, Standing, Stop, led, room_way, stopped_by, walk_clear,
+    Ask, BUDGET, Search, Standing, Stop, led, room_way, sets_off, stopped_by, walk_clear,
 };
 use sim::activity::carry::turn::Ends;
 use sim::activity::carry::{Fixed, Load, Quad, way};
@@ -368,4 +368,35 @@ fn a_way_round_a_post_a_bay_and_a_row_is_found() {
             "{name}: the same in one go"
         );
     }
+}
+
+/// A body that holds something stands 60 mm further from the load's walk than a step asks. The back carrier trails its
+/// place while a crew turns, so before it sets off the crew asks for more, and the way it finds keeps that.
+#[test]
+fn a_crew_sets_off_with_room_to_spare_from_a_body_that_stands() {
+    let joist = load("two_by_four.json");
+    let mut ask = ask(
+        joist,
+        (
+            ends([1_500, 0], [-1_500, 0]),
+            ends([1_500, 5_000], [-1_500, 5_000]),
+        ),
+    );
+    ask.span = 3_000 * MM;
+    let stands = |x: i64| Standing {
+        at: [x * MM, 2_500 * MM],
+        load: 280 * MM,
+        carrier: 560 * MM,
+    };
+    let fixed = Fixed::new(Vec::new());
+    // A carrier passes 620 mm from it.
+    ask.standing = vec![stands(2_120)];
+    assert!(walk_clear(&ask, &fixed));
+    assert!(!sets_off(&ask, &fixed));
+    let way = room_way(&ask, &fixed, BUDGET).unwrap();
+    assert!(way.len() > 2, "{way:?}");
+    // 700 mm is room enough.
+    ask.standing = vec![stands(2_200)];
+    assert!(sets_off(&ask, &fixed));
+    assert_eq!(room_way(&ask, &fixed, BUDGET), Ok(vec![ask.from, ask.to]));
 }

@@ -81,8 +81,8 @@ fn said(what: &'static str, crew: Id, at: (Vec3, Vec3), n: &Next) {
 const TRIES: u32 = 3;
 /// How far the back of a crew may be from its place at a pose for the crew to stand at it, µm.
 const BACK_NEAR: i64 = 3 * AT_SPOT;
-/// The same at the last pose, before the crew has turned there: a part is set in at its own heading, and a back that far
-/// aside is a crew askew, µm.
+/// How far a crew may be from its last pose, its back from its place behind the front and its front from its point, before
+/// it turns and goes there once more, µm: a part is set in from the very spot that was worked out for it.
 const SQUARE: i64 = 10_000;
 
 /// A crew's way to be searched off the clock: asked by crew `crew` as its `number`th question of the engine.
@@ -117,8 +117,9 @@ pub(super) struct Errand {
 enum State {
     /// The way thread has question `number`.
     Asked(u64),
-    /// Walking the way: its poses, the next to go to, and whether the crew has turned where it stands for that one.
-    Walking(Vec<Ends>, usize, bool),
+    /// Walking the way: its poses, the next to go to, and what the crew has done to stand square at the last one: turned
+    /// there, and gone onto its very point.
+    Walking(Vec<Ends>, usize, [bool; 2]),
     /// Proven that there is none, with what the search read.
     Blocked(Stated, Option<Vec3>, Read),
     /// Nothing asked: walked to its end, or the search gave up.
@@ -185,7 +186,7 @@ impl Engine {
             return;
         }
         r.state = match way {
-            Ok(poses) => State::Walking(poses, 1, false),
+            Ok(poses) => State::Walking(poses, 1, [false; 2]),
             Err(why) => {
                 let stood = match why.tested {
                     Some(Tested::Body(who)) => r.read.2.iter().find(|s| s.0 == who),
@@ -375,6 +376,12 @@ impl Engine {
             return Next::Free;
         }
         let ends: Ends = ([at.0.x, at.0.z], [at.1.x, at.1.z]);
+        let near = |a, b, by| sim::reach::flat(a, b) <= by;
+        // By its heading: where the back stands from the front.
+        let square = |a: &Ends, b: &Ends| {
+            let back = |e: &Ends| [e.1[0] - e.0[0], e.1[1] - e.0[1]];
+            near(back(a), back(b), SQUARE)
+        };
         let to = match &mut r.state {
             State::Asked(_) => return Next::Wait,
             State::Free => return Next::Free,
@@ -388,17 +395,18 @@ impl Engine {
                 self.route_over(crew);
                 return Next::Free;
             }
-            State::Walking(poses, next, turned) => {
-                let near = |a, b, by| sim::reach::flat(a, b) <= by;
+            State::Walking(poses, next, done) => {
                 while let Some(e) = poses.get(*next) {
-                    let aside = match *next + 1 == poses.len() && !*turned {
-                        true => SQUARE,
-                        false => BACK_NEAR,
-                    };
-                    if !near(e.0, ends.0, AT_SPOT) || !near(e.1, ends.1, aside) {
+                    let [turned, gone] = *done;
+                    let last = *next + 1 == poses.len();
+                    let (askew, beside) = (!square(e, &ends), !near(e.0, ends.0, SQUARE));
+                    if !near(e.0, ends.0, AT_SPOT)
+                        || !near(e.1, ends.1, BACK_NEAR)
+                        || last && (askew && !turned || beside && !gone)
+                    {
                         break;
                     }
-                    (*next, *turned) = (*next + 1, false);
+                    (*next, *done) = (*next + 1, [false; 2]);
                 }
                 match poses.get(*next) {
                     Some(e) => *e,
@@ -416,16 +424,31 @@ impl Engine {
                 .crew_ask(tree, c, crew, at, to)
                 .is_some_and(|(ask, fixed, _)| room::walk_clear(&ask, &fixed));
         let h = [to.0[0] - to.1[0], to.0[1] - to.1[1]];
-        match sim::activity::carry::yaw_toward(h) {
-            Ok(_) if clear && sim::reach::flat(to.0, ends.0) <= AT_SPOT => {
-                if let Some(State::Walking(.., turned)) =
-                    self.routes.get_mut(&crew).map(|r| &mut r.state)
-                {
-                    *turned = true;
-                }
+        let Ok(face) = sim::activity::carry::yaw_toward(h) else {
+            self.route_over(crew);
+            return Next::Free;
+        };
+        let go = Next::Go(Vec3::new(to.0[0], at.0.y, to.0[1]), face);
+        let done = match self.routes.get_mut(&crew).map(|r| &mut r.state) {
+            Some(State::Walking(.., done)) if clear => done,
+            _ => {
+                self.route_over(crew);
+                return Next::Free;
+            }
+        };
+        if !near(to.0, ends.0, AT_SPOT) {
+            return go;
+        }
+        // It is there: it turns once, then goes onto the very point once.
+        match done {
+            [false, _] if !square(&to, &ends) => {
+                done[0] = true;
                 Next::Turn(h)
             }
-            Ok(face) if clear => Next::Go(Vec3::new(to.0[0], at.0.y, to.0[1]), face),
+            [_, false] => {
+                done[1] = true;
+                go
+            }
             _ => {
                 self.route_over(crew);
                 Next::Free
@@ -486,7 +509,7 @@ impl Engine {
         let Some((ask, fixed, read)) = self.crew_ask(tree, c, crew, at, (front, back)) else {
             return go;
         };
-        if room::walk_clear(&ask, &fixed) {
+        if room::sets_off(&ask, &fixed) {
             return go;
         }
         let was = self.routes.get(&crew).filter(|r| r.errand == errand);
@@ -696,6 +719,12 @@ mod tests {
                 Vec3::new(pose.1[0], 0, pose.1[1] - 30_000),
             );
         }
+        // At the last it goes onto the very point, once.
+        let end = poses[poses.len() - 1].0;
+        let Next::Go(p, _) = e.on_route(&tree, &c, crew, errand, at) else {
+            panic!("30 mm short");
+        };
+        assert_eq!([p.x, p.z], end);
         assert!(matches!(
             e.on_route(&tree, &c, crew, errand, at),
             Next::Free
@@ -703,8 +732,8 @@ mod tests {
         assert!(e.routes_asked().is_empty());
     }
 
-    /// A crew that stands at the last pose askew turns there once before its part is put; where the turn leaves it, it
-    /// goes on.
+    /// A crew that stands at the last pose askew turns there once and goes onto the point its turn left, before its part
+    /// is put.
     #[test]
     fn a_crew_askew_at_the_end_of_its_way_turns_once() {
         let (mut e, tree, c, crew, errand) = crew(&[[600_000, 2_500_000]]);
@@ -712,18 +741,22 @@ mod tests {
         let asked = e.routes_asked();
         let end = asked[0].ask.to;
         e.route_back(&tree, &asked[0], Ok(vec![asked[0].ask.from, end]));
-        let at = |aside: i64| {
+        let at = |front: i64, back: i64| {
             (
-                Vec3::new(end.0[0], 0, end.0[1]),
-                Vec3::new(end.1[0], 0, end.1[1] + aside),
+                Vec3::new(end.0[0], 0, end.0[1] + front),
+                Vec3::new(end.1[0], 0, end.1[1] + back),
             )
         };
-        let Next::Turn(h) = e.on_route(&tree, &c, crew, errand, at(80_000)) else {
+        let Next::Turn(h) = e.on_route(&tree, &c, crew, errand, at(0, 80_000)) else {
             panic!("askew");
         };
         assert_eq!(h, [end.0[0] - end.1[0], end.0[1] - end.1[1]]);
+        let Next::Go(p, _) = e.on_route(&tree, &c, crew, errand, at(20_000, 40_000)) else {
+            panic!("beside its point");
+        };
+        assert_eq!([p.x, p.z], end.0);
         assert!(matches!(
-            e.on_route(&tree, &c, crew, errand, at(20_000)),
+            e.on_route(&tree, &c, crew, errand, at(0, 20_000)),
             Next::Free
         ));
     }
