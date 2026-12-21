@@ -79,6 +79,17 @@ async fn i8776_a_carrier_whose_place_is_taken_ends_its_follow_and_takes_the_plac
             break e.clone();
         }
         let now = stood(&dir);
+        if t0.elapsed() >= Duration::from_secs(10) {
+            let track = track_of(&dir, bb);
+            let last: Vec<_> = track[track.len().saturating_sub(12)..]
+                .iter()
+                .map(|p| (p.x / 1000, p.z / 1000))
+                .collect();
+            println!(
+                "#8776: the back carrier's last rows (mm): {last:?}; its place {:?}",
+                (taken.x / 1000, taken.z / 1000)
+            );
+        }
         assert!(
             t0.elapsed() < Duration::from_secs(10),
             "the back carrier's follow has not ended 10 s after the front arrived: {:.0} mm from its place, \

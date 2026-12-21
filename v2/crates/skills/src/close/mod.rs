@@ -442,9 +442,9 @@ pub struct Follow {
     swing: Option<([i64; 2], Micros)>,
     /// With `at`: the place at the last step, and when, for its pace.
     place: Option<(Vec3, Micros)>,
-    /// With `at` (#8776): where the body stood at its last step, when, and the speed it asked for; and the ticks in a
-    /// row it has made less than a quarter of that way while its leader stood.
-    asked: Option<(Vec3, Micros, i64)>,
+    /// With `at` (#8776): how far the body was from its place at its last step, when, and the speed it asked for; and
+    /// the ticks in a row it has come less than a quarter of that way nearer its place while its leader stood.
+    asked: Option<(i64, Micros, i64)>,
     short: u32,
 }
 
@@ -572,16 +572,16 @@ impl Follow {
         if self.lost(host, gap > LET_GO) {
             return Progress::Failed(name(LOST_PLACE));
         }
-        // #8776: its leader standing, a follower that makes less than a quarter of the way it asks for toward its place
-        // for [`STALL_END`] ticks (3 s, a walk's stall watch) cannot arrive: something stands in its way or on its place,
-        // and nothing moves it aside. It stops where it stands and ends by name ([`NO_WAY`]), as a walk does, never
-        // creeping on.
+        // #8776: its leader standing (slower than [`THERE`] a second), a follower that comes less than a quarter of the
+        // way it asks for nearer its place for [`STALL_END`] ticks (3 s, a walk's stall watch) cannot arrive: something
+        // stands in its way or on its place, and nothing moves it aside. Stepping aside round a body counts no more than
+        // standing. It stops where it stands and ends by name ([`NO_WAY`]), as a walk does, never creeping on.
         if let Some((was, at, speed)) = self.asked
             && speed > 0
             && now > at
         {
             let asked = i128::from(speed) * i128::from(now - at) / i128::from(MICROS_PER_SECOND);
-            let short = pace == 0 && gap > THERE && i128::from(apart(was, me)) * 4 < asked;
+            let short = pace < THERE && gap > THERE && i128::from(was - gap) * 4 < asked;
             self.short = if short { self.short + 1 } else { 0 };
         }
         if self.short >= STALL_END {
@@ -617,7 +617,7 @@ impl Follow {
                         (square <= i128::from(FAST).pow(2)).then_some(Vec3::new(x, 0, z))
                     });
                 if let Some(v) = velocity {
-                    self.asked = Some((me, now, apart(Vec3::ZERO, v)));
+                    self.asked = Some((gap, now, apart(Vec3::ZERO, v)));
                     go(host, v);
                     return Progress::Going;
                 }
@@ -632,7 +632,7 @@ impl Follow {
         } else {
             (pace + gap * 2 / 3).clamp(0, pace.clamp(FAST, FASTEST))
         };
-        self.asked = Some((me, now, speed));
+        self.asked = Some((gap, now, speed));
         go(host, along(place.x - me.x, place.z - me.z, speed));
         Progress::Going
     }

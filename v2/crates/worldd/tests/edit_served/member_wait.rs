@@ -922,6 +922,29 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 assert_eq!(wait.name, "member.crew-settling", "{wait:?}");
                 // Nothing moved it while it stood there.
                 assert_eq!(body_at(&w, stranger), stood);
+                let ends: Vec<String> = logged_all(&w)
+                    .iter()
+                    .flat_map(|p| p.effects.iter())
+                    .flat_map(|e| {
+                        e.events.iter().flatten().filter_map(move |ev| {
+                            (ev.name.as_str() == sim::host::restart::ORDER_ENDED).then(|| {
+                                format!(
+                                    "{} at {}: {:?}",
+                                    replica::world_model::show(e.envelope.node),
+                                    e.envelope.at,
+                                    ev.fields.get(&2)
+                                )
+                            })
+                        })
+                    })
+                    .collect();
+                eprintln!(
+                    "{tag}: the body {} at {:?}, the crew {:?} at {:?}; orders ended {ends:?}",
+                    replica::world_model::show(stranger),
+                    stood,
+                    bodies.map(replica::world_model::show),
+                    bodies.map(|b| body_at(&w, b))
+                );
                 // On main this walk was refused `goal-unreachable`: the carrier crept on toward its place for good
                 // and hemmed the body in.
                 stranger_hand.walk_to(w.ground, point(-10_000_000, -2_000_000));
