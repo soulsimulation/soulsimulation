@@ -2567,7 +2567,7 @@ pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(V
 
 /// The conjugate of a unit quaternion: its inverse turn. A half turn (w 0) is written with its other sign, its one
 /// byte form (a crew whose front stands straight behind its back along -x faced a 2x4 the wrong way: `orientation-sign`).
-fn conj(q: Quat) -> R<Quat> {
+pub(crate) fn conj(q: Quat) -> R<Quat> {
     let [w, x, y, z] = q.parts();
     // A half turn (w 0) is written with its other sign, its one byte form (as the deck lane's #5256 has it).
     Quat::new(w, -x, -y, -z)
