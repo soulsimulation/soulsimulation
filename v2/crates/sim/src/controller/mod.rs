@@ -1945,6 +1945,11 @@ impl Controller {
         Some(&self.bodies.get(&body)?.track.as_ref()?.line)
     }
 
+    /// How fast the track `body` is carried along carries it, µm a second, if one does (#5563).
+    pub fn track_speed(&self, body: Id) -> Option<i64> {
+        Some(self.bodies.get(&body)?.track.as_ref()?.speed)
+    }
+
     /// Whether `body` is being carried, across a link or by the world's own rule (a track or a glide).
     pub fn carried(&self, body: Id) -> bool {
         self.bodies

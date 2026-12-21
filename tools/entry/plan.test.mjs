@@ -216,6 +216,15 @@ test('#9142: the row of two storeys stands on the 6.1 m frame: storey 1 as the o
   assert.deepEqual([e.slots.frame_1.turn_mdeg, e.slots.frame_2.turn_mdeg, e.slots.frame_3.turn_mdeg], [180000, undefined, undefined]);
   const tall = kinds.get('mars:rack_upright_6m');
   assert.deepEqual(tall.geometry.ladders.map(l => [l.face, l.top_mm]), [['back', 1800], ['front', 1800], ['front', 3840]]);
+  // Each ladder uses the top edge of the drawn bars on its own face and lane.
+  const bars = tall.looks.shape.shapes.filter(b => b.size[0] > b.size[1]).sort((a, b) => a.at[1] - b.at[1]);
+  assert.equal(bars.length, 20);
+  for (const ladder of tall.geometry.ladders) {
+    const side = ladder.face === 'front' ? 1 : -1;
+    assert.deepEqual(ladder.holds_mm, bars.map(b => [
+      ladder.at_mm, b.at[1] + b.size[1] / 2, b.at[2] + side * b.size[2] / 2
+    ]));
+  }
   const at = (s, pt) => { const c = (s.turn_mdeg ?? 0) === 180000 ? -1 : 1; return [s.at_mm[0] + c * pt.at_mm[0], s.at_mm[1] + pt.at_mm[1], s.at_mm[2] + c * pt.at_mm[2]]; };
   let pairs = 0;
   for (const [n, s] of Object.entries(e.slots)) for (const j of s.joins ?? []) {
