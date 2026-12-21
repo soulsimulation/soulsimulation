@@ -6812,7 +6812,8 @@ impl Clock {
     /// with no run to read is put down from its own stand point at once. A thing taken off the ride meanwhile only has
     /// its course ended. One no place fits rides on with its seat and is tried again half a minute on; one walkers would go
     /// round is left on the seat (its put needs the walkers' maps made again, off the clock), and asked again only as
-    /// often. Each put is written as it is chosen, so the next thing's place is chosen clear of it.
+    /// often. Each put is written as it is chosen, so the next thing's place is chosen clear of it. Where the seat stands
+    /// is read by the clock, never at the start of a tick the world owes (#9166).
     fn left_put(&mut self, now: Micros) {
         use replica::schedule::{F_COURSE, course::Course};
         // After a restart: every thing on a course that is one of its parent's seats' own.
@@ -6822,6 +6823,9 @@ impl Clock {
         {
             return;
         }
+        // #9166: where a seat stands is judged by the clock, as the leave that left the thing on it is (#9016): a tick a
+        // restarted world still owes starts where the ride has been, and would put the thing down at a stop it has left.
+        let clock = self.opened(now);
         let riding = self.aboard.clone().unwrap_or_default();
         let mut done = Vec::new();
         let mut waits = Vec::new();
@@ -6896,18 +6900,20 @@ impl Clock {
                 .bodies
                 .as_ref()
                 .filter(|_| on_course)
-                .and_then(|b| b.slots.off_at(ride, slot, now));
+                .and_then(|b| b.slots.off_at(ride, slot, clock));
             let (floor, local) = match registered {
                 Some(None) => continue,
                 Some(Some(at)) => at,
                 // A seat the places hold no run of: as the tree and its entry have it; with no run to read at all,
                 // at its own stand point.
                 None => {
-                    if on_course && own.is_some() && !sim::setdown::rests(tree, frame, &points, now)
+                    if on_course
+                        && own.is_some()
+                        && !sim::setdown::rests(tree, frame, &points, clock)
                     {
                         continue;
                     }
-                    let stand = sim::setdown::way_off(tree, frame, &points, now)
+                    let stand = sim::setdown::way_off(tree, frame, &points, clock)
                         .or_else(|| Some(points(ride, slot)?.stand));
                     let floor = tree
                         .handle(ride)
@@ -6937,7 +6943,8 @@ impl Clock {
             let planned = match (self.engine.as_mut(), self.bodies.as_mut()) {
                 (Some(e), Some(b)) => {
                     let who = buildsafe::moving(b);
-                    let mut keep = crate::setdown::stood(tree, &self.boot, &who, &b.classes(), now);
+                    let mut keep =
+                        crate::setdown::stood(tree, &self.boot, &who, &b.classes(), clock);
                     // The stand point itself, kept free for the riders who are stood there.
                     if let Ok(x) = sim::ground::scene::xform_to(
                         tree,
