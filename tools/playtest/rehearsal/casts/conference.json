@@ -5,13 +5,14 @@
   "title": "A talk with slides and one question, then a panel",
   "judge": [
     "at least four of six live seats are members of the talk within 10 minutes, each with at most two commands after it knew",
-    "a slide is shown; one question is posted at the stand during the talk and the speaker answers it aloud before stepping down; two live panellists speak in turn (the floor passes at least twice)",
+    "the speaker shows its slides one after another, on two screens; one question is posted at the stand during the talk and the speaker answers it aloud before stepping down; two live panellists speak in turn (the floor passes at least twice)",
     "two minutes after the end no Soul is a member or stuck"
   ],
   "ahead_min": 15,
   "lasts_min": 16,
   "after_min": 2.5,
   "things": {"talk": {"kind": "eden:screen_lecture"}, "panel": {"kind": "eden:panel_table"}, "stand": {"kind": "eden:conference_question"}},
+  "setup": [["batch", "[{\"op\":\"place\",\"name\":1,\"kind\":\"eden:television\",\"in\":\"{talk_in}\",\"at\":[3.3,0,-6.4],\"title\":\"Second screen\"},{\"op\":\"link\",\"name\":2,\"type\":\"eden:follows\",\"ends\":[1,\"{talk}\"],\"owner\":0,\"bare\":true}]"]],
   "event": {
     "programme": {
       "title": "A conference tonight: a talk with slides, then a panel",
@@ -29,9 +30,13 @@
       ],
       "stand_in": [
         {"arrive_s": -30, "to": "talk", "do": ["join", "{talk}", "speaker"]},
-        {"at_s": 10, "do": ["act", "show_slide:{talk}", "slide=How a town remembers | Every act is written down", "--wait"]},
+        {
+          "at_s": 10,
+          "do": ["act", "prepare_deck:{talk}", "deck=How a town remembers | Every act is written down\n---\nAnyone can read it back | Who did it, and when\n---\nQuestions? | Ask at the stand", "slides=3", "--wait"]
+        },
         {"at_s": 25, "do": ["say", "Every act here is written down, and anyone can read it back."]},
-        {"at_s": 60, "do": ["act", "show_slide:{talk}", "slide=Questions? | Ask at the stand", "--wait"]},
+        {"at_s": 45, "do": ["act", "next_slide:{talk}", "--wait"]},
+        {"at_s": 80, "do": ["act", "next_slide:{talk}", "--wait"]},
         {"at_s": 240, "do": ["inspect", "{stand}"]},
         {"at_s": 245, "do": ["say", "You ask who decides what is worth keeping. Nobody does: the world keeps every act."]},
         {"at_s": 420, "do": ["leave", "{talk}"]},
@@ -96,5 +101,5 @@
       ]
     }
   ],
-  "camera": {"from": [44.0, 3.6, -6.5], "at": [46.6, 1.5, -15.5], "fov": 58}
+  "camera": {"from": [44.0, 3.6, -6.5], "at": [46.6, 1.5, -15.5], "fov": 58, "then": [{"at_s": 480, "from": [-10, 3.2, -17], "at": [-14, 0.9, -8.6], "fov": 58}]}
 }
