@@ -1455,7 +1455,16 @@ impl Engine {
             }
             let picked = picked.or(stood_on);
             let (_, part, h, load) = picked.ok_or(blocked.unwrap_or(absent))?;
-            let hands = free.get(..load.crew as usize).ok_or_else(missing)?;
+            // #9142: as many as its entry says for this step: those who raise it where it lies at its place, else those
+            // who carry it.
+            let raise = self.raise_here(tree, ground, (plan, slot), part, origin);
+            let takes = match &raise {
+                Ok(Some(geo)) => geo.spec.crew.max(2),
+                _ => load.crew,
+            };
+            let hands = free
+                .get(..takes as usize)
+                .ok_or_else(|| crew_short(part, takes, members.len()))?;
             asm.goal_admits(tree, &self.rules, plan, slot, Some(part))?;
             let n = tree
                 .node(h)
@@ -1565,13 +1574,10 @@ impl Engine {
                     working_side(contacts, ends, classes, across, preferred, clear)
                 },
             )?;
-            let stations = match self.raise_here(tree, ground, (plan, slot), part, origin)? {
+            let stations = match raise? {
                 Some(geo) => {
                     raise::check_sides(&bodies)?;
-                    vec![
-                        geo.lifter_for(geo.spec.height, bodies[0].1),
-                        geo.footer_for(bodies[1].1),
-                    ]
+                    raise::crew_places(&geo, grips, part, &bodies)?
                 }
                 None => stations,
             };
@@ -1720,6 +1726,26 @@ pub(crate) fn member_parent(tree: &Tree, child: Id) -> Option<Id> {
             .get(&F_MEMBER_ACTIVITY)?,
     )
     .ok()
+}
+
+/// #9142: a part's step takes more hands than are free in a build of `members`: how many it takes, and what brings
+/// them. The count of the free is not said, so the wait is not said again each time one of them walks.
+fn crew_short(part: Id, takes: u64, members: usize) -> Refusal {
+    let more = takes.saturating_sub(members as u64);
+    refusal(
+        "member.crew-missing",
+        match more {
+            0 => format!(
+                "{} takes {takes} together; this build has {members}, and some hold a part or are at other work. It \
+                 goes on when {takes} are free; next: more may join this build",
+                show(part)
+            ),
+            _ => format!(
+                "{} takes {takes} together; this build has {members}; next: {more} more join this build",
+                show(part)
+            ),
+        },
+    )
 }
 
 fn invalid_station() -> Refusal {
@@ -3789,8 +3815,20 @@ impl Engine {
         let kind = plain(n.kind().as_str());
         let load = self.loads.get(kind).ok_or_else(stale)?;
         let asm = self.asm.as_ref().ok_or_else(stale)?;
+        // #9142: the crew its entry names for this step ([`Engine::build_stations`]).
+        let takes = match self.raise_specs.get(kind) {
+            Some(spec)
+                if carry.is_none()
+                    && self
+                        .raise_here(tree, ground, (plan, slot), stock, front)
+                        .is_ok_and(|v| v.is_some()) =>
+            {
+                spec.crew.max(2)
+            }
+            _ => load.crew,
+        };
         if plan != goal
-            || hands.len() != load.crew as usize
+            || hands.len() as u64 != takes
             || node(plan).and_then(|n| n.parent()) != Some(ground)
             || hands.iter().any(|h| {
                 self.follower_join(tree, h.body, h.soul) != Some((crew, h.intent))

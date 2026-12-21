@@ -1799,7 +1799,7 @@ fn i9084_a_helper_with_full_hands_holds_nothing_and_the_last_holder_holds_on() {
 
 /// What joins the 6 m upright in [`i9152_four_souls_raise_the_6m_upright_and_lay_it_down_every_hand_where_the_world_says`]:
 /// a tie of this test's own.
-const TIE_6M: &str = r#"{"format": "souls-entry/1", "kind": "mars:test_tie", "owner": "thing",
+pub(super) const TIE_6M: &str = r#"{"format": "souls-entry/1", "kind": "mars:test_tie", "owner": "thing",
   "state": {
     "hold_crew": {"n": 28, "type": "int", "unit": "count", "default": 2, "audience": {"rule": "everyone"}},
     "carry_crew": {"n": 29, "type": "int", "unit": "count", "default": 2, "audience": {"rule": "everyone"}}},
