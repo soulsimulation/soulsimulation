@@ -179,7 +179,12 @@ struct Served {
     souls: Vec<Id>,
     tick: i64,
     sequence: u64,
+    /// The number the last read's marker was subscribed under ([`Served::heard`]).
+    marker: u64,
 }
+
+/// The first number a marker is subscribed under: above every Soul's.
+const MARKERS: u64 = 1_000;
 
 impl Served {
     fn start(held: &Held, standing: &[(Id, i64)]) -> Self {
@@ -222,6 +227,7 @@ impl Served {
             souls,
             tick: 1,
             sequence: 0,
+            marker: MARKERS,
         };
         for (n, body) in (0..).zip(s.souls.clone()) {
             s.follow(n, body);
@@ -252,10 +258,12 @@ impl Served {
     }
 
     /// Who was sent an utterance since the last read, and its words. The tier takes what it is handed in order, so the
-    /// grant of one more subscription comes after everything the world had it send by then.
+    /// grant of one more subscription, the marker, comes after everything the world had it send by then. Each read has a
+    /// marker of its own number: a body's subscription is sent its room after its grant, so frames of the last read's
+    /// marker are still to come, and would end this read before its line.
     fn heard(&mut self) -> BTreeSet<(Id, String)> {
-        const LAST: u64 = 1_000;
-        self.follow(LAST, self.souls[0]);
+        self.marker += 1;
+        self.follow(self.marker, self.souls[0]);
         let mut out = BTreeSet::new();
         loop {
             let mut len = [0; 4];
@@ -268,14 +276,16 @@ impl Served {
             let (Some(Value::Uint(n)), Some(Value::Bytes(item))) = (m.get(&1), m.get(&2)) else {
                 panic!("an item: {m:?}")
             };
-            if *n == LAST {
-                // Ended at once, so no later utterance goes to it.
-                let end = encode(&Value::Map(BTreeMap::from([(1, Value::Uint(LAST))]))).unwrap();
+            if *n == self.marker {
+                let end = encode(&Value::Map(BTreeMap::from([(1, Value::Uint(*n))]))).unwrap();
                 self.gateway
                     .write_all(&u32::try_from(end.len()).unwrap().to_be_bytes())
                     .unwrap();
                 self.gateway.write_all(&end).unwrap();
                 return out;
+            }
+            if *n > MARKERS {
+                continue;
             }
             if let Some(h) = heard(item).unwrap() {
                 let words = String::from_utf8(h.words.expect("its words")).unwrap();
