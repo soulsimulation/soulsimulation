@@ -794,6 +794,56 @@ fn i9201_a_body_that_stays_in_a_crews_way_has_the_sheet_set_down_after_10_s() {
     assert_eq!(body_at(&y.w, three), stood, "nobody moves it");
 }
 
+/// #9242: a body of no build stands where the sheet's second carrier has to come, or half a metre to either side of
+/// it, and stays. The leader is at its place, so no walk of its own is counted; the build still says within 10 s that
+/// it waits and names who stands there, and within a minute the sheet is down or in its place.
+#[test]
+fn i9242_a_body_where_the_other_carrier_has_to_come_is_named_and_the_sheet_is_not_held_for_ever() {
+    for (tag, dz) in [("there", 0), ("south", 500), ("north", -500)] {
+        let tag = format!("i9242-{tag}");
+        let (mut y, site, stock, _) = prepared(&tag, "s1", 4_700, S1_Z, 2, None, false);
+        y.walk(&[(2, (1_105, -612 + dz))], "Soul 3 to where the walk ends");
+        let who = replica::world_model::show(body_of(&y.w, y.w.souls[2]));
+        join(&mut y, site, &[0, 1], 2);
+        until(&y.w, || phase(&y.w, stock, "souls:lifted"));
+        let lifted = world_tick(&y.w);
+        let over = || {
+            phase(&y.w, stock, "souls:set-down")
+                || in_slot(served_copy(&y.w).0.tree(), site, y.slots["s1"]) == Some(stock)
+        };
+        let named = || {
+            logged(&y.w)
+                .iter()
+                .flat_map(|p| &p.effects)
+                .flat_map(|e| e.events.iter().flatten())
+                .filter(|ev| ev.name.as_str() == "souls:member-waiting")
+                .any(|ev| match &ev.fields[&3] {
+                    Value::Bytes(w) => String::from_utf8_lossy(w).contains(&who),
+                    _ => false,
+                })
+        };
+        let (mut said, mut down) = (None, None);
+        while down.is_none() && world_since(&y.w, lifted) < Duration::from_secs(90) {
+            if said.is_none() && named() {
+                said = Some(world_since(&y.w, lifted));
+            }
+            if over() {
+                down = Some(world_since(&y.w, lifted));
+            }
+            pass(&y.w, Duration::from_secs(1));
+        }
+        println!("#9242 {tag}: named {said:?} and over {down:?} after the lift");
+        assert!(
+            said.is_some_and(|t| t <= Duration::from_secs(12)),
+            "{tag}: named {said:?}"
+        );
+        assert!(
+            down.is_some_and(|t| t <= Duration::from_secs(62)),
+            "{tag}: over {down:?}"
+        );
+    }
+}
+
 /// #8774: a member of the build is on the sheet it is about to take and has an act of its own to finish, so it is not
 /// walked off. The build does not wait for it: it says who is there, passes the place over for a minute and seats a
 /// joist that has come meanwhile. Once the act is over the member is walked off and the sheet is seated.
