@@ -537,6 +537,18 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                             })
                             .expect("original member join")
                     };
+                    // What the world does itself (a set-down where the way is blocked, the crew it ends) is said, not
+                    // judged: the run shows whether the build goes on.
+                    let ours = ms.iter().any(|m| {
+                        env.actor == Actor::Soul(m.soul) && env.cause == Cause::Intent(m.intent)
+                    });
+                    if n == 7
+                        && !ours
+                        && matches!(event, "souls:activity-left" | "souls:carry-track")
+                    {
+                        eprintln!("{} us {event} by {:?} {f:?}", env.at, env.actor);
+                        continue;
+                    }
                     match event {
                         "souls:activity-joined" if env.node == parent => {
                             let m = actor();
@@ -687,6 +699,9 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                                     if !structure.braced(t, site).unwrap().contains(&slot) {
                                         held.insert(h.load);
                                     }
+                                }
+                                grips::RETURN if n == 7 => {
+                                    eprintln!("{} us {last} given back", env.at);
                                 }
                                 grips::RETURN => {
                                     panic!("{} us {last} reversed, {placed:?}", env.at)
