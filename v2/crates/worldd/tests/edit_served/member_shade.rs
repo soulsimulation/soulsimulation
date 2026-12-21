@@ -8,3 +8,15 @@ fn a2_v1_timber_shade_with_normal_plan_after_four_joins() {
         6,
     );
 }
+
+/// #8717, the same on an assembly that is not a rack: the cloth of a timber shade, laid by four over its two rails. The
+/// thing that cannot be carried away is a post through the cloth's place, so no way in is clear of it; all else is as in
+/// [`super::member_wait::a_build_stopped_for_good_sets_its_part_down_and_goes_on_when_the_thing_is_gone`].
+#[test]
+fn a_shade_stopped_for_good_sets_its_cloth_down_and_goes_on_when_the_thing_is_gone() {
+    let clear = super::member_wait::waits("shade-wait-clear", None);
+    super::member_wait::waits(
+        "shade-wait-fixed",
+        Some((super::member_wait::Blocker::Fixed, clear)),
+    );
+}

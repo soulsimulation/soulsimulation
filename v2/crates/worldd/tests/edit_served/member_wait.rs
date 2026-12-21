@@ -117,15 +117,6 @@ fn a_build_whose_place_is_passed_over_takes_the_next_ready_place() {
     waits("member-wait-fixed-next", Some((Blocker::Fixed, clear)));
 }
 
-/// #8717, the same on an assembly that is not a rack: the cloth of a timber shade, laid by four over its two rails. The
-/// thing that cannot be carried away is a post through the cloth's place, so no way in is clear of it; all else is as in
-/// [`a_build_stopped_for_good_sets_its_part_down_and_goes_on_when_the_thing_is_gone`].
-#[test]
-fn a_shade_stopped_for_good_sets_its_cloth_down_and_goes_on_when_the_thing_is_gone() {
-    let clear = waits("shade-wait-clear", None);
-    waits("shade-wait-fixed", Some((Blocker::Fixed, clear)));
-}
-
 /// #8717, a body that is no member stands where the part itself goes, not beside the way: here a foot of the shade's
 /// first bent. The refusal names that body and the wait has the same end: the place is passed over and the
 /// bent goes to the plan's other place while the body still stands there.
@@ -161,7 +152,7 @@ fn a_build_stopped_on_its_approach_says_why() {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Blocker {
+pub(super) enum Blocker {
     Thing,
     /// A thing that cannot be carried away.
     Fixed,
@@ -172,7 +163,7 @@ enum Blocker {
 /// Where the carrier who walks the part in walked, in the same build with nothing in the way: from where it stood as
 /// the part's set-in began to where it stood as the part was seated; and where the other carrier stood then.
 #[derive(Clone, Copy, Debug)]
-struct Way {
+pub(super) struct Way {
     from: Vec3,
     to: Vec3,
     other: Vec3,
@@ -235,7 +226,7 @@ fn wait_of(f: &BTreeMap<u64, Value>) -> Wait {
     }
 }
 
-fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
+pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     use std::fs;
     let blocker = blocked_by.map(|b| b.0);
     let d = scratch(tag);

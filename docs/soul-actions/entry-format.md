@@ -584,6 +584,24 @@ to place parts. The carry's `member_steps` defaults to `assembly`. A carry on op
 members' commands. A place's optional `approach_mdeg` selects the lay before a raise, independently of
 `turn_mdeg`. Omit it or use 0 for the usual lay. Use 180000 for the opposite lay of a front-back symmetric part.
 
+**What a member reads while a build waits** ([#8717](https://github.com/soulsimulation/soulsimulation/issues/8717)). The
+build's activity node carries the reason in field 162, and the event `souls:member-waiting` says the same as it
+changes. An empty record means it is not waiting. Its fields:
+
+| Field | What it holds |
+|---|---|
+| 2 | the refusal's name, such as `site.occupied` or `part.way-blocked` |
+| 3 | the reason in words, with the ids of what is in the way |
+| 4 | what the refusal was tested against: 0 what is at rest, 1 a body. Absent when the refusal states neither |
+| 5 | the body in the way, with 4 = 1 |
+| 6 | the thing in the way, with 4 = 0, where it is one thing |
+| 7 | 1 when that thing can be carried away, with 4 = 0. Absent otherwise |
+
+A body inside a closed container is never named: the outermost such container is, as the thing in the way. The world
+waits 10 s for a thing that cannot be carried away and 60 s for anything else, counted from the first refusal for
+that reason, or from when the crew last brought the part nearer. Then it sets the part down and the words begin "place N is passed over until": the thing is moved, the
+body has moved, or, when the reason names neither, a minute has passed. A member who joins also has the place tried again.
+
 - **A place's `joins`**: `[{"to": <place>, "own": <join point>, "its": <join point>}]`, the joins its part makes: `to` is
   another place of the same plan, `own` this part's join point and `its` the other part's. Each pair is listed once, on
   the place whose kind declares the joining link (a beam lists its two frames). `its` is required toward a kind whose
