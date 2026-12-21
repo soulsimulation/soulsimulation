@@ -16,6 +16,7 @@ set -euo pipefail
 leg=${1:-all}
 case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit | worldd-nightly | worldd-slots | wasm | client | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | crowd-gate | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
+cp tools/trial.sh "$RUNNER_TEMP/trial.sh"; exec bash "$RUNNER_TEMP/trial.sh" "$leg" # TRIAL BRANCH ONLY: never merged
 
 step() {
   local name=$1 start=$SECONDS
