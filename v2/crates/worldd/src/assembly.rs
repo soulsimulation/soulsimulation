@@ -5213,9 +5213,9 @@ impl Assembly {
     }
 
     /// Place `slot` of `plan` is passed over as [`Assembly::skip`] does it, its crew having no way there with its part
-    /// (#6034), `reason` saying why. It is tried again once another place of the plan is filled or emptied, the body
-    /// named (one that stands holding something, at `stood`) has moved, or a member has joined; never for the time that
-    /// has passed, so nobody lifts the part again for a way that is as closed as it was.
+    /// (#6034), `reason` saying why. It is tried again once the thing named is moved, the body named (one that stands
+    /// holding something, at `stood`) has moved, another place of the plan is filled or emptied, or a member has joined;
+    /// never for the time that has passed, so nobody lifts the part again for a way that is as closed as it was.
     pub(crate) fn skip_no_way(
         &mut self,
         tree: &Tree,
@@ -5224,15 +5224,20 @@ impl Assembly {
         joins: std::collections::BTreeSet<Id>,
         stood: Option<Vec3>,
     ) -> Refusal {
-        let stood = match reason.tested {
-            Some(Tested::Body(body)) => stood.map(|at| (body, at)),
-            _ => None,
+        let (thing, stood) = match reason.tested {
+            Some(Tested::AtRest { thing, .. }) => (thing.map(|t| (t, rested(tree, t))), None),
+            Some(Tested::Body(body)) => (None, stood.map(|at| (body, at))),
+            None => (None, None),
         };
-        let moved = stood.map_or(String::new(), |(b, _)| format!(", {} has moved", show(b)));
+        let until = match (thing, stood) {
+            (Some((t, _)), _) => format!("{} is moved, another", show(t)),
+            (None, Some((body, _))) => format!("{} has moved, another", show(body)),
+            (None, None) => "another".to_owned(),
+        };
         let refusal = Refusal {
             name: reason.refusal.name,
             detail: format!(
-                "place {slot} is passed over until another place is filled or emptied{moved} or a member joins: {}",
+                "place {slot} is passed over until {until} place is filled or emptied, or a member joins: {}",
                 reason.refusal.detail
             ),
         };
@@ -5242,7 +5247,7 @@ impl Assembly {
         };
         let skipped = Skipped {
             said,
-            thing: None,
+            thing,
             joins,
             stood,
             again: None,
@@ -5752,7 +5757,7 @@ mod tests {
             .asm
             .skip_no_way(&w.tree, (plan, slot), reason, joins.clone(), None);
         let until =
-            "passed over until another place is filled or emptied or a member joins: no way";
+            "passed over until another place is filled or emptied, or a member joins: no way";
         assert!(said.detail.ends_with(until), "{said:?}");
         w.asm
             .retry_skipped(&w.tree, plan, &joins, &|_| None, 60 * TRIED_AGAIN_AFTER);

@@ -12786,7 +12786,7 @@ pub fn start<S: Storage + 'static>(
                         c.ways_out = c.ways_out.saturating_sub(1);
                         c.outstanding = c.outstanding.saturating_sub(1);
                         if let Some(e) = c.engine.as_mut() {
-                            e.route_back(&k.0, k.1);
+                            e.route_back(c.replica.tree(), &k.0, k.1);
                         }
                     }
                     Event::Undone(k) => {

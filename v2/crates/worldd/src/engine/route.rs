@@ -115,14 +115,14 @@ impl Engine {
     }
 
     /// A crew's way come back. One its crew no longer waits for is dropped.
-    pub fn route_back(&mut self, ask: &CrewAsk, way: CrewWay) {
+    pub fn route_back(&mut self, tree: &Tree, ask: &CrewAsk, way: CrewWay) {
         let way = way.map_err(|(mut refusal, stop)| {
             let at_rest = Tested::AtRest {
                 thing: None,
                 loose: false,
             };
             let (said, tested) = stop
-                .and_then(|s| self.stopped(ask, s))
+                .and_then(|s| self.stopped(tree, ask, s))
                 .unwrap_or((String::new(), at_rest));
             if !said.is_empty() {
                 refusal.detail = format!("{said}: {}", refusal.detail);
@@ -159,35 +159,38 @@ impl Engine {
         };
     }
 
-    /// What keeps the crew of `ask` from its place, by name where it has one: a seated part and what holds it, or a body
-    /// that holds something in place. Any other box is told by where it is, in the refusal's own words.
-    fn stopped(&self, ask: &CrewAsk, stop: Stop) -> Option<(String, Tested)> {
+    /// What keeps the crew of `ask` from its place, by name where it has one: a seated part and what holds it, a thing on
+    /// the ground, or a body that holds something in place. Any other box is told by where it is.
+    fn stopped(&self, tree: &Tree, ask: &CrewAsk, stop: Stop) -> Option<(String, Tested)> {
         use super::show;
         let members = self.activities.members(ask.crew)?;
         let ground = self.carries.get(&ask.crew)?.ground;
         let (.., seated) = self.fixed.get(&ground)?;
-        let part = |q: &Quad| {
-            let n = seated.fixed.quads.iter().position(|f| f == q)?;
-            let (part, holder, _) = seated.parts.get(n)?;
-            let said = format!("{}, seated in {}", show(*part), show(*holder));
-            Some((said, Some(*part)))
-        };
-        let at_rest = |thing| Tested::AtRest {
-            thing,
-            loose: false,
+        // The box as words, the thing it is of, and whether that can be carried away.
+        let of = |q: &Quad| {
+            let n = seated.fixed.quads.iter().position(|f| f == q);
+            if let Some((part, holder, _)) = n.and_then(|n| seated.parts.get(n)) {
+                let said = format!("{}, seated in {}", show(*part), show(*holder));
+                return (said, Some(*part), false);
+            }
+            let mid = |i: usize| q.iter().map(|p| p[i]).sum::<i64>() / 4_000;
+            let at = format!("({}, {}) mm", mid(0), mid(1));
+            match crate::assembly::met_at_rest(tree, ground, &|fixed| fixed.quads.contains(q)) {
+                Some((thing, loose)) => (format!("{} at {at}", show(thing)), Some(thing), loose),
+                None => (format!("the box at {at}"), None, false),
+            }
         };
         match stop {
             Stop::Carrier(k, q) => {
                 let who = show(members.get(k)?.body);
-                let (into, thing) = part(&q).unwrap_or_else(|| {
-                    let mid = |i: usize| q.iter().map(|p| p[i]).sum::<i64>() / 4_000;
-                    (format!("the box at ({}, {}) mm", mid(0), mid(1)), None)
-                });
-                Some((format!("{who} would walk into {into}"), at_rest(thing)))
+                let (into, thing, loose) = of(&q);
+                let tested = Tested::AtRest { thing, loose };
+                Some((format!("{who} would walk into {into}"), tested))
             }
             Stop::Load(q) => {
-                let (into, thing) = part(&q)?;
-                Some((format!("its load would meet {into}"), at_rest(thing)))
+                let (into, thing, loose) = of(&q);
+                let tested = Tested::AtRest { thing, loose };
+                Some((format!("its load would meet {into}"), tested))
             }
             Stop::Standing(k) => {
                 let (who, _) = *self.routes.get(&ask.crew)?.read.2.get(k)?;
@@ -528,7 +531,7 @@ mod tests {
         let way = asked[0].search();
         let poses = way.clone().expect("a way round one post");
         assert!(poses.len() > 2);
-        e.route_back(&asked[0], way);
+        e.route_back(&tree, &asked[0], way);
         let mut at = AT;
         for pose in &poses[1..] {
             let Next::Go(p, face) = e.on_route(&tree, &c, crew, errand, at) else {
@@ -565,14 +568,14 @@ mod tests {
                 ask: asked[0].ask.clone(),
                 fixed: asked[0].fixed.clone(),
             };
-            e.route_back(&stale, blocked("carry-load-blocked"));
+            e.route_back(&tree, &stale, blocked("carry-load-blocked"));
             assert!(matches!(
                 e.on_route(&tree, &c, crew, errand, AT),
                 Next::Wait
             ));
             // The way found goes through the post, as if it had been put there since.
             let there: Ends = ([1_500_000, 5 * M], [-1_500_000, 5 * M]);
-            e.route_back(&asked[0], Ok(vec![asked[0].ask.from, there]));
+            e.route_back(&tree, &asked[0], Ok(vec![asked[0].ask.from, there]));
             assert!(matches!(
                 e.on_route(&tree, &c, crew, errand, AT),
                 Next::Free
@@ -591,7 +594,7 @@ mod tests {
         let (mut e, tree, c, crew, errand) = crew(&[[600_000, 2_500_000]]);
         let _ = sent(&mut e, &tree, &c, crew, errand);
         let asked = e.routes_asked();
-        e.route_back(&asked[0], asked[0].search());
+        e.route_back(&tree, &asked[0], asked[0].search());
         let Next::Go(p, _) = e.on_route(&tree, &c, crew, errand, AT) else {
             panic!("on its way");
         };
@@ -615,7 +618,7 @@ mod tests {
         let asked = e.routes_asked();
         let way = asked[0].search();
         assert_eq!(way.as_ref().unwrap_err().0.name, "carry-load-blocked");
-        e.route_back(&asked[0], way);
+        e.route_back(&tree, &asked[0], way);
         for _ in 0..3 {
             let Next::Blocked(why, _) = e.on_route(&tree, &c, crew, errand, AT) else {
                 panic!("no way");
@@ -639,7 +642,7 @@ mod tests {
         let (mut e, tree, c, crew, errand) = crew(&[[600_000, 2_500_000]]);
         let _ = sent(&mut e, &tree, &c, crew, errand);
         let asked = e.routes_asked();
-        e.route_back(&asked[0], blocked("carry-unproven"));
+        e.route_back(&tree, &asked[0], blocked("carry-unproven"));
         for _ in 0..3 {
             assert!(matches!(
                 e.on_route(&tree, &c, crew, errand, AT),
