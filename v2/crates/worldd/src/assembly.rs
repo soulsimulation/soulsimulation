@@ -1272,6 +1272,12 @@ struct Skipped {
 /// #8717 part 2: how far the body in the way of a passed-over place walks before the place is tried again, µm.
 const MOVED_OFF: i64 = 100_000;
 
+/// Whether a body that stood in the way at `was` is out of it now, at `now` or gone: the one rule for trying again what
+/// it kept a build from (#8717 part 2, #9185).
+pub(crate) fn moved_off(was: Vec3, now: Option<Vec3>) -> bool {
+    now.is_none_or(|now| sim::reach::flat([now.x, now.z], [was.x, was.z]) >= MOVED_OFF)
+}
+
 fn rested(tree: &Tree, thing: Id) -> Option<Rested> {
     let n = tree.node(tree.handle(thing)?)?;
     let p = n.place()?;
@@ -5207,11 +5213,7 @@ impl Assembly {
                 return true;
             }
             let moved = s.thing.is_some_and(|(t, was)| rested(tree, t) != was)
-                || s.stood.is_some_and(|(body, was)| {
-                    body_at(body).is_none_or(|now| {
-                        sim::reach::flat([now.x, now.z], [was.x, was.z]) >= MOVED_OFF
-                    })
-                });
+                || s.stood.is_some_and(|(body, was)| moved_off(was, body_at(body)));
             let joined = !joins.is_subset(&s.joins);
             let due = s.again.is_some_and(|at| now >= at);
             if moved || joined || due {

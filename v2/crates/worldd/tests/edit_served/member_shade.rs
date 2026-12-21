@@ -33,3 +33,15 @@ fn a_rail_turned_back_each_time_is_set_down_and_its_place_tried_again_a_minute_l
         ["rail_l", "rail_r"],
     );
 }
+
+/// #9185, on an assembly that is not a rack: a Soul on a carrier's station of one rail. While it stays the two bents
+/// and the other rail go up, and the cloth, which rests on both rails, waits.
+#[test]
+fn a_shade_waits_for_a_bystander_on_a_rails_station_and_finishes_when_it_leaves() {
+    let shade = (
+        "carpentry/shade_site.json",
+        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+    );
+    super::member_wait::station_kept("shade-station-goes", shade, "rail_l", true, 0);
+    super::member_wait::station_kept("shade-station-stays", shade, "rail_l", false, 2);
+}

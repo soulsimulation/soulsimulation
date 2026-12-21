@@ -7979,6 +7979,7 @@ impl Clock {
             let (mut taken, walked) = b.take_places_by(&todo, &joins);
             e.build_places_taken(
                 self.replica.tree(),
+                b,
                 &todo[regular..],
                 &joins,
                 &mut taken,
