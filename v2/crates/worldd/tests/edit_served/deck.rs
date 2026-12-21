@@ -1093,7 +1093,11 @@ fn a_part_fed_out_with_a_leave_half_way_comes_into_its_crews_hands_first() {
     let (mut k, c, j, _, _) = feed_out_asked("deck-fed-out-leave");
     std::thread::sleep(Duration::from_secs(4));
     let (parent, _, at) = where_is(&k.w, j);
-    assert_eq!(parent, Some(c), "half-way out the 2x4 rides its crew: {at:?}");
+    assert_eq!(
+        parent,
+        Some(c),
+        "half-way out the 2x4 rides its crew: {at:?}"
+    );
     let t0 = std::time::Instant::now();
     k.leave(3, c);
     let waited = t0.elapsed();
@@ -1120,22 +1124,34 @@ fn a_part_fed_out_with_a_restart_half_way_is_borne_or_held_and_its_crew_goes_on(
     let (mut k, c, j, _, _) = feed_out_asked("deck-fed-out-restart");
     std::thread::sleep(Duration::from_secs(4));
     let (parent, _, before) = where_is(&k.w, j);
-    assert_eq!(parent, Some(c), "half-way out the 2x4 rides its crew: {before:?}");
+    assert_eq!(
+        parent,
+        Some(c),
+        "half-way out the 2x4 rides its crew: {before:?}"
+    );
     let socket = k.w.dir.with_file_name("r");
     k.hands.clear();
     k._s = super::serve_env(&k.w, &socket, None, &[("WORLDD_WAY_REFUSES", "1")]);
     k._s.line("listening ", 120);
-    k.hands = k.w.souls.iter().map(|s| Hand::new(&socket, &k.w, *s)).collect();
+    k.hands =
+        k.w.souls
+            .iter()
+            .map(|s| Hand::new(&socket, &k.w, *s))
+            .collect();
     std::thread::sleep(Duration::from_secs(3));
     let (parent, slot, at) = where_is(&k.w, j);
-    println!("restarted half-way: the 2x4 was at {before:?}; now under {parent:?} slot {slot:?} at {at:?}");
+    println!(
+        "restarted half-way: the 2x4 was at {before:?}; now under {parent:?} slot {slot:?} at {at:?}"
+    );
     let got = k.hands[3].act("activity:leave", c, BTreeMap::new());
     println!("restarted half-way: Soul 4's leave: {got:?}");
     let got = k.hands[2].act("activity:leave", c, BTreeMap::new());
     println!("restarted half-way: Soul 3's leave: {got:?}");
     std::thread::sleep(Duration::from_secs(8));
     let (parent, slot, at) = where_is(&k.w, j);
-    println!("restarted half-way: after the leaves the 2x4 is under {parent:?} slot {slot:?} at {at:?}");
+    println!(
+        "restarted half-way: after the leaves the 2x4 is under {parent:?} slot {slot:?} at {at:?}"
+    );
     assert!(
         parent != Some(c),
         "MEASURE: the 2x4 is not left with a crew nobody is in: {parent:?} {at:?}"
