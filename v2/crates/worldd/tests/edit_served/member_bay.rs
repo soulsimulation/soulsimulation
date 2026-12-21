@@ -918,12 +918,20 @@ fn joist_idle_clearance_allows_leave_while_exits_are_occupied() {
 /// clear of that body, the joist is not set in through it, and it is seated when the body is gone.
 #[test]
 fn joist_way_taken_by_another_on_the_way_is_never_gone_through() {
-    joist_idle_clearance(ClearanceTrial::Taken);
+    joist_idle_clearance(ClearanceTrial::Taken(true));
+}
+
+/// #9185: the same for longer than the crew's walk to its place is tried: it is refused by name, and tried again as soon
+/// as the body has moved, the crew holding its joist all the while.
+#[test]
+fn joist_way_taken_past_the_last_try_is_walked_once_it_is_free() {
+    joist_idle_clearance(ClearanceTrial::Taken(false));
 }
 
 #[derive(PartialEq, Eq)]
 enum ClearanceTrial {
-    Taken,
+    /// For four seconds, or until the build says that the place could not be reached.
+    Taken(bool),
     Joined,
     Departed,
     Occupied,
@@ -953,9 +961,10 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
     let small = trial == ClearanceTrial::Small;
     let boxed = matches!(trial, ClearanceTrial::Boxed | ClearanceTrial::BoxedLeave);
     let reserved = trial == ClearanceTrial::Reserved;
-    let taken = trial == ClearanceTrial::Taken;
+    let taken = matches!(trial, ClearanceTrial::Taken(_));
     let d = scratch(match trial {
-        ClearanceTrial::Taken => "joist-way-taken",
+        ClearanceTrial::Taken(true) => "joist-way-taken",
+        ClearanceTrial::Taken(_) => "joist-way-taken-long",
         ClearanceTrial::BoxedLeave => "joist-idle-boxed-leave",
         ClearanceTrial::Boxed => "joist-idle-boxed",
         ClearanceTrial::Reserved => "joist-idle-reserved",
@@ -1188,7 +1197,7 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
     // Where the lead stands to feed the joist in (`Taken`), and when the other Soul came to stand there and went.
     let lead_place = point(3_451_000, -1_172_000);
     let mut stood: Option<i64> = None;
-    let mut gone = false;
+    let mut gone = None;
     let mut remaining = if taken { 60_000u64 } else { 45_000 };
     while remaining > 0 {
         let ms = if (reserved || taken) && !sent {
@@ -1230,7 +1239,7 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
                         bodies[i].counter(),
                         feet[3]
                     );
-                    if stood.is_some() && !gone {
+                    if stood.is_some() && gone.is_none() {
                         let on = body_at(&w, body_of(&w, opener.soul));
                         let gap = flat(*worker, on);
                         assert!(
@@ -1287,15 +1296,17 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
                             }
                         }
                         "souls:member-waiting"
-                            if reserved
+                            if (reserved || taken)
                                 && e.envelope.node == parent
                                 && f.get(&2)
                                     == Some(&Value::Bytes(
                                         b"member.place-unreachable".to_vec(),
                                     )) =>
                         {
-                            assert_eq!(parking, Some(contested));
-                            assert_eq!(approaches, 0);
+                            if reserved {
+                                assert_eq!(parking, Some(contested));
+                                assert_eq!(approaches, 0);
+                            }
                             refused = true;
                         }
                         "souls:member-step" if lifted && read_id(&f[&2]).unwrap() == bodies[0] => {
@@ -1367,13 +1378,16 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
             } else if stood.is_none() && flat(on, lead_place) <= sim::orders::ARRIVED {
                 stood = Some(world_tick(&w));
             } else if let Some(at) = stood
-                && !gone
-                && world_since(&w, at) >= Duration::from_secs(4)
+                && gone.is_none()
+                && match trial {
+                    ClearanceTrial::Taken(false) => refused,
+                    _ => world_since(&w, at) >= Duration::from_secs(4),
+                }
             {
                 assert!(approaches > 0, "the crew came while it stood there");
                 assert!(!fitted, "set in with a body on the lead's place");
                 opener.walk_to(w.ground, point(3_451_000, -7_000_000));
-                gone = true;
+                gone = Some(world_tick(&w));
             }
         }
         if reserved && lift && !sent {
@@ -1421,7 +1435,7 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
     }
     assert!(!boxed || (waiting && opened));
     assert!(
-        !taken || gone,
+        !taken || gone.is_some(),
         "the other Soul came to stand there: {stood:?}"
     );
     let live = served_copy(&w).0;
@@ -1432,6 +1446,16 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
     assert!(approaches > 0, "loaded lead took the fitting approach");
     assert!(fitted, "the original joist seats after physical clearance");
     assert_eq!(in_slot(live.tree(), site, target), Some(stock));
+    if let Some(gone) = gone {
+        let after = world_since(&w, gone);
+        eprintln!("seated {after:?} after the other Soul went, refused {refused}");
+        // Its walk off the place, the crew's last metres and the set-in: far less than the minute a stalled put waits.
+        assert!(
+            after < Duration::from_secs(20),
+            "{after:?} with the way free"
+        );
+        assert_eq!(refused, trial == ClearanceTrial::Taken(false));
+    }
     if controlled {
         assert!(left && parking.is_none() && personal_walk);
         assert!(
