@@ -1,11 +1,16 @@
 //! A held load against the bodies of the crew that holds it (#8486). A load that leaves what it rests on goes into its
 //! carriers' hands on a track. [`meets`] says whether it would go through one of them on the way, so the caller takes
-//! a track that keeps clear of them, or refuses before the load moves. It reads the load's outline as every other
-//! check does ([`outline_at`]) and names no kind.
+//! a track that keeps clear of them, or refuses before the load moves. It reads the load's own box, lying, standing or
+//! part way between, and names no kind.
 use replica::ids::Id;
 use replica::pose::{Quat, Vec3};
 
-use super::{Load, Quad, R, SWEEP_STEP, Xz, between, outline_at};
+use super::{Load, R, SWEEP_STEP, Xz, between, refusal};
+
+/// How far apart the levels are at which a leaning load is read against a body, µm.
+const LEVEL: i64 = 100_000;
+/// How much deeper a load may read and still be no deeper: its corners are read from rounded turns, µm.
+const READ: i64 = 1_000;
 
 /// A carrier's body as its load is judged against it: where it stands on the load's ground, its radius and its
 /// height, µm.
@@ -17,25 +22,91 @@ pub struct Stands {
     pub height: i64,
 }
 
+/// The corners of `load`'s box with its carry's node at `node`; two that differ in one bit of their index are the
+/// ends of an edge.
+fn corners(load: &Load, node: (Vec3, Quat)) -> R<[Vec3; 8]> {
+    let pose = |e| refusal("part-pose", format!("{e:?}"));
+    let (slot, turn) = load.held()?;
+    let q = node.1.then(turn).map_err(pose)?;
+    let middle = (node.1.rotate(slot))
+        .and_then(|v| node.0.plus(v))
+        .and_then(|p| p.plus(q.rotate(load.middle)?))
+        .map_err(pose)?;
+    let mut out = [middle; 8];
+    for (k, corner) in out.iter_mut().enumerate() {
+        let side = |bit: usize, v: i64| if k & bit == 0 { v } else { -v };
+        let h = load.half;
+        *corner = q
+            .rotate(Vec3::new(side(1, h.x), side(2, h.y), side(4, h.z)))
+            .and_then(|v| middle.plus(v))
+            .map_err(pose)?;
+    }
+    Ok(out)
+}
+
+/// Where the box of `corners` is cut by the level `y`: the convex outline of the cut on the plan, none when it is not
+/// at that height.
+fn cut(corners: &[Vec3; 8], y: i64) -> Vec<Xz> {
+    let mut at: Vec<Xz> = Vec::with_capacity(12);
+    for k in 0..8 {
+        for bit in [1, 2, 4].into_iter().filter(|b| k & b == 0) {
+            let (a, b) = (corners[k], corners[k | bit]);
+            if a.y.min(b.y) > y || a.y.max(b.y) < y {
+                continue;
+            }
+            if a.y == b.y {
+                at.extend([[a.x, a.z], [b.x, b.z]]);
+                continue;
+            }
+            let part = |u: i64, v: i64| {
+                u + (i128::from(v - u) * i128::from(y - a.y) / i128::from(b.y - a.y)) as i64
+            };
+            at.push([part(a.x, b.x), part(a.z, b.z)]);
+        }
+    }
+    at.sort_unstable();
+    at.dedup();
+    if at.len() < 3 {
+        return at;
+    }
+    // The convex outline, one side of it and then the other.
+    let mut out: Vec<Xz> = Vec::with_capacity(at.len() + 1);
+    for back in [false, true] {
+        let start = out.len();
+        for k in 0..at.len() {
+            let p = at[if back { at.len() - 1 - k } else { k }];
+            while out.len() >= start + 2 && turns(out[out.len() - 2], out[out.len() - 1], p) <= 0 {
+                out.pop();
+            }
+            out.push(p);
+        }
+        out.pop();
+    }
+    out
+}
+
+/// Which way `p` is off the line from `a` to `b`: the cross product, 0 on it.
+fn turns(a: Xz, b: Xz, p: Xz) -> i128 {
+    let wide = i128::from;
+    wide(b[0] - a[0]) * wide(p[1] - a[1]) - wide(b[1] - a[1]) * wide(p[0] - a[0])
+}
+
 /// How far `p` is outside the convex outline `q` on the plan, µm: negative inside it, by how far it is from the
 /// nearest side.
-fn outside(q: &Quad, p: Xz) -> i64 {
+fn outside(q: &[Xz], p: Xz) -> i64 {
     let wide = |v: i64| i128::from(v);
-    let mut inside = [true, true];
+    let mut inside = [q.len() > 2; 2];
     let mut near_side = i128::MAX;
     let mut near = i128::MAX;
-    for i in 0..4 {
-        let (a, b) = (q[i], q[(i + 1) % 4]);
+    for i in 0..q.len() {
+        let (a, b) = (q[i], q[(i + 1) % q.len()]);
         let (dx, dz) = (wide(b[0] - a[0]), wide(b[1] - a[1]));
         let (px, pz) = (wide(p[0] - a[0]), wide(p[1] - a[1]));
-        let l2 = dx * dx + dz * dz;
-        if l2 == 0 {
-            continue;
-        }
-        let cross = dx * pz - dz * px;
+        let l2 = (dx * dx + dz * dz).max(1);
+        let cross = turns(a, b, p);
         inside[0] &= cross >= 0;
         inside[1] &= cross <= 0;
-        near_side = near_side.min(cross.abs() / l2.isqrt().max(1));
+        near_side = near_side.min(cross.abs() / l2.isqrt());
         // The nearest point of the side, and how far `p` is from it.
         let t = (px * dx + pz * dz).clamp(0, l2);
         let (cx, cz) = (dx * t / l2, dz * t / l2);
@@ -49,14 +120,45 @@ fn outside(q: &Quad, p: Xz) -> i64 {
     i64::try_from(d).unwrap_or(i64::MAX)
 }
 
-/// How deep `load`'s outline is in `holder`'s body with its carry's node at `node` (on the holder's ground, µm): 0
-/// when the load is wholly above or below the body, or its outline on the plan is clear of the body's circle.
+/// How deep `load` is in `holder`'s body with its carry's node at `node` (on the holder's ground, µm): 0 when it is
+/// wholly above or below the body or beside it. A leaning load is read at every [`LEVEL`] of the body it reaches.
 pub fn depth(load: &Load, node: (Vec3, Quat), holder: &Stands) -> R<i64> {
-    let (quad, [low, high]) = outline_at(load, node, holder.feet.y)?;
-    if high <= 0 || low >= holder.height {
+    let c = corners(load, node)?;
+    let (low, high) = c
+        .iter()
+        .fold((i64::MAX, i64::MIN), |(l, h), p| (l.min(p.y), h.max(p.y)));
+    let (from, to) = (
+        low.max(holder.feet.y),
+        high.min(holder.feet.y + holder.height),
+    );
+    if to <= from {
         return Ok(0);
     }
-    Ok((holder.radius - outside(&quad, [holder.feet.x, holder.feet.z])).max(0))
+    // Every corner on the plan is on the far side of a line beside the body: most of a track.
+    let feet = [holder.feet.x, holder.feet.z];
+    let off = |f: &dyn Fn(&Vec3) -> i64| c.iter().map(f).min().unwrap_or(0) >= holder.radius;
+    if off(&|p| p.x - feet[0])
+        || off(&|p| feet[0] - p.x)
+        || off(&|p| p.z - feet[1])
+        || off(&|p| feet[1] - p.z)
+    {
+        return Ok(0);
+    }
+    // One that stands or lies has one outline at every height.
+    let level = c.iter().all(|p| (p.y - low).min(high - p.y) <= 2);
+    let n = if level { 0 } else { (to - from) / LEVEL + 1 };
+    let mut deep = 0;
+    for k in 0..=n {
+        let y = match level {
+            true => low.midpoint(high),
+            false => from + (to - from) * k / n,
+        };
+        let q = cut(&c, y);
+        if !q.is_empty() {
+            deep = deep.max(holder.radius - outside(&q, feet));
+        }
+    }
+    Ok(deep)
 }
 
 /// The first of `holders` whose body `load` would be deeper in as its node goes along `track` (each leg straight, its
@@ -78,7 +180,7 @@ pub fn meets(load: &Load, track: &[(Vec3, Quat)], holders: &[Stands]) -> R<Optio
                 worst = worst.max(depth(load, between(from, to, (0, n), k)?, h)?);
             }
         }
-        if worst > began {
+        if worst > began + READ {
             return Ok(Some((h.body, worst)));
         }
     }
@@ -87,11 +189,11 @@ pub fn meets(load: &Load, track: &[(Vec3, Quat)], holders: &[Stands]) -> R<Optio
 
 /// How many times the way from `from` to `to` is read.
 fn reads(load: &Load, from: (Vec3, Quat), to: (Vec3, Quat)) -> R<i64> {
-    let ((a, _), (b, _)) = (outline_at(load, from, 0)?, outline_at(load, to, 0)?);
-    let mut far = (to.0.y - from.0.y).abs();
-    for (a, b) in a.iter().zip(&b) {
-        let (dx, dz) = (i128::from(b[0] - a[0]), i128::from(b[1] - a[1]));
-        far = far.max(i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX));
+    let mut far = 0;
+    for (a, b) in corners(load, from)?.into_iter().zip(corners(load, to)?) {
+        let d = |u: i64, v: i64| (i128::from(u) - i128::from(v)).pow(2);
+        let d = (d(a.x, b.x) + d(a.y, b.y) + d(a.z, b.z)).isqrt();
+        far = far.max(i64::try_from(d).unwrap_or(i64::MAX));
     }
     // A turn's corners go round an arc longer than its chord: twice as many reads when it turns.
     let turns = if from.1 == to.1 { 1 } else { 2 };
@@ -183,6 +285,43 @@ mod tests {
         );
         assert!(nearer.unwrap().is_some(), "further in");
     }
+
+    /// The entry of a load that stands on its end, held at two grips up its length (a rack's frame, a timber bent).
+    fn standing(wide: i64, tall: i64, deep: i64, grips: [i64; 2]) -> Load {
+        let entry = replica::rules::json::parse(&format!(
+            r#"{{"geometry":{{"bounds_mm":[{wide},{tall},{deep}]}},"points":{{
+                "low":{{"role":"grip","at_mm":[0,{},0]}},"high":{{"role":"grip","at_mm":[0,{},0]}}}}}}"#,
+            grips[0], grips[1]
+        ));
+        Load::of(&entry.expect("an entry")).expect("a load")
+    }
+
+    #[test]
+    fn a_standing_load_turns_flat_between_its_carriers() {
+        use super::super::Carry;
+        for (wide, tall, deep, grips) in [
+            (1_219, 2_438, 76, [319, 2_307]),
+            (1_219, 3_658, 76, [319, 3_339]),
+            (1_800, 1_900, 100, [300, 1_850]),
+        ] {
+            let load = standing(wide, tall, deep, grips);
+            let [b, f] = load.places();
+            for (x, z) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
+                let at = |d: i64| Vec3::new(x * d, 0, z * d);
+                let to = Carry::pose_at(at(f), at(b), load.carried).unwrap();
+                let from = load.lying((Vec3::ZERO, Quat::IDENTITY)).unwrap();
+                let crew = [f, b].map(|d| Stands {
+                    feet: at(d),
+                    ..holder(0, 0)
+                });
+                println!(
+                    "{wide} x {tall}: along ({x}, {z}), carriers {f} and {b}: {:?}",
+                    meets(&load, &[from, to], &crew).unwrap()
+                );
+            }
+        }
+    }
+
     /// A track of legs is judged against where it begins, not where each leg does.
     #[test]
     fn a_track_that_goes_round_a_body_meets_nobody_and_a_later_leg_through_it_does() {
