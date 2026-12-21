@@ -839,13 +839,23 @@ impl Game {
                     if item.get(&1) != Some(&Value::Uint(1)) {
                         continue;
                     }
-                    let e = Effect::read(item.remove(&2).expect("its entry")).expect("an entry");
-                    for ev in e.events.iter().flatten() {
-                        out[k].push((
-                            e.envelope.node,
-                            ev.name.as_str().to_owned(),
-                            ev.fields.clone(),
-                        ));
+                    // The entry, read as a part of one reads it.
+                    let one = Value::Map(BTreeMap::from([
+                        (
+                            1,
+                            Value::Bytes(Hash::of(Purpose::Fixture, b"9143-view").to_bytes()),
+                        ),
+                        (2, Value::Array(vec![item.remove(&2).expect("its entry")])),
+                    ]));
+                    let p = Part::read(&encode(&one).unwrap()).expect("an entry");
+                    for e in &p.effects {
+                        for ev in e.events.iter().flatten() {
+                            out[k].push((
+                                e.envelope.node,
+                                ev.name.as_str().to_owned(),
+                                ev.fields.clone(),
+                            ));
+                        }
                     }
                 }
             }
