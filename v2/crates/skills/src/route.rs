@@ -1258,14 +1258,14 @@ impl Skill for Route {
                 return Progress::Done;
             }
             // #9252: at a point of its way round a body: on round it while the way on still leads past it too near.
-            Some((s, l, _))
+            Some((s, l, left))
                 if l == self.leg
                     && len([s.x - p.x, s.z - p.z]) <= AT_DETOUR
                     && self.round.is_some() =>
             {
-                let next = self.on_round(host, (p, leg.to), &near, space);
-                self.detour = next.map(|s| (s, l, DETOUR_TICKS));
-                next
+                let next = self.on_round(host, (p, leg.to), (s, left), &near, space);
+                self.detour = next.map(|(s, left)| (s, l, left));
+                next.map(|(s, _)| s)
             }
             _ => {
                 (self.detour, self.exit, self.out) = (None, None, false);
@@ -2010,17 +2010,19 @@ impl Route {
         None
     }
 
-    /// On its way round a body (#9252), at one of its points `p`: the next one, while the world's way on to `to` still
-    /// passes too near that body, as it does from every place where the shortest way leads between the body and a wall, or
-    /// leads back the way it came round it. None once the way on is clear of it, once it has moved, when it stands on `to` itself (no way round leads there),
-    /// or when there is no way on round it by either side.
+    /// On its way round a body (#9252), at its point `s`, `left` ticks of it left, the walker at `p`: the next one and
+    /// its ticks, while the world's way on to `to` still passes too near that body, as it does from every place where the
+    /// shortest way leads between the body and a wall, or leads back the way it came round it. The same one while the way
+    /// on is still looked for. None once the way on is clear of the body, once it has moved, when it stands on `to`
+    /// itself (no way round leads there), or when there is no way on round it by either side.
     fn on_round(
         &mut self,
         host: &mut dyn Host,
         (p, to): (Vec3, Vec3),
+        (s, left): (Vec3, u32),
         near: &[Near],
         spacing: impl Fn(&Near) -> i64 + Copy,
-    ) -> Option<Vec3> {
+    ) -> Option<(Vec3, u32)> {
         let mut r = self.round.take()?;
         let b = r.at.position;
         let stays = near
@@ -2033,6 +2035,11 @@ impl Route {
         let Some(Answer::Point(aim)) = host.ask(&Ask::Toward { from, to }) else {
             return None;
         };
+        // Its own place is the answer while a way is being found, off this tick.
+        if aim == p {
+            self.round = Some(r);
+            return left.checked_sub(1).map(|left| (s, left));
+        }
         // A way on that leads back round it the way it came leads to where it was held, unless it is the end itself.
         let on = [r.side * (p.z - b.z), -r.side * (p.x - b.x)];
         let back = aim != to && (aim.x - p.x) * on[0] + (aim.z - p.z) * on[1] < 0;
@@ -2044,7 +2051,7 @@ impl Route {
         while r.points <= ROUND_MOST {
             if let Some(s) = self.point_round(host, p, (b, r.space), r.side, near, spacing) {
                 self.round = Some(r);
-                return Some(s);
+                return Some((s, DETOUR_TICKS));
             }
             if r.turned {
                 break;

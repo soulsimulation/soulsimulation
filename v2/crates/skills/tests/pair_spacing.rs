@@ -38,6 +38,10 @@ struct Ground {
     asked: std::cell::Cell<u32>,
     /// The way on from beside the middle line, short of this x, leads back to that line first.
     gate: Option<i64>,
+    /// The way to a point on the middle line is answered a tick after it is asked for, as a world does that looks for
+    /// ways off its clock: until then with the walker's own place. The point asked for last, when, and whether its way
+    /// is known.
+    late: Option<std::cell::Cell<(Vec3, Micros, bool)>>,
 }
 
 impl Ground {
@@ -57,6 +61,7 @@ impl Ground {
             now: 0,
             asked: Default::default(),
             gate: None,
+            late: None,
         }
     }
 }
@@ -81,6 +86,15 @@ impl Host for Ground {
         match q {
             Ask::Toward { to, .. } => {
                 self.asked.set(self.asked.get() + 1);
+                if let Some(late) = self.late.as_ref().filter(|_| to.z == 0) {
+                    let (goal, at, known) = late.get();
+                    let same = goal == *to && self.now - at <= TICK;
+                    let known = same && (known || at < self.now);
+                    late.set((*to, self.now, known));
+                    if !known {
+                        return Some(Answer::Point(self.at));
+                    }
+                }
                 if self
                     .gate
                     .is_some_and(|x| self.at.x < x && to.x > x + 1_000_000)
@@ -407,11 +421,12 @@ fn bodies_that_keep_moving_do_not_make_a_walker_search_on_every_tick() {
 
 /// #9252: two stand side by side across the middle of a way, and from beside it the ground's way on leads back to the
 /// middle first, as between two sheets lying there. Followed, it would lead to where the two held it. It is not followed
-/// until the walker is past them.
+/// until the walker is past them, also where the way on is answered a tick late.
 #[test]
 fn a_way_on_that_leads_back_is_not_followed_until_the_body_is_passed() {
-    for me in [1, 2] {
+    for (me, late) in [(1, false), (2, false), (1, true), (2, true)] {
         let mut ground = Ground::new(me, x(0), Vec3::new(4_000_000, 0, -300_000), Some(560_000));
+        ground.late = late.then(Default::default);
         ground.second = Some(Near {
             id: id(9),
             position: Vec3::new(4_000_000, 0, 300_000),
@@ -424,7 +439,7 @@ fn a_way_on_that_leads_back_is_not_followed_until_the_body_is_passed() {
             ground.now += TICK;
             ticks += 1;
         }
-        println!("{ticks} ticks, at {:?}", ground.at);
+        println!("{ticks} ticks, late answers {late}, at {:?}", ground.at);
         assert!(gap(ground.at, x(8_000_000)) <= ON_SPOT, "{:?}", ground.at);
         assert!(ticks <= 115 + 80, "8 m are 115 ticks: {ticks}");
     }
