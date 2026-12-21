@@ -26,6 +26,9 @@ const DECK: (&str, &str, usize) = (
     "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
     24,
 );
+/// How near its site or its opener a build is joined from, µm (#9184).
+const JOIN_WITHIN: i64 = 8_000_000;
+
 const SHADE: (&str, &str, usize) = (
     "carpentry/shade_site",
     "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
@@ -62,6 +65,9 @@ struct Variant {
     far: bool,
     /// One carrier leaves with a part in its hands, and a fifth Soul joins.
     change: bool,
+    /// A Soul that never joins stands at this point (mm from the plan) from the start, beside a part's way, and moves
+    /// off once the world has said for this many seconds why it waits (#9201).
+    stranger: Option<(i64, i64, i64)>,
     /// A Soul that never joins stands where a carrier must. It moves off once the world has said for 15 s why it waits.
     bystander: bool,
 }
@@ -73,6 +79,7 @@ const PLAIN: Variant = Variant {
     fourth_after: Duration::ZERO,
     far: false,
     change: false,
+    stranger: None,
     bystander: false,
 };
 
@@ -111,7 +118,7 @@ fn variant_4_the_stock_is_laid_out_from_the_plan() {
 }
 
 #[test]
-#[ignore = "gap: #9202"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_5_every_piece_lies_off_its_listed_point() {
     let stock = Stock::Off(300, 0);
     run("stock 0.3 m off", "v5", Variant { stock, ..PLAIN });
@@ -143,13 +150,24 @@ fn variant_9_every_piece_lies_a_little_off_the_fourth_way_round() {
     off("stock 0.2 m off, three quarters round", "v9d", 3);
 }
 
+/// #9202: a beam that goes on the far side of the deck is carried round to it. As variant 5, each piece the opposite way.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_10_every_piece_lies_off_the_opposite_way() {
+    let stock = Stock::Off(300, 2);
+    let name = "stock 0.3 m off, half round";
+    run(name, "v10", Variant { stock, ..PLAIN });
+}
+
 fn off(name: &'static str, tag: &str, turns: usize) {
     let stock = Stock::Off(200, turns);
     run(name, tag, Variant { stock, ..PLAIN });
 }
 
+/// #9201: the one who leaves steps clear of the part it carried, of the build's places and of its loose parts, so the
+/// crew that takes the part up again is not held by its body.
 #[test]
-#[ignore = "gap: #9201"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_6_one_leaves_while_carrying_and_a_fifth_joins() {
     let change = true;
     run(
@@ -157,6 +175,17 @@ fn variant_6_one_leaves_while_carrying_and_a_fifth_joins() {
         "v6",
         Variant { change, ..PLAIN },
     );
+}
+
+/// #9201: a Soul that never joined stands beside the second frame's way, 0.9 m from where its back carrier stands,
+/// where the one who left stood in variant 6 before a leaver stepped clear. The crew lifts the frame and its leader
+/// cannot walk it on. The build says so within 10 s; after 30 s the world gives the walk up and asks the set-down; the
+/// stranger moves off 40 s after the first word, and the build goes on to its end.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_8_a_stranger_stands_beside_a_lifted_parts_way() {
+    let stranger = Some((2_900, -2_081, 40));
+    run("a stranger by the way", "v8", Variant { stranger, ..PLAIN });
 }
 
 #[test]
@@ -174,6 +203,23 @@ fn variant_shade_a_plan_that_is_no_rack() {
         "vs",
         Variant {
             plan: SHADE,
+            ..PLAIN
+        },
+    );
+}
+
+/// #9201 on a plan that is no rack: one carrier of the shade leaves with a part in its hands and a fifth joins. The one
+/// who left steps clear of the part, and the build goes on to its end.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_shade_one_leaves_while_carrying_and_a_fifth_joins() {
+    let change = true;
+    run(
+        "the shade, one leaves, a fifth joins",
+        "vs6",
+        Variant {
+            plan: SHADE,
+            change,
             ..PLAIN
         },
     );
@@ -469,6 +515,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         go(hand, to, &format!("Soul {k} to its starting place"));
     }
     let bodies = [0, 1, 2, 3, 4, 5].map(|k| body_of(&w, w.souls[k]));
+    if let Some((dx, dz, _)) = v.stranger {
+        go(&mut hands[5], point(dx, dz), "the stranger");
+    }
     if v.bystander {
         // The first place's part, as the world lies it: where its entry stands the carrier at its far end.
         let (copy, _) = served_copy(&w);
@@ -509,24 +558,35 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let got = hands[4].act("activity:propose", site, BTreeMap::from([(1, pin)]));
     assert_eq!(got.kind, 1, "proposed: {got:?}");
     let parent = created_by(&w, &got.entries, "mars:carry_activity@");
-    // A join. A Soul told that it stands too far from the build's first member does what that says: it walks over, to
-    // 5 m from it, and joins again (twice at most), so that the rest of the build is seen. The run has failed all the
-    // same: one join per Soul is the rule.
+    // A join. A Soul that starts more than 8 m from the site and from the build's opener, and is told that it stands
+    // too far, does what that says once: it walks over and joins again. That is no fault: the refusal gave the next
+    // step and the step worked. A second refusal fails the run, and so does one to a Soul that stands nearer.
     let told = std::cell::Cell::new(0);
+    let joined = std::cell::RefCell::new(BTreeMap::new());
     let join = |hand: &mut Hand| loop {
         hand.send("activity:join", parent, BTreeMap::new());
         let got = socket_end(&mut hand.s);
-        if got.kind == 2 && got.reason == "together.too-far" && told.get() < 2 {
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        let node = t.node(t.handle(parent).unwrap()).unwrap();
+        let crew = replica::activity::Node::from_fields(node.fields()).unwrap();
+        let (first, own) = (
+            body_at(&w, crew.members[0].body),
+            body_at(&w, body_of(&w, hand.soul)),
+        );
+        let d = flat(first, own);
+        let off_site = flat(own, v3(x * 1000, 0, z * 1000));
+        if got.kind == 2
+            && got.reason == "together.too-far"
+            && told.get() < 1
+            && d.min(off_site) > JOIN_WITHIN
+        {
             told.set(told.get() + 1);
-            let (copy, _) = served_copy(&w);
-            let t = copy.tree();
-            let node = t.node(t.handle(parent).unwrap()).unwrap();
-            let crew = replica::activity::Node::from_fields(node.fields()).unwrap();
-            let (first, own) = (
-                body_at(&w, crew.members[0].body),
-                body_at(&w, body_of(&w, hand.soul)),
+            eprintln!(
+                "{name}: the joiner stands {} mm from the site's point and {} mm from the opener",
+                off_site / 1000,
+                d / 1000
             );
-            let d = flat(first, own);
             eprintln!("{name}: told {:?}: walks over and joins again", got.detail);
             let to = |a: i64, b: i64| a + (b - a) * 5_000 / (d / 1000);
             hand.walk_to(w.ground, v3(to(first.x, own.x), 0, to(first.z, own.z)));
@@ -535,6 +595,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             continue;
         }
         assert_eq!(got.kind, 1, "joined: {got:?}");
+        joined.borrow_mut().insert(hand.soul, got.entries.clone());
         break;
     };
     let mut to_join = v.order.to_vec();
@@ -572,6 +633,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let (mut inside, mut inside_from) = (false, third_at);
     let mut leaver: Option<usize> = None;
     let mut wants_change = v.change;
+    let mut stranger = v.stranger;
+    let mut first_word: Option<i64> = None;
     let mut stands_by = v.bystander;
     let mut carriers: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
     // For whoever reads a stop: each crew's part, by the place it was staged for, and what became of it.
@@ -793,6 +856,16 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             leaver = Some(k);
             join(&mut hands[5]);
         }
+        if stranger.is_some() && first_word.is_none() && !reason.is_empty() {
+            first_word = Some(now);
+        }
+        if let Some((_, _, after)) = stranger
+            && first_word.is_some_and(|t| now - t >= after * 1_000_000 / TICK_US)
+        {
+            stranger = None;
+            eprintln!("{name}: told for {after} s, now {reason:?}: the stranger moves off");
+            hands[5].walk_to(w.ground, point(-10_000, -2_000));
+        }
         if stands_by && said_since.is_some_and(|t| now - t >= 15_000_000 / TICK_US) {
             stands_by = false;
             eprintln!("{name}: told {reason:?}, the bystander moves off");
@@ -858,16 +931,63 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         let got = socket_end(&mut hands[k].s);
         if got.kind == 1 {
             row.leaves.0 += 1;
+            // #9201: the one who left with a part in its hands is walked clear. Its leave's answer says so, with how
+            // far and that an order of its own ends it; the walk names its join as the cause.
+            if Some(k) == leaver {
+                let parts = logged_all(&w);
+                let effects = || parts.iter().flat_map(|p| p.effects.iter());
+                let said = effects()
+                    .filter(|e| got.entries.contains(&e.envelope.sequence))
+                    .flat_map(|e| e.events.iter().flatten())
+                    .find(|ev| ev.name.as_str() == "souls:stepping-clear");
+                let far = said.and_then(|ev| match ev.fields.get(&5) {
+                    Some(Value::Uint(n)) => Some(*n),
+                    _ => None,
+                });
+                let ends = said.is_some_and(|ev| {
+                    matches!(ev.fields.get(&6), Some(Value::Text(t)) if t.as_str() == "souls:own-order-ends-it")
+                });
+                eprintln!("{name}: the leave's answer says a step clear of {far:?} µm");
+                if !far.is_some_and(|n| n > 0 && n <= 8_000_000) || !ends {
+                    row.faults.push(format!(
+                        "Soul {k}'s leave does not say its step clear: {:?}",
+                        said.map(|ev| &ev.fields)
+                    ));
+                }
+                let entries = joined
+                    .borrow()
+                    .get(&hands[k].soul)
+                    .cloned()
+                    .unwrap_or_default();
+                let cause = effects()
+                    .find(|e| entries.contains(&e.envelope.sequence))
+                    .map(|e| e.envelope.cause);
+                let after = got.entries.iter().copied().max().unwrap_or(0);
+                if cause.is_none()
+                    || !effects().any(|e| {
+                        e.envelope.sequence > after
+                            && Some(e.envelope.cause) == cause
+                            && e.events
+                                .iter()
+                                .flatten()
+                                .any(|ev| ev.name.as_str() == "souls:stepping-clear")
+                    })
+                {
+                    row.faults.push(format!(
+                        "Soul {k}'s step clear does not name its join as the cause"
+                    ));
+                }
+            }
         } else {
             row.faults.push(format!("Soul {k}'s leave: {got:?}"));
         }
     }
     row.now = world_tick(&w);
     if told.get() > 0 {
-        row.faults.push(format!(
-            "one join was not enough: refused {} time(s) as together.too-far from the first builder, wherever the work has taken it",
+        eprintln!(
+            "{name}: {} join(s) refused as together.too-far, each followed by the walk and one more join",
             told.get()
-        ));
+        );
     }
     if row.quiet > QUIET_MOST {
         row.faults.push(format!(
