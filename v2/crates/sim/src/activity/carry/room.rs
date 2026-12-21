@@ -24,7 +24,8 @@ use replica::pose::{Quat, Vec3};
 
 use super::turn::{Ends, GREED, Lattice, MARGIN, ROOM, STEP, State, off_segment, turn_from};
 use super::{
-    Fixed, Load, Quad, R, SWEEP_STEP, depth_in, len, outline, outline_at, scale, way, yaw_toward,
+    Fixed, Load, Quad, R, SWEEP_STEP, depth_in, len, outline, outline_at, refuse, scale, way,
+    yaw_toward,
 };
 use crate::ground::scene::Xz;
 
@@ -59,8 +60,9 @@ pub struct Ask {
     /// Where its end carriers stand, and where they are sent.
     pub from: Ends,
     pub to: Ends,
-    /// What the load is in where it stands now ([`super::Carry::began_in`]): met only where it would go deeper.
-    pub began: Vec<Quad>,
+    /// What the load is in where it stands now ([`super::Carry::began_in`]; none before its first step, which reads it):
+    /// met once it has left it, and before that only where it would go deeper.
+    pub began: Option<Vec<Quad>>,
     /// The bodies that stand still.
     pub standing: Vec<Standing>,
 }
@@ -118,8 +120,8 @@ struct Room<'a> {
     /// The node off its carriers' middle, `[along, across]`, and its own line in their frame.
     off: [i64; 2],
     line: [i64; 2],
-    /// How deep the load is in each of [`Ask::began`] where it stands now.
-    deep: Vec<i64>,
+    /// What the load is in where it stands now, and how deep.
+    began: Vec<(Quad, i64)>,
     /// What the grown load is in where it stands now: for these the load itself is asked for.
     near: Vec<Quad>,
     /// How far the load and the nearest carrier are from each standing body now: nearer than its room, they may only
@@ -153,7 +155,7 @@ impl<'a> Room<'a> {
             },
             off,
             line,
-            deep: Vec::new(),
+            began: Vec::new(),
             near: Vec::new(),
             close: Vec::new(),
         };
@@ -164,10 +166,14 @@ impl<'a> Room<'a> {
             room.near.push(*f);
         }
         let at = room.pose(ask.from)?;
-        room.deep = ask
-            .began
-            .iter()
-            .map(|f| depth_in(fixed, &ask.load, at, f))
+        let boxes = match &ask.began {
+            Some(boxes) => boxes.clone(),
+            // As a carry's first step reads them.
+            None => fixed.hits(&room.outline(ask.from)?),
+        };
+        room.began = boxes
+            .into_iter()
+            .map(|f| Ok((f, depth_in(fixed, &ask.load, at, &f)?)))
             .collect::<R<_>>()?;
         room.close = ask
             .standing
@@ -228,8 +234,8 @@ impl<'a> Room<'a> {
         Ok((load, far.min().unwrap_or(i64::MAX)))
     }
 
-    /// Whether the crew may stand at `e`: each carrier clear of what a body meets, its load no deeper in what it began
-    /// in, and all of it off the bodies that stand still.
+    /// Whether the crew may stand at `e`: each carrier clear of what a body meets, and carriers and load off the bodies
+    /// that stand still.
     fn stands(&self, e: Ends) -> R<bool> {
         let r = self.body;
         let square = |p: Xz| {
@@ -243,14 +249,6 @@ impl<'a> Room<'a> {
         if self.bodies(e).any(|p| self.fixed.hit(&square(p)).is_some()) {
             return Ok(false);
         }
-        if !self.ask.began.is_empty() {
-            let at = self.pose(e)?;
-            for (f, was) in self.ask.began.iter().zip(&self.deep) {
-                if depth_in(self.fixed, &self.ask.load, at, f)? > *was {
-                    return Ok(false);
-                }
-            }
-        }
         for (s, was) in self.ask.standing.iter().zip(&self.close) {
             let now = self.off_body(e, s)?;
             if now.0 < s.load.min(was.0) || now.1 < s.carrier.min(was.1) {
@@ -260,11 +258,51 @@ impl<'a> Room<'a> {
         Ok(true)
     }
 
+    /// The load's outline as a step reads it.
+    fn outline(&self, e: Ends) -> R<Quad> {
+        let n = self.node(e);
+        Ok(outline(n.0, n.1, &self.ask.load.as_held()?.0))
+    }
+
+    /// What the load is in at `e` of what it began in, as a carry's step keeps them: one it has left is met again.
+    fn still_in(&self, e: Ends) -> R<Vec<(Quad, i64)>> {
+        if self.began.is_empty() {
+            return Ok(Vec::new());
+        }
+        let on = self.fixed.hits(&self.outline(e)?);
+        let still = self.began.iter().filter(|(f, _)| on.contains(f));
+        Ok(still.copied().collect())
+    }
+
+    /// Whether the load may go from `a` to `b`: clear of every box but those it is still in from where it began, and no
+    /// deeper in those.
+    fn load_goes(&self, a: Ends, b: Ends) -> R<()> {
+        let began = self.still_in(a)?;
+        let but: Vec<Quad> = began.iter().map(|(f, _)| *f).collect();
+        way(self.fixed, &self.ask.load, self.node(a), self.node(b), &but)?;
+        let at = self.pose(b)?;
+        for (f, was) in &began {
+            if depth_in(self.fixed, &self.ask.load, at, f)? > *was {
+                return refuse(
+                    "carry-load-blocked",
+                    "it would go deeper into what it is in where it stands",
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Whether the crew may go from `a` to `b`, a piece at most [`PIECE`] long.
     fn goes(&self, a: Ends, b: Ends) -> bool {
-        let (p, q) = (self.node(a), self.node(b));
-        way(self.fixed, &self.fat, p, q, &self.near).is_ok()
-            && way(self.fixed, &self.ask.load, p, q, &self.ask.began).is_ok()
+        way(
+            self.fixed,
+            &self.fat,
+            self.node(a),
+            self.node(b),
+            &self.near,
+        )
+        .is_ok()
+            && self.load_goes(a, b).is_ok()
             && self.stands(b).unwrap_or(false)
     }
 
@@ -282,10 +320,9 @@ impl<'a> Room<'a> {
     /// What the load meets where it is sent, or on its one walk there.
     fn met(&self, from: Ends, to: Ends) -> R<()> {
         let poses = led(from, to, 100).unwrap_or_else(|| vec![to, to]);
-        poses.windows(2).try_for_each(|w| {
-            let (p, q) = (self.node(w[0]), self.node(w[1]));
-            way(self.fixed, &self.ask.load, p, q, &self.ask.began)
-        })
+        poses
+            .windows(2)
+            .try_for_each(|w| self.load_goes(w[0], w[1]))
     }
 
     fn search(&self, budget: usize) -> R<Vec<Ends>> {

@@ -69,6 +69,7 @@ mod holding_stance;
 mod lift_room;
 mod named;
 mod raise;
+mod route;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
 #[path = "steps.rs"]
 pub mod steps;
@@ -842,6 +843,12 @@ pub struct Engine {
     /// down (#7250), by intent: the crew.
     leave_waits: BTreeMap<Id, Id>,
     /// The last reported reason a joined build waits, cleared when it changes.
+    /// #6034: each crew's way with room for its part, those asked since the last call to [`Engine::routes_asked`], how
+    /// many were ever asked, and whether nobody searches them (the way thread is gone).
+    routes: route::Routes,
+    routes_asked: Vec<CrewAsk>,
+    route_number: u64,
+    no_routes: bool,
     build_waits: BTreeMap<Id, steps::BuildWait>,
     /// The active ordinary place walk that clears a joined crew's loaded approach.
     joined_clearances: BTreeMap<Id, steps::JoinedClearance>,
@@ -1185,6 +1192,13 @@ impl Stated {
 
 mod physical;
 pub use physical::Physical;
+pub use route::{CrewAsk, CrewWay};
+
+/// What the way thread searches: a lift's way, or a crew's with its part (#6034).
+pub enum Search {
+    Lift(WayAsk),
+    Crew(CrewAsk),
+}
 
 /// The holds kept on `activity`'s node (#5067, [`grips::F_GRIPS`]), if it keeps any.
 pub fn holds_on(tree: &Tree, activity: Id) -> Option<Holds> {
@@ -2727,6 +2741,10 @@ impl Engine {
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             leave_waits: BTreeMap::new(),
+            routes: BTreeMap::new(),
+            routes_asked: Vec::new(),
+            route_number: 0,
+            no_routes: false,
             build_waits: BTreeMap::new(),
             joined_clearances: BTreeMap::new(),
             kept_leaves: BTreeSet::new(),

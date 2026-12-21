@@ -30,7 +30,7 @@ fn ask(load: Load, (from, to): (Ends, Ends)) -> Ask {
         radius: 280 * MM,
         from,
         to,
-        began: Vec::new(),
+        began: None,
         standing: Vec::new(),
     }
 }

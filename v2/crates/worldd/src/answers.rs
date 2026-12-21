@@ -433,6 +433,8 @@ pub enum Event {
     Part(Box<PartChecked>),
     /// A lift's way that turns its load, searched off the clock by the way thread (0.135 R2), or its refusal.
     Way(Box<(engine::WayAsk, engine::Way)>),
+    /// A crew's way with its part, searched there too (#6034), or its refusal.
+    CrewWay(Box<(engine::CrewAsk, engine::CrewWay)>),
     /// The way thread ended, however it ended: the ways it held never come back (0.135 R2).
     WaysGone,
     /// The edit checker's thread ended, however it ended: the jobs it held never come back (#8788).
@@ -2039,7 +2041,7 @@ struct Clock {
     /// The crews whose lift is prepared alone next: its part written together with others was refused.
     alone: BTreeSet<Id>,
     /// Where lifts' way searches go, off the clock (0.135 R2): the way thread, with the engine.
-    ways: Option<Sender<engine::WayAsk>>,
+    ways: Option<Sender<engine::Search>>,
     /// Ways back since the last tick, in the order they were asked: their lifts run again at the next (0.135 R2).
     ways_back: Vec<(engine::WayAsk, engine::Way)>,
     /// Ways sent to the way thread and not yet back: each is outstanding.
@@ -8519,6 +8521,9 @@ impl Clock {
         }
         // The way thread ended: every lift still waiting for a way is refused by name, and none waits again.
         if std::mem::take(&mut self.ways_gone) {
+            if let Some(e) = self.engine.as_mut() {
+                e.routes_off();
+            }
             let waiting = self
                 .engine
                 .as_ref()
@@ -8598,7 +8603,11 @@ impl Clock {
             .unwrap_or_default();
         for ask in asked {
             let id = ask.intent;
-            if self.ways.as_ref().is_some_and(|tx| tx.send(ask).is_ok()) {
+            if self
+                .ways
+                .as_ref()
+                .is_some_and(|tx| tx.send(engine::Search::Lift(ask)).is_ok())
+            {
                 self.outstanding += 1;
                 self.ways_out += 1;
                 continue;
@@ -8609,6 +8618,24 @@ impl Clock {
             if let Some(o) = self.open.get(&id) {
                 let (actor, sequence) = (o.actor, o.sequence);
                 self.end(id, |c| c.refusal(actor, sequence, "carry-way-off"));
+            }
+        }
+        // #6034: the crews' ways go the same way. With no thread to search them the crews go as before.
+        let asked = self
+            .engine
+            .as_mut()
+            .map(Engine::routes_asked)
+            .unwrap_or_default();
+        for ask in asked {
+            if self
+                .ways
+                .as_ref()
+                .is_some_and(|tx| tx.send(engine::Search::Crew(ask)).is_ok())
+            {
+                self.outstanding += 1;
+                self.ways_out += 1;
+            } else if let Some(e) = self.engine.as_mut() {
+                e.routes_off();
             }
         }
     }
@@ -12736,6 +12763,13 @@ pub fn start<S: Storage + 'static>(
                         c.outstanding = c.outstanding.saturating_sub(1);
                         c.ways_back.push(*k);
                     }
+                    Event::CrewWay(k) => {
+                        c.ways_out = c.ways_out.saturating_sub(1);
+                        c.outstanding = c.outstanding.saturating_sub(1);
+                        if let Some(e) = c.engine.as_mut() {
+                            e.route_back(&k.0, k.1);
+                        }
+                    }
                     Event::Undone(k) => {
                         c.edit_job_back();
                         c.undone.push(*k);
@@ -13062,7 +13096,7 @@ fn definitions_form_checked(c: &edit::Checked) -> Result<(), Refused> {
 /// The way thread (0.135 R2): each lift's way search ([`engine::WayAsk::search`]), off the clock, in the order asked;
 /// each answer goes back to the clock as [`Event::Way`]. However the thread ends, the clock is told
 /// ([`Event::WaysGone`]), so no lift waits for a way that never comes.
-fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::WayAsk>> {
+fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::Search>> {
     /// Says [`Event::WaysGone`] when the thread ends, by a return or by a panic.
     struct Gone(Sender<Event>);
     impl Drop for Gone {
@@ -13070,21 +13104,34 @@ fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::WayAsk>
             let _ = self.0.send(Event::WaysGone);
         }
     }
-    let (tx, rx) = channel::<engine::WayAsk>();
+    let (tx, rx) = channel::<engine::Search>();
     thread::Builder::new()
         .name("carry-way".into())
         .spawn(move || {
             let _gone = Gone(events.clone());
             for ask in rx {
-                // A panic in one search refuses that lift; the thread goes on.
-                let way = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ask.search()))
-                    .unwrap_or_else(|_| {
-                        Err(Refusal {
-                            name: "carry-unproven",
-                            detail: "the way search failed".into(),
-                        })
-                    });
-                if events.send(Event::Way(Box::new((ask, way)))).is_err() {
+                // A panic in one search refuses that lift, or leaves that crew to go as before; the thread goes on.
+                fn caught<T>(search: impl FnOnce() -> R<T>) -> R<T> {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(search)).unwrap_or_else(
+                        |_| {
+                            Err(Refusal {
+                                name: "carry-unproven",
+                                detail: "the way search failed".into(),
+                            })
+                        },
+                    )
+                }
+                let back = match ask {
+                    engine::Search::Lift(ask) => {
+                        let way = caught(|| ask.search());
+                        Event::Way(Box::new((ask, way)))
+                    }
+                    engine::Search::Crew(ask) => {
+                        let way = caught(|| ask.search());
+                        Event::CrewWay(Box::new((ask, way)))
+                    }
+                };
+                if events.send(back).is_err() {
                     break;
                 }
             }
