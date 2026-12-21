@@ -55,6 +55,9 @@ counted with the others. Another cause starts its own time again, but all of the
 the part last came nearer its place. A put whose time is up is asked once more before the place is passed over. One wait
 has no such end: a member who has not yet come to its place.
 
+A part may also never come as far as a put: its load meets something on the way and the world sets it down. The same
+lift from the same spot ends the same way, so the second time its place is passed over with that cause (#9202).
+
 A member kept off its working place by a body standing there or in the way is such a wait too, and nobody joins again
 for it (#9185). The build names that body, does what needs another working place, and tries this one again once the body
 has moved, or a minute on when it has nothing else to do. Where the ground itself leads nowhere, for a chair as well as

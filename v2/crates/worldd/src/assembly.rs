@@ -425,6 +425,9 @@ pub struct Assembly {
     stalls: Stalls,
     /// The places passed over, by plan and place ([`Assembly::skip`]).
     skipped: BTreeMap<(Id, u64), Skipped>,
+    /// How often a part was lifted for each empty place and set down again by the world itself before any fit began
+    /// (#9202, [`Assembly::fell_short`]). In memory only.
+    short: BTreeMap<(Id, u64), u32>,
     /// Each crew whose carriers have not all come to their places by its part (#8717, [`Assembly::settling`]).
     sent: BTreeMap<Id, Settling>,
     setting: BTreeMap<Id, Setting>,
@@ -3265,6 +3268,7 @@ impl Assembly {
             stated: BTreeMap::new(),
             stalls: Stalls::default(),
             skipped: BTreeMap::new(),
+            short: BTreeMap::new(),
             sent: BTreeMap::new(),
             setting: BTreeMap::new(),
             committing: BTreeMap::new(),
@@ -5770,11 +5774,26 @@ impl Assembly {
     pub(crate) fn skip(
         &mut self,
         tree: &Tree,
-        (plan, slot): (Id, u64),
+        place: (Id, u64),
         reason: Stated,
         joins: std::collections::BTreeSet<Id>,
         stood: Option<Vec3>,
         now: Micros,
+    ) -> Refusal {
+        // A thing where the part goes stops every put there until it is moved.
+        let timed = !matches!(reason.tested, Some(Tested::AtRest { thing: Some(_), .. }));
+        self.skip_until(tree, place, reason, joins, stood, (now, timed))
+    }
+
+    /// [`Assembly::skip`], tried again a minute on whatever its reason names when `timed`.
+    fn skip_until(
+        &mut self,
+        tree: &Tree,
+        (plan, slot): (Id, u64),
+        reason: Stated,
+        joins: std::collections::BTreeSet<Id>,
+        stood: Option<Vec3>,
+        (now, timed): (Micros, bool),
     ) -> Refusal {
         let thing = match reason.tested {
             Some(Tested::AtRest { thing: Some(t), .. }) => Some((t, rested(tree, t))),
@@ -5786,16 +5805,21 @@ impl Assembly {
             _ => None,
         };
         let until = match (thing, stood) {
-            (Some((t, _)), _) => format!("{} is moved or a member joins", show(t)),
+            // The assembly itself is not waited for to be moved: it is what is being built.
+            (Some((t, _)), _) if timed && t != plan => format!(
+                "{} is moved, a minute has passed or a member joins",
+                show(t)
+            ),
+            (Some((t, _)), _) if !timed => format!("{} is moved or a member joins", show(t)),
             (None, Some((body, _))) => format!(
                 "{} has moved, a minute has passed or a member joins",
                 show(body)
             ),
-            (None, None) => "a minute has passed or a member joins".to_owned(),
+            _ => "a minute has passed or a member joins".to_owned(),
         };
-        // With no thing waited for a minute says that the place is worth another try, whether or not a body named has
-        // moved (#9185): it may sleep where it stands.
-        let again = thing.is_none().then(|| now + TRIED_AGAIN_AFTER);
+        // A minute says that the place is worth another try, whether or not a body named has moved (#9185): it may
+        // sleep where it stands.
+        let again = timed.then(|| now + TRIED_AGAIN_AFTER);
         let said = Stated {
             refusal: Refusal {
                 name: reason.refusal.name,
@@ -5818,6 +5842,46 @@ impl Assembly {
             },
         );
         refusal
+    }
+
+    /// #9202: the world itself set `load`, lifted for `place` (a plan and its place), down before any fit began, for
+    /// `why`: the thing it met, if one is known. The same lift from the same spot ends the same way, so from the second
+    /// time on the place is passed over, with that cause as the build's reason, whichever crew carried it. Another way
+    /// may do where this one did not (other stock, other hands, a build that has grown), so a minute is enough to try
+    /// it again even while the thing met stays. The count ends when the place is filled.
+    pub(crate) fn fell_short(
+        &mut self,
+        tree: &Tree,
+        place: (Id, u64),
+        load: Id,
+        (why, met): (&'static str, Option<Id>),
+        joins: std::collections::BTreeSet<Id>,
+        now: Micros,
+    ) {
+        let times = self.short.entry(place).or_default();
+        *times += 1;
+        if *times < 2 {
+            return;
+        }
+        let words = met.map_or_else(String::new, |t| format!(": it met {}", show(t)));
+        let detail = format!(
+            "{} was lifted for it {times} times and set down on the way{words}",
+            show(load)
+        );
+        let loose = met.is_some_and(|t| {
+            tree.handle(t)
+                .and_then(|h| sim::ground::scene::solids_under(tree, h, tree.root()).ok())
+                .is_some_and(|v| v.iter().any(|s| s.loose))
+        });
+        let reason = Stated {
+            refusal: refusal(why, detail),
+            tested: met.map(|t| Tested::AtRest {
+                thing: Some(t),
+                loose,
+            }),
+        };
+        let said = self.skip_until(tree, place, reason, joins, None, (now, true));
+        eprintln!("worldd: {}: {}", said.name, said.detail);
     }
 
     /// What the build says of place `slot` of `plan` while it is passed over.
@@ -5847,6 +5911,9 @@ impl Assembly {
         body_at: &dyn Fn(Id) -> Option<Vec3>,
         now: Micros,
     ) {
+        self.short.retain(|(p, slot), _| {
+            tree.handle(*p).is_some() && (*p != plan || in_slot(tree, *p, *slot).is_none())
+        });
         self.skipped.retain(|(p, slot), s| {
             if tree.handle(*p).is_none() {
                 return false;
@@ -6052,6 +6119,67 @@ mod tests {
                 .retry_skipped(&w.tree, plan, &[a].into(), &|_| None, minute);
             assert_eq!(w.asm.skipped(plan, slot).is_none(), named.is_none());
         }
+    }
+
+    /// #9202: a part the world sets down on its way to a place passes the place over from the second time on, whichever
+    /// thing it met, with that cause as the reason; a minute, that thing's move or a new member has it tried again. One
+    /// more failure then passes it over at once, and a filled place ends the count.
+    #[test]
+    fn a_part_set_down_twice_on_its_way_passes_its_place_over_with_the_cause() {
+        let at = Vec3::new(8_000_000, 0, 3_000_000);
+        let mut w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
+        let (thing, plan, slot) = (w.holders[0], w.ground, 7);
+        let [a, load] = w.bodies;
+        let why = "souls:carry-blocked";
+        let short = |w: &mut PutWorld, met, now| {
+            w.asm
+                .fell_short(&w.tree, (plan, slot), load, (why, met), [a].into(), now);
+        };
+        short(&mut w, Some(thing), 0);
+        assert!(w.asm.skipped(plan, slot).is_none(), "once may be chance");
+        short(&mut w, Some(thing), 1);
+        let said = w.asm.skipped(plan, slot).expect("passed over").clone();
+        assert_eq!(said.refusal.name, why);
+        let until = format!("until {} is moved, a minute has passed or", show(thing));
+        let met = format!("set down on the way: it met {}", show(thing));
+        for words in [until, met] {
+            assert!(said.refusal.detail.contains(&words), "{said:?}");
+        }
+        assert!(matches!(
+            said.tested,
+            Some(Tested::AtRest { thing: Some(t), .. }) if t == thing
+        ));
+        let again = |w: &mut PutWorld, now| {
+            w.asm
+                .retry_skipped(&w.tree, plan, &[a].into(), &|_| None, now);
+            w.asm.skipped(plan, slot).is_none()
+        };
+        assert!(!again(&mut w, TRIED_AGAIN_AFTER));
+        assert!(again(&mut w, 1 + TRIED_AGAIN_AFTER), "a minute has passed");
+        short(&mut w, Some(plan), 2 * TRIED_AGAIN_AFTER);
+        let said = w
+            .asm
+            .skipped(plan, slot)
+            .expect("passed over again")
+            .clone();
+        let words = &said.refusal.detail;
+        assert!(
+            words.contains("until a minute has passed or a member joins:"),
+            "{words}"
+        );
+        assert!(
+            words.ends_with(&format!("it met {}", show(plan))),
+            "{words}"
+        );
+        assert!(again(&mut w, 3 * TRIED_AGAIN_AFTER), "a minute has passed");
+        short(&mut w, None, 4 * TRIED_AGAIN_AFTER);
+        let said = w.asm.skipped(plan, slot).expect("passed over again");
+        assert_eq!(said.tested, None, "it names nothing it does not know");
+        assert!(
+            said.refusal
+                .detail
+                .ends_with("lifted for it 4 times and set down on the way")
+        );
     }
 
     /// #8717 part 1b, the count: ten seconds from the first refusal for what is at rest; a crew that keeps coming
