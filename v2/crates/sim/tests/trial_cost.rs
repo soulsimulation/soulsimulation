@@ -117,6 +117,21 @@ fn cost() {
     row("one walk of 10 m checked, clear", 200, &mut || {
         assert!(walk_clear(&open, &fixed));
     });
+    let mut held = open.clone();
+    held.standing = vec![sim::activity::carry::room::Standing {
+        at: [70_000 * MM, -17_000 * MM],
+        load: 280 * MM,
+        carrier: 560 * MM,
+    }];
+    row("the same with a holder about it", 200, &mut || {
+        assert!(walk_clear(&held, &fixed));
+    });
+    let mut by = a.clone();
+    by.standing = held.standing.clone();
+    by.standing[0].at = [67_600 * MM, -20_500 * MM];
+    row("the joist's way searched past a holder", 20, &mut || {
+        let _ = std::hint::black_box(room_way(&by, &fixed, BUDGET));
+    });
     row("the joist's way searched", 50, &mut || {
         room_way(&a, &fixed, BUDGET).unwrap();
     });
