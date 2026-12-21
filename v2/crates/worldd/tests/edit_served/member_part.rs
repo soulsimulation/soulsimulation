@@ -908,28 +908,54 @@ mod closing {
     /// before anyone sets off: nobody is held up on the way and the sheet is seated.
     #[test]
     fn a_rear_worker_is_led_round_the_next_low_beam() {
+        led_round("ms-neighbour", false);
+    }
+
+    /// The same, the world stopped with the crew on its way and served again: the way is no part of what is kept, so it
+    /// is searched again from where the sheet is then, and the sheet is seated with no further join.
+    #[test]
+    fn a_crew_led_round_a_beam_goes_on_after_a_restart() {
+        led_round("ms-neighbour-restart", true);
+    }
+
+    fn led_round(tag: &str, restart: bool) {
         // Stock east of the second bay. Both pickup points are outside,
         // with the rear worker 379 mm clear of its right low beam.
-        let (mut y, site, stock, _) = prepare_in(
-            "ms-neighbour",
-            "s2",
-            (7240, 607),
-            4,
-            None,
-            false,
-            Layout::Neighbour,
-        );
+        let at = (7240, 607);
+        let (mut y, site, stock, _) = prepare_in(tag, "s2", at, 4, None, false, Layout::Neighbour);
         let next = y.nodes["next"];
         frames(&y, site, 3);
         frames(&y, next, 3);
         join(&mut y, site, &[0, 1, 2, 3], 4);
+        let place = y.slots["s2"];
+        if restart {
+            until(&y.w, || phase(&y.w, stock, "souls:lifted"));
+            pass(&y.w, Duration::from_secs(2));
+            assert!(!phase(&y.w, stock, "souls:fit"), "on its way");
+            let tick = world_tick(&y.w);
+            y._s.child.kill().unwrap();
+            y._s.child.wait().unwrap();
+            y._s = restart_on_time(&y.w, tick);
+            y._s.line("listening ", 120);
+            let start = Instant::now();
+            while in_slot(served_copy(&y.w).0.tree(), site, place) != Some(stock) {
+                assert!(start.elapsed() < Duration::from_secs(90), "not seated");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        } else {
+            assert!(seated_in(&y, site, place, stock), "the sheet is seated");
+        }
         let w = &y.w;
-        let seated = seated_in(&y, site, y.slots["s2"], stock);
         assert_eq!(reason(w, "souls:crew-held-up"), None);
         assert_eq!(reason(w, "carry-load-blocked"), None);
         assert!(reason(w, "member.place-unreachable").is_none());
-        assert!(seated, "the sheet is seated");
         assert_eq!(lifted(w, stock), 1, "lifted once");
+        let steps = [0, 1].map(|i| step_points(w, body_of(w, y.hands[i].soul)).len());
+        eprintln!("{tag}: the carriers' walks: {steps:?}");
+        assert!(
+            steps.iter().all(|n| *n > 2),
+            "by more than one place: {steps:?}"
+        );
     }
 }
 

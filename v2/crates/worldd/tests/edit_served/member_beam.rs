@@ -7,7 +7,6 @@ use super::member_part::{check as audit, join, phase, reason, until};
 use super::*;
 use replica::activity::{Node, State};
 use sim::activity::carry::{F_GOAL, F_LOAD};
-use worldd::assembly::in_slot;
 use worldd::engine::steps::F_MEMBER_ACTIVITY;
 
 fn admit_build(entries: &Path, file: &str) {
@@ -41,7 +40,7 @@ fn supported_with_setup(
     floating: bool,
     before_frames: impl FnOnce(&mut Yard),
 ) -> (Yard, Id, Id, u64) {
-    supported_for(tag, shade, floating, false, None, before_frames)
+    supported_for(tag, shade, floating, false, before_frames)
 }
 
 fn supported_for(
@@ -49,7 +48,6 @@ fn supported_for(
     shade: bool,
     floating: bool,
     right: bool,
-    spare: Option<[i64; 2]>,
     before_frames: impl FnOnce(&mut Yard),
 ) -> (Yard, Id, Id, u64) {
     let d = scratch(tag);
@@ -94,18 +92,6 @@ fn supported_for(
             "pose",
             json::parse(&format!("[{},0,{z},0]", x - 4_000)).unwrap(),
         );
-    }
-    // A third bent that the plan has no place for, standing at `spare`, mm from the site.
-    if let Some([dx, dz]) = spare {
-        let bent =
-            |t: &&json::Value| t.get("id").and_then(json::Value::str) == Some("timber-bent-1");
-        let mut third = things.iter().find(bent).expect("a bent").clone();
-        for key in ["id", "name"] {
-            set(&mut third, key, json::Value::s("timber-bent-3"));
-        }
-        let pose = format!("[{},0,{},0]", x + dx, z + dz);
-        set(&mut third, "pose", json::parse(&pose).unwrap());
-        things.push(third);
     }
     let facts = facts.to_json();
     let nodes = served_nodes(&d, &facts);
@@ -558,69 +544,11 @@ fn member_shade_rail_after_joins() {
     }
 }
 
-/// #6034: a spare bent stands between the rail and its place, its posts on the way there. The crew walks the rail round
-/// them on its first lift: it is lifted once and never set down, and its front goes by way of more than one place.
-#[test]
-fn a_rail_is_carried_round_a_bent_on_its_first_lift() {
-    rail_round_a_bent("ms-rail-round", false);
-}
-
-/// The same, the world stopped with the crew on its way and served again: the way is no part of what is kept, so it is
-/// searched again from where the rail is then, and the rail is seated with no further join.
-#[test]
-fn a_rail_on_its_way_round_a_bent_is_seated_after_a_restart() {
-    rail_round_a_bent("ms-rail-round-restart", true);
-}
-
-fn rail_round_a_bent(tag: &str, restart: bool) {
-    let spare = Some([-2_400, 700]);
-    let (mut y, site, stock, slot) = supported_for(tag, true, false, false, spare, |_| {});
-    // The one who held the second bent stands where this crew comes to: out of its way, west of the yard's stock.
-    y.walk(&[(4, (-7_500, 4_500))], "clear the way round");
-    let from = logged(&y.w).len();
-    join(&mut y, site, &[1, 0, 5], 6);
-    let seated = |w: &Seeded| in_slot(served_copy(w).0.tree(), site, slot) == Some(stock);
-    let times = |w: &Seeded, name: &str| {
-        (logged(w)[from..].iter().flat_map(|p| &p.effects))
-            .flat_map(|e| e.events.iter().flatten())
-            .filter(|ev| {
-                ev.name.as_str() == "souls:carry-track"
-                    && ev.fields[&2] == stock.to_value()
-                    && matches!(&ev.fields[&3], Value::Text(t) if t.as_str() == name)
-            })
-            .count()
-    };
-    if restart {
-        until(&y.w, || phase(&y.w, stock, "souls:lifted"));
-        pass(&y.w, Duration::from_secs(2));
-        assert!(
-            !seated(&y.w) && !phase(&y.w, stock, "souls:fit"),
-            "on its way"
-        );
-        let tick = world_tick(&y.w);
-        y._s.child.kill().unwrap();
-        y._s.child.wait().unwrap();
-        y._s = super::member_part::restart_on_time(&y.w, tick);
-        y._s.line("listening ", 120);
-        let start = Instant::now();
-        while !seated(&y.w) {
-            assert!(start.elapsed() < Duration::from_secs(90), "not seated");
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        return;
-    }
-    until(&y.w, || seated(&y.w));
-    assert_eq!(times(&y.w, "souls:lift"), 1, "lifted once");
-    assert_eq!(times(&y.w, "souls:set-down"), 0, "never set down");
-    let front = [0, 5].map(|i| step_points(&y.w, body_of(&y.w, y.hands[i].soul)).len());
-    eprintln!("{tag}: the carriers' walks: {front:?}");
-}
-
 // Two fresh holders stay with the supports through the first connection.
 // The second rail is the only loose part when all four workers join the parent.
 #[test]
 fn joined_other_rail_with_fresh_holders() {
-    let (mut y, site, stock, slot) = supported_for("held-east", true, false, true, None, |_| {});
+    let (mut y, site, stock, slot) = supported_for("held-east", true, false, true, |_| {});
     let left = y.id("timber-rail-1");
     let mut both = [y.id("timber-bent-1"), y.id("timber-bent-2")];
     both.sort();
