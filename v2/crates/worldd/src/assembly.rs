@@ -4921,7 +4921,7 @@ impl Assembly {
             },
             _ => Support::Track,
         };
-        let pose = Pose {
+        let mut pose = Pose {
             frame: Frame {
                 node: ground,
                 slot: None,
@@ -4930,6 +4930,16 @@ impl Assembly {
             orientation,
             support,
         };
+        let mut linear = linear;
+        // #8784: a crew's node lives on the open ground; a carry on a floor works in the floor's frame, and its node's
+        // samples are said in its parent's ([`sim::activity::carry::onto`]).
+        if let Some((parent, x)) = sim::activity::carry::node_frame(tree, activity, ground) {
+            pose = sim::activity::carry::onto(&x, parent, pose)?;
+            linear = x
+                .rot
+                .rotate(linear)
+                .map_err(|e| refusal("carry-pose", format!("{e:?}")))?;
+        }
         let change = replica::effects::Change::Motion(HandOff {
             node: activity,
             at: now,

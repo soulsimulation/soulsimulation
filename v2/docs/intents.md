@@ -223,10 +223,10 @@ member of an activity: at the same two minutes it stands up by the world's rise,
 rise to the seat's stand point), and the form's links end as the seat is left, as at any rise. Its seat is then free. A
 seat of the form's own thing (a sleeper in its tent) and a plain sit or lie, which links nothing, are left to the
 wind-down, so a Soul asleep in its tent or its bed stays asleep. A body its form handed into a standing slot and linked
-(#5774: a speaker at a lectern, a dealer at a card game's deck, a player at a pool table's side, a Soul on a stage spot)
+(#5774: a speaker at a lectern, a DJ at a dance floor's deck, a player at a pool table's side, a Soul on a stage spot)
 steps off it the same way at the same two minutes, by the slot's own step down (#5669), and its links end with the hold.
 A seated member of a role near its thing (`places: {"in": "here", "within_mm"}`: a lecture's listener, a party's
-guest, a meal's diner, a card game's player, #7943) keeps its links when it stands up off its seat while it stays in
+guest, #7943) keeps its links when it stands up off its seat while it stays in
 the thing's place within `within_mm` (the role's place as its part reads it: the same place, measured from what the
 thing stands on), so it may stand to use something there and sit back down (its join again keeps the one link it
 holds). It loses them when it goes beyond that, told at the thing `souls:activity-ended` why `souls:out-of-reach`, by
@@ -240,7 +240,7 @@ place in one of the thing's own forms (a pool table's `rack`, a pétanque `gathe
 several places (a pétanque circle) only the body that leaves loses them.
 Once off, the world walks the body about 1 m on, away from the slot's thing (else to its left or right, else it stays),
 by the walk every walk intent takes, so it is not left where the next Soul stands to take the slot (a lectern's or a
-card game's deck's stand point is the slot's own point). A Soul that acts again before that walk starts keeps control and is not
+dance floor's deck's stand point is the slot's own point). A Soul that acts again before that walk starts keeps control and is not
 walked. A gone speaker no longer keeps the lectern, and the lecture can pass to another speaker or lapse. The hold is
 read back from the world after a restart too; a restart between the step off and the walk on leaves the body standing
 where it stepped off.

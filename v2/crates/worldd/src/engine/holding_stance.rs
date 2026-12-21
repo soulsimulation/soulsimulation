@@ -14,7 +14,7 @@ use sim::mover::Body;
 use sim::walk::town::Town;
 use std::collections::BTreeMap;
 
-fn inverse(x: Xform, p: Vec3) -> Option<Vec3> {
+pub(super) fn inverse(x: Xform, p: Vec3) -> Option<Vec3> {
     let [w, i, j, k] = x.rot.parts();
     let inv = Quat::new(w, -i, -j, -k)
         .or_else(|_| Quat::new(-w, i, j, k))
@@ -22,7 +22,7 @@ fn inverse(x: Xform, p: Vec3) -> Option<Vec3> {
     inv.rotate(p.minus(x.pos).ok()?).ok()
 }
 
-fn part_pose(tree: &Tree, part: Id, ground: Id) -> Option<Xform> {
+pub(super) fn part_pose(tree: &Tree, part: Id, ground: Id) -> Option<Xform> {
     xform_to(tree, tree.handle(part)?, tree.handle(ground)?).ok()
 }
 
@@ -358,10 +358,20 @@ impl Side {
     }
 }
 
+/// Nearer than this to the plane through the origin of what it is seated in, a part is level with it, µm: 1 mm, as a
+/// Soul's client counts it (`carry.mjs`, `LEVEL`), so the rounding of a turned pose picks no side.
+const LEVEL: i64 = 1_000;
+
+/// The side of its plane a seated part's holders stand on, for its middle `off` µm from that origin along its own z:
+/// away from it, + when level.
+fn outer_side(off: i64) -> i64 {
+    if off <= -LEVEL { -1 } else { 1 }
+}
+
 impl Engine {
     /// Where `part`'s entry stands its holders (`crew.hold_mm`, µm), and the side of its plane they stand on: away
     /// from the origin of what it is seated in (the side its middle lies from there, in the part's own frame; level
-    /// with it, +), as a Soul's client mirrors a seated part's holder's z (`carry.mjs`, `holdAt`); 0 when it is seated
+    /// with it, +: [`outer_side`]), as a Soul's client does (`carry.mjs`, `holdSpot`); 0 when it is seated
     /// in nothing, each holder on the side its own z says, as the build stands it. `Ok(None)` only when the entry says
     /// no `hold_mm` (its holders stand at [`grips::stance_for`]); an entry that says it but cannot be placed is
     /// refused by name, never held from a second place (#9091).
@@ -401,11 +411,7 @@ impl Engine {
                     .and_then(|(x, w)| inverse(x, w.pos))
                     .ok_or("hold-unplaced")?;
                 let middle = self.loads.for_kind(kind).ok_or("hold-unloaded")?.middle;
-                // Level with that origin, the + side, as a client's.
-                match middle.z - from.z {
-                    0 => 1,
-                    d => d,
-                }
+                outer_side(middle.z - from.z)
             }
             None => 0,
         };
@@ -688,6 +694,17 @@ impl Engine {
 mod tests {
     use super::super::turning::support_tests::{fixture, humanoid, town};
     use super::*;
+
+    /// #9091: a part under 1 mm off the middle of what it stands in is level with it: +, as a Soul's client has it.
+    #[test]
+    fn i9091_a_part_under_a_millimetre_off_level_is_held_on_its_plus_side() {
+        for off in [0, 1, 1_448_000, -1, -999] {
+            assert_eq!(outer_side(off), 1, "{off}");
+        }
+        for off in [-1_000, -1_448_000] {
+            assert_eq!(outer_side(off), -1, "{off}");
+        }
+    }
 
     #[test]
     fn inset_needs_space_for_both_workers_on_either_face() {
