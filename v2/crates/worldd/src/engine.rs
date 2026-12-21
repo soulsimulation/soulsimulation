@@ -915,6 +915,8 @@ pub struct Engine {
     /// Leaves taken that wait while bodies outside the crew stand where the carry they break off would set its load
     /// down (#7250), by intent: the crew.
     leave_waits: BTreeMap<Id, Id>,
+    /// The leaves kept for the first time, not yet said to be in progress ([`Engine::leaves_first_kept`]).
+    leaves_new: Vec<Id>,
     /// #9201: the bodies that step clear of the part they carried as the last part of their leave of a joined build
     /// ([`steps::StepClear`]).
     step_clears: BTreeMap<Id, steps::StepClear>,
@@ -3671,6 +3673,7 @@ impl Engine {
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             leave_waits: BTreeMap::new(),
+            leaves_new: Vec::new(),
             step_clears: BTreeMap::new(),
             led_stalls: BTreeMap::new(),
             led_near: BTreeMap::new(),

@@ -318,3 +318,78 @@ fn i7793_four_joins_take_the_shipped_bays_beams_down_in_the_batterys_yard() {
         assert!(off <= 1_000, "{k} {off} mm from where it lay");
     }
 }
+
+/// Who is in `activity`, by body.
+fn who(w: &Seeded, activity: Id) -> Vec<Id> {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let node = t.handle(activity).and_then(|h| t.node(h));
+    node.and_then(|n| replica::activity::Node::from_fields(n.fields()).ok())
+        .map(|n| n.members.iter().map(|m| m.body).collect())
+        .unwrap_or_default()
+}
+
+/// The two who carry a beam out leave as it hangs between a frame's post and the frame's holder: each is told at once
+/// that its leave is accepted and under way, the beam goes down once it is clear of the holder, and both are out. A
+/// leave that waits is said to be under way again before the gateway would take the world for stopped (30 s).
+#[test]
+fn i7793_two_who_carry_a_beam_out_leave_and_one_who_holds_is_told_its_leave_goes_on() {
+    let mut y = Yard::built("take-apart-leaves");
+    let from = world_tick(&y.w);
+    // The second beam in its crew's hands, on the far side of the holders from where it lay.
+    let (beam, crew) = loop {
+        assert!(
+            world_since(&y.w, from) < Duration::from_secs(180),
+            "a second beam in its crew's hands:{}",
+            y.seen()
+        );
+        pass(&y.w, Duration::from_millis(500));
+        let down = y.down();
+        let (copy, _) = served_copy(&y.w);
+        let held = y.beams.iter().find_map(|(_, id, _)| {
+            let on = place_in(copy.tree(), y.w.ground, *id).0?;
+            (on != y.w.ground && !who(&y.w, on).is_empty()).then_some((*id, on))
+        });
+        if let Some(h) = held.filter(|_| down.len() == 1) {
+            break h;
+        }
+    };
+    let carriers = who(&y.w, crew);
+    let hand = |b: &Id| y.bodies.iter().position(|x| x == b).unwrap();
+    let ks: Vec<usize> = carriers.iter().map(hand).collect();
+    assert_eq!(ks.len(), 2, "two carry it");
+    println!("the leaves of {ks:?}:{}", y.seen());
+    for k in &ks {
+        y.hands[*k].send("activity:leave", y.apart, BTreeMap::new());
+    }
+    let asked = world_tick(&y.w);
+    while who(&y.w, y.apart).iter().any(|b| carriers.contains(b)) {
+        assert!(
+            world_since(&y.w, asked) < Duration::from_secs(60),
+            "both out of the take-down:{}",
+            y.seen()
+        );
+        pass(&y.w, Duration::from_secs(1));
+    }
+    println!("both out after {:?}", world_since(&y.w, asked));
+    for k in &ks {
+        let got = socket_end(&mut y.hands[*k].s);
+        assert_eq!(got.kind, 1, "Soul {} left: {got:?}", k + 1);
+    }
+    pass(&y.w, Duration::from_secs(3));
+    let (on, _, p) = where_is(&y.w, beam);
+    println!("the beam under {:?} at {p:?}:{}", on.map(show), y.seen());
+    assert_eq!(on, Some(y.w.ground), "the beam is down");
+
+    // One who holds a frame with beams still in it: its leave waits, and it is told so at once and every ten seconds.
+    let k = (0..4).find(|k| !ks.contains(k)).unwrap();
+    y.hands[k].send("activity:leave", y.apart, BTreeMap::new());
+    pass(&y.w, Duration::from_secs(35));
+    for n in 0..4 {
+        let got = socket_read(&mut y.hands[k].s);
+        assert_eq!(
+            got.kind, 3,
+            "told {n} times that its leave goes on: {got:?}"
+        );
+    }
+}

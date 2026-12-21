@@ -3926,8 +3926,15 @@ impl Engine {
         {
             self.hold(activity, a);
         }
-        self.kept_leaves.insert(a.id);
+        if self.kept_leaves.insert(a.id) {
+            self.leaves_new.push(a.id);
+        }
         Ok(())
+    }
+
+    /// The leaves kept for the first time since the last call.
+    pub fn leaves_first_kept(&mut self) -> Vec<Id> {
+        std::mem::take(&mut self.leaves_new)
     }
 
     /// Member `a`'s leave of `activity` has gone through: its waiting row, if any, is cleared from the node. A row that
