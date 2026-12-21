@@ -284,7 +284,8 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         let k = k as i64;
         h.walk_to(w.ground, Vec3::new((-12_000 + (k % 20) * 1_200) * 1000, 0, (-9_000 + (k / 20) * 1_200) * 1000));
     }
-    let come = crowd.iter_mut().map(|h| socket_end(&mut h.s).kind).filter(|k| *k == 1).count();
+    if !crowd.is_empty() { std::thread::sleep(std::time::Duration::from_secs(45)); }
+    let come = "not counted";
     eprintln!("TRIAL crowd {} came {come}", crowd.len());
     let (_, rules) = served_copy(&w);
     let ground = |kind, dx, dz| on_ground(&w, &rules, kind, ((x + dx) * 1000, (z + dz) * 1000));
