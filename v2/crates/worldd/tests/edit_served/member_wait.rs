@@ -1741,9 +1741,9 @@ pub(super) fn station_kept(
                 let got = opener.act("eden:sit", stool_in(w).unwrap(), BTreeMap::new());
                 assert_eq!(got.kind, 1, "{tag}: it sits down: {got:?}");
                 eprintln!(
-                    "{tag}: sits at {:?}, the part's middle {middle:?}, its end {:?}, the place {at:?}",
+                    "{tag}: sits at {:?}, the part's middle {middle:?}, its places {:?}",
                     body_at(w, body_of(w, opener.soul)),
-                    load.half_length
+                    load.places()
                 );
                 return;
             }
