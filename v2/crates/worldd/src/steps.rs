@@ -416,23 +416,22 @@ impl Engine {
                             if let Some(next) = next? {
                                 let path = match &next {
                                     ApproachWalk::Lead(m, ground, at, _) => {
-                                        Some(ClearancePath::Travel(m.body, *ground, *at))
+                                        ClearancePath::Travel(m.body, *ground, *at)
                                     }
-                                    ApproachWalk::Passage(w, _) => Some(ClearancePath::Passage(*w)),
-                                    // No single translation to clear: the walk waits for a body on it.
-                                    ApproachWalk::Leg(..) => None,
+                                    ApproachWalk::Passage(w, _) => ClearancePath::Passage(*w),
+                                    // No single translation to clear: its walk waits for a body on it.
+                                    ApproachWalk::Leg(..) => ClearancePath::Continue,
                                 };
-                                if let Some(path) = path
-                                    && let Some(place) = self.joined_approach_clearance(
-                                        &tree,
-                                        b,
-                                        (activity, a),
-                                        path,
-                                        &mut free,
-                                        walking,
-                                        now,
-                                    )?
-                                {
+                                let request = self.joined_approach_clearance(
+                                    &tree,
+                                    b,
+                                    (activity, a),
+                                    path,
+                                    &mut free,
+                                    walking,
+                                    now,
+                                )?;
+                                if let Some(place) = request {
                                     return Ok((None, vec![place]));
                                 }
                                 let (m, ground, at, face) = match next {
