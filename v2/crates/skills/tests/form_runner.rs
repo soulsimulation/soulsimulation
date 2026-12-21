@@ -866,6 +866,8 @@ fn e20_a_walk_before_a_move_ends_on_its_point_and_a_held_argument_still_approach
 /// its entry names may not, nor one with more to do where its walk ends.
 #[test]
 fn i9248_only_a_last_walk_to_the_thing_itself_leaves_the_place_open() {
+    use skills::form_runner::{role_reach, to_role_place};
+
     let entry = parse(
         r#"{"format":"souls-entry/1","kind":"t:ring","owner":"thing",
         "links":{"member":{"n":2,"from":"body","most":5,"audience":{"rule":"everyone"}}},
@@ -875,7 +877,8 @@ fn i9248_only_a_last_walk_to_the_thing_itself_leaves_the_place_open() {
           "join_in":{"steps":[],"effects":[{"change":"link","link":"member","from":"actor","event":"joined"}]},
           "play":{"steps":[{"step":"walk_to","point":"player"}],
             "effects":[{"change":"link","link":"member","from":"actor","event":"joined"}]},
-          "stay":{"steps":[{"step":"walk_to","point":"player"},{"step":"wait","us":1000000}],"effects":[]}}}"#,
+          "stay":{"steps":[{"step":"move","move":"clap"}],
+            "effects":[{"change":"link","link":"member","from":"actor","event":"joined"}]}}}"#,
     )
     .expect("JSON");
     let open = |form: &str| {
@@ -883,11 +886,13 @@ fn i9248_only_a_last_walk_to_the_thing_itself_leaves_the_place_open() {
             me: Some(Vec3::new(0, 0, 8_000_000)),
             ..Fake::default()
         };
-        let mut r = Runner::new(
-            bind(&entry, form).expect("binds"),
-            node(),
-            Limits::default(),
-        );
+        // The host stands 8 m from the thing. As in Forms::to_role_place, only a
+        // distant join without a walk of its own gets a walk after binding.
+        let mut steps = bind(&entry, form).expect("binds");
+        if role_reach(&entry, form).is_some_and(|within| 8_000_000 > within) {
+            to_role_place(&mut steps, None);
+        }
+        let mut r = Runner::new(steps, node(), Limits::default());
         let first = r.wake(&mut h, Woke::Start);
         assert!(matches!(first, Next::Walk(_)), "{form}: a walk first");
         r.last_walk()

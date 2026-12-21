@@ -887,10 +887,11 @@ fn i9248_a_step_back_keeps_off_the_ground_where_a_stairs_queue_stands() {
     let b = *body_of(&s, id(300));
     let goal = head(z + 2_000_000);
     let taken = [(head(z + 325_000), Size::Standard)];
-    let straight = sim::unstick::back_out(&s.t, f1, (head(z), Size::Standard), goal, &taken, |to| {
-        s.t.may_walk_to(&b, to)
-    })
-    .expect("a step back");
+    let straight =
+        sim::unstick::back_out(&s.t, f1, (head(z), Size::Standard), goal, &taken, |to| {
+            s.t.may_walk_to(&b, to)
+        })
+        .expect("a step back");
     let to =
         s.l.step_back(&mut s.c, &s.t, id(300), id(10_300), SPEED, goal, None)
             .expect("a step");
