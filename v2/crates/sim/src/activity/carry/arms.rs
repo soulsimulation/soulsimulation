@@ -224,7 +224,8 @@ pub fn within(
     let here = along((first..=last).step_by(STEP as usize).min_by_key(near)?)?;
     let level = hypot(d.x, d.z);
     let abreast = (level > 0).then(|| {
-        let wide = |v: i64| v * (scaled(holder.build, SHOULDER_SIDE) / 1000) / (level / 1000).max(1);
+        let wide =
+            |v: i64| v * (scaled(holder.build, SHOULDER_SIDE) / 1000) / (level / 1000).max(1);
         let (x, z) = (wide(-d.z), wide(d.x));
         [
             Vec3::new(here.x - x, here.y, here.z - z),
@@ -246,7 +247,11 @@ pub fn within(
     }
     // None of it is in reach: where it stands, its hands are as near as they come, said anew when that is nearer.
     let best = abreast.unwrap_or([here; 2]);
-    Some(if beyond(now)? <= beyond(best)? + 2 * STEP { now } else { best })
+    Some(if beyond(now)? <= beyond(best)? + 2 * STEP {
+        now
+    } else {
+        best
+    })
 }
 
 #[cfg(test)]
