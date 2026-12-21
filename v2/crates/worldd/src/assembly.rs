@@ -5110,7 +5110,9 @@ mod tests {
             }),
         };
         let pass = |w: &mut PutWorld, thing| {
-            let said = w.asm.skip(&w.tree, (plan, slot), reason(thing), [a].into(), None);
+            let said = w
+                .asm
+                .skip(&w.tree, (plan, slot), reason(thing), [a].into(), None);
             assert_eq!(w.asm.skipped(plan, slot).map(|s| &s.refusal), Some(&said));
             assert_eq!(w.asm.skipped_fact(&said), reason(thing).tested);
         };
@@ -5120,14 +5122,16 @@ mod tests {
                 w.asm.retry_skipped(&w.tree, plan, &joins, &|_| None);
                 assert!(w.asm.skipped(plan, slot).is_some(), "nothing has changed");
             }
-            w.asm.retry_skipped(&moved.tree, plan, &[a].into(), &|_| None);
+            w.asm
+                .retry_skipped(&moved.tree, plan, &[a].into(), &|_| None);
             assert_eq!(
                 w.asm.skipped(plan, slot).is_some(),
                 named.is_none(),
                 "the thing has moved"
             );
             pass(&mut w, named);
-            w.asm.retry_skipped(&w.tree, plan, &[a, b].into(), &|_| None);
+            w.asm
+                .retry_skipped(&w.tree, plan, &[a, b].into(), &|_| None);
             assert!(w.asm.skipped(plan, slot).is_none(), "a member has joined");
         }
     }
@@ -5238,16 +5242,25 @@ mod tests {
         let (plan, slot) = (w.ground, 7);
         let [a, b] = w.bodies;
         let reason = Stated {
-            refusal: refusal(WAY_BLOCKED, format!("{} needs room to pass {}", show(a), show(b))),
+            refusal: refusal(
+                WAY_BLOCKED,
+                format!("{} needs room to pass {}", show(a), show(b)),
+            ),
             tested: Some(Tested::Body(b)),
         };
         let stood = Vec3::new(9_000_000, 0, 3_000_000);
-        let said = w
-            .asm
-            .skip(&w.tree, (plan, slot), reason.clone(), [a].into(), Some(stood));
+        let said = w.asm.skip(
+            &w.tree,
+            (plan, slot),
+            reason.clone(),
+            [a].into(),
+            Some(stood),
+        );
         assert!(
-            said.detail
-                .starts_with(&format!("place {slot} is passed over until {} has moved", show(b))),
+            said.detail.starts_with(&format!(
+                "place {slot} is passed over until {} has moved",
+                show(b)
+            )),
             "{said:?}"
         );
         assert!(said.detail.ends_with(&reason.refusal.detail), "{said:?}");
@@ -5259,14 +5272,25 @@ mod tests {
         // Where it stood, or a step off it: not tried again. Gone, or 100 mm off: tried again.
         let near = Vec3::new(stood.x + 99_000, 0, stood.z);
         for at in [stood, near] {
-            w.asm.retry_skipped(&w.tree, plan, &[a].into(), &|id| (id == b).then_some(at));
-            assert!(w.asm.skipped(plan, slot).is_some(), "it has not moved: {at:?}");
+            w.asm
+                .retry_skipped(&w.tree, plan, &[a].into(), &|id| (id == b).then_some(at));
+            assert!(
+                w.asm.skipped(plan, slot).is_some(),
+                "it has not moved: {at:?}"
+            );
         }
         w.asm.retry_skipped(&w.tree, plan, &[a].into(), &|_| None);
         assert!(w.asm.skipped(plan, slot).is_none(), "it is gone");
-        w.asm.skip(&w.tree, (plan, slot), reason.clone(), [a].into(), Some(stood));
+        w.asm.skip(
+            &w.tree,
+            (plan, slot),
+            reason.clone(),
+            [a].into(),
+            Some(stood),
+        );
         let off = Vec3::new(stood.x, 0, stood.z + MOVED_OFF);
-        w.asm.retry_skipped(&w.tree, plan, &[a].into(), &|id| (id == b).then_some(off));
+        w.asm
+            .retry_skipped(&w.tree, plan, &[a].into(), &|id| (id == b).then_some(off));
         assert!(w.asm.skipped(plan, slot).is_none(), "it has walked off");
     }
 

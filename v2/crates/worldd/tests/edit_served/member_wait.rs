@@ -102,7 +102,8 @@ fn a_body_that_stays_in_the_way_is_waited_for_a_minute_and_the_place_tried_again
 /// from the first refusal the part is set down and the place passed over until that thing is moved. It is not taken up
 /// again while the thing stands. When the thing is taken away the place is tried again and the part is seated.
 #[test]
-fn a_thing_that_can_be_carried_away_is_waited_for_a_minute_and_the_place_tried_again_when_it_goes() {
+fn a_thing_that_can_be_carried_away_is_waited_for_a_minute_and_the_place_tried_again_when_it_goes()
+{
     let clear = waits("member-wait-clear-j", None);
     waits("member-wait-thing-taken", Some((Blocker::Thing, clear)));
 }
@@ -563,7 +564,8 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 if tag.ends_with("-taken") {
                     assert!(wait.loose, "a thing that can be carried away: {wait:?}");
                     let it = replica::world_model::show(thing.unwrap());
-                    let passed = passed_over_in(&w, parent, stock, &mut || world_since(&w, blocked_at), tag);
+                    let passed =
+                        passed_over_in(&w, parent, stock, &mut || world_since(&w, blocked_at), tag);
                     assert!(
                         passed
                             .words
@@ -572,13 +574,23 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     );
                     assert!(passed.words.ends_with(&wait.words), "{passed:?}");
                     assert_eq!(
-                        (&passed.name, passed.tested, passed.body, passed.thing, passed.loose),
+                        (
+                            &passed.name,
+                            passed.tested,
+                            passed.body,
+                            passed.thing,
+                            passed.loose
+                        ),
                         (&wait.name, Some(0), None, thing, true)
                     );
                     // While the thing stands the part is not taken up again.
                     for _ in 0..20 {
                         pass(&w, Duration::from_millis(250));
-                        assert_eq!(where_is(&w, stock).0, Some(w.ground), "{tag}: taken up again");
+                        assert_eq!(
+                            where_is(&w, stock).0,
+                            Some(w.ground),
+                            "{tag}: taken up again"
+                        );
                     }
                     // The thing is taken away.
                     edit_more(
@@ -648,7 +660,8 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     "{wait:?}"
                 );
                 if tag.ends_with("-stays") {
-                    let passed = passed_over_in(&w, parent, stock, &mut || world_since(&w, blocked_at), tag);
+                    let passed =
+                        passed_over_in(&w, parent, stock, &mut || world_since(&w, blocked_at), tag);
                     assert!(
                         passed
                             .words
@@ -663,7 +676,11 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     // Nothing moved the body, and the part is not taken up again while it stands there.
                     for _ in 0..20 {
                         pass(&w, Duration::from_millis(250));
-                        assert_eq!(where_is(&w, stock).0, Some(w.ground), "{tag}: taken up again");
+                        assert_eq!(
+                            where_is(&w, stock).0,
+                            Some(w.ground),
+                            "{tag}: taken up again"
+                        );
                     }
                     assert_eq!(body_at(&w, stranger), stood, "the body was not moved");
                     // Its own Soul walks it off.
@@ -706,13 +723,22 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     seated_in(&w, parent, stock, (site, next), tag);
                     let said = waits_since(&w, cursor, parent);
                     assert!(
-                        said.iter()
-                            .any(|(_, s)| s.words.starts_with(&format!("place {target} is passed over"))),
+                        said.iter().any(|(_, s)| s
+                            .words
+                            .starts_with(&format!("place {target} is passed over"))),
                         "{tag}: the first place was passed over: {said:?}"
                     );
                     let live = served_copy(&w).0;
-                    assert_eq!(in_slot(live.tree(), site, target), None, "the first place is left");
-                    assert_eq!(where_is(&w, thing.unwrap()).0, Some(w.ground), "the thing is where it was");
+                    assert_eq!(
+                        in_slot(live.tree(), site, target),
+                        None,
+                        "the first place is left"
+                    );
+                    assert_eq!(
+                        where_is(&w, thing.unwrap()).0,
+                        Some(w.ground),
+                        "the thing is where it was"
+                    );
                     return blocked_by.expect("a blocked build").1;
                 }
                 if tag.ends_with("-leave") {
@@ -1214,7 +1240,10 @@ fn seated_in(w: &Seeded, build: Id, stock: Id, (site, place): (Id, u64), tag: &s
         );
         pass(w, Duration::from_millis(250));
     }
-    eprintln!("{tag}: seated in place {place} {:?} on", world_since(w, from));
+    eprintln!(
+        "{tag}: seated in place {place} {:?} on",
+        world_since(w, from)
+    );
 }
 
 /// The wait `build`'s node says now, as a member's `look` reads it.
