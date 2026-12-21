@@ -2,9 +2,10 @@
 //! read as written) the pack, the pile and every hand add up to 52 cards after every part of the world's log, so no
 //! step writes one end of a move without the other: over a round, a player who leaves in the middle by the table's own
 //! leave or by rising, one who comes in late, a deal after the round, a hand played empty and drawn again, and a
-//! restart. `cargo test -p worldd --test acts played_card -- --nocapture`.
+//! restart. #9210: four who set off for the table together all get their seats, and one who sits in during a round draws its
+//! hand and plays. `cargo test -p worldd --test acts played_card -- --nocapture`.
 use super::table_leave::{
-    Game, Shut, held_by, holders, member, seated, second_table, start_of, table_at,
+    Game, Shut, held_by, holders, loose_hand, member, seated, second_table, start_of, table_at,
 };
 use super::*;
 
@@ -56,14 +57,18 @@ fn all_there(g: &Game, what: &str) {
 fn i8854_pack_pile_and_hands_add_up_after_every_step_also_when_a_player_leaves_or_comes_late() {
     for how in ["leave", "rise"] {
         let mut g = Game::empty(false);
-        g.ok(0, "test:sit_in", 200);
-        g.ok(1, "test:sit_in", 200);
-        assert_eq!(cards(&g.now()), (42, 0, [5, 5, 0]), "{how}: two dealt in");
+        g.sit(0, 200);
+        g.sit(1, 200);
+        assert_eq!(
+            cards(&g.now()),
+            (42, 0, [5, 5, 0]),
+            "{how}: two hands drawn"
+        );
         g.ok(0, "test:deal", 20);
         g.ok(0, "test:play_card", 60);
         assert_eq!(cards(&g.now()), (42, 1, [4, 5, 0]), "{how}: one played");
         // The third comes in late, after the first card.
-        g.ok(2, "test:sit_in", 200);
+        g.sit(2, 200);
         g.ok(1, "test:play_card", 60);
         assert_eq!(cards(&g.now()), (37, 2, [4, 4, 5]), "{how}: one late");
         // The second leaves in the middle: its four go back to the pack, its card stays on the pile.
@@ -104,12 +109,12 @@ fn i8854_a_restart_in_the_middle_of_a_round_loses_and_doubles_no_card() {
     g.world.stop();
 }
 
-/// A player alone plays its five cards (a round is four): its hand is empty, so a sixth is refused and nothing is
-/// written; it draws a new hand of five, never while it still holds a card.
+/// A player alone plays its five cards (a round is four): with the last the emptied hand is gone (#9210), so a sixth is
+/// refused, naming the draw, and nothing is written; it draws a new hand of five, never while it still holds a card.
 #[test]
 fn i8854_an_empty_hand_plays_nothing_and_draws_five() {
     let mut g = Game::empty(false);
-    g.ok(0, "test:sit_in", 200);
+    g.sit(0, 200);
     g.ok(0, "test:deal", 20);
     let refused = |g: &mut Game, verb: &str| {
         let was = cards(&g.now());
@@ -125,6 +130,7 @@ fn i8854_an_empty_hand_plays_nothing_and_draws_five() {
     g.ok(0, "test:deal", 20);
     g.ok(0, "test:play_card", 60);
     assert_eq!(cards(&g.now()), (51, 1, [0, 0, 0]));
+    assert!(held_by(&g.now(), member(0)).is_empty(), "no empty hand");
     refused(&mut g, "test:play_card");
     g.ok(0, "test:draw_a_hand", 20);
     assert_eq!(cards(&g.now()), (46, 1, [5, 0, 0]));
@@ -152,7 +158,8 @@ fn refused(g: &mut Game, k: usize, verb: &str) -> String {
 }
 
 /// #8880: a player who sits in again is refused, with cards in hand and with none, and the way on it is told works: it
-/// leaves, its cards go back, and it is dealt in afresh. Two sit-ins asked in one tick give one hand.
+/// leaves, its cards go back, and it sits in and draws afresh. A second draw is refused: one hand for one player, also
+/// when two are asked in one tick.
 #[test]
 fn i8880_a_player_has_one_hand_and_is_told_how_to_be_dealt_in_again() {
     let mut g = Game::empty(false);
@@ -164,7 +171,18 @@ fn i8880_a_player_has_one_hand_and_is_told_how_to_be_dealt_in_again() {
         300,
     );
     assert!(both.iter().any(Result::is_ok), "sat in: {both:?}");
-    assert_eq!(cards(&g.now()), (47, 0, [5, 0, 0]), "one hand: {both:?}");
+    assert_eq!(cards(&g.now()), (52, 0, [0, 0, 0]), "a seat, no cards yet");
+    let drawn = g.all(
+        vec![
+            (0, "test:draw_a_hand", Some(wheel()), BTreeMap::new()),
+            (0, "test:draw_a_hand", Some(wheel()), BTreeMap::new()),
+        ],
+        40,
+    );
+    assert!(drawn.iter().any(Result::is_ok), "drew: {drawn:?}");
+    assert_eq!(cards(&g.now()), (47, 0, [5, 0, 0]), "one hand: {drawn:?}");
+    let why = refused(&mut g, 0, "test:draw_a_hand");
+    assert!(why.starts_with("holding_kind: "), "{why}");
     let why = refused(&mut g, 0, "test:sit_in");
     assert!(why.contains("already_linked"), "{why}");
     assert!(why.contains("play the cards you hold"), "{why}");
@@ -176,24 +194,74 @@ fn i8880_a_player_has_one_hand_and_is_told_how_to_be_dealt_in_again() {
     g.ok(0, "test:take_the_pile", 20);
     g.ok(0, "test:deal", 20);
     g.ok(0, "test:play_card", 60);
-    assert_eq!(cards(&g.now()), (51, 1, [0, 0, 0]), "its hand is empty");
+    assert_eq!(cards(&g.now()), (51, 1, [0, 0, 0]), "its last card played");
     refused(&mut g, 0, "test:sit_in");
-    assert_eq!(held_by(&g.now(), member(0)).len(), 1, "still one hand");
+    assert!(held_by(&g.now(), member(0)).is_empty(), "no hand");
     g.ok(0, "test:leave", 200);
-    g.ok(0, "test:sit_in", 400);
-    assert_eq!(cards(&g.now()), (46, 1, [5, 0, 0]), "dealt in afresh");
+    g.sit(0, 400);
+    assert_eq!(cards(&g.now()), (46, 1, [5, 0, 0]), "drawn afresh");
     assert_eq!(held_by(&g.now(), member(0)).len(), 1, "one hand");
     all_there(&g, "sat in again");
     g.world.stop();
 }
 
+/// #9210: what a Soul took earlier in one tick is in its hands for the needs of its next act in that tick: one that picks up
+/// a table hand and draws holds one, and an act at a thing of no game that needs empty hands is refused after a take. Asked
+/// the other way round both are done: nothing was in hand yet.
+#[test]
+fn i9210_what_was_taken_in_a_tick_is_in_hand_for_the_next_act_of_that_tick() {
+    let mut g = Game::empty(false);
+    g.ok(0, "test:sit_in", 300);
+    let sent = |verb, thing| (0, verb, Some(thing), BTreeMap::new());
+    let a = g.all_said(
+        vec![
+            sent("test:pick_it_up", loose_hand()),
+            sent("test:draw_a_hand", wheel()),
+        ],
+        40,
+    );
+    println!("#9210 a take, then a draw: {a:?}");
+    assert!(a.iter().any(Result::is_ok), "taken: {a:?}");
+    assert!(
+        a.iter()
+            .any(|x| x.as_ref().is_err_and(|e| e.starts_with("holding_kind"))),
+        "the draw: {a:?}"
+    );
+    assert_eq!(held_by(&g.now(), member(0)), [loose_hand()], "one hand");
+    let b = g.all_said(
+        vec![
+            (1, "test:rinse", Some(vessel()), BTreeMap::new()),
+            (1, "test:pick_it_up", Some(vessel()), BTreeMap::new()),
+        ],
+        60,
+    );
+    println!("#9210 empty hands, then a take: {b:?}");
+    assert!(b.iter().all(Result::is_ok), "both: {b:?}");
+    let mut g = Game::empty(false);
+    let c = g.all_said(
+        vec![
+            sent("test:pick_it_up", vessel()),
+            sent("test:rinse", vessel()),
+        ],
+        60,
+    );
+    println!("#9210 a take, then empty hands: {c:?}");
+    assert_eq!(c.iter().filter(|x| x.is_ok()).count(), 1, "{c:?}");
+    assert!(
+        c.iter()
+            .any(|x| x.as_ref().is_err_and(|e| !e.starts_with("thing-reserved"))),
+        "refused for its hands: {c:?}"
+    );
+    g.world.stop();
+}
+
 /// #8880: a deal whose pile does not fit (56 cards about, as in a world whose hands were dealt before #8854) is refused
-/// with words that name steps that work (leave, sit in, deal), and those steps are then done. The `next` the world adds
-/// to the refusal is not checked here.
+/// with words that name steps that work (draw a hand when holding none, then deal), and those steps are then done. The
+/// `next` the world adds to the refusal is not checked here.
 #[test]
 fn i8880_the_refused_deal_names_steps_that_work() {
     let mut g = table_with(52, 4);
-    g.ok(0, "test:sit_in", 200);
+    g.sit(0, 200);
     g.ok(0, "test:deal", 20);
     for _ in 0..4 {
         g.ok(0, "test:play_card", 60);
@@ -201,18 +269,20 @@ fn i8880_the_refused_deal_names_steps_that_work() {
     g.ok(0, "test:take_the_pile", 20);
     assert_eq!(cards(&g.now()), (51, 4, [1, 0, 0]));
     let why = refused(&mut g, 0, "test:deal");
-    assert!(why.contains("else leave, then sit in; then deal"), "{why}");
-    g.ok(0, "test:leave", 200);
-    g.ok(0, "test:sit_in", 400);
+    assert!(
+        why.contains("draw_a_hand if you hold no cards") && why.contains("then deal"),
+        "{why}"
+    );
+    // Another who holds none sits in and draws: now the pile fits.
+    g.sit(1, 400);
     g.ok(0, "test:deal", 20);
-    assert_eq!(cards(&g.now()), (51, 0, [5, 0, 0]));
+    assert_eq!(cards(&g.now()), (50, 0, [1, 5, 0]));
     g.world.stop();
 }
 
 /// #8880: 54 cards about: the pack has no room for the last two of a leaver's hand, so they stay in it. They are there
-/// after a restart. Sitting in is refused while it holds them, before and after a restart, with `sit_back_in` as the
-/// way, at a table nobody else is at, and giving the hand back is refused, as the pack has no room for it whole.
-/// `sit_back_in` seats it with the one hand and deals none, and alone at the full pack it plays them.
+/// after a restart. Giving the hand back is refused, as the pack has no room for it whole, and the way that refusal
+/// names works: it sits in with the one hand it holds, draws no second, and alone at the full pack it plays them.
 #[test]
 fn i8880_a_kept_hand_survives_a_restart_and_is_played() {
     let sum = |g: &Game| {
@@ -220,7 +290,7 @@ fn i8880_a_kept_hand_survives_a_restart_and_is_played() {
         pack + pile + hands.iter().sum::<i64>()
     };
     let mut g = table_with(50, 4);
-    g.ok(0, "test:sit_in", 200);
+    g.sit(0, 200);
     g.ok(0, "test:deal", 20);
     assert_eq!(cards(&g.now()), (49, 0, [5, 0, 0]));
     g.ok(0, "test:leave", 200);
@@ -230,38 +300,29 @@ fn i8880_a_kept_hand_survives_a_restart_and_is_played() {
     g = g.reopen();
     assert_eq!(held_by(&g.now(), member(0)), vec![kept], "the same hand");
     assert_eq!(cards(&g.now()), (52, 0, [2, 0, 0]), "after the restart");
-    // One hand for one player: sitting in with a table hand held is refused, by name, and the way it names works. Nobody
-    // else is at the table, and the pack has no room for the kept cards, so giving them back is no way in.
-    let why = refused(&mut g, 0, "test:sit_in");
-    assert!(why.starts_with("holding_kind: "), "{why}");
-    assert!(why.contains("sit_back_in sits you in with it"), "{why}");
-    assert!(why.ends_with("next: sit_back_in"), "{why}");
-    assert_eq!(held_by(&g.now(), member(0)), vec![kept], "no second hand");
-    g = g.reopen();
-    let again = refused(&mut g, 0, "test:sit_in");
-    assert_eq!(again, why, "the same after a restart");
     // Giving the hand back is refused by name: the pack has no room for it whole.
     let back = refused(&mut g, 0, "test:give_back");
     assert!(back.starts_with("no_room: "), "{back}");
-    g.ok(0, "test:sit_back_in", 400);
+    assert!(back.contains("sit in with it to play them"), "{back}");
+    g.ok(0, "test:sit_in", 400);
+    // One hand for one player: it draws no second.
+    let why = refused(&mut g, 0, "test:draw_a_hand");
+    assert!(why.starts_with("holding_kind: "), "{why}");
     assert!(seated(&g.now(), member(0)), "seated");
     assert_eq!(
         held_by(&g.now(), member(0)),
         vec![kept],
         "with the one hand it holds"
     );
-    assert_eq!(cards(&g.now()), (52, 0, [2, 0, 0]), "and nothing dealt");
+    assert_eq!(cards(&g.now()), (52, 0, [2, 0, 0]), "and nothing drawn");
     // Alone at a full pack: a card goes from the pack to the pile and the pack is made up from the hand.
     g.ok(0, "test:deal", 20);
     for left in [1, 0] {
         g.ok(0, "test:play_card", 60);
-        assert_eq!(
-            count(&g.now(), kept, 28, 0),
-            left,
-            "the kept hand is played"
-        );
+        assert_eq!(cards(&g.now()).2[0], left, "the kept hand is played");
         assert_eq!(sum(&g), 54);
     }
+    assert!(held_by(&g.now(), member(0)).is_empty(), "and gone");
     g = g.reopen();
     assert_eq!((cards(&g.now()).1, sum(&g)), (2, 54), "replayed");
     g.world.stop();
@@ -346,9 +407,9 @@ fn i8880_a_seat_its_last_player_still_stands_by_waits_and_is_taken_once_it_walks
     g.world.stop();
 }
 
-/// #8941 item 3, measured: a whole-thing form (the table's `sit_in` deals a hand, so it holds the whole table) whose
+/// #8941 item 3, measured: a whole-thing form (`sit_and_count` counts a card onto the pile as it seats, so it holds the whole table) whose
 /// sit waits on a body standing still in its way keeps its reservation while it waits, as any run of it does on its way
-/// to the seat. Another Soul's `sit_in` at the same table, at a seat free and out of that way, is refused
+/// to the seat. Another Soul's `sit_and_count` at the same table, at a seat free and out of that way, is refused
 /// `thing-reserved` meanwhile, its words naming the one who waits and for how many seconds more at most, in plain
 /// seconds (#8941: the rest of the 60 s wait), and to ask again then or once it is free; once the way clears and the
 /// first is seated, the same ask is done.
@@ -368,7 +429,7 @@ fn i8941_a_waiting_whole_thing_form_holds_its_thing_and_another_is_told_who_and_
     g.ok(2, "test:leave", 200);
     // The first asks; its sit waits on the one standing still in its way.
     let first = g.each_at(
-        vec![(0, (0, "test:sit_in", Some(wheel()), BTreeMap::new()))],
+        vec![(0, (0, "test:sit_and_count", Some(wheel()), BTreeMap::new()))],
         40,
     );
     assert!(
@@ -381,14 +442,17 @@ fn i8941_a_waiting_whole_thing_form_holds_its_thing_and_another_is_told_who_and_
         "the first waits"
     );
     // 2 s and 15 s into that wait, another asks for a place at the same table.
-    let early = g.all_said(vec![(2, "test:sit_in", Some(wheel()), BTreeMap::new())], 20);
+    let early = g.all_said(
+        vec![(2, "test:sit_and_count", Some(wheel()), BTreeMap::new())],
+        20,
+    );
     let idle = g.each_at(Vec::new(), 240);
     assert!(idle.is_empty());
     let later = g.all_said(
-        vec![(2, "test:sit_in", Some(wheel()), BTreeMap::new())],
+        vec![(2, "test:sit_and_count", Some(wheel()), BTreeMap::new())],
         260,
     );
-    println!("#8941 item 3: another's sit_in during the wait: at 2 s {early:?}; at 15 s {later:?}");
+    println!("#8941 item 3: another's ask during the wait: at 2 s {early:?}; at 15 s {later:?}");
     // #8941: the words say for how long at most, in whole seconds: the rest of the wait (60 s from its start).
     let more = |why: &str| -> i64 {
         let n = why
@@ -430,7 +494,7 @@ fn i8941_a_waiting_whole_thing_form_holds_its_thing_and_another_is_told_who_and_
         "the first sits once the way is clear"
     );
     let after = g.all_said(
-        vec![(2, "test:sit_in", Some(wheel()), BTreeMap::new())],
+        vec![(2, "test:sit_and_count", Some(wheel()), BTreeMap::new())],
         400,
     );
     println!("#8941 item 3: the same ask after the first sat: {after:?}");
@@ -476,9 +540,9 @@ fn at_the_sofa() -> [Vec3; 3] {
     ]
 }
 
-/// #8941, a waiter that moves during its wait: the first's `sit_in` waits on the one standing still in its way; 2 s
+/// #8941, a waiter that moves during its wait: the first's `sit_and_count` (it holds the whole table) waits on the one standing still in its way; 2 s
 /// on, the first walks off. The walk is done, and the sit, asked again from where the walk took it, is refused
-/// `out-of-reach`, answered once; the table it held is let go then: another's `sit_in` is done at once. When the one in the way walks off after, the first is not seated by its
+/// `out-of-reach`, answered once; the table it held is let go then: another's is done at once. When the one in the way walks off after, the first is not seated by its
 /// old ask, and nobody is told a second time.
 #[test]
 fn i8941_a_waiter_that_walks_off_mid_wait_lets_its_thing_go_and_is_never_seated_by_it() {
@@ -486,7 +550,7 @@ fn i8941_a_waiter_that_walks_off_mid_wait_lets_its_thing_go_and_is_never_seated_
     let off = Vec3::new(table_at().x + 2_500_000, 0, table_at().z - 1_500_000);
     let a = g.each_at(
         vec![
-            (0, (0, "test:sit_in", Some(wheel()), BTreeMap::new())),
+            (0, (0, "test:sit_and_count", Some(wheel()), BTreeMap::new())),
             (40, (0, "eden:walk", Some(ground()), point(off))),
         ],
         400,
@@ -506,7 +570,7 @@ fn i8941_a_waiter_that_walks_off_mid_wait_lets_its_thing_go_and_is_never_seated_
     assert!(a[1].1.is_ok(), "the walk is done: {a:?}");
     assert!(!seated(&g.now(), member(0)));
     let other = g.all(
-        vec![(2, "test:sit_in", Some(wheel()), BTreeMap::new())],
+        vec![(2, "test:sit_and_count", Some(wheel()), BTreeMap::new())],
         400,
     );
     assert!(other[0].is_ok(), "the table is let go: {other:?}");
@@ -1062,33 +1126,29 @@ fn refused_at(g: &mut Game, k: usize, verb: &str, table: Id) -> String {
 }
 
 /// #8934, the design's "a hand from a second table at a full pack": one who left the first table holding two cards (the
-/// pack had no room for them) asks to sit in at a second table whose pack is full. It is refused by name, holding a
-/// table hand already, with `sit_back_in` as the step; `give_back` there is refused, as the full pack has no room; and
-/// the step told works: it sits in at the second table with the hand it holds, dealt none.
+/// pack had no room for them) comes to a second table whose pack is full. `give_back` there is refused, as the full pack
+/// has no room, and the way it names works: it sits in with the hand it holds (#9210: a seat asks nothing of the
+/// hands), and draws no second.
 #[test]
-fn i8934_a_hand_from_a_second_table_at_a_full_pack_is_refused_with_a_way_that_works() {
+fn i8934_a_hand_from_a_second_table_at_a_full_pack_is_kept_and_sat_in_with() {
     let mut g = Game::two_tables(BTreeMap::from([
         (28, Value::Uint(50)),
         (30, Value::Uint(4)),
     ]));
-    g.ok(0, "test:sit_in", 200);
+    g.sit(0, 200);
     g.ok(0, "test:deal", 20);
     g.ok(0, "test:leave", 200);
     let kept = held_by(&g.now(), member(0));
     assert_eq!(kept.len(), 1, "it left holding a hand");
     assert_eq!(count(&g.now(), kept[0], 28, 0), 2, "of two cards");
     let other = second_table();
-    let why = refused_at(&mut g, 0, "test:sit_in", other);
-    assert!(why.starts_with("holding_kind: "), "{why}");
-    assert!(why.contains("sit_back_in sits you in with it"), "{why}");
-    assert!(why.ends_with("next: sit_back_in"), "{why}");
     let back = refused_at(&mut g, 0, "test:give_back", other);
     assert!(back.starts_with("no_room: "), "{back}");
-    let a = g.all(
-        vec![(0, "test:sit_back_in", Some(other), BTreeMap::new())],
-        400,
-    );
+    assert!(back.contains("sit in with it to play them"), "{back}");
+    let a = g.all(vec![(0, "test:sit_in", Some(other), BTreeMap::new())], 400);
     assert!(a[0].is_ok(), "the step told: {a:?}");
+    let why = refused_at(&mut g, 0, "test:draw_a_hand", other);
+    assert!(why.starts_with("holding_kind: "), "{why}");
     let r = g.now();
     let t = r.tree();
     let on = t
@@ -1097,6 +1157,95 @@ fn i8934_a_hand_from_a_second_table_at_a_full_pack_is_refused_with_a_way_that_wo
         .expect("the body");
     assert_eq!(on.parent(), Some(other), "seated at the second table");
     assert_eq!(held_by(&r, member(0)), kept, "with the hand it holds");
-    assert_eq!(count(&r, other, 28, 52), 52, "and dealt none");
+    assert_eq!(count(&r, other, 28, 52), 52, "and none drawn");
+    g.world.stop();
+}
+
+/// #9210: four set off for the card table from 21 m within one second, as four told "cards at eight" do. All four are
+/// seated by their one ask, each draws a hand, and a round is dealt and played round the table. While `sit_in` dealt the
+/// hand itself it held the whole table for the walk: the first to ask got its seat and the other three were refused
+/// `thing-reserved`. The same four by `sit_and_count`, which still does more than seat, are the control: one seated,
+/// three refused by that name.
+#[test]
+fn i9210_four_who_set_off_for_the_card_table_together_are_all_seated_and_play() {
+    let t = table_at();
+    let far = || -> Vec<Vec3> {
+        (0..4)
+            .map(|k| Vec3::new(t.x - 2_250_000 + k * 1_500_000, 0, t.z - 21_000_000))
+            .collect()
+    };
+    let come = |verb: &'static str| {
+        let mut g = Game::from(far());
+        let sent = (0..4)
+            .map(|k| (5 * k as i64, (k, verb, Some(wheel()), BTreeMap::new())))
+            .collect();
+        // 21 m at a walk and a way round the table: under a minute.
+        let a = g.each_at(sent, 1_200);
+        println!("#9210 {verb}: {a:?}");
+        assert_eq!(a.len(), 4, "each answered once: {a:?}");
+        (g, a)
+    };
+    let (g, a) = come("test:sit_and_count");
+    let no: Vec<_> = a.iter().filter_map(|(_, r)| r.as_ref().err()).collect();
+    assert_eq!(no.len(), 3, "the control: {a:?}");
+    assert!(no.iter().all(|e| *e == "thing-reserved"), "{no:?}");
+    g.world.stop();
+
+    let (mut g, a) = come("test:sit_in");
+    assert!(a.iter().all(|(_, r)| r.is_ok()), "none refused: {a:?}");
+    let r = g.now();
+    for k in 0..4 {
+        assert!(seated(&r, member(k)), "{k} is seated");
+    }
+    let draws = (0..4)
+        .map(|k| (k, "test:draw_a_hand", Some(wheel()), BTreeMap::new()))
+        .collect();
+    let drawn = g.all(draws, 60);
+    assert!(drawn.iter().all(Result::is_ok), "all draw: {drawn:?}");
+    let r = g.now();
+    assert_eq!(count(&r, wheel(), 28, 52), 32, "four hands of five");
+    g.ok(0, "test:deal", 20);
+    let turn = |g: &Game| {
+        let r = g.now();
+        (0..4)
+            .find(|k| link_of(&r, wheel(), ":turn", member(*k)).is_some())
+            .expect("somebody's turn")
+    };
+    let mut played = Vec::new();
+    for _ in 0..4 {
+        let k = turn(&g);
+        g.ok(k, "test:play_card", 60);
+        played.push(k);
+    }
+    played.sort_unstable();
+    assert_eq!(played, vec![0, 1, 2, 3], "each played once");
+    assert_eq!(count(&g.now(), wheel(), 30, 0), 4, "four cards down");
+    g.world.stop();
+}
+
+/// #9210: a Soul comes to the table in the middle of a round. It sits in; when the turn comes to it, a play
+/// with no cards is refused, naming the draw, and with a hand drawn it plays.
+#[test]
+fn i9210_one_who_sits_in_during_a_round_draws_its_hand_and_plays_in_turn() {
+    let mut g = Game::empty(false);
+    g.sit(0, 200);
+    g.ok(0, "test:deal", 20);
+    g.ok(1, "test:sit_in", 400);
+    assert_eq!(cards(&g.now()), (47, 0, [5, 0, 0]), "a seat, no cards yet");
+    g.ok(0, "test:play_card", 60);
+    assert_eq!(
+        holders(&g.now(), ":turn"),
+        vec![1],
+        "the turn is the new one's"
+    );
+    let why = refused(&mut g, 1, "test:play_card");
+    assert!(
+        why.starts_with("not_holding_kind: ") && why.contains("draw_a_hand takes five"),
+        "{why}"
+    );
+    g.ok(1, "test:draw_a_hand", 20);
+    g.ok(1, "test:play_card", 60);
+    assert_eq!(cards(&g.now()), (42, 2, [4, 4, 0]), "both played");
+    all_there(&g, "one came in during the round");
     g.world.stop();
 }

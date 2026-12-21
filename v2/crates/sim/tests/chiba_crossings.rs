@@ -549,6 +549,40 @@ fn risen_through(line: &[Vec3], solids: &[Solid]) -> Vec<(usize, i64)> {
     out.into_iter().collect()
 }
 
+/// The flights offered with room on which a body meets a solid that stands higher than the line ever gets, by the
+/// building, with the solid's height span (mm) and the line's highest feet. The rule lets such a solid pass when the feet come
+/// within a step of its top soon enough ([`sim::links::swept::carries`]), so it cannot tell the first step of the next
+/// flight, walked through at the shin, from a tread of this one. A flight's own body never stands over the floor the
+/// flight arrives on, and the next flight's does (#8772).
+fn over_the_line(t: &sim::walk::town::Town) -> Vec<String> {
+    use sim::ground::HUMAN_RADIUS;
+    let mut out = Vec::new();
+    for b in &t.buildings {
+        let Some(h) = t.tree.handle(b.thing).filter(|_| b.thing != t.ground) else {
+            continue;
+        };
+        let Ok(read) = sim::links::Building::read_with_room(&t.tree, b.thing, None, HUMAN_RADIUS)
+        else {
+            continue;
+        };
+        let all = solids_under(&t.tree, h, h).unwrap();
+        for l in (read.links.iter()).filter(|l| l.kind == Kind::Stairs && l.blocked.is_none()) {
+            let top = l.line.iter().map(|p| p.y).max().unwrap_or(i64::MAX);
+            for m in met(&l.line, &all, ROOM) {
+                let s = &all[m.solid];
+                if s.y1 > top + 1_000 {
+                    let (y0, y1, top) = (s.y0 / 1000, s.y1 / 1000, top / 1000);
+                    out.push(format!(
+                        "{}: a solid {y0} to {y1} high on a flight up to {top}",
+                        label(&t.tree, h)
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// **The crossings the room check refuses in our worlds** (#8412), each by its world, its building (kind,
 /// definition and where it stands, mm) and its line's two ends in the building's frame, mm. Each is a real crossing
 /// a body is walked through a solid on while `links::WHOLE_BODY` is off, and each waits for its place to be fixed.
@@ -558,92 +592,7 @@ fn risen_through(line: &[Vec3], solids: &[Solid]) -> Vec<(usize, i64)> {
 ///
 /// - Chiba (the Mars campus): four of the approaches from the lower level to the first upper level; the south and
 ///   north partitions stand on one line each, the presenter's box on two (#8413).
-/// - Eden's towers and lighthouse: each flight's arrival passes through the first block of the next flight up.
 const REFUSED: &[(&str, &str)] = &[
-    (
-        "Eden",
-        "eden:lighthouse core-lighthouse@3 at (96000, 100, 188000): Some([-1148, 5300, 919]) to Some([-1456, 7900, -34])",
-    ),
-    (
-        "Eden",
-        "eden:lighthouse core-lighthouse@3 at (96000, 100, 188000): Some([-292, 2700, 1455]) to Some([-1148, 5300, 919])",
-    ),
-    (
-        "Eden",
-        "eden:lighthouse core-lighthouse@3 at (96000, 100, 188000): Some([734, 100, 1343]) to Some([-292, 2700, 1455])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-1000, 0, -78000): Some([-210, 3100, 1048]) to Some([-827, 6100, 662])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-1000, 0, -78000): Some([-827, 6100, 662]) to Some([-1049, 9100, -24])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-1000, 0, -78000): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-161018, 0, -198570): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-165000, 0, -185000): Some([-389, 3100, 1939]) to Some([-1530, 6100, 1224])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-165000, 0, -185000): Some([973, 100, 1781]) to Some([-389, 3100, 1939])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-168982, 0, -171430): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-178570, 0, -188982): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-88000, 0, -158000): Some([-210, 2700, 1048]) to Some([-827, 5300, 662])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-88000, 0, -158000): Some([-827, 5300, 662]) to Some([-1049, 7900, -24])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (-88000, 0, -158000): Some([532, 100, 973]) to Some([-210, 2700, 1048])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (114000, 0, 73000): Some([-210, 3100, 1048]) to Some([-827, 6100, 662])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (114000, 0, 73000): Some([-827, 6100, 662]) to Some([-1049, 9100, -24])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (114000, 0, 73000): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (69000, 0, 20000): Some([-210, 2900, 1048]) to Some([-827, 5700, 662])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (69000, 0, 20000): Some([532, 100, 973]) to Some([-210, 2900, 1048])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (82600, 9810, -150000): Some([-210, 3100, 1048]) to Some([-827, 6100, 662])",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3 at (82600, 9810, -150000): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
-    ),
     (
         "the Mars campus",
         "eden:mars_fidelity_chiba mars-fidelity-chiba@2 at (-14643, 0, -28174): Some([10255, 374, 1425]) to Some([8330, 743, 1425])",
@@ -706,5 +655,10 @@ fn edens_crossings_against_their_buildings_solids() {
         sweep(&t, "Eden"),
         listed("Eden"),
         "the crossings refused for room are the listed ones (`REFUSED`): none new, none fixed and still listed"
+    );
+    let over = over_the_line(&t);
+    assert!(
+        over.is_empty(),
+        "a body walks through what stands over the flight: {over:#?}"
     );
 }

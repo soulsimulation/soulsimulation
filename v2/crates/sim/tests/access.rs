@@ -90,7 +90,6 @@ const LANDING: &str = "a flight's landing 500 mm deep, less than a body and its 
 const FOOT: &str = "880 mm of floor between the foot of the first flight and the wall: a medium body needs 900 mm (#9188)";
 const TOWER: &str = "flights 821 mm wide, and landings as little as 780 mm: a medium body needs 900 mm (#9188, and #8772 for the stair)";
 /// Only while the whole-body room check is asked for: it is off in every world (#9127).
-const SPIRAL: &str = "each spiral flight passes through the first block of the next (#8772)";
 const BESIDE: &str =
     "a flight has no room for a medium body along it (the room check is off, #9127)";
 
@@ -100,8 +99,8 @@ const ALLOWED: &[Allowed] = &[
     allowed("the library", "mars-stair_flight", &[1], Cut::NoPlace, 1, &SIZES, &READINGS, LANDING),
     allowed("the library", "eden-house", &[1], Cut::Shut, 1, &[Size::Medium], &READINGS, FOOT),
     allowed("the library", "eden-tower", &[1, 2], Cut::Shut, 2, &[Size::Medium], &[Reading::Ends], TOWER),
-    allowed("the library", "eden-tower", &[1, 2], Cut::Shut, 2, &SIZES, &[Reading::Room], SPIRAL),
-    allowed("the library", "eden-lighthouse", &[1, 2, 3, 4], Cut::Shut, 4, &SIZES, &[Reading::Room], SPIRAL),
+    allowed("the library", "eden-tower", &[1, 2], Cut::Shut, 2, &[Size::Medium], &[Reading::Room], BESIDE),
+    allowed("the library", "eden-lighthouse", &[1, 2, 3, 4], Cut::Shut, 4, &[Size::Medium], &[Reading::Room], BESIDE),
     allowed("the library", "eden-shop", &[1], Cut::Shut, 1, &[Size::Medium], &[Reading::Room], BESIDE),
     allowed("the library", "eden-townhouse", &[1, 2], Cut::Shut, 2, &[Size::Medium], &[Reading::Room], BESIDE),
     allowed("Eden", "core-cottage", &[1, 2, 3], Cut::NoWay, 29, &SIZES, &READINGS, ROOF),
@@ -111,9 +110,8 @@ const ALLOWED: &[Allowed] = &[
     allowed("Eden", "core-stair-flight", &[1], Cut::NoPlace, 5, &SIZES, &READINGS, LANDING),
     allowed("Eden", "core-mars-tool-library-stair", &[1], Cut::NoPlace, 2, &SIZES, &READINGS, LANDING),
     allowed("Eden", "core-tower", &[1, 2, 3, 4], Cut::Shut, 25, &[Size::Medium], &[Reading::Ends], TOWER),
-    allowed("Eden", "core-tower", &[1, 2, 3, 4], Cut::Shut, 27, &[Size::Small, Size::Standard], &[Reading::Room], SPIRAL),
-    allowed("Eden", "core-tower", &[1, 2, 3, 4], Cut::Shut, 28, &[Size::Medium], &[Reading::Room], SPIRAL),
-    allowed("Eden", "core-lighthouse", &[1, 2, 3, 4], Cut::Shut, 4, &SIZES, &[Reading::Room], SPIRAL),
+    allowed("Eden", "core-tower", &[1, 2, 3, 4], Cut::Shut, 28, &[Size::Medium], &[Reading::Room], BESIDE),
+    allowed("Eden", "core-lighthouse", &[1, 2, 3, 4], Cut::Shut, 4, &[Size::Medium], &[Reading::Room], BESIDE),
     allowed("Eden", "core-house", &[1], Cut::Shut, 16, &[Size::Medium], &READINGS, FOOT),
     allowed("Eden", "core-townhouse", &[1, 2, 3], Cut::Shut, 58, &[Size::Medium], &READINGS, "flights 790 mm wide: a medium body needs 900 mm (#9188)"),
     allowed("Eden", "core-hall", &[1, 2], Cut::Shut, 16, &[Size::Medium], &[Reading::Ends], FOOT),

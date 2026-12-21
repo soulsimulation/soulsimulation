@@ -903,3 +903,85 @@ fn a_place_nobody_can_stand_at_is_refused_by_name_until_the_table_is_moved_away(
         ),
     );
 }
+
+/// [`world`] with a second card table on the far side of the square, one side touching a wall 200 mm thick and 8 m long
+/// that stands on open ground, its middle at (-20, -0.1) m. The table's box is its own size.
+fn against_a_thin_wall() -> String {
+    let mut f = json::parse(&world()).unwrap();
+    let Json::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    for (k, v) in top.iter_mut() {
+        if let ("things", Json::Arr(a)) = (k.as_str(), v) {
+            for (id, kind, z, solid) in [
+                (
+                    "thin",
+                    "testworld-box",
+                    -100,
+                    "[0, 0, 4000, 100, 0, 0, 2000, 5, 0]",
+                ),
+                (
+                    "walled",
+                    "core-card_table",
+                    840,
+                    "[0, 0, 840, 840, 0, 0, 740, 0, 0]",
+                ),
+            ] {
+                a.push(
+                    json::parse(&format!(
+                        r#"{{"id": "{id}", "def": "{kind}@1", "ref": "{kind}@1", "parent": null,
+                            "pose": [-20000, 0, {z}, 0], "world": [-20000, 0, {z}, 0], "scale_ppm": 1000000,
+                            "name": "{id}", "solids": [{solid}]}}"#
+                    ))
+                    .unwrap(),
+                );
+            }
+        }
+    }
+    f.to_json()
+}
+
+/// #8852 in a served world: a Soul behind a thin wall sits down at the table on its other side, by the name of the
+/// place on the wall's side. It walks round the wall to it: no two rows of its body in a row lie on the two sides of
+/// the wall with the wall between them. The same from the table's side, where the way there is open.
+///
+/// Main before this: that place is taken from ground behind the wall, and the sit hands the body through it.
+#[test]
+fn i8852_nobody_is_handed_through_a_thin_wall_to_the_table_behind_it() {
+    reopened_in(
+        (&against_a_thin_wall(), &["walled"], 1_500_000),
+        "thin-wall",
+        |a, _, me, _, im, dir| {
+            let (table, ground) = (im.nodes["walled"], im.nodes["ground"]);
+            for from in [-1_500, 3_500] {
+                a.done("eden:walk", ground, ground_point(-20_000, from));
+                a.done("eden:sit_in", table, seat("north"));
+                a.form("leave", table);
+            }
+            let rows = rows(dir, &im.tree, &[table], me);
+            assert!(rows.iter().any(|r| r.seat == Some(table)), "it sat down");
+            // The wall's middle line, z -0.1 m, from 16 to 24 m west.
+            let through = rows.windows(2).find(|w| {
+                let (p, q) = (w[0].at, w[1].at);
+                let (u, v) = (p.z + 100_000, q.z + 100_000);
+                u.signum() * v.signum() < 0
+                    && (p.x
+                        + (q.x - p.x) * (u.abs() / 1_000) / ((u.abs() + v.abs()) / 1_000)
+                        + 20_000_000)
+                        .abs()
+                        < 4_000_000
+            });
+            if let Some([p, q]) = through {
+                panic!(
+                    "through the wall: tick {} at {:?}, then tick {} at {:?} (in a place: {})",
+                    p.tick,
+                    p.at,
+                    q.tick,
+                    q.at,
+                    q.seat.is_some()
+                );
+            }
+        },
+        None::<fn(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path)>,
+    );
+}

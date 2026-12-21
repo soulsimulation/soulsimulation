@@ -569,13 +569,16 @@ struct Slot {
     track_len: i64,
     /// Ticks its carry has stood at the last point of its track, held while another body stands where it lands (#4215).
     landing: u32,
+    /// Ticks a crossing has stood on its line, held for a body beside the next of it; none once no body is (#9112).
+    beside: u32,
     /// A carry taken in turns (#6263): held at its end while its landing is taken, for at most [`HOLD_MAX`]; the
     /// other spots along the link's end it may land on instead ([`Controller::hold_along`]).
     along: Option<Vec<EndSpot>>,
     /// A crossing of an ordinary link (#7549): the spots along its link's end it lands on instead, the first free, when
     /// a body stands where it lands ([`Controller::land_along`]).
     ends: Vec<EndSpot>,
-    /// Held at its track's end in the last step, a carry taken in turns whose landing is taken ([`Controller::held`]).
+    /// Held in the last step, by a body beside its line or, a carry taken in turns, at its track's end with its landing
+    /// taken ([`Controller::held`]).
     held: bool,
     /// A carry taken in turns: the node it began on and its way back there, the line's points the other way and the
     /// point it began at ([`Controller::set_down`]).
@@ -706,6 +709,9 @@ pub struct Controller {
     /// the world with its entries, read where bodies are judged against each other ([`Controller::step_crews`]'s
     /// crossings). None: only the points things list.
     pub slot_points: Option<std::sync::Arc<crate::setdown::SlotPoints>>,
+    /// Bodies that stay where they are by their own order, lent by the runner for its step: nobody moves one aside, so
+    /// a crossing never waits for one beside its line (#9112).
+    pub(crate) staying: BTreeSet<Id>,
     /// Monotonic activity-track installation identity; never reused after body removal.
     track_generation: u64,
     bodies: BTreeMap<Id, Slot>,
@@ -941,6 +947,7 @@ impl Controller {
                 track_started: false,
                 trip: None,
                 landing: 0,
+                beside: 0,
                 along: None,
                 ends: Vec::new(),
                 held: false,
@@ -1513,8 +1520,9 @@ impl Controller {
         Ok(())
     }
 
-    /// Whether the carry of `body`, taken in turns, was held at its track's end in the last step, its landing taken
-    /// ([`Controller::hold_along`]): the ladder's to climb as any walker held (#6263).
+    /// Whether the carry of `body` was held in the last step: a body stands beside the next of its line (#9112), or,
+    /// taken in turns, it is at its track's end with its landing taken ([`Controller::hold_along`]). The ladder's to
+    /// climb as any walker held (#6263).
     pub fn held(&self, body: Id) -> bool {
         self.bodies.get(&body).is_some_and(|s| s.held)
     }
@@ -1844,6 +1852,63 @@ impl Controller {
                             })
                 })
             })
+    }
+
+    /// Whether a body, not carried, is beside the line of the crossing under way of `body` (#9112): level with it, within
+    /// [`LANDING_ROOM`] of where its next step ends, on the floor its line is drawn in or the one it lands on. None when
+    /// there is none; else whether the step waits, as it would bring the crossing nearer. A crossing is carried, so no
+    /// walk's guard keeps that room for it. It waits [`BESIDE_WAIT`] at most, then goes on as its line lies: a body nobody
+    /// can move aside shuts no link, and none is left on one. One that stays by its own order is not waited for at all. Its
+    /// last step is the landing's to judge, and so, for a crossing with other spots along its link's end to land on, is a
+    /// body within that room of its line's end.
+    fn beside_line(
+        &self,
+        body: Id,
+        dt: Micros,
+        tree: Option<&replica::tree::Tree>,
+        places: &returning::Places<'_>,
+    ) -> Option<bool> {
+        let s = self.get(body).filter(|s| !s.returning())?;
+        let mut t = s.track.clone().filter(|t| t.link.is_some())?;
+        let now = s.moved.pose;
+        let end = *t.line.last()?;
+        let next = t.step_line(now.position, dt, false).ok()?;
+        if t.line.is_empty() {
+            return None;
+        }
+        let here = crate::walk::node_of(&s.moved);
+        let on_to = *t.line.first()?;
+        let mut on = vec![(here, now.position, next, on_to, end)];
+        if t.to != here {
+            let there = |position| returning::point(tree, t.to, Pose { position, ..now }, places);
+            if let (Some(a), Some(b), Some(c), Some(end)) =
+                (there(now.position), there(next), there(on_to), there(end))
+            {
+                on.push((t.to, a, b, c, t.arrive.unwrap_or(end)));
+            }
+        }
+        let mut waits = None;
+        for (node, a, b, c, end) in on {
+            for (o, d) in self.near.bodies_within(node, [b.x, b.z], LANDING_ROOM) {
+                // A body in a place is where its entry puts it; one not known is in nobody's way (#9097).
+                let at = (self
+                    .body(o)
+                    .filter(|_| o != body && !self.staying.contains(&o)))
+                .and_then(|m| returning::point(tree, node, m.pose, places));
+                let Some(q) = at.filter(|q| (q.y - height_beside(*q, b, c)).abs() < LEVEL) else {
+                    continue;
+                };
+                if (s.along.is_some() || !s.ends.is_empty())
+                    && dist2(Vec3 { y: end.y, ..q }, end) < i128::from(LANDING_ROOM).pow(2)
+                {
+                    continue;
+                }
+                let was = i128::from(a.x - q.x).pow(2) + i128::from(a.z - q.z).pow(2);
+                let nearer = s.beside < BESIDE_WAIT && i128::from(d).pow(2) < was;
+                waits = Some(waits.unwrap_or(false) || nearer);
+            }
+        }
+        waits
     }
 
     /// Whether a body other than `body` and those in `leaving`, not carried, stands within `room` (x and z) of where
@@ -2204,7 +2269,16 @@ impl Controller {
         // A carry taken in turns (`along`, #6263) is held instead while a body stands or another carry lands within
         // LANDING_ROOM; at its end it lands on a free spot along the link's end if any. After HOLD_MAX ticks held,
         // whatever its order, it lands on its track's end and is stepped out of any body's room (`landed_by_bound`).
+        // Before any of that, a crossing waits where it is on its line while the next of it would bring it into the
+        // room of a body beside the line, on the floor it leaves or the one it goes to (#9112). That body is asked to
+        // step aside as one at a landing is; after BESIDE_WAIT ticks held the crossing goes on.
         let mut hold: BTreeSet<Id> = BTreeSet::new();
+        let beside: BTreeMap<Id, bool> = {
+            let places = returning::Places::new(tree, self.slot_points.as_deref(), at);
+            (self.crossing.iter())
+                .filter_map(|&id| Some((id, self.beside_line(id, dt, tree, &places)?)))
+                .collect()
+        };
         let mut bound: Vec<(Id, i64)> = Vec::new();
         let mut landings: Vec<(Id, Id, Vec3)> = self
             .bodies
@@ -2219,6 +2293,9 @@ impl Controller {
             let Some(t) = s.track.as_ref().filter(|t| t.hold) else {
                 continue;
             };
+            if beside.get(id) == Some(&true) {
+                continue;
+            }
             // An ordinary link's crossing (#7549) waits LANDING_WAIT at most, then lands.
             let last = s.along.is_none() && s.landing >= LANDING_WAIT;
             if s.landing >= HOLD_MAX {
@@ -2312,7 +2389,10 @@ impl Controller {
             }
         }
         for (id, s) in self.bodies.iter_mut() {
-            s.held = s.along.is_some() && hold.contains(id);
+            // It counts on while a body is still beside the line, so one going by after its wait is not held again each step.
+            let waits = beside.get(id).copied();
+            s.beside = waits.map_or(0, |w| s.beside + u32::from(w));
+            s.held = waits == Some(true) || s.along.is_some() && hold.contains(id);
             if hold.contains(id) {
                 s.landing += 1;
             } else if s.track.is_none() {
@@ -2322,6 +2402,11 @@ impl Controller {
                 s.back = None;
             }
         }
+        hold.extend(
+            beside
+                .into_iter()
+                .filter_map(|(id, waits)| waits.then_some(id)),
+        );
         let hold = &hold;
         // One body's step of this tick, into what it gives: the same for a crew's copy and for every other body.
         let step_body = |id: Id, s: &mut Slot, o: &mut Gave| {
@@ -2330,7 +2415,7 @@ impl Controller {
                     s.stand_held(id, at, o);
                 }
                 Some(_) if hold.contains(&id) => {
-                    // Held at its track's end: it stands there, still carried, out of "who is near".
+                    // Held at its track's end or on its line: it stands there, still carried, out of "who is near".
                     s.stand_held(id, at, o);
                 }
                 Some(on) => {
@@ -2529,9 +2614,25 @@ pub(crate) fn gait_cut(v: Vec3, ground: Ground) -> Vec3 {
     Vec3::new(cut(v.x), v.y, cut(v.z))
 }
 
+/// The height of the line from `b` to `c` where it passes `q` (x and z), at an end when `q` is before or past it (#9112).
+fn height_beside(q: Vec3, b: Vec3, c: Vec3) -> i64 {
+    let (dx, dz) = (i128::from(c.x - b.x), i128::from(c.z - b.z));
+    let long = dx * dx + dz * dz;
+    if long == 0 {
+        return q.y.clamp(b.y.min(c.y), b.y.max(c.y));
+    }
+    let along = (i128::from(q.x - b.x) * dx + i128::from(q.z - b.z) * dz).clamp(0, long);
+    b.y + (i128::from(c.y - b.y) * along / long) as i64
+}
 /// A carry waits at its track's end while another body stands within this of where it lands, µm: two personal radii
 /// and slack, as the walk skill keeps them apart (`skills::route`, `ROOM` and `SLACK`, #4215).
 pub const LANDING_ROOM: i64 = 315_000;
+/// How near in height to the line a body stands for a crossing to meet it beside that line, µm (#9112): more than a
+/// step, less than one standing under a flight is below it.
+const LEVEL: i64 = 300_000;
+/// The most ticks a crossing waits for a body beside its line (#9112): the ladder's shoulder turn (9 s), by when it has
+/// asked that body to step aside.
+const BESIDE_WAIT: u32 = 180;
 /// The most ticks a carry waits at its track's end for a body standing where it lands (2 s at 20 ticks a second).
 pub const LANDING_WAIT: u32 = 40;
 /// The most ticks a carry taken in turns is held at its track's end (#6263), whatever its order: 16 s at 20 ticks a
@@ -3559,6 +3660,130 @@ mod class_tests {
         }
         assert_eq!(back.last().unwrap().1, Vec3::ZERO);
         assert!(!c.carried(id));
+    }
+
+    /// #9112: a body of `size` crossing a link along 3 m of level ground, and one that stands `off` µm beside the
+    /// middle of its line.
+    fn crossing_beside(size: Size, off: i64) -> (Id, Id, Controller, BTreeMap<Id, Surface>) {
+        let (id, family, surface) = fixture();
+        let other = Id::new(Scope([0x65; 16]), 2).unwrap();
+        let build = Build {
+            size,
+            ..Build::STANDARD
+        };
+        let mut c = Controller::new();
+        for (who, at, build) in [
+            (id, Vec3::ZERO, build),
+            (other, Vec3::new(off, 0, 1_500_000), Build::STANDARD),
+        ] {
+            let frame = Frame {
+                node: id,
+                slot: None,
+            };
+            let body = (surface.place_built(who, frame, at, Quat::IDENTITY, build)).unwrap();
+            c.add_built(family.clone(), body, build).unwrap();
+        }
+        let track = Track {
+            link: Some(Id::new(Scope([0x65; 16]), 3).unwrap()),
+            line: vec![Vec3::new(0, 0, 3_000_000)],
+            speed: 1_400_000,
+            to: id,
+            arrive: None,
+            hold: true,
+        };
+        c.carry(id, track).unwrap();
+        (id, other, c, BTreeMap::from([(id, surface)]))
+    }
+
+    /// The crosser's place after each of `ticks` steps, and the least distance to the other body in them.
+    fn cross_ticks(
+        (id, other): (Id, Id),
+        c: &mut Controller,
+        floors: &BTreeMap<Id, Surface>,
+        (from, ticks): (i64, i64),
+    ) -> (Vec3, i64) {
+        let mut least = i64::MAX;
+        for k in from..from + ticks {
+            let out = c.step_on_selected(|_, _, _| Some(floors), 50_000, (k + 1) * 50_000, 1);
+            assert!(out.refused.is_empty(), "{:?}", out.refused);
+            let [p, q] = [id, other].map(|b| c.body(b).unwrap().pose.position);
+            least = least.min(dist2(Vec3 { y: q.y, ..p }, q).isqrt() as i64);
+        }
+        (c.body(id).unwrap().pose.position, least)
+    }
+
+    /// A crossing keeps its room from a body standing beside its line, whatever its size: it waits on its line, held,
+    /// and goes on once that body has stepped aside. Before #9112 only where it lands was read, and it passed by.
+    #[test]
+    fn i9112_a_crossing_waits_for_a_body_beside_its_line_and_goes_on_when_it_steps_aside() {
+        for size in Size::ALL {
+            let (id, other, mut c, floors) = crossing_beside(size, 250_000);
+            let (p, least) = cross_ticks((id, other), &mut c, &floors, (0, 100));
+            assert!(least >= LANDING_ROOM, "{size:?}: {least} µm");
+            assert!(p.z > 1_000_000 && p.z < 1_500_000, "{size:?}: {p:?}");
+            assert!(c.carried(id) && c.held(id), "{size:?}: held on its line");
+            let aside = Track {
+                link: None,
+                line: vec![Vec3::new(1_000_000, 0, 1_500_000)],
+                ..owned_track(id)
+            };
+            c.carry(
+                other,
+                Track {
+                    speed: 1_400_000,
+                    ..aside
+                },
+            )
+            .unwrap();
+            let (p, least) = cross_ticks((id, other), &mut c, &floors, (100, 60));
+            assert!(least >= LANDING_ROOM, "{size:?}: {least} µm");
+            assert_eq!(p.z, 3_000_000, "{size:?}: across");
+            assert!(!c.carried(id), "{size:?}");
+        }
+    }
+
+    /// One nobody moves aside never shuts the link, however near the line it stands: the crossing waits as long as the
+    /// ladder's shoulder turn, then goes on as its line lies. It is never sent back, so nobody at its start holds it.
+    #[test]
+    fn i9112_a_crossing_goes_on_after_its_wait_past_a_body_nobody_moves() {
+        for off in [50_000, 250_000] {
+            let (id, other, mut c, floors) = crossing_beside(Size::Standard, off);
+            let wait = i64::from(BESIDE_WAIT);
+            let (p, least) = cross_ticks((id, other), &mut c, &floors, (0, wait));
+            assert!(least >= LANDING_ROOM && c.held(id), "{off}: {least} µm");
+            assert!(p.z < 1_500_000, "{off}: {p:?}");
+            let (p, _) = cross_ticks((id, other), &mut c, &floors, (wait, 80));
+            assert_eq!((p.z, c.carried(id)), (3_000_000, false), "{off}: across");
+        }
+    }
+
+    /// One that stays by its own order is not waited for: the crossing goes by as its line lies.
+    #[test]
+    fn i9112_one_that_stays_by_its_own_order_never_shuts_the_link() {
+        let (id, other, mut c, floors) = crossing_beside(Size::Standard, 50_000);
+        c.staying.insert(other);
+        let (p, _) = cross_ticks((id, other), &mut c, &floors, (0, 60));
+        assert_eq!(p.z, 3_000_000, "across, never held");
+    }
+
+    /// The line's height where it passes a body tells one beside it from one under it.
+    #[test]
+    fn i9112_a_body_under_a_flight_is_not_beside_its_line() {
+        let (b, c) = (Vec3::new(0, 200_000, 0), Vec3::new(3_000_000, 3_200_000, 0));
+        let at = |x| height_beside(Vec3::new(x, 0, 180_000), b, c);
+        assert_eq!(
+            [-500_000, 0, 1_500_000, 4_000_000].map(at),
+            [200_000, 200_000, 1_700_000, 3_200_000]
+        );
+        assert!(
+            at(0) < LEVEL && at(500_000) > LEVEL,
+            "level with its foot, under it farther on"
+        );
+        let ladder = Vec3::new(0, 3_000_000, 0);
+        assert_eq!(
+            height_beside(Vec3::new(0, 1_000_000, 200_000), Vec3::ZERO, ladder),
+            1_000_000
+        );
     }
 
     fn owned_track(id: Id) -> Track {
