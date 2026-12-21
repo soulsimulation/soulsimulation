@@ -4,8 +4,9 @@
 //! (`Host::party`): a crew that carries a load goes before a walker with free hands, whatever their ids; two hand in
 //! hand give way together; and of two crews that meet only one walks back.
 //!
-//! The host is a fake: a passage with a bay on each side of the meeting place, a mover that refuses any step off the
-//! ground and slides none, and followers that keep their place by their leader as a standing order would.
+//! The host is a fake: a passage with a bay on each side of the meeting place, a mover that slides the part of a step
+//! past the ground's edge along it, and followers that keep their place by their leader as a standing order would,
+//! never stepping nearer a body of another party than the walk's room.
 
 use std::collections::BTreeMap;
 
@@ -22,7 +23,7 @@ const SPEED: i64 = 1_400_000;
 const STEP: i64 = SPEED * TICK / 1_000_000;
 /// What the walk's guard keeps between two bodies, a millimetre off for its rounding.
 const KEPT: i64 = 2 * ROOM + SLACK - 1_000;
-/// The bays: one each side of the meeting place, 1.2 to 3.6 m from it, 1.6 m deep, on the passage's +z side.
+/// The bays: each side of the meeting place, 1.2 to 3.6 m from it, 1.6 m deep, on both sides of the passage.
 const BAYS: [(i64, i64); 2] = [(-3_600_000, -1_200_000), (1_200_000, 3_600_000)];
 const DEEP: i64 = 1_600_000;
 
@@ -39,15 +40,27 @@ struct Ground {
 impl Ground {
     fn on(&self, p: Vec3) -> bool {
         p.z.abs() <= self.half
-            || (p.z > 0
-                && p.z <= self.half + DEEP
-                && BAYS.iter().any(|(a, b)| (*a..=*b).contains(&p.x)))
+            || (p.z.abs() <= self.half + DEEP && BAYS.iter().any(|(a, b)| (*a..=*b).contains(&p.x)))
+    }
+    /// Where a step from `from` to `to` ends: there, or with the part past the ground's edge taken off (a slide along
+    /// the edge), or where it began.
+    fn moved(&self, from: Vec3, to: Vec3) -> Vec3 {
+        [to, Vec3::new(to.x, 0, from.z), Vec3::new(from.x, 0, to.z)]
+            .into_iter()
+            .find(|q| self.on(*q))
+            .unwrap_or(from)
     }
     /// Whether the straight walk from `a` to `b` stays on the ground, looked at every 25 mm.
     fn straight(&self, a: Vec3, b: Vec3) -> bool {
         let l = apart(a, b);
         let n = (l / 25_000).max(1);
-        (0..=n).all(|k| self.on(Vec3::new(a.x + (b.x - a.x) * k / n, 0, a.z + (b.z - a.z) * k / n)))
+        (0..=n).all(|k| {
+            self.on(Vec3::new(
+                a.x + (b.x - a.x) * k / n,
+                0,
+                a.z + (b.z - a.z) * k / n,
+            ))
+        })
     }
 }
 
@@ -124,7 +137,7 @@ impl Host for View<'_> {
             0,
             me.z + input.velocity.z * dt / 1_000_000,
         );
-        Some(if self.ground.on(to) { to } else { me })
+        Some(self.ground.moved(me, to))
     }
     fn party(&self, node: Id) -> Party {
         self.parties
@@ -209,7 +222,10 @@ fn scene(half: i64, cast: &[Cast], ticks: i64) -> Outcome {
             was.insert(*f, still(Vec3::new(c.from.x + o[0], 0, c.from.z + o[1])));
         }
     }
-    assert!(was.values().all(|w| ground.on(w.at)), "all start on the ground");
+    assert!(
+        was.values().all(|w| ground.on(w.at)),
+        "all start on the ground"
+    );
     let mut runs: Vec<Option<Route>> = cast
         .iter()
         .map(|c| {
@@ -236,16 +252,18 @@ fn scene(half: i64, cast: &[Cast], ticks: i64) -> Outcome {
     for tick in 0..ticks {
         let mut next = was.clone();
         let step = |me: &mut Was, v: Vec3| {
-            let at = Vec3::new(
+            let to = Vec3::new(
                 me.at.x + v.x * TICK / 1_000_000,
                 0,
                 me.at.z + v.z * TICK / 1_000_000,
             );
-            if ground.on(at) && at != me.at {
-                (me.at, me.velocity) = (at, v);
-            } else {
-                me.velocity = Vec3::ZERO;
-            }
+            let at = ground.moved(me.at, to);
+            me.velocity = Vec3::new(
+                (at.x - me.at.x) * 1_000_000 / TICK,
+                0,
+                (at.z - me.at.z) * 1_000_000 / TICK,
+            );
+            me.at = at;
         };
         for (k, c) in cast.iter().enumerate() {
             if let Some(run) = runs[k].as_mut() {
@@ -286,7 +304,20 @@ fn scene(half: i64, cast: &[Cast], ticks: i64) -> Outcome {
                     let s = SPEED.min(l * 1_000_000 / TICK);
                     Vec3::new(d[0] * s / l, 0, d[1] * s / l)
                 };
-                step(me, v);
+                // It keeps the walk's room from every body of another party: a step that would end nearer one, and
+                // nearer than it is, is not taken.
+                let to = Vec3::new(
+                    me.at.x + v.x * TICK / 1_000_000,
+                    0,
+                    me.at.z + v.z * TICK / 1_000_000,
+                );
+                let at = me.at;
+                let held = was.iter().any(|(i, w)| {
+                    party_of(*i) != party_of(*f)
+                        && apart(to, w.at) < 2 * ROOM + SLACK
+                        && apart(to, w.at) < apart(at, w.at)
+                });
+                step(me, if held { Vec3::ZERO } else { v });
             }
         }
         was = next;
@@ -370,13 +401,14 @@ fn c9192_a_walker_gives_way_to_a_crew_with_a_load() {
     );
 }
 
-/// Two hand in hand, side by side with the higher ids, meet a walker in a passage they fill. They give way together:
-/// the one that leads walks back to the bay behind them and far enough in that the one it holds stands clear of the
-/// walker's line too, and that one is never left behind. The walker passes without walking back, and all arrive.
+/// Two hand in hand, one behind the other in a passage one body wide, with the higher ids, meet a walker. They give
+/// way together: the one that leads walks back, the one it holds with it, to the bay behind them, where both stand
+/// clear of the walker's line, and the one held is never left behind. The walker passes without walking back, and all
+/// arrive.
 #[test]
 fn c9192_two_hand_in_hand_give_way_together() {
     let out = scene(
-        330_000,
+        109_000,
         &[
             Cast {
                 lead: id(1),
@@ -387,9 +419,9 @@ fn c9192_two_hand_in_hand_give_way_together() {
             },
             Cast {
                 lead: id(5),
-                from: Vec3::new(3_000_000, 0, -200_000),
-                to: Vec3::new(-6_000_000, 0, -200_000),
-                followers: vec![(id(6), [0, 400_000])],
+                from: Vec3::new(3_000_000, 0, 0),
+                to: Vec3::new(-6_000_000, 0, 0),
+                followers: vec![(id(6), [600_000, 0])],
                 load: false,
             },
         ],
