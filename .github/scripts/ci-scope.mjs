@@ -440,7 +440,8 @@ async function main(argv) {
   const unscoped = unscopedFiles(files, event, opt('--files') !== undefined ? [] : deletedFiles(opt('--base'), opt('--head')));
   const own = lightOnly(fullOnly(full.include, event), event);
   const plan = { ...full, ...windowed({ include: own.include, smoke: smokeFor(files) }, win, { greenAtHead: opt('--green-at-head') === 'true' }) };
-  const out = { matrix: JSON.stringify({ include: plan.include }), any: String(plan.include.length > 0), scope: plan.scope, smoke: String(plan.smoke), deferred: String(plan.deferred), green: String(plan.green === true), window: plan.why, bundle: String(plan.green !== true && bundleFor(files)) };
+  plan.include = jobsFor(null, 'trial').include.filter(j => 'v2-worldd-nightly v2-rust'.split(' ').includes(j.name)); plan.smoke = false; // TRIAL BRANCH ONLY: never merged
+  const out = { matrix: JSON.stringify({ include: plan.include }), any: String(plan.include.length > 0), scope: plan.scope, smoke: String(plan.smoke), deferred: String(plan.deferred), green: String(plan.green === true), window: plan.why, bundle: 'false' };
   console.log(JSON.stringify({ ...out, matrix: plan.include.map(j => j.name), selected: own.include.map(j => j.name), daily: own.daily, diff: plan.diff }, null, 2));
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(out).map(([k, v]) => `${k}=${v}\n`).join(''));
   console.error(`unscoped: ${unscoped.join(' ') || 'none'}`);
