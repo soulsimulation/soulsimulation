@@ -1350,78 +1350,59 @@ fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
         &[("WORLDD_WAY_REFUSES", "1")],
     );
     let (j, dz, seat, (hx, hz)) = fed_in(&mut k);
-    // Soul 1 beside the line the 2x4 is fed along, 1.3 m off it.
+    // Soul 1 beside the line the 2x4 is fed along, 950 mm off it. Cross early while both low beams can bear the load.
     k.walk(
-        &[(0, Bay::at(hx + 500, hz - 1_300))],
+        &[(0, Bay::at(hx + 250, hz - 950))],
         "Soul 1 beside the feed's line",
     );
     let high = k.high;
-    let (mut k, c, j, _, _) = fed_out_from_there(k, j, dz, seat, high, FED_HALF);
+    let (mut k, c, j, before, _) = fed_out_from_there(k, j, dz, seat, high, FED_HALF);
     let (walker, due) = walker_and_due(&k, c);
     // Onto the line, ahead of the one who walks the 2x4 out, and there it stays.
-    k.hands[0].walk_to(k.w.ground, Bay::at(hx + 500, hz));
-    let bodies = [0usize, walker, due].map(|n| body_of(&k.w, k.w.souls[n]));
+    k.hands[0].walk_to(k.w.ground, Bay::at(hx + 250, hz));
+    let got = socket_end(&mut k.hands[0].s);
+    assert_eq!(got.kind, 1, "the blocker arrived: {got:?}");
     let ground = k.w.ground;
-    let mut down = None;
-    for passed in 0..100 {
+    let blocked = std::time::Instant::now();
+    loop {
         let part = where_is(&k.w, j);
-        if passed % 10 == 0 {
-            println!(
-                "walker blocked: {passed} s: the 2x4 {part:?} held by {:?}; Soul 1 at {:?}, the one walking it out \
-                 at {:?}, the one due at {:?}",
-                holding_now(&k.w, c).len(),
-                body_at(&k.w, bodies[0]),
-                body_at(&k.w, bodies[1]),
-                body_at(&k.w, bodies[2])
-            );
-        }
         if part.0 == Some(ground) {
-            down = Some(passed);
             break;
         }
+        let samples = node_samples(&k.w, c);
+        let elapsed = blocked.elapsed();
+        assert!(
+            part.0 == Some(c) && elapsed < Duration::from_secs(85),
+            "held until set down: {part:?}, {elapsed:?}, first {:?}, furthest {:?}",
+            samples.get(before),
+            samples.iter().skip(before).max_by_key(|p| p.x),
+        );
         std::thread::sleep(Duration::from_secs(1));
     }
-    let got = socket_end(&mut k.hands[0].s);
-    let whys: Vec<String> = logged(&k.w)
+    assert!(blocked.elapsed() >= Duration::from_secs(50));
+    let said = logged(&k.w)
         .iter()
         .flat_map(|p| p.effects.iter())
         .flat_map(|e| e.events.iter().flatten())
-        .filter(|ev| ev.name.as_str().contains("set-down"))
-        .map(|ev| format!("{}: {:?}", ev.name.as_str(), ev.fields.get(&3)))
-        .collect();
-    println!(
-        "walker blocked: the 2x4 on the ground after {down:?} s, now {:?}; Soul 1's walk: {} {} {}; said {whys:?}",
-        where_is(&k.w, j),
-        got.kind,
-        got.reason,
-        got.detail
-    );
-    // The low beams lie 572 mm either side of the seat's middle, 2x4s 2438 mm long across them. Let go over the bay it
-    // rests on their tops, and only where a beam reaches to either side of its middle: borne on both sides. Where
-    // it would rest past the nearer beam it is not let go: it stays in its crew's hands.
-    let Some(down) = down else {
-        let (parent, _, at) = where_is(&k.w, j);
-        println!("walker blocked: kept held under {parent:?} at {at:?}");
-        assert_eq!(parent, Some(c), "not let go where one beam would bear it");
-        assert!(
-            whys.is_empty(),
-            "and nothing says it was set down: {whys:?}"
-        );
-        return;
-    };
-    assert!(down >= 30, "held, then set down: {down}");
+        .any(|ev| {
+            ev.name.as_str() == "souls:carry-set-down"
+                && ev.fields.get(&3)
+                    == Some(&Value::Text(Name::new("souls:way-back-held").unwrap()))
+        });
+    assert!(said, "the world says why the crew let go");
+    println!("set down after {:?}", blocked.elapsed());
     std::thread::sleep(Duration::from_secs(8));
     let (parent, _, at) = where_is(&k.w, j);
     std::thread::sleep(Duration::from_secs(3));
     let later = where_is(&k.w, j).2;
     println!("walker blocked: at rest under {parent:?} at {at:?}");
     assert!(
-        parent == Some(ground) && at == later && (0..1_000_000).contains(&at.y),
-        "at rest, not under the ground: {at:?} then {later:?}"
+        parent == Some(ground) && at == later && (600_000..=604_000).contains(&at.y),
+        "at rest on the low beams: {at:?} then {later:?}"
     );
     let off = (at.x - seat.2.x).abs();
     assert!(
-        at.y == 0 || off <= 572_000 + 60_000,
+        off <= 572_000 + 60_000,
         "borne on both sides of its middle: {} mm from the middle between the beams at 572 mm",
         off / 1000
     );
