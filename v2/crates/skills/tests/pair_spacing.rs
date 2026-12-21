@@ -34,8 +34,12 @@ struct Ground {
     second: Option<Near>,
     apart: Option<i64>,
     width: i64,
+    /// Where the ground ends behind the walk.
+    wall: i64,
     /// Where a link ends on this ground, if one does (#9251).
     link: Option<Vec3>,
+    /// How many times the walk has asked whether a point is in the way of it.
+    asked: std::cell::Cell<usize>,
     fields: BTreeMap<u64, Value>,
     now: Micros,
 }
@@ -53,7 +57,9 @@ impl Ground {
             },
             apart,
             width: i64::MAX,
+            wall: i64::MIN,
             link: None,
+            asked: std::cell::Cell::new(0),
             fields: BTreeMap::new(),
             now: 0,
         }
@@ -79,7 +85,7 @@ impl Host for Ground {
     fn ask(&self, q: &Ask) -> Option<Answer> {
         match q {
             Ask::Toward { to, .. } => Some(Answer::Point(Vec3::new(
-                to.x,
+                to.x.max(self.wall),
                 0,
                 to.z.clamp(-self.width, self.width),
             ))),
@@ -97,6 +103,7 @@ impl Host for Ground {
         self.apart
     }
     fn in_passage(&self, at: Vec3, more: i64) -> bool {
+        self.asked.set(self.asked.get() + 1);
         self.link.is_some_and(|l| gap(at, l) < 700_000 + more)
     }
     fn set_timer(&mut self, _: Micros, _: Name) -> Id {
@@ -109,7 +116,7 @@ impl Host for Ground {
     fn step_position(&self, input: ControllerInput, dt: Micros) -> Option<Vec3> {
         let v = input.velocity;
         Some(Vec3::new(
-            self.at.x + v.x * dt / 1_000_000,
+            (self.at.x + v.x * dt / 1_000_000).max(self.wall),
             0,
             (self.at.z + v.z * dt / 1_000_000).clamp(-self.width, self.width),
         ))
@@ -397,4 +404,50 @@ fn i9251_a_walk_whose_goal_is_taken_ends_beside_it_at_a_link_too() {
             assert!(g.in_passage(g.at, QUEUE_GROUND), "{what}");
         }
     }
+}
+
+/// #9251: held in the way of a link by a body at rest it cannot pass, with nowhere clear to go, its goal clear of it: a
+/// walk never ends there, stepping back or not, for the 25 s the world's ladder has to end its order by name. It looks
+/// for room now and then, not at every tick.
+#[test]
+fn i9251_a_walk_held_in_a_links_way_never_ends_there_stepping_back() {
+    let min = Size::Standard.apart_mm(Size::Standard) * 1000;
+    let mut wrong = Vec::new();
+    // Where it stands, and its goal: on the queue's ground, beyond it within 3 m, and farther.
+    for at in [200_000, 500_000] {
+        for (goal, spot) in [2_100_000, 2_800_000, 5_000_000]
+            .into_iter()
+            .flat_map(|g| [(g, false), (g, true)])
+        {
+            let mut route = sent(x(goal));
+            route.spot_within = AT_SPOT;
+            if !spot {
+                route = Route::new(std::mem::take(&mut route.legs), SPEED, TICK);
+            }
+            let mut g = Ground::new(1, x(at), x(950_000), Some(min));
+            (g.width, g.link) = (0, Some(x(0)));
+            g.wall = 100_000;
+            let what = format!("from {at} to {goal}, its own spot {spot}");
+            let mut ticks = 0;
+            while ticks < 500 {
+                ticks += 1;
+                let end = route.step(&mut g);
+                if end != Progress::Going {
+                    if g.in_passage(g.at, 0) {
+                        wrong.push(format!(
+                            "{what}: {end:?} in the way, {:?}, tick {ticks}",
+                            g.at
+                        ));
+                    }
+                    break;
+                }
+                g.now += TICK;
+            }
+            let asked = g.asked.get() / ticks;
+            if asked > 45 {
+                wrong.push(format!("{what}: {asked} asks a tick"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

@@ -145,6 +145,9 @@ pub const WALKS_OUT: u32 = 4;
 /// before it ends as near as the crowd allows, out of every room at rest (#7557): a step back and a way round from
 /// there that only bring it back to the same place.
 pub const BACKS: u32 = 2;
+/// How long a walk held in the way of a link that found no room to stand waits before it looks again, µs (#9251): the
+/// search tries up to [`RANGE`] / [`OUT_STEP`] rings of sixteen points, and the walk stays held until somebody moves.
+pub const LOOK_AGAIN: Micros = 1_000_000;
 /// How long a walk on its last leg but farther out than where it may end keeps stepping back from the same body at
 /// rest before [`BACKS`] ends it, µs (#7557): past N10's ladder's end (15 s), so its make-way and shoulder turn have
 /// their turns first, and a walk the ladder keeps ends by its name (`goal-unreachable`), not quietly short.
@@ -261,6 +264,8 @@ pub struct Route {
     /// Its walk out of the rooms at rest ends the walk where it gets out (#7557): a crowd at rest it keeps stepping
     /// back from.
     end_out: bool,
+    /// Before this, a walk in the way of a link that found no room to stand looks for none again (#9251).
+    look_after: Micros,
     /// Where it last landed from a link.
     landed: Option<Vec3>,
     /// Ticks in all, on this route, a walk to its own spot was held near it by the crowd (A2-4).
@@ -323,6 +328,7 @@ impl Route {
             walked_out: None,
             backs: None,
             end_out: false,
+            look_after: Micros::MIN,
             landed: None,
             crowd: 0,
             kept: 0,
@@ -339,6 +345,12 @@ impl Route {
             ..Route::new(Vec::new(), speed, tick)
         }
     }
+}
+
+/// Whether `p` lies in the way of a link (in its passage: a doorway, a stair, a ladder) and the goal `to` does not: a
+/// walk to `to` never comes to rest at `p` (#9251).
+fn in_way_of_link(host: &dyn Host, p: Vec3, to: Vec3) -> bool {
+    host.in_passage(p, 0) && !host.in_passage(to, 0)
 }
 
 fn name(t: &str) -> Name {
@@ -905,9 +917,11 @@ impl Skill for Route {
             .iter()
             .any(|(_, q, a)| len([p.x - q.x, p.z - q.z]) < *a);
         // #9251: where it stands in the way of a link (a doorway, a stair, a ladder), its goal clear of it: it never comes
-        // to rest there, as never inside a room at rest.
-        let keep_clear = ending && !host.in_passage(leg.to, 0);
-        let in_way = keep_clear && host.in_passage(p, 0);
+        // to rest there, as never inside a room at rest. Its room to stand is clear of the way too.
+        let in_way = leg.link.is_none()
+            && self.leg + 1 == self.legs.len()
+            && gap <= CROWDED.max(self.short_within)
+            && in_way_of_link(&*host, p, leg.to);
         let inside = ending && in_room || in_way;
         let rest_of = |id: Id| rooms.iter().find(|(i, ..)| *i == id).map(|(.., a)| *a);
         let at_goal = leg.link.is_none()
@@ -1237,7 +1251,8 @@ impl Skill for Route {
                     && (l != self.leg
                         || left == 0
                         || !in_room
-                        || len([s.x - p.x, s.z - p.z]) <= AT_DETOUR) =>
+                        || len([s.x - p.x, s.z - p.z]) <= AT_DETOUR)
+                    && !in_way_of_link(&*host, p, leg.to) =>
             {
                 (self.detour, self.exit, self.out, self.end_out) = (None, None, false, false);
                 let _ = host.emit(
@@ -1267,7 +1282,7 @@ impl Skill for Route {
                 return Progress::Done;
             }
             _ => {
-                (self.detour, self.exit, self.out) = (None, None, false);
+                (self.detour, self.exit, self.out, self.end_out) = (None, None, false, false);
                 None
             }
         };
@@ -1587,10 +1602,10 @@ impl Skill for Route {
                 .walked_out
                 .filter(|(g, _)| *g == leg.to)
                 .map_or(0, |(_, k)| k);
-            let out = if self.out || k >= WALKS_OUT {
+            let out = if self.out || k >= WALKS_OUT || (in_way && host.now() < self.look_after) {
                 None
             } else {
-                self.room_to_stand(host, p, &near, &rooms, keep_clear)
+                self.room_to_stand(host, p, &near, &rooms, leg.to)
             };
             match out {
                 Some(s) => {
@@ -1734,8 +1749,12 @@ impl Skill for Route {
                                     .backs
                                     .is_some_and(|(_, _, k, since, _)| k > BACKS && held(since))
                             {
-                                let out = if in_room {
-                                    self.room_to_stand(host, p, &near, &rooms, keep_clear)
+                                // #9251: nor does it end in the way of a link, however far its goal: it steps back
+                                // again, until the world's ladder ends its order by name.
+                                let way = in_way_of_link(&*host, p, leg.to);
+                                let looks = in_room || way;
+                                let out = if looks && !(way && host.now() < self.look_after) {
+                                    self.room_to_stand(host, p, &near, &rooms, leg.to)
                                 } else {
                                     None
                                 };
@@ -1747,7 +1766,7 @@ impl Skill for Route {
                                         walk(host, step);
                                         return Progress::Going;
                                     }
-                                    None => {
+                                    None if !way => {
                                         let _ = host.emit(
                                             vec![Change::Set {
                                                 node: body,
@@ -1760,6 +1779,7 @@ impl Skill for Route {
                                         walk(host, [0, 0]);
                                         return Progress::Done;
                                     }
+                                    None => {}
                                 }
                             }
                             self.detour = Some((s, self.leg, DETOUR_TICKS));
@@ -1931,18 +1951,18 @@ impl Route {
     }
 
     /// The nearest point to `p` outside every room at rest in `rooms` (each body's position and room, with [`SLACK`]),
-    /// not in a doorway's mouth, nor with `clear` in the way of any link (#9251),
+    /// not in a doorway's mouth, nor in the way of any link unless the goal `to` is (#9251),
     /// that a straight walk from `p` reaches as the guard lets it, and the world answers itself (`Ask::Toward`):
     /// on the way it comes no nearer a body with a room at rest than that room, nor any other than two radii, or than
     /// the body is now when that is less (`clear_by`). Sixteen ways round, [`OUT_STEP`] apart, out to [`RANGE`]
     /// (#7557).
     fn room_to_stand(
-        &self,
+        &mut self,
         host: &mut dyn Host,
         p: Vec3,
         near: &[Near],
         rooms: &[(Id, Vec3, i64)],
-        clear: bool,
+        to: Vec3,
     ) -> Option<Vec3> {
         // Sixteen ways round, thousandths: a sixteenth of a turn apart.
         const WAYS: [(i64, i64); 16] = [
@@ -1985,13 +2005,14 @@ impl Route {
                 };
                 if outside(s)
                     && clear_by(p, s, near, room)
-                    && !(clear && host.in_passage(s, 0))
+                    && !in_way_of_link(&*host, s, to)
                     && reaches(host, s)
                 {
                     return Some(s);
                 }
             }
         }
+        self.look_after = host.now().saturating_add(LOOK_AGAIN);
         None
     }
 }
