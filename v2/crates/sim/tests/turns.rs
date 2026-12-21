@@ -524,7 +524,7 @@ fn i9251_ten_seeds_of_the_stair() {
     assert!(ends < 20, "{ends} rest by the stair's ends");
 }
 
-/// #9251: the same over a hundred seeds, at least 9800 of ten thousand (9204 before, 9830 now). The nightly run writes
+/// #9251: the same over a hundred seeds, at least 9800 of ten thousand (9204 before, 9829 now). The nightly run writes
 /// the last line in its summary (`v2/tools/ci.sh worldd-nightly`).
 #[test]
 #[ignore = "a hundred seeds of A5: nightly, ci.sh worldd-nightly (#9251)"]
