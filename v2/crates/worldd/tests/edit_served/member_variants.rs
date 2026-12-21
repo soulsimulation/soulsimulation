@@ -549,6 +549,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         .map(|(k, l)| (ids[&(k as u64 + 2)], l.as_str()))
         .collect();
     let mut crews: BTreeMap<Id, String> = BTreeMap::new();
+    let mut trial_said = 0;
     let mut busy = true;
     let began = Instant::now();
     while placed.len() != n || busy {
@@ -579,6 +580,11 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 }
             } else {
                 got_on = tick;
+            }
+            if tick / 20 != trial_said {
+                trial_said = tick / 20;
+                let at: Vec<_> = feet.iter().take(4).map(|p| (p.x / 1000, p.z / 1000)).collect();
+                eprintln!("{name}: tick {} TRIAL feet {at:?}", tick - row.from);
             }
             if inside {
                 row.in_stock += (tick - inside_from).max(0);
