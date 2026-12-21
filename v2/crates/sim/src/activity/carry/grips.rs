@@ -236,6 +236,34 @@ impl Hold {
     }
 }
 
+/// #9096: who holds `part`, by a crew's holds `holds` (its field [`F_GRIPS`]): the bodies they name while they are on
+/// `part` and not [`RELEASED`]. Holds released, or on another load, hold nothing: an empty set. `None` when the crew
+/// has said no holds at all; a crew made on a standing part by an offer writes none yet, so whoever reads this counts
+/// its members then (B18) until it does. The one reading of holders: B18 ([`crate::structure`]), a kept leave's
+/// lay-down and the page's hands all ask it.
+pub fn holders_of(holds: Option<&Holds>, part: Id) -> Option<std::collections::BTreeSet<Id>> {
+    let h = holds?;
+    Some(match h.load == part && h.phase != RELEASED {
+        true => h.holds.iter().map(|x| x.body).collect(),
+        false => std::collections::BTreeSet::new(),
+    })
+}
+
+/// #9096: `members` (bodies, in the order they joined) with those whose hands are on `part`, by [`holders_of`], first:
+/// a crew's front and back are its first two holders, never a member that joined holding nothing of it. The holders
+/// in their holds' order (front, back, then sides, as [`assign`] says them), so an end keeps the grip it has; the rest
+/// as they joined. With no holds said, as they joined.
+pub fn holders_first(members: &[Id], holds: Option<&Holds>, part: Id) -> Vec<Id> {
+    let Some(on) = holders_of(holds, part) else {
+        return members.to_vec();
+    };
+    let (mut out, rest): (Vec<Id>, Vec<Id>) = members.iter().partition(|b| on.contains(b));
+    let at = |b: &Id| holds.and_then(|h| h.holds.iter().position(|x| x.body == *b));
+    out.sort_by_key(at);
+    out.extend(rest);
+    out
+}
+
 /// How many hands a grip with these two hand points takes (#8800): two, or one where its entry puts both at one point
 /// (`hand_offsets_mm` of two zero vectors).
 pub fn hands_of([a, b]: [Vec3; 2]) -> usize {
@@ -1035,5 +1063,57 @@ mod tests {
             &g,
         );
         assert!(check.is_ok(), "{check:?}");
+    }
+
+    /// #9096: one reading of who holds a part. Live holds on it name its holders, first in a crew's order; released,
+    /// or on another load, nobody; no holds said, nobody named and the crew's order as it joined.
+    #[test]
+    fn i9096_holders_are_read_one_way() {
+        let (part, other) = (id(1), id(2));
+        let (helper, a, b) = (id(10), id(11), id(12));
+        let holds = |load: Id, phase: &str| Holds {
+            load,
+            phase: phase.to_owned(),
+            since: 0,
+            until: None,
+            holds: [a, b]
+                .into_iter()
+                .map(|body| Hold {
+                    body,
+                    grip: "foot".to_owned(),
+                    at: Vec3::ZERO,
+                    hands: [Vec3::ZERO, Vec3::new(0, 300_000, 0)],
+                })
+                .collect(),
+        };
+        let held = holds(part, HELD);
+        let joined = [helper, a, b];
+        assert_eq!(
+            holders_of(Some(&held), part),
+            Some([a, b].into_iter().collect())
+        );
+        assert_eq!(
+            holders_first(&joined, Some(&held), part),
+            vec![a, b, helper],
+            "the helper joined first, the holders lead"
+        );
+        for h in [holds(part, RELEASED), holds(other, HELD)] {
+            assert_eq!(
+                holders_of(Some(&h), part),
+                Some(Default::default()),
+                "{}",
+                h.phase
+            );
+            assert_eq!(holders_first(&joined, Some(&h), part), joined.to_vec());
+        }
+        // R107: the holders in their holds' order, whatever order they joined in: an end keeps its grip.
+        let mut swapped = holds(part, HELD);
+        swapped.holds.reverse();
+        assert_eq!(
+            holders_first(&joined, Some(&swapped), part),
+            vec![b, a, helper]
+        );
+        assert_eq!(holders_of(None, part), None, "no holds said");
+        assert_eq!(holders_first(&joined, None, part), joined.to_vec());
     }
 }

@@ -569,6 +569,25 @@ impl Game {
         out
     }
 
+    /// #9055: who each entry carrying an event named `name` is for, with the node it is written on, in log order.
+    pub(super) fn audiences(&self, name: &str) -> Vec<(Id, Audience)> {
+        let mut out = Vec::new();
+        for rec in recover(&self.store.0.lock().unwrap().bytes)
+            .unwrap()
+            .records
+        {
+            if sim::recorder::is_input(&rec) {
+                continue;
+            }
+            for e in Part::read(&rec).unwrap().effects {
+                if e.events.iter().flatten().any(|ev| ev.name.as_str() == name) {
+                    out.push((e.envelope.node, e.envelope.audience));
+                }
+            }
+        }
+        out
+    }
+
     /// `k`'s act at the table, done.
     pub(super) fn ok(&mut self, k: usize, verb: &str, ticks: i64) {
         let a = self.all(vec![(k, verb, Some(wheel()), BTreeMap::new())], ticks);

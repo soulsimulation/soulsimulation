@@ -132,9 +132,10 @@ fn no_ground_at_all(slots: &Slots, thing: Id) -> bool {
         && of.all(|p| slots.no_ground(thing, p.place.slot) && !slots.judging(thing, p.place.slot))
 }
 
-/// `body` is resolved by the authenticated actor's world membership, never taken from the submitted field.
+/// `body` is resolved by the authenticated actor's world membership, never taken from the submitted field. The closed
+/// kinds' rule is asked of the town's tree, where no closed container is a node: [`accept_in`] asks the world's.
 pub fn accept(b: &mut Bodies, source: &Intent, body: Id, id: Id, now: Micros) -> R<()> {
-    accept_with_arrival(b, source, body, id, now, false)
+    accept_seen(b, None, source, body, id, now, false, false)
 }
 
 pub fn accept_with_arrival(
@@ -145,7 +146,21 @@ pub fn accept_with_arrival(
     now: Micros,
     exact: bool,
 ) -> R<()> {
-    accept_seen(b, source, body, id, now, exact, false)
+    accept_seen(b, None, source, body, id, now, exact, false)
+}
+
+/// [`accept_with_arrival`], the closed kinds' rule asked of `world`, the world's tree as it is now: where the order's
+/// target may not be named, its record is written for its body alone (#9055).
+pub fn accept_in(
+    b: &mut Bodies,
+    world: &replica::tree::Tree,
+    source: &Intent,
+    body: Id,
+    id: Id,
+    now: Micros,
+    exact: bool,
+) -> R<()> {
+    accept_seen(b, Some(world), source, body, id, now, exact, false)
 }
 
 /// A Soul's own order as it arrives (#8920): `hidden`, its target is kept from its Soul in a closed container by the
@@ -154,17 +169,20 @@ pub fn accept_with_arrival(
 /// target is read: not its places, nor whether anybody can stand at them.
 pub fn accept_asked(
     b: &mut Bodies,
+    world: &replica::tree::Tree,
     source: &Intent,
     body: Id,
     id: Id,
     now: Micros,
     hidden: bool,
 ) -> R<()> {
-    accept_seen(b, source, body, id, now, false, hidden)
+    accept_seen(b, Some(world), source, body, id, now, false, hidden)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn accept_seen(
     b: &mut Bodies,
+    world: Option<&replica::tree::Tree>,
     source: &Intent,
     body: Id,
     id: Id,
@@ -214,8 +232,9 @@ fn accept_seen(
             slots: &b.slots,
             approaches: &BTreeMap::new(),
             closed: &b.closed,
-            // The town's tree: nothing here asks the closed kinds' rule (no wait, make-way or take is written).
-            tree,
+            // #9055: the world's tree, where a closed container is a node: the order's record is written for its body
+            // alone where its target may not be named (`Where::thing_named`). The town's tree is its ground's.
+            tree: world.unwrap_or(tree),
         };
         if exact {
             let c = &mut b.runner.controller;

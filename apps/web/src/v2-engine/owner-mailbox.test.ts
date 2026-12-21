@@ -224,6 +224,21 @@ test('B3-2: the page\'s sign-in is exchanged for the view token: a provider sess
   assert.equal(asked.length, 2, 'signed out: nothing asked');
 });
 
+test('#9081: the exchange names the page\'s world, so the token holds that world\'s grants alone; each world its own exchange', async () => {
+  const place = { directory: 'http://127.0.0.1:9002', gateway: 'ws://127.0.0.1:9001/v2/ws', session: { page: true as const } };
+  const asked: { url: string; init: RequestInit }[] = [];
+  const post = (async (url: string, init: RequestInit) => { asked.push({ url, init }); return new Response(JSON.stringify({ token: `v${asked.length}`, expires: Math.floor(Date.now() / 1000) + 120, owned: [{ grant: GRANT }] })); }) as typeof fetch;
+  const jwt = async () => 'provider.jwt.9081';
+  assert.equal((await viewToken(place, post, jwt, 'eden')).token, 'v1');
+  assert.deepEqual(asked[0].init.headers, { authorization: 'Bearer provider.jwt.9081', 'content-type': 'application/json' });
+  assert.equal(asked[0].init.body, JSON.stringify({ world: 'eden' }), 'a provider session: the world alone');
+  assert.equal((await viewToken(place, post, jwt, 'eden')).token, 'v1', 'the same world: shared');
+  assert.equal((await viewToken(place, post, jwt, 'garden')).token, 'v2', 'another world: its own token, never eden\'s');
+  assert.equal(asked[1].init.body, JSON.stringify({ world: 'garden' }));
+  await viewToken(place, post, async () => 'dev:Ada9081', 'eden');
+  assert.equal(asked[2].init.body, JSON.stringify({ name: 'Ada9081', world: 'eden' }), 'a test sign-in: its name and the world');
+});
+
 test('#7516: readers asking within moments share one exchange per sign-in; a failure or a token near its end is asked again', async () => {
   const place = { directory: 'http://127.0.0.1:9002', gateway: 'ws://127.0.0.1:9001/v2/ws', session: { page: true as const } };
   let asked = 0, expires = Math.floor(Date.now() / 1000) + 120, fail = false;

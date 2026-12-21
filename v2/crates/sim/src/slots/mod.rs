@@ -660,9 +660,20 @@ impl<G: Reach> Reach for Over<'_, G> {
     }
 }
 
-/// How far apart `a` and `b` are across the floor, as a glide between them is timed: the larger of the x and z gaps, µm.
+/// How far apart `a` and `b` are across the floor, as the nearest free place to a body is chosen: the larger of the x
+/// and z gaps, µm.
 fn far_between(a: Vec3, b: Vec3) -> i64 {
     a.minus(b).map_or(i64::MAX, |d| d.x.abs().max(d.z.abs()))
+}
+
+/// How far apart `a` and `b` are across the floor in a straight line, µm, as a glide between them is timed
+/// ([`step_off_time`]): on a diagonal the larger axis gap is as little as 1/√2 of it, and a glide timed by that peaked
+/// at 1.4 times a walk (#9035).
+fn plan_between(a: Vec3, b: Vec3) -> i64 {
+    a.minus(b).map_or(i64::MAX, |d| {
+        let (x, z) = (i128::from(d.x), i128::from(d.z));
+        i64::try_from((x * x + z * z).isqrt()).unwrap_or(i64::MAX)
+    })
 }
 
 /// The stand point of place `k` of seat `at` (#5883): the seat's stand point moved by the place's offset, turned as
@@ -1124,10 +1135,21 @@ pub const STEP_OFF: Micros = 600_000;
 /// boarded from, a punt's and its plank) is stepped off at walking pace, never slid there in [`STEP_OFF`] (4.5 m in 0.6 s
 /// was 7.5 m/s, faster than any gait).
 pub fn step_off_time(len: i64) -> Micros {
+    STEP_OFF.max(walk_glide_time(len))
+}
+
+/// `t` rounded up to whole ticks, as a move's phase is timed so that its contact is a tick's (#9035).
+fn whole_ticks(t: Micros) -> Micros {
+    (t.saturating_add(TICK - 1) / TICK).saturating_mul(TICK)
+}
+
+/// How long an eased glide over `len` µm takes so that at its fastest, 1.5 times its mean, it moves at a walk
+/// ([`crate::gaits::WALK`]): `3 × len ÷ (2 × walk)`.
+fn walk_glide_time(len: i64) -> Micros {
     let speed = crate::gaits::WALK.speed.unsigned_abs().max(1);
     let walked = 3 * u128::from(len.unsigned_abs()) * 1_000_000;
     let walked = walked.div_ceil(2 * u128::from(speed));
-    STEP_OFF.max(Micros::try_from(walked).unwrap_or(Micros::MAX))
+    Micros::try_from(walked).unwrap_or(Micros::MAX)
 }
 
 /// The world's carry of a climb out (E11d) or of its rest after a restart: along a straight line to `to` on `floor` at
@@ -1757,6 +1779,30 @@ impl Slots {
     /// is never walked toward a boat that has left.
     pub fn boardable(&self, thing: Id, now: Micros) -> R<()> {
         self.at_home(thing, now, crate::links::boarding::CROSSING)
+    }
+
+    /// #9075: when thing `thing`, moving on a course of its own, next rests at a stop from world time `now`, with a
+    /// crossing's time of that stop left ([`Slots::rests_on_course`]), world µs; `None` for one on no course here, or
+    /// whose course never stops that long.
+    pub fn next_rest(&self, thing: Id, now: Micros) -> Option<Micros> {
+        let (t, _) = self.moving.get(&thing)?;
+        let now = self.judged(now);
+        t.next(now, None, 16)
+            .into_iter()
+            .map(|stop| (stop.arrives.max(now), stop.leaves))
+            .find(|(from, leaves)| leaves.saturating_sub(*from) >= crate::links::boarding::CROSSING)
+            .map(|(from, _)| from)
+    }
+
+    /// #9075: whether thing `thing`, moving on a course of its own, is at rest at `now`: stopped at one of its stops
+    /// with [`crate::links::boarding::CROSSING`] of the stop left, as [`Slots::boardable`] asks of its home. `None` for
+    /// one on no course here.
+    pub fn rests_on_course(&self, thing: Id, now: Micros) -> Option<bool> {
+        let (t, _) = self.moving.get(&thing)?;
+        Some(matches!(
+            t.stopped(self.judged(now)),
+            Ok(Some(s)) if s.left >= crate::links::boarding::CROSSING
+        ))
     }
 
     /// `boarding-frame-away` unless `thing`, when it moves on a course, stands at its home at `now`: where its riders
@@ -2864,10 +2910,23 @@ impl Slots {
         let rise = Self::raised(c, at, spot, r.body, r.stance);
         // A line of holds is climbed from where the body stands on the place's floor, through each hold, to its place
         // (#7373): the start-up lasts as long as that climb takes.
+        // A sit's glide onto its place across its floor over the start-up ([`Slots::glide_on`]) keeps to a walk at its
+        // fastest as a step off does (#9035): a start-up too short for it waits as long as that glide takes, in whole
+        // ticks, as a climb's does, so its contact is a tick's.
+        let across = || {
+            let b = c.body(r.body)?;
+            let d = at.facing.rotate(at.spot(spot)).ok()?;
+            let len = plan_between(
+                b.pose.position,
+                Vec3::new(at.point.x + d.x, 0, at.point.z + d.z),
+            );
+            (b.pose.frame.node == at.floor && len >= STEP_OFF_MIN)
+                .then(|| whole_ticks(walk_glide_time(len)))
+        };
         let paced = climb
             .as_ref()
             .map(|(pts, _)| holds::up_time(pts))
-            .or_else(|| rise.map(|(top, y)| climb_glide(top - y)))
+            .or_else(|| rise.map(|(top, y)| climb_glide(top - y)).max(across()))
             .filter(|&least| r.mv.phases.first().is_some_and(|p| p.length < least))
             .map(|least| {
                 let mut mv = r.mv.clone();
@@ -3046,7 +3105,7 @@ impl Slots {
                     crate::controller::Glide {
                         to,
                         from_at: at,
-                        by: at.saturating_add(step_off_time(far_between(to, p))),
+                        by: at.saturating_add(step_off_time(plan_between(to, p))),
                         land: None,
                     },
                 )?;
@@ -3828,8 +3887,9 @@ impl Slots {
     }
 
     /// A sit cut before contact (P4d D2) glides its body back from where it is to `from`, where its glide onto the
-    /// seat began, over as long as it had glided (at least a tick, and for a body part-way up to a raised standing
-    /// place at least [`climb_glide`] of its way down, #5695), and stands it on the seat's floor.
+    /// seat began, over as long as it had glided (at least a tick, at least a walk's pace at its fastest over the
+    /// straight line back, #9082, and for a body part-way up to a raised standing place at least [`climb_glide`] of its
+    /// way down, #5695), and stands it on the seat's floor.
     #[allow(clippy::too_many_arguments)]
     fn glide_back(
         c: &mut Controller,
@@ -3849,7 +3909,14 @@ impl Slots {
         let via: Vec<Vec3> = here.map_or_else(Vec::new, |q| {
             line.iter().rev().filter(|h| h.y < q.y).copied().collect()
         });
-        let mut least = climb_glide(down).max(TICK);
+        // #9082: and across its floor at a walk at its fastest, by the straight line it has left to go back, in whole
+        // ticks, as the glide on's start-up is paced (#9035): timed only by how long it had glided, an eased glide cut
+        // three quarters through went back at 1.125 times its own peak, over a walk.
+        let across = here.map_or(0, |q| {
+            (walk_glide_time(plan_between(q, p)).saturating_add(TICK - 1) / TICK)
+                .saturating_mul(TICK)
+        });
+        let mut least = climb_glide(down).max(TICK).max(across);
         if let Some(q) = here
             && !via.is_empty()
         {
@@ -4013,8 +4080,9 @@ impl Slots {
             .facing
             .unrotate(there.minus(left.point).map_err(offset)?)
             .map_err(offset)?;
-        // A step of metres is walked (#6823): the start-up lasts at least that long.
-        let least = step_off_time(far);
+        // A step of metres is walked (#6823): the start-up lasts at least that long, in whole ticks, so its contact is
+        // a tick's (#9035).
+        let least = whole_ticks(step_off_time(far));
         let paced =
             r.mv.phases
                 .first()
@@ -4176,7 +4244,7 @@ impl Slots {
             let to = at.spot(left.2);
             let far = c
                 .body(h.body)
-                .map_or(0, |b| far_between(b.pose.position, to));
+                .map_or(0, |b| plan_between(b.pose.position, to));
             let _ = c.glide(
                 h.body,
                 crate::controller::Glide {

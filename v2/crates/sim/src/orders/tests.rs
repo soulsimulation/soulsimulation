@@ -455,13 +455,22 @@ impl World {
 
     /// One tick: the orders, the test's own scripts, the timers, then the controller.
     fn tick(&mut self) -> Vec<Take> {
+        self.tick_with(false)
+    }
+
+    /// [`Self::tick`], with the chair's way always taken when `taken` ([`Taken`]).
+    fn tick_with(&mut self, taken: bool) -> Vec<Take> {
         let takes = {
             let w = W {
                 floor: self.floor,
                 slots: &self.slots,
                 gone: self.gone,
             };
-            self.orders.step(&mut self.c, &w, self.now)
+            if taken {
+                self.orders.step(&mut self.c, &Taken(w), self.now)
+            } else {
+                self.orders.step(&mut self.c, &w, self.now)
+            }
         };
         let mut done = Vec::new();
         for (b, (d, v, left)) in self.scripted.iter_mut() {
@@ -1141,4 +1150,258 @@ fn b7c_same_point_on_another_floor_takes_nothing() {
     assert_eq!(w.ends().get(&order).map(String::as_str), Some(NO_WAY));
     assert!(w.c.claims(body).unwrap().running().is_empty());
     assert!(w.orders.log.iter().all(|e| event(e).name.as_str() != TAKE));
+}
+
+/// The ordinary fixture, with `thing` a closed container or in one: the world's hiding rule says it may not be named
+/// ([`Where::thing_named`]).
+struct Shut<'a>(W<'a>, Id);
+
+impl Ground for Shut<'_> {
+    fn stand(&self, n: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        self.0.stand(n, p)
+    }
+    fn passage(&self, n: Id, p: Vec3) -> bool {
+        self.0.passage(n, p)
+    }
+    fn walk(&mut self, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64> {
+        self.0.walk(an, a, bn, b)
+    }
+}
+
+impl Where for Shut<'_> {
+    fn toward(&self, body: Id, to: Vec3) -> Option<Vec3> {
+        self.0.toward(body, to)
+    }
+    fn slot(&self, thing: Id) -> Option<SlotAt> {
+        self.0.slot(thing)
+    }
+    fn thing_named(&self, thing: Id) -> bool {
+        thing != self.1
+    }
+}
+
+/// #9055: an order's own record ([`ORDER`]: its 3 and its intent, 6, name the target) is written for the ordering
+/// body alone where its target may not be named, and for everyone where it may: a queue for a chair that is shut, and
+/// beside it a follow of a body that is not and a hold. The world's log keeps the record whole, so a restart hands the
+/// queue back from it, at its spot.
+#[test]
+fn i9055_an_orders_record_is_its_own_bodys_where_its_target_may_not_be_named() {
+    use replica::world_model::Audience;
+    let mut w = world();
+    let chair = w.chair;
+    let (h, f, q, leader) = (
+        w.body(-3_000, -3_000),
+        w.body(3_000, -3_000),
+        w.body(0, 6_000),
+        w.body(3_000, -6_000),
+    );
+    let accept = |w: &mut World, i: &Intent| {
+        let id = w.mint.mint().expect("id");
+        let shut = Shut(
+            W {
+                floor: w.floor,
+                slots: &w.slots,
+                gone: false,
+            },
+            chair,
+        );
+        w.orders.accept(&mut w.c, &shut, i, id, w.now).map(|()| id)
+    };
+    let i = w.intent(
+        h,
+        "souls:hold",
+        None,
+        vec![(1, Value::Uint(3))],
+        600_000_000,
+    );
+    accept(&mut w, &i).expect("a hold");
+    let i = w.intent(f, "souls:follow", Some(leader), Vec::new(), 600_000_000);
+    accept(&mut w, &i).expect("a follow");
+    let i = w.intent(q, "souls:queue", Some(chair), Vec::new(), 600_000_000);
+    let queued = accept(&mut w, &i).expect("a queue");
+    let records: BTreeMap<Id, Audience> = w
+        .orders
+        .log
+        .iter()
+        .filter(|e| event(e).name.as_str() == ORDER)
+        .map(|e| (e.envelope.node, e.envelope.audience))
+        .collect();
+    assert_eq!(
+        records,
+        BTreeMap::from([
+            (h, Audience::Everyone),
+            (f, Audience::Everyone),
+            (q, Audience::Of(q)),
+        ]),
+        "each order's record and who it is for"
+    );
+    let record = w
+        .orders
+        .log
+        .iter()
+        .find(|e| e.envelope.node == q && event(e).name.as_str() == ORDER)
+        .expect("the queue's record");
+    assert_eq!(
+        event(record).fields.get(&3),
+        Some(&chair.to_value()),
+        "kept whole"
+    );
+    // Every other entry of the orders is for everyone, as before.
+    assert!(
+        w.orders
+            .log
+            .iter()
+            .filter(|e| event(e).name.as_str() != ORDER)
+            .all(|e| e.envelope.audience == Audience::Everyone)
+    );
+    for _ in 0..10 {
+        w.tick();
+    }
+    let before = w.orders.spot(q);
+    assert!(before.is_some(), "the queue has its spot");
+    // The restart: the log as parts, the orders and their claims gone.
+    let hd = header(w.floor);
+    let parts: Vec<Part> = w
+        .orders
+        .log
+        .iter()
+        .map(|e| {
+            let v = Value::Map(
+                [
+                    (1, Value::Bytes(hd.hash().to_bytes())),
+                    (2, Value::Array(vec![e.to_value()])),
+                ]
+                .into(),
+            );
+            Part::read(&encode(&v).expect("bytes")).expect("a part")
+        })
+        .collect();
+    w.orders = Orders::new();
+    for b in [h, f, q] {
+        let held: Vec<u64> =
+            w.c.claims(b)
+                .expect("a body")
+                .running()
+                .keys()
+                .copied()
+                .collect();
+        for d in held {
+            w.c.release(b, d).expect("released");
+        }
+    }
+    let back = {
+        let shut = Shut(
+            W {
+                floor: w.floor,
+                slots: &w.slots,
+                gone: false,
+            },
+            chair,
+        );
+        w.orders
+            .resume(&mut w.c, &shut, &parts, w.now)
+            .expect("resumes")
+    };
+    assert!(back.contains(&queued), "the queue is handed back: {back:?}");
+    assert_eq!(w.orders.line(chair), vec![q]);
+    assert_eq!(w.orders.spot(q), before, "at its spot");
+}
+
+/// The ordinary fixture with the chair's way always taken (`place-way-taken`), so a head at its spot waits.
+struct Taken<'a>(W<'a>);
+
+impl Ground for Taken<'_> {
+    fn stand(&self, n: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        self.0.stand(n, p)
+    }
+    fn passage(&self, n: Id, p: Vec3) -> bool {
+        self.0.passage(n, p)
+    }
+    fn walk(&mut self, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64> {
+        self.0.walk(an, a, bn, b)
+    }
+}
+
+impl Where for Taken<'_> {
+    fn toward(&self, b: Id, to: Vec3) -> Option<Vec3> {
+        self.0.toward(b, to)
+    }
+    fn slot(&self, thing: Id) -> Option<SlotAt> {
+        self.0.slot(thing)
+    }
+    fn way(&self, _: &Controller, _: Id, _: Id) -> Option<Refusal> {
+        Some(Refusal {
+            name: "place-way-taken",
+            detail: "another body is in its way".into(),
+        })
+    }
+}
+
+/// #9056: every text an order effect logs is a name, since a world refuses a tick's whole batch of order effects for
+/// one that is not (`text-not-a-name`). A head whose way is taken waits (`souls:order-waits`), and the refusal it
+/// names there is a namespaced name: the bare `place-way-taken` (#9020) fails here, in `Orders::entry`'s guard.
+#[test]
+fn i9056_a_waiting_heads_refusal_is_logged_as_a_name() {
+    let mut w = world();
+    let body = w.body(0, 300);
+    let source = w.intent(
+        body,
+        "souls:queue",
+        Some(w.chair),
+        vec![(1, Value::Text(name("souls:sit")))],
+        10_000_000,
+    );
+    w.accept(&source).unwrap();
+    w.orders.freed(
+        &W {
+            floor: w.floor,
+            slots: &w.slots,
+            gone: false,
+        },
+        w.chair,
+    );
+    let mut waits = None;
+    for _ in 0..200 {
+        assert!(w.tick_with(true).is_empty());
+        waits = w
+            .orders
+            .log
+            .iter()
+            .find(|e| event(e).name.as_str() == super::WAITS)
+            .cloned();
+        if waits.is_some() {
+            break;
+        }
+    }
+    let waits = waits.expect("the head waits for its way");
+    let reason = event(&waits).fields.get(&3);
+    assert!(
+        matches!(reason, Some(Value::Text(t)) if t.as_str().contains(':')),
+        "{reason:?}"
+    );
+    assert_eq!(replica::effects::not_a_name(&waits.to_value()), None);
+}
+
+/// #9056: the guard fires. An order effect that logs a bare text (a refusal's own name, as `place-way-taken` was
+/// before #9051) panics in a debug build, naming the event: a world would refuse it (rule 10, `text-not-a-name`) and
+/// with it the tick's whole batch of order effects. [`i9056_a_waiting_heads_refusal_is_logged_as_a_name`] stays as
+/// #9051's regression test.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "(#9056)")]
+fn i9056_an_order_effect_with_a_bare_text_is_caught() {
+    let mut w = world();
+    let body = w.body(0, 300);
+    let source = w.intent(
+        body,
+        "souls:queue",
+        Some(w.chair),
+        vec![(1, Value::Text(name("souls:sit")))],
+        10_000_000,
+    );
+    w.accept(&source).unwrap();
+    let order = w.orders.open(body).expect("an open order").clone();
+    let bare = Name::new("place-way-taken").expect("a text");
+    w.orders
+        .write(&order, 0, super::WAITS, vec![(3, Value::Text(bare))]);
 }

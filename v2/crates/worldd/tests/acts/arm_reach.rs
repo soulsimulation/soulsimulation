@@ -563,8 +563,25 @@ fn asked_by(
     tick: i64,
     to: i64,
 ) -> Option<(Result<Vec<u64>, String>, String)> {
+    asked_with(
+        run,
+        (soul, sequence),
+        (verb, target, BTreeMap::new()),
+        tick,
+        to,
+    )
+}
+
+/// [`asked_by`], with parameters `params`.
+fn asked_with(
+    run: &Run,
+    (soul, sequence): (Id, u64),
+    (verb, target, params): (&str, Id, BTreeMap<u64, Value>),
+    tick: i64,
+    to: i64,
+) -> Option<(Result<Vec<u64>, String>, String)> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let bytes = intent_bytes(soul, sequence, verb, Some(target), BTreeMap::new());
+    let bytes = intent_bytes(soul, sequence, verb, Some(target), params);
     run.world
         .events
         .send(answers::Event::ArrivalAt {
@@ -1214,6 +1231,110 @@ fn i9005_a_thing_in_a_riders_hand_is_measured_where_its_seat_is_now() {
     assert_eq!(after, (Some(w1()), Some(1)), "still in the rider's hand");
 }
 
+/// #9048: a can left in the lift's cabin seat, with nobody in it.
+fn can_in_the_cabin() -> Id {
+    id(9048)
+}
+
+/// #9048: the test world with the second walker standing by the far stop and a can in the cabin's seat.
+fn second_by_the_far_stop_a_can_in_the_cabin() -> Replica {
+    let mut all: Vec<_> = built()
+        .into_iter()
+        .map(|(parent, c)| match c {
+            Change::Create { node, .. } if node == w2() => {
+                create(w2(), WALKER, ground(), by_the_far_stop_on_foot())
+            }
+            c => (parent, c),
+        })
+        .collect();
+    let (on, mut can) = create(can_in_the_cabin(), CAN, lift(), Vec3::ZERO);
+    if let Change::Create { pose, .. } = &mut can {
+        pose.frame.slot = Some(1);
+        pose.support = Support::Slot;
+    }
+    all.push((on, can));
+    world_of(zone_place(), all)
+}
+
+/// #9048: the test entries with the lift's cabin seat taking two: the can left in it and the first walker, whose
+/// boarding sets the cabin off (a ride's run is laid when it starts).
+fn with_a_cabin_for_two() -> Json {
+    let Json::Obj(mut all) = entries() else {
+        unreachable!("the entries")
+    };
+    let mut set = false;
+    for (kind, entry) in &mut all {
+        if kind.as_str() == LIFT
+            && let Json::Obj(fields) = entry
+            && let Some((_, Json::Obj(slots))) = fields.iter_mut().find(|(k, _)| k == "slots")
+            && let Some((_, Json::Obj(cabin))) = slots.iter_mut().find(|(k, _)| k == "cabin")
+            && let Some((_, most)) = cabin.iter_mut().find(|(k, _)| k == "most")
+        {
+            *most = Json::Int(2);
+            set = true;
+        }
+    }
+    assert!(set, "the lift's cabin seat");
+    Json::Obj(all)
+}
+
+/// #9048: a thing riding in a seat that runs, held by no body (a can left in the lift's cabin seat), is walked to and
+/// reached where the seat's run has it, as intake measures it (#8990). The first walker boards beside the can and the
+/// cabin sets off; it is at its far stop from 12 s to 20 s. The second walker, standing 1.2 m from the seat there, asks
+/// to take the can (a walk to it, then the hand step). It is taken: in the second walker's hand. Before, intake passed
+/// it (measured at the far stop), but the walk went to the seat's still point at the low stop, 4 m off, and the hand
+/// step's reach and arm checks measured it there: refused after intake.
+#[test]
+fn i9048_a_can_in_a_cabin_seat_is_taken_at_the_far_stop() {
+    let made = second_by_the_far_stop_a_can_in_the_cabin;
+    let run = lockstep_kinds(
+        made(),
+        second_walker_by_the_far_stop,
+        Mem::with(Vec::new()),
+        with_a_cabin_for_two(),
+    );
+    assert_eq!(
+        parent(&run.replay_on(made()), can_in_the_cabin()),
+        (Some(lift()), Some(1)),
+        "the can in the cabin's seat"
+    );
+    let boarded = asked(&run, 1, "test:board", lift(), 1, 140);
+    assert_eq!(
+        boarded.map(|b| b.0.map(|_| ())),
+        Some(Ok(())),
+        "boarded beside the can"
+    );
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 255, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let got = asked_by(&run, (w2(), 1), "test:take", can_in_the_cabin(), 260, 380);
+    let after = parent(&run.replay_on(made()), can_in_the_cabin());
+    // where the second walker stood to take it: by the far stop, not by the seat's still point at the low stop
+    let stood = {
+        let r = run.replay_on(made());
+        let t = r.tree();
+        t.node(t.handle(w2()).unwrap())
+            .and_then(|n| n.place())
+            .unwrap()
+            .position
+    };
+    run.stop();
+    println!(
+        "#9048 the second walker takes the can in the cabin at the far stop: {got:?}; the can then in {after:?}"
+    );
+    let (answer, words) = got.expect("the take ended within 6 s");
+    assert_eq!(answer.map(|_| ()), Ok(()), "{words}");
+    assert_eq!(after.0, Some(w2()), "in the second walker's hand");
+    let far = lift_at().z + 4_000_000;
+    assert!(
+        (stood.z - far).abs() <= 1_500_000,
+        "taken from beside the far stop: the second walker at {stood:?}"
+    );
+}
+
 /// #9049: the can that lies in the vessel.
 fn can_in_the_vessel() -> Id {
     id(9049)
@@ -1300,6 +1421,8 @@ fn i9049_a_thing_on_a_vessel_under_way_is_measured_where_its_course_has_it() {
         "{answer:?}: {words}"
     );
     assert!(words.contains("beyond its reach"), "{words}");
+    // #9075: its course ended away for good, so it never comes back: the next step is still to walk to it.
+    assert!(words.contains("walk to it first"), "{words}");
     assert_eq!(after, (Some(vessel()), None), "still in the vessel");
 }
 
@@ -1420,5 +1543,320 @@ fn i9049_a_rider_in_a_vessel_under_way_takes_a_can_in_it() {
         after,
         (Some(w1()), Some(1)),
         "the can is in the rider's hand"
+    );
+}
+
+/// #9075: the test world with the vessel placed at `placed` and on a course of its own from there, once, to `to` at
+/// 5 m/s from world time 0, standing there for good; the can in it.
+fn vessel_from(placed: Vec3, to: Vec3) -> Replica {
+    use replica::schedule::course::{Course, Shape, Station};
+    let course = Course {
+        stations: vec![
+            Station {
+                at: placed,
+                dwell: 0,
+            },
+            Station { at: to, dwell: 0 },
+        ],
+        shape: Shape::Once,
+        speed: 5_000_000,
+        t0: 0,
+        within: 20_000_000,
+    };
+    vessel_from_course(placed, course)
+}
+
+/// #9075: the test world with the vessel placed at `placed` on `course`, the can in it.
+fn vessel_from_course(placed: Vec3, course: replica::schedule::course::Course) -> Replica {
+    let mut all: Vec<_> = built()
+        .into_iter()
+        .map(|(parent, c)| match c {
+            Change::Create {
+                node,
+                kind,
+                mut pose,
+                audience,
+                mut fields,
+            } if node == vessel() => {
+                pose.position = placed;
+                fields.insert(replica::schedule::F_COURSE, course.to_value());
+                (
+                    parent,
+                    Change::Create {
+                        node,
+                        kind,
+                        pose,
+                        audience,
+                        fields,
+                    },
+                )
+            }
+            c => (parent, c),
+        })
+        .collect();
+    all.push(create(can_in_the_vessel(), CAN, vessel(), Vec3::ZERO));
+    world_of(zone_place(), all)
+}
+
+/// #9075: the vessel placed 40 m east of the first walker, come on its course to 300 mm from it by 8 s.
+fn the_vessel_come_near() -> Replica {
+    let near = Vec3::new(at1().x + 300_000, 0, at1().z);
+    vessel_from(Vec3::new(at1().x + 40_000_000, 0, at1().z), near)
+}
+
+/// #9075: a thing on a vessel come near on its course is a candidate of an `in: here` selector where the course has it.
+/// The vessel was placed 40 m east of the first walker and has come to 300 mm from it; the walker asks `take_nearest`
+/// of the can 2.2 m south (the nearest other can here). The can in the vessel is the nearest, and is taken. On main the
+/// selector's index had the vessel where it was placed, 40 m off: the can 1.5 m south was taken in its place.
+#[test]
+fn i9075_a_vessel_come_near_on_its_course_is_found_here() {
+    let made = the_vessel_come_near;
+    let run = lockstep_kinds(made(), bodies, Mem::with(Vec::new()), entries());
+    let got = asked(&run, 1, "test:take_nearest", beyond_can(), 200, 280);
+    let after = parent(&run.replay_on(made()), can_in_the_vessel());
+    let near = parent(&run.replay_on(made()), near_can());
+    run.stop();
+    println!(
+        "#9075 the first walker asks for the nearest can, the vessel come near: {got:?}; the vessel's can then in \
+         {after:?}, the can 1.5 m south in {near:?}"
+    );
+    let (answer, words) = got.expect("the take ended within 4 s");
+    assert_eq!(answer.map(|_| ()), Ok(()), "{words}");
+    assert_eq!(after.0, Some(w1()), "the vessel's can is in the hand");
+    assert_eq!(near.0, Some(ground()), "the can 1.5 m south is not taken");
+}
+
+/// #9075: a thing on a vessel gone far on its course is not offered by an `in: here` selector. The vessel, placed
+/// 300 mm from the first walker, has gone 20 m east; the walker asks `take_nearest` of the can 2.2 m south. The can in
+/// the vessel is not chosen: another is taken, and it stays in the vessel. On main the selector's index had the vessel
+/// at home, chose its can, and the take was refused as beyond reach.
+#[test]
+fn i9075_a_vessel_gone_far_on_its_course_is_not_offered() {
+    let made = the_vessel_rowed_out;
+    let run = lockstep_kinds(made(), bodies, Mem::with(Vec::new()), entries());
+    let got = asked(&run, 1, "test:take_nearest", beyond_can(), 100, 180);
+    let after = parent(&run.replay_on(made()), can_in_the_vessel());
+    run.stop();
+    println!(
+        "#9075 the first walker asks for the nearest can, the vessel gone far: {got:?}; the vessel's can then in \
+         {after:?}"
+    );
+    let (answer, words) = got.expect("the take ended within 4 s");
+    assert_eq!(answer.map(|_| ()), Ok(()), "{words}");
+    assert_eq!(after, (Some(vessel()), None), "still in the vessel");
+}
+
+/// #9075: the vessel on a course there and back: at home 2 s, 20 m east at 5 m/s, 2 s there, and back; a can in it.
+fn the_vessel_out_and_back() -> Replica {
+    use replica::schedule::course::{Course, Shape, Station};
+    let placed = Vec3::new(at1().x + 300_000, 0, at1().z);
+    let course = Course {
+        stations: vec![
+            Station {
+                at: placed,
+                dwell: 2_000_000,
+            },
+            Station {
+                at: Vec3::new(placed.x + 20_000_000, 0, placed.z),
+                dwell: 2_000_000,
+            },
+        ],
+        shape: Shape::ThereAndBack,
+        speed: 5_000_000,
+        t0: 0,
+        within: 20_000_000,
+    };
+    vessel_from_course(placed, course)
+}
+
+/// #9075: a thing on a vessel away from its stop on a course that brings it back is out of reach until then, and the
+/// words say when it is back and to wait for it, not to walk to it. The vessel left the first walker's side at 2 s and is
+/// out on the water at 5 s; the walker asks for the can in it from where it stands.
+#[test]
+fn i9075_a_thing_on_a_vessel_away_that_comes_back_is_waited_for() {
+    let made = the_vessel_out_and_back;
+    let run = lockstep_kinds(made(), bodies, Mem::with(Vec::new()), entries());
+    let got = asked(&run, 1, "test:take_here", can_in_the_vessel(), 100, 180);
+    let after = parent(&run.replay_on(made()), can_in_the_vessel());
+    run.stop();
+    println!("#9075 the first walker asks for the can in the vessel out and coming back: {got:?}");
+    let (answer, words) = got.expect("the take ended within 4 s");
+    assert!(
+        matches!(
+            answer.as_ref().map_err(String::as_str),
+            Err("out_of_reach" | "out-of-reach")
+        ),
+        "{answer:?}: {words}"
+    );
+    assert!(
+        words.contains("on a thing under way: at rest at a stop at ")
+            && words.ends_with("next: wait for it, then ask again")
+            && !words.contains("walk to it first"),
+        "{words}"
+    );
+    assert_eq!(after, (Some(vessel()), None), "still in the vessel");
+}
+
+/// #9075: the planter that rides the vessel.
+fn planter_on_the_vessel() -> Id {
+    id(9076)
+}
+
+/// #9075: the vessel placed 40 m east of the first walker, come on its course to 750 mm east of it, a planter on it.
+fn a_planter_come_near() -> Replica {
+    let near = Vec3::new(at1().x + 750_000, 0, at1().z);
+    let mut all: Vec<_> = built()
+        .into_iter()
+        .map(|(parent, c)| match c {
+            Change::Create {
+                node,
+                kind,
+                mut pose,
+                audience,
+                mut fields,
+            } if node == vessel() => {
+                use replica::schedule::course::{Course, Shape, Station};
+                let placed = Vec3::new(at1().x + 40_000_000, 0, at1().z);
+                pose.position = placed;
+                let course = Course {
+                    stations: vec![
+                        Station {
+                            at: placed,
+                            dwell: 0,
+                        },
+                        Station { at: near, dwell: 0 },
+                    ],
+                    shape: Shape::Once,
+                    speed: 5_000_000,
+                    t0: 0,
+                    within: 20_000_000,
+                };
+                fields.insert(replica::schedule::F_COURSE, course.to_value());
+                (
+                    parent,
+                    Change::Create {
+                        node,
+                        kind,
+                        pose,
+                        audience,
+                        fields,
+                    },
+                )
+            }
+            c => (parent, c),
+        })
+        .collect();
+    all.push(create(
+        planter_on_the_vessel(),
+        PLANTER,
+        vessel(),
+        Vec3::ZERO,
+    ));
+    world_of(zone_place(), all)
+}
+
+/// #9075: a move at a point of a thing that rides a vessel come near on its course is measured where the vessel is
+/// ([`Sight::carry_now`], which a spot beside a thing is judged by too): the first walker presses the soil of the planter
+/// on the vessel, 750 mm off, from where it stands. On main the point was carried up from where the vessel was placed,
+/// 40 m off, and the move was refused.
+#[test]
+fn i9075_a_move_at_a_thing_on_a_vessel_come_near_is_measured_where_it_is() {
+    let made = a_planter_come_near;
+    let run = lockstep_kinds(made(), bodies, Mem::with(Vec::new()), entries());
+    let got = asked(
+        &run,
+        1,
+        "test:press_here",
+        planter_on_the_vessel(),
+        200,
+        280,
+    );
+    run.stop();
+    println!("#9075 the first walker presses the planter on the vessel come near: {got:?}");
+    let (answer, words) = got.expect("the press ended within 4 s");
+    assert_eq!(answer.map(|_| ()), Ok(()), "{words}");
+}
+
+/// #9075: no body is walked toward a thing under way: a take that walks to the can in the vessel, out on its course
+/// there and back and moving, is refused as away, with when it is back. The can stays in the vessel.
+#[test]
+fn i9075_a_walking_take_of_a_thing_under_way_is_refused_as_away() {
+    let made = the_vessel_out_and_back;
+    let run = lockstep_kinds(made(), bodies, Mem::with(Vec::new()), entries());
+    let got = asked(&run, 1, "test:take", can_in_the_vessel(), 100, 180);
+    let after = parent(&run.replay_on(made()), can_in_the_vessel());
+    run.stop();
+    println!(
+        "#9075 the first walker asks to walk to and take the can in the vessel under way: {got:?}"
+    );
+    let (answer, words) = got.expect("the take ended within 4 s");
+    assert_eq!(
+        answer.map(|_| ()),
+        Err("boarding-frame-away".to_owned()),
+        "{words}"
+    );
+    assert!(
+        words.contains(&format!(
+            "{} is under way; at rest at a stop at ",
+            replica::world_model::show(vessel())
+        )) && words.ends_with("next: wait for it, then ask again"),
+        "{words}"
+    );
+    assert_eq!(after, (Some(vessel()), None), "still in the vessel");
+}
+
+/// #9075: a body riding the thing under way is not refused for it: the rider, seated in the vessel as it goes out on
+/// its course (8 s to 12 s), asks to take the can in the vessel at 10 s, with a take that walks to it. It is not
+/// refused as away: the gate is for bodies walked toward a moving boat, not one in it.
+#[test]
+fn i9075_a_rider_is_not_refused_for_the_thing_it_rides() {
+    let run = lockstep_kinds(
+        the_vessel_rowed_out_later(),
+        walkers_and_the_vessels_seat,
+        Mem::with(Vec::new()),
+        with_a_seat_in_the_vessel(),
+    );
+    let boarded = asked(&run, 1, "test:board", vessel(), 1, 140);
+    assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
+    let got = asked(&run, 2, "test:take", can_in_the_vessel(), 200, 280);
+    run.stop();
+    println!("#9075 the rider asks to take the can in the vessel under way: {got:?}");
+    let (answer, words) = got.expect("the take ended within 4 s");
+    assert_ne!(
+        answer.map(|_| ()),
+        Err("boarding-frame-away".to_owned()),
+        "{words}"
+    );
+}
+
+/// #9075: the walk a move toward a thing argument makes goes to that argument (#6980), so it is the argument's carrier
+/// that is judged: the first walker asks the planter on the ground to `push` toward the can in the vessel, out on its
+/// course there and back and moving. Refused as away, the vessel named; the body is not walked.
+#[test]
+fn i9075_a_move_toward_a_thing_on_a_vessel_under_way_is_refused_as_away() {
+    let made = the_vessel_out_and_back;
+    let run = lockstep_kinds(made(), bodies, Mem::with(Vec::new()), entries());
+    let who = BTreeMap::from([(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"who".to_vec()),
+            can_in_the_vessel().to_value(),
+        ])]),
+    )]);
+    let got = asked_with(&run, (w1(), 1), ("test:push", planter(), who), 100, 180);
+    run.stop();
+    println!("#9075 the first walker pushes toward the can in the vessel under way: {got:?}");
+    let (answer, words) = got.expect("the push ended within 4 s");
+    assert_eq!(
+        answer.map(|_| ()),
+        Err("boarding-frame-away".to_owned()),
+        "{words}"
+    );
+    assert!(
+        words.contains(&format!(
+            "{} is under way; at rest at a stop at ",
+            replica::world_model::show(vessel())
+        )),
+        "{words}"
     );
 }

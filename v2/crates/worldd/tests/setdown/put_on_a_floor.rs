@@ -46,11 +46,11 @@ const LOFT_Y: i64 = 2_400;
 const SLOPE: [i64; 2] = [-70_000, 70_000];
 /// The tile under [`SLOPE`]: x -80 to -60 m, z 60 to 80 m, in 1 m cells.
 const SLOPE_TILE: [i64; 2] = [-4, 3];
-/// Where the bowls lie, mm, one for each put, 0.6 m apart along x.
 /// #9034: two levels of one thing side by side (storey 0 at 0.3 m, west; storey 1 at 0.6 m, east, with steps).
 const SPLIT: [i64; 2] = [16_000, 8_000];
 const SPLIT_LO_Y: i64 = 300;
 const SPLIT_HI_Y: i64 = 600;
+/// Where the bowls lie, mm, one for each put, 0.6 m apart along x.
 const BOWLS: i64 = 14;
 const BOWLS_AT: [i64; 2] = [-4_000, 12_000];
 

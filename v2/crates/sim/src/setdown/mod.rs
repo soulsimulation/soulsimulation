@@ -171,6 +171,9 @@ pub struct World<'a> {
     pub tree: &'a Tree,
     pub rules: &'a Rules,
     pub ground: &'a mut dyn Ground,
+    /// The ground of the asking body's class where it is not the standard one, when there is one (#8843): where a body
+    /// of that class out of reach is sent to stand ([`walk_to`]). None: such a body is named no point.
+    pub sized: Option<&'a dyn Ground>,
     pub outlines: &'a dyn Fn(&Name) -> Option<Outlines>,
     pub header: &'a Header,
     pub mint: &'a mut Minter,
@@ -1109,6 +1112,10 @@ pub struct Given {
 /// 13), which a thing whose slots hold only bodies may not (#8827), and for where one gets off.
 pub type Points<'a> = dyn Fn(Id, u64) -> Option<Given> + 'a;
 
+/// #8844: [`Points`] for any tree, as the world's entries give them (worldd's `edit_places::point_of`), held by what
+/// outlives one tree: the walkers' host reads a seated body's place by it ([`body_on`]).
+pub type SlotPoints = dyn Fn(&Tree, Id, u64) -> Option<Given> + Send + Sync;
+
 /// The course of `frame`'s own slot, for a seat that moves about its thing (a carousel's, N14); None for any other.
 pub fn slot_course(tree: &Tree, frame: Frame) -> Option<Value> {
     let n = tree.node(tree.handle(frame.node)?)?;
@@ -1363,8 +1370,8 @@ const SPARE: i64 = skills::route::AT_GOAL;
 /// the deck the body stands on), the next step is to get down first ([`Sent::Down`], #8992), with the nearest point
 /// to the place that a walk from where the body stands does end on, when there is one ([`get_down`]). When every point
 /// near enough was skipped because no walk from where the body stands reaches it at all, from another level than the
-/// place's, there is no way down ([`Sent::NoWayDown`], #9014). The ground at
-/// hand is a standard body's, so a body of another size is named none: it might not stand there.
+/// place's, there is no way down ([`Sent::NoWayDown`], #9014). A body of another size is sent to a point on its own
+/// class's ground ([`World::sized`], #8843), where it can stand; with no such ground at hand it is named none.
 fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Sent {
     walk_to_or_down(w, a, r, c, held).unwrap_or(Sent::Nowhere)
 }
@@ -1373,8 +1380,9 @@ fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Sent {
 /// on the open ground's plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Sent {
-    /// A point from which the same words choose the place again, within reach.
-    To((Id, Vec3, Vec3)),
+    /// A point from which the same words choose the place again, within reach, and where they put it from there, on
+    /// the root's frame (#9095: words placed by where the asker is choose it a little along a long thing).
+    To((Id, Vec3, Vec3), Vec3),
     /// The place is on a level a walk from where the body stands does not end on (the ground under the deck it is
     /// on): it gets down first, at the point given when one is found.
     Down(Option<(Id, Vec3, Vec3)>),
@@ -1387,9 +1395,7 @@ enum Sent {
 
 /// [`walk_to`]; `None` for [`Sent::Nowhere`].
 fn walk_to_or_down(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option<Sent> {
-    if r.size != Size::Standard {
-        return None;
-    }
+    ground_of(w, r.size)?;
     let at = root_of(w.tree, c.chosen.parent)
         .ok()?
         .point(c.chosen.pose.position)
@@ -1445,24 +1451,21 @@ fn walk_to_or_down(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -
                 }
                 out += short;
             }
-            let Some((local, plan)) = into(&fx, p).ok().and_then(|p| w.ground.stand(node, p))
-            else {
+            let g = ground_of(w, r.size)?;
+            let Some((local, plan)) = into(&fx, p).ok().and_then(|p| g.stand(node, p)) else {
                 continue;
             };
             let Ok(root) = fx.point(local) else { continue };
-            if crowded(root)
-                || c.gap(w.tree, node, root).ok()? > most
-                || w.ground.passage(node, local)
-            {
+            if crowded(root) || c.gap(w.tree, node, root).ok()? > most || g.passage(node, local) {
                 continue;
             }
-            if from.is_some_and(|(n, p)| !w.ground.may_reach(n, p, node, local)) {
+            if from.is_some_and(|(n, p)| !g.may_reach(n, p, node, local)) {
                 cut += 1;
                 continue;
             }
             // #8964: a point a walk from where the body stands would take to another level (the ground under the
             // deck it is on: the walk stays on the deck) is not one it reaches by walking there.
-            if ends_off(&*w.ground, local) {
+            if ends_off(g, local) {
                 elsewhere += 1;
                 continue;
             }
@@ -1480,16 +1483,25 @@ fn walk_to_or_down(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -
                 ..a.clone()
             };
             let me = Me::At { node, local, root };
+            // #9095: words placed by where the asker is (`next_to`, `against`: the edge nearest it) choose a spot a
+            // little further along a long thing from each point round it; from there the same parent and surface,
+            // within reach, is the place. Any other words choose the same place again, within half a pitch.
+            let anchored = matches!(a.word, Word::NextTo | Word::Against);
             if let Ok(again) = choose(w, &there, &me, held)
                 && (again.chosen.parent, again.chosen.surface)
                     == (c.chosen.parent, c.chosen.surface)
-                && crate::reach::flat(
-                    [again.chosen.pose.position.x, again.chosen.pose.position.z],
-                    [c.chosen.pose.position.x, c.chosen.pose.position.z],
-                ) < PITCH / 2
+                && (anchored
+                    || crate::reach::flat(
+                        [again.chosen.pose.position.x, again.chosen.pose.position.z],
+                        [c.chosen.pose.position.x, c.chosen.pose.position.z],
+                    ) < PITCH / 2)
                 && again.gap(w.tree, node, root).ok()? <= most
             {
-                return Some(Sent::To((node, local, plan)));
+                let spot = root_of(w.tree, again.chosen.parent)
+                    .ok()?
+                    .point(again.chosen.pose.position)
+                    .ok()?;
+                return Some(Sent::To((node, local, plan), spot));
             }
             tried += 1;
             if tried == 12 {
@@ -1510,15 +1522,24 @@ fn walk_to_or_down(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -
         return None;
     }
     let near = get_down(at, side, |p| {
-        let (local, plan) = into(&fx, p).ok().and_then(|p| w.ground.stand(node, p))?;
+        let g = ground_of(w, r.size)?;
+        let (local, plan) = into(&fx, p).ok().and_then(|p| g.stand(node, p))?;
         let root = fx.point(local).ok()?;
         (!crowded(root)
-            && !w.ground.passage(node, local)
-            && from.is_none_or(|(n, q)| w.ground.may_reach(n, q, node, local))
-            && !ends_off(&*w.ground, local))
+            && !g.passage(node, local)
+            && from.is_none_or(|(n, q)| g.may_reach(n, q, node, local))
+            && !ends_off(g, local))
         .then_some((node, local, plan))
     });
     Some(Sent::Down(near))
+}
+
+/// The ground a body of class `size` stands on, as [`walk_to`] reads it: the standard one, or [`World::sized`] (#8843).
+fn ground_of<'b>(w: &'b World<'_>, size: Size) -> Option<&'b dyn Ground> {
+    match size {
+        Size::Standard => Some(&*w.ground),
+        _ => w.sized,
+    }
 }
 
 /// How far from a place a point to get down at is looked for (#8992), µm, and the step between the rings tried.
@@ -1631,12 +1652,12 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
     // #9034: in a place on a floor, first the points at the place's own height (its floor's surface under its middle),
     // so a thing does not land on a step's tread beside it; then any.
     let passes: &[bool] = if level { &[true, false] } else { &[false] };
-    for (same, (ring, k, off)) in passes.iter().flat_map(|s| {
-        rings(PITCH, RINGS)
-            .into_iter()
-            .flatten()
-            .map(move |r| (*s, r))
-    }) {
+    // #9062: computed once, its error passed up (never read as `setdown.no-room`).
+    let points = rings(PITCH, RINGS)?;
+    for (same, &(ring, k, off)) in passes
+        .iter()
+        .flat_map(|s| points.iter().map(move |r| (*s, r)))
+    {
         let p = Vec3::new(target.x + off[0], target.y, target.z + off[1]);
         let Some((at, _)) = w.ground.stand(node, into(&fx, p)?) else {
             continue;
@@ -2121,15 +2142,28 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
     if let Some(r) = &a.reach {
         let far = choice.gap(tree, a.body, r.from)?;
         if far > r.um {
-            let (stand, next) = match walk_to(w, a, r, &choice, &what) {
-                Sent::To(s) => (Some(s), Next::Walk),
-                Sent::Down(s) => (s, Next::GetDown),
-                Sent::NoWayDown => (None, Next::NoWayDown),
-                Sent::Nowhere => (None, Next::Walk),
+            let (stand, next, then) = match walk_to(w, a, r, &choice, &what) {
+                Sent::To(s, spot) => (Some(s), Next::Walk, Some(spot)),
+                Sent::Down(s) => (s, Next::GetDown, None),
+                Sent::NoWayDown => (None, Next::NoWayDown, None),
+                Sent::Nowhere => (None, Next::Walk, None),
             };
+            // #9095: words placed by where the asker is put it a little along a long thing from where it is sent: the
+            // answer says where, naming its frame. That is the root's, not the open ground's plan the point to stand at
+            // is given on: a stand point on a floor is in that floor's frame.
+            let along = then
+                .filter(|_| matches!(a.word, Word::NextTo | Word::Against))
+                .map(|p| {
+                    format!(
+                        "; from the point to stand at, it is put down at ({}, {}) mm in the world's frame",
+                        p.x / 1000,
+                        p.z / 1000
+                    )
+                })
+                .unwrap_or_default();
             return Err(NoPlan::Far(Box::new(Far {
                 words: format!(
-                    "{} mm to where it would be put down, reach {} mm",
+                    "{} mm to where it would be put down, reach {} mm{along}",
                     mm(far),
                     r.um / 1000
                 ),

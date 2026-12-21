@@ -388,3 +388,125 @@ pub fn edit_check_borrowed() -> String {
     }
     out
 }
+
+/// #9078: [`edit_check`] on a fork's kinds text as `worldd`'s start serves it when this build reads a kept entry
+/// otherwise: this build's line of the tray (its tags' place takes tags), the fork's kept line (that place takes jars)
+/// as a `# souls-kind-kept` comment, and the fork's pin taken as this build's revision (`# souls-kind-taken`). A tray of
+/// the fork's pin and a shelf borrowing `t:tray` (field 27) each take a tag in the tags' place and refuse a jar, as the
+/// world's write, commit and edit check do (worldd's `i9078` tests). The control: the text a fork served before, the
+/// kept line as the pin's kind line and this build's line left out, reads the kept reading (a jar taken, a tag
+/// refused). One line a check, `<case> <code> <ok|WRONG: wanted ..>`. `v2/tools/ci.sh`'s `edit-check-forked` step runs
+/// it in Node.
+#[wasm_bindgen(js_name = editCheckForked)]
+pub fn edit_check_forked() -> String {
+    let base = "{1: \"t:room\", 2: \"place\", 11: [\"t:shelf\", \"t:tray\", \"t:tag\", \"t:jar\"]}\n\
+                {1: \"t:shelf\", 2: \"thing\"}\n{1: \"t:tag\", 2: \"thing\"}\n{1: \"t:jar\", 2: \"thing\"}\n";
+    let (ours, kept) = (
+        "{1: \"t:tray\", 2: \"thing\", 6: {2: [\"t:tag\"]}}",
+        "{1: \"t:tray\", 2: \"thing\", 6: {2: [\"t:jar\"]}}",
+    );
+    let pin = |line: &str| {
+        parse_kinds(line)
+            .expect("a kind line")
+            .into_keys()
+            .next()
+            .expect("its kind")
+    };
+    let (mine, theirs) = (pin(ours), pin(kept));
+    let served =
+        format!("{base}{ours}\n# souls-kind-kept {kept}\n# souls-kind-taken {theirs} {mine}\n");
+    let before = format!("{base}{kept}\n");
+    let pinned = parse_kinds(base).expect("kinds text");
+    let full = |plain: &str| {
+        let at = format!("{plain}@");
+        pinned
+            .keys()
+            .find(|k| k.starts_with(&at))
+            .expect("pinned")
+            .clone()
+    };
+    let (room, shelf, tag, jar) = (
+        full("t:room"),
+        full("t:shelf"),
+        full("t:tag"),
+        full("t:jar"),
+    );
+    let mut w = World::default();
+    w.put(0, &room, None);
+    // 1 is the fork's own tray; 2 borrows the tray's entry by its plain name, as an imported map row does.
+    w.put(1, &theirs, Some(0));
+    w.put(2, &shelf, Some(0));
+    w.nodes
+        .get_mut(&2)
+        .expect("put")
+        .fields
+        .insert(crate::tree::F_BORROWS, text("t:tray"));
+    w.seal();
+    let mut live = WasmCopy::default();
+    w.sync(&mut live);
+    let (one, two) = (id_text(id(1)), id_text(id(2)));
+    let into = |node: &str, kind: &str| {
+        format!(
+            r#"[{{"op":"place","name":1,"kind":"{kind}","in":"{node}","at":[0,0,0],"slot":2,"fields":{{}}}}]"#
+        )
+    };
+    let refused = "edit.child-not-admitted";
+    let cases: Vec<(&str, &str, String, &str)> = vec![
+        (
+            "served-tag-into-the-forks-tray",
+            &served,
+            into(&one, &tag),
+            "ok",
+        ),
+        (
+            "served-jar-into-the-forks-tray",
+            &served,
+            into(&one, &jar),
+            refused,
+        ),
+        (
+            "served-tag-into-the-borrowing-shelf",
+            &served,
+            into(&two, &tag),
+            "ok",
+        ),
+        (
+            "served-jar-into-the-borrowing-shelf",
+            &served,
+            into(&two, &jar),
+            refused,
+        ),
+        (
+            "before-tag-into-the-forks-tray",
+            &before,
+            into(&one, &tag),
+            refused,
+        ),
+        (
+            "before-jar-into-the-forks-tray",
+            &before,
+            into(&one, &jar),
+            "ok",
+        ),
+    ];
+    let code = |v: &str| {
+        let at = v.find(r#""code":""#).map(|i| i + 8);
+        at.and_then(|i| v[i..].split('"').next())
+            .unwrap_or("ok")
+            .to_owned()
+    };
+    let mut out = String::new();
+    for (name, kinds, batch, wanted) in cases {
+        let got = edit_check(&live, &batch, kinds);
+        let c = code(&got);
+        out.push_str(&format!(
+            "{name} {c} {}\n",
+            if c == wanted {
+                "ok".to_owned()
+            } else {
+                format!("WRONG: wanted {wanted}: {got}")
+            }
+        ));
+    }
+    out
+}
