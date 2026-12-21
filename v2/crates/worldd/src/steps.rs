@@ -4305,6 +4305,10 @@ impl Engine {
                         }
                         _ if self.held_over.remove(&crew) => {
                             self.held_by.remove(&crew);
+                            // Its set-down may take a pass to be judged: it is not walked aside meanwhile (#9278).
+                            if let Some((_, _, next)) = self.aside_told.get_mut(&crew) {
+                                next.clear();
+                            }
                             given_up = Some((*at, r.clone()));
                         }
                         _ => {}
