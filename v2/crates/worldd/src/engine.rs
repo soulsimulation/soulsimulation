@@ -871,14 +871,6 @@ pub struct Engine {
     hand_overs: BTreeMap<Id, (Id, i64, Vec3)>,
     /// #9230: the builds with a holder that asked to leave and nobody free to take its hold, each with what it says.
     holders_wanted: BTreeMap<Id, Refusal>,
-    /// #9230: the holds asked to change hands because a put was refused for their holder, by the holder's crew: the
-    /// holder, when that was last said, and whether a crew has set its part down for it.
-    holds_asked: BTreeMap<Id, (Id, Micros, bool)>,
-    /// #9230: the carry crews whose put is refused for a member that only holds, each with that member and since when.
-    holders_in_way: BTreeMap<Id, (Id, Micros)>,
-    /// #9230: the bodies released from a hold that changed hands since the build's last pass: a place passed over
-    /// for one of them is tried again ([`Engine::hand_overs`]).
-    holds_released: BTreeSet<Id>,
     /// #9201: each crew of a joined build whose leader walks its lifted part to a place: the place, how near the
     /// leader has come to it, and since when it has come no nearer ([`steps::LED_SAID`], [`steps::LED_GIVEN_UP`]).
     led_stalls: BTreeMap<Id, (Vec3, i64, Micros)>,
@@ -3501,9 +3493,6 @@ impl Engine {
             step_clears: BTreeMap::new(),
             hand_overs: BTreeMap::new(),
             holders_wanted: BTreeMap::new(),
-            holds_asked: BTreeMap::new(),
-            holders_in_way: BTreeMap::new(),
-            holds_released: BTreeSet::new(),
             led_stalls: BTreeMap::new(),
             led_near: BTreeMap::new(),
             lift_holds: BTreeMap::new(),
