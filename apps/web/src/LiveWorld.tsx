@@ -935,6 +935,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       const t = takesOf(context.current.sim);
       const arr = t?.chunks ?? null, key = `${arr?.length ?? 0}:${(arr?.at(-1) as { toTick?: number } | undefined)?.toTick ?? ''}`;
       if (arr !== liveArr || key !== liveKey) { liveArr = arr; liveKey = key; live = validChunks(arr).filter((c) => c.fromTick <= (t?.serverTick ?? Infinity)); } // a restarted server starts its ticks again
+      const collected=((window as any).__trialLive??=new Map());
+      for (const c of live) collected.set(c.fromTick,c);
       return live;
     };
     const goLive = () => { past.current = null; liveClock.reset(); setMode('live'); setNote(null); };
@@ -1010,6 +1012,10 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         chunks = liveList;
         const at = stepLive(liveClock, real, takesOf(s), chunks, tpsOf(s), performance.now());
         tick = at.tick;
+        if ((window as any).__trialTick) {
+          tick=(window as any).__trialTick;
+          chunks=[...(window as any).__trialLive.values()].sort((a,b)=>a.fromTick-b.fromTick);
+        }
         liveProbe.tick = tick; liveProbe.target = at.target; liveProbe.newest = at.newest;
       }
 
@@ -1087,6 +1093,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
           const nativeCarry=carryPageAt(carryAtUs,carryPast?.bodies??nativeBodyEntities(),past.current?carryPast?.parts??null:undefined);
           people.setNativeCarry(nativeCarry?.bodies??{},(id,from,to)=>carryOwnerBetween(id,from,to,carryPast?.bodies??nativeBodyEntities(),past.current?carryPast?.parts??null:undefined));
           const sampled = people.show(local * take.dt, depictedTick * dt,beat,(depictedTick - take.startTick) * take.dt,!eyes&&!shotMode?rigBudget:undefined);
+          if ((window as any).__trialTick) (window as any).__trialDrawn={tick:depictedTick,rows:Object.values(sampled.entities).filter(e=>e.p && Math.hypot(e.p[0]-65,e.p[2]+21)<5).map(e=>[e.p,e.yaw,e.activity,e.state?.on])};
           groundPoses(sampled.entities,records);  // #5775: a new-engine hovering body's pose is at its hover: floaters, labels and the ring start from its ground point
           // #6812: a body in a thing's slot is drawn in that thing's drawn frame (a boat's bob and roll; v2-engine/drawn-frame.ts)
           {const ins=new Set<string>();for(const [id,e] of Object.entries(sampled.entities)){const th=e.state?.seatIn;if(typeof th!=='string')continue;ins.add(th);const sp=e.p as number[],sh=typeof e.state?.seatHeight==='number'?e.state.seatHeight:0,m=entityLayer.drawnMoveAt(th,[sp[0],sp[1]+sh,sp[2]]);if(!m)continue;carryPoint(e.p as number[],m);const h=people.group.getObjectByName(id);if(h)carry(h,m);}entityLayer.carrying(ins);}
