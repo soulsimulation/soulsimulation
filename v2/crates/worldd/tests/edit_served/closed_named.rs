@@ -136,6 +136,23 @@ async fn i9226_a_member_that_hides_is_named_in_no_other_souls_copy_refusal_or_ev
         "{taken:?}"
     );
 
+    // Named by the asker itself, the hidden one is answered as an id that never was, each said back as given: other
+    // words for it would tell that it is there.
+    let never = Id::new(body.scope(), 9_999_999).unwrap();
+    let asked = [body, never].map(|t| {
+        let got = by.act("eden:open", t, BTreeMap::new());
+        let id = replica::world_model::show(t);
+        assert!(got.detail.contains(&id), "said back as given: {got:?}");
+        (got.reason, got.detail.replace(&id, "it"))
+    });
+    assert_eq!(asked[0], asked[1], "hidden, and never was");
+    // A guess sent along with a request tells nothing: who holds the place is not said to one who lists its body too.
+    let mut guess = role("eden:one");
+    guess.insert(99, Value::Array(vec![body.to_value(), never.to_value()]));
+    let taken = by.act("activity:join", activity, guess);
+    assert_eq!(taken.reason, "role-taken", "{taken:?}");
+    assert!(!taken.detail.contains(&short), "a guess: {taken:?}");
+
     // A third Soul joins: its entry writes every member. It is told of it, as each member is, without the hidden one.
     let from = seen.lock().unwrap().len();
     done(

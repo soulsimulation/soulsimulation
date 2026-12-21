@@ -2101,6 +2101,8 @@ struct Clock {
     reopened: BTreeMap<(Vec<u8>, u64), Reopened>,
     /// The reopened act being taken (its key, sequence and id), until it opens or is answered ([`Clock::answered`]).
     reopening: Option<(Vec<u8>, u64, Id)>,
+    /// The newest request to arrive, its key and sequence, and the ids its asker gave in it ([`Clock::given`]).
+    arriving: Option<(Vec<u8>, u64, Vec<Id>)>,
     order_records: Vec<Effect>,
     /// Each body's row of the state hash as last encoded, with the pose it encodes ([`state_hash_kept`]).
     pose_rows: PoseRows,
@@ -3289,6 +3291,14 @@ fn left_tried_again(planned: &R<sim::setdown::SetDown>) -> bool {
     !matches!(planned, Ok(p) if !p.walk)
 }
 
+/// Whether refusal `reason` says that something is not there (`thing-missing`, `order-target-gone`, `role-unknown`): all
+/// that a request gets for an id that never was, and so for a hidden one (#9226).
+fn says_not_there(reason: &str) -> bool {
+    ["missing", "gone", "unknown"]
+        .iter()
+        .any(|end| reason.ends_with(end))
+}
+
 impl Clock {
     fn version(&self) -> Value {
         Version {
@@ -3300,8 +3310,9 @@ impl Clock {
         .to_value()
     }
 
-    fn frame(&self, answer: &Answer) -> Vec<u8> {
-        let unsaid = self.unsaid(answer);
+    /// `answer` as its asker is sent it, who gave the ids `given` in its request ([`Clock::given`]).
+    fn frame(&self, answer: &Answer, given: &[Id]) -> Vec<u8> {
+        let unsaid = self.unsaid(answer, given);
         let answer = unsaid.as_ref().unwrap_or(answer);
         encode(&Value::Map(
             [(1, self.version()), (2, answer.to_value())].into(),
@@ -3312,8 +3323,9 @@ impl Clock {
     /// #9226: a refusal as its Soul may be told it, where its words or its list of changed nodes name a thing or a body
     /// kept from that Soul in a closed container: the refusal stands, and says "something you cannot see" for it. None
     /// when it names none. The world's own rules read every link and every member; what a Soul is told goes by what its
-    /// copy has. Every answer is written here, so no refusal's maker has to ask.
-    fn unsaid(&self, answer: &Answer) -> Option<Answer> {
+    /// copy has. Every answer is written here, so no refusal's maker has to ask. An id the Soul gave itself (`given`) is
+    /// said back as given: other words for it than an id that never was gets would tell that the thing is there.
+    fn unsaid(&self, answer: &Answer, given: &[Id]) -> Option<Answer> {
         let Answer::Refused {
             actor: Actor::Soul(soul),
             reason,
@@ -3328,10 +3340,15 @@ impl Clock {
             return None;
         }
         let tree = self.replica.tree();
+        let given = if says_not_there(reason.as_str()) {
+            given
+        } else {
+            &[]
+        };
         let hidden = |id: Id| self.closed.hidden_from_soul(tree, id, *soul);
         let words = detail
             .as_deref()
-            .and_then(|d| crate::closed::unsaid(tree, &self.containers, d, &hidden))
+            .and_then(|d| crate::closed::unsaid(tree, &self.containers, d, given, &hidden))
             .and_then(|w| said(reason.as_str(), &w));
         if words.is_none() && !changed.iter().any(|id| hidden(*id)) {
             return None;
@@ -3355,9 +3372,27 @@ impl Clock {
             return None;
         }
         let tree = self.replica.tree();
-        crate::closed::unsaid(tree, &self.containers, words, &|id| {
+        crate::closed::unsaid(tree, &self.containers, words, &[], &|id| {
             self.closed.hides(tree, id)
         })
+    }
+
+    /// The ids the asker of request `sequence` under `key` gave in it (#9226): those of `intent`, the request as it is
+    /// kept, or of the one arriving now where it is answered without it. None in a world with nothing closed.
+    fn given(&self, key: &[u8], sequence: u64, intent: Option<&Value>) -> Vec<Id> {
+        let mut out = Vec::new();
+        if self.closed.is_empty() {
+            return out;
+        }
+        if let Some(i) = intent {
+            replica::unnamed::ids(i, &mut |id| out.push(id));
+        } else if let Some((k, s, ids)) = &self.arriving
+            && k == key
+            && *s == sequence
+        {
+            out.clone_from(ids);
+        }
+        out
     }
 
     fn refusal(&self, actor: Actor, sequence: u64, reason: &str) -> Answer {
@@ -3434,7 +3469,7 @@ impl Clock {
         answer: &Answer,
         (waiters, stamps): (Vec<Reply>, Stamps),
     ) {
-        let frame = self.frame(answer);
+        let frame = self.frame(answer, &self.given(&key, sequence, intent.as_ref()));
         self.sequences.answered(&key, sequence, frame.clone());
         // #8311: a reopened act refused before it opened is answered under its id.
         let id = match self.reopening.take() {
@@ -3484,7 +3519,7 @@ impl Clock {
         if let Some(id) = id {
             self.receipts.ended(id);
         }
-        let frame = self.frame(answer);
+        let frame = self.frame(answer, &self.given(&key, sequence, intent.as_ref()));
         self.replies.push((waiters, frame, stamps));
     }
 
@@ -3575,9 +3610,10 @@ impl Clock {
         let mut intent = match Intent::read(bytes) {
             Ok(i) => i,
             Err(r) => {
-                let f = self.frame(&Answer::Unread {
+                let unread = Answer::Unread {
                     reason: name(r.name),
-                });
+                };
+                let f = self.frame(&unread, &[]);
                 self.replies.push((vec![reply], f, stamps));
                 return;
             }
@@ -3608,10 +3644,15 @@ impl Clock {
         match self.sequences.seen(&key, sequence) {
             Seen::Kept(f) => return self.replies.push((vec![reply], f, stamps)),
             Seen::Stale => {
-                let f = self.frame(&self.refusal(actor, sequence, "intent.stale-seq"));
+                let f = self.frame(&self.refusal(actor, sequence, "intent.stale-seq"), &[]);
                 return self.replies.push((vec![reply], f, stamps));
             }
             Seen::Fresh => {}
+        }
+        if !self.closed.is_empty() {
+            let mut ids = Vec::new();
+            replica::unnamed::ids(&intent.to_value(), &mut |id| ids.push(id));
+            self.arriving = Some((key.clone(), sequence, ids));
         }
         // #8271: a check-only edit from anyone but a creator is refused here, before a Soul's act asks for its birth or
         // wakes its body: a check writes nothing.
@@ -4691,7 +4732,7 @@ impl Clock {
                     }
                     self.receipts.index(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
-                    self.parts.push(c.part);
+                    self.keep_part(c.part);
                     self.end(id, |k| Answer::Receipt {
                         actor,
                         sequence,
@@ -4888,7 +4929,7 @@ impl Clock {
                 }
                 self.receipts.index(&part.effects);
                 self.effects.extend(part.effects.iter().cloned());
-                self.parts.push(part);
+                self.keep_part(part);
                 for m in members {
                     if let Some(e) = self.engine.as_mut() {
                         e.part_written(&m, true, now, self.replica.tree());
@@ -5190,7 +5231,7 @@ impl Clock {
                     }
                     self.receipts.index(&part.effects);
                     self.effects.extend(part.effects.iter().cloned());
-                    self.parts.push(part);
+                    self.keep_part(part);
                     if let Some(said) = kept.and_then(|id| {
                         let e = self.engine.as_mut()?;
                         e.kept_step_done(self.replica.tree(), id, None, now)
@@ -5479,7 +5520,7 @@ impl Clock {
                     let entries = c.part.effects.iter().map(|e| e.envelope.sequence).collect();
                     self.effects.extend(c.part.effects.iter().cloned());
                     let weather = sets_weather(&c.part);
-                    self.parts.push(c.part);
+                    self.keep_part(c.part);
                     // E209: an undo or redo changes what fills an assembly as an edit does.
                     if let Some(e) = self.engine.as_mut() {
                         e.edited();
@@ -5716,7 +5757,7 @@ impl Clock {
                     self.places_again(touched);
                     self.receipts.index(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
-                    self.parts.push(c.part);
+                    self.keep_part(c.part);
                     // E209: the assemblies' facts, written again at the next tick where the edit changed them.
                     if let Some(e) = self.engine.as_mut() {
                         e.edited();
@@ -5987,7 +6028,7 @@ impl Clock {
                     self.unsealed = true;
                     self.receipts.index(&part.effects);
                     self.effects.extend(part.effects.iter().cloned());
-                    self.parts.push(part);
+                    self.keep_part(part);
                     self.end(id, |c| Answer::Receipt {
                         actor,
                         sequence,
@@ -7181,6 +7222,14 @@ impl Clock {
         }
     }
 
+    /// Keeps `part`, applied to the world, for the tick's record and what follows the world by its parts. Every part the
+    /// clock applies comes here, a creator's edit's too, so the closed containers are always those of the world (#9226).
+    fn keep_part(&mut self, part: Arc<Part>) {
+        self.containers
+            .applied(&self.closed, self.replica.tree(), &part);
+        self.parts.push(part);
+    }
+
     /// Applies one entry the world writes itself (a move's, or words', V1b), indexed for receipts and logged with the
     /// tick.
     fn write(&mut self, effect: Effect) -> R<()> {
@@ -7194,12 +7243,10 @@ impl Clock {
             .iter()
             .any(|e| !matches!(&e.body, Body::Changes(c) if c.is_empty()));
         let p = applied(&mut self.replica, effects)?;
-        self.containers
-            .applied(&self.closed, self.replica.tree(), &p);
         self.unsealed |= changes;
         self.receipts.index(&p.effects);
         self.effects.extend(p.effects.iter().cloned());
-        self.parts.push(Arc::new(p));
+        self.keep_part(Arc::new(p));
         Ok(())
     }
 
@@ -7255,11 +7302,9 @@ impl Clock {
     /// Applies the world's own part `p` and keeps it for the tick's record and frozen copy; refused, nothing changes.
     fn own_part(&mut self, p: Part) -> R<()> {
         self.replica.apply(&p)?;
-        self.containers
-            .applied(&self.closed, self.replica.tree(), &p);
         self.unsealed = true;
         self.effects.extend(p.effects.iter().cloned());
-        self.parts.push(Arc::new(p));
+        self.keep_part(Arc::new(p));
         Ok(())
     }
 
@@ -8951,7 +8996,7 @@ impl Clock {
                     self.receipts.index(&c.part.effects);
                     self.forms.effect_timers(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
-                    self.parts.push(c.part);
+                    self.keep_part(c.part);
                     #[cfg(any(test, debug_assertions))]
                     if let (Some(hook), Some(b)) = (&self.form_committed, &self.bodies) {
                         hook(b);
@@ -9074,7 +9119,7 @@ impl Clock {
         }
         self.receipts.index(&part.effects);
         self.effects.extend(part.effects.iter().cloned());
-        self.parts.push(part);
+        self.keep_part(part);
         Ok(())
     }
 
@@ -10513,7 +10558,7 @@ impl Clock {
                     self.unsealed = true;
                     self.receipts.index(&part.effects);
                     self.effects.extend(part.effects.iter().cloned());
-                    self.parts.push(part);
+                    self.keep_part(part);
                     self.end(id, |c| Answer::Receipt {
                         actor,
                         sequence,
@@ -12571,6 +12616,7 @@ pub fn start<S: Storage + 'static>(
         new_opened: Vec::new(),
         reopened,
         reopening: None,
+        arriving: None,
         order_records,
         pose_rows: PoseRows::new(),
         pending: Vec::new(),

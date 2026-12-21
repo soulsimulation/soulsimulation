@@ -335,21 +335,26 @@ impl Containers {
 
 /// `words` with each id in them that is of a node `hidden` says is replaced by [`UNSEEN`]; none when they name none.
 /// Said by its scope's first byte an id can be more than one node's: hidden when one of them is (closed, never open, on
-/// a doubt). Only what is in a closed container now (`containers`) is asked of, and only for words that say an id.
+/// a doubt). An id `given` by the reader itself is said back, hidden or not: that it is replaced would tell its asker
+/// that the thing is there, where an id that never was comes back as it is. Only what is in a closed container now
+/// (`containers`) is asked of, and only for words that say an id not given.
 pub(crate) fn unsaid(
     tree: &Tree,
     containers: &Containers,
     words: &str,
+    given: &[Id],
     hidden: &impl Fn(Id) -> bool,
 ) -> Option<String> {
-    let said = ids_said(words);
+    let is = |id: &Id, scope: &[u8], n: u64| id.counter() == n && id.scope().0.starts_with(scope);
+    let mut said = ids_said(words);
+    said.retain(|(_, scope, n)| !given.iter().any(|id| is(id, scope, *n)));
     if said.is_empty() {
         return None;
     }
     let mut unseen = vec![false; said.len()];
     for id in containers.inside(tree) {
         for (gone, (_, scope, n)) in unseen.iter_mut().zip(&said) {
-            *gone |= !*gone && id.counter() == *n && id.scope().0.starts_with(scope) && hidden(id);
+            *gone |= !*gone && is(&id, scope, *n) && hidden(id);
         }
     }
     let mut out = words.to_owned();
@@ -2092,12 +2097,23 @@ mod tests {
         let words = said(show(hider), whole(hider));
         let read = |s: Id| {
             let hidden = |i: Id| b.closed.hidden_from_soul(&b.tree, i, s);
-            unsaid(&b.tree, &containers, &words, &hidden)
+            unsaid(&b.tree, &containers, &words, &[], &hidden)
         };
         let unseen = said(UNSEEN.to_owned(), UNSEEN.to_owned());
         assert_eq!(read(soul(2)), Some(unseen));
         assert_eq!(read(soul(1)), None, "its own body");
         assert_eq!(read(soul(3)), None, "seen into");
+        // Given by the reader itself it is said back, by its short form or whole, and only it; so is one that never was.
+        let hidden = |i: Id| b.closed.hidden_from_soul(&b.tree, i, soul(2));
+        let to = |words: &str, given: &[Id]| unsaid(&b.tree, &containers, words, given, &hidden);
+        assert_eq!(to(&words, &[hider]), None, "its own words");
+        let never = id(999);
+        assert_eq!(to(&show(never), &[never]), None, "one that never was");
+        assert_eq!(
+            to(&format!("{} by {}", show(never), show(hider)), &[never]),
+            Some(format!("{} by {UNSEEN}", show(never))),
+            "the one not given"
+        );
         // What is asked of is what is hidden, from the containers followed as from those read whole.
         for kept in [&containers, &Containers::of(&b.closed, &b.tree)] {
             let inside: BTreeSet<Id> = kept.inside(&b.tree).collect();
