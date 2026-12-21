@@ -70,22 +70,31 @@ pub const HOLD_HANDS: [i64; 2] = [1_050_000, 1_350_000];
 /// part joining its faces goes.
 pub const HOLD_STAND: i64 = 350_000;
 
+/// How far below the holder above it on the same end of a standing part a further holder's hands are, µm (#9152): a
+/// crew of more than two has two on an end, and no two hands share a place.
+pub const HOLD_BELOW: i64 = 400_000;
+
 /// The holds of a standing part's holders ([`HELD`], after a put or a raise; #5067, E209): each holder keeps its end
 /// (the side of the part its hands are on now) and holds it there, in the part's own plane, as it is held when carried
 /// standing ([`assign`]): both hands on that end's outer edge at [`HOLD_HANDS`] above its foot, the lower first. `half`
-/// is half the part in its own frame, its plane its x and y.
+/// is half the part in its own frame, its plane its x and y. Of two holders on one end (#9152) the one whose hands
+/// are higher now keeps that place, and the other's are [`HOLD_BELOW`] under it, so their hands never cross.
 pub fn standing(holds: &[Hold], half: Vec3) -> Vec<Hold> {
+    let minus = |h: &Hold| h.hands[0].x + h.hands[1].x < 0;
+    let up = |h: &Hold| h.hands[0].y + h.hands[1].y;
     holds
         .iter()
-        .map(|h| {
-            let x = half.x
-                * if h.hands[0].x + h.hands[1].x < 0 {
-                    -1
-                } else {
-                    1
-                };
+        .enumerate()
+        .map(|(k, h)| {
+            // How many on its end are above it now: higher hands, or as high and earlier in the crew.
+            let above = holds
+                .iter()
+                .enumerate()
+                .filter(|(j, o)| *j != k && minus(o) == minus(h) && (up(o), k) > (up(h), *j))
+                .count() as i64;
+            let x = half.x * if minus(h) { -1 } else { 1 };
             Hold {
-                hands: HOLD_HANDS.map(|y| Vec3::new(x, y, 0)),
+                hands: HOLD_HANDS.map(|y| Vec3::new(x, (y - above * HOLD_BELOW).max(0), 0)),
                 ..h.clone()
             }
         })

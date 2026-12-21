@@ -43,6 +43,13 @@ pub const TURN: i64 = 16_000;
 /// twice its pace at 20 ticks a second, so the part catches up with a lifter who starts a step from the end and is
 /// never turned in one step.
 pub const FOLLOW: i64 = 50_000;
+/// How far from the base line along the part a lifter stands when the part stands and another of its crew has the
+/// place on the base line on its side (the footer's, or a lifter's nearer the base), µm (#9152): the two keep the
+/// walk's room for two bodies, and its hold on the post stays within a grip's reach of where it stands.
+pub const FILE: i64 = 500_000;
+/// Where along the part a lifter that is not at its top may start, as thousandths of its height (#9152): far enough
+/// from both ends that its hands and the top lifter's on the same post never meet, lying or standing.
+const MID: [i64; 2] = [250, 750];
 /// Half of a quarter turn's sine and cosine, in thousand-millionths: the weights that turn a tilt into a blend.
 const S45: i128 = 707_106_781;
 const C45: i128 = 292_893_219;
@@ -199,6 +206,105 @@ impl Spec {
     /// How far beside the part's middle line the footer and the lifter stand, µm.
     pub fn beside(&self) -> i64 {
         self.half_width + SIDE
+    }
+
+    /// The places of a raise's lifters (#9152), the lead first: `lifters` of them, the part's grips `grips` up its
+    /// length from the foot (µm, from its entry). One lifts at each post's top; a third lifts the lead's post at the
+    /// grip nearest the middle of the part's length, and comes to the base line as the part stands, the lead behind
+    /// it. None when the part has no place for that many: more than three, a third with no grip about its middle, or
+    /// a part too short for two on a side.
+    pub fn places(&self, lifters: usize, grips: &[i64]) -> Option<Vec<Place>> {
+        let h = self.height;
+        let top = |lead_side: bool, standing: i64| Place {
+            lead_side,
+            lying: h,
+            standing,
+        };
+        if lifters > 1 && h <= 2 * FILE {
+            return None;
+        }
+        match lifters {
+            1 => Some(vec![top(true, 0)]),
+            2 => Some(vec![top(true, 0), top(false, FILE)]),
+            3 => {
+                let mid = self.middle_grip(grips)?;
+                Some(vec![
+                    top(true, FILE),
+                    top(false, FILE),
+                    Place {
+                        lead_side: true,
+                        lying: mid,
+                        standing: 0,
+                    },
+                ])
+            }
+            _ => None,
+        }
+    }
+
+    /// The most lifters a part with `grips` has places for ([`Spec::places`]).
+    pub fn most_lifters(&self, grips: &[i64]) -> usize {
+        (1..=3)
+            .rev()
+            .find(|n| self.places(*n, grips).is_some())
+            .unwrap_or(1)
+    }
+
+    /// The grip nearest the middle of the part's length, of those far enough from both its ends ([`MID`]); the lower
+    /// of two as near.
+    fn middle_grip(&self, grips: &[i64]) -> Option<i64> {
+        let h = i128::from(self.height);
+        grips
+            .iter()
+            .copied()
+            .filter(|g| {
+                let k = i128::from(*g) * 1000;
+                k >= h * i128::from(MID[0]) && k <= h * i128::from(MID[1])
+            })
+            .min_by_key(|g| ((2 * i128::from(*g) - h).abs(), *g))
+    }
+
+    /// How far up its post from the foot the lifter at `place` holds at `tilt`, µm: a lifter at the part's top where
+    /// the lead holds ([`Spec::hold_up`]); one that starts lower, as far down from there as it started, so its hold
+    /// stays beside it all the way and below the top lifter's.
+    pub fn hold_up_at(&self, place: Place, tilt: [i64; 2]) -> i64 {
+        let up = self.hold_up(tilt);
+        if place.lying >= self.height {
+            return up;
+        }
+        (i128::from(up) * i128::from(place.lying) / i128::from(self.height.max(1))) as i64
+    }
+}
+
+/// One lifter's place in a raise (#9152): which post it lifts, and how far from the base line along the part it stands
+/// with the part lying and with it standing; between the two it walks a straight line beside its post as the part
+/// turns ([`Raise::place_at`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// The post on the lead lifter's side; else the footer's.
+    pub lead_side: bool,
+    /// µm from the base line along the part, the part lying.
+    pub lying: i64,
+    /// µm from the base line along the part, the part standing.
+    pub standing: i64,
+}
+
+impl Place {
+    /// The lead lifter's place in a crew of two: at the part's top lying, on the base line standing.
+    pub fn lead(spec: &Spec) -> Place {
+        Place {
+            lead_side: true,
+            lying: spec.height,
+            standing: 0,
+        }
+    }
+
+    /// How far from the base line along the part it stands with the part raised to `r` (of `height`), µm.
+    pub fn along(&self, r: i64, height: i64) -> i64 {
+        let r = r.clamp(0, height);
+        self.standing
+            + (i128::from(self.lying - self.standing) * i128::from(r) / i128::from(height.max(1)))
+                as i64
     }
 }
 
@@ -376,6 +482,50 @@ impl Raise {
             self.spec.half_width + Self::side_for(size),
             r.clamp(0, self.spec.height),
         )
+    }
+
+    /// Where the lifter at `place` stands with the part raised to `r` (#9152): beside its post, as far out as its
+    /// class stands ([`Raise::side_for`]), as far along as its place says.
+    pub fn place_at(&self, place: Place, r: i64, size: Size) -> Vec3 {
+        let out = self.spec.half_width + Self::side_for(size);
+        self.at(
+            if place.lead_side { out } else { -out },
+            place.along(r, self.spec.height),
+        )
+    }
+
+    /// How far from the base line along the part `p` is, on the plan, µm: toward where the part lies, or behind the
+    /// base line (less than nought).
+    pub fn along_of(&self, p: Vec3) -> i64 {
+        ((i128::from(p.x - self.foot.x) * i128::from(self.along[0])
+            + i128::from(p.z - self.foot.z) * i128::from(self.along[1]))
+            / i128::from(M)) as i64
+    }
+
+    /// How far the part is raised by where the lifter at `place` stands, `p` (#9152): the `r` its place has it at
+    /// there, within the part's length. For the lead of a crew of two, [`Raise::r_of`].
+    pub fn r_at(&self, place: Place, p: Vec3) -> i64 {
+        let d = (i128::from(p.x - self.foot.x) * i128::from(self.along[0])
+            + i128::from(p.z - self.foot.z) * i128::from(self.along[1]))
+            / i128::from(M);
+        let span = i128::from(place.lying - place.standing).max(1);
+        let r = (d - i128::from(place.standing)) * i128::from(self.spec.height) / span;
+        r.clamp(0, i128::from(self.spec.height)) as i64
+    }
+
+    /// Where the lifter at `place` holds the part raised to `r`, in the part's own frame (µm): its post at
+    /// [`Spec::hold_up_at`] (#9152).
+    pub fn hold_at(&self, place: Place, r: i64) -> R<Vec3> {
+        let w = if self.plus()? == place.lead_side {
+            self.spec.half_width
+        } else {
+            -self.spec.half_width
+        };
+        Ok(Vec3::new(
+            w,
+            self.spec.hold_up_at(place, self.spec.tilt(r)),
+            0,
+        ))
     }
 
     /// Where the footer stands: beside the other post, on the base line.
@@ -688,5 +838,105 @@ mod contact_reach_regression {
             "upper contact is {} mm above the ground and outside the production arm's reach",
             upper / 1000
         );
+    }
+
+    fn entry(path: &str) -> (Spec, Vec<i64>) {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds")
+            .join(path);
+        let e = replica::rules::json::parse(&std::fs::read_to_string(root).unwrap()).unwrap();
+        let mut grips: Vec<i64> = super::super::grips::grips_of(&e)
+            .expect("its grips")
+            .iter()
+            .map(|g| g.at.y)
+            .collect();
+        grips.sort();
+        (Spec::of(&e).expect("a raise"), grips)
+    }
+
+    /// #9152: the 6 m upright's entry says four raise it: a footer and three lifters, one at each post's top and one
+    /// at a grip about the middle of the lead's post. All the way up, each lifter's two hands are within a grip's
+    /// reach of where it stands and no higher than the lifting height, two lifters' hands on one post never meet, and
+    /// no two of the crew stand nearer than the walk's room for two bodies. A crew of two's lead is where it was.
+    #[test]
+    fn i9152_three_lifters_each_reach_their_own_hold_all_the_way_up() {
+        let (s, grips) = entry("construction/rack_upright_6m.json");
+        assert_eq!(s.crew, 4);
+        assert_eq!(s.most_lifters(&grips), 3);
+        let places = s.places(3, &grips).expect("three lifters");
+        assert_eq!(places[2].lying, 2_498_000, "the grip nearest its middle");
+        assert_eq!(s.places(1, &grips), Some(vec![Place::lead(&s)]));
+        assert!(s.places(4, &grips).is_none());
+        let half = 759_250_125;
+        let lie = Quat::new(half, half, 0, 0).unwrap();
+        let at = Vec3::new(5 * M, s.half_thick, -3 * M);
+        let lifter = Vec3::new(5 * M + s.beside(), 0, -3 * M + s.height);
+        let up = Raise::up(s, at, lie, lifter).unwrap();
+        assert_eq!(up.place_at(places[0], s.height, Size::Standard), lifter);
+        assert_eq!(up.r_at(places[0], lifter), s.height);
+        let far = |a: Vec3, b: Vec3| {
+            (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt()
+        };
+        for r in (0..=s.height).rev().step_by(25_000) {
+            let (p, q) = up.node(r).unwrap();
+            let feet: Vec<Vec3> = places
+                .iter()
+                .map(|pl| up.place_at(*pl, r, Size::Standard))
+                .collect();
+            let holds: Vec<Vec3> = places
+                .iter()
+                .map(|pl| up.hold_at(*pl, r).unwrap())
+                .collect();
+            assert_eq!(
+                holds[0],
+                up.holds(r).unwrap()[0],
+                "the lead holds as it did"
+            );
+            for (k, (f, h)) in feet.iter().zip(&holds).enumerate() {
+                assert!(
+                    (up.r_at(places[k], *f) - r).abs() <= 10,
+                    "its place says how far"
+                );
+                for dy in [
+                    -super::super::grips::HAND_HALF,
+                    super::super::grips::HAND_HALF,
+                ] {
+                    let hand = Vec3::new(h.x, (h.y + dy).clamp(0, s.height), h.z);
+                    let g = q.rotate(hand).unwrap();
+                    let at = Vec3::new(p.x + g.x, 0, p.z + g.z);
+                    assert!(
+                        far(at, *f) <= 700_000,
+                        "lifter {k}: {} µm from its hand at {r}",
+                        far(at, *f)
+                    );
+                    assert!(p.y + g.y <= LIFT_HAND + 150_000, "lifter {k} at {r}");
+                }
+            }
+            // The lead and the third lift one post: their hands, 0.1 m either side of each hold, never meet.
+            assert_eq!(holds[0].x, holds[2].x);
+            assert!(
+                holds[0].y - holds[2].y >= 4 * super::super::grips::HAND_HALF,
+                "{} and {} at {r}",
+                holds[0].y,
+                holds[2].y
+            );
+            let mut all = feet.clone();
+            all.push(up.footer_at());
+            for (i, a) in all.iter().enumerate() {
+                for b in &all[i + 1..] {
+                    assert!(
+                        far(*a, *b) >= 400_000,
+                        "two stand {} µm apart at {r}",
+                        far(*a, *b)
+                    );
+                }
+            }
+        }
+        // Standing: the third on the base line, the two top lifters a file's step behind.
+        let end: Vec<i64> = places.iter().map(|pl| pl.along(0, s.height)).collect();
+        assert_eq!(end, [FILE, FILE, 0]);
+        // A part with two grips has no third lifter's place; the bent, 1.9 m long, has room for two lifters.
+        let (bent, grips) = entry("carpentry/timber_bent.json");
+        assert_eq!((bent.crew, bent.most_lifters(&grips)), (2, 2));
     }
 }

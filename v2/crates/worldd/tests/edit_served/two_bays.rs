@@ -1741,50 +1741,296 @@ fn i9084_a_helper_with_full_hands_holds_nothing_and_the_last_holder_holds_on() {
     assert_eq!(laid.0, Some(r.w.ground), "frame 1 set down on the ground");
 }
 
-/// #9133: the 6 m upright says it takes four to raise (its card: four to six carry it flat), and the world raises with
-/// two only for now (#9152): a raise by its crew of two, and by four, is refused `raise.crew-beyond-two`, saying so,
-/// never `crew-too-small` or `crew-too-large` with a next step that cannot succeed. Before, it named no foot and was
-/// refused `raise.no-foot`.
+/// What joins the 6 m upright in [`i9152_four_souls_raise_the_6m_upright_and_lay_it_down_every_hand_where_the_world_says`]:
+/// a tie of this test's own.
+const TIE_6M: &str = r#"{"format": "souls-entry/1", "kind": "mars:test_tie", "owner": "thing",
+  "state": {
+    "hold_crew": {"n": 28, "type": "int", "unit": "count", "default": 2, "audience": {"rule": "everyone"}},
+    "carry_crew": {"n": 29, "type": "int", "unit": "count", "default": 2, "audience": {"rule": "everyone"}}},
+  "links": {"joint": {"n": 1, "from": "mars:rack_upright_6m", "most": 2, "most_per": 2,
+                      "audience": {"rule": "everyone"}}},
+  "points": {"end_l": {"role": "joint", "connector": "tie_end", "mates": "tie_socket", "at_mm": [0, 0, -1200],
+                       "yaw_mdeg": 180000},
+             "end_r": {"role": "joint", "connector": "tie_end", "mates": "tie_socket", "at_mm": [0, 0, 1200],
+                       "yaw_mdeg": 0},
+             "grip_l": {"role": "grip", "at_mm": [0, 50, -1000]},
+             "grip_r": {"role": "grip", "at_mm": [0, 50, 1000]}},
+  "geometry": {"bounds_mm": [50, 140, 2400]},
+  "motion": {"how": "two_hands"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// A crew's said holds, in order, from log part `from` on: each `souls:carry-grips` naming `crew`.
+fn holds_said(w: &Seeded, crew: Id, from: usize) -> Vec<Holds> {
+    logged(w)
+        .iter()
+        .skip(from)
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&crew.to_value()))
+        .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
+        .collect()
+}
+
+/// Where `part` is on the ground now, seated, standing loose or riding its crew's node.
+fn part_pose(w: &Seeded, part: Id) -> sim::ground::scene::Xform {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    sim::ground::scene::xform_to(t, t.handle(part).unwrap(), t.handle(w.ground).unwrap())
+        .or_else(|_| held_unstuck::carried_pose(t, part, w.ground))
+        .unwrap()
+}
+
+/// Each of `holds`' hands is within a grip's reach, on the plan, of where its holder stands now, and no two hands on
+/// the part share a place: where the world says a hand is, a body can put it. Returns the farthest, µm.
+fn hands_in_reach(w: &Seeded, part: Id, holds: &Holds, what: &str) -> i64 {
+    let x = part_pose(w, part);
+    let mut far = 0;
+    for h in &holds.holds {
+        let feet = body_at(w, h.body);
+        for hand in h.hands {
+            let p = x.point(hand).unwrap();
+            let d =
+                (i128::from(p.x - feet.x).pow(2) + i128::from(p.z - feet.z).pow(2)).isqrt() as i64;
+            assert!(
+                d <= sim::activity::carry::GRIP_REACH,
+                "{what}: {}'s hand is {} mm from where it stands ({:?} in {})",
+                show(h.body),
+                d / 1000,
+                holds.holds,
+                holds.phase
+            );
+            far = far.max(d);
+        }
+    }
+    let hands: Vec<Vec3> = holds.holds.iter().flat_map(|h| h.hands).collect();
+    for (i, a) in hands.iter().enumerate() {
+        for b in &hands[i + 1..] {
+            assert!(
+                a.x != b.x || (a.y - b.y).abs() >= 100_000,
+                "{what}: two hands at one place: {:?}",
+                holds.holds
+            );
+        }
+    }
+    far
+}
+
+/// #9152: a raise takes the crew its part's entry says. The 6 m upright says four: a crew of two is refused
+/// `raise.crew-too-small`, saying it takes four; four Souls raise it by their own commands, one footing it and three
+/// lifting, each at its own hold beside its own post, and lay it down again where it lay. On every tick of both ways
+/// the part's holds name all four (never fewer, never released: no tick with the part unsupported), and at every
+/// sample each said hand is within a grip's reach of where its holder stands and no two hands share a place. It
+/// stands held by all four between the two, and its crew lets go only once it lies. On main the 6 m upright names no
+/// foot and no raise is possible (`raise.no-foot`).
 #[test]
-fn i9133_the_6m_upright_takes_four_and_says_the_world_raises_with_two() {
-    let mut r = Row::serve_with("i9133-6m", 4, |_| {});
-    let at = Row::at(-5_000, -6_000);
+fn i9152_four_souls_raise_the_6m_upright_and_lay_it_down_every_hand_where_the_world_says() {
+    use replica::kinds::sizes::Size;
+    use sim::activity::carry::raise::Raise;
+    // The shipped 6 m upright names no join point yet (its beam seats are #9142's), and the structure rule reads a
+    // kind as a part only when another kind joins it: so the world's own entry gets one join point here, and a tie of
+    // this test's own joins it. Its foot, its grips, its bounds and its raise crew are the shipped entry's.
+    let shipped = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds/construction/rack_upright_6m.json"),
+    )
+    .unwrap();
+    let seat = r#""points": {"tie_seat": {"role": "joint", "connector": "tie_socket", "mates": "tie_end",
+        "at_mm": [0, 3000, 38], "yaw_mdeg": 0},"#;
+    let patched = shipped.replacen("\"points\": {", seat, 1);
+    assert_ne!(patched, shipped, "its points were found");
+    let mut r = Row::serve_with("i9152-6m", 4, |entries| {
+        std::fs::write(entries.join("rack_upright_6m.json"), &patched).unwrap();
+        std::fs::write(entries.join("test_tie.json"), TIE_6M).unwrap();
+    });
+    let entry = json::parse(&patched).unwrap();
+    let spec = Spec::of(&entry).expect("its raise");
+    assert_eq!(spec.crew, 4, "its entry says four raise it");
+    let mut grips: Vec<i64> = sim::activity::carry::grips::grips_of(&entry)
+        .unwrap()
+        .iter()
+        .map(|g| g.at.y)
+        .collect();
+    grips.sort();
+    let places = spec.places(3, &grips).expect("places for three lifters");
+    // Lying west of the row and its piles, its foot to the south, its top toward +z.
+    let foot = {
+        let p = Row::at(-9_000, -3_000);
+        v3(p.x, spec.half_thick, p.z)
+    };
     let half = 759_250_125;
-    let lie = Quat::new(half, -half, 0, 0).unwrap();
+    let lie = Quat::from_yaw_mdeg(180_000)
+        .unwrap()
+        .then(Quat::new(half, -half, 0, 0).unwrap())
+        .unwrap();
     let got = r.conjure(
-        vec![r.lying(1, "mars:rack_upright_6m", v3(at.x, 38_000, at.z), lie)],
+        vec![r.lying(1, "mars:rack_upright_6m", foot, lie)],
         "a 6 m upright lying",
     );
     let upright = got.names[&1];
+    // Where each stands, as the raise's own geometry has it: the asker (Soul 1) at its post's top, Soul 2 at the
+    // foot, Soul 3 at the other post's top, Soul 4 at the grip nearest the middle of the asker's post.
+    let west = v3(foot.x - 2 * M, 0, foot.z + spec.height);
+    let geo = Raise::up(spec, foot, lie, west).unwrap();
+    let h = spec.height;
+    let lying = [
+        geo.place_at(places[0], h, Size::Standard),
+        geo.footer_for(Size::Standard),
+        geo.place_at(places[1], h, Size::Standard),
+        geo.place_at(places[2], h, Size::Standard),
+    ];
+    let standing = [
+        geo.place_at(places[0], 0, Size::Standard),
+        geo.footer_for(Size::Standard),
+        geo.place_at(places[1], 0, Size::Standard),
+        geo.place_at(places[2], 0, Size::Standard),
+    ];
+    println!("#9152 stations lying {lying:?}, standing {standing:?}");
+    // Round the foot's end first, well clear of the lying part, then in beside it.
+    let south = foot.z - 1_500_000;
     r.walk(
-        &(0..4)
-            .map(|s| {
-                (
-                    s,
-                    Row::at(
-                        -3_800 - 600 * (s as i64 % 2),
-                        -7_000 + 1_200 * (s as i64 / 2),
-                    ),
-                )
-            })
-            .collect::<Vec<_>>(),
-        "the four beside the upright",
+        &[
+            (0, v3(lying[0].x, 0, south)),
+            (3, v3(lying[3].x - 900_000, 0, south)),
+            (1, v3(lying[1].x + 900_000, 0, south)),
+            (2, v3(lying[2].x + 900_000, 0, lying[2].z)),
+        ],
+        "the four round the upright's foot",
     );
-    for crew in [&[1][..], &[1, 2, 3][..]] {
-        let c = r.crew(0, crew);
-        let got = r.hands[0].act("part:raise", c, BTreeMap::from([(1, upright.to_value())]));
-        println!(
-            "#9133 a crew of {} asks part:raise: {got:?}",
-            crew.len() + 1
-        );
-        assert_eq!(got.reason, "raise.crew-beyond-two", "{got:?}");
-        assert!(
-            got.detail.contains("takes 4") && got.detail.contains("with two only for now"),
-            "{got:?}"
-        );
-        for k in std::iter::once(0).chain(crew.iter().copied()) {
-            let left = r.hands[k].act("activity:leave", c, BTreeMap::new());
-            r.ok(&left, "the crew lets go");
+    r.walk(
+        &(0..4).map(|k| (k, lying[k])).collect::<Vec<_>>(),
+        "the four at their places beside the upright",
+    );
+    let bodies: Vec<Id> = (0..4).map(|k| body_of(&r.w, r.w.souls[k])).collect();
+
+    // Two of them: refused, saying how many it takes.
+    let two = r.crew(0, &[1]);
+    let got = r.hands[0].act("part:raise", two, BTreeMap::from([(1, upright.to_value())]));
+    println!("#9152 a crew of two asks: {got:?}");
+    assert_eq!(got.reason, "raise.crew-too-small", "{got:?}");
+    assert!(got.detail.contains("it takes 4"), "{got:?}");
+    for k in [0, 1] {
+        let left = r.hands[k].act("activity:leave", two, BTreeMap::new());
+        r.ok(&left, "the two let go");
+    }
+
+    // Four: raised, then laid down again, by their own commands.
+    let crew = r.crew(0, &[1, 2, 3]);
+    let mut from = logged(&r.w).len();
+    for (verb, word, ends) in [
+        ("part:raise", RAISE, standing),
+        ("part:lower", "souls:lower", lying),
+    ] {
+        let mut params = BTreeMap::from([(1, upright.to_value())]);
+        if verb == "part:lower" {
+            // Each back at its place beside the base (held, the world steps a holder to its stance at the part's
+            // edge, 70 mm nearer than a lifter's line), as a crew stands to lower any standing part; then laid toward
+            // where it lay.
+            r.walk(
+                &(0..4).map(|k| (k, standing[k])).collect::<Vec<_>>(),
+                "the four at their places beside the standing upright",
+            );
+            params.insert(3, Value::Array(vec![int(0), int(0), int(M)]));
         }
+        let got = r.hands[0].act(verb, crew, params);
+        r.ok(&got, verb);
+        let released = sim::activity::carry::grips::RELEASED;
+        let done = |holds: &Holds| match verb {
+            "part:raise" => holds.phase == HELD,
+            _ => holds.phase == released,
+        };
+        let t0 = world_tick(&r.w);
+        let (mut far, mut samples) = (0, 0);
+        loop {
+            pass(&r.w, Duration::from_millis(200));
+            let said = holds_said(&r.w, crew, from);
+            let Some(last) = said.last() else {
+                assert!(
+                    world_since(&r.w, t0) < Duration::from_secs(20),
+                    "{verb}: nothing said"
+                );
+                continue;
+            };
+            if last.phase == word || last.phase == HELD {
+                far = far.max(hands_in_reach(&r.w, upright, last, verb));
+                samples += 1;
+            }
+            if done(last) {
+                break;
+            }
+            if world_since(&r.w, t0) > Duration::from_secs(90) {
+                r.says();
+                panic!(
+                    "{verb}: never done: {last:?} at {:?}",
+                    where_is(&r.w, upright)
+                );
+            }
+        }
+        let mut said = holds_said(&r.w, crew, from);
+        if verb == "part:lower" {
+            // Let go only once it lies: the last word, and the only one.
+            let last = said.pop().unwrap();
+            assert_eq!(last.phase, released);
+            let y = part_pose(&r.w, upright).rot.rotate(v3(0, M, 0)).unwrap();
+            assert!(
+                y.y.abs() <= 20_000,
+                "let go with it lying, never leaning: {y:?}"
+            );
+        }
+        let turning = said.iter().filter(|s| s.phase == word).count();
+        println!(
+            "#9152 {verb}: {turning} holds said on the way, {samples} sampled, the farthest hand {} mm from its \
+             holder; last {:?}",
+            far / 1000,
+            said.last()
+        );
+        assert!(
+            turning > 20,
+            "{verb}: its hands are said as it turns: {turning}"
+        );
+        assert!(samples > 10, "{verb}: sampled on its way: {samples}");
+        for s in &said {
+            assert_eq!(s.load, upright);
+            assert_ne!(s.phase, released, "{verb}: let go on the way");
+            assert_eq!(
+                s.holds.iter().map(|x| x.body).collect::<Vec<_>>(),
+                bodies,
+                "{verb}: every said hold names all four, the lifter, the footer, then the other lifters: {s:?}"
+            );
+        }
+        for (k, to) in ends.iter().enumerate() {
+            let off = apart_mm(body_at(&r.w, bodies[k]), *to);
+            assert!(
+                off <= 150,
+                "{verb}: Soul {} ends {off} mm from its place",
+                k + 1
+            );
+        }
+        if verb == "part:raise" {
+            // It stands, held by all four; on one end no two hold at one height.
+            let held = said.last().unwrap();
+            assert_eq!(held.phase, HELD);
+            let x = part_pose(&r.w, upright);
+            let up = x.rot.rotate(v3(0, M, 0)).unwrap();
+            assert!(up.y >= M - M / 100, "it stands: {up:?}");
+            hands_in_reach(&r.w, upright, held, "held standing");
+            let mut top = 0;
+            for hold in &held.holds {
+                top += usize::from(hold.hands.map(|p| p.y) == HOLD_HANDS);
+            }
+            assert_eq!(
+                top, 2,
+                "one on each end holds at a standing hold's height, the others below: {held:?}"
+            );
+        }
+        from = logged(&r.w).len();
+    }
+    // It lies where it lay, and its crew lets go.
+    let (parent, _, at) = where_is(&r.w, upright);
+    assert_eq!(parent, Some(r.w.ground));
+    assert!(
+        apart_mm(at, foot) <= 50,
+        "it lies with its foot where it was: {at:?}"
+    );
+    for k in 0..4 {
+        r.leave(k, crew, "the upright lies");
     }
 }

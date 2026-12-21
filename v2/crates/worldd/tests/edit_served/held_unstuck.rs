@@ -717,7 +717,7 @@ fn plan(a: Vec3, b: Vec3) -> i64 {
 }
 
 // Ground geometry deliberately reads F_SLOTS only. A carried rider's published frame uses F_RIDES instead.
-fn carried_pose(
+pub(super) fn carried_pose(
     tree: &replica::tree::Tree,
     load: Id,
     ground: Id,
