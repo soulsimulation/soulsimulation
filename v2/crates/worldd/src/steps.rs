@@ -5291,15 +5291,11 @@ impl Engine {
                     self.led_stalls.remove(&crew);
                 }
             }
-            match self.build_waits.get(&crew) {
-                Some(BuildWait::Held(join, _, r)) if *join == m.intent => over = Some(r.clone()),
-                Some(BuildWait::Off {
-                    join,
-                    body,
-                    node,
-                    at,
-                }) if *join == m.intent => over = Some(off_place(*body, *node, *at)),
-                _ => {}
+            if let Some(wait @ (BuildWait::Held(join, ..) | BuildWait::Off { join, .. })) =
+                self.build_waits.get(&crew)
+                && *join == m.intent
+            {
+                over = Some(wait.said().0);
             }
         } else {
             self.led_stalls.remove(&crew);
