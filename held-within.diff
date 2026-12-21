@@ -1,0 +1,31 @@
+diff --git a/v2/crates/worldd/src/engine/carry_room.rs b/v2/crates/worldd/src/engine/carry_room.rs
+index dd9aa10be6..298deb5fd4 100644
+--- a/v2/crates/worldd/src/engine/carry_room.rs
++++ b/v2/crates/worldd/src/engine/carry_room.rs
+@@ -213,6 +213,17 @@ impl Sweep {
+         dot(r, d) >= sides.iter().map(|v| dot(*v, d).abs()).sum::<i128>()
+     }
+ 
++    /// The body stands within the still box's plan as the step begins.
++    fn within(&self, p: Path) -> bool {
++        let (Some(sides), Ok(r)) = (self.still, p.feet[0].minus(self.centres[0])) else {
++            return false;
++        };
++        sides
++            .iter()
++            .filter(|v| v.y.abs() < v.x.abs().max(v.z.abs()))
++            .all(|v| dot(r, *v).abs() <= dot(*v, *v))
++    }
++
+     /// Check a crossing against both the material and each carrier at rest.
+     /// Moving crews subsequently check their joint sweeps against the admitted steps.
+     pub(super) fn passes(
+@@ -237,7 +248,7 @@ impl Sweep {
+         let Some(walker) = body_path(tree, ground, c, &path, me) else {
+             return false;
+         };
+-        (self.clear(walker) || self.opens(walker))
++        (self.clear(walker) || self.opens(walker) || self.within(walker))
+             && crew.all(|id| {
+                 body_path(tree, ground, c, &path, id).is_some_and(|other| apart(walker, other))
+             })
