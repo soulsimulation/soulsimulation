@@ -526,7 +526,7 @@ fn hand_panel(name: &str, top_mm: i64) -> String {
 }
 
 /// #8774: a loose thing is not taken from under a body, however it got there. A walk onto a plywood sheet or a panel
-/// lying on the ground, the thing named, is refused `no-surface`; one to the ground under it ends on it, as on open
+/// lying on the ground, the thing named, is refused `no-surface`; one to the ground under it ends there, as on open
 /// ground (its floor is ground cover). A crew's take of the sheet and a Soul's pick-up of the panel are then refused
 /// `part.stood-on`, naming the body and the next step, and done once it has stepped off, a body beside the thing. One
 /// under a canopy's floor is not on it. Every answer is printed before any is checked.
@@ -586,7 +586,13 @@ fn i8774_a_loose_sheet_or_panel_is_not_taken_from_under_a_soul_and_one_beside_or
     y.walk(&[(2, (5_000, 0))], "Soul 3 to the ground under the sheet");
     let three = body_of(&y.w, y.w.souls[2]);
     let pair = y.crew(0, &[1]);
-    let crew_on = y.act(0, "part:take", pair, Yard::part(sheet), "the sheet, Soul 3 on it");
+    let crew_on = y.act(
+        0,
+        "part:take",
+        pair,
+        Yard::part(sheet),
+        "the sheet, Soul 3 on it",
+    );
     let stayed = (super::deck::body_on(&y.w, three), where_is(&y.w, sheet).0);
     y.walk(&[(2, (5_000, 1_300))], "Soul 3 beside the sheet");
     let crew_beside = y.act(
@@ -603,7 +609,10 @@ fn i8774_a_loose_sheet_or_panel_is_not_taken_from_under_a_soul_and_one_beside_or
 
     // One Soul's panel, its floor 40 mm up: the same.
     let onto_panel = onto(&mut y, 2, panel, 40, "Soul 3 onto the panel");
-    y.walk(&[(2, (5_000, 3_000))], "Soul 3 to the ground under the panel");
+    y.walk(
+        &[(2, (5_000, 3_000))],
+        "Soul 3 to the ground under the panel",
+    );
     let hand_on = pick_up(&mut y, 0, panel, "the panel, Soul 3 on it");
     y.walk(&[(2, (5_000, 4_300))], "Soul 3 beside the panel");
     let hand_beside = pick_up(&mut y, 0, panel, "the panel, Soul 3 beside it");

@@ -2480,9 +2480,9 @@ pub fn on_floor_of(
         });
         let mine = |f: &Handle| tree.node(*f).is_some_and(|n| n.id() == *node);
         floors.iter().any(mine)
-            || surfaces.iter().any(|s| {
-                (s.y - at.y).abs() <= STEP * 1000 && inside(&s.ring, [at.x, at.z])
-            })
+            || surfaces
+                .iter()
+                .any(|s| (s.y - at.y).abs() <= STEP * 1000 && inside(&s.ring, [at.x, at.z]))
     });
     found.next().map(|(body, ..)| body)
 }

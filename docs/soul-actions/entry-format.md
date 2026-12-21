@@ -128,7 +128,7 @@ its last row off the link has it.
 A part with someone on its floor cannot be taken out of its bay (`part.stood-on`), and nor can a part under it
 (`support.none`). The first says what is on it and the next step; a body not everyone may see is "someone", and such a
 thing, or what a closed part holds, is "something". A loose thing is refused the same way while a body stands on it: a
-walk to it by name is refused `no-surface`, but one to the ground under a thin sheet ends on the sheet. Whoever takes it
+walk to it by name is refused `no-surface`, but one to the ground under a thin sheet ends there, on it. Whoever takes it
 may stand on it. The rows are in the kind's hash (section 7's keys 4 to 6).
 
 `howtos` declares recipe metadata: a text key and an ordered chain of this kind's forms. A step may give the values its
