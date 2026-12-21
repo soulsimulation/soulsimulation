@@ -93,12 +93,14 @@ pub struct Private {
     private: BTreeSet<Id>,
     parent: BTreeMap<Id, Id>,
     children: BTreeMap<Id, BTreeSet<Id>>,
+    /// Each transfer in flight, the node it moves and the parent it left (#9105, as `closed::Inside` keeps them): a
+    /// refused one goes back where it was, and one the other zone confirms is gone from here.
+    transfers: BTreeMap<Id, (Id, Option<Id>)>,
 }
 
 impl Private {
-    fn set_parent(&mut self, node: Id, parent: Id) {
-        if let Some(old) = self.parent.insert(node, parent)
-            && old != parent
+    fn set_parent(&mut self, node: Id, parent: Option<Id>) {
+        if let Some(old) = self.parent.remove(&node)
             && let Some(c) = self.children.get_mut(&old)
         {
             c.remove(&node);
@@ -106,7 +108,10 @@ impl Private {
                 self.children.remove(&old);
             }
         }
-        self.children.entry(parent).or_default().insert(node);
+        if let Some(p) = parent {
+            self.parent.insert(node, p);
+            self.children.entry(p).or_default().insert(node);
+        }
     }
 
     /// Lets go of `node` and everything under it.
@@ -134,9 +139,7 @@ impl Private {
             if n.audience() != Audience::Everyone {
                 self.private.insert(n.id());
             }
-            if let Some(p) = n.parent() {
-                self.set_parent(n.id(), p);
-            }
+            self.set_parent(n.id(), n.parent());
             todo.extend(tree.children(h).unwrap_or_default());
         }
     }
@@ -156,20 +159,40 @@ impl Private {
                             if *audience != Audience::Everyone {
                                 self.private.insert(*node);
                             }
-                            self.set_parent(*node, pose.frame.node);
+                            self.set_parent(*node, Some(pose.frame.node));
                         }
                         Change::Reparent { node, pose, .. } => {
-                            self.set_parent(*node, pose.frame.node)
+                            self.set_parent(*node, Some(pose.frame.node))
                         }
                         Change::Remove { node } => self.forget(*node),
                         _ => {}
                     }
                 }
             }
-            Body::Transfer(TransferRec::Leave { node, pose, .. }) => {
-                self.set_parent(*node, pose.frame.node)
+            Body::Transfer(TransferRec::Leave {
+                transfer,
+                node,
+                pose,
+                ..
+            }) => {
+                let from = self.parent.get(node).copied();
+                self.set_parent(*node, Some(pose.frame.node));
+                self.transfers.insert(*transfer, (*node, from));
             }
-            Body::Transfer(TransferRec::Arrive { carried, .. }) => {
+            // The other zone has it: the subtree is gone from here.
+            Body::Transfer(TransferRec::Settle { transfer }) => {
+                if let Some((node, _)) = self.transfers.remove(transfer) {
+                    self.forget(node);
+                }
+            }
+            // The arrive was refused: the subtree is back where it was, in a private room if it left one.
+            Body::Transfer(TransferRec::Return { transfer, .. }) => {
+                if let Some((node, from)) = self.transfers.remove(transfer) {
+                    self.set_parent(node, from);
+                }
+            }
+            Body::Transfer(TransferRec::Arrive { transfer, carried }) => {
+                self.transfers.remove(transfer);
                 for c in carried {
                     if let Change::Create {
                         node,
@@ -181,7 +204,7 @@ impl Private {
                         if *audience != Audience::Everyone {
                             self.private.insert(*node);
                         }
-                        self.set_parent(*node, pose.frame.node);
+                        self.set_parent(*node, Some(pose.frame.node));
                     }
                 }
             }
