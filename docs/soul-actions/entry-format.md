@@ -741,6 +741,7 @@ deck is prepared, because it does not read the words. `node tools/entry/deck.mjs
 of sending and names what is wrong (`deck.picture-unknown`, `deck.count-differs`, `deck.too-many-slides`,
 `deck.too-long`, `deck.empty`, `deck.picture-twice`). The rule and the list are that one library file (its `deck` and its
 rows), and each world serves them to its clients after its entries (`souls-slides/1`, #9218).
+
 **A face that draws a live board** (#8654): `"shows": {"board": {...}}` draws, from what the thing publishes, who has
 the turn and how a game stands, so that someone watching can tell. The board has up to three parts and reads nothing
 else: `"turn": {"link": "<link>", "says": "<text key>"}` names the one holder of a link of `most` 1, or
