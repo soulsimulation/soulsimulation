@@ -30,7 +30,7 @@ mkdir -p "$out"
 rm -f "$out/crowd-gate.json" # an older run's report is never read as this one's
 cd "$root/v2"
 cargo build -p worldd --release --tests --quiet
-EDEN_FACTS=$facts CROWD_GATE_SEEDS=$seeds CROWD_GATE_OUT=$out \
+EDEN_FACTS=$facts CROWD_GATE_SEED_FROM=${TEST_LEG% *} CROWD_GATE_SEEDS=${TEST_LEG#* } CROWD_GATE_TRACE=rest CROWD_GATE_SCENES=gather-50,event-60 CROWD_GATE_OUT=$out \
   cargo test -p worldd --release --test acts --quiet crowd_gate::crowd_gate -- --ignored --nocapture --exact \
   >"$out/crowd-gate.log" 2>&1 || true
 grep -E '^(crowd-gate|  )' "$out/crowd-gate.log" || true

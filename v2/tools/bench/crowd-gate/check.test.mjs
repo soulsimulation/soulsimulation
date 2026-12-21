@@ -14,7 +14,7 @@ const SCENES = ['mingle-24', 'event-60', 'indoors-12', 'gather-50'];
 const report = (n, from = 0, each = 1) => ({ format: 'souls-crowd-gate/1', verdict: 'FAIL', scenes: SCENES.map((scene) => ({
   scene, seeds: 3, faults: 0, panicked: 0,
   by_seed: [0, 1, 2].map((k) => ({ seed: from + k, figures: BARS.map((bar) => (bar === 6 ? [each + k, each + k + 1] : [each + k])) })),
-  bars: BARS.map((bar) => ({ bar, what: `what ${bar}`, measured: `${n}`, figures: bar === 6 ? [n, n + 1] : [n], limit: '0', pass: bar !== 4 && bar !== 5, fails: [] })),
+  bars: BARS.map((bar) => ({ bar, what: `what ${bar}`, measured: `${n}`, figures: bar === 6 ? [n, n + 1] : [n], limit: { 2: '3', 6: '1.3 / 7', 8: 'same' }[bar] ?? '0', pass: bar !== 4 && bar !== 5, fails: [] })),
 })) });
 /** Seeds of 1 to 3 and of 2 to 4: the three worst are 4, 3 and 3. */
 const limits = record([report(3), report(5, 3, 2)], 'a'.repeat(40));
@@ -25,8 +25,17 @@ test('a limit is what the worst seeds of all give together, as many as a night r
   assert.deepEqual([seeds, recorded], [3, 6]);
   assert.deepEqual(bars[5], { main: [3], limit: [10] }, 'a count adds up');
   assert.deepEqual(bars[3], { main: [3], limit: [3.33] }, 'a share is the mean');
-  assert.deepEqual([bars[2], bars[6]], [{ main: [3], limit: [4] }, { main: [3, 4], limit: [4, 5] }], 'a longest stall and a way are the worst seed\'s');
+  assert.deepEqual([bars[2], bars[6]], [{ main: [3], limit: [4] }, { main: [3, 4], limit: [4, 7] }], 'a longest stall and a way are the worst seed\'s');
+  assert.equal(bars[8].limit[0], 10, 'the word of bar 8 is no figure');
   assert.throws(() => record([report(3), report(3)], 'a'), /a seed is in two reports/);
+});
+
+test('a figure over main\'s worst but within its bar is no fault: the limit is never under the bar', () => {
+  const r = report(3);
+  bar(r, 'event-60', 6).figures = [3, 6.9];
+  assert.deepEqual(check(r, limits).faults, []);
+  bar(r, 'event-60', 6).figures = [3, 7.1];
+  assert.equal(check(r, limits).faults.length, 1);
 });
 
 test('a run within the limits passes, and its missed bars are listed as missed', () => {
