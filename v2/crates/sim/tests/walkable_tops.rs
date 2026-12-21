@@ -1471,89 +1471,91 @@ fn headroom_rechecks_alternate_ends_against_the_current_cut() {
     assert_eq!(c.body(who).unwrap().pose.position, free);
 }
 
-/// TRIAL (a reader's, never merged): yards strewn with loose stock. Each walk arrives; how long, how much underfoot,
-/// and what one search for a line costs.
+/// TRIAL (a reader's, never merged): on ground that rises, away from where it starts to: is what lies there gone round?
 #[test]
-fn r2_9235_strewn_yards() {
+fn r2_9235_on_a_slope() {
+    for x in [-6_000i64, 6_000] {
+        for (name, size) in [("stud", [89, 38, 1_830]), ("sheet", [1_220, 18, 2_440])] {
+            for slope in [0, 20, 50, 100] {
+                let things = [Placed { name: name.into(), entry: load_box(name, size), at: [x, 0] }];
+                let (mut t, ground, _) = yard_on(&things, [-20_000, -20_000, 20_000, 20_000], slope, Entries::AtImport);
+                let Some(me) = stood(&t, ground, id(2), x, -3_000) else {
+                    println!("\n#R2 {name} at x {x}, {slope} mm a metre: no body");
+                    continue;
+                };
+                let goal = Vec3::new(x * 1000, x * slope, 3_000_000);
+                let l = format!("{:?}", t.line(&me, goal).expect("a line"));
+                let points = l.split("points: ").nth(1).and_then(|s| s.split(", next").next()).unwrap_or("").to_owned();
+                println!("\n#R2 {name} at x {x}, {slope} mm a metre: {points}");
+            }
+        }
+    }
+}
+
+/// One walk among `things` past the bodies standing at `by`: whether it arrived, and its ticks.
+fn r2_past(things: &[Placed], from: [i64; 2], to: [i64; 2], by: &[[i64; 2]]) -> (bool, usize) {
+    let (mut t, ground, _) = yard(things, [-20_000, -20_000, 20_000, 20_000]);
+    let me = stood(&t, ground, id(2), from[0], from[1]).expect("a body at the start");
+    let mut c = Runner::new(TICK);
+    walk(&mut c, &mut t, me, SPEED, ground, Vec3::new(to[0] * 1000, 0, to[1] * 1000)).expect("the walk starts");
+    for (k, [x, z]) in by.iter().enumerate() {
+        let other = stood(&t, ground, id(3 + k as u64), *x, *z).expect("room for the other");
+        c.add_body(common::humanoid(), other).unwrap();
+    }
+    let mut ticks = 0;
+    while !c.runs.is_empty() && ticks < 2_000 {
+        c.tick(&mut t).unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+        ticks += 1;
+    }
+    (arrived(&c, id(2)).is_some(), ticks)
+}
+
+/// TRIAL (a reader's, never merged): somebody stands in the way and stock lies on both sides of the way.
+#[test]
+fn r2_9235_past_a_body_among_stock() {
+    let at = |name: &str, size: [i64; 3], at: [i64; 2]| Placed { name: name.into(), entry: load_box(name, size), at };
+    let sheet = |z: i64| at("sheet", [2_440, 18, 1_220], [0, z]);
+    let studs = |z: i64| (0..4).map(move |k| z.signum() * (z.abs() + 200 * k)).map(|z| at("stud", [1_830, 38, 89], [0, z]));
+    let mut cases: Vec<(String, Vec<Placed>)> = vec![("nothing there".into(), vec![])];
+    for z in [650, 800, 1_000] {
+        cases.push((format!("sheets at {z}"), vec![sheet(z), sheet(-z)]));
+    }
+    for z in [250, 400, 600] {
+        cases.push((format!("four studs each side from {z}"), studs(z).chain(studs(-z)).collect()));
+    }
+    for (what, things) in &cases {
+        let mut said = Vec::new();
+        for by in [vec![[0, 0]], vec![[0, 20]], vec![[-600, 0]], vec![[0, -300], [0, 300]], vec![[-500, 0], [500, 0]]] {
+            for z in [0, 150] {
+                let (there, ticks) = r2_past(things, [-4_000, z], [4_000, 0], &by);
+                said.push(format!("{ticks}{}", if there { "" } else { " NOT THERE" }));
+            }
+        }
+        println!("\n#R2 {what}: {}", said.join(", "));
+    }
     let load = |k: u64| match k % 3 {
         0 => ("stud", [89, 38, 1_830]),
         1 => ("rail", [1_830, 89, 38]),
         _ => ("sheet", [1_220, 18, 2_440]),
     };
-    let mut x = 9235u64;
+    let mut x = 77u64;
     let mut next = move |n: u64| {
         x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         (x >> 33) % n
     };
-    for (count, half, yards) in [(5u64, 3_000i64, 60), (15, 3_500, 60), (40, 4_000, 40), (120, 5_000, 12), (300, 8_000, 4)] {
-        let (mut slow, mut stuck, mut most, mut sum, mut worst, mut over) = (0, 0, 0f64, 0f64, 0u128, 0usize);
-        let mut searches = 0u128;
-        for _ in 0..yards {
-            let things: Vec<Placed> = (0..count)
-                .map(|_| {
-                    let (name, size) = load(next(3));
-                    let mut at = || next(2 * half as u64) as i64 - half;
-                    let at = [at(), at()];
-                    Placed { name: name.into(), entry: load_box(name, size), at }
-                })
-                .collect();
-            let (mut t, ground, _) = yard(&things, [-20_000, -20_000, 20_000, 20_000]);
-            let far = half + 1_500;
-            let z = [next(2_000) as i64 - 1_000, next(2_000) as i64 - 1_000];
-            let (from, to) = ([-far, z[0]], [far, z[1]]);
-            let Some(me) = stood(&t, ground, id(2), from[0], from[1]) else { continue };
-            let goal = Vec3::new(to[0] * 1000, 0, to[1] * 1000);
-            for _ in 0..3 {
-                let t0 = std::time::Instant::now();
-                t.line(&me, goal).expect("a line");
-                let took = t0.elapsed().as_micros();
-                worst = worst.max(took);
-                searches += took;
-            }
-            let mut c = Runner::new(TICK);
-            walk(&mut c, &mut t, me, SPEED, ground, goal).expect("the walk starts");
-            let mut ticks = 0u32;
-            while !c.runs.is_empty() && ticks < 4_000 {
-                c.tick(&mut t).unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
-                ticks += 1;
-                let p = c.controller.body(id(2)).unwrap().pose.position;
-                over += usize::from(things.iter().any(|b| {
-                    let [w, _, d] = bounds(&b.entry).unwrap();
-                    (p.x - b.at[0] * 1000).abs() <= w * 500 && (p.z - b.at[1] * 1000).abs() <= d * 500
-                }));
-            }
-            stuck += usize::from(arrived(&c, id(2)).is_none());
-            let straight = (((to[0] - from[0]).pow(2) + (to[1] - from[1]).pow(2)) as f64).sqrt() / 1_400.0 * 20.0;
-            let by = f64::from(ticks) / straight;
-            slow += usize::from(by > 1.3);
-            most = most.max(by);
-            sum += by;
-        }
-        println!(
-            "#R2 {count} pieces in {} m, {yards} walks: {stuck} not arrived; time over the straight way: mean {:.2}, most {most:.2}, {slow} over 1.3; {over} ticks underfoot; one search: mean {} us, worst {worst} us",
-            2 * half / 1000,
-            sum / f64::from(yards),
-            searches / (3 * yards as u128)
-        );
+    let (mut not, mut sum, mut most) = (0, 0, 0);
+    for _ in 0..80 {
+        let things: Vec<Placed> = (0..20)
+            .map(|_| {
+                let (name, size) = load(next(3));
+                at(name, size, [next(7_000) as i64 - 3_500, next(4_000) as i64 - 2_000])
+            })
+            .collect();
+        let by: Vec<[i64; 2]> = (0..4).map(|k| [k * 1_400 - 2_100, next(600) as i64 - 300]).collect();
+        let (there, ticks) = r2_past(&things, [-5_000, 0], [5_000, 0], &by);
+        not += usize::from(!there);
+        sum += ticks;
+        most = most.max(ticks);
     }
-}
-
-/// TRIAL (a reader's, never merged): on ground that rises, a stud lying across the slope and a sheet lying up it.
-#[test]
-fn r2_9235_on_a_slope() {
-    for (name, size, slope, a, b) in [
-        ("stud", [89, 38, 1_830], 100, [0, -3_000], [0, 3_000]),
-        ("sheet", [1_220, 18, 2_440], 40, [-3_000, 0], [3_000, 0]),
-        ("sheet", [1_220, 18, 2_440], 40, [-3_000, -1_500], [3_000, 1_500]),
-        ("stud", [89, 38, 1_830], 100, [-4_000, -8_000], [500, 1_000]),
-    ] {
-        for flat in [false, true] {
-            let things = [Placed { name: name.into(), entry: load_box(name, size), at: [0, 0] }];
-            let slope = if flat { 0 } else { slope };
-            let (mut t, ground, _) = yard_on(&things, [-20_000, -20_000, 20_000, 20_000], slope, Entries::AtImport);
-            let me = stood(&t, ground, id(2), a[0], a[1]).expect("a body");
-            let l = t.line(&me, Vec3::new(b[0] * 1000, b[0] * slope, b[1] * 1000)).expect("a line");
-            println!("#R2 {name}, {slope} mm a metre, {a:?} to {b:?}: {l:?}");
-        }
-    }
+    println!("\n#R2 20 pieces and 4 bodies in the way, 80 walks: {not} not there; mean {} ticks, most {most}", sum / 80);
 }
