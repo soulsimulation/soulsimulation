@@ -150,7 +150,7 @@ function fake(plan, { failure, pending = false } = {}) {
         if (failure?.pair === label) throw new Error('raw fixture string must not appear outside setup');
         const body = id(10 + bodies.size);
         bodies.set(label, { id: body, kind: 'souls:body@abcd', parent: id(1) });
-        let acted = false, reads = 0;
+        let acted = false, reads = 0, left = false;
         return {
           body,
           async cli(verb, ...args) {
@@ -160,7 +160,16 @@ function fake(plan, { failure, pending = false } = {}) {
               bodies.get(label).at = [x, 0, z];
               return { ok: true };
             }
+            if (verb === 'look') return { ok: true };
+            if (verb === 'leave') {
+              assert.deepEqual(args, [activity]);
+              if (failure?.leave === label) return { ok: false, code: 'daemon-not-answering' };
+              left = true;
+              return { ok: true };
+            }
             if (verb === 'events') {
+              const since = args[0] === '--since' ? Number(args[1]) : 0;
+              if (left && since >= 12) return { ok: true, cursor: 14, events: [{ n: 14, kind: 'answer', sequence: 22, answer: 1 }] };
               if (!acted) return { ok: true, cursor: 10, events: [] };
               const done = !(pending && label === 'Ada' && reads++ === 0);
               return { ok: true, cursor: 12, events: [
@@ -216,7 +225,11 @@ test('rehearsal verifies the five controller acts, slot ids and joints on each p
   for (const [plan, count, joints] of [[deck, 13, 24], [shade, 5, 6]]) {
     const world = fake(plan, { pending: true });
     const result = await rehearse({ dir, plan, list: world.list, harness: world.harness, buildMs: 3000 });
-    assert.deepEqual([result.ok, result.placed, result.joints, result.acts], [true, count, joints, 5], JSON.stringify(result));
+    assert.deepEqual([result.ok, result.placed, result.joints, result.acts, result.left], [true, count, joints, 5, 4], JSON.stringify(result));
+    assert.deepEqual([result.refusals, result.clientErrors], [{}, {}]);
+    for (const verb of ['look', 'leave']) {
+      assert.deepEqual(world.calls.filter(([, v]) => v === verb).map(([label]) => label), ['Ada', 'Bo', 'Cy', 'Di'], verb);
+    }
     assert.ok(world.closed);
     assert.equal(world.calls.filter(([, verb]) => verb === 'join').length, 4);
     assert.equal(world.calls.filter(([, verb]) => verb === 'act').length, 1);
@@ -251,6 +264,20 @@ test('scene, pairing, join, extra controller act and wrong-endpoint failures sto
       assert.equal(result.failed.place, world.list[0].place);
       assert.equal(world.calls.filter(([verb]) => verb === 'pair').length, 0);
     }
+  }
+});
+
+test('#9120: refusals and client errors are counted by code; a daemon that does not answer a leave fails the run', async t => {
+  const dir = await inScratch(t);
+  for (const [failure, step, refusals, clientErrors] of [
+    [{ join: 'Bo' }, 'join 2', { 'role-taken': 1 }, {}],
+    [{ cancelled: 'Ada' }, 'join 1', { cancelled: 1 }, {}],
+    [{ leave: 'Cy' }, 'leave 3', {}, { 'daemon-not-answering': 1 }],
+  ]) {
+    const world = fake(deck, { failure });
+    const result = await rehearse({ dir, plan: deck, list: world.list, harness: world.harness });
+    assert.deepEqual([result.ok, result.failed.step, result.refusals, result.clientErrors], [false, step, refusals, clientErrors]);
+    assert.ok(world.closed);
   }
 });
 
