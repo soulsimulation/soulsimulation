@@ -14,7 +14,7 @@
     {"op": "place", "name": "showcase-games-labyrinth", "kind": "eden:labyrinth_board", "in": "int-games-room/hall-table", "at": [0.65, 0.76, 0.0], "title": "Labyrinth board"},
     {"op": "place", "name": "showcase-games-abacus", "kind": "eden:abacus", "in": "int-games-room/hall-table", "at": [1.15, 0.76, 0.0], "title": "Abacus"},
     {"op": "place", "name": "showcase-games-arcade", "kind": "eden:arcade_cabinet", "in": "int-cafe/Cafe", "at": [3.55, 0, 0.25], "yaw": -1.5708, "title": "Arcade cabinet"},
-    {"op": "place", "name": "showcase-games-card-table-pavilion", "kind": "eden:card_table", "in": "eden-hex-pavilion/Pavilion", "at": [-0.15, 0, 0.5], "title": "Card table"},
+    {"op": "place", "name": "showcase-games-card-table-pavilion", "kind": "eden:card_table", "in": "eden-hex-pavilion/Pavilion", "at": [-0.15, 0, 0.5], "title": "Pavilion card table"},
     {"op": "place", "name": "showcase-games-pavilion-bench-1", "kind": "eden:bench", "in": "eden-hex-pavilion/Pavilion", "at": [-2.35, 0, -0.3], "yaw": 1.5708},
     {"op": "place", "name": "showcase-games-pavilion-bench-2", "kind": "eden:bench", "in": "eden-hex-pavilion/Pavilion", "at": [-2.35, 0, 1.3], "yaw": 1.5708},
     {"op": "place", "name": "showcase-games-pavilion-bench-3", "kind": "eden:bench", "in": "eden-hex-pavilion/Pavilion", "at": [2.0, 0, -0.3], "yaw": -1.5708},
