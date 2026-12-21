@@ -34,6 +34,8 @@ struct Ground {
     width: i64,
     fields: BTreeMap<u64, Value>,
     now: Micros,
+    /// The times the way to a point was asked.
+    asked: std::cell::Cell<u32>,
 }
 
 impl Ground {
@@ -51,6 +53,7 @@ impl Ground {
             width: i64::MAX,
             fields: BTreeMap::new(),
             now: 0,
+            asked: Default::default(),
         }
     }
 }
@@ -73,11 +76,14 @@ impl Host for Ground {
     }
     fn ask(&self, q: &Ask) -> Option<Answer> {
         match q {
-            Ask::Toward { to, .. } => Some(Answer::Point(Vec3::new(
-                to.x,
-                0,
-                to.z.clamp(-self.width, self.width),
-            ))),
+            Ask::Toward { to, .. } => {
+                self.asked.set(self.asked.get() + 1);
+                Some(Answer::Point(Vec3::new(
+                    to.x,
+                    0,
+                    to.z.clamp(-self.width, self.width),
+                )))
+            }
             Ask::Near { radius } => Some(Answer::Near(
                 std::iter::once(self.other)
                     .chain(self.second)
@@ -355,4 +361,36 @@ fn a_walker_whose_only_way_is_shut_stands_and_does_not_pace() {
         "before the one in its way: {:?}",
         ground.at
     );
+}
+
+/// #9252: the same way shut, with another body beside it that moves on every tick, so what was tried never stands. A way
+/// is still looked for only once in [`DETOUR_AFTER`] ticks held, not on every tick.
+#[test]
+fn bodies_that_keep_moving_do_not_make_a_walker_search_on_every_tick() {
+    let mut asked = [0; 2];
+    for (n, moves) in [false, true].into_iter().enumerate() {
+        let mut ground = Ground::new(1, x(0), x(4_000_000), Some(560_000));
+        ground.width = 100_000;
+        let mut route = sent(x(20_000_000));
+        for t in 0..600 {
+            if moves {
+                let side = if t % 2 == 0 { 20_000 } else { 0 };
+                ground.second = Some(Near {
+                    id: id(9),
+                    position: Vec3::new(4_600_000 + side, 0, 0),
+                    velocity: Vec3::new(400_000, 0, 0),
+                });
+            }
+            assert_eq!(route.step(&mut ground), Progress::Going);
+            ground.now += TICK;
+        }
+        asked[n] = ground.asked.get();
+    }
+    println!(
+        "asked the way in 600 ticks: all still {}, one moving {}",
+        asked[0], asked[1]
+    );
+    // One a tick for the way itself; a search asks of 24 points beside the body at the most.
+    let most = 600 + 600 / DETOUR_AFTER * 30;
+    assert!(asked[1] <= most, "{} asks, at most {most}", asked[1]);
 }
