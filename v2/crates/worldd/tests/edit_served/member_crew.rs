@@ -9,13 +9,15 @@ use sim::activity::F_MEMBER_WAIT;
 use sim::activity::carry::grips::{GRIPS, Holds};
 use worldd::assembly::in_slot;
 
-/// A plan of one place for `kind`.
-fn site(kind: &str) -> String {
+/// A plan of a place for `kind` and one for `on`, a part that lies on it and that the world has none of: a plan is what
+/// takes both.
+fn site(kind: &str, on: &str) -> String {
     format!(
         r#"{{"format": "souls-entry/1", "kind": "mars:test_site", "owner": "thing",
-        "slots": {{"only": {{"admits": "thing", "kinds": ["{kind}"], "most": 1, "at_mm": [0, 0, 0]}}}},
+        "slots": {{"only": {{"admits": "thing", "kinds": ["{kind}"], "most": 1, "at_mm": [0, 0, 0]}},
+                   "on": {{"admits": "thing", "kinds": ["{on}"], "most": 1, "at_mm": [0, 1900, 1550]}}}},
         "children": {{"build": {{"kind": "mars:carry_activity", "most": 1}}}},
-        "geometry": {{"bounds_mm": [1900, 2030, 300]}}, "motion": {{"how": "fixed"}}, "loose": {{"ever": true}},
+        "geometry": {{"bounds_mm": [1900, 2030, 3100]}}, "motion": {{"how": "fixed"}}, "loose": {{"ever": true}},
         "text": {{"card": "card"}}, "card": {{"text": "card"}}}}"#
     )
 }
@@ -63,9 +65,15 @@ fn said(w: &Seeded, part: Id) -> (Vec<String>, Vec<(String, usize)>) {
     (tracks, holds)
 }
 
-/// `kind` (its entry `text`) lies `from` mm (x, z) from the only place of a plan, turned `yaw`; three join, then a
+/// `kind` (its entry `text`) lies `from` mm (x, z) from its place in a plan, turned `yaw`; three join, then a
 /// fourth.
-fn by_four(tag: &str, kind: &str, file: &str, text: &str, (from, yaw): ((i64, i64), i64)) {
+fn by_four(
+    tag: &str,
+    [kind, on]: [&str; 2],
+    file: &str,
+    text: &str,
+    (from, yaw): ((i64, i64), i64),
+) {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -85,7 +93,7 @@ fn by_four(tag: &str, kind: &str, file: &str, text: &str, (from, yaw): ((i64, i6
     .unwrap();
     std::fs::write(entries.join(file), text).unwrap();
     std::fs::write(entries.join("test_tie.json"), super::two_bays::TIE_6M).unwrap();
-    std::fs::write(entries.join("test_site.json"), site(kind)).unwrap();
+    std::fs::write(entries.join("test_site.json"), site(kind, on)).unwrap();
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
         &d,
@@ -123,7 +131,8 @@ fn by_four(tag: &str, kind: &str, file: &str, text: &str, (from, yaw): ((i64, i6
     }
     pass(&w, Duration::from_secs(4));
     let show = replica::world_model::show;
-    let short = waits_for(&w, build).expect("three wait for a fourth");
+    let short = waits_for(&w, build)
+        .unwrap_or_else(|| panic!("{tag}: three wait for a fourth and the build says nothing"));
     println!("{tag}: three say {short:?}");
     assert_eq!(
         short,
@@ -193,7 +202,7 @@ fn i9142_a_build_carries_and_raises_a_frame_of_four_with_four() {
     assert_ne!(text, shipped, "its points were found");
     by_four(
         "i9142-frame",
-        "mars:rack_upright_6m",
+        ["mars:rack_upright_6m", "mars:test_tie"],
         "rack_upright_6m.json",
         &text,
         ((0, -5760), 90_000),
@@ -229,7 +238,7 @@ fn i9142_a_build_carries_and_raises_a_bent_of_four_with_four() {
     set(&mut e, "state", J::Obj(state));
     by_four(
         "i9142-bent",
-        "mars:timber_bent",
+        ["mars:timber_bent", "mars:timber_rail"],
         "timber_bent.json",
         &e.to_json(),
         ((0, -4000), 90_000),
