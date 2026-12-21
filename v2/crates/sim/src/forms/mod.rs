@@ -4525,13 +4525,13 @@ impl Forms {
                 fr.walked = true;
             }
             // #9248: there, and nothing more to do with its body: the caller sees that it stands apart first.
-            if p == Progress::Done && self.apart && self.runs.get(&run).is_some_and(FormRun::rests)
-            {
+            let there = self.apart && p == Progress::Done;
+            if there && self.runs.get(&run).is_some_and(FormRun::rests) {
                 self.rested.push(run);
                 continue;
             }
             self.wake(w, run, Woke::Walked(p), now);
-            if p == Progress::Done && self.apart && !self.runs.contains_key(&run) {
+            if there && !self.runs.contains_key(&run) {
                 self.walk_ended.push(body);
             }
         }
