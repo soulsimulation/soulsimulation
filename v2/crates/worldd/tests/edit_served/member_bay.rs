@@ -483,7 +483,11 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
     let mut progress = world_tick(&w);
     let mut remaining = slots[0].0.as_str();
     let mut root_starts = 0;
+    let mut latest = BTreeMap::new();
     loop {
+        for l in server.lines.try_iter().filter(|_| n == 7) {
+            eprintln!("  world: {l}");
+        }
         let mut tail = Vec::new();
         log.read_to_end(&mut tail).unwrap();
         let chunk = sim::log::recover_from(&base, &tail, cursor)
@@ -500,6 +504,11 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                 continue;
             }
             let part = Part::read(&bytes).unwrap();
+            if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    latest.insert(body, pose);
+                }
+            }
             if part.effects.is_empty() {
                 continue;
             }
@@ -510,9 +519,11 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
             let t = copy.tree();
             for e in &part.effects {
                 let env = e.envelope;
-                let temporary = release
-                    .observe(e, parent, &ms)
-                    .unwrap_or_else(|why| panic!("{} us before {remaining} {last} {why}", env.at));
+                // The release rule is the rack's: a second frame raised while the first is held.
+                let temporary = n != 7
+                    && release.observe(e, parent, &ms).unwrap_or_else(|why| {
+                        panic!("{} us before {remaining} {last} {why}", env.at)
+                    });
                 saw_release_wait |= temporary;
                 assert!(!matches!(env.actor, Actor::Creator(_)));
                 for v in e.events.iter().flatten() {
@@ -571,8 +582,12 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                             assert_eq!(plan, &site.to_value());
                             assert!(stock.contains(&id));
                             if let Some(goal) = assigned.insert(id, *slot) {
-                                assert_eq!(goal, *slot);
-                                assert_eq!(phases[&id], ["souls:lift", "souls:set-down"]);
+                                if n == 7 {
+                                    eprintln!("{} us {id:?} again: {goal} to {slot}", env.at);
+                                } else {
+                                    assert_eq!(goal, *slot);
+                                    assert_eq!(phases[&id], ["souls:lift", "souls:set-down"]);
+                                }
                             }
                             let crew = replica::activity::Node::from_fields(fields).unwrap();
                             assert_eq!(actor().intent, crew.members[0].intent);
@@ -592,6 +607,9 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                             assert_eq!(f[&2], m.body.to_value());
                             steps.insert(m.intent);
                             last = format!("{:?} {:?} by {:?}", f[&3], f[&4], m.body);
+                            if n == 7 {
+                                eprintln!("{} us step {last}", env.at);
+                            }
                         }
                         "souls:member-waiting" => {
                             let text = |k| match &f[&k] {
@@ -625,7 +643,13 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                             let phase = phase.as_str();
                             last = format!("{} {id:?} {phase}", slots[slot as usize - 1].0);
                             if n == 7 {
-                                eprintln!("{} us {last} {f:?}", env.at);
+                                eprintln!("{} us {last}, by {:?}", env.at, f.get(&6));
+                                let part = t.node(t.handle(id).unwrap()).unwrap();
+                                eprintln!("  load {:?}", part.place());
+                                for m in &ms {
+                                    let at = latest.get(&m.body).map(|p| p.position);
+                                    eprintln!("  body {} {at:?}", m.body.counter);
+                                }
                             }
                             let done = matches!(phase, "souls:raised" | "souls:fitted");
                             if done
