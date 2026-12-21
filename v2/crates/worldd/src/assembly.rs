@@ -4191,12 +4191,34 @@ impl Assembly {
                         w
                     }
                     Err(why) => {
+                        let whence = || fed_from(&*tree, end, from.0.y, feed);
                         // A straight set-in admitted from nearby keeps its own answer, as before the feed (the client
                         // carries the crew there and asks again): the feed's is for a part with no such place.
-                        if matches!(r.name, "part.grip-out-of-reach" | "part.out-of-reach")
-                            && let Some(p) =
-                                look(&*tree, &|p| (feed.clear)(&*tree, from, (p, from.1)).is_ok())?
-                        {
+                        let near = match r.name {
+                            "part.grip-out-of-reach" | "part.out-of-reach" => {
+                                let clear = |p| (feed.clear)(&*tree, from, (p, from.1)).is_ok();
+                                match look(&*tree, &clear) {
+                                    Ok(p) => p,
+                                    // #9239: a build's crew too far off for any feed does not stand and wait for a
+                                    // long search: with a place to feed it from it goes there, and its put is judged
+                                    // anew where it arrives. The search is needed no more.
+                                    Err(_)
+                                        if on_plan(from.0, end.0) > i128::from(feed.most)
+                                            && crate::engine::steps::member_parent(
+                                                tree, activity,
+                                            )
+                                            .is_some()
+                                            && whence().is_some() =>
+                                    {
+                                        self.searches.remove(&activity);
+                                        None
+                                    }
+                                    Err(goes_on) => return Err(goes_on),
+                                }
+                            }
+                            _ => None,
+                        };
+                        if let Some(p) = near {
                             admit(p);
                             r.detail = format!(
                                 "{}; {ADMITTED_AT} x={} z={} mm",
@@ -4207,7 +4229,7 @@ impl Assembly {
                             return Err(r);
                         }
                         // Where it would work comes first: a refusal's detail is cut short where it is long.
-                        let whence = match fed_from(&*tree, end, from.0.y, feed) {
+                        let whence = match whence() {
                             Some((p, front)) => {
                                 if let (Some(slot), Some(members)) = (slot, acts.members(activity))
                                     && crate::engine::steps::member_parent(tree, activity).is_some()
