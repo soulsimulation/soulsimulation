@@ -11,6 +11,7 @@ mod common;
 use common::{arrived, dist, humanoid, id, walk};
 use import_eden::{F_DEF, F_LEVEL, FLOOR};
 use replica::encode::Value;
+use replica::host::{F_GIVES_WAY, F_SHOULDER};
 use replica::ids::Id;
 use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Quat, Vec3};
@@ -60,7 +61,15 @@ fn meetings(
     close: &AtomicUsize,
 ) -> Vec<String> {
     let mut out = Vec::new();
+    // One meeting alone, its two bodies printed as they go: MEET="cliff-house-7 Medium 0".
+    let alone = std::env::var("MEET").ok();
     for (n, start) in STARTS.into_iter().enumerate() {
+        if alone
+            .as_ref()
+            .is_some_and(|m| *m != format!("{what} {size:?} {start}"))
+        {
+            continue;
+        }
         let im = import_eden::load(text).expect("Eden loads");
         let ids: Vec<Id> = im.nodes.values().copied().collect();
         let (mut t, _) = common::town_of(im, b"souls/stair-meeting/1");
@@ -135,6 +144,31 @@ fn meetings(
             // Across the storeys each stands in its own floor's frame, at its own height: only the same floor counts, or a
             // body on the stair near one on a floor, in the building's frame, which both floors share.
             let (p, q) = (a.position, b.position);
+            if alone.is_some() && ticks % 5 == 0 {
+                let of = |k: Id, f: u64| r.fields.get(&k).is_some_and(|m| m.contains_key(&f));
+                let show = |k: Id, p: Vec3, n: Id| {
+                    format!(
+                        "({}, {}, {}) floor {:?}{}{}{}",
+                        p.x / 1000,
+                        p.y / 1000,
+                        p.z / 1000,
+                        floors.values().position(|f| *f == n),
+                        if r.controller.carried(k) {
+                            " carried"
+                        } else {
+                            ""
+                        },
+                        if of(k, F_GIVES_WAY) { " gives way" } else { "" },
+                        if of(k, F_SHOULDER) { " shoulder" } else { "" }
+                    )
+                };
+                println!(
+                    "{ticks}: up {}; down {}; {} mm",
+                    show(up.id, p, a.frame.node),
+                    show(down.id, q, b.frame.node),
+                    dist(Vec3::new(p.x, 0, p.z), Vec3::new(q.x, 0, q.z)) / 1000
+                );
+            }
             if (p.y - q.y).abs() < 1_500_000 {
                 let apart = dist(Vec3::new(p.x, 0, p.z), Vec3::new(q.x, 0, q.z));
                 if apart < met {
@@ -172,6 +206,14 @@ fn i8772_two_bodies_meet_on_a_cottages_stair() {
     let text = std::fs::read_to_string(path).expect("export Eden's facts first");
     let jobs: Vec<_> = (COTTAGES.iter())
         .flat_map(|&c| [Size::Standard, Size::Medium].map(|s| (c, s)))
+        .collect();
+    let alone = std::env::var("MEET").ok();
+    let jobs: Vec<_> = (jobs.into_iter())
+        .filter(|(c, s)| {
+            alone
+                .as_ref()
+                .is_none_or(|m| m.starts_with(&format!("{} {s:?} ", c.0)))
+        })
         .collect();
     let (next, close) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let out: Vec<String> = std::thread::scope(|scope| {
