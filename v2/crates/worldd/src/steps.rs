@@ -853,7 +853,7 @@ impl Engine {
             && old.ground == ground
             && present(old.join)
         {
-            if matches!(self.build_waits.get(&parent), Some(BuildWait::Off { join, body, node, at })
+            if matches!(self.build_waits.get(&parent), Some(BuildWait::Off { join, body, node, at, .. })
                 if (*join, *body, *node, *at) == (old.join, old.body, old.ground, old.point))
             {
                 let key = (old.join, old.ground, old.point);

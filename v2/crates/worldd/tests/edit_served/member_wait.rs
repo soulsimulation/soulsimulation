@@ -9,6 +9,7 @@ use super::member_unloaded::flat;
 use super::*;
 use replica::effects::{Body, Change, read_id};
 use sim::activity::F_MEMBER_WAIT;
+use sim::activity::carry::Load;
 use worldd::assembly::in_slot;
 
 /// A thing nobody carries stands beside the way of the carrier who walks the part in. The feed finds no ground for that
@@ -1397,18 +1398,17 @@ struct Building {
     _server: Served,
     site: Id,
     parent: Id,
-    /// The loose parts, by the label of the place each was staged for.
-    stock: BTreeMap<String, Id>,
     /// The Soul who opened the build and is no member of it.
     opener: Hand,
     _crew: [Hand; 4],
 }
 
 /// The plan `file` staged with its parts, its entries changed first by `change`, the four in `preset`'s body when one
-/// is given. `before`: what the opener does before anybody joins.
+/// is given. `before`: what the opener does before anybody joins, with the loose parts by the label of the place each was
+/// staged for.
 fn building(
     tag: &str,
-    (file, slots): (&str, &[(String, J)]),
+    (file, slots): (&str, &[(String, json::Value)]),
     change: impl FnOnce(&Path),
     preset: Option<&str>,
     before: impl FnOnce(&Seeded, &BTreeMap<String, Id>, &mut Hand),
@@ -1491,7 +1491,6 @@ fn building(
         _server: server,
         site,
         parent,
-        stock,
         opener,
         _crew: crew,
     }
@@ -1523,7 +1522,7 @@ pub(super) fn station_kept(
             let load = Load::of(
                 &seeded_entries(w)
                     .into_iter()
-                    .find(|(k, _)| k == plain(n.kind().as_str()))
+                    .find(|(k, _)| k == n.kind().as_str().split('@').next().unwrap())
                     .unwrap()
                     .1,
             )
