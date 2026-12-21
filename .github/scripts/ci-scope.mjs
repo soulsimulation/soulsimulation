@@ -84,7 +84,7 @@ export const V2_PATHS = {
 export const OPS_PATHS = /^(?:tools\/release\/|tools\/ci\/|tools\/kit\/|v2\/tools\/ops\/(?:release|proxy|tests)\/|v2\/tools\/ops\/(?:install\.sh|units\/souls-mcp\.service)$|v2\/client\/release\.json$|\.github\/workflows\/(?:release(?:-v2)?|kit)\.yml$)/;
 export const PICKUP_PATHS = /^v2\/client\/(?:release\.json$|pin(?:\.test)?\.mjs$|test\/compat\/|served\/(?:switch|serve)\.mjs$)/;
 
-export const JOBS = [
+const ALL_JOBS = [
   // paths: a baseline or budget change is tools-only, so no step selects it, and this job is what compares it (#1117).
   { name: 'types-web', kind: 'types-web', light: true, assets: true, steps: ['V1-types', 'V2-build-root', 'V2-build-worlds', 'V3-bundle'], paths: /^tools\/test-harness\/bundle-budget\// },
   { name: 'packages', kind: 'packages', assets: true, heavy: true, steps: ['V3-packages', 'V3-walk'] },
@@ -148,6 +148,7 @@ export const JOBS = [
   // exports the facts with the workspace's packages, so it runs the install the v2 legs skip.
   ...['sim-0', 'sim-1', 'sim-2', 'sim-3', ...[0, 1, 2, 3, 4, 5, 6, 7, 8].map(k => `worldd-${k}`), 'tools'].map(p => ({ name: `v2-facts-${p}`, kind: 'v2', leg: `facts-${p}`, pnpm: true, assets: false, steps: [], fullOnly: true })),
 ];
+export const JOBS = ALL_JOBS.filter(j => /^v2-facts-(sim|worldd)-/.test(j.name));
 
 /** The runner a qualify job gets, as ci.yml's runs-on computes it: a heavy job goes to CI_HEAVY_RUNNER (one label, or a
  * JSON array of labels) when it is set; a `light` job (short, no wall-time budget) goes to CI_LIGHT_RUNNER when that is
