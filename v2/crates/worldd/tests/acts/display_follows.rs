@@ -596,7 +596,11 @@ fn i9129_the_speaker_prepares_a_deck_and_turns_its_slides_and_the_last_says_so()
         count(LEFT)
     );
     assert_eq!(many, Err("out-of-range".into()), "a deck holds ten slides");
-    assert_eq!(count(LEFT), Some(Value::Uint(1)), "the refusal changed nothing");
+    assert_eq!(
+        count(LEFT),
+        Some(Value::Uint(1)),
+        "the refusal changed nothing"
+    );
 
     // Prepared again, the first slide has none before it; cleared, the count goes with the words.
     speaker
