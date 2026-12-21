@@ -177,9 +177,9 @@ async fn taken_place(tag: &str, beside: i64) {
 
 /// #8776: a body in the way of the load, and of neither carrier. The front walks 0.2 m and turns the crew a quarter, so
 /// the back carrier swings round it; a third Soul stands by the front, inside that turn, 0.9 m from the back carrier's
-/// straight way. The beam comes to it, so the crew's step is refused and the back carrier stops half way round. Its
-/// follow ends `souls:no-way`. When that Soul has walked away the back carrier goes on to its place and the turn is
-/// finished, with no command from anyone.
+/// straight way. The beam comes to it, so the crew's step is refused and the back carrier stops part way round. Its
+/// follow ends by name: `souls:no-way`, or `souls:follow-lost-place` when its place has swung too far ahead. When that
+/// Soul has walked away the back carrier goes on to its place and the turn is finished, with no command from anyone.
 #[tokio::test(flavor = "multi_thread")]
 async fn i8776_a_body_in_the_loads_way_keeps_a_carrier_waiting_until_it_goes() {
     let d = scratch("c8776s");
@@ -200,6 +200,13 @@ async fn i8776_a_body_in_the_loads_way_keeps_a_carrier_waiting_until_it_goes() {
         .await
         .expect("lifted");
     let (fb, bb) = (body_of(&dir, souls[0]), body_of(&dir, souls[1]));
+    // Clear of the beams lying beside it, so nothing but the third Soul is in the turn.
+    let [_, front] = Load::of(&entry).unwrap().places();
+    let away = Vec3::new(beam_at().x + 6 * M, 0, beam_at().z);
+    a.act("eden:walk", ground, point(spot(away, front, true)))
+        .await
+        .expect("the front walks to the open ground");
+    still(&dir, &[fb, bb]).await;
     let lifted = stood(&dir);
     let span = gap(lifted[&fb], lifted[&bb]);
     let goal = Vec3::new(lifted[&fb].x + M / 5, 0, lifted[&fb].z);
@@ -219,9 +226,10 @@ async fn i8776_a_body_in_the_loads_way_keeps_a_carrier_waiting_until_it_goes() {
         .await
         .expect("the front walks to its goal");
     let t0 = Instant::now();
+    let unreached = [skills::close::NO_WAY, skills::close::LOST_PLACE];
     while !follow_ends(&dir, bb)
         .iter()
-        .any(|e| e.1 == skills::close::NO_WAY)
+        .any(|e| unreached.contains(&e.1.as_str()))
     {
         let now = stood(&dir);
         assert!(
@@ -235,6 +243,7 @@ async fn i8776_a_body_in_the_loads_way_keeps_a_carrier_waiting_until_it_goes() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     let ends = follow_ends(&dir, bb).len();
+    println!("#8776: the load's way: {:?}", follow_ends(&dir, bb));
     let then = stood(&dir);
     // Twice the triangle's area over its base: how far the third Soul is from the back carrier's straight way.
     let (p, q) = (then[&bb], place);

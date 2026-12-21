@@ -1695,7 +1695,8 @@ fn test_step() -> Micros {
 /// turn, at the turn's end).
 type CarryFollow = (Id, engine::Led, bool, [i64; 2], [i64; 2]);
 
-/// #8776: a carrier whose follow ended `souls:no-way`, its crew's front (`front`) standing: it stands and holds.
+/// #8776: a carrier whose follow ended short of its place (`souls:no-way`, or `souls:follow-lost-place` in a turn), its
+/// crew's front (`front`) standing: it stands and holds.
 /// `place`: the place that follow led to, from the front on the plan. `held`: a body has stood in its way there, or in
 /// the load's, since.
 /// Once none does it is given that place again, once; it waits again if that follow ends the same way.
@@ -9683,7 +9684,13 @@ impl Clock {
         self.carry_follows
             .retain(|&(a, f), (order, led, .., place)| {
                 let open = b.orders.open(f).is_some_and(|o| o.intent == *order);
-                if !open && b.orders.ended(f) == Some((*order, skills::close::NO_WAY)) {
+                // Stopped early in a turn, its place has swung further from it than a follower keeps up with.
+                let unreached = [skills::close::NO_WAY, skills::close::LOST_PLACE];
+                if !open
+                    && unreached
+                        .iter()
+                        .any(|&n| b.orders.ended(f) == Some((*order, n)))
+                {
                     let (front, place) = (led.front, *place);
                     let wait = CarryWait {
                         front,
