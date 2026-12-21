@@ -248,7 +248,7 @@ fn play_three(){
 
     let photograph=|pose: &str| {
         let ok=Command::new("node").arg("tools/playtest/chess.browser.mjs")
-            .current_dir(repo).env("SCENES",&dir).env("STILL",pose).status().unwrap().success();
+            .current_dir(&repo).env("SCENES",&dir).env("STILL",pose).status().unwrap().success();
         println!("Shot {pose} {ok}");
         ok
     };
