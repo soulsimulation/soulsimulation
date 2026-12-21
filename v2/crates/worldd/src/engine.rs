@@ -5535,7 +5535,7 @@ impl Engine {
                 } else {
                     // #6502, temporary: the farthest hand from its feet over the whole carry, and how far the crew has
                     // drifted from its places at the lift; said each time either grows by 10 mm.
-                    if let Some(node) = carry.track.last().map(|(_, p, q)| (*p, *q)) {
+                    if let Ok(node) = carry.node_at(f, k) {
                         let all: Vec<Id> = carriers.clone().unwrap_or_default();
                         let far = turning::reach_at_start(tr, c, *activity, node, &all)
                             .unwrap_or(-1)

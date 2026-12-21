@@ -187,8 +187,8 @@ pub(super) fn reach_at_start(
     let mut most = None;
     for h in holds.holds.iter().filter(|h| members.contains(&h.body)) {
         let feet = c.body(h.body)?.pose.position;
-        for hand in &h.hands {
-            let o = load.orientation.rotate(*hand).ok()?;
+        for hand in [h.middle()] {
+            let o = load.orientation.rotate(hand).ok()?;
             let o = Vec3::new(
                 load.position.x + o.x,
                 load.position.y + o.y,
@@ -562,11 +562,11 @@ impl Engine {
             .track
             .last()
             .and_then(|(_, p, q)| reach_at_start(tree, c, activity, (*p, *q), &members));
-        eprintln!(
-            "worldd: HAND turn {} {}",
+        hand_log(&format!(
+            "turn {} hand {}",
             show(activity),
             reach.unwrap_or(-1) / 1000
-        );
+        ));
         eprintln!(
             "worldd: {} turns {} degrees in {ticks} ticks; farthest hand from its feet at the start {}",
             show(activity),
