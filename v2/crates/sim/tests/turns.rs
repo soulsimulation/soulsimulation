@@ -1804,8 +1804,8 @@ fn i9112_nobody_is_left_on_a_stair_by_one_beside_it() {
 }
 
 /// #9252: one held on the stair by a body beside its line (#9112) stands where it is held, and one who is asked to step
-/// aside there never comes nearer to it than two radii and slack, nor than it stood: from places all round the held
-/// one, for walkers from every side.
+/// aside there comes to stand both radii from it at least, and passes it no nearer than the walk's room: from places
+/// all round the held one, for walkers from every side.
 #[test]
 fn i9252_a_step_aside_keeps_its_room_from_one_held_on_a_stair() {
     let (t0, nodes) = town();
@@ -1846,7 +1846,7 @@ fn i9252_a_step_aside_keeps_its_room_from_one_held_on_a_stair() {
         ][k as usize];
         Vec3::new(p.x + d * c / 1000, p.y, p.z + d * sn / 1000)
     };
-    let (mut stepped, mut nearest) = (0, (i64::MAX, 0, 0));
+    let (mut stepped, mut nearest, mut stands) = (0, i64::MAX, i64::MAX);
     for at in 0..8 {
         for side in 0..8 {
             let (mut t, _) = town();
@@ -1880,9 +1880,10 @@ fn i9252_a_step_aside_keeps_its_room_from_one_held_on_a_stair() {
                 .expect("one who comes by");
             let past = Vec3::new(2 * p.x - coming.x, p.y, 2 * p.z - coming.z);
             let moved = ladder.make_way_for(&mut c, &t, walker, (coming, past));
-            if moved.iter().any(|m| m.0 == still) {
-                stepped += 1;
+            if !moved.iter().any(|m| m.0 == still) {
+                continue;
             }
+            stepped += 1;
             for _ in 0..40 {
                 c.in_place = [beside].into();
                 ladder.step(&mut c, &mut t).expect("a step");
@@ -1892,13 +1893,24 @@ fn i9252_a_step_aside_keeps_its_room_from_one_held_on_a_stair() {
                 let of = |who: Id| c.controller.body(who).unwrap().pose.position;
                 let (a, b) = (of(crosser), of(still));
                 let gap = dist(Vec3::new(a.x, b.y, a.z), b);
-                if gap < nearest.0 {
-                    nearest = (gap, at, side);
+                nearest = nearest.min(gap);
+                if !ladder.stepping_aside(still) {
+                    stands = stands.min(gap);
+                    break;
                 }
             }
         }
     }
-    println!("#9252: {stepped} steps aside; the nearest to the one held: {nearest:?} um");
+    println!(
+        "#9252: {stepped} steps aside; the nearest one passes the one held: {} mm, and comes to stand: {} mm",
+        nearest / 1000,
+        stands / 1000
+    );
     assert!(stepped >= 8, "{stepped} steps aside");
-    assert!(nearest.0 >= APART - 1_000, "{nearest:?}");
+    assert!(nearest >= APART - 1_000, "{nearest}");
+    let both = 2 * sim::ground::HUMAN_RADIUS * 1000;
+    assert!(
+        stands >= both - 1_000,
+        "one asked aside stands {stands} um from one held on the stair"
+    );
 }
