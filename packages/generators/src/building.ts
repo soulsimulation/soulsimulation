@@ -7,7 +7,7 @@
 // draws the same layout via `buildingGen.layout`.
 import { n, s, b, segmentColliders, rectPoly } from './geom.ts';
 import type { Baked, BakedSlot, Generator, LocalOBB, Opening, Room, Slot, Surface, Vec2, Link } from './types.ts';
-import { autoPlan, explicitPlan, stairClearOf, SLAB, FLOOR0 } from './building-plan.ts';
+import { autoPlan, explicitPlan, stairClearOf, stairFootOf, SLAB, FLOOR0 } from './building-plan.ts';
 import { realize, architectureChecks, type Layout, type Checks } from './building-layout.ts';
 
 export const BUILDING_STYLES = ['cottage', 'townhouse', 'hall', 'barn', 'tower', 'pavilion', 'greenhouse', 'shed', 'shop', 'chapel'] as const;
@@ -80,7 +80,7 @@ export function buildingLayout(params: Record<string, unknown>, args: Record<str
   const W = turned ? d : w, D = turned ? w : d;
   const common = { W, D, t, fh, floors, balcony: b(params.balcony, false), porch: n(params.porch, 0), density: n(params.windows, 0.6) };
   const usePlan = !!params.plan && typeof params.plan === 'object' && Array.isArray((params.plan as { floors?: unknown }).floors);
-  const plan = usePlan ? explicitPlan(params.plan, { ...common, W: w, D: d }) : autoPlan({ ...common, style }, args);
+  const plan = usePlan ? explicitPlan(params.plan, { ...common, W: w, D: d }, stairFootOf(args)) : autoPlan({ ...common, style }, args);
   // a bare doorway (leaf: false) only where the def revision opts in (core/hall@2, #2282); older revisions draw every leaf
   if (!args.bareDoors) for (const e of plan.ext) delete e.leaf;
   // #2434 (doorThings 2): every doorway takes a real door, so inside doorways are made as wide as an outside one
