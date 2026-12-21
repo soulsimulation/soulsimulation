@@ -789,6 +789,11 @@ fn check_handoff(
             let part = Part::read(&bytes).unwrap();
             if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
                 for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    // The raise begins while its frame is still held above the ground: nobody climbs beside it.
+                    if members.iter().any(|m| m.body == id) {
+                        let stood = poses.get(&id).map_or(pose.position.y, |p: &Vec3| p.y);
+                        assert_eq!(pose.position.y, stood, "{} leaves the ground", show(id));
+                    }
                     poses.insert(id, pose.position);
                 }
             }
