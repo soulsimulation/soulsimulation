@@ -339,6 +339,13 @@ fn out_of_arm(t: &Tree, crew: Id, bodies: &[Id], feet: &[Vec3]) -> Vec<Short> {
         let past = arms::Reach::new(holder, at(hold.middle())).beyond(hands);
         if past > 0 {
             let mm = |p: Vec3| [p.x, p.y, p.z].map(|v| v / 1000);
+            // TRIAL ONLY: the part's own axes on the ground, from its middle to the feet.
+            let (o, ax, az) = (at(Vec3::ZERO), at(Vec3::new(1_000_000, 0, 0)), at(Vec3::new(0, 0, 1_000_000)));
+            let to = |e: Vec3| {
+                let (dx, dz) = (i128::from(e.x - o.x), i128::from(e.z - o.z));
+                (dx * i128::from(feet[k].x - o.x) + dz * i128::from(feet[k].z - o.z)) / 1_000_000_000
+            };
+            eprintln!("SHEET {} S{k} past {} own hands {:?} by rule {:?} feet in part {} {} high {}", h.phase, past / 1000, hold.hands.map(mm), hold.by_rule().map(mm), to(ax), to(az), o.y / 1000);
             let off = hands.map(|p| mm(p.minus(feet[k]).expect("near")));
             out.push((
                 h.phase.clone(),
