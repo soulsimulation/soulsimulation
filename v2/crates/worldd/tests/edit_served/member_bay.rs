@@ -756,7 +756,13 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                     .unwrap()
             };
             let (a, b) = (at(*id, own), at(placed[&to], its));
-            assert_eq!(a.y, b.y, "{} to {}", slots[*k as usize - 1].0, field(j, "to"));
+            assert_eq!(
+                a.y,
+                b.y,
+                "{} to {}",
+                slots[*k as usize - 1].0,
+                field(j, "to")
+            );
             if n == 13 {
                 assert_eq!(a, b, "{} to {}", slots[*k as usize - 1].0, field(j, "to"));
                 // µm between the two materials, as the world holds them.
@@ -771,7 +777,13 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                     .iter()
                     .flat_map(|p| boxes(placed[&to]).into_iter().map(move |q| apart(p, &q)))
                     .min();
-                assert_eq!(gap, Some(0), "{} to {}", slots[*k as usize - 1].0, field(j, "to"));
+                assert_eq!(
+                    gap,
+                    Some(0),
+                    "{} to {}",
+                    slots[*k as usize - 1].0,
+                    field(j, "to")
+                );
                 met += 1;
             }
         }
