@@ -5316,10 +5316,6 @@ impl Engine {
             }
         }
         let c = &mut b.runner.controller;
-        let mut act = |e: &mut Self, verb, params| {
-            let a = at_member(&m, crew, verb, params);
-            e.act(tree, c, &mut b.slots, &b.town, &a, now)
-        };
         let carry = self.carries.get(&crew).ok_or_else(stale)?;
         let (center, turn) = carry.node_at(front, back)?;
         let load = &carry.load;
