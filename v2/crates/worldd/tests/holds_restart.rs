@@ -152,6 +152,7 @@ fn world_with(
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })
     .expect("the place");
     let holds = HOLDS.iter().map(|h| Vec3::new(h[0], h[1], h[2])).collect();

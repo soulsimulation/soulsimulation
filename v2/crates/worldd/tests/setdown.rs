@@ -585,6 +585,7 @@ fn bodies_on(
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     Ok(b)
 }
@@ -2478,6 +2479,7 @@ mod makes {
                 floor: ground(),
                 more: Vec::new(),
                 turns: Vec::new(),
+                yaw: 0,
             };
             let entry = entries.get("test:rack").unwrap();
             let one = BTreeMap::from([(1, place)]);
@@ -2573,6 +2575,7 @@ mod makes {
             floor: ground(),
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         };
         let entry = entries.get("test:rack").unwrap();
         let one = BTreeMap::from([(1, place)]);
@@ -3359,6 +3362,7 @@ fn raced(
             floor: on,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })?;
         Ok(b)
     }));

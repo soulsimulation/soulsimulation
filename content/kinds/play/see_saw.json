@@ -18,7 +18,7 @@
   },
   "slots": {
     "end_1": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 530, -1600], "stand": "by_end_1" },
-    "end_2": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 530, 1600], "stand": "by_end_2" }
+    "end_2": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 530, 1600], "yaw_mdeg": 180000, "stand": "by_end_2" }
   },
   "geometry": { "bounds_mm": [500, 895, 3560] },
   "forms": {

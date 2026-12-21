@@ -239,6 +239,7 @@ fn bodies_with(furniture: &Part, questions: bool) -> Result<Bodies, replica::eff
                 floor: ground,
                 more: Vec::new(),
                 turns: Vec::new(),
+                yaw: 0,
             })?;
         }
     }

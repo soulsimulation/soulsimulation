@@ -4179,6 +4179,8 @@ mod live_cut_off;
 mod live_ground;
 #[path = "edit_served/member_bay.rs"]
 mod member_bay;
+#[path = "edit_served/member_crew.rs"]
+mod member_crew;
 #[path = "edit_served/member_frame.rs"]
 mod member_frame;
 #[path = "edit_served/member_join.rs"]
@@ -5907,7 +5909,7 @@ async fn b20_a_running_world_refuses_a_part_left_hanging() {
     println!("{joined}");
     assert_eq!(
         joined,
-        "joined parts: bays [mars:deck_bay, mars:deck_row_2, mars:deck_row_3, mars:deck_single, mars:rack_bay], standing [mars:rack_upright, mars:rack_upright_12ft], \
+        "joined parts: bays [mars:deck_bay, mars:deck_row_2, mars:deck_row_2_storey_2, mars:deck_row_3, mars:deck_single, mars:rack_bay], standing [mars:rack_upright, mars:rack_upright_12ft, mars:rack_upright_6m], \
          bearing [mars:deck_beam, mars:plywood_sheet, mars:rack_beam, mars:stair_flight, mars:two_by_four]"
     );
     s.line("listening ", 120);
@@ -8808,7 +8810,7 @@ impl StandCrew {
 /// #5441 E311.5 (the strangers' stop, PR #5494): a crew of two takes a frame from its stand, the front east of it and
 /// the back west of it, past the stand's end, with no step out of the frame's plane ([`frame_legs`]' `FRAME_OUT`).
 /// The front's crew walk goes 3 m straight east along the frame's line: the back's way to its place is shut by a post
-/// and frame B's column in the stand, so it is held. Half a metre off its place the walk stops, refused
+/// and frame B's column in the stand, so it is held. [`worldd::engine::HELD_UP`] off its place the walk stops, refused
 /// `souls:crew-held-up` naming the back and the stand or the post, and the crew keeps holding the frame (before,
 /// the front walked on and 1 m over its span the carry broke off `souls:carriers-apart`, the frame set down). The front
 /// then walks the crew a metre square to the frame on its outer side and 3 m east: both done, the frame held, the
@@ -8895,7 +8897,7 @@ fn a_crew_held_up_by_a_post_and_a_column_keeps_holding_and_goes_on_from_a_step_a
 }
 
 /// #5441: the same crew held up by the post and frame B's column, its front's walk sent again and again: each walk is held up
-/// [`worldd::engine::HELD_SLACK`] further off than the last began, so a few walks on the back is 1 m off its span and
+/// [`worldd::engine::HELD_SLACK`] further off than the last began, so a few walks on the back is `carry::STRETCH` off its span and
 /// the carry breaks off `souls:carriers-apart` (the backstop), the frame set down. The refusal names the back, how far
 /// off its place, the stand or the post in its way, where the frame was set down and the next step; the
 /// `souls:carry-set-down` says the back (field 4), how far (5) and the stand or the post (6).
@@ -8969,7 +8971,110 @@ fn a_crew_pushed_on_past_a_hold_up_breaks_off_naming_the_back_and_the_stand_or_t
         "field 6 names the stand or the post: {:?}",
         downs[0]
     );
-    assert!(over > 1_000_000, "over 1 m off its span: {over} µm");
+    let most = sim::activity::carry::STRETCH;
+    assert!(
+        i64::try_from(over).unwrap() > most,
+        "over {most} µm off its span: {over} µm"
+    );
+}
+
+/// #6502: the same crew held up again and again, still holding the frame: once a carrier stands beyond the one reach
+/// (`carry::GRIP_REACH`) from its hold, a turn is refused `part.grip-out-of-reach` before anything moves. Its `next`,
+/// sent word for word, brings the crew back in reach: set the frame down, the carrier named walks to the point told,
+/// take the frame again. The same turn is then refused for the post beside the back alone, and begins on open ground.
+#[test]
+fn a_turn_with_a_carrier_out_of_reach_is_refused_and_its_next_brings_it_in_reach() {
+    use sim::activity::carry::{GRIP_REACH, STRETCH};
+    let (mut c, _) = stand_crew_held("e6502", 2, None);
+    let span = apart_mm(body_at(&c.w, c.fb), body_at(&c.w, c.bb)) * 1000;
+    let turn = BTreeMap::from([(3, Value::Array(vec![int(984_808), int(0), int(173_648)]))]);
+    let mut refused = None;
+    for _ in 0..6 {
+        let f = body_at(&c.w, c.fb);
+        let (end, _) = c.led(v3(f.x + 3 * M, 0, f.z), span);
+        assert_eq!(end.reason, "souls:crew-held-up", "SETUP: {end:?}");
+        pass(&c.w, Duration::from_secs(1));
+        let feet = [c.fb, c.bb].map(|b| body_at(&c.w, b));
+        let drift = apart_mm(feet[0], feet[1]) * 1000 - span;
+        assert!(
+            drift < STRETCH,
+            "SETUP: the crew still holds it: {drift} um"
+        );
+        c.hands[1].send("carry:turn", c.crew, turn.clone());
+        let got = socket_end(&mut c.hands[1].s);
+        println!("drifted {} mm, the turn: {got:?}", drift / 1000);
+        pass(&c.w, Duration::from_secs(1));
+        assert_eq!([c.fb, c.bb].map(|b| body_at(&c.w, b)), feet, "nobody moved");
+        assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew), "still held");
+        // Within reach it is refused for the post beside the back, and the crew is walked on.
+        if got.reason == "carry-turn-blocked" {
+            continue;
+        }
+        refused = Some(got);
+        break;
+    }
+    let got = refused.expect("SETUP: the crew drifts far apart");
+    assert_eq!((got.kind, &*got.reason), (2, "part.grip-out-of-reach"));
+    let show = replica::world_model::show;
+    let (said, next) = got.detail.split_once("; next: ").expect("a next");
+    let off = said
+        .split_once(" stands ")
+        .and_then(|(_, r)| r.split_once(" mm from its grip"))
+        .and_then(|(mm, _)| mm.parse::<i64>().ok())
+        .unwrap_or_else(|| panic!("how far: {said}"));
+    assert!(off * 1000 > GRIP_REACH, "{said}");
+    let who = [c.fb, c.bb]
+        .iter()
+        .position(|b| said.starts_with(&show(*b)))
+        .unwrap_or_else(|| panic!("a carrier is named: {said}"));
+    let body = show([c.fb, c.bb][who]);
+    let to = next
+        .strip_prefix(&format!(
+            "carry set-down {}, then {body} walk to ",
+            show(c.crew)
+        ))
+        .and_then(|r| {
+            r.strip_suffix(&format!(
+                ", then part take {} {}, then the same turn",
+                show(c.crew),
+                show(c.fa)
+            ))
+        })
+        .and_then(|p| p.split_once(','))
+        .map(|(x, z)| [x, z].map(|v| (v.parse::<f64>().unwrap() * 1e6).round() as i64))
+        .unwrap_or_else(|| panic!("the next's commands: {next}"));
+    c.hands[0].send("carry:set-down", c.crew, BTreeMap::new());
+    let got = socket_end(&mut c.hands[0].s);
+    assert_eq!(got.kind, 1, "set down: {got:?}");
+    pass(&c.w, Duration::from_secs(2));
+    c.hands[who].walk_to(c.g, v3(to[0], 0, to[1]));
+    let got = socket_end(&mut c.hands[who].s);
+    assert_eq!(got.kind, 1, "the carrier named walks there: {got:?}");
+    c.hands[0].send("part:take", c.crew, BTreeMap::from([(1, c.fa.to_value())]));
+    let got = socket_end(&mut c.hands[0].s);
+    assert_eq!(got.kind, 1, "taken again: {got:?}");
+    pass(&c.w, Duration::from_secs(3));
+    c.hands[1].send("carry:turn", c.crew, turn.clone());
+    let got = socket_end(&mut c.hands[1].s);
+    println!("the same turn, the frame taken again: {got:?}");
+    // In reach. The back still stands against the post, which this turn's own check names, with where to turn it.
+    assert_eq!(got.reason, "carry-turn-blocked", "{got:?}");
+    let open = "next: carry it to open level ground, then turn it";
+    assert!(got.detail.ends_with(open), "{got:?}");
+    let f = body_at(&c.w, c.fb);
+    let span = apart_mm(f, body_at(&c.w, c.bb)) * 1000;
+    let (end, _) = c.led(v3(f.x, 0, f.z - 3 * M), span);
+    assert_eq!(end.kind, 1, "carried to open ground: {end:?}");
+    // The back closes up to its place after the front has arrived.
+    let got = (0..10)
+        .map(|_| {
+            pass(&c.w, Duration::from_secs(1));
+            c.hands[1].send("carry:turn", c.crew, turn.clone());
+            socket_end(&mut c.hands[1].s)
+        })
+        .find(|got| got.reason != "carry-turn-walking")
+        .expect("the crew stands within ten seconds");
+    assert_eq!(got.kind, 1, "the same turn begins: {got:?}");
 }
 
 /// #5067 (raise into a slot): a creator places a rack bay and a rack frame lying with its foot 80 mm from the bay's

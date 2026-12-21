@@ -317,6 +317,7 @@ fn opened(
                 floor: ground,
                 more: Vec::new(),
                 turns: Vec::new(),
+                yaw: 0,
             })?;
         }
         // #9143: the question stand's standing place, 150 mm behind its `front` stand point.
@@ -334,6 +335,7 @@ fn opened(
                 floor: ground,
                 more: Vec::new(),
                 turns: Vec::new(),
+                yaw: 0,
             })?;
         }
         if more == More::Band {
@@ -355,6 +357,7 @@ fn opened(
                     floor: ground,
                     more: Vec::new(),
                     turns: Vec::new(),
+                    yaw: 0,
                 })?;
             }
         }

@@ -624,6 +624,7 @@ fn hall_bodies(
                 floor: ground,
                 more: Vec::new(),
                 turns: Vec::new(),
+                yaw: 0,
             })?;
         }
     }
@@ -644,6 +645,7 @@ fn hall_bodies(
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     // #7193: the bed's two sides, each a place to lie, its stand point 675 mm out to its own side.
     let at = bed_at();
@@ -664,6 +666,7 @@ fn hall_bodies(
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })?;
     }
     // #6608: the piano's `bench`, slot 1, a seat as a bench's.
@@ -683,6 +686,7 @@ fn hall_bodies(
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     // #5774: the standing slots, only where a test takes them (the gathering lecture's pick of the nearest free seat
     // in its parent is left as the other tests have it): the hall lecture's `lectern` 520 mm on the walkers' side of
@@ -701,6 +705,7 @@ fn hall_bodies(
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })?;
         // The pool table's `break_end` (slot 1) and `side` (slot 2), where the entry puts them, each stood off its
         // slot as the entry has it, and the piste's `circle`, six places a body's clearance apart along its width.
@@ -755,6 +760,7 @@ fn hall_bodies(
             )?;
             b.add_place(sim::slots::PlaceAt {
                 turns: Vec::new(),
+                yaw: 0,
                 thing,
                 place,
                 point,

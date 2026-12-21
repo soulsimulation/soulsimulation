@@ -106,11 +106,25 @@ test('A4: the export reads only the backup given by path, read-only, and has no 
   }
   assert.equal(sha(fx.backup), before, 'the backup is unchanged');
   assert.ok(!existsSync(fx.backup + '-wal') && !existsSync(fx.backup + '-shm'), 'no journal beside it');
-  // The same grants refuse the network and any other file, the live world's own database among them.
-  const probe = `const fs = require('node:fs'); let fsr = 'read'; try { fs.readFileSync(${JSON.stringify(join(DIR, 'data/worlds', SLUG, 'sim.db'))}); } catch (e) { fsr = e.code; }
-    require('node:net').connect(9, '127.0.0.1').on('error', (e) => console.log(JSON.stringify({ fs: fsr, net: e.code })));`;
+  // The same process refuses any other file, the live world's own database among them, and each way to the network, on
+  // every Node (Node 22's permission model leaves the network open; export/no-network.mjs refuses it).
+  const probe = `const code = (f) => new Promise((ok, no) => f(ok, no)).then(() => 'open', (e) => e.cause?.code ?? e.code ?? String(e));
+    const at = { port: 4999, host: '127.0.0.1' }, socket = (s, ok, no) => s.on('error', no).on('connect', ok);
+    (async () => console.log(JSON.stringify({
+      fs: await code((ok) => ok(require('node:fs').readFileSync(${JSON.stringify(join(DIR, 'data/worlds', SLUG, 'sim.db'))}))),
+      net: await code((ok, no) => socket(require('node:net').connect(at), ok, no)),
+      tls: await code((ok, no) => socket(require('node:tls').connect(at), ok, no)),
+      http: await code((ok, no) => require('node:http').get(at, ok).on('error', no)),
+      http2: await code((ok, no) => require('node:http2').connect('http://127.0.0.1:4999').on('error', no)),
+      fetch: await code((ok, no) => fetch('http://127.0.0.1:4999').then(ok, no)),
+      listen: await code((ok, no) => require('node:net').createServer().on('error', no).listen(0, '127.0.0.1', ok)),
+      udp: await code((ok) => require('node:dgram').createSocket('udp4').send('x', 4999, '127.0.0.1', ok)),
+      dns: await code((ok) => require('node:dns').lookup('localhost', ok)),
+      dnsImported: await import('node:dns/promises').then((d) => d.lookup('localhost')).then(() => 'open', (e) => e.code),
+    })))().then(() => process.exit());`;
   const p = spawnSync(process.execPath, [...argv.slice(0, argv.findIndex((a) => !a.startsWith('--'))), '-e', probe], { encoding: 'utf8' });
-  assert.deepEqual(JSON.parse(p.stdout), { fs: 'ERR_ACCESS_DENIED', net: 'ERR_ACCESS_DENIED' }, p.stderr);
+  assert.equal(p.status, 0, p.stderr);
+  assert.deepEqual(JSON.parse(p.stdout), Object.fromEntries(['fs', 'net', 'tls', 'http', 'http2', 'fetch', 'listen', 'udp', 'dns', 'dnsImported'].map((k) => [k, 'ERR_ACCESS_DENIED'])), p.stderr);
 });
 
 test('A5: one command prints the row per world, and a backup that does not import is a row with its reason', () => {

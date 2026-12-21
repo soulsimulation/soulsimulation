@@ -1546,6 +1546,34 @@ pub fn slots_of(entry: &Json) -> Option<Value> {
     (!rows.is_empty()).then_some(Value::Array(rows))
 }
 
+/// How slot `n` of a thing with `fields` is turned in the thing's axes, millidegrees about +y: as the thing's own slots
+/// field ([`slots_of`]) has it, else its `yaw_mdeg` in the `entry` it reads its slots from, else 0. The page faces a body
+/// in a slot by the same row, so a thing keeps the turn it was placed with when its entry changes.
+pub fn slot_yaw(fields: &BTreeMap<u64, Value>, entry: &Json, n: u64) -> i64 {
+    let int = |v: &Value| match v {
+        Value::Uint(u) => i64::try_from(*u).ok(),
+        Value::Nint(u) => i64::try_from(*u).ok().map(|u| -u - 1),
+        _ => None,
+    };
+    let own = match fields.get(&crate::select::F_SLOTS) {
+        Some(Value::Array(rows)) => rows.iter().find_map(|r| match r {
+            Value::Array(r) if r.first() == Some(&Value::Uint(n)) => {
+                Some(r.get(4).and_then(int).unwrap_or(0))
+            }
+            _ => None,
+        }),
+        _ => None,
+    };
+    let written = || {
+        let k = usize::try_from(n).ok()?.checked_sub(1)?;
+        match entry.get("slots")?.obj()?.get(k)?.1.get("yaw_mdeg")? {
+            Json::Int(m) => i64::try_from(*m).ok(),
+            _ => None,
+        }
+    };
+    own.or_else(written).unwrap_or(0)
+}
+
 /// The places of slot `n` (numbered 1, 2, ... in the entry's order, as [`slots_of`] numbers them) of an entry, `[x, y, z]`
 /// mm in the thing's frame (#7748): its `places_mm`, one for each thing it admits, else its `at_mm` alone. `None` when
 /// the slot names no point. What a slot of several holds stands at these, each at its own, never all at one.
@@ -1790,6 +1818,37 @@ mod tests {
         ] {
             assert_eq!(with(bad).unwrap_err().0, "kind.invalid", "{bad}");
         }
+    }
+
+    /// #9310: a slot is turned as the thing's own row of it says, a stored one kept when the entry has changed since; with
+    /// no row, as the entry says; with neither, not at all.
+    #[test]
+    fn i9310_a_slot_is_turned_as_its_things_own_row_says_else_as_its_entry_does() {
+        let entry = json::parse(
+            r#"{"slots": {"near": {"at_mm": [0, 460, -620]}, "far": {"at_mm": [0, 460, 620], "yaw_mdeg": 180000}}}"#,
+        )
+        .unwrap();
+        let with = |rows: Option<Value>| -> BTreeMap<u64, Value> {
+            rows.into_iter()
+                .map(|r| (crate::select::F_SLOTS, r))
+                .collect()
+        };
+        let turns = |f: &BTreeMap<u64, Value>| [1, 2, 3].map(|n| slot_yaw(f, &entry, n));
+        assert_eq!(turns(&with(None)), [0, 180_000, 0]);
+        assert_eq!(turns(&with(slots_of(&entry))), [0, 180_000, 0]);
+        let row = |n: u64, yaw: Value| {
+            Value::Array(vec![
+                Value::Uint(n),
+                Value::Uint(0),
+                Value::Uint(460),
+                Value::Uint(620),
+                yaw,
+                Value::Uint(1),
+            ])
+        };
+        // Placed before its entry turned the far one; and a row turned the other way round.
+        let old = Value::Array(vec![row(2, Value::Uint(0)), row(1, Value::Nint(89_999))]);
+        assert_eq!(turns(&with(Some(old))), [-90_000, 0, 0]);
     }
 
     /// #7748 (review): the engine's definition check refuses what the entry check does: a thing slot of several at one
