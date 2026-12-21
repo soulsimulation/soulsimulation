@@ -533,6 +533,14 @@ pub fn back_out(
     None
 }
 
+/// Whether `body`, on its way to `goal`, may be stepped to `to` on `node` to stay (#9248): where a walk may end
+/// ([`Town::walk_spot`]), and off the ground where a link's queue stands ([`skills::route::QUEUE_GROUND`], #9251) unless
+/// `goal` is on it, as a walk ends.
+fn rests_at(town: &Town, body: &crate::mover::Body, (node, to): (Id, Vec3), goal: Vec3) -> bool {
+    let queue = |p| town.in_passage_by(body, node, p, skills::route::QUEUE_GROUND);
+    town.walk_spot(body, node, to).is_some() && (!queue(to) || queue(goal))
+}
+
 /// Each body's place and class (body, point, class), by node.
 type PlacesByNode = BTreeMap<Id, Vec<(Id, Vec3, Size)>>;
 
@@ -1243,7 +1251,7 @@ impl Ladder {
         let to = back_out(town, node, (at, size), goal, taken, |to| {
             may(to)
                 && town.may_walk_to(&body, to)
-                && town.walk_spot(&body, node, to).is_some()
+                && rests_at(town, &body, (node, to), goal)
                 && town.walks_straight(&body, to)
         })?;
         self.carry_out(runner, (who, order, speed), vec![to])
@@ -1260,6 +1268,7 @@ impl Ladder {
         runner: &mut Runner,
         town: &Town,
         (who, order, speed): (Id, Id, i64),
+        goal: Vec3,
         way: &[Vec3],
     ) -> Option<Vec3> {
         if runner.in_crew(who) {
@@ -1295,7 +1304,7 @@ impl Ladder {
                 return None;
             }
             line.push(p);
-            if room(p) && town.walk_spot(&body, node, p).is_some() {
+            if room(p) && rests_at(town, &body, (node, p), goal) {
                 return self.carry_out(runner, (who, order, speed), line);
             }
             body.pose.position = p;

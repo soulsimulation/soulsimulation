@@ -1377,6 +1377,22 @@ impl Town {
         .then_some(p)
     }
 
+    /// [`View::in_passage_by`] for `body`'s size, asked of the town itself (#9248).
+    pub fn in_passage_by(&self, body: &Body, node: Id, p: Vec3, more: i64) -> bool {
+        let size = self.size_of(body.id);
+        let Ok((_, _, buildings, _)) = self.geometry(size) else {
+            return false;
+        };
+        let passages = match size {
+            Size::Standard => &self.passages,
+            _ => match self.classes.get(&size) {
+                Some(class) => &class.passages,
+                None => return false,
+            },
+        };
+        in_passage_by(buildings, passages, self.ground, node, p, more)
+    }
+
     /// Keep active followers the same distance from strangers as walkers. Memberships come from the live
     /// activity tree, not this map snapshot; a shared activity exempts only that pair. This changes controller
     /// inputs, never poses. The mover probes the proposed input before it is handed to the real controller.
@@ -3935,6 +3951,32 @@ pub fn in_passage_indexed(
     passage_indexed(buildings, passages, ground, node, p, door, false) != Lies::Clear
 }
 
+/// [`View::in_passage_by`], from the town's own parts.
+fn in_passage_by(
+    buildings: &[Building],
+    passages: &Passages,
+    ground: Id,
+    node: Id,
+    p: Vec3,
+    more: i64,
+) -> bool {
+    let clears = (CLEARS.0 + more, CLEARS.1);
+    let links = passages.on.get(&node).map_or(&[][..], |v| &v[..]);
+    links.iter().any(|&(bi, li)| {
+        if node == ground
+            && let Some(bx) = passages.boxes.get(bi as usize)
+            && bx.is_none_or(|r| {
+                p.x < r[0] - more || p.z < r[1] - more || p.x > r[2] + more || p.z > r[3] + more
+            })
+        {
+            return false;
+        }
+        let b = &buildings[bi as usize];
+        let l = &b.links[li as usize];
+        link_passage(b, l, ground, node, p, None, false, clears) != Lies::Clear
+    })
+}
+
 /// Whether `p` (µm, `node`'s frame), in a passage ([`in_passage_but`]), lies only at a doorway's mouth: within
 /// [`CLEAR`] of a doorway's end on `node`, on the room's side of that end (not between its ends), off every link's
 /// line and off every end but a doorway's (#5003's Eden audit). A cottage kitchen whose table, chairs and counter leave floor
@@ -5136,21 +5178,7 @@ impl<'a> View<'a> {
     /// stand). On the open ground a building whose box ([`ground_boxes`]) ends more than `more` from `p` is skipped, the
     /// same answer: `more` reaches round the ends alone, and the box holds each end widened by what it is tested within.
     pub fn in_passage_by(&self, node: Id, p: Vec3, more: i64) -> bool {
-        let clears = (CLEARS.0 + more, CLEARS.1);
-        let links = self.passages.on.get(&node).map_or(&[][..], |v| &v[..]);
-        links.iter().any(|&(bi, li)| {
-            if node == self.ground
-                && let Some(bx) = self.passages.boxes.get(bi as usize)
-                && bx.is_none_or(|r| {
-                    p.x < r[0] - more || p.z < r[1] - more || p.x > r[2] + more || p.z > r[3] + more
-                })
-            {
-                return false;
-            }
-            let b = &self.buildings[bi as usize];
-            let l = &b.links[li as usize];
-            link_passage(b, l, self.ground, node, p, None, false, clears) != Lies::Clear
-        })
+        in_passage_by(self.buildings, self.passages, self.ground, node, p, more)
     }
 
     /// Whether this view's body size has dry ground at `at` (µm, `node`'s frame) on its walk map: the spot a walk's
