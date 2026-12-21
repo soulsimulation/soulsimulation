@@ -1657,7 +1657,7 @@ impl Skill for Route {
             && let Some(b) = self.retry.take()
         {
             let mut way = self.way_round(host, (p, aim), b, &near, wait, space);
-            if !wait {
+            if !wait && vr() < 7 && self.tries(b.id) < if vr() >= 2 { most() } else { 99 } {
                 way = self.or_round(host, way, (p, aim), &b, &near, space);
             }
             if let Some((s, false, exit)) = way {
@@ -1731,7 +1731,7 @@ impl Skill for Route {
                             self.giving = Some((b.id, 0, 0));
                         } else if let Some((s, back, exit)) = match wait {
                             true => way,
-                            false if vr() >= 2 && self.tries(b.id) >= TRIES => way,
+                            false if vr() >= 2 && (self.tries(b.id) >= most() || (matches!(vr(), 4 | 6 | 8) && self.tries(b.id) == 0)) => way,
                             false => self.or_round(host, way, (p, aim), b, &near, space),
                         } {
                             // #7557: stepping back again from the same body at rest on its last leg, no nearer its
@@ -1801,7 +1801,7 @@ impl Skill for Route {
                                 }
                             }
                             // #9252: each way was tried and led back here: it stands, and the world's ladder ends it.
-                            if self.tries(b.id) < TRIES || (vr() >= 2 && back) {
+                            if self.tries(b.id) < TRIES || (vr() >= 2 && back && (vr() != 6 || self.tries(b.id) < 8)) {
                                 self.detour = Some((s, self.leg, DETOUR_TICKS));
                                 self.exit = exit;
                                 self.round = (!back).then(|| Round::of(*b, space(b), (p, aim), s));
@@ -1824,6 +1824,14 @@ impl Skill for Route {
 
 fn vr() -> u8 {
     std::env::var("L5V").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+fn most() -> u32 {
+    match vr() {
+        5 => 1,
+        4 | 6 | 8 => TRIES + 1,
+        _ => TRIES,
+    }
 }
 
 impl Route {
