@@ -120,7 +120,11 @@ fn variant_5_every_piece_lies_off_its_listed_point() {
 #[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_6_one_leaves_while_carrying_and_a_fifth_joins() {
     let change = true;
-    run("one leaves, a fifth joins", "v6", Variant { change, ..PLAIN });
+    run(
+        "one leaves, a fifth joins",
+        "v6",
+        Variant { change, ..PLAIN },
+    );
 }
 
 #[test]
@@ -133,7 +137,14 @@ fn variant_7_a_bystander_stands_where_a_carrier_must() {
 #[test]
 #[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_shade_a_plan_that_is_no_rack() {
-    run("the shade", "vs", Variant { plan: SHADE, ..PLAIN });
+    run(
+        "the shade",
+        "vs",
+        Variant {
+            plan: SHADE,
+            ..PLAIN
+        },
+    );
 }
 
 /// The shade's stock laid out as a site list lays it: its bents lie on the ground and are raised (#9133), where the
@@ -166,8 +177,6 @@ struct Row {
     from: i64,
     now: i64,
     faults: Vec<String>,
-    /// What a passed run met on the way that a reader should know.
-    notes: Vec<String>,
     known: u32,
 }
 
@@ -191,8 +200,7 @@ impl Drop for Row {
             self.in_stock,
             s(self.now - self.from),
             if self.faults.is_empty() {
-                let notes = self.notes.join("; ");
-                format!("pass{}{notes}", if notes.is_empty() { "" } else { ": " })
+                "pass".into()
             } else {
                 let known = match self.known {
                     0 => String::new(),
@@ -342,7 +350,6 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         from: 0,
         now: 0,
         faults: Vec::new(),
-        notes: Vec::new(),
         known: v.known,
     };
     let entries = d.join("entries");
@@ -479,7 +486,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     assert_eq!(got.kind, 1, "proposed: {got:?}");
     let parent = created_by(&w, &got.entries, "mars:carry_activity@");
     // A join. A Soul told that it stands too far from the build's first member does what that says: it walks over, to
-    // 5 m from it, and joins again (twice at most). The row says how often.
+    // 5 m from it, and joins again (twice at most), so that the rest of the build is seen. The run has failed all the
+    // same: one join per Soul is the rule.
     let told = std::cell::Cell::new(0);
     let join = |hand: &mut Hand| loop {
         hand.send("activity:join", parent, BTreeMap::new());
@@ -752,7 +760,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         {
             wants_change = false;
             let body = crew.last().expect("a carrier");
-            let k = bodies.iter().position(|b| b == body).expect("one of the four");
+            let k = bodies
+                .iter()
+                .position(|b| b == body)
+                .expect("one of the four");
             eprintln!("{name}: Soul {k} leaves with the part in its hands, a fifth joins");
             hands[k].send("activity:leave", parent, BTreeMap::new());
             leaver = Some(k);
@@ -829,8 +840,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     }
     row.now = world_tick(&w);
     if told.get() > 0 {
-        row.notes.push(format!(
-            "a late join was refused {} time(s) as too far from the first builder, who had moved with the work",
+        row.faults.push(format!(
+            "one join was not enough: refused {} time(s) as together.too-far from the first builder, wherever the work has taken it",
             told.get()
         ));
     }
