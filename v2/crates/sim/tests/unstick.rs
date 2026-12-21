@@ -673,10 +673,10 @@ fn e16_a_walker_never_squeezes_through_a_carried_board() {
 /// comes under it.
 #[test]
 fn i8774_a_walker_under_a_held_board_walks_out_and_one_beside_it_is_held_off() {
-    for (from, out) in [(300_000, true), (-1_700_000, false)] {
+    for (from, to, out) in [(300_000, 3_400_000, true), (2_500_000, -1_500_000, false)] {
         let (mut s, n) = Scene::new("a board held over the 0.9 m corridor");
         let f1 = n["building/floor-1"];
-        s.walker(1, f1, v(from, 0), f1, v(3_400_000, 0));
+        s.walker(1, f1, v(from, 0), f1, v(to, 0));
         let y = body_of(&s, id(1)).pose.position.y;
         let (long, wide) = (1_000_000, 600_000);
         let mut board = sim::host::Carried::new(
@@ -706,7 +706,7 @@ fn i8774_a_walker_under_a_held_board_walks_out_and_one_beside_it_is_held_off() {
         if out {
             // A walk is there within that much of its goal.
             let there = skills::route::AT_GOAL;
-            assert!((p.x - 3_400_000).abs() <= there, "it walks out: {p:?}");
+            assert!((p.x - to).abs() <= there, "it walks out: {p:?}");
         } else {
             let room = 2 * skills::route::ROOM + skills::route::SLACK;
             assert!(closest >= room - 5_000, "{closest} um, room {room}");
