@@ -428,3 +428,21 @@ fn a_load_that_swings_into_a_holder_is_led_round_it() {
     ask.pace = 0;
     assert!(walk_clear(&ask, &fixed));
 }
+
+#[test]
+fn a_distant_box_can_be_ruled_out_before_measuring_its_edges() {
+    use sim::activity::carry::room::{quad_distance, walks_into};
+    let q = [[-8, 1], [0, -5], [6, 3], [-2, 9]];
+    for x in -16..=16 {
+        for z in -16..=16 {
+            let to = [x, z];
+            for from in [[0, 0], [7, 3], [-18, 0]] {
+                let now = quad_distance(&q, to);
+                let was = quad_distance(&q, from);
+                for r in [1, 3, 6, 9] {
+                    assert_eq!(walks_into(&q, from, to, r), now < r && now < was);
+                }
+            }
+        }
+    }
+}

@@ -111,6 +111,16 @@ pub fn quad_distance(q: &Quad, p: Xz) -> i64 {
 /// Whether a body that goes from `from` to `to` comes nearer the box `q` than `r` (#5571): one already nearer may walk
 /// off or along it, never further in.
 pub fn walks_into(q: &Quad, from: Xz, to: Xz, r: i64) -> bool {
+    // Each walk checks every seated box at every step. An entire box at least r away on
+    // either axis cannot meet the strict distance test, even at a rounded edge projection.
+    if (0..2).any(|i| {
+        q.iter()
+            .all(|p| i128::from(p[i]) <= i128::from(to[i]) - i128::from(r))
+            || q.iter()
+                .all(|p| i128::from(p[i]) >= i128::from(to[i]) + i128::from(r))
+    }) {
+        return false;
+    }
     let now = quad_distance(q, to);
     now < r && {
         let was = quad_distance(q, from);

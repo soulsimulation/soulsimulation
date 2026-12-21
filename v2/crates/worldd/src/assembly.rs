@@ -2067,8 +2067,8 @@ fn admitted_at(
 /// replay tries the same.
 pub(crate) const TRIES: usize = 24;
 /// How many more of [`TRIES`] a place to feed a part from counts for once its whole feed is judged there (#6034): that
-/// takes as long as about five others.
-const FEED_JUDGED: usize = 5;
+/// includes both load sweeps and each carrier's walk. Leave room for the rest of the tick even with two builds.
+const FEED_JUDGED: usize = TRIES / 3 - 1;
 
 /// How many of them in the tick a search begins in (#9239): listing the places and reading what stands about them costs
 /// as much as the other half.
