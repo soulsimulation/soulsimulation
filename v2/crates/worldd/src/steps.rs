@@ -1382,22 +1382,24 @@ impl Engine {
             if near.is_empty() {
                 return None;
             }
-            let seen_to = |id: &Id| {
-                let idle = free.iter().skip(lifters.len()).find(|m| m.body == *id);
-                if idle.is_some_and(|m| self.may_send(tree, c, (plan, part), m)) {
-                    return true;
-                }
+            let on_it = |id: &Id| {
                 let feet = stands(c, *id).ok().map(|(node, at)| (*id, node, at));
                 sim::ground::scene::on_floor_of(tree, part, feet.into_iter()).is_some()
             };
-            let (on, near): (Vec<Id>, Vec<Id>) = near.into_iter().partition(seen_to);
+            let (on, near): (Vec<Id>, Vec<Id>) = near.into_iter().partition(on_it);
             let points = self.slot_points();
             let places_at =
                 carry_room::places_of(tree, c, near.iter().copied(), Some(&*points), now);
-            lift_room::body_in_rise(tree, c, ground, load, way, &places_at, near.into_iter())
-                .ok()?
-                .map(|who| (who, false))
-                .or_else(|| Some((*on.first()?, true)))
+            let (idle, near): (Vec<Id>, Vec<Id>) = near.into_iter().partition(|id| {
+                let mut idle = free.iter().skip(lifters.len());
+                idle.any(|m| m.body == *id && self.may_send(tree, c, (plan, part), m))
+            });
+            let met = |ids: Vec<Id>| {
+                lift_room::body_in_rise(tree, c, ground, load, way, &places_at, ids.into_iter())
+            };
+            let (other, idle) = (met(near).ok()?, met(idle).ok()?);
+            let sent = idle.or_else(|| on.first().copied()).map(|who| (who, true));
+            other.map(|who| (who, false)).or(sent)
         };
         let mut over: BTreeMap<Id, Option<(Id, bool)>> = BTreeMap::new();
         Self::select_candidate(&ready, |slot| {
