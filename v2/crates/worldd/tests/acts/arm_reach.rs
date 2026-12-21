@@ -1759,3 +1759,55 @@ fn i9075_a_move_at_a_thing_on_a_vessel_come_near_is_measured_where_it_is() {
     let (answer, words) = got.expect("the press ended within 4 s");
     assert_eq!(answer.map(|_| ()), Ok(()), "{words}");
 }
+
+/// #9075: no body is walked toward a thing under way: a take that walks to the can in the vessel, out on its course
+/// there and back and moving, is refused as away, with when it is back. The can stays in the vessel.
+#[test]
+fn i9075_a_walking_take_of_a_thing_under_way_is_refused_as_away() {
+    let made = the_vessel_out_and_back;
+    let run = lockstep_kinds(made(), bodies, Mem::with(Vec::new()), entries());
+    let got = asked(&run, 1, "test:take", can_in_the_vessel(), 100, 180);
+    let after = parent(&run.replay_on(made()), can_in_the_vessel());
+    run.stop();
+    println!(
+        "#9075 the first walker asks to walk to and take the can in the vessel under way: {got:?}"
+    );
+    let (answer, words) = got.expect("the take ended within 4 s");
+    assert_eq!(
+        answer.map(|_| ()),
+        Err("boarding-frame-away".to_owned()),
+        "{words}"
+    );
+    assert!(
+        words.contains(&format!(
+            "{} is under way; back at its stop at ",
+            replica::world_model::show(vessel())
+        )) && words.ends_with("next: wait for it, then ask again"),
+        "{words}"
+    );
+    assert_eq!(after, (Some(vessel()), None), "still in the vessel");
+}
+
+/// #9075: a body riding the thing under way is not refused for it: the rider, seated in the vessel as it goes out on
+/// its course (8 s to 12 s), asks to take the can in the vessel at 10 s, with a take that walks to it. It is not
+/// refused as away: the gate is for bodies walked toward a moving boat, not one in it.
+#[test]
+fn i9075_a_rider_is_not_refused_for_the_thing_it_rides() {
+    let run = lockstep_kinds(
+        the_vessel_rowed_out_later(),
+        walkers_and_the_vessels_seat,
+        Mem::with(Vec::new()),
+        with_a_seat_in_the_vessel(),
+    );
+    let boarded = asked(&run, 1, "test:board", vessel(), 1, 140);
+    assert_eq!(boarded.map(|b| b.0.map(|_| ())), Some(Ok(())), "boarded");
+    let got = asked(&run, 2, "test:take", can_in_the_vessel(), 200, 280);
+    run.stop();
+    println!("#9075 the rider asks to take the can in the vessel under way: {got:?}");
+    let (answer, words) = got.expect("the take ended within 4 s");
+    assert_ne!(
+        answer.map(|_| ()),
+        Err("boarding-frame-away".to_owned()),
+        "{words}"
+    );
+}

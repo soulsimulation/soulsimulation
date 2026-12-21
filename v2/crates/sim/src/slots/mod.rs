@@ -1781,11 +1781,23 @@ impl Slots {
         self.at_home(thing, now, crate::links::boarding::CROSSING)
     }
 
-    /// #9075: when thing `thing`, moving on a course of its own, is next back at its home from world time `now`, world µs;
-    /// `None` for one on no course here, or whose course never brings it back (a punt rowed out for good).
+    /// #9075: when thing `thing`, moving on a course of its own, is next back at its home from world time `now` with a
+    /// crossing's time of its stop left, world µs; `None` for one on no course here, or whose course never brings it
+    /// back (a punt rowed out for good).
     pub fn back_home(&self, thing: Id, now: Micros) -> Option<Micros> {
         let (t, home) = self.moving.get(&thing)?;
-        home_back(t, *home, self.judged(now), 0)
+        home_back(t, *home, self.judged(now), crate::links::boarding::CROSSING)
+    }
+
+    /// #9075: whether thing `thing`, moving on a course of its own, is at rest at `now`: stopped at one of its stops
+    /// with [`crate::links::boarding::CROSSING`] of the stop left, as [`Slots::boardable`] asks of its home. `None` for
+    /// one on no course here.
+    pub fn rests_on_course(&self, thing: Id, now: Micros) -> Option<bool> {
+        let (t, _) = self.moving.get(&thing)?;
+        Some(matches!(
+            t.stopped(self.judged(now)),
+            Ok(Some(s)) if s.left >= crate::links::boarding::CROSSING
+        ))
     }
 
     /// `boarding-frame-away` unless `thing`, when it moves on a course, stands at its home at `now`: where its riders

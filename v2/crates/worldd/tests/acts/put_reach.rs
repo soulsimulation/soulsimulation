@@ -20,7 +20,13 @@ const BERTH: &str = r#"{ "format": "souls-entry/1", "kind": "test:berth", "owner
   "motion": { "how": "fixed" } }"#;
 const RAFT: &str = r#"{ "format": "souls-entry/1", "kind": "test:raft", "owner": "thing",
   "points": { "fore": { "role": "grip", "at_mm": [0, 200, -700] }, "aft": { "role": "grip", "at_mm": [0, 200, 700] } },
-  "geometry": { "bounds_mm": [2400, 250, 1600] }, "motion": { "how": "wheeled" }, "loose": { "ever": true } }"#;
+  "geometry": { "bounds_mm": [2400, 250, 1600] }, "motion": { "how": "wheeled" }, "loose": { "ever": true },
+  "forms": { "drift_in": { "who": "anyone", "starts": "act",
+    "takes": { "at": { "type": "slot", "select": { "of": "free_slots", "in": "here", "anchor": "me", "order": "nearest",
+      "rank": 1 } } },
+    "needs": [{ "need": "slot_free", "slot": { "arg": "at" } }],
+    "steps": [{ "step": "walk_to", "point": { "arg": "at" } }, { "step": "put", "slot": { "arg": "at" } }],
+    "effects": [{ "change": "reparent", "what": "this", "into": { "arg": "at" }, "event": "moored" }] } } }"#;
 
 /// One put: the act, its argument, the entry it is asked of and of the thing it moves, the stand point's z (mm, from
 /// the place) and the reach (the thing's half size and 1.5 m).
@@ -729,6 +735,39 @@ fn i9075_a_put_onto_a_float_under_way_is_refused_as_away() {
             "{} is under way",
             replica::world_model::show(float())
         )) && words.contains("next: wait for it"),
+        "{words}"
+    );
+    assert_eq!(raft, Some(ground()), "the raft is not moved");
+}
+
+/// #9075: an act of the raft on the ground (`drift_in`, #8745's place on another thing, chosen by its select) whose
+/// place is the berth riding a float under way: refused as away, as a put asked of the berth is; the raft not moved.
+#[test]
+fn i9075_a_place_chosen_on_a_float_under_way_is_refused_as_away() {
+    let to = spot(0);
+    let from = Vec3::new(to.x + 30_000_000, 0, to.z);
+    let mut plies = once(from, to, 5_000_000, 0);
+    plies.shape = replica::schedule::course::Shape::Loop;
+    for s in &mut plies.stations {
+        s.dwell = 1;
+    }
+    let (got, words, raft) = alone(|| {
+        let (run, mut a, made) = berth_on(true, plies, to, "i9075-chosen");
+        let got = a
+            .act("test:drift_in", Some(thing()), BTreeMap::new())
+            .map(|_| ());
+        let words = a.detail().unwrap_or_default();
+        let raft = parent(&run.replay_on(made), thing()).0;
+        run.stop();
+        println!("#9075 drift_in toward the berth on the float under way: {got:?}: {words}");
+        (got, words, raft)
+    });
+    assert_eq!(got, Err("boarding-frame-away".to_owned()), "{words}");
+    assert!(
+        words.contains(&format!(
+            "{} is under way",
+            replica::world_model::show(float())
+        )),
         "{words}"
     );
     assert_eq!(raft, Some(ground()), "the raft is not moved");

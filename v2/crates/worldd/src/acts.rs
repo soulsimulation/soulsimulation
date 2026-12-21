@@ -4417,17 +4417,27 @@ pub(crate) fn on_course(tree: &Tree, node: Id) -> bool {
     false
 }
 
-/// #9075: the nearest node at or above `node` with a course of its own that is, at world time `now`, away from where it
-/// was placed or moving (`moving` alone: only moving), as [`sim::setdown::carried_away`] reads it.
-pub(crate) fn away_on_course(tree: &Tree, node: Id, now: Micros, moving: bool) -> Option<Id> {
+/// #9075: the nearest node at or above `node` with a course of its own that is under way at world time `now`: not at rest
+/// at one of its stops with a crossing's time of it left ([`sim::slots::Slots::rests_on_course`], as boarding asks of a home);
+/// for one the slots do not move, whether its course has it moving.
+pub(crate) fn under_way(
+    tree: &Tree,
+    slots: Option<&sim::slots::Slots>,
+    node: Id,
+    now: Micros,
+) -> Option<Id> {
     let mut up = Some(node);
     for _ in 0..64 {
         let n = up.and_then(|id| tree.node(tree.handle(id)?))?;
         if n.fields().contains_key(&replica::schedule::F_COURSE)
             && let Some(p) = n.place()
         {
-            let (at, speed) = replica::schedule::course::place_at(n.fields(), p.position, now);
-            if speed != Vec3::ZERO || (!moving && at != p.position) {
+            let rests = slots
+                .and_then(|s| s.rests_on_course(n.id(), now))
+                .unwrap_or_else(|| {
+                    replica::schedule::course::place_at(n.fields(), p.position, now).1 == Vec3::ZERO
+                });
+            if !rests {
                 return Some(n.id());
             }
         }
@@ -4436,16 +4446,31 @@ pub(crate) fn away_on_course(tree: &Tree, node: Id, now: Micros, moving: bool) -
     None
 }
 
-/// #9075: when node `node`, on a thing away from its stop on its own course ([`away_on_course`]), is next back there,
-/// with `now`: `None` when it is not away, or its course never brings it back.
+/// #9075: when node `node`, on a thing under way on its own course ([`under_way`]), is next back at that thing's home,
+/// with `now`: `None` when it is not under way, or its course never brings it back (then it is walked to).
 fn away_back(
     tree: &Tree,
     bodies: Option<&crate::bodies::Bodies>,
     node: Id,
     now: Micros,
 ) -> Option<(Micros, Micros)> {
-    let carrier = away_on_course(tree, node, now, false)?;
-    Some((bodies?.slots.back_home(carrier, now)?, now))
+    let slots = &bodies?.slots;
+    let carrier = under_way(tree, Some(slots), node, now)?;
+    Some((slots.back_home(carrier, now)?, now))
+}
+
+/// #9075: the refusal of an act that would walk a body toward thing `carrier`, under way (#3603): when it is back, if
+/// its course brings it back, and the next step.
+fn under_way_refusal(slots: Option<&sim::slots::Slots>, carrier: Id, now: Micros) -> Refusal {
+    let back = slots.and_then(|s| s.back_home(carrier, now)).map_or_else(
+        || "; next: wait for it to stop, then ask again".to_owned(),
+        |t| {
+            let s = (t.saturating_sub(now) + 999_999) / 1_000_000;
+            format!("; back at its stop at {t} us, in {s} s; next: wait for it, then ask again")
+        },
+    );
+    let on = replica::world_model::show(carrier);
+    refusal("boarding-frame-away", format!("{on} is under way{back}"))
 }
 
 /// A position in node `frame`'s frame carried into the zone's: through each node's place up the tree, turns included,
@@ -6687,6 +6712,27 @@ impl Acts {
                         found = pick(&|on, s| refuses(on, s) || looked && !by(on));
                         beside = looked && matches!(found, Ok(Ok(_)));
                     }
+                    // #9075: a place on a thing riding one under way now is refused as away before it is measured, as
+                    // a place of the act's own thing is below; not for a body riding it.
+                    let away = match &found {
+                        Ok(Ok((on, _))) => {
+                            under_way(tree, bodies.as_deref().map(|b| &b.slots), *on, now).filter(
+                                |c| {
+                                    let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
+                                    !std::iter::successors(Some(body), up).any(|id| id == *c)
+                                },
+                            )
+                        }
+                        _ => None,
+                    };
+                    if let Some(carrier) = away {
+                        other = Some(under_way_refusal(
+                            bodies.as_deref().map(|b| &b.slots),
+                            carrier,
+                            now,
+                        ));
+                        break;
+                    }
                     match found {
                         Ok(Ok((on, s))) => {
                             let end = match reached(on, s) {
@@ -6877,47 +6923,52 @@ impl Acts {
                     }
                 }
             }
-            // #9075: a put into a place of a thing riding one under way now (a berth on a float moving on its course) is
-            // refused as away, so no body is walked toward a moving boat (#3603); one at rest away from its home is
-            // reached where it is. Not for a body riding the same thing.
-            let puts_here = entry
-                .get("forms")
-                .and_then(|f| f.get(form))
-                .and_then(|f| f.get("effects"))
-                .and_then(Json::arr)
-                .unwrap_or(&[])
-                .iter()
-                .any(|e| {
-                    e.get("change").and_then(Json::str) == Some("reparent")
-                        && !matches!(
-                            e.get("into").and_then(Json::str),
-                            Some("actor_hand" | "here")
-                        )
-                });
+            // #9075: no body is walked toward a thing under way (#3603). An act that walks to a thing, or puts into a
+            // place, riding one under way now (a can in a punt on its loop, a berth on a moving float, a place
+            // `other_place` chose or the caller named on such a thing) is refused as away; one at rest at a stop, even
+            // away from its home, is reached where it is. Not for a body riding the same thing, nor a hand step made
+            // where the body stands, which walks nowhere.
+            let slots = bodies.as_deref().map(|b| &b.slots);
             let riding = |carrier: Id| {
                 let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
                 std::iter::successors(Some(body), up).any(|id| id == carrier)
             };
-            if puts_here
-                && first.is_none()
-                && let Some(carrier) =
-                    away_on_course(tree, *node, now, true).filter(|c| !riding(*c))
+            let mut toward: Vec<Id> = Vec::new();
+            if let Some(f) = entry.get("forms").and_then(|f| f.get(form)) {
+                for e in f.get("effects").and_then(Json::arr).unwrap_or(&[]) {
+                    if e.get("change").and_then(Json::str) != Some("reparent") {
+                        continue;
+                    }
+                    match e.get("into") {
+                        Some(Json::Str(into))
+                            if !matches!(into.as_str(), "actor_hand" | "here") =>
+                        {
+                            toward.push(*node);
+                        }
+                        Some(into) => {
+                            match into.get("arg").and_then(Json::str).and_then(|k| all.get(k)) {
+                                Some(skills::form_runner::Arg::Slot(on, _)) => toward.push(*on),
+                                Some(skills::form_runner::Arg::Name(_)) => toward.push(*node),
+                                _ => {}
+                            }
+                        }
+                        None => {}
+                    }
+                }
+            }
+            if let Ok(steps) = skills::form_runner::bind_with(entry, form, &all) {
+                for s in &steps {
+                    if let skills::form_runner::Step::WalkTo { on, .. } = s {
+                        toward.push(on.unwrap_or(*node));
+                    }
+                }
+            }
+            if first.is_none()
+                && let Some(carrier) = toward
+                    .iter()
+                    .find_map(|t| under_way(tree, slots, *t, now).filter(|c| !riding(*c)))
             {
-                let back = bodies
-                    .as_deref()
-                    .and_then(|b| b.slots.back_home(carrier, now))
-                    .map_or_else(
-                        || "; next: wait for it to stop, then ask again".to_owned(),
-                        |t| {
-                            let s = (t.saturating_sub(now) + 999_999) / 1_000_000;
-                            format!("; back at its stop at {t} us, in {s} s; next: wait for it, then ask again")
-                        },
-                    );
-                let on = replica::world_model::show(carrier);
-                first = Some(refusal(
-                    "boarding-frame-away",
-                    format!("{on} is under way{back}"),
-                ));
+                first = Some(under_way_refusal(slots, carrier, now));
                 continue;
             }
             let far_off = entry.get("forms").and_then(|f| f.get(form)).and_then(|f| {
