@@ -510,11 +510,14 @@ pub fn back_out(
         .0;
     // Straight back: away from the goal, or (standing on it) away from the nearest body it is inside.
     let from = if len(at, goal) > 0 { goal } else { nearest };
-    let (ux, uz) = (i128::from(at.x - from.x), i128::from(at.z - from.z));
     let n = i128::from(len(at, from));
-    if n == 0 {
-        return None;
-    }
+    let (ux, uz, n) = if n == 0 {
+        // On both the goal and another body's centre there is no preferred
+        // direction. Start the same twelve guarded turns along positive x.
+        (1000, 0, 1000)
+    } else {
+        (i128::from(at.x - from.x), i128::from(at.z - from.z), n)
+    };
     for k in 1..=BACK_MAX / BACK_STEP {
         let d = i128::from(k * BACK_STEP);
         for (c, s) in BACK_TURNS {
