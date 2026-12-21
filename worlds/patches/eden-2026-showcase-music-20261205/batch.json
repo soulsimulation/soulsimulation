@@ -9,7 +9,7 @@
   {"op": "remove", "node": "int-music-room/hall-bench-4"},
   {"op": "remove", "node": "int-music-room/hall-bench-5"},
   {"op": "move", "node": "int-music-room/hall-bench-0", "room": "hall", "from": [-1.533, 0, 0], "from_r": 3.142, "at": [-2.6, 0, 0.5], "r": 3.142},
-  {"op": "move", "node": "int-music-room/hall-bench-1", "room": "hall", "from": [0, 0, 0], "from_r": 3.142, "at": [-1.15, 0, 0.5], "r": 3.142},
+  {"op": "move", "node": "int-music-room/hall-bench-1", "room": "hall", "from": [0, 0, 0], "from_r": 3.142, "at": [-1.18, 0, 0.95], "r": 3.142},
   {"op": "place", "name": "showcase-music-piano", "kind": "eden:piano", "in": "int-music-room/Hall", "at": [2.98, 0, -0.2], "yaw": -1.5708, "title": "Piano"},
   {"op": "place", "name": "showcase-music-piano-bench", "kind": "eden:piano_bench", "in": "int-music-room/Hall", "at": [2.28, 0, -0.2], "yaw": -1.5708, "title": "Piano bench"},
   {"op": "place", "name": "showcase-music-box-table", "kind": "eden:table", "in": "int-music-room/Hall", "at": [-2.15, 0, -1.065], "title": "Music table"},
