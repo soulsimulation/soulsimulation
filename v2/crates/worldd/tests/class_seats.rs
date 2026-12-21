@@ -1092,21 +1092,22 @@ fn turnover(
             if after != before {
                 return Err(format!("{k} moved from {before:?} to {after:?}"));
             }
-            let all = events(&dir);
-            let when = |what: &str| {
-                all.iter()
-                    .rev()
-                    .find(|(n, _)| n.ends_with(what))
-                    .map(|e| e.1)
-                    .ok_or(format!("no {what} in the log"))
+            // The last two forms that ended are the leave and then the join.
+            let ended: Vec<i64> = events(&dir)
+                .iter()
+                .filter(|e| e.0 == "souls:form-ended")
+                .map(|e| e.1)
+                .collect();
+            let [.., left, sat] = ended[..] else {
+                return Err(format!("{} forms ended", ended.len()));
             };
-            let took = when(":sat_down")? - when(":stood_up")?;
+            let took = sat - left;
             said.push(format!(
                 "slot {slot:?}: {k} left it and stands at {before:?}; {next} sat in it {} ms later",
                 took / 1000
             ));
             if !(0..=10_000_000).contains(&took) {
-                return Err(format!("{next} sat down {took} µs after {k} stood up"));
+                return Err(format!("{next} sat down {took} µs after {k} had left"));
             }
             next = k;
         }
