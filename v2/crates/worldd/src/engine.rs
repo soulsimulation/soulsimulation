@@ -6646,6 +6646,17 @@ impl Engine {
                 }
                 let mut carriers = self.reaches(tr, c, slots, activity);
                 carriers.retain(|c| holding.contains(&c.body) && !let_go.contains(&c.body));
+                // TRIAL: a carrier near the end of its reach on a set-in's way, each tick.
+                for k in &carriers {
+                    let far: Vec<i64> = k.hands.unwrap_or([k.grip; 2]).iter().map(|h| {
+                        let g = node.1.rotate(*h).unwrap();
+                        let (dx, dz) = (i128::from(node.0.x + g.x - k.feet.x), i128::from(node.0.z + g.z - k.feet.z));
+                        (dx * dx + dz * dz).isqrt() as i64 / 1000
+                    }).collect();
+                    if far.iter().any(|f| *f > 670) {
+                        eprintln!("TRIAL way #{} body {} to the end {} ms, node ({}, {}) {:?}, feet ({}, {}), hands off {far:?}", activity.counter(), k.body.counter(), (until - now) / 1000, node.0.x / 1000, node.0.z / 1000, node.1.parts(), k.feet.x / 1000, k.feet.z / 1000);
+                    }
+                }
                 if let Err(why) = crate::assembly::out_of_reach(&carriers, node)
                     && let Some(s) = self.asm.as_mut()
                 {
