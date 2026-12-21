@@ -36,6 +36,8 @@ struct Ground {
     now: Micros,
     /// The times the way to a point was asked.
     asked: std::cell::Cell<u32>,
+    /// The way on from beside the middle line, short of this x, leads back to that line first.
+    gate: Option<i64>,
 }
 
 impl Ground {
@@ -54,6 +56,7 @@ impl Ground {
             fields: BTreeMap::new(),
             now: 0,
             asked: Default::default(),
+            gate: None,
         }
     }
 }
@@ -78,6 +81,13 @@ impl Host for Ground {
         match q {
             Ask::Toward { to, .. } => {
                 self.asked.set(self.asked.get() + 1);
+                if self
+                    .gate
+                    .is_some_and(|x| self.at.x < x && to.x > x + 1_000_000)
+                    && self.at.z.abs() > 200_000
+                {
+                    return Some(Answer::Point(Vec3::new(self.at.x - 1_200_000, 0, 0)));
+                }
                 Some(Answer::Point(Vec3::new(
                     to.x,
                     0,
@@ -393,4 +403,29 @@ fn bodies_that_keep_moving_do_not_make_a_walker_search_on_every_tick() {
     // One a tick for the way itself; a search asks of 24 points beside the body at the most.
     let most = 600 + 600 / DETOUR_AFTER * 30;
     assert!(asked[1] <= most, "{} asks, at most {most}", asked[1]);
+}
+
+/// #9252: two stand side by side across the middle of a way, and from beside it the ground's way on leads back to the
+/// middle first, as between two sheets lying there. Followed, it would lead to where the two held it. It is not followed
+/// until the walker is past them.
+#[test]
+fn a_way_on_that_leads_back_is_not_followed_until_the_body_is_passed() {
+    for me in [1, 2] {
+        let mut ground = Ground::new(me, x(0), Vec3::new(4_000_000, 0, -300_000), Some(560_000));
+        ground.second = Some(Near {
+            id: id(9),
+            position: Vec3::new(4_000_000, 0, 300_000),
+            velocity: Vec3::ZERO,
+        });
+        ground.gate = Some(4_000_000);
+        let mut route = sent(x(8_000_000));
+        let mut ticks = 0;
+        while route.step(&mut ground) == Progress::Going && ticks < 600 {
+            ground.now += TICK;
+            ticks += 1;
+        }
+        println!("{ticks} ticks, at {:?}", ground.at);
+        assert!(gap(ground.at, x(8_000_000)) <= ON_SPOT, "{:?}", ground.at);
+        assert!(ticks <= 115 + 80, "8 m are 115 ticks: {ticks}");
+    }
 }
