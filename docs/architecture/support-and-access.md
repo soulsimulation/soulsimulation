@@ -32,8 +32,9 @@ way to leave any place, and about 0.9 m to be comfortable. Heights below 220 mm 
 | Ground cover | A floor with no room that lies within a step of the open ground (a path, a lawn, a pier). It is part of the open ground, and a body stands on its top |
 | A low, wide box | On open ground with terrain, a box whose top is over 10 mm and up to 220 mm high, at least 560 mm wide each way, of a thing that cannot be carried (`v2/crates/sim/tests/walkable_tops.rs`). A narrower one, or a load, is walked round, or stepped over when it is no higher than 110 mm |
 
-A floor marked `while_joined` is a **standing place**: it is a floor only while a part joined to its thing sits at that
-height, with a standing body's height clear above it (`braced` in `v2/crates/sim/src/ground/scene.rs`).
+A floor marked `while_joined` is a **standing place**: it is a floor only while a part seated in the same assembly lies
+under its middle, that part's top at its height, with a standing body's height clear above it (`braced` in
+`v2/crates/sim/src/ground/scene.rs`).
 
 ## Between two floors
 
@@ -108,5 +109,5 @@ These are places where one idea has two forms today. Each is recorded, with the 
 |---|---|---|
 | Two ways to write the same facts | A building writes `building.floors` and `building.stairs`, as the importer's rows. Any other kind writes `geometry.floors`, `geometry.stairs` and `geometry.ladders`. The importer turns the second into the first (`way_rows` in `v2/tools/import-eden/src/lib.rs`), so the engine reads one form | None: recorded, no change proposed |
 | Two kinds of climb | A climb into a place publishes the holds each hand and foot takes. A climb up a ladder link publishes only the link and how far along it the body is | [#5563](https://github.com/soulsimulation/soulsimulation/issues/5563) |
-| A standing place no kind has | `while_joined` is read by the engine, and no kind under `content/kinds` declares it, so nobody stands on a frame at beam level | [#9140](https://github.com/soulsimulation/soulsimulation/issues/9140) |
+| A standing place no kind has | `while_joined` is read by the engine, and no kind under `content/kinds` declares it, so nobody stands on a frame at beam level. Between a bay's beams there is nothing under the feet; the first sheet laid is the first floor up there | [#9140](https://github.com/soulsimulation/soulsimulation/issues/9140) |
 | Two answers to "is there room on this link" | The two ends, which is what worlds use, and the whole body, which tests ask for by name | [#9127](https://github.com/soulsimulation/soulsimulation/issues/9127) |

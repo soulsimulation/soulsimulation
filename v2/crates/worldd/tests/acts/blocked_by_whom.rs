@@ -458,16 +458,18 @@ fn i9248_souls_that_join_a_thing_with_no_places_of_its_own_stand_apart_about_it(
         let want = sim::controller::facing_toward(at[&b], circle_at()).unwrap();
         let ahead = |q: Quat| q.rotate(Vec3::new(0, 0, 1_000_000)).unwrap();
         let off = apart(ahead(q), ahead(want));
+        println!("#9248 {b:?} faces {off} um off the thing, a metre out");
         assert!(off <= 50_000, "{b:?} faces {off} um off the thing");
     }
 }
 
-/// The player's point, with the player 12 m off it and another 400 mm from it.
+/// The player's point, with the player 12 m off it and another 450 mm to the side of the way there: nearer than two
+/// bodies stand, and not so near that the walk ends short.
 fn by_the_point() -> (Vec3, [(Id, Vec3); 2]) {
     let spot = Vec3::new(circle_at().x, 0, circle_at().z - 600_000);
     let who = [
         (w1(), Vec3::new(spot.x + 12_000_000, 0, spot.z)),
-        (w2(), Vec3::new(spot.x - 400_000, 0, spot.z)),
+        (w2(), Vec3::new(spot.x, 0, spot.z - 450_000)),
     ];
     (spot, who)
 }
@@ -495,6 +497,7 @@ fn i9248_one_on_a_point_its_thing_names_is_not_stepped_off_it() {
     run.stop();
     assert_eq!(how, Ok(()), "{words}");
     let off = apart(at[&w1()], spot);
-    println!("#9248 the player stands {off} um from its point");
+    let other = apart(at[&w1()], at[&w2()]);
+    println!("#9248 the player stands {off} um from its point, {other} um from the other");
     assert!(off <= 100_000, "{off} um from its point");
 }
