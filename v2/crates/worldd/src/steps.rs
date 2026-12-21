@@ -377,11 +377,12 @@ impl Engine {
             if child.is_some_and(|a| self.working(c, a, now)) {
                 continue;
             }
-            // #8717 part 1b: a passed-over place is tried again when its thing is moved or a member has joined.
+            // #8717 part 1b: a passed-over place is tried again when what was in its way has moved or a member has joined,
+            // or a minute on where its reason names nothing.
             if let Some(asm) = self.asm.as_mut() {
                 let joins = members.iter().map(|m| m.intent).collect();
                 let body_at = |id| c.body(id).map(|m| m.pose.position);
-                asm.retry_skipped(&tree, plan, &joins, &body_at);
+                asm.retry_skipped(&tree, plan, &joins, &body_at, now);
             }
             let work = match child {
                 Some(a) => self
@@ -3596,8 +3597,8 @@ impl Engine {
                 .and_then(|v| v.into_iter().find(|(k, _)| *k == slot))
                 .map_or(i64::MAX, |(_, p)| apart(actual.0, p));
             // #8717 part 2: a body in the way, or a thing that can be carried away, is counted the same way for a
-            // minute ([`crate::assembly::STALLED_CLEARABLE`]): the body may walk off or a Soul take the thing. A refusal
-            // that states no fact (`site.occupied` among them) is not counted and waits as before.
+            // minute ([`crate::assembly::STALLED_CLEARABLE`]): the body may walk off or a Soul take the thing. So is a
+            // refusal that states no fact: what would clear it is not known, and no crew holds its part for good.
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             let tested = asm.tested(crew, &r);
             let cause = crate::assembly::Stall::of(tested);
@@ -3622,7 +3623,7 @@ impl Engine {
                 };
                 let asm = self.asm.as_mut().ok_or_else(stale)?;
                 let reason = crate::assembly::Stated { refusal: r, tested };
-                return Err(asm.skip(tree, (plan, slot), reason, joins, stood));
+                return Err(asm.skip(tree, (plan, slot), reason, joins, stood, now));
             }
             let Some(hint) = self
                 .asm

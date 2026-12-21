@@ -117,6 +117,15 @@ fn a_build_whose_place_is_passed_over_takes_the_next_ready_place() {
     waits("member-wait-fixed-next", Some((Blocker::Fixed, clear)));
 }
 
+/// #8717, the same on an assembly that is not a rack: the cloth of a timber shade, laid by four over its two rails. The
+/// thing that cannot be carried away is a post through the cloth's place, so no way in is clear of it; all else is as in
+/// [`a_build_stopped_for_good_sets_its_part_down_and_goes_on_when_the_thing_is_gone`].
+#[test]
+fn a_shade_stopped_for_good_sets_its_cloth_down_and_goes_on_when_the_thing_is_gone() {
+    let clear = waits("shade-wait-clear", None);
+    waits("shade-wait-fixed", Some((Blocker::Fixed, clear)));
+}
+
 /// A body that is no member of the build stands beside that way, and later walks off. A member who holds nothing
 /// leaves during the wait.
 #[test]
@@ -219,12 +228,26 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
-    let plan = pinned(
-        &kinds.join("construction/deck_single.json"),
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
-    );
+    // The deck, or the timber shade: which place is left open, and how many of the plan's first places its part rests on.
+    let shade = tag.starts_with("shade-");
+    let (file, hash, label, under) = if shade {
+        (
+            "carpentry/shade_site.json",
+            "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+            "cloth",
+            4,
+        )
+    } else {
+        (
+            "construction/deck_single.json",
+            "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+            "joist_1_1",
+            6,
+        )
+    };
+    let plan = pinned(&kinds.join(file), hash);
     let slots = plan.get("slots").unwrap().obj().unwrap();
-    let target = number(slots, "joist_1_1");
+    let target = number(slots, label);
     let entries = d.join("entries");
     fs::create_dir(&entries).unwrap();
     for group in ["construction", "carpentry"] {
@@ -236,6 +259,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         }
     }
     fs::write(entries.join("yard_block.json"), BLOCK).unwrap();
+    fs::write(entries.join("yard_post.json"), POST).unwrap();
     fs::copy(
         kinds.join("body/humanoid.json"),
         entries.join("humanoid.json"),
@@ -266,9 +290,9 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let mut crew = [0, 1, 2, 3].map(|n| Hand::new(&socket, &w, w.souls[n]));
     let (_, rules) = served_copy(&w);
     let ground = |kind, dx, dz| on_ground(&w, &rules, kind, ((x + dx) * 1000, (z + dz) * 1000));
-    // The six places a first joist rests on are filled; its stock lies beside them.
+    // The places its part rests on are filled; its stock lies beside them.
     let mut ops = vec![ground(field(&plan, "kind"), 0, 0)];
-    for (i, (_, slot)) in slots.iter().take(6).enumerate() {
+    for (i, (_, slot)) in slots.iter().take(under).enumerate() {
         let mut op = ground(slot_kind(slot), 0, 0);
         let Op::Place {
             name, parent, at, ..
@@ -285,7 +309,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     }
     // Every other place that stock could fill is filled as well, so one place is open. With a second one ready the
     // build takes the part there as soon as this place is passed over, which is a case of its own.
-    let open = slot_kind(&slots.iter().find(|v| v.0 == "joist_1_1").unwrap().1);
+    let open = slot_kind(&slots.iter().find(|v| v.0 == label).unwrap().1);
     // #8717 part 3: the joist's place at the far end is left open as well.
     let next = tag.ends_with("-next").then(|| number(slots, "joist_1_5"));
     for (i, (_, slot)) in slots.iter().enumerate() {
@@ -306,9 +330,13 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         at.support = Support::Slot;
         ops.push(op);
     }
-    let rows = staging(slots, &root, true);
-    let (_, dx, _, yaw) = rows.iter().find(|row| row.0 == "joist_1_1").unwrap();
-    let mut joist = ground("mars:two_by_four", *dx, 1178);
+    let rows = staging(slots, &root, !shade);
+    let (_, dx, dz, yaw) = rows.iter().find(|row| row.0 == label).unwrap();
+    let mut joist = ground(
+        open,
+        if shade { 3_500 } else { *dx },
+        if shade { *dz } else { 1178 },
+    );
     let Op::Place { name, at, .. } = &mut joist else {
         unreachable!()
     };
@@ -317,7 +345,11 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     ops.push(joist);
     // The thing, a metre by 1.2 m, its nearer face 150 mm from the carrier's way: clear of the part, which slides along
     // that way, and nearer than a body's radius. The body, 520 mm from it: clear of the part, within a body's room.
+    // On the shade the thing is a post under the open place, taller than it: the part's way in ends in it from any side.
     let beside = blocked_by.map(|(b, way)| {
+        if shade {
+            return point(0, 0);
+        }
         way.beside(match b {
             Blocker::Thing | Blocker::Fixed => 750_000,
             Blocker::Body | Blocker::Approach => 520_000,
@@ -327,6 +359,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     if let (Some(b @ (Blocker::Thing | Blocker::Fixed)), Some(at)) = (blocker, beside) {
         let mut thing = ground(
             match b {
+                Blocker::Fixed if shade => "yard:post",
                 Blocker::Fixed => "yard:block",
                 _ => "mars:pallet_crates",
             },
@@ -346,12 +379,21 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         matches!(blocker, Some(Blocker::Thing | Blocker::Fixed)).then(|| ids[&(target + 2)]);
 
     // The two carriers at the stock's ends and two more members clear of the work.
-    let stands = [
-        point(959_500, 1_448_000),
-        point(-959_500, -1_448_000),
-        point(1_022_000, 850_000),
-        point(-2_480_000, -850_000),
-    ];
+    let stands = if shade {
+        [
+            point(2_500_000, 3_000_000),
+            point(2_500_000, -3_000_000),
+            point(4_500_000, 3_000_000),
+            point(4_500_000, -3_000_000),
+        ]
+    } else {
+        [
+            point(959_500, 1_448_000),
+            point(-959_500, -1_448_000),
+            point(1_022_000, 850_000),
+            point(-2_480_000, -850_000),
+        ]
+    };
     for (hand, at) in crew.iter_mut().zip(stands) {
         hand.walk_to(w.ground, at);
     }
@@ -708,7 +750,14 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 // Which refusal it got: the feed's, for the walk beside the part, with the thing and "cannot be
                 // carried away".
                 assert_eq!(wait.name, "part.out-of-reach", "{wait:?}");
-                assert!(wait.words.contains("part.feed-unborne"), "{wait:?}");
+                if shade {
+                    // The post is where the cloth goes: named as that, wherever its crew stands.
+                    let it = replica::world_model::show(thing.unwrap());
+                    let there = format!("{it} is where it goes; ");
+                    assert!(wait.words.starts_with(&there), "{wait:?}");
+                } else {
+                    assert!(wait.words.contains("part.feed-unborne"), "{wait:?}");
+                }
                 assert_eq!(wait.tested, Some(0), "{wait:?}");
                 assert_eq!((wait.body, wait.thing, wait.loose), (None, thing, false));
                 assert_ne!(where_is(&w, stock).0, Some(w.ground), "the crew holds it");
@@ -1086,7 +1135,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         };
         eprintln!("{tag}: carrier {walker} walked {way:?}");
         assert!(
-            flat(way.from, way.to) >= 500_000,
+            flat(way.from, way.to) >= if shade { 300_000 } else { 500_000 },
             "a walk beside the part: {way:?}"
         );
         replayed_state(&w, &live);
@@ -1299,6 +1348,11 @@ fn short_soul(w: &Seeded, n: usize) {
 /// A thing the size of the pallet of crates that no crew can carry: it has no grip, no take and no carrying crew.
 const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner": "thing",
   "geometry": {"bounds_mm": [1000, 1100, 1200]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// A post 2.4 m tall that no crew can carry.
+const POST: &str = r#"{"format": "souls-entry/1", "kind": "yard:post", "owner": "thing",
+  "geometry": {"bounds_mm": [200, 2400, 200]},
   "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
 /// A later edit by the creator who staged the world (`place` used the first sequences).
