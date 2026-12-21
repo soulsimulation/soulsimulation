@@ -359,7 +359,8 @@ runs them by that reason, each on a 64 MiB file system `ci.yml` mounts for it, a
 them did not run (#8759). A test over about 5 minutes is
 `#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
 on a leg of its own, `v2-worldd-nightly`, which only those runs have): the joined build of a bay
-in seven variants and the shade (`edit_served/member_variants.rs`, #6503), each of which writes a row (places, joints,
+in seven variants and the shade (`edit_served/member_variants.rs`, #6503), and one build beside ten crews that wait
+(`edit_served/ten_crews.rs`, #9234: its row has limits for the builds' work in a tick), each of which writes a row (places, joints,
 leaves, longest stop with no reason published, ticks with a body over loose stock) to the run's summary and, on a red
 run, to the "Nightly battery" comment. An edit_served test marked `#[ignore = "gap: #n"]` fails for that open issue and
 does not run; it has a row there too, NOT PROVED with the issue's number, so a green leg is not every build proved. No test

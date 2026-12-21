@@ -1,7 +1,7 @@
 //! #9234: ten builds whose crews each hold a part they cannot put, and one build that goes on among them, every night.
 //! The search for another place to set a part in from is shared by all crews in the world, a bounded number of places a
 //! tick (#9186); this is what that costs a tick, how long each crew waits for its answer, and what the build beside
-//! them loses. The plan is an argument that is no rack.
+//! them loses. The build that goes on is a shade, the ten are rack decks.
 use super::member_bay::{field, number, pinned, place, place_from, slot_kind, staging};
 use super::member_unloaded::flat;
 use super::*;
@@ -22,7 +22,7 @@ struct Figures {
     health: J,
 }
 
-/// A served world with one build of `plan` that four Souls join, and `crews` more whose joist has a post through its
+/// A served world with one shade that four Souls join, and `crews` more whose joist has a post through its
 /// place, each joined by two.
 fn world(tag: &str, crews: usize) -> Figures {
     let d = scratch(tag);
@@ -212,7 +212,6 @@ fn world(tag: &str, crews: usize) -> Figures {
                                 Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
                                 _ => String::new(),
                             };
-                            eprintln!("{tag}: build {n} at tick {tick}: {} {}", text(2), text(3));
                             if let (Some(at), false, None) =
                                 (lifted[n], text(2).is_empty(), &waits[n])
                             {
@@ -274,24 +273,104 @@ fn spread(health: &J, of: &str) -> [f64; 3] {
     ["p50_us", "p99_us", "max_us"].map(|k| int_of(h.get(k).unwrap()).unwrap() as f64 / 1e3)
 }
 
+/// The builds' work in a tick with ten crews waiting, ms of processor time: the 99th of a hundred and the longest may
+/// be this. Half as much again as the most of six runs on hosted runners on 21 Dec: 49.2 and 59.7 in the debug build
+/// the nightly leg runs, 5.1 and 7.9 in a release build.
+const WORK_MOST: [f64; 2] = if cfg!(debug_assertions) {
+    [75.0, 90.0]
+} else {
+    [8.0, 12.0]
+};
+
+/// The night's row for the ten crews, written passed or not.
+struct Row {
+    build: i64,
+    places: (usize, usize),
+    figures: String,
+    faults: Vec<String>,
+}
+
+impl Drop for Row {
+    fn drop(&mut self) {
+        if std::thread::panicking() && self.faults.is_empty() {
+            self.faults.push("the test panicked".into());
+        }
+        let faults = self.faults.join("; ").replace(['|', '\n'], " ");
+        super::member_variants::write_row(&format!(
+            "| beside ten crews that wait | mars:shade_site | {}/{} | - | - | - | - | {:.1} s | {}{} |",
+            self.places.0,
+            self.places.1,
+            secs(self.build),
+            if faults.is_empty() {
+                "pass".to_owned()
+            } else {
+                format!("FAIL: {faults}")
+            },
+            self.figures,
+        ));
+    }
+}
+
+fn secs(ticks: i64) -> f64 {
+    ticks as f64 * TICK_US as f64 / 1e6
+}
+
+/// The build beside them ends as soon as alone (within a fiftieth), every crew has its answer within twice the time one
+/// waiting crew takes, and the builds' work in a tick stays under [`WORK_MOST`]. The longest whole tick is in the row
+/// and has no limit: it is the machine's time, which a shared runner also gives to others.
 #[test]
 #[ignore = "nightly: ten crews that wait at once (#9234)"]
 fn ten_crews_that_wait_and_one_build_that_goes_on() {
+    let mut row = Row {
+        build: 0,
+        places: (0, 5),
+        figures: String::new(),
+        faults: Vec::new(),
+    };
     let alone = world("ten-alone", 0);
     let single = world("ten-single", 1);
     let among = world("ten-crews", CREWS);
-    for (what, f) in [
-        ("alone", &alone),
-        ("beside one", &single),
-        ("among ten", &among),
-    ] {
-        eprintln!(
-            "{what}: {} places in {} ticks, waits {:?}, builds {:?} ms, ticks {:?} ms",
-            f.places,
-            f.build,
-            f.waits,
-            spread(&f.health, "builds"),
-            spread(&f.health, "ticks")
-        );
+    (row.build, row.places.0) = (among.build, among.places);
+    let faults = &mut row.faults;
+    for (what, f) in [("alone", &alone), ("beside ten", &among)] {
+        if f.places != 5 {
+            faults.push(format!("{what} the build filled {} of 5 places", f.places));
+        }
     }
+    if among.build > alone.build + alone.build / 50 {
+        faults.push(format!("it took {:.1} s alone", secs(alone.build)));
+    }
+    let one = single.waits[0].as_ref().map(|w| w.0);
+    let waits: Vec<i64> = among.waits.iter().flatten().map(|w| w.0).collect();
+    let longest = waits.iter().copied().max().unwrap_or(0);
+    if waits.len() < CREWS {
+        faults.push(format!("{} of {CREWS} crews had an answer", waits.len()));
+    }
+    if one.is_none_or(|one| longest > 2 * one) {
+        faults.push(format!(
+            "a crew waited {:.1} s for its answer",
+            secs(longest)
+        ));
+    }
+    let [median, most_do, most] = spread(&among.health, "builds");
+    if most_do > WORK_MOST[0] || most > WORK_MOST[1] {
+        faults.push(format!(
+            "the builds' work in a tick passed {WORK_MOST:?} ms"
+        ));
+    }
+    row.figures = format!(
+        "; {:.1} s alone; ten crews answered after {:.1} to {:.1} s, one after {:.1} s; the builds' work in a tick \
+         {median:.1} ms, 99th {most_do:.1}, longest {most:.1}; longest whole tick {:.1} ms{}",
+        secs(alone.build),
+        secs(waits.iter().copied().min().unwrap_or(0)),
+        secs(longest),
+        one.map_or(0.0, secs),
+        spread(&among.health, "ticks")[2],
+        if cfg!(debug_assertions) {
+            ", debug build"
+        } else {
+            ""
+        },
+    );
+    assert!(row.faults.is_empty(), "{:?}", row.faults);
 }
