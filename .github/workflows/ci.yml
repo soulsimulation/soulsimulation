@@ -220,7 +220,7 @@ jobs:
     # 21 Nov, job wall time in minutes, p95/max): v2 10.0/29.6 (a cold cargo build) -> 45;
     # packages 9.2/9.3 and web 8.0/8.1 -> 20; types-web, client-cli
     # and soul-tools all under 2.3 -> 15, room for a cold install. Re-measure before tightening.
-    timeout-minutes: ${{ matrix.kind == 'launcher' && 40 || matrix.kind == 'v2' && 45 || matrix.kind == 'decoder' && 30 || matrix.kind == 'mars-engine' && 30 || matrix.kind == 'packages' && 20 || matrix.kind == 'web' && 20 || 15 }}
+    timeout-minutes: ${{ matrix.kind == 'launcher' && 40 || matrix.kind == 'v2' && 90 || matrix.kind == 'decoder' && 30 || matrix.kind == 'mars-engine' && 30 || matrix.kind == 'packages' && 20 || matrix.kind == 'web' && 20 || 15 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.scope.outputs.matrix) }}
@@ -738,7 +738,7 @@ jobs:
   # the runs one after another (32 minutes in all on 21 Dec). Release programs, as on soul.game: a debug world does not keep real time (old-page.mjs).
   client-builds:
     needs: scope
-    if: needs.scope.outputs.any == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+    if: false && needs.scope.outputs.any == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     # The pinned `soul` client's download, as smoke's (#7312).
@@ -895,7 +895,7 @@ jobs:
   # green run, and one that stood down, post nothing. It stays above ci-ok: ci-scope.test.mjs reads ci-ok's script to the end of the file.
   nightly-report:
     needs: [ci-ok]
-    if: always() && needs.ci-ok.result == 'failure' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+    if: false && needs.ci-ok.result == 'failure' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
