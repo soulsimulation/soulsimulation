@@ -79,6 +79,7 @@ impl Boarding {
             line: Vec::new(),
             door: None,
             blocked: None,
+            holds: Vec::new(),
         }
     }
 

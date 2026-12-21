@@ -112,20 +112,28 @@ the floor at its top. A thing whose facts give their own `floors` or `stairs` ke
 - `stairs`: `[{"from_mm": [x, z], "to_mm": [x, z], "bottom_mm", "top_mm", "width_mm"}]`, a flight from its foot to its
   top. A top with no floor of the thing at its height lands on the floor it meets there (a deck's sheet), as a roof
   stair's does.
-- `ladders`: `[{"face", "at_mm", "bottom_mm", "top_mm", "width_mm", "run_mm"}]`, a ladder up the `front` (+z) or `back`
+- `ladders`: `[{"face", "at_mm", "bottom_mm", "top_mm", "width_mm", "run_mm", "holds_mm"}]`, a ladder up the `front` (+z) or `back`
   (-z) face. It sits `at_mm` along x (default 0), its foot `run_mm` out from the face (default 600), 600 mm wide unless
   `width_mm` says. It is climbed up the rungs: straight up at its foot to `top_mm`, then across to the face (N14). Its
   top lands on the floor of the thing nearest it at `top_mm`; with none there, on another thing's floor its top meets
   within a step of that height, carried across past the face (a deck built on a rack frame: the 12 ft frame's ladders
   stand 0.33 m out and reach the 1.8 m beam level, 0.21 m under the deck's top), as a stair's does. With neither, it
   leads nowhere, and a Soul's client refuses a climb up it as `climb.nothing-to-stand-on`. It is climbed as any
-  ladder: a track, with free hands.
+  ladder: a track, with free hands, and drawn with hands and feet on its rungs (#5563). `holds_mm` (optional) are
+  those rungs, `[[x, y, z]]` foot to top in the thing's frame, on the drawn bars; each is higher than the one below by
+  600 mm at most, the first over `bottom_mm`, `top_mm` over the last under it. One over `top_mm` is for hands only.
+  A saved ladder with no holds field uses the current rungs only if one ladder matches its path, direction,
+  levels, heights and width (#9283). An explicit list, even an empty one, takes precedence. This also preserves
+  older copies of the kind's rungs because the row does not distinguish them from custom rungs.
+  With none given the first rung is 250 mm up and the next each 350 mm, on the face, whatever is drawn there.
 
 A body on a stair or a ladder is carried along the link's line (FOR-FABLE 8). The tick's record writes its row every
 tick it moves, as a walk's: `[body, pose, [link, along]]`, its place on the line (in the frame of the floor it set out
 from), the link's id, and how far along the line it is, in millionths: 0 where it set out (the foot going up, the top
 going down), toward 1,000,000 at the far end; the tick it lands writes its row off the link. Its node's motion samples
-carry the same place at least every 200 ms, as a walk's do. A restart reads no row on a link: it stands the body where
+carry the same place at least every 200 ms, as a walk's do. On a ladder it also writes a `souls:form-move` record
+(`souls:climb`, its target the link) as it steps on, with field 11, the line of its rungs and each limb's contacts, as a
+climb into a place writes (`v2/docs/bodies.md`). A restart reads no row on a link: it stands the body where
 its last row off the link has it.
 
 A part with someone on its floor cannot be taken out of its bay (`part.stood-on`), and nor can a part under it
@@ -223,6 +231,9 @@ whose `motion.how` is `two_souls` gives that crew a grip each, the outermost at 
 gate refuses one that does not (rule `crew`, #8802). Before the
 lift, a crew too small, a carrier more than 0.7 m from its grip, and (when the lift names where the front goes) a way
 too narrow for the load are refused by name (`carry-crew-too-small`, `carry-grip-out-of-reach`, `carry-load-blocked`).
+A load that lies is lifted through none of its own carriers (an overlap it has where it lies may stay, never grow): one they stand in
+the way of rises straight up from where it lies and is held there when every hand reaches it, else the lift is refused
+`part.through-holder` with where to stand.
 A straight way that clips is searched for one that turns the load (0.135 R2: through a door narrower than its length,
 carried in line, each move checked as a step is); no such way is `carry-load-blocked`, a search past its small budget
 (a door near the lift, a few milliseconds) `carry-unproven`. The sweep and the search run off the world's clock, so
@@ -330,7 +341,10 @@ standing reach above its feet. No carrier is exempt, at any step:
   height before anyone moves (`part.way-blocked`, naming where and what; sliding on a top is not meeting it). The
   carrier behind the part walks it in. The carrier by the bay cannot follow: it holds while it reaches, then lets go
   (`souls:carry-grips` is said again without it), which is admitted only when the part rests on a fixed part from
-  then on and another carrier holds it to the end (`part.feed-unborne`, `part.feed-unheld`). Once it lets go, the
+  then on and another carrier holds it to the end (`part.unheld`). A member apart from the crew (a role with
+  `crew: false`, on the level the part comes to) takes a grip nobody holds once it reaches one, and counts as a
+  holder from then on: the way is judged whole, tick by tick, and is admitted when at every tick as many hold the
+  part as its crew, or it rests on a fixed part and one holds it (#9131). Once a carrier lets go on the slide, the
   world walks it 0.6 m off the part's line, to a side it can stand on, before the carrier walking the part in comes
   that near, so the two never end in one place (`part.way-blocked`, naming it, when neither side is ground or there
   is no time). A part held across its
@@ -633,9 +647,13 @@ A body inside a closed container is never named: the outermost such container is
 The world waits 10 s for a thing that cannot be carried away and 60 s for anything else, counted from the first refusal
 for that cause, and at most 60 s over all causes. Both start again when the crew brings the part nearer. A put that is
 let begin and then turned back counts the same, and once the time is up it is asked one last time. Then the world sets
-the part down and the words begin "place N is passed over until": the thing is moved or the body has moved, or a minute
-has passed when the reason names neither or names one of the build's own members. A member who joins also has the place
+the part down and the words begin "place N is passed over until": the thing is moved, or the body has moved, or a minute
+has passed when the reason names no thing. A member who joins also has the place
 tried again.
+
+`member.place-unreachable` with 4 = 1 says a body (5) stands or sits on a builder's working place, or stands in the way
+to it. The builders have nothing to do for it: the place is tried again once that body has moved, or a minute on. Where
+the ground leads nowhere (a wall, a chair or a box there), it is tried again once that ground has changed, a Soul named as sitting there has moved, or a member joins or leaves.
 
 - **A place's `joins`**: `[{"to": <place>, "own": <join point>, "its": <join point>}]`, the joins its part makes: `to` is
   another place of the same plan, `own` this part's join point and `its` the other part's. Each pair is listed once, on

@@ -118,6 +118,7 @@ fn chair_place(chair: Id, k: usize, ground: Id) -> PlaceAt {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     }
 }
 
@@ -135,6 +136,7 @@ fn bare_place(thing: Id, height: i64, ground: Id) -> PlaceAt {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     }
 }
 

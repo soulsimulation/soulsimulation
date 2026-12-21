@@ -164,6 +164,7 @@ node --permission \
   --allow-fs-read=<map.json> \
   --allow-fs-read=<backup.db> \
   --allow-fs-write=<fresh-facts-dir>/ \
+  --import=./v2/tools/import-world/export/no-network.mjs \
   v2/tools/import-eden/export/export.ts \
   --backup <backup.db> --map <map.json> --out <fresh-facts-dir>/world.facts.json
 /usr/local/lib/souls/import-world <fresh-facts-dir>/world.facts.json --json
@@ -171,8 +172,8 @@ node --permission \
 
 Use the same explicit backup, map and output paths in the grants and exporter arguments. These are the grants
 from `exportArgv` in `v2/tools/import-world/import-world.ts`: read access only to the exporter, content dependencies,
-asset index, map and selected backup, and write access only to the fresh facts directory. No network, child-process
-or worker permission is granted. SQLite opens the backup read-only and immutable. Repeat these two steps for each
+asset index, map and selected backup, and write access only to the fresh facts directory. No child-process or worker
+permission is granted, and the preloaded `no-network.mjs` refuses the network, which Node 22's permission model does not. SQLite opens the backup read-only and immutable. Repeat these two steps for each
 backup (the validator also accepts several facts files). The convenience `import-world.ts` wrapper invokes
 `cargo run`; use the installed validator above on production. It walks nothing unless asked: `--ways --entries
 <checkout>/content/kinds` also walks every floor and seat from the arrival point and back (minutes on a world of

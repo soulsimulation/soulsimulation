@@ -2,7 +2,7 @@
 // A card gathering rehearsed in a borrowed room from one host intention (#8646, tracker #6391).
 //
 // SCRIPTED. Every Soul here is driven by this file's fixed script, never by a mind (`BRAIN_MODE=fake`, no model). The
-// script sends only what any Soul's agent could: the pinned Soul client's ordinary commands (`now`, `calendar`, `say`,
+// script sends only what any Soul's agent could: the pinned Soul client's ordinary commands (`now`, `calendar`, `invite`, `say`,
 // `act push|pick_up|walk|sit|deal|play_card|take_the_pile`, `set-down`, `join`, `leave`). No club or card command, no
 // construction, no creator edit after the world starts. A rehearsal that passes shows the steps can be done; it is not
 // a voluntary return (#8659) and its "return" is minutes later, not a real day (#8649).
@@ -12,8 +12,9 @@
 // The room is the reading hall of the committed district template (`worlds/templates/eden-district.json`). The stock
 // is what that world already holds (the houses' kitchen chairs) plus two things the scenario's setup stores outside
 // the room before the world starts: one card table on the square, and a notice board on the commons (a calendar item
-// is a notice taken from a board). Five Souls: a host, a helper who agrees, a helper who declines, a guest and a late
-// guest. The host's one intention is the line in `INTENTION`; everything after it is the script's reading of it.
+// is a notice taken from a board). Six Souls: a host, a helper who agrees, a helper who declines, a guest, a late
+// guest and a guest who says no. The host's one intention is the line in `INTENTION`; everything after it is the
+// script's reading of it.
 //
 // What it records, per step: who sent which words, the world's answer (done, refused with its reason, or not sent),
 // and what a viewer of the public stream saw meanwhile (where each body was in each part of the stream, by
@@ -51,6 +52,7 @@ export const CAST = [
   { label: 'juno', name: 'Juno', role: 'helper who declines' },
   { label: 'kofi', name: 'Kofi', role: 'guest' },
   { label: 'lena', name: 'Lena', role: 'late guest' },
+  { label: 'mira', name: 'Mira', role: 'guest who says no' },
 ];
 
 /** The scenario's world: the district as committed, the card table's entry, and the two stored things. Metres. */
@@ -278,9 +280,9 @@ export function stepper({ viewer, tracks, names = new Map(), rows, record = () =
   return { step, caughtUp };
 }
 
-/** Runs the script over five paired seats and a public-stream viewer. → {rows, room, observed} */
+/** Runs the script over six paired seats and a public-stream viewer. → {rows, room, observed} */
 export async function perform({ seats, viewer, onPart, log = () => {}, record = () => {} }) {
-  const [hana, idris, juno, kofi, lena] = seats;
+  const [hana, idris, juno, kofi, lena, mira] = seats;
   const bySoul = new Map(seats.map((s) => [s.soul.replace(/^s_/, ''), s]));
   const names = new Map(seats.map((s) => [s.body, s.name]));
   const rows = [], began = Date.now();
@@ -327,21 +329,38 @@ export async function perform({ seats, viewer, onPart, log = () => {}, record = 
   };
   await step('A invite', hana, ['calendar', 'add', 'Cards in the library hall', '--place', ids.hall, '--in', '10', '--for', '45'],
     { check: async () => { const e = await posted(); item = e?.what === 'posted' ? e.item : null; return [{ name: 'posted', pass: !!item, detail: !e ? 'no calendar event in two minutes' : item ? 'the notice is up on the board' : `failed at ${e.step}: ${e.detail}` }]; } });
-  // words carry a few metres: the host walks to each Soul before asking
-  const asks = async (phase, to, words) => { await step(phase, hana, ['act', `walk:${to.body}`, '--wait']); await says(phase, hana, to, words); };
-  await asks('A ask', idris, 'Cards in the library hall tonight. Will you bring a chair over from the houses?');
-  await says('A ask', idris, hana, 'Yes. I will bring one.');
-  await asks('A ask', juno, 'Cards in the library hall tonight. Could you bring a second chair?');
-  await says('A decline', juno, hana, 'Sorry, I cannot carry tonight. I will come and play.');
-  await asks('A ask', kofi, 'Cards in the library hall tonight. Come and play.');
-  await says('A ask', kofi, hana, 'I will be there.');
+  // #9132: the host asks each guest by name, from where it stands: no walk to them, no words in the air
   if (item) {
     names.set(item, 'the calendar item');
+    /** What the guest's own `wait` hands it of this event, within 20 s of being asked. */
+    const told = async (guest) => {
+      const got = [];
+      for (const until = Date.now() + 20_000; Date.now() < until && !got.length;) got.push(...((await guest.cli('wait', '2')).wakes ?? []).filter((w) => w.invitation?.event === item));
+      return got;
+    };
+    for (const s of [idris, juno, kofi, mira]) await step('A invite', hana, ['invite', s.name, '--to', String(item)], { moved: false, check: async () => {
+      const at = where(hana.body), to = where(s.body), far = at && to ? `${round(Math.hypot(at[0] - to[0], at[1] - to[1]))} m from the host` : 'not in the public stream', got = await told(s), tries = String(got[0]?.try ?? '');
+      return [{ name: 'told once', pass: got.length === 1, detail: `${got.length} invitation(s) in ${s.name}'s own \`wait\`, ${far}` },
+        { name: 'both answers', pass: ['interest', 'not-coming'].every((a) => tries.includes(`calendar ${a} ${item}`)), detail: 'coming and not coming, each with its command' }];
+    } });
     for (const s of [idris, juno, kofi]) await step('A reply', s, ['calendar', 'interest', String(item)], { moved: false });
-    // the late guest was not asked: what the calendar alone tells a Soul who was not there
-    const listed = ((await lena.cli('calendar')).items ?? []).find((i) => i.id === item);
+    await step('A reply', mira, ['calendar', 'not-coming', String(item)], { moved: false });
+    const onList = async (seat) => ((await seat.cli('calendar')).items ?? []).find((i) => i.id === item);
+    // the host reads each answer; the late guest, who was not asked, reads who is coming and nothing of who was asked
+    let guests = [];
+    const answered = () => guests.length === 4 && guests.every((g) => g.answer === (g.name === mira.name ? 'declined' : 'coming'));
+    for (const until = Date.now() + 20_000; Date.now() < until; await sleep(500)) { guests = (await onList(hana))?.guests ?? []; if (answered()) break; }
+    await step('A answers', hana, ['calendar'], { moved: false, check: async () => [{ name: 'the host reads them', pass: answered(), detail: guests.map((g) => `${g.name} ${g.answer}`).join(', ') || 'no guest is listed' }] });
+    const listed = await onList(lena);
     observed.calendar = listed ? { title: listed.title ?? null, by: listed.by ?? null, coming: listed.coming ?? null, startsInMinutes: listed.startsInMinutes ?? null } : null;
+    await step('A answers', lena, ['calendar'], { moved: false, check: async () => [{ name: 'nothing of who was asked', pass: !!listed && !('guests' in listed) && !('invited' in listed), detail: listed ? `it reads ${listed.coming ?? 0} coming` : 'the event is not in its calendar' }] });
   }
+  // a favour is asked in words, and words carry a few metres: the host walks to each helper before asking
+  const asks = async (phase, to, words) => { await step(phase, hana, ['act', `walk:${to.body}`, '--wait']); await says(phase, hana, to, words); };
+  await asks('A ask', idris, 'Will you bring a chair over from the houses for the cards tonight?');
+  await says('A ask', idris, hana, 'Yes. I will bring one.');
+  await asks('A ask', juno, 'Could you bring a second chair for the cards tonight?');
+  await says('A decline', juno, hana, 'Sorry, I cannot carry tonight. I will come and play.');
 
   // ---- B. the room is prepared with what is there; the host covers the helper who declined ---------------------------
   const tableIn = async () => { const at = where(ids.table); return [{ name: 'in the hall', pass: !!at && inHall({ x: at[0], z: at[1] }), detail: `the table at ${at}` }]; };
