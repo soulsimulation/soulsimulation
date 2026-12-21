@@ -1536,6 +1536,8 @@ pub struct PublicWriter<S> {
     /// The nodes the open cut's removes took out, each with what was under it, read before each part applied: their
     /// rows go, and the links and timers that went with them are among `links` and `timers` (a gesture's end).
     gone: std::collections::BTreeSet<Id>,
+    /// Those of `gone` that were in a closed container: a field that names one is as it was written from then (#9226).
+    gone_hidden: std::collections::BTreeSet<Id>,
     /// Cuts worked out whole since the writer opened (#4192).
     pub whole_cuts: u64,
     /// The references each node row of the published state holds, and those of the rest of it (#3799).
@@ -2822,6 +2824,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             left: std::collections::BTreeSet::new(),
             moved: std::collections::BTreeSet::new(),
             gone: std::collections::BTreeSet::new(),
+            gone_hidden: std::collections::BTreeSet::new(),
             whole_cuts: 0,
             refs: None,
             held: None,
@@ -3404,6 +3407,30 @@ impl<S: ObjectStore> PublicWriter<S> {
     fn hidden(&self, tree: &replica::tree::Tree, id: Id) -> bool {
         self.hides && self.closed_kinds.hides(tree, id)
     }
+    /// The nodes whose fields name a thing the open cut made inside a closed container, or took out of the world from
+    /// inside one (#9226): each has another row, though nothing wrote to it. One that goes in or comes out does it by a
+    /// leave, whose cut is whole. The tree is read for such a cut alone.
+    fn name_one_turned(&self, tree: &replica::tree::Tree) -> Vec<Id> {
+        let made = self.made.iter().filter(|id| self.hidden(tree, **id));
+        let turned: std::collections::BTreeSet<Id> =
+            made.chain(&self.gone_hidden).copied().collect();
+        let mut out = Vec::new();
+        if turned.is_empty() || !self.unnames {
+            return out;
+        }
+        let mut todo = vec![tree.root()];
+        while let Some(h) = todo.pop() {
+            todo.extend(tree.children(h).unwrap_or_default());
+            if let Some(n) = tree.node(h)
+                && n.fields()
+                    .values()
+                    .any(|v| replica::unnamed::names(v, &|id| turned.contains(&id)))
+            {
+                out.push(n.id());
+            }
+        }
+        out
+    }
     /// The next generation's baseline: the public state now, at the source cursor (#3825).
     fn generation_baseline(&self) -> R<Vec<u8>> {
         #[cfg(test)]
@@ -3465,7 +3492,8 @@ impl<S: ObjectStore> PublicWriter<S> {
     fn rollover(&mut self) -> R<()> {
         let number = self.player.next();
         // A generation begun before #3948 keeps closed contents out from the next one on, and one begun before #9226
-        // the fields that name them: its baseline is the state with them left out, and, when that differs from the last state, it has no hand-off.
+        // the fields that name them: its baseline is the state with them left out, and, when that differs from the
+        // last state, it has no hand-off.
         // R15: a fresh generation (after a recovery from the store alone) starts from the source's state too, with the
         // records it took since in its baseline, and no hand-off.
         let switch = !self.hides || !self.unnames || self.fresh;
@@ -4707,6 +4735,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.left.clear();
         self.moved.clear();
         self.gone.clear();
+        self.gone_hidden.clear();
     }
     /// Notes what each remove in `part` takes out, read on the writer's tree before the part applies: the node and
     /// every node under it in `gone`, the links at any of them in `links` and their timers in `timers`, so the cut can
@@ -4759,6 +4788,9 @@ impl<S: ObjectStore> PublicWriter<S> {
                 .filter(|(_, t)| gone.contains(&t.node))
                 .map(|(id, _)| *id),
         );
+        let hidden = gone.iter().filter(|id| self.hidden(tree, **id)).copied();
+        let hidden: Vec<Id> = hidden.collect();
+        self.gone_hidden.extend(hidden);
         self.gone.extend(gone);
         waiting
     }
@@ -4821,6 +4853,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             // A node a remove took out: its row gone; one the cut made and took out was never public. Any other not
             // live here (sent away, or moved under one taken out before it went) is left to the whole cut.
             ids.extend(&self.gone);
+            ids.extend(self.name_one_turned(tree));
             let mut sure = true;
             let rows = ids
                 .iter()
@@ -5133,7 +5166,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         };
         // A node whose fields name a thing put into a closed container, or taken out, has another row though no entry
         // wrote it (#9226): it changed at this cut, as every row that differs is bound to a version.
-        if let Some(Value::Map(d)) = whole_delta.as_ref().filter(|_| self.unnames)
+        let differs = whole_delta.as_ref().or(delta.as_ref());
+        if let Some(Value::Map(d)) = differs.filter(|_| self.unnames)
             && let Some(Value::Array(rows)) = d.get(&2)
         {
             for row in rows {

@@ -4214,6 +4214,108 @@ fn i9226_a_field_that_names_a_hidden_thing_is_public_without_it() {
 }
 
 #[test]
+/// #9226: a node in the open that names a thing has another row once the thing is inside a closed container or out of
+/// it, though nothing wrote to that node. A thing's parent changes only by a leave and an arrive (a set that changes
+/// it is refused, `crosses-nodes`), which the cut works out whole; one made inside, or removed there, in a cut with
+/// something else to tell, is a cut by rows. After each, the viewer's state is the one a fresh generation would start from, and the parts are the same
+/// bytes as with every cut whole.
+fn i9226_a_row_that_names_a_hidden_thing_changes_when_the_thing_goes_in_or_out() {
+    let (rows, rows_whole) = i9226_run(true);
+    let (whole, whole_whole) = i9226_run(false);
+    assert!(rows == whole, "the cuts by rows differ from the whole cuts");
+    assert_eq!((rows_whole, whole_whole), (3, 6));
+}
+
+fn i9226_run(incremental: bool) -> (Vec<Vec<u8>>, u64) {
+    let h = header();
+    let d = scratch(&format!("i9226-in-and-out-{incremental}"));
+    let views = d.join("views");
+    let store = directoryd::directory::store::Memory::default();
+    let id = |n| Id::new(Scope([0x94; 16]), n).unwrap();
+    let transfer = |n| Id::new(Scope([0x95; 16]), n).unwrap();
+    let (crate_, thing, beside, late) = (id(1), id(2), id(3), id(4));
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let change = |seq, node, change| {
+        let rest = Rest::new();
+        let changes = vec![ChangeRec { change, rest }];
+        w3e_effect(seq, node, Audience::Everyone, Body::Changes(changes))
+    };
+    let names = Value::Array(vec![thing.to_value(), late.to_value(), crate_.to_value()]);
+    let built = w3e_packet(
+        &h,
+        vec![
+            i3948_create(&h, 0, crate_, h.zone, 5),
+            i3948_create(&h, 1, thing, h.zone, 3),
+            i3948_create(&h, 2, beside, h.zone, 3),
+            change(3, beside, set(beside, 41, names)),
+        ],
+    );
+    actual.apply_bytes(&built).unwrap();
+    let start = PublicStart {
+        root: &views,
+        header: &h,
+        key: key(&h),
+        initial: actual.frozen(),
+        record: 0,
+        checkpoint: None,
+        text: None,
+        names: None,
+        clock_seed: None,
+        history: None,
+    };
+    let mut out = PublicWriter::open_hiding(start, &store, i3948_closed(&h)).unwrap();
+    out.incremental = incremental;
+    let header_bytes = fs::read(views.join(stream::header_path(&h))).unwrap();
+    let mut viewer = PublicPlayer::start(&header_bytes, &out.baseline).unwrap();
+    let folder = out.generation_dir();
+    let (mut all, before) = (Vec::new(), out.whole_cuts);
+    // Whether the viewer's row of `beside` names `of`, after `effects`.
+    // Each cut has an entry of the crate's own besides, told to all.
+    let mut names_after = |mut effects: Vec<Effect>, of: Id, when: &str| {
+        let next = effects[effects.len() - 1].envelope.sequence + 1;
+        effects.push(change(next, crate_, set(crate_, 42, Value::Uint(next))));
+        let p = w3e_packet(&h, effects);
+        actual.apply_bytes(&p).unwrap();
+        out.push(all.len() as u64, &p).unwrap();
+        out.flush().unwrap();
+        let bytes = fs::read(folder.join(all.len().to_string())).unwrap();
+        viewer.play(&bytes).unwrap();
+        all.push(bytes);
+        let fresh = out.shown(out.canonical.tree()).unwrap();
+        assert!(
+            *viewer.state() == fresh,
+            "{when}: not a fresh baseline's state"
+        );
+        let Value::Map(state) = viewer.state() else {
+            unreachable!("a public state is a map")
+        };
+        let Some(Value::Array(rows)) = state.get(&2) else {
+            unreachable!("its node rows")
+        };
+        let row = rows
+            .iter()
+            .find(|r| matches!(r, Value::Array(p) if p[0] == beside.to_value()));
+        i3948_names(
+            &encode(row.expect("the row of the one beside")).unwrap(),
+            of,
+        )
+    };
+    let into = |seq, n| i3948_move(&h, seq, thing, crate_, transfer(n));
+    assert!(!names_after(into(4, 1), thing, "put in"));
+    let out_again = i3948_move(&h, 7, thing, h.zone, transfer(2));
+    assert!(names_after(out_again, thing, "taken out"));
+    // One in the open named before it is made, then one made inside.
+    let made = vec![i3948_create(&h, 10, late, crate_, 3)];
+    assert!(!names_after(made, late, "made inside"));
+    let gone = change(12, late, Change::Remove { node: late });
+    names_after(vec![gone], late, "removed inside");
+    assert!(!names_after(into(14, 3), thing, "put in again"));
+    let gone = change(17, thing, Change::Remove { node: thing });
+    names_after(vec![gone], thing, "removed inside after it was public");
+    (all, out.whole_cuts - before)
+}
+
+#[test]
 /// #7471: what a thing in a closed container holds is kept out with it. A holder with a thing in hand goes into the
 /// crate: an entry about the held thing is not published, as the holder's is not. Taken out again, with what it holds,
 /// entries about the held thing are published as usual.
