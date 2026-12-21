@@ -397,6 +397,7 @@ fn solid(x0: i64, z0: i64, x1: i64, z1: i64) -> Solid {
         y0: 0,
         y1: 2_000_000,
         loose: false,
+        lying: false,
     }
 }
 

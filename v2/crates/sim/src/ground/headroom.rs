@@ -86,7 +86,7 @@ impl Headroom {
             return Ok(out);
         }
         for ((_, _, top, ..), solid) in boxes.iter().zip(&s.solids) {
-            if !solid.loose || *top <= 0 || *top > scene::STRIDE {
+            if !solid.lying || *top <= 0 || *top > scene::STRIDE {
                 continue;
             }
             let (xs, zs) = (solid.ring.map(|p| p[0]), solid.ring.map(|p| p[1]));

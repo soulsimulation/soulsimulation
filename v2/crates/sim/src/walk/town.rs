@@ -4991,11 +4991,20 @@ impl<'a> View<'a> {
             .get_mut(body.id)
             .is_some_and(|l| l.node == node && l.steps_aside(p, to))
             && self.clear(body, [to.x, to.z], 0)?;
+        // A straight way that runs along something lying there is the planner's to lead round (#8555).
+        let along = || {
+            let end = [to.x, to.z];
+            super::lying::runs_along(&self.lying_about(body, &[p, end]), p, end)
+        };
         let mut l = match plans {
             _ if aside => Line::new(body, to, vec![p, [to.x, to.z]], true),
             None => self.search(body, to)?,
             Some(plans) => match plans.found.get(&body.id).filter(|(t, _)| *t == to) {
                 Some((_, Ok(l))) if l.node == node => l.clone(),
+                // Asked for a way round something lying there, it knows none: the straight way is as open as before.
+                Some((_, Err(_))) if self.clear(body, [to.x, to.z], 0)? && along() => {
+                    Line::new(body, to, vec![p, [to.x, to.z]], true)
+                }
                 // The planner's search was refused: the walk hears it by name, as from its own search.
                 Some((_, Err(e))) => {
                     lines.forget(body.id);
@@ -5003,11 +5012,6 @@ impl<'a> View<'a> {
                 }
                 _ => {
                     lines.forget(body.id);
-                    // A straight way that runs along something lying there is the planner's to lead round (#8555).
-                    let along = || {
-                        let end = [to.x, to.z];
-                        super::lying::runs_along(&self.lying_about(body, &[p, end]), p, end)
-                    };
                     if !self.clear(body, [to.x, to.z], 0)? || along() {
                         plans.asked.borrow_mut().push((*body, to));
                         return Ok(p);
