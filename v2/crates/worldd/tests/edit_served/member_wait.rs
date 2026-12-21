@@ -667,11 +667,11 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         };
         // It sets out as the last carrier comes near its end of the part, so it is over the part, still walking, when the
         // lift begins. One that stands there before is seen as the part is chosen, and none can walk into a lift.
-        let (end, near) = match shade {
-            true => (point(2_100_000, -700_000), 1_400_000),
-            false => (point(*dx * 1000 - 1_082_000, 1_178_000), 900_000),
+        let (last, end, near) = match shade {
+            true => (bodies[2], point(2_100_000, -700_000), 1_400_000),
+            false => (bodies[1], point(*dx * 1000 - 1_082_000, 1_178_000), 900_000),
         };
-        while !bodies.iter().any(|b| flat(body_at(&w, *b), end) <= near) {
+        while flat(body_at(&w, last), end) > near {
             assert!(world_since(&w, from) < Duration::from_secs(20), "{tag}");
             pass(&w, Duration::from_millis(50));
         }
