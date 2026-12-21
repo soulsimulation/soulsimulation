@@ -11,9 +11,16 @@ const browser=await chromium.launch({headless:true,args:launchArgs({gpu:'swiftsh
 const base='https://seats.invalid';
 const misses=new Set(), problems=new Set();
 try {
-  const page=await browser.newPage({viewport:{width:1120,height:760}, serviceWorkers:'block'});
+  const page=await browser.newPage({viewport:{width:864,height:584}, serviceWorkers:'block'});
   page.on('pageerror',e=>problems.add(e.message.slice(0,160)));
   page.on('console',m=>{if(['error','warning'].includes(m.type())&&!m.text().includes('Failed to load resource'))problems.add(m.text().slice(0,160))});
+  // A frame can be read after presentation when the software renderer retains its drawing buffer.
+  await page.addInitScript(()=>{
+    const get=HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext=function(kind,opts){
+      return get.call(this,kind,kind.startsWith('webgl')?{...opts,preserveDrawingBuffer:true}:opts);
+    };
+  });
   let shot;
   await page.route('**/*', async r=>{
     const url=new URL(r.request().url());
@@ -34,8 +41,8 @@ try {
     const x=-6,dx=3.1,dy=3.4,dz=2.4;
     const seconds=120,hz=2,position=[x+dx,dy,31+dz],target=[x,.88,31];
     const samples=Array.from({length:seconds*hz+1},(_,i)=>({t:i/hz,position,target,fov:38,key:'desired',cut:false,valid:true,readability:1}));
-    shot={schema:'souls-shot/1',live:true,seconds,aspect:1120/760,move:'still',track:{schema:'mars-camera-track/1',hz,duration:seconds,samples}};
-    await page.goto(base+'/w/proof/?hour=14:00&camera-log=1&track=/__lv/shot.json&dpr=1',{waitUntil:'domcontentloaded'});
+    shot={schema:'souls-shot/1',live:true,seconds,aspect:864/584,move:'still',track:{schema:'mars-camera-track/1',hz,duration:seconds,samples}};
+    await page.goto(base+'/w/proof/?quality=phone&hour=14:00&camera-log=1&track=/__lv/shot.json&dpr=1',{waitUntil:'domcontentloaded'});
 
     mkdirSync('screens',{recursive:true});
 
@@ -60,24 +67,44 @@ try {
     }
     await page.exposeFunction('__started',()=>writeFileSync(root+'/ready',''));
     await page.exposeFunction('__done',()=>existsSync(root+'/done'));
-    await page.exposeFunction('__chunk',s=>appendFileSync('screens/card-table.webm', Buffer.from(s,'base64')));
-    await page.evaluate(async()=>{
-      const c=document.querySelector('canvas[aria-label="Live 3D view of the world"]');
-      const recorder=new MediaRecorder(c.captureStream(20),{mimeType:'video/webm;codecs=vp8',videoBitsPerSecond:4500000});
-      const sends=[];
-      recorder.ondataavailable=e=>{ if(e.data.size)sends.push(e.data.arrayBuffer().then(b=>{
-        let s=''; const u=new Uint8Array(b);
-        for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode(...u.subarray(i,i+0x8000));
-        return window.__chunk(btoa(s));
-      })); };
-      recorder.start();
-      await window.__started();
-      const start=performance.now();
-      while(performance.now()-start<30000&&!await window.__done())await new Promise(r=>setTimeout(r,250));
-      const stopped=new Promise(r=>recorder.onstop=r);
-      recorder.stop();
-      await stopped;
-      await Promise.all(sends);
+
+    await page.exposeFunction('__still',(i,t,src)=>{
+      writeFileSync('screens/f'+i+'-'+Math.round(t)+'.jpg',Buffer.from(src,'base64'));
     });
+    const count=await page.evaluate(async()=>{
+      const c=document.querySelector('canvas[aria-label="Live 3D view of the world"]');
+      const copy=document.createElement('canvas');
+      copy.width=c.width; copy.height=c.height;
+      const draw=copy.getContext('2d',{alpha:false,willReadFrequently:true});
+      let count=0,last=-1000;
+      const start=performance.now();
+      for(;;){
+        await new Promise(resolve=>requestAnimationFrame(()=>{
+          const t=performance.now()-start;
+          if(t-last>=50){
+            draw.drawImage(c,0,0);
+            const pixels=draw.getImageData(0,0,copy.width,copy.height).data;
+            let nonempty=false;
+            for(let i=0;i<pixels.length;i+=808){ if(pixels[i]!==pixels[0]){nonempty=true;break;} }
+            if(nonempty){
+              last=t;
+              const jpeg=copy.toDataURL('image/jpeg',0.95).split(',')[1];
+              window.__still(count++,t,jpeg).then(resolve);
+              return;
+            }
+          }
+          resolve();
+        }));
+        if(count===1&&last>=0){await window.__started();last=-1000;}
+        if(performance.now()-start>50000||await window.__done())break;
+      }
+      return count;
+    });
+    console.log('frames',count);
+    if(count<10)throw Error('Insufficient nonempty frames');
+    const ordered=(await import('node:fs')).readdirSync('screens').filter(f=>f.endsWith('.jpg')).sort((a,b)=>parseInt(a.slice(1))-parseInt(b.slice(1)));
+    const time=f=>parseInt(f.split('-')[1]);
+    const lines=ordered.flatMap((f,i)=>['file '+f,'option framerate 1000',...(i+1<ordered.length?['duration '+((time(ordered[i+1])-time(f))/1000)]:[])]);
+    writeFileSync('screens/take.txt',lines.join('\n')+'\n');
   }
 } finally { await browser.close(); }
