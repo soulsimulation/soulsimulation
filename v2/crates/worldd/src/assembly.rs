@@ -1174,6 +1174,16 @@ struct Skipped {
     /// #8717 part 2: the body in the way, with where it stood on the pass the part's lowering began, as the body
     /// controller has it.
     stood: Option<(Id, Vec3)>,
+    /// #6034: where its reason states no fact (its crew had no way there with its part), how many parts the plan held
+    /// then: it is tried again once another place is filled or emptied, never on what its own set-down moved.
+    filled: Option<usize>,
+}
+
+/// How many of `plan`'s places hold a part.
+fn filled(tree: &Tree, plan: Id) -> usize {
+    let held = tree.handle(plan).and_then(|h| tree.children(h));
+    let placed = |c: &&replica::tree::Handle| tree.node(**c).is_some_and(|n| n.slot().is_some());
+    held.into_iter().flatten().filter(placed).count()
 }
 
 /// #8717 part 2: how far the body in the way of a passed-over place walks before the place is tried again, µm.
@@ -4921,9 +4931,13 @@ impl Assembly {
             Some(Tested::Body(body)) => stood.map(|at| (body, at)),
             _ => None,
         };
+        let filled = reason.tested.is_none().then(|| filled(tree, plan));
         let until = match (thing, stood) {
             (Some((t, _)), _) => format!("{} is moved or a member joins", show(t)),
             (None, Some((body, _))) => format!("{} has moved or a member joins", show(body)),
+            (None, None) if filled.is_some() => {
+                "another place is filled or a member joins".to_owned()
+            }
             (None, None) => "a member joins".to_owned(),
         };
         let said = Stated {
@@ -4944,6 +4958,7 @@ impl Assembly {
                 thing,
                 joins,
                 stood,
+                filled,
             },
         );
         refusal
@@ -4987,7 +5002,8 @@ impl Assembly {
                     body_at(body).is_none_or(|now| {
                         sim::reach::flat([now.x, now.z], [was.x, was.z]) >= MOVED_OFF
                     })
-                });
+                })
+                || s.filled.is_some_and(|was| filled(tree, plan) != was);
             let joined = !joins.is_subset(&s.joins);
             if moved || joined {
                 eprintln!(
