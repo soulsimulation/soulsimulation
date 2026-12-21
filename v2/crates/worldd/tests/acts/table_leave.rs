@@ -871,7 +871,9 @@ impl Game {
             }
             hub.tick(&Part::read(&rec).unwrap()).expect("a part");
             for (k, sub) in subs.iter().enumerate() {
-                out[k].1.extend(hub.interest(*sub).into_iter().flatten().copied());
+                out[k]
+                    .1
+                    .extend(hub.interest(*sub).into_iter().flatten().copied());
                 for o in hub.drain(*sub) {
                     let Value::Map(mut item) = decode(&o.bytes).unwrap().value else {
                         continue;
