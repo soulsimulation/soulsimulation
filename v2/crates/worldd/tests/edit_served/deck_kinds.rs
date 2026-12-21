@@ -1518,13 +1518,16 @@ fn under_held(tag: &str, worn: [Option<&str>; 2], tall: [i64; 2]) {
         assert_ne!(where_is(&y.w, load).0, Some(ground), "{name}: held");
         let (copy, _) = served_copy(&y.w);
         let t = copy.tree();
-        let on = t.handle(ground).unwrap();
-        let held = sim::ground::scene::xform_to(t, t.handle(load).unwrap(), on).unwrap();
-        let rise = |v: Vec3| held.rot.rotate(v).unwrap().y;
+        // The crew's node on the ground, and the load as it is held at that node.
+        let place = |id| t.node(t.handle(id).unwrap()).unwrap().place().unwrap();
+        let (crew, slot) = (place(pair), place(load));
+        assert_eq!(where_is(&y.w, load).0, Some(pair), "{name}: in the crew's hands");
+        let turn = crew.orientation.then(slot.orientation).unwrap();
+        let rise = |v: Vec3| turn.rotate(v).unwrap().y;
         let (along, across) = (Vec3::new(1_000_000, 0, 0), Vec3::new(0, 0, 1_000_000));
         println!(
             "LEAN {tag} {name}: held at {:?}, it rises {} um in a metre along x and {} um along z",
-            held.pos,
+            crew.position,
             rise(along),
             rise(across)
         );
