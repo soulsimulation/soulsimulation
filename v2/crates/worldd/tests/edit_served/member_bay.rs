@@ -918,20 +918,20 @@ fn joist_idle_clearance_allows_leave_while_exits_are_occupied() {
 /// clear of that body, the joist is not set in through it, and it is seated when the body is gone.
 #[test]
 fn joist_way_taken_by_another_on_the_way_is_never_gone_through() {
-    joist_idle_clearance(ClearanceTrial::Taken(4));
+    joist_idle_clearance(ClearanceTrial::Taken(true));
 }
 
 /// #9185: the same for longer than the crew's walk to its place is tried: it is refused by name, and tried again as soon
 /// as the body has moved, the crew holding its joist all the while.
 #[test]
 fn joist_way_taken_past_the_last_try_is_walked_once_it_is_free() {
-    joist_idle_clearance(ClearanceTrial::Taken(10));
+    joist_idle_clearance(ClearanceTrial::Taken(false));
 }
 
 #[derive(PartialEq, Eq)]
 enum ClearanceTrial {
-    /// For so many seconds.
-    Taken(u64),
+    /// For four seconds, or until the build says that the place could not be reached.
+    Taken(bool),
     Joined,
     Departed,
     Occupied,
@@ -961,13 +961,9 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
     let small = trial == ClearanceTrial::Small;
     let boxed = matches!(trial, ClearanceTrial::Boxed | ClearanceTrial::BoxedLeave);
     let reserved = trial == ClearanceTrial::Reserved;
-    let stands_for = match trial {
-        ClearanceTrial::Taken(seconds) => Some(Duration::from_secs(seconds)),
-        _ => None,
-    };
-    let taken = stands_for.is_some();
+    let taken = matches!(trial, ClearanceTrial::Taken(_));
     let d = scratch(match trial {
-        ClearanceTrial::Taken(4) => "joist-way-taken",
+        ClearanceTrial::Taken(true) => "joist-way-taken",
         ClearanceTrial::Taken(_) => "joist-way-taken-long",
         ClearanceTrial::BoxedLeave => "joist-idle-boxed-leave",
         ClearanceTrial::Boxed => "joist-idle-boxed",
@@ -1383,7 +1379,10 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
                 stood = Some(world_tick(&w));
             } else if let Some(at) = stood
                 && gone.is_none()
-                && stands_for.is_some_and(|d| world_since(&w, at) >= d)
+                && match trial {
+                    ClearanceTrial::Taken(false) => refused,
+                    _ => world_since(&w, at) >= Duration::from_secs(4),
+                }
             {
                 assert!(approaches > 0, "the crew came while it stood there");
                 assert!(!fitted, "set in with a body on the lead's place");
@@ -1455,7 +1454,7 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
             after < Duration::from_secs(20),
             "{after:?} with the way free"
         );
-        assert_eq!(refused, trial == ClearanceTrial::Taken(10));
+        assert_eq!(refused, trial == ClearanceTrial::Taken(false));
     }
     if controlled {
         assert!(left && parking.is_none() && personal_walk);
