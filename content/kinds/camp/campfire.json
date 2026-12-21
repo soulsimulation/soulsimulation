@@ -14,9 +14,9 @@
     "by_log_3": { "role": "stand", "at_mm": [-1237, 0, 656] }
   },
   "slots": {
-    "log_1": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [1683, 400, 1081], "stand": "by_log_1" },
-    "log_2": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [83, 400, -1998], "stand": "by_log_2" },
-    "log_3": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [-1767, 400, 937], "stand": "by_log_3" }
+    "log_1": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [1683, 400, 1081], "yaw_mdeg": 237287, "stand": "by_log_1" },
+    "log_2": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [83, 400, -1998], "yaw_mdeg": 357621, "stand": "by_log_2" },
+    "log_3": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [-1767, 400, 937], "yaw_mdeg": 117936, "stand": "by_log_3" }
   },
   "geometry": { "bounds_mm": [4200, 600, 4200] },
   "forms": {
