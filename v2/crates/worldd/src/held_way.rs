@@ -436,6 +436,7 @@ mod tests {
         let stays = [stay(3, -500), stay(4, 500)];
         let from = (Vec3::new(0, 850 * MM, 0), Quat::IDENTITY);
         let to = (Vec3::new(0, floor, 600 * MM), Quat::IDENTITY);
+        let loose = grips.map(free);
         let feed = |apart| Feed::<()> {
             most: 5_000 * MM,
             half_length: 500 * MM,
@@ -448,7 +449,12 @@ mod tests {
             walk: &|_, _, _, _| false,
             radius: &|_| 300,
             apart,
-            grips: &grips.map(free),
+            grips: &loose,
+            reads: &|_| crate::assembly::Reads {
+                fixed: None,
+                ground: 0,
+                carriers: Vec::new(),
+            },
         };
         let f = fed(&(), &carriers, from, to, &feed(&stays)).expect("handed up");
         println!("{f:?}");

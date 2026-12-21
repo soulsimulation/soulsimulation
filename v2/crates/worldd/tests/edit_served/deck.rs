@@ -1257,6 +1257,72 @@ fn holds_at_samples(w: &Seeded, crew: Id) -> Vec<(Vec3, usize)> {
     out
 }
 
+/// The bodies said to hold crew `crew`'s part, word by word, in order.
+fn holders_said(w: &Seeded, crew: Id) -> Vec<Vec<Id>> {
+    use sim::activity::carry::grips::{GRIPS, Holds};
+    logged(w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&crew.to_value()))
+        .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
+        .map(|h| h.holds.iter().map(|x| x.body).collect())
+        .collect()
+}
+
+/// #9131: a member apart from the crew takes hold of a part on its way in, and the part is seated. Souls 3 and 4 feed a
+/// 2x4 into the standing bay; Soul 1 stands in the bay beside the 2x4's line and joins the crew apart from it. The
+/// carrier by the bay lets its end go as the 2x4 slides on; Soul 1 takes that end where it comes within its reach and
+/// holds it to the seat. Before, the world never saw one apart holding: the 2x4 went back at Soul 1's first take.
+#[test]
+fn a_member_apart_takes_the_end_a_carrier_let_go_and_the_part_is_seated() {
+    let mut k = Bay::serve_fed("deck-fed-apart", 4);
+    k.frame();
+    const PLACE: i64 = 1_082;
+    let (high, j, dz) = (k.high, k.fed[1], FED_Z[1]);
+    k.walk(
+        &[(0, Bay::at(-300, dz + 450)), (1, Bay::at(-4_000, 1_000))],
+        "Soul 1 in the bay beside the 2x4's line, Soul 2 off west",
+    );
+    k.walk(
+        &[
+            (2, Bay::at(FED_PILE + PLACE, dz)),
+            (3, Bay::at(FED_PILE - PLACE, dz)),
+        ],
+        "Souls 3 and 4 to a 2x4's ends",
+    );
+    let c = k.crew(2, &[3]);
+    let got = k.act(2, "part:take", c, j);
+    k.ok(got, "a 2x4 taken");
+    let got = k.put(2, c, "j2", Some(&high));
+    refused_as(&got, "part.out-of-reach", "a put from its pile");
+    let (fx, fz) = named_place(&got.detail, "it would be fed with the crew's node at");
+    let (hx, hz) = (fx - testworld::SITE_X, fz - testworld::YARD_Z);
+    k.walk(
+        &[(3, Bay::at(hx - PLACE, hz)), (2, Bay::at(hx + PLACE, hz))],
+        "the 2x4 carried to where it is fed from",
+    );
+    let role = Value::Text(Name::new("mars:stay").unwrap());
+    let got = k.hands[0].act("activity:join", c, BTreeMap::from([(1, role)]));
+    k.ok(got, "Soul 1 joins apart from the crew");
+    let got = k.put(2, c, "j2", Some(&high));
+    k.ok(got, "the 2x4 fed in");
+    assert_eq!(joints_at(&k.w, j), 2, "j2 rests on both 1.8 m beams");
+    let [apart, walker, stepper] = [0, 2, 3].map(|n| body_of(&k.w, k.w.souls[n]));
+    let said = holders_said(&k.w, c);
+    println!("held by, word by word: {said:?}");
+    let took = said.iter().position(|h| h.contains(&apart));
+    let took = took.expect("Soul 1 is said to hold it");
+    let let_go = said.iter().rposition(|h| h.contains(&stepper));
+    assert!(let_go < Some(took), "after the carrier by the bay let go");
+    assert_eq!(said[took].len(), 2, "the one who walks it in, and Soul 1");
+    assert!(said[took].contains(&walker));
+    // None of those said to hold it was taken away again before the 2x4 was in.
+    let samples = node_samples(&k.w, c);
+    let (last, high) = (samples.last().unwrap(), samples.iter().map(|p| p.y).max());
+    assert_eq!(Some(last.y), high, "it never came down again");
+}
+
 /// FOR-FABLE 6, in a served world by Souls' intents, each on its own connection: a 2x4 brought into a standing bay.
 ///
 /// - the bay's two 12 ft frames stand on their four beams, their holders gone; five 2x4s lie east of it;
