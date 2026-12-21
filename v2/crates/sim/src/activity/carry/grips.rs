@@ -538,7 +538,7 @@ pub fn assign(
             .map_err(pose_refusal)
     };
     let hold = |body: Id, g: &Grip, across: Option<i64>| -> R<Hold> {
-        // A side carrier holds at its grip's edge on the side it stands: half the load's extent that way.
+        // A side carrier holds at the load's edge on the side it stands, level with its grip along the load.
         let contact = match across {
             _ if standing => stood_at(g, across)?,
             Some(c) => {
@@ -550,7 +550,15 @@ pub fn assign(
                     + i128::from(h.y) * i128::from(a.y).abs()
                     + i128::from(h.z) * i128::from(a.z).abs())
                     / 1_000_000;
-                let s = |v: i64| i64::try_from(i128::from(v) * e / 1_000_000).unwrap_or(0);
+                // How far its grip already lies toward that side from the load's middle: a grip on the centre line
+                // (a beam's) not at all, one at an edge (a sheet's side grip) the whole half extent or its negative.
+                // The contact is at the edge on the carrier's side either way, never half an extent past the grip.
+                let m = load.middle;
+                let out = (i128::from(g.at.x - m.x) * i128::from(a.x)
+                    + i128::from(g.at.y - m.y) * i128::from(a.y)
+                    + i128::from(g.at.z - m.z) * i128::from(a.z))
+                    / 1_000_000;
+                let s = |v: i64| i64::try_from(i128::from(v) * (e - out) / 1_000_000).unwrap_or(0);
                 Vec3::new(g.at.x + s(a.x), g.at.y + s(a.y), g.at.z + s(a.z))
             }
             None => g.at,
