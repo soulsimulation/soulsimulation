@@ -37,6 +37,10 @@ Leave is always accepted. Joined construction may keep departure pending until t
 release a member merely at animation end while support still depends on that member. A stalled operation needs
 explicit tested safe recovery or abort. Reuse pending leave, lowering, movement ownership and receipts; preserve
 already stronger behavior. Ordinary carry and unrelated activities and commands keep their existing semantics.
+A Soul that leaves a joined build's crew steps clear of the part it carried, of the build's places and of its loose
+parts as the last part of its leave, under that leave (#9201); the leave never waits for the step. A crew whose
+leader cannot walk its lifted part on says so on the build within 10 s, and after 30 s the world sets the part down
+and passes its place over.
 The exact policy boundary, affected files and estimate must amend the task before implementation; this contract
 prescribes no new policy field or API.
 

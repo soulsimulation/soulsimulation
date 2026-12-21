@@ -220,6 +220,73 @@ const STEP_CLEAR_WORK: i64 = sim::activity::carry::GRIP_REACH + 500_000;
 const STEP_CLEAR_PITCH: i64 = 250_000;
 const STEP_CLEAR_MOST: i64 = 8_000_000;
 
+/// A led walk's stall after what is seen `now`: its goal, the nearest its leader has come to it and since when it has
+/// come no nearer. A new goal, or [`LED_NEARER`] nearer than the nearest so far, starts the count again (#9201).
+pub(super) fn led_seen(
+    was: Option<(Vec3, i64, Micros)>,
+    goal: Vec3,
+    off: i64,
+    now: Micros,
+) -> (Vec3, i64, Micros) {
+    match was {
+        Some((g, best, since)) if g == goal && off + LED_NEARER > best => (g, best, since),
+        _ => (goal, off, now),
+    }
+}
+
+/// What a led walk that has come no nearer since `since` is owed `now` (#9201).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Stalled {
+    /// Nothing yet.
+    Going,
+    /// The build says so ([`LED_SAID`]).
+    Said,
+    /// The walk is given up and the part set down ([`LED_GIVEN_UP`]).
+    GivenUp,
+}
+
+pub(super) fn led_stalled(since: Micros, now: Micros) -> Stalled {
+    match now - since {
+        t if t >= LED_GIVEN_UP => Stalled::GivenUp,
+        t if t >= LED_SAID => Stalled::Said,
+        _ => Stalled::Going,
+    }
+}
+
+#[cfg(test)]
+mod led_tests {
+    use super::*;
+
+    /// #9201: a leader that shuffles within 100 mm for half a minute is said at 10 s and given up at 30 s; one that
+    /// comes 100 mm nearer, or is sent to another goal, starts the count again.
+    #[test]
+    fn i9201_a_led_walk_that_comes_no_nearer_is_said_at_10_s_and_given_up_at_30_s() {
+        let goal = Vec3::new(5_000_000, 0, 0);
+        let sec = 1_000_000;
+        let mut stall = None;
+        let mut said = Vec::new();
+        for t in 0..=31 {
+            // 70 mm in the first second, then a shuffle of under 100 mm, as the stalled crew of the joined bay did.
+            let off = 2_000_000 - 70_000 - (t % 2) * 20_000;
+            let seen = led_seen(stall, goal, if t == 0 { 2_000_000 } else { off }, t * sec);
+            stall = Some(seen);
+            said.push(led_stalled(seen.2, t * sec));
+        }
+        assert_eq!(
+            stall.unwrap().2,
+            0,
+            "a shuffle does not start the count again"
+        );
+        assert!(said[..10].iter().all(|s| *s == Stalled::Going));
+        assert!(said[10..30].iter().all(|s| *s == Stalled::Said));
+        assert_eq!(said[30], Stalled::GivenUp);
+        let nearer = led_seen(stall, goal, 2_000_000 - LED_NEARER, 31 * sec);
+        assert_eq!(nearer.2, 31 * sec, "100 mm nearer starts the count again");
+        let other = led_seen(stall, Vec3::new(0, 0, 5_000_000), 2_000_000, 31 * sec);
+        assert_eq!(other.2, 31 * sec, "another goal starts the count again");
+    }
+}
+
 /// A stretch on the ground and how far a body stands clear of it, µm (#9201).
 pub(super) type Way = ([Vec3; 2], i64);
 
@@ -775,7 +842,8 @@ impl Engine {
             let led = child.and_then(|a| {
                 let (goal, _, since) = *self.led_stalls.get(&a)?;
                 let front = self.activities.members(a)?.first()?.body;
-                (now - since >= LED_SAID).then(|| led_held_up(front, goal, LED_SAID / 1_000_000))
+                (led_stalled(since, now) >= Stalled::Said)
+                    .then(|| led_held_up(front, goal, LED_SAID / 1_000_000))
             });
             let short = child
                 .and_then(|a| self.asm.as_ref()?.short(a))
@@ -3792,11 +3860,30 @@ impl Engine {
             .and_then(|l| l.goal);
         let mut given_up = None;
         if carry.is_some() {
-            if let Some(goal) = led_goal {
-                let off = apart(front, goal);
-                let stall = self.led_stalls.entry(crew).or_insert((goal, off, now));
-                if stall.0 != goal || off + LED_NEARER <= stall.1 {
-                    *stall = (goal, off, now);
+            // The count starts only while the walk is going or waits to be tried again: a leader that has arrived, or
+            // whose crew waits on a refused put (#8717 counts that), is not stalled on its way. Once the build has said
+            // it, the count runs on through the pause between a walk given up and the next.
+            let said = self
+                .led_stalls
+                .get(&crew)
+                .is_some_and(|l| led_stalled(l.2, now) > Stalled::Going);
+            match led_goal.filter(|g| {
+                apart(front, *g) > skills::route::AT_SPOT
+                    && (said
+                        || walking.contains(&(crew, m.body))
+                        || b.retrying_place(crew, m.body, *g))
+            }) {
+                Some(goal) => {
+                    let seen = led_seen(
+                        self.led_stalls.get(&crew).copied(),
+                        goal,
+                        apart(front, goal),
+                        now,
+                    );
+                    self.led_stalls.insert(crew, seen);
+                }
+                None => {
+                    self.led_stalls.remove(&crew);
                 }
             }
             match self.build_waits.get(&crew) {
@@ -3815,7 +3902,7 @@ impl Engine {
             }
             if given_up.is_none()
                 && let Some(&(goal, _, since)) = self.led_stalls.get(&crew)
-                && now - since >= LED_GIVEN_UP
+                && led_stalled(since, now) == Stalled::GivenUp
             {
                 given_up = Some((goal, led_held_up(m.body, goal, LED_GIVEN_UP / 1_000_000)));
             }
