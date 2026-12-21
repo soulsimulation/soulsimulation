@@ -1735,6 +1735,17 @@ impl Skill for Route {
                 _ => self.blocked = 0,
             }
         }
+        if (65_300_000..67_300_000).contains(&p.x) && (-23_600_000..-21_000_000).contains(&p.z) {
+            let mm = |q: Vec3| (q.x / 1000, q.z / 1000);
+            let seen: Vec<_> = near.iter().map(|n| (n.id.counter(), mm(n.position), dist(n) / 1000, space(n) / 1000, n.velocity.x / 1000, n.velocity.z / 1000)).collect();
+            eprintln!(
+                "TRACE {} b{} p{:?} leg {}/{} to{:?} link{} aim{:?} det{:?} retry{} exit{:?} blocked{} backs{} giv{} yld{} sh{} route{} want{:?} step{:?} spot{} near{seen:?}",
+                host.now() / 1000, body.counter(), mm(p), self.leg, self.legs.len(), mm(leg.to), leg.link.is_some(), mm(aim),
+                self.detour.map(|(s, _, k)| (mm(s), k)), self.retry.is_some(), self.exit.map(mm), self.blocked, self.backs.is_some(),
+                self.giving.is_some(), self.yielding.is_some(), shoulder, self.route,
+                (want[0] / 1000, want[1] / 1000), (step[0] / 1000, step[1] / 1000), self.spot,
+            );
+        }
         self.last = Some((p, step, turn));
         walk(host, step);
         Progress::Going
@@ -1781,6 +1792,11 @@ impl Route {
                     p.y,
                     b.z + side * r[1] * k * pass / l + d[1] * pass / 2 / l,
                 );
+                {
+                    let got = host.ask(&Ask::Toward { from: body, to: s });
+                    let got = match got { Some(Answer::Point(q)) => Some((q.x / 1000, q.z / 1000)), _ => None };
+                    eprintln!("WAY {} b{} p({},{}) round b{} side {side} k {k} s({},{}) clear {} toward {got:?}", host.now() / 1000, body.counter(), p.x / 1000, p.z / 1000, blocker.id.counter(), s.x / 1000, s.z / 1000, clear_to(p, s));
+                }
                 // A walker on its way to wait its turn keeps closing on its link: a way round never takes it back.
                 if !clear_to(p, s) || (wait && len([aim.x - s.x, aim.z - s.z]) >= l) {
                     continue;
