@@ -1277,6 +1277,7 @@ mod tests {
                 y0: y0.min(y1),
                 y1: y0.max(y1),
                 loose: self.int(0, 3) == 0,
+                lying: false,
             }
         }
 
