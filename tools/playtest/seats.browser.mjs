@@ -11,11 +11,19 @@ const browser=await chromium.launch({headless:true,args:launchArgs({gpu:'swiftsh
 const base='https://seats.invalid';
 const misses=new Set(), problems=new Set();
 try {
+  const fromTick=Number(process.env.START),toTick=Number(process.env.END);
   const page=await browser.newPage({viewport:{width:864,height:584}, serviceWorkers:'block'});
   page.on('pageerror',e=>problems.add(e.message.slice(0,160)));
   page.on('console',m=>{if(['error','warning'].includes(m.type())&&!m.text().includes('Failed to load resource'))problems.add(m.text().slice(0,160))});
   // A frame can be read after presentation when the software renderer retains its drawing buffer.
   await page.addInitScript(()=>{
+    // Keep the test track's start tick adjustable when the viewer cues the next shot.
+    const json=Response.prototype.json;
+    Response.prototype.json=async function(){
+      const data=await json.call(this);
+      if(this.url.endsWith('/__lv/shot.json'))window.__trialTrack=data;
+      return data;
+    };
     const get=HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext=function(kind,opts){
       return get.call(this,kind,kind.startsWith('webgl')?{...opts,preserveDrawingBuffer:true}:opts);
@@ -41,7 +49,7 @@ try {
     const x=-6,dx=3.1,dy=3.4,dz=2.4;
     const seconds=120,hz=2,position=[x+dx,dy,31+dz],target=[x,.88,31];
     const samples=Array.from({length:seconds*hz+1},(_,i)=>({t:i/hz,position,target,fov:38,key:'desired',cut:false,valid:true,readability:1}));
-    shot={schema:'souls-shot/1',live:true,seconds,aspect:864/584,move:'still',track:{schema:'mars-camera-track/1',hz,duration:seconds,samples}};
+    shot={schema:'souls-shot/1',fromTick,toTick,dt:0.05,seconds,aspect:864/584,move:'still',track:{schema:'mars-camera-track/1',hz,duration:seconds,samples}};
     await page.goto(base+'/w/proof/?quality=phone&hour=14:00&camera-log=1&track=/__lv/shot.json&dpr=1',{waitUntil:'domcontentloaded'});
 
     mkdirSync('screens',{recursive:true});
@@ -49,7 +57,8 @@ try {
     const canvas = page.locator('canvas[aria-label="Live 3D view of the world"]');
     try {
       await page.waitForFunction(()=>window.__soulsShot && document.querySelector('.viewer-history[data-viewer-ready="true"]')&&!document.querySelector('.viewer-arrival'),null,{timeout:80000});
-      await page.evaluate(()=>window.__soulsShot.play());
+      const cued=await page.evaluate(()=>window.__soulsShot.cue());
+      if(!cued)throw Error('History seek failed');
       await page.waitForFunction(()=>document.querySelector('canvas[data-camera-shot="track:still"]')&&window.__soulsCameraLog,null,{timeout:12000});
       await page.waitForTimeout(4200);
       const shown=await page.evaluate(()=>{
@@ -65,46 +74,31 @@ try {
       console.log('misses',Array.from(misses).slice(0,12),'errors',Array.from(problems).slice(0,9),await page.evaluate(()=>document.body.innerText.slice(125,420)));
       throw e;
     }
-    await page.exposeFunction('__started',()=>writeFileSync(root+'/ready',''));
-    await page.exposeFunction('__done',()=>existsSync(root+'/done'));
 
-    await page.exposeFunction('__still',(i,t,src)=>{
-      writeFileSync('screens/f'+i+'-'+Math.round(t)+'.jpg',Buffer.from(src,'base64'));
-    });
-    const count=await page.evaluate(async()=>{
-      const c=document.querySelector('canvas[aria-label="Live 3D view of the world"]');
-      const copy=document.createElement('canvas');
-      copy.width=c.width; copy.height=c.height;
-      const draw=copy.getContext('2d',{alpha:false,willReadFrequently:true});
-      let count=0,last=-1000;
-      const start=performance.now();
-      for(;;){
-        await new Promise(resolve=>requestAnimationFrame(()=>{
-          const t=performance.now()-start;
-          if(t-last>=50){
-            draw.drawImage(c,0,0);
-            const pixels=draw.getImageData(0,0,copy.width,copy.height).data;
-            let nonempty=false;
-            for(let i=0;i<pixels.length;i+=808){ if(pixels[i]!==pixels[0]){nonempty=true;break;} }
-            if(nonempty){
-              last=t;
-              const jpeg=copy.toDataURL('image/jpeg',0.95).split(',')[1];
-              window.__still(count++,t,jpeg).then(resolve);
-              return;
-            }
+    const lines=[];
+    for(let tick=fromTick;tick<=toTick;tick++){
+      const result=await page.evaluate(async tick=>{
+        window.__trialTrack.fromTick=tick;
+        const handle=window.__soulsShot;
+        if(!await handle.cue()||handle.tick()!==tick)throw Error('different tick after cue '+handle.tick()+' '+tick);
+        const canvas=document.querySelector('canvas[data-camera-shot="track:still"]');
+        for(let i=0;i<10;i++){
+          await new Promise(r=>requestAnimationFrame(r));
+          const recent=window.__soulsCameraLog.drain(), row=recent.rows.at(-1);
+          if(row?.[2]===tick&&row[recent.frame.indexOf('n')]>=4){
+            const points=Array.from({length:row[recent.frame.indexOf('n')]},(_,i)=>row.slice(recent.frame.length+i*recent.subject.length+1,recent.frame.length+i*recent.subject.length+6));
+            return {data:canvas.toDataURL('image/jpeg',.95).split(',')[1],points};
           }
-          resolve();
-        }));
-        if(count===1&&last>=0){await window.__started();last=-1000;}
-        if(performance.now()-start>50000||await window.__done())break;
-      }
-      return count;
-    });
-    console.log('frames',count);
-    if(count<10)throw Error('Insufficient nonempty frames');
-    const ordered=(await import('node:fs')).readdirSync('screens').filter(f=>f.endsWith('.jpg')).sort((a,b)=>parseInt(a.slice(1))-parseInt(b.slice(1)));
-    const time=f=>parseInt(f.split('-')[1]);
-    const lines=ordered.flatMap((f,i)=>['file '+f,'option framerate 1000',...(i+1<ordered.length?['duration '+((time(ordered[i+1])-time(f))/1000)]:[])]);
+        }
+        throw Error('Requested tick was not drawn '+tick);
+      }, tick);
+      const file='f'+tick+'.jpg';
+      const jpeg=Buffer.from(result.data,'base64');
+      if(jpeg.length<5500)throw Error('blank canvas');
+      writeFileSync('screens/'+file,jpeg);
+      lines.push('file '+file,'option framerate 20','duration 0.050');
+      console.log('tick',tick,JSON.stringify(result.points));
+    }
     writeFileSync('screens/take.txt',lines.join('\n')+'\n');
   }
 } finally { await browser.close(); }

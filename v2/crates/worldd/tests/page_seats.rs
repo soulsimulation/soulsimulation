@@ -109,9 +109,13 @@ impl Drop for Served {
 
 /// `worldd serve` on the world in `dir`, once it listens.
 fn serve(dir: &Path) -> Served {
+    let store = dir.join("archive-test");
+    std::fs::create_dir_all(&store).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_worldd"))
         .args(["serve", "--dir"])
         .arg(dir)
+        .arg("--store")
+        .arg(format!("folder:{}", store.display()))
         .stdout(Stdio::piped())
         .spawn_world()
         .unwrap();
@@ -372,27 +376,31 @@ fn i9310_a_sitter_faces_its_things_middle_from_sitting_down_to_standing_up() {
     assert_eq!(born.len(), 5, "five bodies");
     let (players, drummer) = souls.split_at_mut(4);
 
+
     let _ = drummer;
-    for p in &mut players[..3] {
+    for p in players.iter_mut() {
         p.done("eden:sit_in", Some(table));
     }
+    std::thread::sleep(Duration::from_millis(1100));
+    players[3].done("eden:leave", Some(table));
+    std::thread::sleep(Duration::from_secs(72));
+    players[0].done("eden:leave", Some(table));
+    std::thread::sleep(Duration::from_secs(6));
+    drop(souls);
+    drop(served);
+    let rows = turns(&dir, &im.tree, table, born[3]);
+    let first = rows[0].tick;
+    let sat = rows.iter().find(|r| r.seat.is_some()).unwrap().tick;
+    let rising = rows.iter().find(|r| r.tick > sat && r.seat.is_none()).unwrap().tick;
+    let last = rows.iter().filter(|r| r.tick < rising+35).last().unwrap().tick;
+    println!("sit {first}, held {sat}, rise {rising}, last {last}");
+    assert!(last-first < 160 && rising > sat);
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let mut recorder = Command::new("node")
+    assert!(Command::new("node")
         .arg("tools/playtest/seats.browser.mjs")
         .current_dir(repo)
         .env("SCENES", &dir)
-        .spawn().unwrap();
-    for _ in 0..120 {
-        if dir.join("ready").exists() || recorder.try_wait().unwrap().is_some() { break; }
-        std::thread::sleep(Duration::from_secs(1));
-    }
-    assert!(dir.join("ready").exists(), "the camera started");
-    players[3].done("eden:sit_in", Some(table));
-    std::thread::sleep(Duration::from_secs(3));
-    players[1].done("eden:leave", Some(table));
-    std::thread::sleep(Duration::from_secs(5));
-    std::fs::write(dir.join("done"), b"").unwrap();
-    assert!(recorder.wait().unwrap().success());
-    drop(souls);
-    drop(served);
+        .env("START", (first-6).to_string())
+        .env("END", (last+5).to_string())
+        .status().unwrap().success());
 }
