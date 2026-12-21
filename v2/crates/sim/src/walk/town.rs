@@ -3322,6 +3322,7 @@ impl Town {
                 ground: self.ground,
                 entry: self.entry,
                 water: &self.water,
+                index: &self.basis.index,
             },
             scratches: &mut self.scratches[..workers],
             lines: &mut self.lines,
@@ -3354,6 +3355,7 @@ pub struct Shared<'a> {
     ground: Id,
     entry: Option<(Id, Vec3)>,
     water: &'a Water,
+    index: &'a Index,
 }
 
 impl crate::mover::Floors for Shared<'_> {
@@ -3478,6 +3480,7 @@ impl<'a> Shared<'a> {
             ground: self.ground,
             entry: self.entry,
             water: (size == Size::Standard).then_some(self.water),
+            index: self.index,
         })
     }
 }
@@ -3563,6 +3566,8 @@ pub struct View<'a> {
     entry: Option<(Id, Vec3)>,
     /// Who may wade or swim and who stands in the water (#3225); none for a class that never leaves dry ground.
     water: Option<&'a Water>,
+    /// The open ground's scene by child.
+    index: &'a Index,
 }
 
 /// A corner is reached within this, µm.
@@ -5039,6 +5044,12 @@ impl<'a> View<'a> {
     /// want of one (#7671). One lookup, no route search.
     pub fn on_map(&self, node: Id, at: Vec3) -> bool {
         self.map.spot_for(node, at, 0).is_some()
+    }
+
+    /// #8852: the boxes on the open ground (its frame, µm) of every child of it whose part of the scene meets `bb`
+    /// (x and z, µm: least, then most) but `skip`'s, from the scene the walk map is cut from: no tree is read.
+    pub fn ground_solids_near(&self, bb: [i64; 4], skip: Id) -> Vec<crate::ground::scene::Solid> {
+        self.index.solids_near(bb, skip).cloned().collect()
     }
 
     /// Where a body may stand within `reach` of `at` (µm, `node`'s frame) to act there, for `from` (C15, #3447):
