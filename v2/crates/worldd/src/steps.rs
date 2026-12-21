@@ -641,6 +641,7 @@ impl Engine {
         now: Micros,
         clearance: &mut JoinedClearance,
     ) -> R<Option<(Id, Vec3, Quat)>> {
+        let _t = super::route::timed("clearance");
         let c = &b.runner.controller;
         let Some((carry, hands, (plan, _))) = self.working_part(tree, c, clearance.child, now)
         else {

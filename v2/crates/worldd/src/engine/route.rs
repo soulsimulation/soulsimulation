@@ -34,6 +34,26 @@ use crate::assembly::Stated;
 use super::{Engine, body_class, class_radius, holds_on};
 use skills::route::AT_SPOT;
 
+/// TRIAL ONLY: the longest a call took on the tick, told when it grows.
+pub(super) struct Timed(&'static str, std::time::Instant);
+pub(super) fn timed(name: &'static str) -> Timed {
+    Timed(name, std::time::Instant::now())
+}
+impl Drop for Timed {
+    fn drop(&mut self) {
+        thread_local!(static WORST: std::cell::RefCell<BTreeMap<&'static str, (u128, u64)>> = Default::default());
+        let us = self.1.elapsed().as_micros();
+        WORST.with_borrow_mut(|w| {
+            let e = w.entry(self.0).or_default();
+            e.1 += 1;
+            if us > e.0 {
+                e.0 = us;
+                eprintln!("TICKCOST {} {us} us at call {}", self.0, e.1);
+            }
+        });
+    }
+}
+
 /// How often a crew's way is searched in one lift.
 const TRIES: u32 = 3;
 /// How far the back of a crew may be from its place at a pose for the crew to stand at it, µm.
@@ -306,6 +326,7 @@ impl Engine {
         errand: Errand,
         at: (Vec3, Vec3),
     ) -> Next {
+        let _t = timed("on_route");
         let Some(r) = self.routes.get_mut(&crew) else {
             return Next::Free;
         };
@@ -383,6 +404,7 @@ impl Engine {
         at: (Vec3, Vec3),
         (point, face): (Vec3, Quat),
     ) -> Next {
+        let _t = timed("way_there");
         let go = Next::Go(point, face);
         if self.no_routes {
             return go;

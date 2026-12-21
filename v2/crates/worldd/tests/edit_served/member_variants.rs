@@ -391,6 +391,12 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         Stock::FromPlan => from_plan(&root, &plan_file, &people),
         _ => staging(slots, &root, n == 13),
     };
+    let turn = std::env::var("TURN").map_or(0, |v| v.parse::<i64>().unwrap());
+    for r in rows.iter_mut() {
+        for _ in 0..turn {
+            (r.1, r.2, r.3) = (r.2, -r.1, (r.3 + 90_000) % 360_000);
+        }
+    }
     if v.stock == Stock::Off {
         for (k, r) in rows.iter_mut().enumerate() {
             let (dx, dz) = [(300, 0), (0, 300), (-300, 0), (0, -300)][k % 4];

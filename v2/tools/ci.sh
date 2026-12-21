@@ -151,6 +151,9 @@ tests_worldd_edit() {
   step trial-cost cargo test -p sim --locked --release --test trial_cost -- --nocapture || bad=1
   step trial-route cargo test -p worldd --release --locked --lib -- engine::route a_place_with_no_way a_place_passed_over || bad=1
   SERVED_ECHO=1 step trial-joist cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture variant_4_the_stock || bad=1
+  for t in 1 3; do
+    TURN=$t SERVED_ECHO=1 step "trial-joist-turned-$t" cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture variant_4_the_stock || bad=1
+  done
   SERVED_ECHO=1 step trial-member cargo test -p worldd --release --locked --test edit_served -- member || bad=1
   return $bad
 }
