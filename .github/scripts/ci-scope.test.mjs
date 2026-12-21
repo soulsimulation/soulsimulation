@@ -693,13 +693,13 @@ test('low-risk: a merge group of two allowlist PRs is scoped; one with an unmapp
 });
 
 test('v2-worldd-nightly, v2-worldd-slots and the facts legs run only in the daily and manual full runs, the runs where ci.sh runs their tests', () => {
-  for (const leg of ['v2-worldd-nightly', 'v2-worldd-slots', 'v2-facts-sim-0', 'v2-facts-sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`), 'v2-facts-tools']) {
+  for (const leg of ['v2-worldd-nightly', 'v2-worldd-slots', 'v2-facts-sim-0', 'v2-facts-sim-1', 'v2-facts-sim-2', 'v2-facts-sim-3', ...[0, 1, 2, 3, 4, 5, 6, 7, 8].map(k => `v2-facts-worldd-${k}`), 'v2-facts-tools']) {
     for (const event of ['schedule', 'workflow_dispatch']) assert.ok(run('--files', '', '--event', event).matrix.includes(leg), event);
     for (const event of ['pull_request', 'merge_group', 'push', 'request']) assert.ok(!run('--files', '', '--event', event, '--labels', '["ci:run"]').matrix.includes(leg), event);
     for (const f of ['v2/crates/worldd/tests/edit_served.rs', 'v2/crates/sim/tests/routes.rs', 'v2/tools/import-eden/export/export.ts', '.github/workflows/ci.yml']) assert.ok(!names([f]).includes(leg), f);
   }
   // The facts legs export with the workspace's packages: the matrix carries `pnpm`, and ci.yml installs for it (#6365).
-  for (const leg of ['v2-facts-sim-0', 'v2-facts-sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`), 'v2-facts-tools']) assert.equal(JOBS.find(j => j.name === leg).pnpm, true, leg);
+  for (const leg of ['v2-facts-sim-0', 'v2-facts-sim-1', 'v2-facts-sim-2', 'v2-facts-sim-3', ...[0, 1, 2, 3, 4, 5, 6, 7, 8].map(k => `v2-facts-worldd-${k}`), 'v2-facts-tools']) assert.equal(JOBS.find(j => j.name === leg).pnpm, true, leg);
 });
 
 test('#9136: no job may only report: none is marked to, and qualify, whose result ci-ok reads, lets none fail quietly', () => {

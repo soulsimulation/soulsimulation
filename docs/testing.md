@@ -367,8 +367,8 @@ leaves, longest stop with no reason published, ticks with a body over loose stoc
 run, to the "Nightly battery" comment. An edit_served test marked `#[ignore = "gap: #n"]` fails for that open issue and
 does not run; it has a row there too, NOT PROVED with the issue's number, so a green leg is not every build proved. No test
 only reports: a leg that runs a test fails with it, and a red full run comments on the "Nightly battery" issue, naming each
-job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Ten more legs only those runs have, `v2-facts-sim-0` and `-1`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
-each every second or seventh chosen test) and `v2-facts-tools` (the tools' crates' facts tests, #7648), so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;
+job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Fourteen more legs only those runs have, `v2-facts-sim-0` to `-3`, `v2-facts-worldd-0` to `-8` (`ci.sh facts-<crate>-<k>`:
+`v2/tools/facts-split.mjs` shares the chosen tests out by the times in `facts-times.json`, each test in one leg) and `v2-facts-tools` (the tools' crates' facts tests, #7648), so each leg ends in about 27 minutes on a hosted runner, limit 45;
 #6365), export Eden's (with Eden's map for worldd's, so each thing names its entry), the Mars camp's and the Mars campus's facts files with
 `v2/tools/import-eden/export/export.ts` (so they run the pnpm install) and run every test whose ignore reason starts
 `needs … facts`, chosen by that reason and checked by count; a measure starts its reason `a measure:` and stays out, and

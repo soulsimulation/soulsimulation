@@ -857,8 +857,8 @@ fn eden_guard_judges_only_what_a_change_can_affect() {
     guards_agree(false);
 }
 
-/// The same for A4's 100, on a fresh Eden: a test of its own, so the nightly's two legs share the whole-world guard's
-/// 12 to 28 minutes (next to the one above in cargo's order, it runs on the other leg: `ci.sh` tests_facts).
+/// The same for A4's 100, on a fresh Eden: a test of its own, so the nightly's legs share the whole-world guard's
+/// 12 to 28 minutes (they are the two longest of sim's, which `ci.sh` tests_facts puts on different legs).
 #[test]
 #[ignore = "needs the exported Eden facts file"]
 fn eden_guard_judges_a4s_changes_alike() {
