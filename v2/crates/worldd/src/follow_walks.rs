@@ -135,16 +135,13 @@ impl Walks {
     /// walks on is catching it up: the count starts again.
     fn nowhere(&mut self, follower: Id, ended: Option<(i64, bool)>) -> bool {
         let (n, last) = self.lost.entry(follower).or_insert((0, i64::MAX));
-        match ended {
-            Some((gap, stood)) => {
-                let closer = !stood && gap < *last;
-                *last = gap;
-                if closer {
-                    *n = 0;
-                    return false;
-                }
+        if let Some((gap, stood)) = ended {
+            let closer = !stood && gap < *last;
+            *last = gap;
+            if closer {
+                *n = 0;
+                return false;
             }
-            None => {}
         }
         *n += 1;
         if *n < WALKS_MOST {
