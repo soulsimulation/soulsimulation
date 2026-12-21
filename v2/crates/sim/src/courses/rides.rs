@@ -375,6 +375,7 @@ pub fn seat_runs(
                     i,
                     PlaceAt {
                         turns: base.turns.clone(),
+                        yaw: base.yaw,
                         thing: base.thing,
                         place: Place {
                             slot: base.place.slot,
@@ -511,6 +512,7 @@ mod tests {
                         floor: thing,
                         more: Vec::new(),
                         turns: Vec::new(),
+                        yaw: 0,
                     },
                 )
             })

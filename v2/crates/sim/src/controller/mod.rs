@@ -1394,6 +1394,16 @@ impl Controller {
         Ok(())
     }
 
+    /// A move can start after the mover has stepped for this tick. Publish its starting turn with the
+    /// move, and keep that input for subsequent steps. A body already in a slot keeps its local pose.
+    pub(crate) fn face_now(&mut self, body: Id, driver: Driver, facing: Quat) -> R<()> {
+        self.set(body, driver, Part::Facing(facing))?;
+        if let Some(s) = self.bodies.get_mut(&body) {
+            s.moved.pose.orientation = facing;
+        }
+        Ok(())
+    }
+
     /// The world turns `body` to `facing` by its own rule, with no driver (#5067: a carrier faces where it holds its
     /// load while it carries, whatever drives its legs). Its facing input only: its velocity and stance stay its
     /// driver's, and the mover turns it as it turns to any facing input.

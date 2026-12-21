@@ -2653,6 +2653,9 @@ pub struct BodySlot {
     pub at: Vec3,
     /// The slot's stand point (the point its `stand` names), where a body stands to take it and is set back.
     pub stand: Vec3,
+    /// The slot's own turn in the thing's axes, millidegrees about +y, as `sim::slots::PlaceAt::yaw` takes it
+    /// ([`replica::kinds::defined::slot_yaw`]): its `yaw_mdeg`, or the one the thing's own slot row has.
+    pub yaw: i64,
     /// The slot's boarding reach, µm (its `board_mm`; 0 when it has none): when no body can stand at or near its stand
     /// point (a boat's side afloat), how far from the slot the clear ground it is got onto from may be.
     pub board: i64,
@@ -2752,13 +2755,14 @@ pub fn body_slots_of(
 /// Each kind's body slots, in the entry's order: (number, lie, at, stand, boarding reach, its places, and what lays them
 /// again in another box, [`Fit`]); with whether
 /// the entry is a ride that flies a loop from its stop (`sim::courses::rides::Ride::loops_aloft`), and its footprint
-/// across x and z, µm, when its geometry gives bounds.
+/// across x and z, µm, when its geometry gives bounds, and the entry itself.
 type ByKind<'a> = BTreeMap<
     &'a str,
     (
         bool,
         Option<[i64; 2]>,
         Vec<(u64, bool, Vec3, Vec3, i64, Laid, Option<Fit<'a>>)>,
+        &'a replica::rules::json::Value,
     ),
 >;
 
@@ -2915,7 +2919,10 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
             })
             .collect();
         if !found.is_empty() {
-            by_kind.insert(plain(kind), (loops_aloft(e), bounds.map(|(b, _)| b), found));
+            by_kind.insert(
+                plain(kind),
+                (loops_aloft(e), bounds.map(|(b, _)| b), found, e),
+            );
         }
     }
     by_kind
@@ -2953,7 +2960,7 @@ fn slots_on(
     out: &mut Vec<BodySlot>,
 ) -> usize {
     let entry = entry_name(kind, fields);
-    let Some((aloft, bounds, found)) = by_kind.get(entry) else {
+    let Some((aloft, bounds, found, written)) = by_kind.get(entry) else {
         return 0;
     };
     // A thing that borrows another kind's entry (field 27: a Mars chair names `eden:chair`) has its own shape: each
@@ -3021,6 +3028,7 @@ fn slots_on(
                     lie,
                     at,
                     stand,
+                    yaw: replica::kinds::defined::slot_yaw(fields, written, slot),
                     board,
                     more,
                     facings,

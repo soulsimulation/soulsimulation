@@ -159,6 +159,7 @@ fn declared(
         holds.push((slot.slot, slot.holds.clone(), slot.grips.clone()));
         places.push(PlaceAt {
             turns: slot.turns,
+            yaw: slot.yaw,
             thing,
             place: replica::moves::Place {
                 slot: slot.slot,
@@ -1159,6 +1160,7 @@ mod tests {
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         };
         let projected = || {
             Projection(
@@ -1251,6 +1253,7 @@ mod tests {
                             floor: ground,
                             more: Vec::new(),
                             turns: Vec::new(),
+                            yaw: 0,
                         },
                         Ref::Node(ground),
                     )],
@@ -1454,6 +1457,7 @@ mod tests {
                             floor: ground,
                             more: Vec::new(),
                             turns: Vec::new(),
+                            yaw: 0,
                         },
                         Ref::Node(ground),
                     )],
@@ -1665,6 +1669,7 @@ mod tests {
                 floor: ground,
                 more: Vec::new(),
                 turns: Vec::new(),
+                yaw: 0,
             };
             let registered = BTreeMap::from([(1, place.clone())]);
             let runs = sim::courses::rides::seat_runs(
@@ -1779,6 +1784,7 @@ mod tests {
                 floor: ground,
                 more: Vec::new(),
                 turns: Vec::new(),
+                yaw: 0,
             })
             .unwrap();
         let creator = Id::new(Scope([0x85; 16]), 1).unwrap();
