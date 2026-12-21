@@ -468,11 +468,14 @@ fn judged(world: &str, rows: &[Asked], allowed: &[Allowed]) -> Vec<String> {
     wrong
 }
 
+/// One floor as each size asked for it in each reading.
+type BySize<'a> = BTreeMap<(Reading, Size), &'a Asked>;
+
 /// Prints each floor of `world` some size reaches a part of and not all (one cut off is [`judged`]'s): how many of its parts, for each reading and size,
 /// and the largest of them. Returns, for the run's summary, those a standard body does not reach as the world runs
 /// today, by kind and level.
 fn unreached(world: &str, rows: &[Asked]) -> Vec<String> {
-    let mut by: BTreeMap<(&str, i64, &str), BTreeMap<(Reading, Size), &Asked>> = BTreeMap::new();
+    let mut by: BTreeMap<(&str, i64, &str), BySize<'_>> = BTreeMap::new();
     for r in (rows.iter()).filter(|r| r.cut_off.is_none() && r.parts[1] < r.parts[0]) {
         let of = by.entry((&r.kind, r.level, &r.at)).or_default();
         of.insert((r.reading, r.size), r);
