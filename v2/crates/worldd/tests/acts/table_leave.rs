@@ -1,6 +1,6 @@
 //! #8297: players who leave content's card table (`content/kinds/games/card_table.json`, read as written, as
 //! `test:wheel`, its hand a `test:can`) without its `leave`, on a served world (lockstep, 50 ms a tick). Three Souls sit
-//! in, each dealt a hand. One who stands up by the body's own rise (and walks off), or by taking a cup from the ground (a
+//! in, each drawing a hand. One who stands up by the body's own rise (and walks off), or by taking a cup from the ground (a
 //! form of another thing, which walks it there), leaves the table as its own `leave` would, in the tick it leaves its
 //! seat: its hand is taken back and `turn` and `top` go to the next player, so those who stay play on. Two, or all, who
 //! stand up in one tick leave no link with one who has gone. When the world refuses to write such a leave, every link is
@@ -17,6 +17,11 @@ pub(super) fn member(k: usize) -> Id {
 
 pub(super) fn table_at() -> Vec3 {
     Vec3::new(sofa_at().x, 0, sofa_at().z + 4_000_000)
+}
+
+/// #9210: a table hand nobody holds, on the ground off the table.
+pub(super) fn loose_hand() -> Id {
+    id(765)
 }
 
 /// #8934: a second card table of the same kind, 4 m west of the first ([`Game::two_tables`]).
@@ -60,7 +65,7 @@ pub(super) fn seated(r: &Replica, body: Id) -> bool {
         == Some(wheel())
 }
 
-/// Who holds the table's link `ty`, of the three players.
+/// Who holds the table's link `ty`, of the first three players.
 pub(super) fn holders(r: &Replica, ty: &str) -> Vec<usize> {
     (0..3)
         .filter(|k| link_of(r, wheel(), ty, member(*k)).is_some())
@@ -75,13 +80,33 @@ pub(super) struct Game {
     pub(super) world: answers::World,
     initial: Replica,
     store: Mem,
-    seq: [u64; 3],
+    seq: Vec<u64>,
     t: i64,
     /// Where each player stands as built, and whether the world has the closed locker ([`Game::standing`]).
-    starts: [Vec3; 3],
+    starts: Vec<Vec3>,
     locker: bool,
-    /// #8934: whether the world has a second table ([`Game::two_tables`]).
-    second: bool,
+    /// What else stands in the world.
+    more: More,
+}
+
+/// What stands beside the table.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum More {
+    Nothing,
+    /// #8934: a second table ([`Game::two_tables`]).
+    Table,
+    /// #9214: content's band ([`Game::band`]).
+    Band,
+}
+
+/// #9214: content's band (`content/kinds/music/band.json`, read as written, as `test:circle`), its leader's place slot 1;
+/// the table's seats are its listeners'. It stands off the table's middle, so no two seats are as near it.
+pub(super) fn band() -> Id {
+    id(770)
+}
+
+pub(super) fn band_at() -> Vec3 {
+    Vec3::new(table_at().x - 6_000_000, 0, table_at().z - 1_500_000)
 }
 
 /// #8941: a closed container whose owners alone see into it ([`Game::standing`]).
@@ -107,17 +132,69 @@ pub(super) fn locker() -> Id {
     id(750)
 }
 
+/// #9210: `sit_and_count`, a form only these tests' table has: its `sit_in`, which also counts a card onto the pile, so
+/// the world holds the whole table for it from the walk on (as it did for content's `sit_in` while that dealt a hand).
+fn sit_and_count() -> String {
+    r#"    "sit_and_count": {
+      "who": "anyone", "starts": "act",
+      "takes": { "seat": { "type": "slot", "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
+      "needs": [{ "need": "unlinked", "link": "player", "end": "actor" }, { "need": "slot_free", "slot": { "arg": "seat" } }],
+      "steps": [{ "step": "walk_to", "point": { "arg": "seat" } }, { "step": "sit", "slot": { "arg": "seat" } }],
+      "effects": [
+        { "change": "link", "link": "player", "from": "actor", "event": "joined_the_game" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "sat_down" },
+        { "change": "set", "field": "pile", "by": 1, "event": "counted" }
+      ]
+    },
+"#
+    .to_owned()
+}
+
+/// #9214: forms only these tests' table has. `sit_if_clear` seats the actor and needs nobody's card on top;
+/// `sit_on_top` seats it and puts it on top, as a seat's form that takes nothing else of the table; `clear_away` takes
+/// the table out of the world.
+fn walkers_forms() -> String {
+    let sit = |name: &str, need: &str, link: &str| {
+        format!(
+            r#"    "{name}": {{
+      "who": "anyone", "starts": "act",
+      "takes": {{ "seat": {{ "type": "slot", "select": {{ "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
+      "needs": [{need}{{ "need": "slot_free", "slot": {{ "arg": "seat" }} }}],
+      "steps": [{{ "step": "walk_to", "point": {{ "arg": "seat" }} }}, {{ "step": "sit", "slot": {{ "arg": "seat" }} }}],
+      "effects": [
+        {{ "change": "link", "link": "{link}", "from": "actor", "event": "joined_the_game" }},
+        {{ "change": "reparent", "what": "actor", "into": {{ "arg": "seat" }}, "event": "sat_down" }}
+      ]
+    }},
+"#
+        )
+    };
+    let clear = r#"{ "need": "unlinked", "link": "top" }, "#;
+    let away = r#"    "clear_away": {
+      "who": "anyone", "starts": "act", "needs": [], "steps": [],
+      "effects": [{ "change": "remove", "what": "this", "event": "cleared_away" }]
+    },
+"#;
+    [
+        sit("sit_if_clear", clear, "player"),
+        sit("sit_on_top", "", "top"),
+        away.to_owned(),
+    ]
+    .concat()
+}
+
 /// The table's world on `store`'s log, from `initial`, its players standing at `starts` as built, with the closed
 /// locker's entry when `locker`.
 fn opened(
     initial: &Replica,
     store: &Mem,
-    starts: [Vec3; 3],
+    starts: &[Vec3],
     locker: bool,
-    second: bool,
+    more: More,
 ) -> answers::World {
     const TABLE: &str = include_str!("../../../../../content/kinds/games/card_table.json");
     const HAND: &str = include_str!("../../../../../content/kinds/games/table_hand.json");
+    const BAND: &str = include_str!("../../../../../content/kinds/music/band.json");
     let at = table_at();
     let hand = fullname(CAN);
     let table = parse(
@@ -127,10 +204,26 @@ fn opened(
                 "\"create\", \"kind\": \"eden:table_hand\"",
                 &format!("\"create\", \"kind\": \"{hand}\""),
             )
-            .replace("\"eden:table_hand\"", "\"test:can\""),
+            .replace("\"eden:table_hand\"", "\"test:can\"")
+            .replace(
+                "    \"draw_a_hand\": {",
+                &format!(
+                    "{}{}    \"draw_a_hand\": {{",
+                    sit_and_count(),
+                    walkers_forms()
+                ),
+            ),
     )
     .unwrap();
-    let held = parse(&HAND.replace("\"eden:table_hand\"", "\"test:can\"")).unwrap();
+    // #9210: the hand with a take in no steps, a form only these tests' hand has.
+    const TAKEN: &str = r#""forms": { "pick_it_up": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
+      "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "picked_up" }] } }"#;
+    let held = parse(
+        &HAND
+            .replace("\"eden:table_hand\"", "\"test:can\"")
+            .replace("\"forms\": {}", TAKEN),
+    )
+    .unwrap();
     let Json::Obj(mut rules) = entries() else {
         unreachable!()
     };
@@ -139,6 +232,8 @@ fn opened(
             *e = table.clone();
         } else if kind == CAN {
             *e = held.clone();
+        } else if kind == CIRCLE && more == More::Band {
+            *e = parse(&BAND.replace("\"eden:band\"", "\"test:circle\"")).unwrap();
         }
     }
     // The table's `create` names the hand by its full name; all else in an entry names a kind plainly.
@@ -154,6 +249,7 @@ fn opened(
             .unwrap(),
         ));
     }
+    let starts = starts.to_vec();
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
@@ -163,8 +259,8 @@ fn opened(
             slot: None,
         };
         let mut placed = Vec::new();
-        for (k, at) in starts.into_iter().enumerate() {
-            placed.push(town.surfaces[&ground].place(member(k), frame, at, Quat::IDENTITY)?);
+        for (k, at) in starts.iter().enumerate() {
+            placed.push(town.surfaces[&ground].place(member(k), frame, *at, Quat::IDENTITY)?);
         }
         let mut b = Bodies::new(town, 50_000)?;
         for p in placed {
@@ -173,8 +269,9 @@ fn opened(
         // The table's four seats (north, east, south, west: slots 1 to 4), as a served world registers them; the second
         // table's too, when there is one.
         let tables = [(wheel(), at), (second_table(), second_at())];
-        for ((thing, at), (slot, dx, dz)) in
-            tables[..if second { 2 } else { 1 }].iter().flat_map(|t| {
+        for ((thing, at), (slot, dx, dz)) in tables[..if more == More::Table { 2 } else { 1 }]
+            .iter()
+            .flat_map(|t| {
                 [
                     (1, 0, -620_000),
                     (2, 620_000, 0),
@@ -192,6 +289,22 @@ fn opened(
                     stand: [0, 640_000],
                 },
                 point: Vec3::new(at.x + dx, 460_000, at.z + dz),
+                facing: Quat::IDENTITY,
+                floor: ground,
+                more: Vec::new(),
+                turns: Vec::new(),
+            })?;
+        }
+        if more == More::Band {
+            let at = band_at();
+            b.add_place(sim::slots::PlaceAt {
+                thing: band(),
+                place: replica::moves::Place {
+                    slot: 1,
+                    height: 0,
+                    stand: [0, 0],
+                },
+                point: Vec3::new(at.x, 0, at.z - 500_000),
                 facing: Quat::IDENTITY,
                 floor: ground,
                 more: Vec::new(),
@@ -217,13 +330,27 @@ fn opened(
     .expect("the world starts")
 }
 
+/// The words an answer `f` carries with its refusal.
+fn words_of(f: &[u8]) -> String {
+    let Ok(Value::Map(m)) = decode(f).map(|d| d.value) else {
+        return String::new();
+    };
+    match m.get(&2) {
+        Some(Value::Map(a)) => match a.get(&8) {
+            Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    }
+}
+
 impl Game {
     /// With `private_top`, the first player's card is on top from the start by a link in an audience of its own: the
     /// table's `leave` passes it on in an entry for everyone, which the world refuses (`audience-mismatch`).
     pub(super) fn new(private_top: bool) -> Game {
         let mut game = Game::empty(private_top);
         for k in 0..3 {
-            game.ok(k, "test:sit_in", 200);
+            game.sit(k, 200);
         }
         let r = game.now();
         for k in 0..3 {
@@ -243,9 +370,9 @@ impl Game {
         Game::built(
             private_top,
             fields,
-            [start_of(0), start_of(1), start_of(2)],
+            vec![start_of(0), start_of(1), start_of(2)],
             Shut::Open,
-            false,
+            More::Nothing,
         )
     }
 
@@ -254,23 +381,33 @@ impl Game {
         Game::built(
             false,
             fields,
-            [start_of(0), start_of(1), start_of(2)],
+            vec![start_of(0), start_of(1), start_of(2)],
             Shut::Open,
-            true,
+            More::Table,
         )
     }
 
     /// #8941: the table with nobody at it, each player standing at `starts` as built, and what is closed ([`Shut`]).
     pub(super) fn standing(starts: [Vec3; 3], shut: Shut) -> Game {
-        Game::built(false, BTreeMap::new(), starts, shut, false)
+        Game::built(false, BTreeMap::new(), starts.to_vec(), shut, More::Nothing)
+    }
+
+    /// #9210: the table with nobody at it, as many players as `starts` has standing there as built, all open.
+    pub(super) fn from(starts: Vec<Vec3>) -> Game {
+        Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Nothing)
+    }
+
+    /// #9214: [`Game::from`] with content's band beside the table ([`band`]).
+    pub(super) fn band(starts: Vec<Vec3>) -> Game {
+        Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Band)
     }
 
     fn built(
         private_top: bool,
         fields: BTreeMap<u64, Value>,
-        starts: [Vec3; 3],
+        starts: Vec<Vec3>,
         shut: Shut,
-        second: bool,
+        more: More,
     ) -> Game {
         let at = table_at();
         let g = ground();
@@ -306,11 +443,13 @@ impl Game {
         if let Some((_, Change::Create { fields: f, .. })) = built.last_mut() {
             *f = fields;
         }
-        if second {
-            built.push(create(second_table(), WHEEL, on, second_at()));
+        match more {
+            More::Nothing => {}
+            More::Table => built.push(create(second_table(), WHEEL, on, second_at())),
+            More::Band => built.push(create(band(), CIRCLE, on, band_at())),
         }
-        for (k, at) in starts.into_iter().enumerate() {
-            built.push(create(member(k), WALKER, g, at));
+        for (k, at) in starts.iter().enumerate() {
+            built.push(create(member(k), WALKER, g, *at));
         }
         for (n, (node, k)) in closed
             .iter()
@@ -335,20 +474,27 @@ impl Game {
             g,
             Vec3::new(at.x - 1_000_000, 0, at.z - 3_500_000),
         ));
+        // #9210: a table hand lying by it.
+        built.push(create(
+            loose_hand(),
+            CAN,
+            g,
+            Vec3::new(at.x - 1_300_000, 0, at.z - 3_500_000),
+        ));
         let mut initial = world_of(zone_place(), built);
         if private_top {
             private_link(&mut initial);
         }
         let store = Mem::with(Vec::new());
         Game {
-            world: opened(&initial, &store, starts, closed.is_some(), second),
+            world: opened(&initial, &store, &starts, closed.is_some(), more),
             initial,
             store,
-            seq: [0; 3],
+            seq: vec![0; starts.len()],
             t: 0,
             starts,
             locker: closed.is_some(),
-            second,
+            more,
         }
     }
 
@@ -359,9 +505,9 @@ impl Game {
             world: opened(
                 &self.initial,
                 &self.store,
-                self.starts,
+                &self.starts,
                 self.locker,
-                self.second,
+                self.more,
             ),
             initial: self.initial,
             store: self.store,
@@ -369,7 +515,7 @@ impl Game {
             t: self.t + 5,
             starts: self.starts,
             locker: self.locker,
-            second: self.second,
+            more: self.more,
         }
     }
 
@@ -414,18 +560,6 @@ impl Game {
         ticks: i64,
         said: bool,
     ) -> Vec<Result<Vec<u64>, String>> {
-        let words = |f: &[u8]| -> String {
-            let Ok(Value::Map(m)) = decode(f).map(|d| d.value) else {
-                return String::new();
-            };
-            match m.get(&2) {
-                Some(Value::Map(a)) => match a.get(&8) {
-                    Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
-                    _ => String::new(),
-                },
-                _ => String::new(),
-            }
-        };
         let (tx, rx) = std::sync::mpsc::channel();
         let n = sent.len();
         for (k, verb, target, args) in sent {
@@ -445,7 +579,7 @@ impl Game {
             .try_iter()
             .filter(|f| answers::progress_of(f).is_none())
             .map(|f| match answer_in(&f).1 {
-                Err(why) if said => Err(format!("{why}: {}", words(&f))),
+                Err(why) if said => Err(format!("{why}: {}", words_of(&f))),
                 r => r,
             })
             .collect();
@@ -548,6 +682,37 @@ impl Game {
         out
     }
 
+    /// #9214: `k`'s act `verb` at the table arriving at the next tick, the world then run `ticks` on, its answer not
+    /// awaited: what the act was answered with by the time the one returned is asked, a refusal with its words.
+    pub(super) fn sent(
+        &mut self,
+        k: usize,
+        verb: &str,
+        ticks: i64,
+    ) -> impl Fn() -> Vec<Result<(), String>> + use<> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.seq[k] += 1;
+        self.world
+            .events
+            .send(answers::Event::ArrivalAt {
+                tick: self.t + 1,
+                bytes: intent_bytes(member(k), self.seq[k], verb, Some(wheel()), BTreeMap::new()),
+                reply: tx,
+            })
+            .unwrap();
+        self.t += ticks;
+        let _ = ran(&self.world, self.t);
+        move || {
+            rx.try_iter()
+                .filter(|f| answers::progress_of(f).is_none())
+                .map(|f| match answer_in(&f).1 {
+                    Err(why) => Err(format!("{why}: {}", words_of(&f))),
+                    Ok(_) => Ok(()),
+                })
+                .collect()
+        }
+    }
+
     /// Every event named `name` the log holds: the node it is written on, its fields, and its entry's sequence.
     pub(super) fn events(&self, name: &str) -> Vec<(Id, BTreeMap<u64, Value>, u64)> {
         let mut out = Vec::new();
@@ -639,6 +804,12 @@ impl Game {
         assert!(a[0].is_ok(), "{k} {verb}: {a:?}");
     }
 
+    /// `k` sits in, the world run `ticks` on, and draws the table's hand (#9210).
+    pub(super) fn sit(&mut self, k: usize, ticks: i64) {
+        self.ok(k, "test:sit_in", ticks);
+        self.ok(k, "test:draw_a_hand", 20);
+    }
+
     /// Every one of `who` stands up by its body's own rise, all asked in one tick.
     pub(super) fn rise(&mut self, who: &[usize]) {
         let sent = who
@@ -716,7 +887,7 @@ fn private_link(r: &mut Replica) {
 
 /// Four cards go 0, 1, 2, 0, so the first player's is on top, the pile is full and the turn with the second. The first
 /// then goes: in the tick it leaves its seat its hand is gone and `top` is the second's, who takes the pile; a new round
-/// is dealt, and the one who left sits in again with its hands free. Before, it kept its hand, `top` was only taken down
+/// is dealt, and the one who left sits in again and draws a new hand. Before, it kept its hand, `top` was only taken down
 /// and the round stuck: `play_card` refused (the pile full) and `deal` refused (the turn held).
 #[test]
 fn i8297_a_player_who_rises_or_takes_a_thing_elsewhere_gives_its_hand_back_and_passes_the_card_on_top()
@@ -761,7 +932,7 @@ fn i8297_a_player_who_rises_or_takes_a_thing_elsewhere_gives_its_hand_back_and_p
 
         g.ok(1, "test:take_the_pile", 20);
         g.ok(2, "test:deal", 20);
-        g.ok(0, "test:sit_in", 400);
+        g.sit(0, 400);
         assert_eq!(held_by(&g.now(), member(0)).len(), 1, "{how}: a new hand");
         g.world.stop();
     }
