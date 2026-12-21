@@ -711,7 +711,12 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
         );
         let c = *rail.get_or_insert_with(|| crew_of_all(&w, &mut hands, 0, &[3]));
         done(hands[0].act("part:take", c, part(rails[k])), "a rail taken");
+        let before = super::deck::node_samples(&w, c).len();
         done(hands[0].act("part:put", c, into(slot)), slot);
+        // #8511: its crew stands 0.5 m outside its posts' line, so straight to its seat the rail would cut through
+        // the tops of the posts it comes to rest on. It goes level over them, 20 mm above its seat, then down.
+        let track = super::deck::node_samples(&w, c).split_off(before);
+        over_then_down(&track, slot);
     }
     let rail = rail.unwrap();
 
@@ -782,6 +787,68 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
     );
     let set_down = set_downs(&w);
     assert!(set_down.is_empty(), "nothing set down: {set_down:?}");
+    // #8511: from 0.9 m outside its posts' line rail 1 comes straight down clear of its posts: nothing here moves
+    // with no clear way.
+    let got = no_clear_ways(
+        &s,
+        &[
+            (bents[0], "bent-1"),
+            (bents[1], "bent-2"),
+            (rails[0], "rail-1"),
+            (rails[1], "rail-2"),
+        ],
+    );
+    println!("no clear way: {got:#?}");
+    assert!(got.is_empty(), "nothing moved with no clear way: {got:?}");
+}
+
+/// [`rail_in_then_out`]'s list (#8511): a rail taken down from crooked ends.
+const RAIL_UNCLEAR: [&str; 1] = ["out: rail-1 would pass through bent-1 on its way out"];
+
+/// #8511: `track`, a crew node's samples from its carriers' hands to its part's seat (a way out is given the other
+/// way round), is a planned track over what the part rests on: it comes level across at [`sim::assembly::LIFT`] above
+/// its seat and only then goes down onto it, so at every sample off the seat's own vertical line it is at least that
+/// high above the seat. A straight track from the hands, lower than the seat and beside it, would not be.
+fn over_then_down(track: &[Vec3], what: &str) {
+    let seat = *track.last().unwrap_or_else(|| panic!("{what}: no samples"));
+    let lift = sim::assembly::LIFT;
+    let across: Vec<&Vec3> = track
+        .iter()
+        .filter(|p| (p.x - seat.x).abs() > 5_000 || (p.z - seat.z).abs() > 5_000)
+        .collect();
+    println!(
+        "{what}: {} samples, {} off the seat's line, seat {seat:?}, first {:?}",
+        track.len(),
+        across.len(),
+        track.first()
+    );
+    assert!(
+        across.len() >= 3,
+        "{what}: it came from beside its seat: {track:?}"
+    );
+    let level = across
+        .iter()
+        .filter(|p| (p.y - seat.y - lift).abs() <= 1_000)
+        .count();
+    assert!(
+        level >= 3,
+        "{what}: it went level across {lift} um above its seat: {track:?}"
+    );
+    let highest = track.iter().map(|p| p.y).max().unwrap_or(seat.y);
+    assert!(
+        highest <= seat.y + lift + 1_000,
+        "{what}: no higher than {lift} um above its seat: {track:?}"
+    );
+    // Once it is over its seat it only goes down.
+    let over: Vec<i64> = track
+        .iter()
+        .filter(|p| (p.x - seat.x).abs() <= 5_000 && (p.z - seat.z).abs() <= 5_000)
+        .map(|p| p.y)
+        .collect();
+    assert!(
+        over.windows(2).all(|w| w[1] <= w[0]) && over.first().is_some_and(|y| *y >= seat.y),
+        "{what}: over its seat it goes down onto it: {over:?}"
+    );
 }
 
 /// #7181: a rail's crew stands at the rail's own end places, the ones the world publishes (`carry grip <rail>
@@ -974,6 +1041,21 @@ fn rail_in_then_out(name: &str, block: bool) {
         "nothing set down: {:?}",
         set_downs(&w)
     );
+    // #8511: taken down from crooked ends the rail comes straight past the top of a post it rested on; the world
+    // says so, and nothing else here moves with no clear way.
+    let got = no_clear_ways(
+        &s,
+        &[
+            (bents[0], "bent-1"),
+            (bents[1], "bent-2"),
+            (rails[0], "rail-1"),
+            (rails[1], "rail-2"),
+        ],
+    );
+    println!("no clear way: {got:#?}");
+    let want: std::collections::BTreeSet<String> =
+        RAIL_UNCLEAR.iter().map(|l| (*l).to_owned()).collect();
+    assert_eq!(got, want, "the parts moved with no clear way");
 }
 
 /// #5528, the same rule on an assembly that is not a rack: a creator places a second shade site 8 m east of the first
@@ -1396,6 +1478,12 @@ fn cloth_walked_in(name: &str, walks: &[(i64, &str)]) {
     );
 }
 
+/// [`shade_the_cloth_unseated_by_its_crew_at_its_own_end_places_comes_off_clear`]'s list (#8511).
+const CLOTH_UNCLEAR: [&str; 2] = [
+    "in: cloth would pass through rail-2 on its way in",
+    "out: cloth would pass through rail-2 on its way out",
+];
+
 /// #7310: the cloth seated between the bents is taken down by four at its own published places, with no stand-in
 /// distance: its ends' places are inside the posts' room, and the world stands them beyond, so it comes out square.
 #[test]
@@ -1612,4 +1700,21 @@ fn shade_the_cloth_unseated_by_its_crew_at_its_own_end_places_comes_off_clear() 
         "nothing set down: {:?}",
         set_downs(&w)
     );
+    // #8511: what this shade, put up and its cloth taken off by its Souls' own commands, still moves with no clear
+    // way; the world says each and refuses each once such a part can be fed with its crew walking. One that is not
+    // on the list fails here.
+    let got = no_clear_ways(
+        &s,
+        &[
+            (bents[0], "bent-1"),
+            (bents[1], "bent-2"),
+            (rails[0], "rail-1"),
+            (rails[1], "rail-2"),
+            (cloth, "cloth"),
+        ],
+    );
+    println!("no clear way: {got:#?}");
+    let want: std::collections::BTreeSet<String> =
+        CLOTH_UNCLEAR.iter().map(|l| (*l).to_owned()).collect();
+    assert_eq!(got, want, "the parts moved with no clear way");
 }
