@@ -1364,6 +1364,12 @@ struct Skipped {
 /// #8717 part 2: how far the body in the way of a passed-over place walks before the place is tried again, µm.
 const MOVED_OFF: i64 = 100_000;
 
+/// Whether a body that stood in the way at `was` is out of it now, at `now` or gone: the one rule for trying again what
+/// it kept a build from (#8717 part 2, #9185).
+pub(crate) fn moved_off(was: Vec3, now: Option<Vec3>) -> bool {
+    now.is_none_or(|now| sim::reach::flat([now.x, now.z], [was.x, was.z]) >= MOVED_OFF)
+}
+
 fn rested(tree: &Tree, thing: Id) -> Option<Rested> {
     let n = tree.node(tree.handle(thing)?)?;
     let p = n.place()?;
@@ -6221,8 +6227,8 @@ impl Assembly {
     /// would have it tried again.
     /// `stood`: where the body the reason names stood at that refusal (#8717 part 2), as the body controller has it.
     /// None for one of the build's own members: the world itself walks one with empty hands out of the way
-    /// where it can, and nothing sends another anywhere, so its move is not waited for. With neither a thing nor such a
-    /// body it is tried again [`TRIED_AGAIN_AFTER`] `now`.
+    /// where it can, and nothing sends another anywhere, so its move is not waited for. With no thing it is tried
+    /// again [`TRIED_AGAIN_AFTER`] `now` at the latest.
     pub(crate) fn skip(
         &mut self,
         tree: &Tree,
@@ -6243,11 +6249,15 @@ impl Assembly {
         };
         let until = match (thing, stood) {
             (Some((t, _)), _) => format!("{} is moved or a member joins", show(t)),
-            (None, Some((body, _))) => format!("{} has moved or a member joins", show(body)),
+            (None, Some((body, _))) => format!(
+                "{} has moved, a minute has passed or a member joins",
+                show(body)
+            ),
             (None, None) => "a minute has passed or a member joins".to_owned(),
         };
-        // With nothing waited for, nothing's move would say that the place is worth another try: a minute does.
-        let again = (thing.is_none() && stood.is_none()).then(|| now + TRIED_AGAIN_AFTER);
+        // With no thing waited for a minute says that the place is worth another try, whether or not a body named has
+        // moved (#9185): it may sleep where it stands.
+        let again = thing.is_none().then(|| now + TRIED_AGAIN_AFTER);
         let said = Stated {
             refusal: Refusal {
                 name: reason.refusal.name,
@@ -6288,8 +6298,9 @@ impl Assembly {
     /// The places of `plan` to be tried again (#8717 part 1b) are passed over no more: one whose named thing is gone
     /// or is not where it was (its parent, slot or pose), one whose body in the way (part 2) is gone or stands
     /// [`MOVED_OFF`] or more from where it stood (`body_at`: where a body stands now), and any when a member has joined
-    /// since (`joins`: the build's members now). One whose reason names neither a thing nor a body, or one of the
-    /// build's own members, is tried again a minute on, so no place is given up for good. Never by the ground's version. A plan that is gone keeps nothing.
+    /// since (`joins`: the build's members now). One whose reason names no thing at rest is
+    /// tried again a minute on whatever else, so no body's standing still gives a place up for good. Never by the ground's
+    /// version. A plan that is gone keeps nothing.
     pub(crate) fn retry_skipped(
         &mut self,
         tree: &Tree,
@@ -6306,11 +6317,7 @@ impl Assembly {
                 return true;
             }
             let moved = s.thing.is_some_and(|(t, was)| rested(tree, t) != was)
-                || s.stood.is_some_and(|(body, was)| {
-                    body_at(body).is_none_or(|now| {
-                        sim::reach::flat([now.x, now.z], [was.x, was.z]) >= MOVED_OFF
-                    })
-                });
+                || s.stood.is_some_and(|(body, was)| moved_off(was, body_at(body)));
             let joined = !joins.is_subset(&s.joins);
             let due = s.again.is_some_and(|at| now >= at);
             if moved || joined || due {
@@ -6723,7 +6730,7 @@ mod tests {
                 plan,
                 &[a].into(),
                 &|id| (id == b).then_some(at),
-                i64::MAX,
+                TRIED_AGAIN_AFTER - 1,
             );
             assert!(
                 w.asm.skipped(plan, slot).is_some(),
@@ -6733,6 +6740,19 @@ mod tests {
         w.asm
             .retry_skipped(&w.tree, plan, &[a].into(), &|_| None, 0);
         assert!(w.asm.skipped(plan, slot).is_none(), "it is gone");
+        // #9185: it stands on where it stood, asleep: tried again a minute on all the same.
+        w.asm.skip(
+            &w.tree,
+            (plan, slot),
+            reason.clone(),
+            [a].into(),
+            Some(stood),
+            0,
+        );
+        let stays = |id| (id == b).then_some(stood);
+        w.asm
+            .retry_skipped(&w.tree, plan, &[a].into(), &stays, TRIED_AGAIN_AFTER);
+        assert!(w.asm.skipped(plan, slot).is_none(), "a minute has passed");
         w.asm.skip(
             &w.tree,
             (plan, slot),

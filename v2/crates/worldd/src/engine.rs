@@ -911,6 +911,8 @@ pub struct Engine {
     build_waits: BTreeMap<Id, steps::BuildWait>,
     /// The active ordinary place walk that clears a joined crew's loaded approach.
     joined_clearances: BTreeMap<Id, steps::JoinedClearance>,
+    /// The working places of each joined build that a body kept a member off (#9185).
+    stations_off: BTreeMap<Id, Vec<steps::StationOff>>,
     /// The leaves kept on an activity's node ([`steps::F_PARKED_LEAVES`]), by intent: however each one's request ends,
     /// its row is cleared with its answer ([`Engine::kept_leave_ended`]).
     kept_leaves: BTreeSet<Id>,
@@ -3581,6 +3583,7 @@ impl Engine {
             led_near: BTreeMap::new(),
             lift_holds: BTreeMap::new(),
             build_waits: BTreeMap::new(),
+            stations_off: BTreeMap::new(),
             joined_clearances: BTreeMap::new(),
             kept_leaves: BTreeSet::new(),
             leave_said: BTreeMap::new(),
