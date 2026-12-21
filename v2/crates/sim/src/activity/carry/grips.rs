@@ -249,14 +249,17 @@ pub fn holders_of(holds: Option<&Holds>, part: Id) -> Option<std::collections::B
     })
 }
 
-/// #9096: `members` (bodies, in the order they joined) with those whose hands are on `part`, by [`holders_of`], first,
-/// each group in its order: a crew's front and back are its first two holders, never a member that joined holding
-/// nothing of it. With no holds said, as they joined.
+/// #9096: `members` (bodies, in the order they joined) with those whose hands are on `part`, by [`holders_of`], first:
+/// a crew's front and back are its first two holders, never a member that joined holding nothing of it. The holders
+/// in their holds' order (front, back, then sides, as [`assign`] says them), so an end keeps the grip it has; the rest
+/// as they joined. With no holds said, as they joined.
 pub fn holders_first(members: &[Id], holds: Option<&Holds>, part: Id) -> Vec<Id> {
     let Some(on) = holders_of(holds, part) else {
         return members.to_vec();
     };
     let (mut out, rest): (Vec<Id>, Vec<Id>) = members.iter().partition(|b| on.contains(b));
+    let at = |b: &Id| holds.and_then(|h| h.holds.iter().position(|x| x.body == *b));
+    out.sort_by_key(at);
     out.extend(rest);
     out
 }
@@ -1103,6 +1106,13 @@ mod tests {
             );
             assert_eq!(holders_first(&joined, Some(&h), part), joined.to_vec());
         }
+        // R107: the holders in their holds' order, whatever order they joined in: an end keeps its grip.
+        let mut swapped = holds(part, HELD);
+        swapped.holds.reverse();
+        assert_eq!(
+            holders_first(&joined, Some(&swapped), part),
+            vec![b, a, helper]
+        );
         assert_eq!(holders_of(None, part), None, "no holds said");
         assert_eq!(holders_first(&joined, None, part), joined.to_vec());
     }

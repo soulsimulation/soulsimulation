@@ -1834,6 +1834,24 @@ fn hands_free(
     Ok(())
 }
 
+/// #9096 (R107): crew `activity`'s `members` with the holders of the load its holds are on first, each at the end its
+/// hold has ([`grips::holders_first`]): its front and back as every step reads them. With no holds, as they joined.
+pub(crate) fn by_holders(
+    tree: &Tree,
+    activity: Id,
+    members: &[replica::activity::Member],
+) -> Vec<replica::activity::Member> {
+    let holds = holds_on(tree, activity);
+    let bodies: Vec<Id> = members.iter().map(|m| m.body).collect();
+    let Some(load) = holds.as_ref().map(|h| h.load) else {
+        return members.to_vec();
+    };
+    grips::holders_first(&bodies, holds.as_ref(), load)
+        .into_iter()
+        .filter_map(|b| members.iter().find(|m| m.body == b).cloned())
+        .collect()
+}
+
 /// #9096: the members of crew `activity` whose hands are on `part`, by its holds as B18 reads them
 /// ([`grips::holders_of`]); `None` when it has said no holds.
 fn holders_on(tree: &Tree, activity: Id, part: Id) -> Option<BTreeSet<Id>> {
@@ -4071,8 +4089,10 @@ impl Engine {
                 if !members.iter().any(|m| m.body == a.body) {
                     return Err(refusal("not-a-member", show(a.body)));
                 }
+                // R107: its front and back are its holders first, at the ends their holds have.
+                let members = by_holders(&tree, activity, members);
                 let crew = members.len();
-                let (front, back) = match members {
+                let (front, back) = match members.as_slice() {
                     [f, b, ..] => (f.body, b.body),
                     _ => return Err(refusal("carry-needs-two", show(activity))),
                 };
@@ -4928,7 +4948,7 @@ impl Engine {
     }
 
     /// Says who holds which grip of `load`, riding `activity`'s slot as it is now on `tree` (#5067, [`grips::assign`]):
-    /// its first two members its front and back, `sides` its side carriers and their places, in [`grips::CARRY`] from
+    /// its first two holders its front and back ([`Engine::holds_for`], #9096), `sides` its side carriers and their places, in [`grips::CARRY`] from
     /// `by`'s time. A load of no grips has no holds. A failure is said and changes nothing: the carry goes on.
     fn grip(
         &mut self,
@@ -7309,11 +7329,14 @@ impl Engine {
             .opened_on(tree, activity)
             .or_else(|| named_load(tree, activity))
             .ok_or_else(|| refusal("crew.no-load", show(activity)))?;
-        let members = self
-            .activities
-            .members(activity)
-            .ok_or_else(|| refusal("activity-missing", show(activity)))?;
-        let (front, back) = match members {
+        let members = by_holders(
+            tree,
+            activity,
+            self.activities
+                .members(activity)
+                .ok_or_else(|| refusal("activity-missing", show(activity)))?,
+        );
+        let (front, back) = match members.as_slice() {
             [f, b, ..] => (f.body, b.body),
             _ => return Err(refusal("carry-needs-two", show(activity))),
         };
