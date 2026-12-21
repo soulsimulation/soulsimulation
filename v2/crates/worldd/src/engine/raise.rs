@@ -71,6 +71,10 @@ pub const LOWER: &str = "souls:lower";
 /// [`MAP_BUSY`] and may ask again.
 pub const RAISE_HELD: &str = "souls:raise-held";
 pub const MAP_BUSY: &str = "raise.map-busy";
+/// R107: a raise given up because its ticks failed in a row: said on the crew (`souls:carry-track` in this phase, why
+/// [`TICKS_FAILED`]) before its holds are let go, the part where its last sample had it.
+pub const RAISE_GIVEN_UP: &str = "souls:raise-given-up";
+const TICKS_FAILED: &str = "souls:raise-ticks-failed";
 const BUSY_WORD: &str = "souls:map-busy";
 /// How near its end the lifter's walk has to come for the part to finish its turn, µm.
 const NEAR: i64 = 60_000;
@@ -1334,6 +1338,18 @@ impl Engine {
                                 show(activity)
                             );
                             let word = self.member_recovery_word(tree, activity, ra.lifter, now);
+                            self.activities.next = tree.next();
+                            if let Err(e) = self.activities.carry_track(
+                                tree,
+                                activity,
+                                ra.part,
+                                RAISE_GIVEN_UP,
+                                (ra.since, now),
+                                Some(TICKS_FAILED),
+                                word,
+                            ) {
+                                eprintln!("worldd: a given-up raise was not said: {e}");
+                            }
                             if let Err(e) = regrip(
                                 &mut self.activities,
                                 tree,
