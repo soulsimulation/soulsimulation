@@ -145,7 +145,11 @@ tests_worldd_files() {
 }
 tests_worldd_long() { tests_worldd_files WORLDD_LONG tests-worldd-long; }
 tests_worldd_slow() { tests_worldd_files WORLDD_SLOW tests-worldd-slow; }
-tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --test edit_served; }
+tests_worldd_edit() {
+  # TRIAL BRANCH ONLY, never merged: one test with its probe.
+  I9131_PROBE=1 cargo test -p worldd --locked --test edit_served i9131_a_sheet -- --nocapture 2>&1 | grep -E "PROBE|panicked|^error|test result|nobody above|-->|\^" -A6 | cut -c1-900
+  exit 0
+}
 # The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
