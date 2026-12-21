@@ -14,6 +14,7 @@
 //!
 //! A body that may walk off is no part of the question: the walk waits for it. One that holds a part up stands still
 //! and is ([`room::Standing`]).
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -255,11 +256,11 @@ impl Engine {
         crew: Id,
         from: (Vec3, Vec3),
         to: Ends,
-    ) -> Option<(Ask, Fixed, Read)> {
+    ) -> Option<(Ask, Cow<'_, Fixed>, Read)> {
         let carry: &Carry = self.carries.get(&crew)?;
-        let (versions, carries, fixed, seated) = self.fixed.get(&carry.ground)?;
+        let (.., fixed, seated) = self.fixed.get(&carry.ground)?;
         let members = self.activities.members(crew)?;
-        let standing = self.standing(tree, c, crew, carry.ground);
+        let read = self.read_now(tree, c, crew)?;
         let ask = Ask {
             load: carry.load,
             span: carry.span,
@@ -272,7 +273,7 @@ impl Engine {
             from: ([from.0.x, from.0.z], [from.1.x, from.1.z]),
             to,
             began: carry.began_in.clone(),
-            standing: standing.iter().map(|s| s.1).collect(),
+            standing: read.2.iter().map(|s| s.1).collect(),
             // As the carriers' walk reads them ([`Engine::walking_into_seated`]).
             seated: (seated.fixed.quads.iter())
                 .zip(&seated.fixed.heights)
@@ -284,8 +285,16 @@ impl Engine {
             ahead: super::CREW_PACE * super::SEATED_AHEAD / 1_000_000,
         };
         // Read from its carriers' height, as its steps read it (#8784).
-        let fixed = fixed.seen_from((from.0.y + from.1.y) / 2).into_owned();
-        Some((ask, fixed, (versions.clone(), carries.clone(), standing)))
+        let fixed = fixed.seen_from((from.0.y + from.1.y) / 2);
+        Some((ask, fixed, read))
+    }
+
+    /// What a search for `crew` would read now.
+    fn read_now(&self, tree: &Tree, c: &Controller, crew: Id) -> Option<Read> {
+        let ground = self.carries.get(&crew)?.ground;
+        let (versions, carries, ..) = self.fixed.get(&ground)?;
+        let standing = self.standing(tree, c, crew, ground);
+        Some((versions.clone(), carries.clone(), standing))
     }
 
     /// What `crew`, standing with its part for `errand` and its ends at `at`, does before anything else is asked of it.
@@ -315,9 +324,7 @@ impl Engine {
             State::Blocked(why, stood, read) => {
                 let (why, stood, read) = (why.clone(), *stood, read.clone());
                 // Proven of what was read: where that has changed since, it is asked again as any other.
-                let same = self
-                    .crew_ask(tree, c, crew, at, ends)
-                    .is_some_and(|(_, _, now)| now == read);
+                let same = self.read_now(tree, c, crew).is_some_and(|now| now == read);
                 if same {
                     return Next::Blocked(why, stood);
                 }
@@ -419,6 +426,7 @@ impl Engine {
         if tries >= TRIES {
             return go;
         }
+        let fixed = Arc::new(fixed.into_owned());
         self.route_number += 1;
         self.routes.insert(
             crew,
@@ -434,7 +442,7 @@ impl Engine {
             crew,
             number: self.route_number,
             ask,
-            fixed: Arc::new(fixed),
+            fixed,
         });
         Next::Wait
     }
