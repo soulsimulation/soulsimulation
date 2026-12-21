@@ -1735,6 +1735,56 @@ impl Skill for Route {
                 _ => self.blocked = 0,
             }
         }
+        if std::env::var("T8776").is_ok()
+            && self.legs.last().is_some_and(|l| {
+                (l.to.x / 1000 - 55000).abs() < 1000 && (l.to.z / 1000 + 26005).abs() < 1000
+            })
+        {
+            let m = |v: Vec3| (v.x / 1000 - 65000, v.z / 1000 + 24005);
+            let by: Vec<_> = near
+                .iter()
+                .filter(|n| dist(n) <= space(n) + 200_000)
+                .map(|n| {
+                    let rest = self
+                        .resting
+                        .iter()
+                        .find(|(i, _)| *i == n.id)
+                        .map_or(0, |r| r.1);
+                    let kind = if n.velocity == Vec3::ZERO {
+                        "still"
+                    } else {
+                        "moving"
+                    };
+                    (
+                        n.id.counter(),
+                        m(n.position),
+                        dist(n) / 1000,
+                        space(n) / 1000,
+                        rest,
+                        kind,
+                    )
+                })
+                .collect();
+            let legs: Vec<_> = self.legs.iter().map(|l| (m(l.to), l.link)).collect();
+            eprintln!(
+                "T8776s body {} t {} p {:?} legs {legs:?} at {} aim {:?} detour {:?} exit {:?} retry {:?} v {v:?} turn {turn} want {want:?} step {step:?} short {} blocked {} backs {:?} giving {:?} yielding {:?} slide {:?} spot {} near {by:?}",
+                body.counter(),
+                host.now(),
+                m(p),
+                self.leg,
+                m(aim),
+                self.detour.map(|d| (m(d.0), d.2)),
+                self.exit.map(m),
+                self.retry.map(|n| n.id.counter()),
+                self.short,
+                self.blocked,
+                self.backs.map(|b| (b.0.counter(), b.1, b.2)),
+                self.giving.map(|g| (g.0.counter(), g.1, g.2)),
+                self.yielding.map(|y| (y.0.counter(), y.1)),
+                self.slide,
+                self.spot,
+            );
+        }
         self.last = Some((p, step, turn));
         walk(host, step);
         Progress::Going

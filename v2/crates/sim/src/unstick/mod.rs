@@ -1512,6 +1512,12 @@ impl Ladder {
                 }
             }
             let idle = c.idle;
+            if std::env::var("T8776").is_ok() && idle > 0 {
+                eprintln!(
+                    "T8776l body {} idle {idle} of {END} gap {gap} aim {aim:?}",
+                    who.counter()
+                );
+            }
             if idle >= END {
                 // E16: the ending names a next step, as every refusal does.
                 let detail = match waits {

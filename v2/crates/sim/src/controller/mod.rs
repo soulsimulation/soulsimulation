@@ -2455,6 +2455,15 @@ impl Controller {
                 {
                     paths.insert(id, step);
                 } else {
+                    if std::env::var("T8776").is_ok() {
+                        let m = |v: Vec3| (v.x / 1000 - 65000, v.z / 1000 + 24005);
+                        eprintln!(
+                            "T8776c body {} a held load or its crew refuses the step {:?} to {:?}",
+                            id.counter(),
+                            m(step[0].pose.position),
+                            m(step[1].pose.position)
+                        );
+                    }
                     blocked.push(id);
                 }
             }

@@ -1208,7 +1208,10 @@ impl Here<'_> {
                 },
             ),
         }?;
-        if std::env::var("T8776").is_ok() && me.id.counter() == 10 {
+        if std::env::var("T8776").is_ok()
+            && (to.x / 1000 - 55000).abs() < 1000
+            && (to.z / 1000 + 26005).abs() < 1000
+        {
             let h = held_route::corner(self.controller, &self.town, me, self.carried, corner);
             let c: Vec<_> = self
                 .carried
