@@ -1731,6 +1731,7 @@ impl Skill for Route {
                             self.giving = Some((b.id, 0, 0));
                         } else if let Some((s, back, exit)) = match wait {
                             true => way,
+                            false if vr() >= 2 && self.tries(b.id) >= TRIES => way,
                             false => self.or_round(host, way, (p, aim), b, &near, space),
                         } {
                             // #7557: stepping back again from the same body at rest on its last leg, no nearer its
@@ -1742,7 +1743,8 @@ impl Skill for Route {
                             let last_leg = leg.link.is_none()
                                 && self.leg + 1 == self.legs.len()
                                 && rest_of(b.id).is_some();
-                            if back && last_leg {
+                            let shut = vr() >= 3 && !matches!(way, Some((_, false, _)));
+                            if (back || shut) && last_leg {
                                 // In a row: from the same body, no nearer, and each within two ways round of the
                                 // last (a step back and the walk back up to it); else counted afresh.
                                 let now = host.now();
@@ -1764,7 +1766,7 @@ impl Skill for Route {
                             let held = |since: Micros| {
                                 ending || host.now().saturating_sub(since) >= BACKS_FAR
                             };
-                            if back
+                            if (back || shut)
                                 && last_leg
                                 && self
                                     .backs
@@ -1799,7 +1801,7 @@ impl Skill for Route {
                                 }
                             }
                             // #9252: each way was tried and led back here: it stands, and the world's ladder ends it.
-                            if self.tries(b.id) < TRIES {
+                            if self.tries(b.id) < TRIES || (vr() >= 2 && back) {
                                 self.detour = Some((s, self.leg, DETOUR_TICKS));
                                 self.exit = exit;
                                 self.round = (!back).then(|| Round::of(*b, space(b), (p, aim), s));
@@ -1818,6 +1820,10 @@ impl Skill for Route {
         walk(host, step);
         Progress::Going
     }
+}
+
+fn vr() -> u8 {
+    std::env::var("L5V").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
 }
 
 impl Route {
@@ -2061,7 +2067,7 @@ impl Route {
         // Once round it, or as far as it goes by either side, and no way on: it is not tried again as things stand.
         // One that leads back clear of it is taken then.
         if !clear && let Some(t) = self.tried.1.iter_mut().find(|t| t.0 == r.at.id) {
-            t.2 = TRIES;
+            t.2 = if vr() == 0 { TRIES } else { t.2 + 1 };
         }
         None
     }
