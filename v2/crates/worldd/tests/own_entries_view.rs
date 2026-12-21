@@ -259,7 +259,6 @@ fn i9271_an_order_for_a_thing_its_soul_sees_in_a_closed_container_names_it() {
         ends,
         owner: End::First,
         audience: Audience::Everyone,
-        fields: BTreeMap::new(),
     };
     let mut hub = Hub::new();
     hub.closed(&Closed::of(&[("test:shed".to_owned(), rule)]));
