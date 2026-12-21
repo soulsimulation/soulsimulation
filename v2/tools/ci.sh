@@ -155,12 +155,15 @@ tests_worldd_nightly() { # TRIAL BRANCH ONLY: never merged
   one() { cargo test -p worldd --locked --test edit_served -- "$@" --nocapture 2>&1 | grep -aE "$F" -A3 | grep -av ' track at ' | cut -c1-900 || true; }
   echo "== fmt"; cargo fmt --all -- --check || true
   echo "== clippy"; cargo clippy -p worldd --all-targets --locked -- -D warnings 2>&1 | grep -aE "^error|^warning" -A12 || true
-  echo "== with it"; one i9257; one i9197; one i8774_an_idle i8774_a_stranger i8774_a_member i8143 a_part_a_body
+  echo "== with it"; one i9257; one i9197; one i8774_an_idle i8774_a_stranger i8774_a_member i8143 a_part_a
   echo "== rows with it"; one --ignored variant_1_ variant_shade_a_plan
   python3 - <<'P'
 p='crates/worldd/src/steps.rs'; s=open(p).read()
 a="                || (sent || m.linear == Vec3::ZERO) && met(id, None)\n"
 assert s.count(a)==1
+b="if idle.is_some_and(|m| self.may_send(tree, c, (plan, part), m)) {"
+assert s.count(b)==1
+s=s.replace(b,b.replace("if ","if false && "))
 open(p,'w').write(s.replace(a,"                || false && (sent || m.linear == Vec3::ZERO) && met(id, None)\n"))
 P
   echo "== without the change"; one i9257
