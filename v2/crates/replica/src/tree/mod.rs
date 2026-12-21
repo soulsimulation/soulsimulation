@@ -332,6 +332,9 @@ pub struct Tree {
     /// Whether a node's fields of [`FIELD_APART`] bytes or more are records of their own (`seal`, #6687):
     /// [`FIELDS_APART`] at the start.
     apart: bool,
+    /// The fields below 256 a node here was ever given, a bit each ([`Tree::ever_held`]): only ever set, also by a part
+    /// that is then refused, so it needs no undo. Beside the tree, never replicated, hashed or logged.
+    held_fields: [u64; 4],
 }
 
 /// A big field's record as kept (`Tree`'s `bigs`): its hash, and whether a seal has given it.
@@ -387,6 +390,7 @@ impl Tree {
             bigs: HashMap::new(),
             chunked: CHUNKED,
             apart: FIELDS_APART,
+            held_fields: [0; 4],
         };
         let kind = t.intern(&kind);
         t.nodes.push(NodeRec {
@@ -521,6 +525,7 @@ impl Tree {
             bigs: HashMap::new(),
             chunked: self.chunked,
             apart: self.apart,
+            held_fields: self.held_fields,
         }
     }
 
@@ -534,6 +539,23 @@ impl Tree {
     /// import, worldd's boot). Kept by [`Tree::frozen`]; not part of the zone's state.
     pub fn set_carried_kinds(&mut self, names: BTreeMap<String, bool>) {
         self.carried_kinds = std::sync::Arc::new(names);
+    }
+
+    /// Whether any node here may ever have held `field`. False only when none did since the tree was made or read back,
+    /// so a scan for the nodes that hold it can be left out; true for every field from 256 on, which are not kept.
+    pub fn ever_held(&self, field: u64) -> bool {
+        match usize::try_from(field) {
+            Ok(f) if f < 256 => self.held_fields[f / 64] >> (f % 64) & 1 == 1,
+            _ => true,
+        }
+    }
+
+    fn holds_field(&mut self, field: u64) {
+        if let Ok(f) = usize::try_from(field)
+            && f < 256
+        {
+            self.held_fields[f / 64] |= 1 << (f % 64);
+        }
     }
 
     /// The sequence the zone's next effect takes: how many effects the tree holds.
@@ -853,6 +875,7 @@ impl Tree {
 
     fn set_field(&mut self, slot: u32, field: u64, to: Value) {
         self.touch(slot);
+        self.holds_field(field);
         let old = Arc::make_mut(&mut self.nodes[slot as usize].fields).insert(field, to);
         self.log(move |t| {
             let f = Arc::make_mut(&mut t.nodes[slot as usize].fields);
@@ -924,6 +947,9 @@ impl Tree {
 
     fn alloc(&mut self, rec: NodeRec) -> u32 {
         let id = rec.id;
+        for &field in rec.fields.keys() {
+            self.holds_field(field);
+        }
         let slot = match self.free.pop() {
             Some(s) => {
                 self.heads.remove(&s);

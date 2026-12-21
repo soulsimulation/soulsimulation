@@ -84,6 +84,10 @@ pub(super) fn holders(r: &Replica, ty: &str) -> Vec<usize> {
 /// An act: who, what, at what, with what.
 pub(super) type Sent<'a> = (usize, &'a str, Option<Id>, BTreeMap<u64, Value>);
 
+/// The events a subscriber was sent, each with the node its entry is written on, and every body that was in its
+/// interest set at some tick ([`Game::views`]).
+pub(super) type Seen = (Vec<(Id, String, BTreeMap<u64, Value>)>, BTreeSet<Id>);
+
 /// The table's world, its three players seated.
 pub(super) struct Game {
     pub(super) world: answers::World,
@@ -805,6 +809,100 @@ impl Game {
                 })
                 .collect()
         }
+    }
+
+    /// #9143: what the view tier sends the Soul of each of `bodies` of the whole log, each subscribed as its own body
+    /// (the audience a gateway gives a Soul) at the level and with a budget that keeps every entry: the events of
+    /// the entries it is sent, each with the node its entry is written on. The tier reads every part of the served
+    /// world's own log. It knows a body by its kind's name, and this world's walkers are of a test kind, so it is
+    /// first told of each of `bodies` where it started, as a body; of the rest of the world it is told nothing, and
+    /// needs nothing here.
+    pub(super) fn views(&self, bodies: &[Id]) -> Vec<Seen> {
+        use worldd::views::subscription::{Hub, Request, Scope as Held};
+        let part_of = |effects: Vec<Value>| {
+            let v = Value::Map(BTreeMap::from([
+                (
+                    1,
+                    Value::Bytes(Hash::of(Purpose::Fixture, b"9143-view").to_bytes()),
+                ),
+                (2, Value::Array(effects)),
+            ]));
+            Part::read(&encode(&v).unwrap()).expect("a part")
+        };
+        let mut hub = Hub::new();
+        let born: Vec<Value> = (0..self.starts.len())
+            .filter(|k| bodies.contains(&member(*k)))
+            .map(|k| {
+                let (node, change) = create(member(k), BODY, ground(), self.starts[k]);
+                Effect {
+                    envelope: Envelope {
+                        sequence: k as u64,
+                        at: 0,
+                        cause: Cause::World,
+                        actor: Actor::World,
+                        audience: Audience::Everyone,
+                        node,
+                    },
+                    body: Body::Changes(vec![ChangeRec {
+                        change,
+                        rest: Rest::new(),
+                    }]),
+                    events: None,
+                    rest: Rest::new(),
+                }
+                .to_value()
+            })
+            .collect();
+        hub.tick(&part_of(born)).expect("the bodies");
+        let subs: Vec<usize> = bodies
+            .iter()
+            .map(|b| {
+                hub.subscribe_as(
+                    Request {
+                        scopes: vec![Held::Follow(*b)],
+                        level: replica::views::Level::Full,
+                        budget: 100_000_000,
+                    },
+                    BTreeSet::from([*b]),
+                )
+                .expect("subscribed")
+            })
+            .collect();
+        let mut out: Vec<Seen> = vec![(Vec::new(), BTreeSet::new()); bodies.len()];
+        for rec in recover(&self.store.0.lock().unwrap().bytes)
+            .unwrap()
+            .records
+        {
+            if sim::recorder::is_input(&rec) {
+                continue;
+            }
+            hub.tick(&Part::read(&rec).unwrap()).expect("a part");
+            for (k, sub) in subs.iter().enumerate() {
+                out[k]
+                    .1
+                    .extend(hub.interest(*sub).into_iter().flatten().copied());
+                for o in hub.drain(*sub) {
+                    let Value::Map(mut item) = decode(&o.bytes).unwrap().value else {
+                        continue;
+                    };
+                    if item.get(&1) != Some(&Value::Uint(1)) {
+                        continue;
+                    }
+                    // The entry, read as a part of one reads it.
+                    let p = part_of(vec![item.remove(&2).expect("its entry")]);
+                    for e in &p.effects {
+                        for ev in e.events.iter().flatten() {
+                            out[k].0.push((
+                                e.envelope.node,
+                                ev.name.as_str().to_owned(),
+                                ev.fields.clone(),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Every event named `name` the log holds: the node it is written on, its fields, and its entry's sequence.
