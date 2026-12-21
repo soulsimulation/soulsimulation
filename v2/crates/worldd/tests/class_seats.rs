@@ -1071,13 +1071,15 @@ fn turnover(
         for k in 0..seats {
             let slot = seated(k)?;
             act_of(&mut s, k, leave).map_err(|e| format!("{k} never got up: {e}"))?;
-            let stood = |b: Id| {
+            let body = bodies.borrow()[&k];
+            let stood = || {
                 last_row(&dir, |(r, pose, _)| {
-                    *r == b && pose.support != Support::Slot
+                    *r == body && pose.support != Support::Slot
                 })
                 .map(|(_, pose, _)| (pose.position.x, pose.position.z))
+                .map_err(|e| format!("{k} got up, but does not stand: {e}"))
             };
-            let before = stood(who(k))?;
+            let before = stood()?;
             act_of(&mut s, next, join)
                 .map_err(|e| format!("{next} not seated in {slot:?}, {k} at {before:?}: {e}"))?;
             let given = seated(next)?;
@@ -1086,7 +1088,7 @@ fn turnover(
                     "{next} was given {given:?}, not the freed {slot:?}"
                 ));
             }
-            let after = stood(who(k))?;
+            let after = stood()?;
             if after != before {
                 return Err(format!("{k} moved from {before:?} to {after:?}"));
             }
