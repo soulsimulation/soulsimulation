@@ -476,7 +476,7 @@ fn as_a_start_reads(w: &World) {
 /// four are. Opened again at each step, the world offers the same.
 #[test]
 fn i8852_a_tables_side_against_a_thin_wall_is_not_offered_from_beyond_it() {
-    for thick in [100, 200] {
+    for thick in [18, 24, 38, 44, 100, 200] {
         for gap in [0, 100, 200] {
             let things = [
                 wall("thin", [0, -thick / 2], [4_000, thick / 2]),
@@ -537,7 +537,7 @@ fn i8852_a_place_whose_own_ground_is_past_a_panel_is_taken_from_beside_it() {
 /// and never from beyond the wall while other ground in reach is clear of it.
 #[test]
 fn i8852_a_wall_built_later_leaves_no_seat_taken_from_beyond_it() {
-    for thick in [100, 200] {
+    for thick in [18, 24, 38, 44, 100, 200] {
         for gap in [0, 100, 200] {
             let things = [
                 wall("thin", [0, -9_000], [4_000, thick / 2]),

@@ -1106,6 +1106,11 @@ fn step_solids<'s>(
 /// the step crosses the box itself ([`crosses`]). With no `room` for that half a body, the step's own line is what no
 /// box may lie across: a body edges past a box beside it, and goes through none.
 fn reaches_thing(p: Vec3, slot: Vec3, (own, near): (&[&Solid], &[&Solid]), room: bool) -> bool {
+    // The steps below are [`BOARD_STEP`] apart, and the thing is reached half a body short of its box: a sheet of wood
+    // against it is thinner than either and would be stepped over, so with room the step's own line is asked first.
+    if room && !reaches_thing(p, slot, (own, near), false) {
+        return false;
+    }
     let grow = body_half();
     let (by, near): (Vec<&Solid>, Vec<&Solid>) =
         near.iter().partition(|s| within_solid(s, slot, grow));
