@@ -1111,6 +1111,60 @@ fn h3_seated_listeners_hear_both_lines_from_the_lectern() {
     );
 }
 
+/// #9150: a member of a circle says a line from a long bench, held 3 m west of the bench's origin (the bench is turned
+/// about, so its place is 3 m along its own axes the other way). Where the place is, the world tells the hub
+/// (`Hub::placed`): the line reaches the member 29 m from the speaker's place, 32 m from the bench's origin, and not the
+/// one 31 m from the place, 28 m from the origin. A place nothing gives a point for is read at its thing, as before.
+#[test]
+fn i9150_a_circle_hears_a_seated_member_from_its_place() {
+    let (hall, bench, act) = (id(1), id(2), id(50));
+    let (speaker, west, east) = (id(10), id(11), id(12));
+    let store = Arc::new(worldd::words::in_memory(IdScope([9; 16])).expect("a store"));
+    let mut w = w();
+    let built = vec![
+        w.create(bench, "hall:bench", stand(hall, 0, 0, 180_000)),
+        w.create(speaker, BODY, seated(bench, 1)),
+        w.create(west, BODY, stand(hall, -32_000_000, 0, 0)),
+        w.create(east, BODY, stand(hall, 28_000_000, 0, 0)),
+    ];
+    let first = w.part(built);
+    let links = [speaker, west, east]
+        .into_iter()
+        .zip(60..)
+        .map(|(body, link)| {
+            w.entry(
+                act,
+                Change::Link {
+                    link: id(link),
+                    ty: Name::new("souls:member").expect("a name"),
+                    ends: [body, act],
+                    owner: End::Second,
+                    audience: Audience::Everyone,
+                },
+            )
+        })
+        .collect();
+    let joined = w.part(links);
+    let mut hub = Hub::with_words(store.clone());
+    hub.tick(&first).expect("a tick");
+    hub.tick(&joined).expect("a tick");
+    let subs = follow_all(&mut hub, &[west, east]);
+    let line = kept(&store, "from my end of the bench", speaker);
+    let mut heard_from = |point: Option<Vec3>| {
+        hub.placed(Arc::new(BTreeMap::from([((bench, 1), point)])));
+        let said = w.say(speaker, line);
+        hub.tick(&w.part(vec![said])).expect("a tick");
+        let got = heard_by(&mut hub, &subs);
+        [west, east].map(|b| got[&b].len())
+    };
+    assert_eq!(
+        heard_from(Some(Vec3::new(3_000_000, 450_000, 0))),
+        [1, 0],
+        "30 m from where the speaker sits"
+    );
+    assert_eq!(heard_from(None), [0, 1], "not known: where its bench is");
+}
+
 /// A node placed in `frame` at (x, y, z) µm with no support of its own: a floor in its building, a room in its floor (as
 /// Eden's import builds a hall: `placed.rs` `spot`), a ride's deck on its ride.
 fn inside(frame: Id, x: i64, y: i64, z: i64) -> Pose {
