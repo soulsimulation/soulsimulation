@@ -1052,6 +1052,7 @@ fn feed_out_asked(tag: &str) -> (Bay, Id, Id, usize, usize) {
     let bodies = [2usize, 3].map(|n| (n, body_of(&k.w, k.w.souls[n])));
     let before = node_samples(&k.w, c).len();
     let words_before = holds_words(&k.w, c).len();
+    let (mut from, mut start) = (0, Vec::new());
     let mut got = got;
     for _ in 0..4 {
         if got.kind == 1 {
@@ -1079,10 +1080,16 @@ fn feed_out_asked(tag: &str) -> (Bay, Id, Id, usize, usize) {
             &[(n, Bay::at(px - testworld::SITE_X, pz - testworld::YARD_Z))],
             "a carrier to where it stands for the feed out",
         );
+        from = super::member_variants::probe_from(&k.w);
+        start = rest(&k.w, &bodies.map(|b| b.1));
         got = k.act(2, "part:unseat", c, j);
         println!("asked again: {} {}", got.kind, got.detail);
     }
     k.ok(got, "the 2x4 fed out");
+    if tag == "deck-way-refused" {
+        std::thread::sleep(Duration::from_secs(12));
+        super::member_variants::probe_hands(&k.w, c, &bodies.map(|b| b.1), start, from);
+    }
     (k, c, j, before, words_before)
 }
 

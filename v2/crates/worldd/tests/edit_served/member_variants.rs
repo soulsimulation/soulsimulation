@@ -975,3 +975,84 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     }
     assert!(row.faults.is_empty(), "{name}: {}", row.faults.join("; "));
 }
+
+/// TRIAL ONLY: from the log, each tick's distances of crew `crew`'s said hands from its bodies.
+pub(super) fn probe_hands(w: &Seeded, crew: Id, bodies: &[Id], start: Vec<Vec3>, from: usize) {
+    let bytes = std::fs::read(w.dir.join("log")).unwrap();
+    let all = sim::log::recover(&bytes[..from]).unwrap();
+    let cursor = sim::log::At {
+        record: all.first + all.records.len() as u64,
+        offset: all.end as u64,
+        crc: all.last_crc,
+    };
+    let mut copy = PROBE.with(|p| p.borrow_mut().take()).expect("the copy");
+    let chunk = sim::log::recover_from(&bytes[..from], &bytes[from..], cursor)
+        .unwrap()
+        .unwrap();
+    let mut feet = start;
+    for bytes in chunk.records {
+        if sim::recorder::is_input(&bytes) {
+            continue;
+        }
+        let part = Part::read(&bytes).unwrap();
+        let tick = match part.rest.get(&answers::TICK) {
+            Some(Value::Uint(t)) => i64::try_from(*t).unwrap(),
+            _ => -1,
+        };
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (id, p, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if let Some(k) = bodies.iter().position(|b| *b == id) {
+                    feet[k] = p.position;
+                }
+            }
+        }
+        if !part.effects.is_empty() {
+            copy.apply(&part).unwrap();
+        }
+        let t = copy.tree();
+        let Some(h) = t
+            .handle(crew)
+            .and_then(|h| t.node(h))
+            .and_then(|n| grips::Holds::read(n.fields().get(&grips::F_GRIPS)?))
+        else {
+            continue;
+        };
+        let load = t.handle(h.load).unwrap();
+        let carried = t.node(load).and_then(|n| n.parent()) == Some(crew);
+        let at = |p: Vec3| {
+            if carried {
+                body_steps::in_world(t, h.load, p).unwrap()
+            } else {
+                let x = sim::ground::scene::xform_to(t, load, t.root()).unwrap();
+                x.point(p).unwrap()
+            }
+        };
+        let o = at(Vec3::ZERO);
+        let mm = |p: Vec3| [p.x / 1000, p.y / 1000, p.z / 1000];
+        let said: Vec<String> = h
+            .holds
+            .iter()
+            .filter_map(|hold| {
+                let k = bodies.iter().position(|b| *b == hold.body)?;
+                let hands = hold.hands.map(|p| mm(at(p).minus(feet[k]).unwrap()));
+                Some(format!("S{k} own {:?} off {hands:?}", hold.hands.map(mm)))
+            })
+            .collect();
+        eprintln!(
+            "PULL {tick} {} part {:?} feet {:?} {}",
+            h.phase,
+            mm(o),
+            feet.iter().map(|f| mm(*f)).collect::<Vec<_>>(),
+            said.join(" | ")
+        );
+    }
+}
+thread_local! {
+    static PROBE: std::cell::RefCell<Option<replica::apply::Replica>> = const { std::cell::RefCell::new(None) };
+}
+/// TRIAL ONLY: the log's length and a copy of the world now.
+pub(super) fn probe_from(w: &Seeded) -> usize {
+    let (copy, _) = served_copy(w);
+    PROBE.with(|p| *p.borrow_mut() = Some(copy));
+    std::fs::metadata(w.dir.join("log")).unwrap().len() as usize
+}
