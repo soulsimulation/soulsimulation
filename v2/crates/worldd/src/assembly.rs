@@ -2855,8 +2855,7 @@ pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(V
 pub struct Span9239(std::time::Instant, i64, String);
 /// The processor time this thread has used, µs.
 pub fn cpu_9239() -> i64 {
-    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) };
+    let t = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
     t.tv_sec as i64 * 1_000_000 + t.tv_nsec as i64 / 1000
 }
 impl Span9239 {
