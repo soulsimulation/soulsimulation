@@ -130,9 +130,10 @@ pub const CROWDED: i64 = 3_000_000;
 /// ([`Route::short_within`] is never less), or one whose goal is taken could never end (#7261).
 pub const BESIDE: i64 = 3 * ROOM + SLACK;
 /// How much farther than its passage (`Host::in_passage`) the ground of a link's queue reaches from its ends, µm: about
-/// where those stand who wait for it. The crowd ends a walk to a goal beyond it short there only beside that goal (#9251). Measured over 100
-/// seeds of a hundred walkers changing places over a stair, and 200 with none staying on it: 1.3 m brings 9836 of 10 000
-/// across, this 9883, 2 m 9874 (and the second crowd loses there); with none 9204.
+/// where those stand who wait for it. The crowd ends a walk to a goal beyond that ground short there only beside its
+/// goal (#9251). Measured over 100 seeds of a hundred walkers changing places over a stair, before goals on the ground
+/// itself were let off: 1.3 m brings 9836 of 10 000 across, 1.6 m 9883, 2 m 9874, and 9204 with no such ground. With
+/// them let off, 1.6 m brings 9830.
 pub const QUEUE_GROUND: i64 = 1_600_000;
 /// How far apart the points a walk looks at for room to stand are, µm, out to [`RANGE`] (#7557): the nearest point
 /// outside every room at rest, sixteen ways round, one ring at a time.

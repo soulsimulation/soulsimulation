@@ -270,8 +270,9 @@ tests_facts() {
   [[ $ran == "$n" ]] || { echo "v2: facts-$crate: $n tests chosen, $ran ran" >&2; return 1; }
 }
 
-# A hundred walkers change places over one stair, a hundred seeds (#9251), on the crowd gate's leg: one line of totals in the
-# run's summary. The leg fails for it only after the gate's own table is written.
+# A hundred walkers change places over one stair, a hundred seeds (#9251), on the worldd-nightly leg (about 5 minutes;
+# the crowd gate's leg has no room for it): one line of totals in the run's summary. The leg fails for it only after
+# its other tests have run.
 stair_seeds() {
   local log rc=0
   log=$(mktemp)
@@ -672,7 +673,9 @@ if on worldd; then tests_worldd; tests_worldd_disk; fi
 if on worldd-long; then tests_worldd_long; fi
 if on worldd-slow; then tests_worldd_slow; fi
 if on worldd-edit; then tests_worldd_edit; fi
+if on worldd-nightly && [[ -n $full ]]; then stair_seeds || stair_failed=1; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
+[[ -z ${stair_failed:-} ]] || { echo "ci.sh: the stair's hundred seeds are under their bar (#9251)" >&2; exit 1; }
 if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
 for k in 0 1; do if on "facts-sim-$k" && [[ -n $full ]]; then tests_facts sim "$k/2" --release; fi; done
@@ -695,9 +698,7 @@ for k in 0 1 2 3 4 5 6; do if on "facts-worldd-$k" && [[ -n $full ]]; then tests
 if on facts-tools && [[ -n $full ]]; then for c in templates import-world import-eden bench; do tests_facts "$c" 0/1 --release; done
   # an edited world's import by the runbook's command, with the crate built above (#8840)
   step import-world-runbook node --test tools/import-world/test/import-world.test.ts; fi
-if on crowd-gate && [[ -n $full ]]; then stair_seeds || stair_failed=1; fi
 if on crowd-gate && [[ -n $full ]]; then crowd_gate; fi
-[[ -z ${stair_failed:-} ]] || { echo "ci.sh: the stair's hundred seeds are under their bar (#9251)" >&2; exit 1; }
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served

@@ -514,7 +514,7 @@ fn many_a5(seeds: u64) -> (usize, usize) {
 
 /// #9251: a guard against a collapse of the stair under load. Before, walkers counted as arrived where the crowd held
 /// them, up to 3 m short of their places, by the stair's ends, and shut in whoever was let in next: 919 of these
-/// thousand arrived, 62 of them resting by the ends. Now 993 and 2. Any change to the walk sends every body another way,
+/// thousand arrived, 62 of them resting by the ends. Now 994 and 6. Any change to the walk sends every body another way,
 /// so ten seeds swing by some tens: the closer bar is the nightly run's, below.
 #[test]
 fn i9251_ten_seeds_of_the_stair() {
@@ -524,10 +524,10 @@ fn i9251_ten_seeds_of_the_stair() {
     assert!(ends < 20, "{ends} rest by the stair's ends");
 }
 
-/// #9251: the same over a hundred seeds, at least 9800 of ten thousand (9204 before). The nightly run writes the last
-/// line in its summary (`v2/tools/ci.sh crowd-gate`).
+/// #9251: the same over a hundred seeds, at least 9800 of ten thousand (9204 before, 9830 now). The nightly run writes
+/// the last line in its summary (`v2/tools/ci.sh worldd-nightly`).
 #[test]
-#[ignore = "a hundred seeds of A5: nightly, ci.sh crowd-gate (#9251)"]
+#[ignore = "a hundred seeds of A5: nightly, ci.sh worldd-nightly (#9251)"]
 fn i9251_a_hundred_seeds_of_the_stair() {
     let (arrive, ends) = many_a5(100);
     println!(
