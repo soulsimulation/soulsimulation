@@ -12457,7 +12457,8 @@ mod one_frame_tests {
             body(front, floor, inside),
             body(back, ground, k),
             body(by, floor, near),
-            body(above, upper, near),
+            // A floor's node is at its building's origin: a body upstairs has its storey's height in its own y.
+            body(above, upper, Vec3::new(near.x, 3 * M, near.z)),
         ] {
             c.add(family(), b).expect("added");
         }
