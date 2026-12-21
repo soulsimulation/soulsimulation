@@ -52,12 +52,8 @@ export function openRequest(planId, servedName) {
 
 /** The four builder points in metres, in the order the builders take them. */
 export function stations(at) {
-  return [
-    [at.x - 3, 0, at.z - 5],
-    [at.x - 3.5, 0, at.z - 4.134],
-    [at.x - 4.5, 0, at.z - 4.134],
-    [at.x - 5, 0, at.z - 5],
-  ];
+  // trial of #9233: 15 m, 15 m, 22 m and 24 m from the plan, on the side away from its opener
+  return [[at.x + 15, 0, at.z], [at.x, 0, at.z + 15], [at.x + 22, 0, at.z + 1.5], [at.x + 1.5, 0, at.z + 24]];
 }
 
 /** The foreman opens the build from this point in metres. */
@@ -246,8 +242,8 @@ function eventAnswer(reply, step) {
 function terminalIntent(reply, step) {
   eventAnswer(reply, step);
   const answers = finalBySequence(answersOf(reply));
-  if (answers.size > 1) throw fault(step, 'extra-controller-intent');
-  const terminal = [...answers.values()][0];
+  // trial of #9233: a join from far away is a refused join, a walk and a join, all of one command; the last one counts
+  const terminal = [...answers.values()].sort((a, b) => a.sequence - b.sequence).at(-1);
   if (terminal?.outcome === 'resolved' && terminal.reason !== 'completed') {
     throw fault(step, PUBLIC_REFUSALS.has(terminal.reason) ? terminal.reason : 'intent-not-completed');
   }
@@ -350,7 +346,9 @@ export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS, o
       step = `look ${i}`;
       checked(await call(seats[i], 'look'), step);
       step = `join ${i}`;
-      const answer = checked(await call(seats[i], 'join', activity), step);
+      const said = await call(seats[i], 'join', activity);
+      console.log(`trial: ${labels[i]} sent one join: ${JSON.stringify({ ok: said.ok, code: said.code, joined: said.joined === activity, walked: said.walked, pending: said.pending, detail: said.ok ? undefined : said.detail })}`);
+      const answer = checked(said, step);
       if (!answer.pending && clientId(answer.joined) !== activity) throw fault(step, 'join-target');
       acts.push(await until(step, deadline, () => auditSeat(i)));
     }
