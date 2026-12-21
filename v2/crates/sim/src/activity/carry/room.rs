@@ -28,6 +28,7 @@ use super::{
     yaw_toward,
 };
 use crate::ground::scene::Xz;
+use crate::ground::{BODY_HIGH, BODY_LOW};
 
 /// How many poses are tried at each margin before the search gives up.
 pub const BUDGET: usize = 1_000;
@@ -65,6 +66,40 @@ pub struct Ask {
     pub began: Option<Vec<Quad>>,
     /// The bodies that stand still.
     pub standing: Vec<Standing>,
+    /// The boxes of the parts seated on the ground that a body would walk into: its walk stops short of them (#5571).
+    pub seated: Vec<Quad>,
+}
+
+/// What keeps a crew from where it is sent ([`stopped_by`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// Its carrier of this place in the crew would walk into this box.
+    Carrier(usize, Quad),
+    /// Its load would meet this box.
+    Load(Quad),
+    /// This one of the bodies that stand still ([`Ask::standing`]).
+    Standing(usize),
+}
+
+/// How far `p` is from the convex quad `q` on the plan, µm: 0 inside it or on its edge.
+pub fn quad_distance(q: &Quad, p: Xz) -> i64 {
+    if crate::ground::scene::within(q, p, 0) {
+        return 0;
+    }
+    (0..4)
+        .map(|k| off_segment(p, q[k], q[(k + 1) % 4]))
+        .min()
+        .unwrap_or(i64::MAX)
+}
+
+/// Whether a body that goes from `from` to `to` comes nearer the box `q` than `r` (#5571): one already nearer may walk
+/// off or along it, never further in.
+pub fn walks_into(q: &Quad, from: Xz, to: Xz, r: i64) -> bool {
+    let now = quad_distance(q, to);
+    now < r && {
+        let was = quad_distance(q, from);
+        was >= r || now < was
+    }
 }
 
 /// The crew's way: the poses of its end carriers it walks through, [`Ask::from`] first and [`Ask::to`] last, each reached
@@ -79,6 +114,17 @@ pub fn room_way(ask: &Ask, fixed: &Fixed, budget: usize) -> R<Vec<Ends>> {
 /// Whether the crew's one walk from where it stands to `to` is clear, as [`room_way`] judges one with no room to spare.
 pub fn walk_clear(ask: &Ask, fixed: &Fixed) -> bool {
     Room::new(ask, fixed, 0).is_ok_and(|room| room.walks(ask.from, ask.to))
+}
+
+/// The first thing that keeps the crew from where it is sent: there, or else on its one walk there. None where only the
+/// way round is closed, or what stops the load is not one box.
+pub fn stopped_by(ask: &Ask, fixed: &Fixed) -> Option<Stop> {
+    let room = Room::new(ask, fixed, 0).ok()?;
+    room.stop(ask.from, ask.to, ask.to).or_else(|| {
+        led(ask.from, ask.to, 100)?
+            .windows(2)
+            .find_map(|w| room.stop(w[0], w[0], w[1]))
+    })
 }
 
 /// The poses of one crew walk from `from` to `to`, `n` after the first: the front straight there, the heading turned
@@ -234,28 +280,40 @@ impl<'a> Room<'a> {
         Ok((load, far.min().unwrap_or(i64::MAX)))
     }
 
-    /// Whether the crew may stand at `e`: each carrier clear of what a body meets, and carriers and load off the bodies
-    /// that stand still.
-    fn stands(&self, e: Ends) -> R<bool> {
+    /// What keeps the crew's carriers from going from `a` to `b`, or its load from `b`'s room by a body: a box a body
+    /// meets, by the rule their walk is stopped by ([`walks_into`]), or a body that stands still.
+    fn kept(&self, a: Ends, b: Ends) -> R<Option<Stop>> {
         let r = self.body;
-        let square = |p: Xz| {
-            [
-                [p[0] - r, p[1] - r],
-                [p[0] + r, p[1] - r],
-                [p[0] + r, p[1] + r],
-                [p[0] - r, p[1] + r],
-            ]
-        };
-        if self.bodies(e).any(|p| self.fixed.hit(&square(p)).is_some()) {
-            return Ok(false);
-        }
-        for (s, was) in self.ask.standing.iter().zip(&self.close) {
-            let now = self.off_body(e, s)?;
-            if now.0 < s.load.min(was.0) || now.1 < s.carrier.min(was.1) {
-                return Ok(false);
+        for (k, (p, q)) in self.bodies(a).zip(self.bodies(b)).enumerate() {
+            let near = self.fixed.near([q[0] - r, q[1] - r, q[0] + r, q[1] + r]);
+            let boxes = near.into_iter().filter_map(|n| {
+                let [lo, hi] = self.fixed.heights[n];
+                (lo < BODY_HIGH * 1000 && hi > BODY_LOW * 1000).then(|| (&self.fixed.quads[n], r))
+            });
+            let seated = self.ask.seated.iter().map(|f| (f, r.max(self.ask.radius)));
+            if let Some((f, _)) = boxes.chain(seated).find(|(f, r)| walks_into(f, p, q, *r)) {
+                return Ok(Some(Stop::Carrier(k, *f)));
             }
         }
-        Ok(true)
+        for (k, (s, was)) in self.ask.standing.iter().zip(&self.close).enumerate() {
+            let now = self.off_body(b, s)?;
+            if now.0 < s.load.min(was.0) || now.1 < s.carrier.min(was.1) {
+                return Ok(Some(Stop::Standing(k)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// What keeps the crew from going from `a` to `b`, its load there from `held`.
+    fn stop(&self, a: Ends, held: Ends, b: Ends) -> Option<Stop> {
+        if let Some(stop) = self.kept(a, b).ok()? {
+            return Some(stop);
+        }
+        self.load_goes(held, b).err()?;
+        let but: Vec<Quad> = self.still_in(held).ok()?.iter().map(|b| b.0).collect();
+        let band = self.ask.load.as_held().ok()?.1;
+        let met = self.fixed.hit_but(&self.outline(b).ok()?, band, &but);
+        met.map(|f| Stop::Load(*f))
     }
 
     /// The load's outline as a step reads it.
@@ -303,7 +361,7 @@ impl<'a> Room<'a> {
         )
         .is_ok()
             && self.load_goes(a, b).is_ok()
-            && self.stands(b).unwrap_or(false)
+            && self.kept(a, b).is_ok_and(|stop| stop.is_none())
     }
 
     /// Whether one walk takes the crew from `a` to `b`.
@@ -328,6 +386,14 @@ impl<'a> Room<'a> {
     fn search(&self, budget: usize) -> R<Vec<Ends>> {
         let (from, to) = (self.ask.from, self.ask.to);
         self.met(to, to)?;
+        // A carrier that comes to stand nearer a thing than it may, from further off, cannot by any way.
+        if self.kept(from, to)?.is_some() {
+            let [x, z] = to.0.map(|v| v / 1000);
+            return refuse(
+                "carry-load-blocked",
+                format!("no room for its carriers where it is sent, ({x}, {z}) mm"),
+            );
+        }
         if self.walks(from, to) {
             return Ok(vec![from, to]);
         }

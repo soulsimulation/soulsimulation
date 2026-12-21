@@ -13127,7 +13127,7 @@ fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::Search>
                         Event::Way(Box::new((ask, way)))
                     }
                     engine::Search::Crew(ask) => {
-                        let way = caught(|| ask.search());
+                        let way = caught(|| Ok(ask.search())).unwrap_or_else(|r| Err((r, None)));
                         Event::CrewWay(Box::new((ask, way)))
                     }
                 };

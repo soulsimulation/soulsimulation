@@ -5358,6 +5358,29 @@ mod tests {
         assert!(w.asm.skipped(plan, slot).is_none(), "it has walked off");
     }
 
+    /// #6034: a place passed over with no fact (its crew had no way there with its part) is tried again once another
+    /// place of its plan is filled, and not for anything else that moves.
+    #[test]
+    fn a_place_with_no_way_to_it_waits_for_another_to_be_filled() {
+        let at = Vec3::new(8_000_000, 0, 3_000_000);
+        let mut w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
+        let (plan, slot) = (w.ground, 7);
+        let a = w.bodies[0];
+        let reason = Stated {
+            refusal: refusal("carry-load-blocked", "no way"),
+            tested: None,
+        };
+        let said = w.asm.skip(&w.tree, (plan, slot), reason, [a].into(), None);
+        let until = "passed over until another place is filled or a member joins: no way";
+        assert!(said.detail.ends_with(until), "{said:?}");
+        w.asm.retry_skipped(&w.tree, plan, &[a].into(), &|_| None);
+        assert!(w.asm.skipped(plan, slot).is_some());
+        let was = w.asm.skipped.get_mut(&(plan, slot)).unwrap();
+        was.filled = was.filled.map(|n| n + 1);
+        w.asm.retry_skipped(&w.tree, plan, &[a].into(), &|_| None);
+        assert!(w.asm.skipped(plan, slot).is_none());
+    }
+
     /// #8717: the fact belongs to one refusal. Another refusal given to the same crew, by name or by words, states
     /// none, and neither does the same refusal given to another crew.
     #[test]

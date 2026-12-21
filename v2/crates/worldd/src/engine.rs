@@ -56,6 +56,7 @@ use replica::tree::{Handle, Rules, Tree};
 use replica::world_model::plain;
 use replica::world_model::show;
 use sim::activity::carry::grips::{self, Grip, Holds};
+use sim::activity::carry::room::{quad_distance, walks_into};
 use sim::activity::carry::{Carry, Fixed, Holder, Load, NoLift, OffGrip, turn};
 use sim::activity::{Activities, Ask};
 use sim::controller::Controller;
@@ -10764,8 +10765,7 @@ impl Engine {
                 if !(lo < band[1] && hi > band[0]) {
                     continue;
                 }
-                let (dp, dq) = (quad_distance(quad, p), quad_distance(quad, q));
-                if dq < r && (dp >= r || dq < dp) {
+                if walks_into(quad, p, q, r) {
                     let (part, holder, _) = seated.parts[n];
                     return Some((m.body, part, holder));
                 }
@@ -11034,25 +11034,6 @@ pub const CREW_PACE: i64 = 1_400_000;
 fn plan_len(v: [i64; 2]) -> i64 {
     let (x, z) = (i128::from(v[0]), i128::from(v[1]));
     i64::try_from((x * x + z * z).isqrt()).unwrap_or(i64::MAX)
-}
-
-/// How far `p` is from the convex quad `q` on the plan, µm: 0 inside it or on its edge.
-fn quad_distance(q: &sim::activity::carry::Quad, p: [i64; 2]) -> i64 {
-    if sim::ground::scene::within(q, p, 0) {
-        return 0;
-    }
-    (0..4)
-        .map(|k| {
-            let (a, b) = (q[k], q[(k + 1) % 4]);
-            let d = [i128::from(b[0] - a[0]), i128::from(b[1] - a[1])];
-            let w = [i128::from(p[0] - a[0]), i128::from(p[1] - a[1])];
-            let dd = (d[0] * d[0] + d[1] * d[1]).max(1);
-            let t = (w[0] * d[0] + w[1] * d[1]).clamp(0, dd);
-            let e = [w[0] - d[0] * t / dd, w[1] - d[1] * t / dd];
-            i64::try_from((e[0] * e[0] + e[1] * e[1]).isqrt()).unwrap_or(i64::MAX)
-        })
-        .min()
-        .unwrap_or(i64::MAX)
 }
 
 /// A carrier of a carry off its place (#5441): its body, how far off (µm: an end, its distance from the other end

@@ -2,7 +2,9 @@
 //! post, both ways of proving that there is none, a body that stands still, and a load that is no rack part.
 
 use replica::rules::json::parse;
-use sim::activity::carry::room::{Ask, BUDGET, Standing, led, room_way};
+use sim::activity::carry::room::{
+    Ask, BUDGET, Standing, Stop, led, room_way, stopped_by, walk_clear,
+};
 use sim::activity::carry::turn::Ends;
 use sim::activity::carry::{Fixed, Load, Quad, way};
 
@@ -32,6 +34,7 @@ fn ask(load: Load, (from, to): (Ends, Ends)) -> Ask {
         to,
         began: None,
         standing: Vec::new(),
+        seated: Vec::new(),
     }
 }
 
@@ -228,4 +231,25 @@ fn e6034_a_load_held_off_its_carriers_line_is_asked_for_where_it_is() {
     assert_ne!(room_way(&a, &ahead, BUDGET), straight, "the rail meets it");
     let between = room_way(&a, &beside, BUDGET);
     assert_eq!(between, straight, "nothing of the crew passes there");
+}
+
+/// A seated part is met by a carrier as its walk's own guard reads it: a circle of its radius, to the micrometre. One
+/// that would stand nearer it has no way there, and it is named; one already nearer may walk off.
+#[test]
+fn a_carrier_keeps_off_a_seated_part_as_its_walk_does() {
+    let beam = rect(-2_000, 3_000, 2_000, 3_050);
+    let fixed = Fixed::with_heights(vec![beam], vec![[500 * MM, 602 * MM]]);
+    let from = ends([1_500, 0], [-1_500, 0]);
+    let to = |z| ends([1_500, z], [-1_500, z]);
+    let asked = |from, to| Ask {
+        seated: vec![beam],
+        ..ask(load("plywood_sheet.json"), (from, to))
+    };
+    assert!(walk_clear(&asked(from, to(2_720)), &fixed));
+    let near = asked(from, to(2_721));
+    assert!(!walk_clear(&near, &fixed));
+    let why = room_way(&near, &fixed, BUDGET).unwrap_err();
+    assert_eq!(why.name, "carry-load-blocked", "{}", why.detail);
+    assert_eq!(stopped_by(&near, &fixed), Some(Stop::Carrier(0, beam)));
+    assert!(walk_clear(&asked(to(2_800), from), &fixed));
 }
