@@ -31,7 +31,7 @@ await go('Nell', GATE);
 
 // how near two bodies are, from the world's own stream, as each part of it is played (a failure here costs only the number)
 const from = (path) => import(pathToFileURL(join(resolve(process.env.CLIP_CHECKOUT ?? '.'), path)).href);
-let least = Infinity, passing = null, close = () => {};
+let least = Infinity, passing = null, track = [], close = () => {};
 try {
   const { streamViewer, closeViewers, pageKey } = await from('tools/playtest/observer/new-engine/stream.mjs');
   const { worldAt } = await from('tools/playtest/arena/new-engine/director.mjs');
@@ -39,7 +39,9 @@ try {
   close = closeViewers;
   const viewer = await streamViewer({ world: JSON.parse(process.env.CLIP_V2), onPart: (v) => {
     const [a, b] = ['Nell', passing].map((name) => name && placeOf(v, name));
-    if (a && b) least = Math.min(least, Math.hypot(a[0] - b[0], a[2] - b[2]));
+    if (!a || !b) return;
+    const d = Math.hypot(a[0] - b[0], a[2] - b[2]); least = Math.min(least, d);
+    if (d < 1) track.push([Date.now() % 100000, +(b[0] - a[0]).toFixed(3), +(b[2] - a[2]).toFixed(3)]);
   } });
   await viewer.until((v) => v.node(soul('Nell').info().body));
   log('Nell stands at', placeOf(viewer, 'Nell'));
@@ -47,9 +49,10 @@ try {
 
 /** `name` walks by; the nearest it came to Nell is logged. */
 async function pass(name, to) {
-  passing = name; least = Infinity;
+  passing = name; least = Infinity; track = [];
   await go(name, to);
   log(`${name} came nearest Nell, m`, least);
+  for (let i = 0; i < track.length; i += 12) log(`${name} beside her [ms, x, z]`, track.slice(i, i + 12));
 }
 
 export default async function steps(page, { mark }) {
@@ -60,12 +63,15 @@ export default async function steps(page, { mark }) {
   await page.waitForTimeout(500);
   await page.keyboard.press('Enter');
   await page.waitForTimeout(1500);
-  const view = await page.locator('#view').boundingBox().catch(() => null), x = view ? view.x + view.width / 2 : 640, y = view ? view.y + view.height / 2 : 360;
+  const { width, height } = page.viewportSize() ?? { width: 1280, height: 720 }, x = width / 2, y = height / 2;
   await page.mouse.move(x, y);
   for (let i = 0; i < 8; i++) { await page.mouse.wheel(0, -120); await page.waitForTimeout(120); }
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(800);
+  // round to the south side and higher: the walkers come toward the camera, their shoulders seen from above
+  await page.mouse.down(); await page.mouse.move(x + 330, y + 70, { steps: 20 }); await page.mouse.up();
+  await page.waitForTimeout(1200);
   mark('Nell stands in the gate');
-  for (const [name, to] of SOUTH) { mark(`${name} walks past her`); await pass(name, to); await page.waitForTimeout(500); }
+  for (const [name, to] of [...SOUTH, ...NORTH]) { mark(`${name} walks past her`); await pass(name, to); await page.waitForTimeout(400); }
   await page.waitForTimeout(1000);
   close();
 }
