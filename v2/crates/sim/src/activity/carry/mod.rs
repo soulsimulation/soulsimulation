@@ -3058,7 +3058,7 @@ impl Carry {
         let (c, q) = rest;
         let c = Vec3::new(c.x + dx, c.y, c.z + dz);
         let held = self.load.at_height(height, 0);
-        let up = self.rests_at_height(tree, node, c, q, &held)?;
+        let up = self.rests_at_height(tree, node, c, q, &held, matches!(phase, Phase::SetDown))?;
         let (position, orientation) = self.load.resting(Vec3::new(c.x, c.y + up, c.z), q)?;
         // The node comes down until the load's middle, `above` it, is `rest` over what it rests on.
         let drop = height + self.load.above - up - self.load.rest;
@@ -4057,10 +4057,18 @@ impl Carry {
     /// the step refused at this very place found ([`Carry::stopped`]); refused elsewhere or never, nothing is known but
     /// the floor its carriers stand on.
     pub fn rests_on(&self, tree: &Tree, node: Id, c: Vec3, q: Quat) -> R<i64> {
-        self.rests_at_height(tree, node, c, q, &self.load)
+        self.rests_at_height(tree, node, c, q, &self.load, false)
     }
 
-    fn rests_at_height(&self, tree: &Tree, node: Id, c: Vec3, q: Quat, load: &Load) -> R<i64> {
+    fn rests_at_height(
+        &self,
+        tree: &Tree,
+        node: Id,
+        c: Vec3,
+        q: Quat,
+        load: &Load,
+        requested: bool,
+    ) -> R<i64> {
         let Ok(fixed) = Fixed::of(tree, node) else {
             let here = self
                 .stopped
@@ -4074,7 +4082,17 @@ impl Carry {
                 .unwrap_or_default(),
             _ => Vec::new(),
         };
-        rest_top(&fixed.seen_from(c.y), load, (c, q), &own)
+        let fixed = fixed.seen_from(c.y);
+        let top = rest_top(&fixed, load, (c, q), &own)?;
+        // A requested set-down is at this spot. The world chooses a place
+        // beside it only on a break-off, never on the crew's behalf here.
+        if requested && top > 0 && !borne_at_top(&fixed, top, resting_outline(load, (c, q))?) {
+            return refuse(
+                "carry.unbalanced",
+                "the load would tip here. Carry it to level ground and try carry:set-down again",
+            );
+        }
+        Ok(top)
     }
 
     /// The board's leave and its arrival at rest on `node`, at `position` turned `orientation` in its frame, under

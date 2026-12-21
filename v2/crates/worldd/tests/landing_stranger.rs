@@ -1912,3 +1912,37 @@ fn i9306_a_restarted_crate_balances_or_moves_clear_before_it_comes_down() {
         }
     }
 }
+
+/// A crew asks to set down at the same unbalanced shelf. It stays put
+/// with its grips unchanged and can carry on and ask again.
+#[test]
+fn i9306_a_requested_set_down_over_an_edge_keeps_the_grips_for_a_retry() {
+    let mut c = Case::new_with("crate-ask-edge", |d, text| {
+        with_boxes(
+            d,
+            text,
+            &[("shelf", p(4 * M + 240_000, 8 * M), [60, 650], 300)],
+        )
+    });
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let load = c.nodes["crate"];
+    let at = where_is(&c.w, crew);
+    let (copy, _) = served_copy(&c.w);
+    let grips = worldd::engine::holds_on(copy.tree(), crew).unwrap();
+    let got = c.set_down(crew);
+    assert_ne!(got.kind, 1, "{got:?}");
+    assert!(
+        got.why.contains("carry.unbalanced") && got.why.contains("carry:set-down"),
+        "{got:?}"
+    );
+    assert_eq!(where_is(&c.w, crew), at);
+    assert_eq!(where_is(&c.w, load).0, Some(crew));
+    let (copy, _) = served_copy(&c.w);
+    assert_eq!(worldd::engine::holds_on(copy.tree(), crew), Some(grips));
+    c.carry(Vec3::new(-2 * M, 0, 0));
+    let got = c.set_down(crew);
+    assert_eq!(got.kind, 1, "retry: {got:?}");
+    let (on, slot, p) = where_is(&c.w, load);
+    assert_eq!((on, slot, p.y), (Some(c.w.ground), None, 0));
+}
