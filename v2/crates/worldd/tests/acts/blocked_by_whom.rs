@@ -176,7 +176,8 @@ fn i9248_a_walk_blocked_by_souls_names_them_and_the_same_walk_arrives_once_they_
         )
     };
     let rx = arrive(&run, 1, sit(1));
-    run_to(&run, 1_000);
+    // It goes to and fro before the gap, so the watch's 30 s of walking with no gain end it (`stall::LONG`).
+    run_to(&run, 2_400);
     let (_, how, words) = ended(&rx);
     println!("#9248 refused: {how:?}: {words}");
     assert_eq!(how, Err(worldd::acts::BLOCKED.to_owned()));
@@ -194,15 +195,15 @@ fn i9248_a_walk_blocked_by_souls_names_them_and_the_same_walk_arrives_once_they_
         .map(|((b, _), dz)| {
             let to = Vec3::new(at1().x, 0, at1().z + dz);
             let walk = intent_bytes(b, 1, "test:walk", Some(ground()), point(to));
-            arrive(&run, 1_001, walk)
+            arrive(&run, 2_401, walk)
         })
         .collect();
-    run_to(&run, 1_300);
+    run_to(&run, 2_700);
     for rx in &gone {
         assert_eq!(ended(rx).1, Ok(()), "walked off");
     }
-    let rx = arrive(&run, 1_301, sit(2));
-    run_to(&run, 2_000);
+    let rx = arrive(&run, 2_701, sit(2));
+    run_to(&run, 3_400);
     let (_, how, words) = ended(&rx);
     let r = run.replay_on(pen_world());
     run.stop();
