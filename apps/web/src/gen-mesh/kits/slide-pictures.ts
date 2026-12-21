@@ -20,7 +20,9 @@ export const pictureIds = (): string[] => [...ROWS.keys()];
  *  reader (art-media.ts): an image it accepts, or null: no such row, or not a picture the site serves. */
 export function pictureUrl(id: string): string | null {
   const url = pictureAddress(id);
-  return url && mediaKind(url) === 'image' ? url : null;
+  // the build inlines a small picture in the page itself (`data:image/…`): the build's own bytes, which the frames'
+  // reader refuses from a Soul and is not asked about here
+  return url && (mediaKind(url) === 'image' || url.startsWith('data:image/')) ? url : null;
 }
 /** The build's address of a row's file, before the reader's check (null: no such row, or a file not served). */
 export const pictureAddress = (id: string): string | null => SERVED[row(id)?.file ?? ''] ?? null;

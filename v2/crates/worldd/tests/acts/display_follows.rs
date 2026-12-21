@@ -505,7 +505,11 @@ fn i9129_the_speaker_prepares_a_deck_and_turns_its_slides_and_the_last_says_so()
         Some(deck.as_bytes()),
         "the deck is the lecture's one text, read by anyone"
     );
-    assert_eq!(count(SHOWN), Some(Value::Uint(1)), "the first slide is shown");
+    assert_eq!(
+        count(SHOWN),
+        Some(Value::Uint(1)),
+        "the first slide is shown"
+    );
     assert_eq!(count(LEFT), Some(Value::Uint(4)));
 
     // A listener turns nothing, by name.
@@ -528,7 +532,11 @@ fn i9129_the_speaker_prepares_a_deck_and_turns_its_slides_and_the_last_says_so()
     let theirs = listener.detail();
     println!("#9129 a listener's clear_left_screen: {theirs:?}");
     assert!(theirs.is_some_and(|d| d.contains("The speaker is at the lectern")));
-    assert_eq!(count(SHOWN), Some(Value::Uint(1)), "the refusals turned nothing");
+    assert_eq!(
+        count(SHOWN),
+        Some(Value::Uint(1)),
+        "the refusals turned nothing"
+    );
 
     // Next three times, previous once: slide 3 is shown, and every entry that says so is for everyone.
     for _ in 0..3 {
@@ -540,7 +548,11 @@ fn i9129_the_speaker_prepares_a_deck_and_turns_its_slides_and_the_last_says_so()
     speaker
         .act("eden:previous_slide", Some(lecture()), BTreeMap::new())
         .expect("the slide before");
-    assert_eq!(count(SHOWN), Some(Value::Uint(3)), "the stream shows slide 3");
+    assert_eq!(
+        count(SHOWN),
+        Some(Value::Uint(3)),
+        "the stream shows slide 3"
+    );
     assert_eq!(count(LEFT), Some(Value::Uint(2)));
     let told = run.written_for(lecture(), SHOWN);
     assert_eq!(told.len(), 5, "prepared, three next, one previous");
@@ -576,14 +588,15 @@ fn i9129_the_speaker_prepares_a_deck_and_turns_its_slides_and_the_last_says_so()
     );
     assert_eq!(count(SHOWN), Some(Value::Uint(4)), "it stays on the last");
 
-    // A count the deck cannot have: what the world answers, and that the count it keeps is within a deck's ten.
+    // A count the deck cannot have is refused by name, and nothing changes.
     let many = speaker.act("eden:prepare_deck", Some(lecture()), deck_of(deck, 11));
     println!(
         "#9129 prepare_deck slides=11: {many:?} {:?}; left {:?}",
         speaker.detail(),
         count(LEFT)
     );
-    assert!(matches!(count(LEFT), Some(Value::Uint(n)) if n <= 10));
+    assert_eq!(many, Err("out-of-range".into()), "a deck holds ten slides");
+    assert_eq!(count(LEFT), Some(Value::Uint(1)), "the refusal changed nothing");
 
     // Prepared again, the first slide has none before it; cleared, the count goes with the words.
     speaker
