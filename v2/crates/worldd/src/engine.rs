@@ -6046,6 +6046,30 @@ impl Engine {
         (holds != h.holds).then_some(Holds { holds, ..h })
     }
 
+    /// Says crew `activity`'s hands anew on `tree` where [`Engine::hands_in_reach`] moves them (#9225).
+    #[allow(clippy::too_many_arguments)]
+    fn say_hands(
+        &mut self,
+        tree: &mut Option<Tree>,
+        live: &Tree,
+        c: &Controller,
+        slots: &Slots,
+        activity: Id,
+        node: (Vec3, replica::pose::Quat),
+        now: Micros,
+    ) {
+        let on = tree.as_ref().unwrap_or(live);
+        let Some(holds) = self.hands_in_reach(on, c, slots, activity, node) else {
+            return;
+        };
+        let tr = tree.get_or_insert_with(|| live.frozen());
+        self.activities.next = tr.next();
+        let word = (now, Actor::World, Cause::World);
+        if let Err(r) = self.activities.carry_grips(tr, activity, &holds, word) {
+            eprintln!("worldd: the grips of {} were not said: {r}", show(activity));
+        }
+    }
+
     /// The fixed geometry of each ground a carry is on, read again where it is stale (0.135 C7, [`FixedRead`]): the
     /// walkers' ground has changed since (`versions`, G3's) or a carry on it has begun or ended (a load taken, lifted
     /// or set down, which no walker's map sees); each carry by its activity and when it began, as a crew's id outlives
@@ -7151,6 +7175,20 @@ impl Engine {
                 }
             }
         }
+        // #9225: a part that comes into its place now: each one's hands where its arm reaches it there, said while the
+        // crew still has it. They stay on it until the crew lets go.
+        let coming: Vec<_> = self
+            .asm
+            .as_ref()
+            .map(|s| s.tracks(now))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| !t.back && t.until <= now)
+            .map(|t| (t.activity, t.node))
+            .collect();
+        for (activity, node) in coming {
+            self.say_hands(&mut tree, live, c, slots, activity, node, now);
+        }
         if let Some(s) = self.asm.as_mut()
             && s.setting_in()
         {
@@ -7250,15 +7288,7 @@ impl Engine {
             let carriers = self.reaches(live, c, slots, activity);
             face_holds(c, &carriers, node);
             // #9225: each one's hands where its arm reaches as the load is now.
-            let on = tree.as_ref().unwrap_or(live);
-            if let Some(holds) = self.hands_in_reach(on, c, slots, activity, node) {
-                let tr = tree.get_or_insert_with(|| live.frozen());
-                self.activities.next = tr.next();
-                let word = (now, Actor::World, Cause::World);
-                if let Err(r) = self.activities.carry_grips(tr, activity, &holds, word) {
-                    eprintln!("worldd: the grips of {} were not said: {r}", show(activity));
-                }
-            }
+            self.say_hands(&mut tree, live, c, slots, activity, node, now);
         }
         // #5373: a crew's goal is set to `[]` once a part is seated in its slot, or once the load the crew held is
         // set down (it leaves the crew's slot): T3.3.
