@@ -147,6 +147,14 @@ pub fn holds_of(tree: &Tree, entries: &Json, link: Id) -> Option<Vec<Vec3>> {
     if row.len() != 7 || rows.next().is_some() || row[1] != Value::Text(ty.clone()) {
         return None;
     }
+    // The kind's links go from its level zero to another of its own levels.
+    let upper = tree.node(tree.handle(ends[1])?)?;
+    if floor.parent() != upper.parent()
+        || floor.fields().get(&import_eden::F_LEVEL)? != &Value::Uint(0)
+        || upper.fields().get(&import_eden::F_LEVEL)? != &row[2]
+    {
+        return None;
+    }
     let thing = tree.node(tree.handle(floor.parent()?)?)?;
     let entry = entry_of(tree, entries, thing.kind().as_str(), thing.fields())?;
     missing_rungs(&entry, row)
