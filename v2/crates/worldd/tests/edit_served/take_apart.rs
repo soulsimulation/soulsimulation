@@ -153,14 +153,28 @@ impl Yard {
         );
         let build = open(&w, &mut hands, site, "mars:carry_activity");
         let from = world_tick(&w);
+        let mut previous = None;
         while frames
             .iter()
             .chain(&beams)
             .any(|(_, id, _)| where_is(&w, *id).0 != Some(site))
         {
+            let why = super::teardown::build_says(&w, build);
+            if why != previous {
+                println!(
+                    "building before take-down at {:?}: {why:?}",
+                    world_since(&w, from)
+                );
+                previous = why;
+            }
             assert!(
                 world_since(&w, from) < Duration::from_secs(300),
-                "the frames and the beams in their places"
+                "the frames and the beams in their places, last wait {previous:?}, parts {:?}",
+                frames
+                    .iter()
+                    .chain(&beams)
+                    .map(|(label, id, _)| (label, where_is(&w, *id)))
+                    .collect::<Vec<_>>()
             );
             pass(&w, Duration::from_secs(1));
         }
