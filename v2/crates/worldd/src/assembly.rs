@@ -4349,19 +4349,12 @@ impl Assembly {
                                             && crate::engine::steps::member_parent(
                                                 tree, activity,
                                             )
-                                            .is_some()
-                                            && self
-                                                .searches
-                                                .get(&activity)
-                                                .is_some_and(|s| !s.unfed) =>
+                                            .is_some() =>
                                     {
-                                        if whence().is_none() {
-                                            if let Some(s) = self.searches.get_mut(&activity) {
-                                                s.unfed = true;
-                                            }
+                                        let fed = &|| whence().is_some();
+                                        if !Self::fed_instead(&mut self.searches, activity, fed) {
                                             return Err(goes_on);
                                         }
-                                        self.searches.remove(&activity);
                                         None
                                     }
                                     Err(why) => return Err(why),
@@ -5617,6 +5610,24 @@ impl Assembly {
             s.found = try_at(p, &s.refused).map(Some);
         }
         s.found
+    }
+
+    /// Whether crew `activity`, whose search goes on, goes to a place to feed its part from instead (#9239): asked of
+    /// `place` once a search, which ends if there is one.
+    fn fed_instead(
+        searches: &mut BTreeMap<Id, Search>,
+        activity: Id,
+        place: &dyn Fn() -> bool,
+    ) -> bool {
+        let Some(s) = searches.get_mut(&activity).filter(|s| !s.unfed) else {
+            return false;
+        };
+        s.unfed = !place();
+        if s.unfed {
+            return false;
+        }
+        searches.remove(&activity);
+        true
     }
 
     /// The refusal kept for crew `activity`'s put as `asked`, with what it was tested against and the place it names,
@@ -9921,6 +9932,42 @@ mod tests {
                 assert!(tried.get() > was, "a turned place is searched for");
             }
         }
+    }
+
+    /// #9239: whether a part has a place to be fed from is asked once in a search that goes on, however many ticks it
+    /// takes, and once more in the next one; where there is a place, the search ends.
+    #[test]
+    fn a_search_asks_once_for_a_place_to_feed_from() {
+        let crew = Id::new(replica::ids::Scope([0x74; 16]), 1).unwrap();
+        let hunt = Hunt::new(i64::MAX);
+        let mut asm = PutWorld::new().asm;
+        let (tried, asked) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+        let place = |there: bool| {
+            asked.set(asked.get() + 1);
+            there
+        };
+        let mut now = 0;
+        for version in 1..=2 {
+            let mut ticks = 0;
+            loop {
+                now += 50_000;
+                if hunt.tick(&mut asm, crew, now, version, &tried).is_some() {
+                    break;
+                }
+                ticks += 1;
+                let instead = Assembly::fed_instead(&mut asm.searches, crew, &|| place(false));
+                assert!(!instead, "no place, so it searches on");
+            }
+            assert!(ticks > 3, "takes some ticks: {ticks}");
+            assert_eq!(asked.get(), version, "once a search");
+        }
+        assert_eq!(hunt.tick(&mut asm, crew, now + 50_000, 3, &tried), None);
+        assert!(Assembly::fed_instead(&mut asm.searches, crew, &|| place(
+            true
+        )));
+        assert!(!asm.searching(crew), "a search nobody needs has ended");
+        let none = Assembly::fed_instead(&mut asm.searches, crew, &|| place(true));
+        assert!(!none && asked.get() == 3, "no search, nothing asked");
     }
 
     /// #9186: ten crews that wait cost a tick no more tries than one does, each in turn, and each has its answer.
