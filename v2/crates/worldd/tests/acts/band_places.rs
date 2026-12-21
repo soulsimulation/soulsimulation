@@ -39,9 +39,9 @@ fn i8139_two_players_from_one_door_stand_at_two_places() {
     g.world.stop();
 }
 
-/// One joins as a player and stands at its place, then walks 3 m off it; one joins as a seated player from where it
-/// stands, not moved, then sits at another thing near (the card table's seat, 6 m off, for a piano's). Both are players
-/// in the first tune and in the next. Each leaves the band, the seated one keeping its seat.
+/// One joins as a player and stands at its place, then steps off it and walks 3 m; one joins as a seated player from
+/// where it stands, not moved, then sits at another thing near (the card table's seat, 6 m off, for a piano's). Both
+/// are players in the first tune and in the next. Each leaves the band, the seated one keeping its seat.
 #[test]
 fn i8139_a_player_off_its_place_and_one_at_an_instrument_play_the_next_tune() {
     let (b, t) = (band_at(), table_at());
@@ -74,6 +74,7 @@ fn i8139_a_player_off_its_place_and_one_at_an_instrument_play_the_next_tune() {
     };
     tune(&mut g, "waltz");
     let off = Vec3::new(b.x - 3_000_000, 0, b.z + 1_000_000);
+    ok(&mut g, (1, "eden:rise", None, BTreeMap::new()), 100);
     ok(&mut g, (1, "eden:walk", Some(ground()), point(off)), 200);
     assert_eq!(place_of(&g.now(), member(1)), None, "off its place");
     g.ok(2, "test:sit_in", 200);
