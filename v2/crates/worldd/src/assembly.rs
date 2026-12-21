@@ -3641,8 +3641,11 @@ impl Assembly {
         };
         // #5067: every carrier is within reach of its hold where the set-in starts, and to its end stands within reach
         // or walks beside the part. One who can do neither is refused by name, never named as holding.
-        let ends = match acts.members(activity) {
-            Some([f, b, ..]) => [f.body, b.body],
+        // R107: its ends are its holders first, at the ends their holds have (`engine::by_holders`, #9096).
+        let crew =
+            crate::engine::by_holders(tree, activity, acts.members(activity).unwrap_or_default());
+        let ends = match crew.as_slice() {
+            [f, b, ..] => [f.body, b.body],
             _ => return Err(refusal("crew.size", show(activity))),
         };
         // Joins named by the put are its own (`--joins`): never filtered. Else the default ([`default_joins`]).

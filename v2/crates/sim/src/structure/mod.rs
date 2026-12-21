@@ -59,7 +59,7 @@ mod shade_tests;
 #[cfg(test)]
 mod tests;
 
-use crate::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
+use crate::activity::carry::grips::{F_GRIPS, Holds};
 use replica::activity::{F_STATE, MEMBER};
 use replica::effects::{Actor, Body, Change, Effect, Refusal, TransferRec};
 use replica::encode::Value;
@@ -244,7 +244,8 @@ struct Assembly {
     /// activity → (the part it holds, started, membership link → its member's body)
     acts: BTreeMap<Id, (Id, bool, BTreeMap<Id, Id>)>,
     /// activity → the bodies its holds name on the part it holds ([`F_GRIPS`], not released; #9084): only those of its
-    /// members hold the part. An activity with no such holds counts every member.
+    /// members hold the part; released or on another load, none (#9096). An activity that has said no holds counts
+    /// every member.
     hands: BTreeMap<Id, BTreeSet<Id>>,
     /// activity → the holders its kept hold stands for ([`F_KEPT`]).
     kept: BTreeMap<Id, u64>,
@@ -1267,19 +1268,17 @@ impl Assembly {
             .sum()
     }
 
-    /// #9084: activity `act`'s holds, its field [`F_GRIPS`] `grips`: the bodies they name while they are on the part
-    /// it holds and not released; none read, every member counts.
+    /// #9084, #9096: activity `act`'s holds, its field [`F_GRIPS`] `grips`, read by
+    /// [`crate::activity::carry::grips::holders_of`]: the bodies they name while on the part it holds and not released;
+    /// released or on another load, nobody; none said, every member counts.
     fn hands_of(&mut self, act: Id, grips: Option<&Value>) {
-        let part = self.acts.get(&act).map(|a| a.0);
-        match grips.and_then(Holds::read) {
-            Some(h) if Some(h.load) == part && h.phase != RELEASED => {
-                self.hands
-                    .insert(act, h.holds.iter().map(|h| h.body).collect());
-            }
-            _ => {
-                self.hands.remove(&act);
-            }
-        }
+        let on = self.acts.get(&act).and_then(|a| {
+            crate::activity::carry::grips::holders_of(grips.and_then(Holds::read).as_ref(), a.0)
+        });
+        match on {
+            Some(on) => self.hands.insert(act, on),
+            None => self.hands.remove(&act),
+        };
     }
 
     /// The parts a part is joined down to: a bearing part's standing parts, a resting part's parts under it.
