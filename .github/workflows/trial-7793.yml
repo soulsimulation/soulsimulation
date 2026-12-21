@@ -1,0 +1,17 @@
+name: trial-7793
+on:
+  push:
+    branches: [trial/7793-l3b-1]
+permissions:
+  contents: read
+jobs:
+  served:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The served tests
+        working-directory: v2
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cargo test --locked -p worldd --test edit_served -- --nocapture --test-threads=3 i7793_
