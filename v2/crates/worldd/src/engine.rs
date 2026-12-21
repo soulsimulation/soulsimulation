@@ -4622,7 +4622,14 @@ impl Engine {
                         self.activities.stream.len(),
                         self.waiting_said.get(&activity).cloned(),
                     );
-                    self.say_waiting(&mut tree, (activity, load), why, who, in_way, w);
+                    self.say_waiting(
+                        &mut tree,
+                        (activity, load),
+                        (replica::edit::BURIES, why),
+                        who,
+                        in_way,
+                        w,
+                    );
                     // Not kept, nothing of it is said.
                     if let Err(r) = self.keep_parked_leave(&mut tree, request, a, now) {
                         self.activities.stream.truncate(said);
@@ -6357,7 +6364,14 @@ impl Engine {
         // #6501: bodies under the load: no landing is out to be judged, so a set-down waits for nothing; it is refused
         // at once, naming them.
         self.no_break_off(activity);
-        self.say_waiting(tree, (activity, load), why, (None, None), in_way, by);
+        self.say_waiting(
+            tree,
+            (activity, load),
+            (replica::edit::BURIES, why),
+            (None, None),
+            in_way,
+            by,
+        );
         None
     }
 
@@ -6473,6 +6487,11 @@ impl Engine {
         // #7353: straight down when no body outside the crew is there, then the nearest places beside: each judged in
         // turn by its landing's own guard, off the clock, before the load goes down (a Soul it would cut off too). The
         // first clear one is where it goes down; while one is out, the load is kept held.
+        let rule = if !borne && in_way.is_empty() {
+            "carry.unbalanced"
+        } else {
+            replica::edit::BURIES
+        };
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
         if in_way.is_empty() && borne {
             places.push(None);
@@ -6498,7 +6517,7 @@ impl Engine {
                         self.say_waiting(
                             tree,
                             (activity, load),
-                            why,
+                            (rule, why),
                             (None, Some(d)),
                             in_way.clone(),
                             by,
@@ -6534,10 +6553,17 @@ impl Engine {
         }
         self.carries.insert(activity, carry);
         self.kept.insert(activity, (why, here));
-        if in_way.is_empty() {
+        if in_way.is_empty() && !refused.is_empty() {
             self.say_refused(tree, (activity, load), why, &refused, by);
         } else {
-            self.say_waiting(tree, (activity, load), why, (None, None), in_way, by);
+            self.say_waiting(
+                tree,
+                (activity, load),
+                (rule, why),
+                (None, None),
+                in_way,
+                by,
+            );
         }
         None
     }
@@ -6545,13 +6571,13 @@ impl Engine {
     /// Says on crew `activity` that its `load` is kept held, as breaking off its carry (`why`, by `leaver` when a
     /// member's leave) would set it down on the bodies `in_way` (#7250, #7259: `souls:set-down-waiting`), or (#7270) is
     /// set down `aside` of them, unless the world last said so of the same bodies. A word not said is logged and
-    /// changes nothing else.
+    /// changes nothing else. When the spot lacks support the rule names that instead of blaming a body (#9306).
     #[allow(clippy::too_many_arguments)]
     fn say_waiting(
         &mut self,
         tree: &mut Tree,
         (activity, load): (Id, Id),
-        why: &'static str,
+        (rule, why): (&'static str, &'static str),
         (leaver, aside): (Option<Id>, Option<[i64; 2]>),
         in_way: BTreeSet<Id>,
         by: (Micros, Actor, Cause),
@@ -6562,7 +6588,8 @@ impl Engine {
         let e = &mut self.activities;
         e.next = tree.next();
         let what = (leaver, aside);
-        if let Err(r) = e.set_down_waiting(tree, activity, load, why, what, &in_way, by) {
+        if let Err(r) = e.set_down_waiting_for(tree, activity, load, (rule, why), what, &in_way, by)
+        {
             eprintln!(
                 "worldd: why {} keeps holding was not said: {r}",
                 show(activity)

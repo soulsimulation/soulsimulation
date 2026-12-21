@@ -1921,6 +1921,18 @@ fn i9306_a_restarted_crate_balances_or_moves_clear_before_it_comes_down() {
         };
         println!("{tag}: from {at:?} to {rest:?}");
         assert_eq!((on, slot), (Some(c.w.ground), None));
+        if ledge != 0 {
+            let words = waiting_words(&c, 0);
+            assert!(
+                words.iter().any(|ev| {
+                    ev.fields.get(&2) == Some(&load.to_value())
+                        && ev.fields.get(&3) == Some(&Value::Bytes(b"carry.unbalanced".to_vec()))
+                        && ev.fields.get(&5) == Some(&Value::Array(Vec::new()))
+                        && ev.fields.contains_key(&7)
+                }),
+                "{words:?}"
+            );
+        }
         if ledge == 290_000 {
             // The nearest clear floor is 100 mm west.
             assert_eq!(rest.y, 0);
