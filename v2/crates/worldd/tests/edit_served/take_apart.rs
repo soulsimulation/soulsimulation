@@ -187,7 +187,7 @@ impl Yard {
     /// The creator's edit of the yard.
     fn edit(&mut self, op: Op) -> BTreeMap<u64, Id> {
         self.edits += 100;
-        edit_from(&self.w, &self.socket, self.author, self.edits, &[op])
+        edit_from(&self.w, &self.socket, self.author, self.edits, &[op], true)
     }
 
     /// Waits until a crew has a beam in its hands with `down` of them on the ground: the beam, its crew and which of

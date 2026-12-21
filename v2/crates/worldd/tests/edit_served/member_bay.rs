@@ -142,7 +142,7 @@ pub(super) fn place(
     author: (Id, Actor),
     ops: &[Op],
 ) -> BTreeMap<u64, Id> {
-    edit_from(w, socket, author, 1, ops)
+    edit_from(w, socket, author, 1, ops, false)
 }
 
 /// [`place`] by a creator who has edited before, its first number `first`.
@@ -152,6 +152,7 @@ pub(super) fn edit_from(
     author: (Id, Actor),
     first: u64,
     ops: &[Op],
+    while_moving: bool,
 ) -> BTreeMap<u64, Id> {
     let mut maker = connect_socket(socket);
     maker
@@ -166,7 +167,9 @@ pub(super) fn edit_from(
         maker.write_all(&bytes).unwrap();
         clock_sent(&maker, clock_of(&w.dir).as_ref(), author.0, seq);
         let got = socket_end(&mut maker);
-        if got.reason == "edit.stale" {
+        // The take-down stages its obstruction with a crew already moving. A stale check
+        // changed no part of the yard. Submit the same edit against the current world.
+        if got.reason == "edit.stale" || (while_moving && got.reason == "edit.body-stale") {
             basis = got.version;
             continue;
         }
