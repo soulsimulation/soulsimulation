@@ -754,6 +754,10 @@ pub struct Engine {
     /// #9011: for each held-up crew, where it was held (never told as a point aside) and the points aside it was told
     /// (not told again while another point is clear).
     aside_told: BTreeMap<Id, AsideTold>,
+    /// #9201: the led carries whose walk was last held up by a body that is not of the crew, each with that body and,
+    /// once its build has seen it, since when ([`Engine::held_up`]). Such a body may go by: the crew holds for it up
+    /// to [`steps::LED_SAID`] before its part is set down. Held up by anything else, a carry is not here.
+    held_by: BTreeMap<Id, (Id, Option<Micros>)>,
     /// #7136: the kinds whose entry states a load, grips or a raise that does not read, each its `entry.unread`.
     unread: BTreeMap<String, Refusal>,
     /// #8935: the kinds [`held_in_hands`] filled, of the engine's rules and of its activities' rules in that order:
@@ -3424,6 +3428,7 @@ impl Engine {
             held_boxes: BTreeSet::new(),
             closed: BTreeSet::new(),
             aside_told: BTreeMap::new(),
+            held_by: BTreeMap::new(),
             unread: BTreeMap::new(),
             held_filled: Default::default(),
             grips: BTreeMap::new(),
@@ -12135,6 +12140,7 @@ impl Engine {
         let carries = &self.carries;
         self.aside_told.retain(|a, _| carries.contains_key(a));
         let mut told_now = Vec::new();
+        let mut held_by = Vec::new();
         for (a, led) in &self.led {
             let Some(carry) = self
                 .carries
@@ -12221,10 +12227,12 @@ impl Engine {
                     show(part),
                     show(holder)
                 ),
-                (None, None, Some(o)) => off_words(
-                    &o,
-                    in_the_way(tree, carry.ground, *a, o.at, o.place, &others),
-                ),
+                (None, None, Some(o)) => {
+                    let way = in_the_way(tree, carry.ground, *a, o.at, o.place, &others);
+                    // #9201: a body that is not of the crew may go by; a part, the ground or nothing does not.
+                    held_by.extend(way.filter(|id| c.body(*id).is_some()).map(|id| (*a, id)));
+                    off_words(&o, way)
+                }
                 (None, None, None) => continue,
             };
             told_now.push((*a, [l.x, l.z], aside.clone()));
@@ -12258,6 +12266,20 @@ impl Engine {
             h.push(held);
             t.extend(aside);
         }
+        for (a, _, _) in &out {
+            match held_by.iter().find(|(x, _)| x == a) {
+                Some(&(_, body)) => {
+                    let was = self.held_by.get(a).filter(|(b, _)| *b == body);
+                    let since = was.and_then(|(_, since)| *since);
+                    self.held_by.insert(*a, (body, since));
+                }
+                None => {
+                    self.held_by.remove(a);
+                }
+            }
+        }
+        let carries = &self.carries;
+        self.held_by.retain(|a, _| carries.contains_key(a));
         out
     }
 
