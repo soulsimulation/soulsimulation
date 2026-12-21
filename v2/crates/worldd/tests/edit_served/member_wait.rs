@@ -142,6 +142,7 @@ fn a_build_stopped_on_its_approach_says_why() {
 /// not taken up to hang there: with no other the build says within 10 s whose body it is, and takes the part when it
 /// has walked off; with another such part, one farther from the place, it takes that one while the body stands.
 #[test]
+#[ignore = "nightly: trial"]
 fn a_part_a_body_stands_over_is_left_for_another_or_waited_for_by_name() {
     let nowhere = Way {
         from: Vec3::ZERO,
