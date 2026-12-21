@@ -16,6 +16,9 @@
 //! naming the body classes judged and each place to sit or lie some of them cannot take, with those classes (certain;
 //! a class not named is not proved able), so a client does not offer its body a place its class cannot walk to.
 //!
+//! And the world's `slides.json` (#9218, written at each start beside them): one `souls-slides/1` record saying how the
+//! text of a deck of slides is read and which pictures a slide may show, so a client checks a deck before it sends it.
+//!
 //! It is signed in like the stream: `Authorization: Bearer <token>` with a token of the tokens file (read again if it
 //! changed, so a client fetching straight after its pairing is known); a page's view token is refused. Entries hold the world's rules (forms, slots, geometry, cards), not anything private.
 //!
@@ -53,12 +56,15 @@ pub const ACTIVITIES: &str = "activities.json";
 pub const NO_REACH: &str = "no-reach.json";
 /// Which body classes each place to sit or lie takes (`souls-place-classes/1`, #7671), beside the activities; served last.
 pub const PLACE_CLASSES: &str = "place-classes.json";
+/// How a deck of slides is read, and the pictures a slide may show (`souls-slides/1`, #9218), beside the activities.
+pub const SLIDES: &str = "slides.json";
 /// The world's own records served after its entries, in order: each file beside the entries folder, and its format.
-const SERVED: [(&str, &str); 4] = [
+const SERVED: [(&str, &str); 5] = [
     (ACTIVITIES, "souls-activities/1"),
     (NO_REACH, "souls-no-reach/1"),
     (PLACE_CLASSES, "souls-place-classes/1"),
     ("kind-bindings.json", "souls-kind-bindings/1"),
+    (SLIDES, "souls-slides/1"),
 ];
 /// Where a creator's client fetches the world's kinds text.
 pub const KINDS_PATH: &str = "/v2/kinds";
@@ -356,6 +362,22 @@ mod tests {
                 r#"{"format":"souls-no-reach/1","uses":[]},{"format":"souls-place-classes/1","proves":"cannot","classes":["standard"],"places":[]}]"#
             )
         );
+        // #9218: how a deck of slides is read, after those; the tag covers it, so a client that has it gets 304.
+        let before = now.etag.clone();
+        std::fs::write(
+            world.join(SLIDES),
+            r#"{"format":"souls-slides/1","deck":{},"pictures":[]}"#,
+        )
+        .unwrap();
+        let now = e.current();
+        assert_ne!(now.etag, before);
+        let raw = miniz_oxide::inflate::decompress_to_vec(&now.gz[10..now.gz.len() - 8]).unwrap();
+        assert!(
+            String::from_utf8(raw)
+                .unwrap()
+                .ends_with(r#""places":[]},{"format":"souls-slides/1","deck":{},"pictures":[]}]"#)
+        );
+        assert_eq!(e.current().etag, now.etag, "unchanged: the same tag");
         let _ = std::fs::remove_dir_all(&world);
     }
 

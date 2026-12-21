@@ -67,7 +67,8 @@ export const V2_PATHS = {
   // rust also builds the entries runner and runs its tests (tools/entry/v2, v2.mjs and v2-runner.test.mjs; #7672).
   rust: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)|${FORM_CASES}|tools/entry/v2`),
   sim: v2Paths(String.raw`v2/web/src/hatch/|${FORM_CASES}`),
-  worldd: v2Paths(''),
+  // worldd also reads the slides' library: it serves it to its clients and tests that at its start it can (worldd/src/slides.rs, #9218).
+  worldd: v2Paths(String.raw`content/library/pictures\.json$`),
   'worldd-long': v2Paths(''),
   'worldd-slow': v2Paths(''),
   'worldd-edit': v2Paths(''),

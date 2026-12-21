@@ -506,9 +506,20 @@ pub fn authored_hands(grips: &[Grip], h: &grips::Hold) -> bool {
     d == o || d == o.map(|v| -v)
 }
 
+/// How far below its feet a member reaches a hold, µm (#5434): one standing on a level above the load (a deck, a
+/// loft) bends to it this far and no farther.
+pub const HOLD_BELOW: i64 = 500_000;
+
+/// The reach of a member whose standing reach is `reach` (#5434): its own while it stands on a floor; none at all
+/// (every hold is out of reach, [`out_of_reach`]) while it does not: seated, lying, on a ladder or a stair's run.
+pub fn reach_standing(stands: bool, reach: i64) -> i64 {
+    if stands { reach } else { i64::MIN }
+}
+
 /// `part.grip-out-of-reach`, naming the first of `carriers` that would not reach where it holds the part with the crew's
 /// node at `node` (on the crew's ground, µm): more than [`GRIP_REACH`] from it on the plan, or it more than the
-/// carrier's standing reach above its feet.
+/// carrier's standing reach above its feet, or (#5434) [`HOLD_BELOW`] or more below them. A carrier's feet are given
+/// in the crew's ground's frame, height included, whatever level it stands on.
 pub fn out_of_reach(carriers: &[Carrier], node: (Vec3, Quat)) -> R<()> {
     for c in carriers {
         for grip in c.hands.unwrap_or([c.grip; 2]) {
@@ -526,6 +537,28 @@ pub fn out_of_reach(carriers: &[Carrier], node: (Vec3, Quat)) -> R<()> {
             } else {
                 off > i128::from(GRIP_REACH)
             };
+            if c.reach == i64::MIN {
+                return Err(refusal(
+                    "part.grip-out-of-reach",
+                    format!(
+                        "{} does not stand on a floor (seated, lying or on a ladder), so it reaches no hold; next: \
+                         stand first",
+                        show(c.body)
+                    ),
+                ));
+            }
+            if up <= -HOLD_BELOW {
+                return Err(refusal(
+                    "part.grip-out-of-reach",
+                    format!(
+                        "{} would stand {} mm from its grip, {} mm above it; a hold is less than {} mm below the feet",
+                        show(c.body),
+                        off / 1000,
+                        -up / 1000,
+                        HOLD_BELOW / 1000
+                    ),
+                ));
+            }
             if beyond || up > c.reach {
                 return Err(refusal(
                     "part.grip-out-of-reach",
@@ -1739,6 +1772,25 @@ pub(crate) fn admitted_clear_from(
     clear: &dyn Fn(Vec3) -> bool,
     incoming: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
+    let to = (to, end_turn);
+    admitted_near(
+        carriers, ends, from, to, walkable, clear, walkable, incoming,
+    )
+}
+
+/// [`admitted_clear_from`], the crew brought there by a way of its own: `brought` says whether a carrier who stands at the
+/// first may be at the second.
+#[allow(clippy::too_many_arguments)]
+fn admitted_near(
+    carriers: &[Carrier],
+    ends: [Id; 2],
+    from: (Vec3, Quat),
+    (to, end_turn): (Vec3, Quat),
+    walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
+    clear: &dyn Fn(Vec3) -> bool,
+    brought: &dyn Fn(Id, Vec3, Vec3) -> bool,
+    incoming: &dyn Fn(Vec3) -> bool,
+) -> Option<Vec3> {
     // Moving the whole crew keeps every carrier's reach where the set-in starts: one out of reach there is not helped.
     if out_of_reach(carriers, from).is_err() {
         return None;
@@ -1775,7 +1827,7 @@ pub(crate) fn admitted_clear_from(
         if carriers
             .iter()
             .zip(&moved)
-            .any(|(before, after)| !walkable(before.body, before.feet, after.feet))
+            .any(|(before, after)| !brought(before.body, before.feet, after.feet))
         {
             return None;
         }
@@ -2606,9 +2658,15 @@ fn step_asides<T>(
 
 /// Where the part would be fed from, nearest its slot, on the line of its length as it is seated (the crew's node at
 /// `to` then, at height `y` as it is carried): from either end, every [`ADMIT_STEP`] out to `feed.most`, the first
-/// place both legs are clear from, with its leading carrier's place clear of where the part goes. With it, whether
-/// the crew's front is toward the slot there.
-pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(Vec3, bool)> {
+/// place both legs are clear from, with its leading carrier's place clear of where the part goes, that is `admitted`.
+/// With it, whether the crew's front is toward the slot there.
+pub fn fed_from<T>(
+    t: &T,
+    to: (Vec3, Quat),
+    y: i64,
+    feed: &Feed<T>,
+    admitted: &dyn Fn((Vec3, Quat)) -> bool,
+) -> Option<(Vec3, bool)> {
     let u = to.1.rotate(Vec3::new(1 << 20, 0, 0)).ok()?;
     let l = (i128::from(u.x).pow(2) + i128::from(u.z).pow(2))
         .isqrt()
@@ -2620,7 +2678,10 @@ pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(V
             let k = |v: i64| (side * i128::from(v) * i128::from(d) / l) as i64;
             let p = Vec3::new(to.0.x + k(u.x), y, to.0.z + k(u.z));
             let via = (Vec3::new(p.x, to.0.y, p.z), to.1);
-            if (feed.clear)(t, (p, to.1), via).is_ok() && (feed.clear)(t, via, to).is_ok() {
+            if (feed.clear)(t, (p, to.1), via).is_ok()
+                && (feed.clear)(t, via, to).is_ok()
+                && admitted((p, to.1))
+            {
                 // The node's +x runs from the crew's back to its front: on the + side the back is toward the slot.
                 return Some((p, side < 0));
             }
@@ -2628,6 +2689,19 @@ pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(V
         d += ADMIT_STEP;
     }
     None
+}
+
+/// The carriers of a crew whose node stands at `from` as they would stand about it at `at`.
+fn carriers_at(carriers: &[Carrier], from: (Vec3, Quat), at: (Vec3, Quat)) -> R<Vec<Carrier>> {
+    let off = |e| refusal("part-pose", format!("{e:?}"));
+    let turn = at.1.then(conj(from.1)?).map_err(off)?;
+    let moved = |c: &Carrier| {
+        let d = Vec3::new(c.feet.x - from.0.x, 0, c.feet.z - from.0.z);
+        let d = turn.rotate(d).map_err(off)?;
+        let feet = Vec3::new(at.0.x + d.x, c.feet.y, at.0.z + d.z);
+        Ok(Carrier { feet, ..*c })
+    };
+    carriers.iter().map(moved).collect()
 }
 
 /// The conjugate of a unit quaternion: its inverse turn. A half turn (w 0) is written with its other sign, its one
@@ -4086,8 +4160,41 @@ impl Assembly {
                             );
                             return Err(r);
                         }
+                        // A crew the world itself brings there (#6034) is sent only where its feed would be admitted,
+                        // its carriers standing about the part as they do now; where there is no such place, to where
+                        // the part goes straight in, by whatever way leads there.
+                        let brought = crate::engine::steps::member_parent(tree, activity).is_some();
+                        let feeds = |at: (Vec3, Quat)| {
+                            !brought
+                                || carriers_at(&judged, from, at)
+                                    .is_ok_and(|crew| fed(&*tree, &crew, at, end, feed).is_ok())
+                        };
+                        let whence = fed_from(&*tree, end, from.0.y, feed, &feeds);
+                        if brought
+                            && whence.is_none()
+                            && r.name == "part.out-of-reach"
+                            && let Some(p) = admitted_near(
+                                &judged,
+                                ends,
+                                from,
+                                end,
+                                walkable,
+                                &clear,
+                                &|body, _, at| walkable(body, at, at),
+                                &|p| (feed.clear)(&*tree, (p, from.1), (p, from.1)).is_ok(),
+                            )
+                        {
+                            admit(p);
+                            r.detail = format!(
+                                "{}; {ADMITTED_AT} x={} z={} mm",
+                                r.detail,
+                                p.x / 1000,
+                                p.z / 1000
+                            );
+                            return Err(r);
+                        }
                         // Where it would work comes first: a refusal's detail is cut short where it is long.
-                        let whence = match fed_from(&*tree, end, from.0.y, feed) {
+                        let whence = match whence {
                             Some((p, front)) => {
                                 if let (Some(slot), Some(members)) = (slot, acts.members(activity))
                                     && crate::engine::steps::member_parent(tree, activity).is_some()
@@ -6293,7 +6400,7 @@ mod tests {
         // Where from: on the line of its length, its leading carrier 0.2 m clear of its end; with the east side shut,
         // from the west, the crew's front toward the slot.
         assert_eq!(
-            fed_from(&(), to, HEIGHT, &feed),
+            fed_from(&(), to, HEIGHT, &feed, &|_| true),
             Some((Vec3::new(2_196_000, HEIGHT, 0), false))
         );
         let west = Feed {
@@ -6304,9 +6411,21 @@ mod tests {
             ..Feed { ..feed }
         };
         assert_eq!(
-            fed_from(&(), to, HEIGHT, &west),
+            fed_from(&(), to, HEIGHT, &west, &|_| true),
             Some((Vec3::new(-2_196_000, HEIGHT, 0), true))
         );
+        // #6034: asked for a crew that is brought there, only where its own feed is admitted with it about the part as it
+        // stands about it now.
+        let brought = |feed: &Feed<()>| {
+            let there = |at| {
+                let crew = carriers_at(&crew, from, at).unwrap();
+                fed(&(), &crew, at, to, feed).is_ok()
+            };
+            fed_from(&(), to, HEIGHT, feed, &there)
+        };
+        let (at, front) = brought(&feed).expect("a place to feed it from");
+        assert!(at.x > 0 && !front, "{at:?}");
+        assert_eq!(brought(&bare), None, "nothing would bear it");
     }
 
     #[test]
@@ -7992,8 +8111,11 @@ mod tests {
         }
 
         fn put_at(&mut self, span: i64, feet: [i64; 2], at: Vec3) -> R<Vec<Walk>> {
+            // Held at its carrying height over the middle of its two carriers' levels, as a carry holds it
+            // (`Carry::pose_at`): on a slope neither carrier's hold is far below its feet (#5434).
+            let level = (self.rise[0] + self.rise[1]) / 2;
             let node = (
-                Vec3::new(5_000_000, sim::activity::carry::STAND_LIFT, 0),
+                Vec3::new(5_000_000, level + sim::activity::carry::STAND_LIFT, 0),
                 self.turn,
             );
             let end = [1, -1];
@@ -8641,8 +8763,8 @@ mod tests {
         refused_as_before(&mut w, "a box in the way");
     }
 
-    /// #5612: every other body counts, whatever its height. With the back's ground 2 m above the front's (a slope), a
-    /// body beside the back where it would step stops the put, on the back's level or on the front's, 2 m below it,
+    /// #5612: every other body counts, whatever its height. With the back's ground 0.4 m above the front's (a slope), a
+    /// body beside the back where it would step stops the put, on the back's level or on the front's, 0.4 m below it,
     /// and so does one of any height far above or below either carrier. Height leaves nobody out on purpose: the two
     /// carriers stand at different heights and each one's changes as it walks, so a body judged out by one carrier's
     /// (as it once was, by the first's) could be where the other steps. What that costs is a refusal where a body is
@@ -8672,7 +8794,9 @@ mod tests {
                 Ok(walks) => panic!("{why}: the put goes in, stepping onto it: {walks:?}"),
             }
         };
-        let high = 2_000_000;
+        // #5434: the part ends on the front's level, and a hold is less than 0.5 m under its holder's feet: the back
+        // stands 0.4 m up, not 2 m. A body's own height is still any (below).
+        let high = 400_000;
         put([0, high], Vec3::new(20_000_000, 0, 20_000_000), 1_750).expect("nobody near");
         refused([0, 0], 0, 1_750);
         refused([0, high], high, 1_750);

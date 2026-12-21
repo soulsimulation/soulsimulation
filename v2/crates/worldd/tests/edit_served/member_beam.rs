@@ -575,6 +575,8 @@ fn a_rail_on_its_way_round_a_bent_is_seated_after_a_restart() {
 fn rail_round_a_bent(tag: &str, restart: bool) {
     let spare = Some([-2_400, 700]);
     let (mut y, site, stock, slot) = supported_for(tag, true, false, false, spare, |_| {});
+    // The one who held the second bent stands where this crew comes to: out of its way, west of the yard's stock.
+    y.walk(&[(4, (-7_500, 4_500))], "clear the way round");
     let from = logged(&y.w).len();
     join(&mut y, site, &[1, 0, 5], 6);
     let seated = |w: &Seeded| in_slot(served_copy(w).0.tree(), site, slot) == Some(stock);
