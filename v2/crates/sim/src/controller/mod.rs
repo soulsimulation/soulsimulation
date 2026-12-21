@@ -3715,7 +3715,14 @@ mod class_tests {
                 line: vec![Vec3::new(1_000_000, 0, 1_500_000)],
                 ..owned_track(id)
             };
-            c.carry(other, Track { speed: 1_400_000, ..aside }).unwrap();
+            c.carry(
+                other,
+                Track {
+                    speed: 1_400_000,
+                    ..aside
+                },
+            )
+            .unwrap();
             let (p, least) = cross_ticks((id, other), &mut c, &floors, (100, 60));
             assert!(least >= LANDING_ROOM, "{size:?}: {least} µm");
             assert_eq!(p.z, 3_000_000, "{size:?}: across");
