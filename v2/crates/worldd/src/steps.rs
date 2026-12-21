@@ -770,6 +770,7 @@ impl Engine {
             }
         }
         self.build_waits.retain(|a, _| active(a));
+        self.shared_stock.retain(|_, s| active(&s.build));
         self.joined_clearances.retain(|a, _| active(a));
         self.stations_off.retain(|a, _| active(a));
         if candidates.is_empty() {
@@ -944,6 +945,7 @@ impl Engine {
                     }),
                 None => {
                     self.joined_clearances.remove(&activity);
+                    self.share_stock(&tree, activity, plan);
                     let off = self.stations_off.get(&activity);
                     around_stations(off.map_or(&[][..], Vec::as_slice), now, |avoid| {
                         self.build_stations(&tree, (c, now), plan, &kind, (&members, &free), avoid)
@@ -1618,12 +1620,79 @@ impl Engine {
         }
     }
 
+    /// The loose parts the build's crews have named to lift.
+    fn claimed_stock(&self, tree: &Tree) -> BTreeSet<Id> {
+        self.activities
+            .ids()
+            .into_iter()
+            .filter(|&a| member_parent(tree, a).is_some())
+            .filter_map(|a| named_load(tree, a))
+            .collect()
+    }
+
+    /// Shares the loose parts on `plan`'s ground out between its open places for `build` ([`kept_parts`]), worked out
+    /// again only when a place or a part is not as it was: one filled or opened, set down, moved, taken or freed.
+    fn share_stock(&mut self, tree: &Tree, build: Id, plan: Id) {
+        let shared = || {
+            let parent = tree.node(tree.handle(plan)?)?;
+            let ground = parent.parent()?;
+            let ready = self.asm.as_ref()?.structure().waits(tree, plan)?;
+            let claims = self.claimed_stock(tree);
+            let slots = &self.rules.kinds.get(parent.kind().as_str())?.slots;
+            let fits = |k: &str| {
+                ready
+                    .keys()
+                    .any(|s| slots.get(s).is_some_and(|s| s.contains(k)))
+            };
+            let loose: Vec<_> = tree
+                .children(tree.handle(ground)?)?
+                .iter()
+                .filter_map(|h| {
+                    let n = tree.node(*h)?;
+                    let k = plain(n.kind().as_str());
+                    let taken = n.slot().is_some() || claims.contains(&n.id());
+                    (!taken && self.loads.contains_key(k) && fits(k)).then_some(())?;
+                    Some((n.id(), n.place()?.position))
+                })
+                .collect();
+            let points = open_points(tree, plan, ground, &ready);
+            if self
+                .shared_stock
+                .get(&plan)
+                .is_some_and(|s| s.build == build && s.points == points && s.loose == loose)
+            {
+                return None;
+            }
+            let kind_of = |id: Id| tree.handle(id).and_then(|h| tree.node(h)).map(|n| n.kind());
+            let kept = kept_parts(points.iter().map(|(slot, at)| {
+                let fits = loose
+                    .iter()
+                    .filter(|(id, _)| {
+                        let k = kind_of(*id).map(|k| plain(k.as_str()));
+                        k.zip(slots.get(slot)).is_some_and(|(k, s)| s.contains(k))
+                    })
+                    .map(|(id, p)| (gap(*at, *p), *id))
+                    .collect();
+                (*slot, fits)
+            }));
+            Some(SharedStock {
+                build,
+                points,
+                loose,
+                kept,
+            })
+        };
+        if let Some(s) = shared() {
+            self.shared_stock.insert(plan, s);
+        }
+    }
+
     /// Pick stock for the first ready place that can be served. The open places share the loose parts out between them
     /// ([`kept_parts`], #8143: the part nearest to a worker may lie across the site, and the one nearest to a place may
-    /// be the only one near another). A place takes its own, then the nearest that no place keeps, then the nearest of
-    /// another's; of two as near, the one nearer to the first free worker. A part a body stands over cannot be lifted
-    /// now, so the next one is taken, and the place waits, naming the body, when there is no other. Re-read the plan and
-    /// the stock on every pass.
+    /// be the only one near another). A place takes its own, then the nearest that no place keeps; of two as near, the
+    /// one nearer to the first free worker. It takes another's only when there is none for it to keep, the stock being
+    /// short. A part a body stands over cannot be lifted now, so the next one is taken, and the place waits, naming the
+    /// body, when there is no other. Re-read the plan and the stock on every pass.
     fn build_stations(
         &self,
         tree: &Tree,
@@ -1669,50 +1738,12 @@ impl Engine {
             .structure()
             .waits(tree, plan)
             .ok_or_else(|| refusal("member.plan-unread", show(plan)))?;
-        let claims: BTreeSet<_> = self
-            .activities
-            .ids()
-            .into_iter()
-            .filter(|&a| member_parent(tree, a).is_some())
-            .filter_map(|a| named_load(tree, a))
-            .collect();
+        let claims = self.claimed_stock(tree);
         // Each open place's own point on the ground.
-        let points: BTreeMap<u64, Vec3> = tree
-            .handle(plan)
-            .and_then(|ph| sim::ground::scene::slot_points(tree, ph, gh).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(k, _)| ready.contains_key(k))
-            .collect();
+        let points = open_points(tree, plan, ground, &ready);
         let slots = self.rules.kinds.get(parent.kind().as_str());
-        // Which open place keeps which loose part, worked out once a pass, when a place first asks for one.
-        let kept = std::cell::OnceCell::new();
-        let kept_by = |part: Id| {
-            let shared = || {
-                let loose: Vec<_> = tree
-                    .children(gh)
-                    .unwrap_or(&[])
-                    .iter()
-                    .filter_map(|h| {
-                        let n = tree.node(*h)?;
-                        let k = plain(n.kind().as_str());
-                        let taken = n.slot().is_some() || claims.contains(&n.id());
-                        (!taken && self.loads.contains_key(k)).then_some(())?;
-                        Some((k, n.place()?.position, n.id()))
-                    })
-                    .collect();
-                kept_parts(points.iter().map(|(slot, at)| {
-                    let admits = slots.and_then(|r| r.slots.get(slot));
-                    let fits = loose
-                        .iter()
-                        .filter(|(k, _, _)| admits.is_some_and(|s| s.contains(*k)))
-                        .map(|(_, p, id)| (gap(*at, *p), *id))
-                        .collect();
-                    (*slot, fits)
-                }))
-            };
-            kept.get_or_init(shared).get(&part).copied()
-        };
+        let kept = self.shared_stock.get(&plan).map(|s| &s.kept);
+        let kept_by = |part: Id| kept.and_then(|k| k.get(&part)).copied();
         // Who stands where each loose part would rise from where it lies, asked once a pass for the parts that come to
         // be chosen: the check its lift is held by, over the bodies near it. Those that are to lift it leave, and one
         // walking goes by. A member with nothing in hand counts as anybody does: nothing sends it off the part.
@@ -1750,6 +1781,7 @@ impl Engine {
         let mut over: BTreeMap<Id, Option<Id>> = BTreeMap::new();
         // The loose part for one place: the order above, whatever order the places are asked in.
         let mut part_for = |slot: u64| {
+            let has_own = kept.is_some_and(|k| k.values().any(|s| *s == slot));
             let allowed = slots
                 .and_then(|r| r.slots.get(&slot))
                 .ok_or_else(|| refusal("slot.unknown", slot.to_string()))?;
@@ -1779,17 +1811,18 @@ impl Engine {
                     }
                     let pos = n.place()?.position;
                     let to_place = points.get(&slot).map_or(0, |p| gap(*p, pos));
-                    let whose = match kept_by(n.id()) {
-                        Some(s) if s == slot => 0,
-                        None => 1,
-                        Some(_) => 2,
-                    };
-                    let distance = (whose, to_place, gap(origin, pos));
                     // After a lay the carry's ordinary goal is over. Prefer stock already
                     // admitted for this raise over a second pickup.
                     let ready = self
                         .raise_here(tree, ground, (plan, slot), n.id(), origin)
                         .is_ok_and(|v| v.is_some());
+                    let whose = match kept_by(n.id()) {
+                        Some(s) if s == slot => 0,
+                        None => 1,
+                        Some(_) if ready || !has_own => 2,
+                        Some(_) => return None,
+                    };
+                    let distance = (whose, to_place, gap(origin, pos));
                     Some(((!ready, distance), n.id(), *h, load))
                 })
                 .collect();
@@ -2119,9 +2152,37 @@ fn gap(a: Vec3, b: Vec3) -> u128 {
     d(a.x, b.x).saturating_add(d(a.z, b.z))
 }
 
-/// Which place keeps each part, given how far each part that fits a place lies from it: the closest pair first, then the
-/// closest of the places and the parts that are left, so no place takes a part that lies nearer to another place that
-/// needs it. Of pairs as close, the lower place, then the lower part.
+/// How a build's open places share out the loose parts on its ground ([`kept_parts`]), with what it was worked out from.
+#[derive(Debug)]
+pub(crate) struct SharedStock {
+    build: Id,
+    /// Each open place's point, and each loose part one of them admits and where it lies.
+    points: BTreeMap<u64, Vec3>,
+    loose: Vec<(Id, Vec3)>,
+    /// The place that keeps each part.
+    kept: BTreeMap<Id, u64>,
+}
+
+/// The point on `ground` of each place of `plan` that is open (`ready`: the plan's own answer, by place).
+fn open_points<T>(
+    tree: &Tree,
+    plan: Id,
+    ground: Id,
+    ready: &BTreeMap<u64, T>,
+) -> BTreeMap<u64, Vec3> {
+    tree.handle(plan)
+        .zip(tree.handle(ground))
+        .and_then(|(p, g)| sim::ground::scene::slot_points(tree, p, g).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(k, _)| ready.contains_key(k))
+        .collect()
+}
+
+/// Which place keeps each part, given how far each part that fits a place lies from it (squared): the closest pair first,
+/// then the closest of the places and the parts that are left, so no place takes a part that lies nearer to another place
+/// that needs it. Then two places change parts wherever that makes the two ways shorter together, so the last place is not
+/// left with one across the site. Of pairs as close, the lower place, then the lower part.
 fn kept_parts(places: impl Iterator<Item = (u64, Vec<(u128, Id)>)>) -> BTreeMap<Id, u64> {
     let mut places: Vec<_> = places.collect();
     let count = places.len();
@@ -2135,14 +2196,36 @@ fn kept_parts(places: impl Iterator<Item = (u64, Vec<(u128, Id)>)>) -> BTreeMap<
         pairs.extend(fits.iter().map(|(far, part)| (*far, *slot, *part)));
     }
     pairs.sort_unstable();
-    let (mut kept, mut served) = (BTreeMap::new(), BTreeSet::new());
-    for (_, slot, part) in pairs {
-        if !served.contains(&slot) && !kept.contains_key(&part) {
-            served.insert(slot);
-            kept.insert(part, slot);
+    let mut own: BTreeMap<u64, Id> = BTreeMap::new();
+    let mut taken = BTreeSet::new();
+    for (_, slot, part) in &pairs {
+        if !own.contains_key(slot) && taken.insert(*part) {
+            own.insert(*slot, *part);
         }
     }
-    kept
+    let far: BTreeMap<(u64, Id), u128> = pairs.iter().map(|(d, s, p)| ((*s, *p), *d)).collect();
+    let both = |(a, b): (u64, u64), (p, q): (Id, Id)| {
+        Some(far.get(&(a, p))?.saturating_add(*far.get(&(b, q))?))
+    };
+    let slots: Vec<u64> = own.keys().copied().collect();
+    // Each change shortens the whole, so this ends.
+    loop {
+        let mut changed = false;
+        for (n, a) in slots.iter().enumerate() {
+            for b in &slots[n + 1..] {
+                let (p, q) = (own[a], own[b]);
+                if both((*a, *b), (q, p)).is_some_and(|d| Some(d) < both((*a, *b), (p, q))) {
+                    own.insert(*a, q);
+                    own.insert(*b, p);
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    own.into_iter().map(|(slot, part)| (part, slot)).collect()
 }
 
 fn check_delta(from: Vec3, to: Vec3) -> R<()> {
@@ -2470,6 +2553,11 @@ mod station_tests {
         assert_eq!(
             kept(&[(3, 0), (5, 0)], &[(67, 3_600), (69, -3_700)]),
             [(67, 3), (69, 5)]
+        );
+        // The closest pair would leave the first place the part behind the second: the two change parts.
+        assert_eq!(
+            kept(&[(1, 0), (2, -2_900)], &[(65, -1_900), (66, -6_100)]),
+            [(65, 1), (66, 2)]
         );
     }
 
