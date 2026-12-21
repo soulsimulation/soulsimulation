@@ -2006,6 +2006,14 @@ impl Controller {
         self.bodies.keys().chain(self.rested.keys()).copied()
     }
 
+    /// The same bodies as [`Controller::ids`], with their families in one pass.
+    pub fn families(&self) -> impl Iterator<Item = (Id, &Family)> {
+        self.bodies
+            .iter()
+            .chain(&self.rested)
+            .map(|(&id, slot)| (id, slot.claims.family()))
+    }
+
     /// Sets one part of `body`'s input, if `driver` holds its resources (`resource-not-held`, `resource-missing`).
     pub fn set(&mut self, body: Id, driver: Driver, part: Part) -> R<()> {
         let s = self.slot(body)?;

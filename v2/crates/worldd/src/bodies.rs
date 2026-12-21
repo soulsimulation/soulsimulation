@@ -3341,9 +3341,9 @@ impl Bodies {
     pub fn hands_in(&mut self, world: &Tree, rules: &replica::tree::Rules) {
         let c = &self.runner.controller;
         let full = c
-            .ids()
-            .filter_map(|b| {
-                let full = sim::slots::hands::full_hands(world, rules, b, c.claims(b)?.family());
+            .families()
+            .filter_map(|(b, family)| {
+                let full = sim::slots::hands::full_hands(world, rules, b, family);
                 (!full.is_empty()).then_some((b, full))
             })
             .collect();
