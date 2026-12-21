@@ -302,6 +302,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     }
     fs::write(entries.join("yard_block.json"), BLOCK).unwrap();
     fs::write(entries.join("yard_post.json"), POST).unwrap();
+    fs::copy(kinds.join("food/apple.json"), entries.join("apple.json")).unwrap();
     fs::copy(
         kinds.join("body/humanoid.json"),
         entries.join("humanoid.json"),
