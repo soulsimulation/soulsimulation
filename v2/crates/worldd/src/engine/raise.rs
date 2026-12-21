@@ -2227,7 +2227,9 @@ impl Engine {
         let end = ra
             .geo
             .place_at(ra.lead, ra.goal(), super::body_class(c, ra.lifter));
-        // The world walks the lifter beside the part, from where it is, over ground it stands on.
+        // The world walks the lifter beside the part, from where it is, over ground it stands on. Every walk of the crew
+        // here is at the walker's own feet's height (level ground, as a rack stands on): the part's foot may still be
+        // held above the ground it is to stand on, and one walked up to it stands on nothing when the part is seated.
         if !ra.walking
             && ra.blocked.is_none()
             && let Some(l) = lf
@@ -2244,7 +2246,7 @@ impl Engine {
             };
             let track = Track {
                 link: None,
-                line: vec![super::root_at(c, ra.lifter, end)?],
+                line: vec![super::root_at(c, ra.lifter, Vec3 { y: l.y, ..end })?],
                 speed: pace(ra.lead),
                 to: ra.ground,
                 arrive: None,
@@ -2266,7 +2268,7 @@ impl Engine {
             {
                 let track = Track {
                     link: None,
-                    line: vec![super::root_at(c, ra.footer, place)?],
+                    line: vec![super::root_at(c, ra.footer, Vec3 { y: f.y, ..place })?],
                     speed: PACE,
                     to: ra.ground,
                     arrive: None,
@@ -2294,7 +2296,7 @@ impl Engine {
                 let speed = pace(l.place);
                 let track = Track {
                     link: None,
-                    line: vec![super::root_at(c, l.body, to)?],
+                    line: vec![super::root_at(c, l.body, Vec3 { y: at.y, ..to })?],
                     speed,
                     to: ra.ground,
                     arrive: None,
