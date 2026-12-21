@@ -551,7 +551,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut crews: BTreeMap<Id, String> = BTreeMap::new();
     let mut busy = true;
     let began = Instant::now();
-    while !(placed.len() == n && !busy) {
+    while placed.len() != n || busy {
         let mut tail = Vec::new();
         log.read_to_end(&mut tail).unwrap();
         let chunk = sim::log::recover_from(&base, &tail, cursor)
@@ -591,11 +591,11 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                         feet[k] = p.position;
                         moved = true;
                         // The one who proposes and a bystander do none of the work.
-                        if k < 4 || (k == 5 && leaver.is_some()) {
-                            if flat(feet[k], anchors[k]) >= 100_000 {
-                                anchors[k] = feet[k];
-                                got_on = tick;
-                            }
+                        if (k < 4 || (k == 5 && leaver.is_some()))
+                            && flat(feet[k], anchors[k]) >= 100_000
+                        {
+                            anchors[k] = feet[k];
+                            got_on = tick;
                         }
                     }
                 }
