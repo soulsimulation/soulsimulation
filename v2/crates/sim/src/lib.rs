@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod activity;
+pub mod assembly;
 pub mod audit;
 pub mod checkpoint;
 pub mod clock;
