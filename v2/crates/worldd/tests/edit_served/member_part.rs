@@ -304,6 +304,21 @@ pub(super) fn phase(w: &Seeded, part: Id, name: &str) -> bool {
         })
 }
 
+/// The carry that said `name` of `part`.
+fn where_carried(w: &Seeded, part: Id, name: &str) -> Id {
+    logged(w)
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+        .find(|ev| {
+            ev.name.as_str() == "souls:carry-track"
+                && ev.fields[&2] == part.to_value()
+                && matches!(&ev.fields[&3], Value::Text(t) if t.as_str() == name)
+        })
+        .map(|ev| replica::effects::read_id(&ev.fields[&1]).unwrap())
+        .expect("the carry said it")
+}
+
 pub(super) fn until(w: &Seeded, done: impl Fn() -> bool) {
     let from = world_tick(w);
     while !done() {
@@ -595,7 +610,16 @@ fn a_seated_beam_blocks_the_rear_sheet_worker() {
     let feet = ms.map(|id| body_at(w, id));
     pass(w, Duration::from_secs(1));
     assert_eq!(feet, ms.map(|id| body_at(w, id)));
-    assert_eq!(where_is(w, stock).0, Some(child));
+    // #9201: a walk held up by a seated part is given up, not held without an end. Nobody commands a joined crew
+    // round it, so the world sets the sheet down where the crew stands and passes its place over, saying the same
+    // member and beam; the sheet is never fitted through the beam.
+    assert_eq!(child, where_carried(w, stock, "souls:lift"));
+    assert!(phase(w, stock, "souls:set-down"));
+    assert_eq!(where_is(w, stock).0, Some(w.ground));
+    let over = passed_over(w, "souls:crew-held-up").expect("the place is passed over");
+    for id in [ms[1], beam] {
+        assert!(over.contains(&replica::world_model::show(id)), "{over}");
+    }
     assert!(!phase(w, stock, "souls:fit"));
     y.leave(1, parent);
     assert_eq!(tree_members(&y.w, parent), Some(3));
@@ -704,6 +728,70 @@ fn i8774_a_stranger_on_the_sheet_is_named_and_the_build_goes_on_once_it_is_off()
         seated_in(&y, site, y.slots["s1"], stock),
         "seated once it is off"
     );
+}
+
+/// #9201: a body that is not of the crew stands in the way of a joined crew's walk. The crew holds its sheet and says
+/// who is in its way; nothing is set down. The body goes by 5 s later, the crew walks on with no join or command, and
+/// the sheet is seated, never having been set down.
+#[test]
+fn i9201_a_crew_held_up_by_a_passer_by_holds_and_goes_on_once_it_has_gone_by() {
+    let (mut y, site, stock, _) = prepared("i9201-passer", "s1", 4_700, S1_Z, 2, None, false);
+    y.walk(&[(2, (2_400, S1_Z))], "Soul 3 into the crew's way");
+    let three = body_of(&y.w, y.w.souls[2]);
+    let stood = body_at(&y.w, three);
+    let parent = join(&mut y, site, &[0, 1], 2);
+    until(&y.w, || reason(&y.w, "souls:crew-held-up").is_some());
+    let (child, said) = reason(&y.w, "souls:crew-held-up").unwrap();
+    println!("#9201 passer-by: {said}");
+    let who = replica::world_model::show(three);
+    assert!(said.contains(&format!("in its way: {who}")), "{said}");
+    assert_ne!(child, parent, "said on the crew that carries");
+    pass(&y.w, Duration::from_secs(5));
+    assert_eq!(body_at(&y.w, three), stood, "nobody moves the passer-by");
+    assert_eq!(where_is(&y.w, stock).0, Some(child), "still carried");
+    assert!(!phase(&y.w, stock, "souls:set-down"));
+    let asked = [0, 1].map(|i| y.hands[i].sequence);
+    y.walk(&[(2, (2_400, S1_Z - 4_000))], "Soul 3 goes by");
+    assert!(
+        seated_in(&y, site, y.slots["s1"], stock),
+        "seated once it has gone by"
+    );
+    assert!(!phase(&y.w, stock, "souls:set-down"), "never set down");
+    assert!(passed_over(&y.w, "souls:crew-held-up").is_none());
+    assert_eq!(
+        [0, 1].map(|i| y.hands[i].sequence),
+        asked,
+        "with no command"
+    );
+}
+
+/// #9201: the same body stays. The crew holds for it 10 s and no longer: then the world sets the sheet down where the
+/// crew stands and passes its place over, naming the body. (That the sheet is seated once the body has gone is not
+/// asserted: from where it was set down the next walk meets a seated beam, each minute anew.)
+#[test]
+fn i9201_a_body_that_stays_in_a_crews_way_has_the_sheet_set_down_after_10_s() {
+    let (mut y, site, stock, _) = prepared("i9201-stays", "s1", 4_700, S1_Z, 2, None, false);
+    y.walk(&[(2, (2_400, S1_Z))], "Soul 3 into the crew's way");
+    let three = body_of(&y.w, y.w.souls[2]);
+    let stood = body_at(&y.w, three);
+    join(&mut y, site, &[0, 1], 2);
+    until(&y.w, || reason(&y.w, "souls:crew-held-up").is_some());
+    assert_eq!(
+        in_slot(served_copy(&y.w).0.tree(), site, y.slots["s1"]),
+        None
+    );
+    let held = world_tick(&y.w);
+    pass(&y.w, Duration::from_secs(8));
+    assert!(!phase(&y.w, stock, "souls:set-down"), "held for 8 s");
+    until(&y.w, || phase(&y.w, stock, "souls:set-down"));
+    let after = world_since(&y.w, held);
+    println!("#9201 a body that stays: set down {after:?} after the walk was held up");
+    assert!(after <= Duration::from_secs(12), "{after:?}");
+    until(&y.w, || passed_over(&y.w, "souls:crew-held-up").is_some());
+    let words = passed_over(&y.w, "souls:crew-held-up").unwrap();
+    let who = replica::world_model::show(three);
+    assert!(words.contains(&format!("in its way: {who}")), "{words}");
+    assert_eq!(body_at(&y.w, three), stood, "nobody moves it");
 }
 
 /// #8774: a member of the build is on the sheet it is about to take and has an act of its own to finish, so it is not
