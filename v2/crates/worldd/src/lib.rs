@@ -3,6 +3,15 @@
 //! machine (O3, #2732), and the thread that answers sync requests (C16, #3450). The binary is `main.rs`.
 #![forbid(unsafe_code)]
 
+#[macro_export]
+macro_rules! t9239 {
+    ($($t:tt)*) => {{
+        use std::io::Write as _;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("/tmp/t9239.{}", std::process::id())) {
+            let _ = writeln!(f, $($t)*);
+        }
+    }};
+}
 pub mod activity_kinds;
 pub mod acts;
 pub mod answers;
