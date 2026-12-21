@@ -462,14 +462,20 @@ fn i9248_souls_that_join_a_thing_with_no_places_of_its_own_stand_apart_about_it(
     }
 }
 
-/// A point the entry names is its player's place: whoever comes to it stays on it, though another stands near.
-#[test]
-fn i9248_one_on_a_point_its_thing_names_is_not_stepped_off_it() {
+/// The player's point, with the player 12 m off it and another 400 mm from it.
+fn by_the_point() -> (Vec3, [(Id, Vec3); 2]) {
     let spot = Vec3::new(circle_at().x, 0, circle_at().z - 600_000);
     let who = [
         (w1(), Vec3::new(spot.x + 12_000_000, 0, spot.z)),
         (w2(), Vec3::new(spot.x - 400_000, 0, spot.z)),
     ];
+    (spot, who)
+}
+
+/// A point the entry names is its player's place: whoever comes to it stays on it, though another stands near.
+#[test]
+fn i9248_one_on_a_point_its_thing_names_is_not_stepped_off_it() {
+    let (spot, who) = by_the_point();
     let mut built = vec![
         create(ground(), OPEN_GROUND, zone_place(), Vec3::ZERO),
         create(circle(), CIRCLE, ground(), circle_at()),
@@ -477,7 +483,7 @@ fn i9248_one_on_a_point_its_thing_names_is_not_stepped_off_it() {
     built.extend(who.map(|(b, p)| create(b, WALKER, ground(), p)));
     let run = lockstep_kinds(
         world_of(zone_place(), built),
-        move || standing(town(), &who, &[w2()]),
+        || standing(town(), &by_the_point().1, &[w2()]),
         Mem::with(Vec::new()),
         gathering(),
     );
