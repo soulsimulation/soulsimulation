@@ -5351,11 +5351,11 @@ impl Assembly {
         self.held_back.iter().filter_map(due).collect()
     }
 
-    /// The part and the ground of crew `activity`'s way back, while it has one.
-    pub(crate) fn returning_part(&self, activity: Id) -> Option<(Id, Id)> {
+    /// The part, ground and normal carrying height on the crew's way back.
+    pub(crate) fn returning_part(&self, activity: Id) -> Option<(Id, Id, i64)> {
         self.returning
             .get(&activity)
-            .map(|(s, ..)| (s.part, s.ground))
+            .map(|(s, ..)| (s.part, s.ground, s.start.0.y))
     }
 
     /// #7793: crew `activity`'s way out of its place, held where it is, is turned round at `now`: the part goes back

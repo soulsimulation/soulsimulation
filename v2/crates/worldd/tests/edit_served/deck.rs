@@ -1385,6 +1385,7 @@ fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
     assert_eq!(got.kind, 1, "the blocker arrived: {got:?}");
     let ground = k.w.ground;
     let blocked = world_tick(&k.w);
+    let held = node_samples(&k.w, c).len();
     loop {
         let part = where_is(&k.w, j);
         if part.0 == Some(ground) {
@@ -1418,12 +1419,17 @@ fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
     let later = where_is(&k.w, j).2;
     println!("walker blocked: at rest under {parent:?} at {at:?}");
     assert!(
-        parent == Some(ground) && at == later && (600_000..=604_000).contains(&at.y),
-        "at rest on the low beams: {at:?} then {later:?}"
+        parent == Some(ground) && at == later && at.y == 1_902_000,
+        "at rest on the two beams it was fed over: {at:?} then {later:?}"
     );
+    // #9306: a 1,829 mm joist spans the two 50 mm beams, which are
+    // 572 mm to either side. It must never drop through to the low pair.
+    let samples = node_samples(&k.w, c);
+    assert_eq!(samples.last(), Some(&at));
+    assert!(samples[held..].iter().all(|p| p.y >= 1_902_000));
     let off = (at.x - seat.2.x).abs();
     assert!(
-        off <= 572_000 + 60_000,
+        off < 914_000 - 547_000,
         "borne on both sides of its middle: {} mm from the middle between the beams at 572 mm",
         off / 1000
     );

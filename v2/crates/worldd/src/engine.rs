@@ -8626,9 +8626,12 @@ impl Engine {
             // Let go only where it would be borne on both sides of its middle. Else a part on its way out of its place
             // goes back into it, whose way is the one it came; blocked there too it comes out again, and is held here
             // for another minute at most. Its crew says who or what is in the way, each time.
-            if !asm.returning_part(a).is_some_and(|(part, ground)| {
-                Self::borne_where_held(&self.loads, tree, a, part, ground)
-            }) {
+            if !asm
+                .returning_part(a)
+                .is_some_and(|(part, ground, start_y)| {
+                    Self::borne_where_held(&self.loads, tree, a, part, ground, start_y)
+                })
+            {
                 let Some(why) = asm.return_held(a).cloned() else {
                     continue;
                 };
@@ -10828,6 +10831,7 @@ impl Engine {
         activity: Id,
         part: Id,
         ground: Id,
+        start_y: i64,
     ) -> bool {
         use sim::activity::carry::{rest_top, resting_outline};
         let Some(at) = tree
@@ -10849,6 +10853,11 @@ impl Engine {
         let Some((fixed, _)) = installed(tree, loads, ground, activity) else {
             return false;
         };
+        // Use the same floor and actual node height as the release below.
+        // A fed part can be well above its carriers' usual height (#9306).
+        let floor = start_y - load.carried;
+        let fixed = fixed.seen_from(floor);
+        let load = load.at_height(at.0.y, floor);
         let (Ok(top), Ok(q)) = (rest_top(&fixed, &load, at, &[]), resting_outline(&load, at))
         else {
             return false;
