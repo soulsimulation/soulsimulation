@@ -1213,3 +1213,24 @@ fn places_asked_for_every_tick_do_not_hold_a_read_again_at_the_front() {
     w.judge(&none, false);
     as_a_start_reads(&w);
 }
+
+/// TRIAL (a reader's, never merged): the reader's thin walls for #9178, on main.
+#[test]
+fn r2_walls_thinner_than_a_step() {
+    let mut bad = Vec::new();
+    for thick in [18, 24, 30, 38, 44, 50, 60, 100, 200] {
+        for x in [0, 13, 29, 41] {
+            let things = [
+                wall("thin", [0, -thick / 2], [4_000, thick / 2]),
+                table([x, 840], 0),
+            ];
+            let w = World::new(&things);
+            let side = w.slots.places_of(w.id("it")).find(|p| p.place.slot == 1).cloned();
+            let stand = side.unwrap().stand().unwrap();
+            if w.offered().contains(&1) && stand.z < 0 {
+                bad.push((thick, x, stand));
+            }
+        }
+    }
+    println!("#R2 main offers from beyond the wall (thickness mm, x mm, stand point): {bad:?}");
+}
