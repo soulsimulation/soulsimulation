@@ -195,6 +195,33 @@ fn a_body_on_a_carriers_place_walks_off_and_the_carrier_takes_its_place() {
     waits("member-wait-taken", Some((Blocker::Taken, nowhere)));
 }
 
+/// #8143: a body that is no member stands over the loose part the build would take, where that part rises. The part is
+/// not taken up to hang there: the build says within 10 s whose body it is, and takes the part when it has walked off.
+#[test]
+fn a_part_a_body_stands_over_is_waited_for_by_name() {
+    let nowhere = Way {
+        from: Vec3::ZERO,
+        to: Vec3::ZERO,
+        other: Vec3::ZERO,
+    };
+    waits("member-wait-pickup", Some((Blocker::Pickup, nowhere)));
+}
+
+/// #8143: the same with a member of the build that is not to lift the part. Nothing sends it off, so the place waits
+/// and says whose body it is; the part is taken when that member has left and walked away.
+#[test]
+fn a_part_an_idle_member_stands_over_is_waited_for_by_name() {
+    let nowhere = Way {
+        from: Vec3::ZERO,
+        to: Vec3::ZERO,
+        other: Vec3::ZERO,
+    };
+    waits(
+        "member-wait-pickup-member",
+        Some((Blocker::Pickup, nowhere)),
+    );
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Blocker {
     Thing,
@@ -204,6 +231,8 @@ pub(super) enum Blocker {
     Approach,
     /// As `Approach`, and the body walks off (#8776).
     Taken,
+    /// A body over the loose part.
+    Pickup,
 }
 
 /// Where the carrier who walks the part in walked, in the same build with nothing in the way: from where it stood as
@@ -410,7 +439,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         }
         way.beside(match b {
             Blocker::Thing | Blocker::Fixed => 750_000,
-            Blocker::Body | Blocker::Approach | Blocker::Taken => 520_000,
+            Blocker::Body | Blocker::Approach | Blocker::Taken | Blocker::Pickup => 520_000,
         })
     });
     eprintln!("{tag}: {blocked_by:?} beside {beside:?}");
@@ -487,11 +516,18 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let parent = created_by(&w, &got.entries, "mars:carry_activity@");
     let mut cursor = logged_all(&w).len();
     // The body in the way is no member: a sixth Soul walks there before anyone joins.
+    // `-member`: the last of the build's own, before it joins.
+    let own = tag.ends_with("-member");
     let mut stranger_hand = Hand::new(&socket, &w, w.souls[5]);
+    if own {
+        std::mem::swap(&mut stranger_hand, &mut crew[3]);
+    }
     let stranger_at = match (blocker, beside) {
         (Some(Blocker::Body), Some(at)) => at,
         // Where the crew's second carrier would come to stand with the part lifted.
         (Some(Blocker::Approach | Blocker::Taken), _) => point(1_020_000, -850_000),
+        // Its feet 150 mm off the part's long axis.
+        (Some(Blocker::Pickup), _) => point(*dx * 1000, 1_328_000),
         // Clear of the crew's way, and near enough to come under the held part before the ten seconds are up.
         _ if refused && shade => point(5_500_000, 0),
         _ if refused => point(2_400_000, 2_600_000),
@@ -509,6 +545,9 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         assert_eq!(where_is(&w, apple).0, Some(stranger), "SETUP: in its hand");
     }
     let stood = body_at(&w, stranger);
+    if own {
+        std::mem::swap(&mut stranger_hand, &mut crew[3]);
+    }
     let joiners = 4;
     for hand in crew.iter_mut().take(joiners) {
         hand.send("activity:join", parent, BTreeMap::new());
@@ -534,6 +573,44 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         }
     };
     assert_eq!(looked(served_copy(&w).0.tree()), None);
+
+    if blocker == Some(Blocker::Pickup) {
+        let rests = || where_is(&w, stock).0 == Some(w.ground);
+        let from = world_tick(&w);
+        let said = loop {
+            let said = said_on(&w, parent);
+            if let Some(said) = said.clone().filter(|s| s.name == "member.part-blocked") {
+                break said;
+            }
+            assert!(
+                world_since(&w, from) < Duration::from_secs(10),
+                "{tag}: said within 10 s: {said:?}, the part at rest: {}",
+                rests()
+            );
+            pass(&w, Duration::from_millis(250));
+        };
+        let show = replica::world_model::show;
+        let words = format!(
+            "{} stands where {} would be lifted from",
+            show(stranger),
+            show(stock)
+        );
+        assert!(said.words.starts_with(&words), "{tag}: {said:?}");
+        for _ in 0..40 {
+            pass(&w, Duration::from_millis(250));
+            assert!(rests(), "{tag}: not taken up under the body");
+            assert_eq!(said_on(&w, parent).as_ref(), Some(&said), "{tag}");
+        }
+        assert_eq!(body_at(&w, stranger), stood, "{tag}: the body is not moved");
+        if own {
+            std::mem::swap(&mut stranger_hand, &mut crew[3]);
+            let got = stranger_hand.act("activity:leave", parent, BTreeMap::new());
+            assert_eq!(got.kind, 1, "{tag}: {got:?}");
+        }
+        stranger_hand.walk_to(w.ground, point(-10_000_000, -2_000_000));
+        seated_in(&w, parent, stock, (site, target), tag);
+        return blocked_by.expect("a blocked build").1;
+    }
 
     let mut feet = bodies.map(|id| body_at(&w, id));
     let mut fit_from: Option<[Vec3; 4]> = None;
@@ -1319,6 +1396,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 assert_eq!(got.kind, 1, "{tag}: the body walks off: {got:?}");
                 away = true;
             }
+            Blocker::Pickup => unreachable!("judged before the part is lifted"),
             Blocker::Approach => {
                 names_the_stranger(wait);
                 // The crew still holds its part, and nothing moved the body.
@@ -1465,6 +1543,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             assert!(away && fitted, "{said:?}");
             assert_eq!(in_slot(live.tree(), site, target), Some(stock));
         }
+        Blocker::Pickup => unreachable!("judged before the part is lifted"),
         Blocker::Approach => {
             assert!(!fitted);
             assert!(
