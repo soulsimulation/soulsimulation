@@ -3191,6 +3191,11 @@ impl Assembly {
         self.seating.structure.is_bay(kind)
     }
 
+    /// Whether `kind` is an assembly's ([`sim::structure::Structure::is_assembly`]).
+    pub fn is_assembly(&self, kind: &str) -> bool {
+        self.seating.structure.is_assembly(kind)
+    }
+
     /// Whether slot `slot` of `bay` on `tree` takes `load` as a crew's goal (#5373, T3 of #5269): refused
     /// `goal.not-a-bay` for a node B18 reads as no bay, `slot.unknown` for a slot its kind has not, `slot.occupied`
     /// naming what the slot holds, and `child-not-admitted` when the slot's kind does not admit the load's, as the
@@ -5131,7 +5136,7 @@ impl Assembly {
             },
             _ => Support::Track,
         };
-        let pose = Pose {
+        let mut pose = Pose {
             frame: Frame {
                 node: ground,
                 slot: None,
@@ -5140,6 +5145,16 @@ impl Assembly {
             orientation,
             support,
         };
+        let mut linear = linear;
+        // #8784: a crew's node lives on the open ground; a carry on a floor works in the floor's frame, and its node's
+        // samples are said in its parent's ([`sim::activity::carry::onto`]).
+        if let Some((parent, x)) = sim::activity::carry::node_frame(tree, activity, ground) {
+            pose = sim::activity::carry::onto(&x, parent, pose)?;
+            linear = x
+                .rot
+                .rotate(linear)
+                .map_err(|e| refusal("carry-pose", format!("{e:?}")))?;
+        }
         let change = replica::effects::Change::Motion(HandOff {
             node: activity,
             at: now,
@@ -5437,8 +5452,9 @@ impl Assembly {
     /// part down, `joins` the build's members then. What the build says of it from now on is returned: it names what
     /// would have it tried again.
     /// `stood`: where the body the reason names stood at that refusal (#8717 part 2), as the body controller has it.
-    /// None for one of the build's own members: nothing sends it anywhere, so its move is not waited for. With neither
-    /// a thing nor such a body it is tried again [`TRIED_AGAIN_AFTER`] `now`.
+    /// None for one of the build's own members: the world itself walks one with empty hands out of the way
+    /// where it can, and nothing sends another anywhere, so its move is not waited for. With neither a thing nor such a
+    /// body it is tried again [`TRIED_AGAIN_AFTER`] `now`.
     pub(crate) fn skip(
         &mut self,
         tree: &Tree,
@@ -5968,7 +5984,7 @@ mod tests {
         assert!(w.asm.skipped(plan, slot).is_none(), "it has walked off");
     }
 
-    /// #8717: a place passed over for one of the build's own members, which nothing sends anywhere, names that member
+    /// #8717: a place passed over for one of the build's own members, whose move is not waited for, names that member
     /// and is tried again a minute later, not once the member has moved.
     #[test]
     fn a_place_passed_over_for_a_member_of_the_build_is_tried_again_a_minute_later() {
