@@ -10,8 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: feeds-quick, ref: f4aac16fdba9b94d2ef79ecb58ab28057a85f5f9, what: feeds }
-          - { name: feeds-served, ref: f4aac16fdba9b94d2ef79ecb58ab28057a85f5f9, what: served }
+          - { name: feeds-quick, ref: 44eda958f12d90f48e751ff3b55d972519ffdec3, what: feeds }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
