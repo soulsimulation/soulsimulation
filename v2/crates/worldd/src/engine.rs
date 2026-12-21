@@ -7836,17 +7836,38 @@ impl Engine {
                         });
                     }
                 }
-                // #9131: one apart who holds by the way's judgment and does not (it is no member now, or its hands
-                // are full) leaves the part held by too few: it goes back, as with a holder out of reach.
-                let gone = taken
-                    .iter()
-                    .find(|b| !carriers.iter().any(|c| c.body == **b))
-                    .map(|b| {
-                        refusal(
-                            crate::held_way::UNHELD,
-                            format!("{} does not hold the part", show(*b)),
-                        )
-                    });
+                // #9131, #9274: one apart who holds by the way's judgment, now or later on it, and does not (it is no
+                // member now, or its hands are full as it holds): the way is judged again without it, from here to its
+                // end. Where the rest hold the part it goes on; else it goes back, as with a holder out of reach.
+                let mut gone = None;
+                let everyone = self.activities.everyone(activity).unwrap_or_default();
+                if let Some(asm) = self.asm.as_mut() {
+                    for body in asm.due_to_hold(activity, now) {
+                        let holds =
+                            !taken.contains(&body) || carriers.iter().any(|c| c.body == body);
+                        if holds && everyone.iter().any(|m| m.body == body) {
+                            continue;
+                        }
+                        let crew: Vec<Id> = (self.fed_holds.get(&activity))
+                            .map(|h| h.holds.iter().map(|h| h.body).collect())
+                            .unwrap_or_default();
+                        let way = asm.setting_from(activity).zip(self.set_held.get(&activity));
+                        let fixed = way.and_then(|((from, ground, to), (load, ..))| {
+                            let floor = from.y - load.carried;
+                            let fx = bay_fixed(tr, &self.loads, ground, to, activity, floor)?;
+                            Some((fx, *load, floor))
+                        });
+                        let bears = |at: (Vec3, replica::pose::Quat)| {
+                            fixed.as_ref().is_some_and(|(fx, load, floor)| {
+                                sim::activity::carry::node_bears(fx, load, *floor, at)
+                                    .unwrap_or(false)
+                            })
+                        };
+                        if let Err(why) = asm.goes_on_without(activity, body, &crew, now, &bears) {
+                            gone.get_or_insert(why);
+                        }
+                    }
+                }
                 let reach = crate::assembly::out_of_reach(&carriers, node).err();
                 if let Some(why) = gone.or(reach)
                     && let Some(s) = self.asm.as_mut()
