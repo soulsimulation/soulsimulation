@@ -264,18 +264,26 @@ fn out_of_arm(t: &Tree, crew: Id, bodies: &[Id], feet: &[Vec3]) -> Vec<(String, 
         .and_then(|h| t.node(h))
         .and_then(|n| grips::Holds::read(n.fields().get(&grips::F_GRIPS)?))
         .filter(|h| h.phase != grips::RELEASED);
-    let Some((h, x)) = holds.and_then(|h| {
-        let x = sim::ground::scene::xform_to(t, t.handle(h.load)?, t.root()).ok()?;
-        Some((h, x))
-    }) else {
+    let Some(h) = holds else {
         return Vec::new();
+    };
+    let load = t.handle(h.load).expect("the load");
+    // Carried, it is in its crew's own frame; held where it stands, in its place in another thing.
+    let carried = t.node(load).and_then(|n| n.parent()) == Some(crew);
+    let at = |p: Vec3| {
+        if carried {
+            body_steps::in_world(t, h.load, p).expect("a carried load's place")
+        } else {
+            let x = sim::ground::scene::xform_to(t, load, t.root()).expect("a load's place");
+            x.point(p).expect("a point")
+        }
     };
     let mut out = Vec::new();
     for hold in &h.holds {
         let Some(k) = bodies.iter().position(|b| *b == hold.body) else {
             continue;
         };
-        let hands = hold.hands.map(|p| x.point(p).expect("a point"));
+        let hands = hold.hands.map(&at);
         let build = sim::slots::STANDARD_BUILD;
         if hands.iter().any(|p| !arms::reaches(feet[k], build, *p, 0)) {
             let mm = |p: Vec3| [p.x, p.y, p.z].map(|v| v / 1000);
