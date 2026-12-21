@@ -820,19 +820,22 @@ struct RowPlan {
 
 impl RowPlan {
     fn read() -> RowPlan {
+        RowPlan::read_of("deck_row_2")
+    }
+    fn read_of(file: &str) -> RowPlan {
         let root =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/construction");
-        let text = std::fs::read_to_string(root.join("deck_row_2.json")).unwrap();
+        let text = std::fs::read_to_string(root.join(format!("{file}.json"))).unwrap();
         let kind = replica::kinds::entry::entry_to_kind(&text).unwrap();
         let mut kinds = replica::kinds::Kinds::default();
-        kinds.load(&[("deck_row_2", kind.as_str())]);
+        kinds.load(&[(file, kind.as_str())]);
         let def = kinds
             .admits()
             .into_keys()
             .find_map(|k| {
                 kinds
                     .get(&k)
-                    .filter(|d| d.name.as_str().starts_with("mars:deck_row_2@"))
+                    .filter(|d| d.name.as_str().starts_with(&format!("mars:{file}@")))
             })
             .expect("the row's kind");
         let entry = json::parse(&text).unwrap();
@@ -969,6 +972,78 @@ fn facts_for(
             filled.len()
         );
         std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Trial only (#9142), never merged: the row of two storeys placed whole by a creator, then a Soul told to go to each
+/// second deck. Prints what the world answers, where the Soul ends, and every row of its way.
+#[tokio::test(flavor = "multi_thread")]
+async fn t9142_ladder_a_soul_goes_to_each_second_deck() {
+    let mut site = Site::serve_plan("t9142-ladder", 2, false).await;
+    let plan = RowPlan::read_of("deck_row_2_storey_2");
+    let mut row = the_row(&site, 1);
+    if let Op::Place { kind, .. } = &mut row {
+        *kind = site.kinds["mars:deck_row_2_storey_2"].clone();
+    }
+    let mut ops = vec![row];
+    for (k, (_, n, kind, _)) in plan.places.iter().enumerate() {
+        ops.push(into(&site, k as u64 + 2, kind, Ref::New(1), *n));
+    }
+    let got = site.edit(1, ops).await;
+    println!("T9142 the whole row placed: kind {} reason {:?}", got.kind, got.reason);
+    assert_eq!(got.kind, 1, "the whole row is accepted: {got:?}");
+    let part = |place: &str| {
+        let k = plan.places.iter().position(|p| p.0 == place).unwrap();
+        got.names[&(k as u64 + 2)]
+    };
+    let g = site.w.ground;
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let mut hands: Vec<Hand> = site
+        .w
+        .souls
+        .iter()
+        .map(|s| Hand::new(&site.socket, &site.w, *s))
+        .collect();
+    // bay 1's second deck from outside frame 1 (-z end), bay 2's from outside frame 3 (+z end)
+    for (i, (sheet, dz)) in [("sheet_1_1_upper", -6_800), ("sheet_2_2_upper", 6_800)]
+        .into_iter()
+        .enumerate()
+    {
+        for f in floors_of(&site.w, part(sheet)) {
+            println!("T9142 {sheet} floor {f:?}");
+        }
+        let deck = floors_of(&site.w, part(sheet))
+            .iter()
+            .find(|f| f.1 == 1)
+            .expect("the sheet's top, a floor")
+            .0;
+        hands[i].walk_to(g, v3(x * 1000, 0, (z + dz) * 1000));
+        let e = socket_end(&mut hands[i].s);
+        println!("T9142 Soul {i} to the ground outside: kind {} reason {:?}", e.kind, e.reason);
+        let body = body_of(&site.w, site.w.souls[i]);
+        let before = rows_of(&site.w, body).len();
+        let to = BTreeMap::from([(1, Value::Array(vec![int(0), int(19_000), int(0)]))]);
+        hands[i].send("eden:walk", deck, to);
+        let e = socket_end(&mut hands[i].s);
+        println!("T9142 Soul {i} to {sheet}: kind {} reason {:?} {e:?}", e.kind, e.reason);
+        let (on, p) = body_on(&site.w, body);
+        println!("T9142 Soul {i} ends on {on:?} (the deck is {deck:?}) at {p:?}");
+        let (copy, _) = served_copy(&site.w);
+        let t = copy.tree();
+        let gh = t.handle(g).unwrap();
+        let rows = rows_of(&site.w, body);
+        let mut last = None;
+        for (node, p) in &rows[before..] {
+            let w = sim::ground::scene::xform_to(t, t.handle(*node).unwrap(), gh)
+                .unwrap()
+                .point(*p)
+                .unwrap();
+            let step = ((w.x - x * 1000) / 100_000, w.y / 100_000, (w.z - z * 1000) / 100_000);
+            if last != Some(step) {
+                println!("T9142 way {i} x {} y {} z {} (mm from the row's middle)", (w.x - x * 1000) / 1000, w.y / 1000, (w.z - z * 1000) / 1000);
+                last = Some(step);
+            }
+        }
     }
 }
 
