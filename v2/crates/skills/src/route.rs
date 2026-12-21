@@ -1477,8 +1477,11 @@ impl Skill for Route {
                 (n.id, first.map_or(n.position, |(_, at)| *at))
             })
             .collect();
+        // It names the one it gives way to once it stands: the name lets that one squeeze past a body at rest.
         let names = (self.giving)
-            .filter(|_| !self.gave.as_ref().is_some_and(|g| g.load))
+            .filter(|_| {
+                (self.gave.as_ref()).is_none_or(|g| g.aside == Aside::Stood && !g.load)
+            })
             .map(|(to, ..)| to);
         self.name_way(host, body, names);
         // The bodies at rest that give way to this one: it squeezes past each ([`crate::passing`]).
