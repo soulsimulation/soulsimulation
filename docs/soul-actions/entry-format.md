@@ -652,7 +652,7 @@ The format refuses, by path: a `to` that is no other place, a `brace` on a point
 it is given): an `own` or `its` that is no joint point of a kind the place admits, two named points whose connectors do
 not mate, and a join toward a kind with braces that names no `its`, or an `its` that names no brace.
 `node tools/entry/plan.mjs` writes the library's rows of deck bays (`mars:deck_row_2`, `mars:deck_row_3`) from numbers
-(bays, deck height, stair) and every plan's `looks.shape`: a flat mark on the ground where each standing part's foot
+(bays, deck height, stair), each with its build child, and every plan's `looks.shape`: a flat mark on the ground where each standing part's foot
 goes, and an outline round every place's footprint; `--check` says whether the files are as it writes them.
 
 A point or slot more than 100 mm outside the bounds is refused (a handle may stand proud of the box); a `stand` point
