@@ -6809,7 +6809,7 @@ impl Clock {
     /// its course ended. One no place fits rides on with its seat and is tried again half a minute on; one walkers would go
     /// round is left on the seat (its put needs the walkers' maps made again, off the clock), and asked again only as
     /// often. Each put is written as it is chosen, so the next thing's place is chosen clear of it. Where the seat stands
-    /// is judged by the clock, as the leave that left it there was (#9166), not at a tick the world owes.
+    /// is read by the clock, never at the start of a tick the world owes (#9166).
     fn left_put(&mut self, now: Micros) {
         use replica::schedule::{F_COURSE, course::Course};
         // After a restart: every thing on a course that is one of its parent's seats' own.
@@ -6819,8 +6819,10 @@ impl Clock {
         {
             return;
         }
-        let riding = self.aboard.clone().unwrap_or_default();
+        // #9166: where a seat stands is judged by the clock, as the leave that left the thing on it is (#9016): a tick a
+        // restarted world still owes starts where the ride has been, and would put the thing down at a stop it has left.
         let clock = self.opened(now);
+        let riding = self.aboard.clone().unwrap_or_default();
         let mut done = Vec::new();
         let mut waits = Vec::new();
         for (thing, (ride, slot, wait)) in riding {
@@ -6937,7 +6939,8 @@ impl Clock {
             let planned = match (self.engine.as_mut(), self.bodies.as_mut()) {
                 (Some(e), Some(b)) => {
                     let who = buildsafe::moving(b);
-                    let mut keep = crate::setdown::stood(tree, &self.boot, &who, &b.classes(), now);
+                    let mut keep =
+                        crate::setdown::stood(tree, &self.boot, &who, &b.classes(), clock);
                     // The stand point itself, kept free for the riders who are stood there.
                     if let Ok(x) = sim::ground::scene::xform_to(
                         tree,
