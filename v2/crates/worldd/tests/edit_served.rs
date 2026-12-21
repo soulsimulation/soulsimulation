@@ -4116,6 +4116,8 @@ mod asked_places;
 mod body_family;
 #[path = "edit_served/closed_followed.rs"]
 mod closed_followed;
+#[path = "edit_served/closed_links.rs"]
+mod closed_links;
 #[path = "edit_served/closed_public.rs"]
 mod closed_public;
 #[path = "edit_served/creator_timed.rs"]
