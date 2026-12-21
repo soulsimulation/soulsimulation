@@ -158,8 +158,8 @@ a="return Err(crate::structure::part_stood_on(tree, thing, on, false));"
 assert s.count(a)==1
 open(p,'w').write(s.replace(a,"let _ = on;"))
 P
-  for k in as-is within; do
-    if [ $k = within ]; then (cd .. && git apply held-within.diff); fi
+  for k in near near-within; do
+    if [ $k = near-within ]; then (cd .. && git apply held-within.diff); fi
     rm -f /tmp/held.log; echo "== $k"
     cargo test -p worldd --locked --test edit_served -- probe_sheet --nocapture 2>&1 | grep -aE "$F" -A6 || true
     echo "== $k: the last body's ticks"; grep -c . /tmp/held.log || true; tail -140 /tmp/held.log || true

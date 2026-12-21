@@ -1354,6 +1354,17 @@ fn near(
                 continue;
             }
         }
+        // TRIAL: a body already under the load is not hemmed in by the points all round it.
+        if c.outline.is_some_and(|(ring, _)| {
+            let side = |i: usize| {
+                let (a, b) = (ring[i], ring[(i + 1) % 4]);
+                i128::from(b[0] - a[0]) * i128::from(p[1] - a[1])
+                    - i128::from(b[1] - a[1]) * i128::from(p[0] - a[0])
+            };
+            (0..4).all(|i| side(i) >= 0) || (0..4).all(|i| side(i) <= 0)
+        }) {
+            continue;
+        }
         for q in &c.points {
             if i128::from(q.x - p[0]).pow(2) + i128::from(q.z - p[1]).pow(2) <= r {
                 out.push(Near {
