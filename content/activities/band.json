@@ -8,7 +8,7 @@
     "tune": { "n": 28, "type": "enum", "values": ["none", "waltz", "harbour_lights", "low_tide", "night_train", "paper_lanterns", "open_window"], "default": "none", "audience": { "rule": "everyone" } },
     "playing": { "n": 29, "type": "bool", "default": false, "audience": { "rule": "everyone" } }
   },
-  "geometry": { "bounds_mm": [1000, 1250, 1300], "solids_mm": [[0, 0, 250, 200, 0, 0, 1250]] },
+  "geometry": { "bounds_mm": [1000, 1250, 1300], "solids_mm": [[0, 0, 250, 450, 0, 0, 1250]] },
   "roles": {
     "leader": { "need": "replaceable", "leads": ["player", "seated_player", "listener"], "most": 1,
       "places": { "in": "this", "slots": { "at_the_stand": { "at_mm": [0, 0, -500], "stand": "behind_the_stand", "yaw_mdeg": 0 } } },
