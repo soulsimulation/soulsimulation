@@ -181,6 +181,18 @@ fn a_build_stopped_on_its_approach_says_why() {
     waits("member-wait-approach", Some((Blocker::Approach, nowhere)));
 }
 
+/// #8143: a body that is no member stands over the loose part the build would take, where that part rises. The part is
+/// not taken up to hang there: the build says within 10 s whose body it is, and takes the part when it has walked off.
+#[test]
+fn a_part_a_body_stands_over_is_waited_for_by_name() {
+    let nowhere = Way {
+        from: Vec3::ZERO,
+        to: Vec3::ZERO,
+        other: Vec3::ZERO,
+    };
+    waits("member-wait-pickup", Some((Blocker::Pickup, nowhere)));
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Blocker {
     Thing,
@@ -188,6 +200,8 @@ pub(super) enum Blocker {
     Fixed,
     Body,
     Approach,
+    /// A body over the loose part.
+    Pickup,
 }
 
 /// Where the carrier who walks the part in walked, in the same build with nothing in the way: from where it stood as
@@ -394,7 +408,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         }
         way.beside(match b {
             Blocker::Thing | Blocker::Fixed => 750_000,
-            Blocker::Body | Blocker::Approach => 520_000,
+            Blocker::Body | Blocker::Approach | Blocker::Pickup => 520_000,
         })
     });
     eprintln!("{tag}: {blocked_by:?} beside {beside:?}");
@@ -476,6 +490,8 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         (Some(Blocker::Body), Some(at)) => at,
         // Where the crew's second carrier would come to stand with the part lifted.
         (Some(Blocker::Approach), _) => point(1_020_000, -850_000),
+        // Its feet 150 mm off the part's long axis.
+        (Some(Blocker::Pickup), _) => point(*dx * 1000, 1_328_000),
         // Clear of the crew's way, and near enough to come under the held part before the ten seconds are up.
         _ if refused && shade => point(5_500_000, 0),
         _ if refused => point(2_400_000, 2_600_000),
@@ -518,6 +534,39 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         }
     };
     assert_eq!(looked(served_copy(&w).0.tree()), None);
+
+    if blocker == Some(Blocker::Pickup) {
+        let rests = || where_is(&w, stock).0 == Some(w.ground);
+        let from = world_tick(&w);
+        let said = loop {
+            let said = said_on(&w, parent);
+            if let Some(said) = said.clone().filter(|s| s.name == "member.part-blocked") {
+                break said;
+            }
+            assert!(
+                world_since(&w, from) < Duration::from_secs(10),
+                "{tag}: said within 10 s: {said:?}, the part at rest: {}",
+                rests()
+            );
+            pass(&w, Duration::from_millis(250));
+        };
+        let show = replica::world_model::show;
+        let words = format!(
+            "{} stands where {} would be lifted from",
+            show(stranger),
+            show(stock)
+        );
+        assert!(said.words.starts_with(&words), "{tag}: {said:?}");
+        for _ in 0..40 {
+            pass(&w, Duration::from_millis(250));
+            assert!(rests(), "{tag}: not taken up under the body");
+            assert_eq!(said_on(&w, parent).as_ref(), Some(&said), "{tag}");
+        }
+        assert_eq!(body_at(&w, stranger), stood, "{tag}: the body is not moved");
+        stranger_hand.walk_to(w.ground, point(-10_000_000, -2_000_000));
+        seated_in(&w, parent, stock, (site, target), tag);
+        return blocked_by.expect("a blocked build").1;
+    }
 
     let mut feet = bodies.map(|id| body_at(&w, id));
     let mut fit_from: Option<[Vec3; 4]> = None;
@@ -1241,6 +1290,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 );
                 away = true;
             }
+            Blocker::Pickup => unreachable!("judged before the part is lifted"),
             Blocker::Approach => {
                 assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
                 assert_eq!(wait.name, "member.crew-settling", "{wait:?}");
@@ -1390,6 +1440,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             assert!(away && fitted, "{said:?}");
             assert_eq!(in_slot(live.tree(), site, target), Some(stock));
         }
+        Blocker::Pickup => unreachable!("judged before the part is lifted"),
         Blocker::Approach => {
             assert!(!fitted);
             assert!(
