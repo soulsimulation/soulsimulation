@@ -2,7 +2,7 @@
 //! The search for another place to set a part in from is shared by all crews in the world, a bounded number of places a
 //! tick (#9186); this is what that costs a tick, how long each crew waits for its answer, and what the build beside
 //! them loses. The plan is an argument that is no rack.
-use super::member_bay::{field, number, pinned, place, slot_kind, staging};
+use super::member_bay::{field, number, pinned, place, place_from, slot_kind, staging};
 use super::member_unloaded::flat;
 use super::*;
 use replica::effects::read_id;
@@ -22,7 +22,7 @@ struct Figures {
     health: J,
 }
 
-/// A served world with one build of `plan` that four Souls join, and `crews` more whose rail has a post through its
+/// A served world with one build of `plan` that four Souls join, and `crews` more whose joist has a post through its
 /// place, each joined by two.
 fn world(tag: &str, crews: usize) -> Figures {
     let d = scratch(tag);
@@ -33,7 +33,6 @@ fn world(tag: &str, crews: usize) -> Figures {
         "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
     );
     let slots = plan.get("slots").unwrap().obj().unwrap();
-    let rail = number(slots, "rail_l");
     let entries = d.join("entries");
     std::fs::create_dir(&entries).unwrap();
     for group in ["construction", "carpentry"] {
@@ -83,22 +82,25 @@ fn world(tag: &str, crews: usize) -> Figures {
         at.orientation = Quat::from_yaw_mdeg(yaw).unwrap();
         ops.push(op);
     }
-    // The others, two rows of them 14 m off and more: every place their first rail rests on is filled, a post stands
-    // through its own, and it lies 6 m to the side.
+    let ids = place(&w, &socket, author, &ops);
+    // The others, two rows of them 14 m off and more: a deck each, its first joist's place open with a post through it
+    // and every place that joist rests on or could go to instead filled. The joist lies 7 m to the side.
+    let deck = pinned(
+        &kinds.join("construction/deck_single.json"),
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    );
+    let parts = deck.get("slots").unwrap().obj().unwrap();
+    let open = &parts[number(parts, "joist_1_1") as usize - 1].1;
+    let mm = |k: usize| int_of(&open.get("at_mm").unwrap().arr().unwrap()[k]).unwrap();
+    let (jx, jz) = (mm(0), mm(2));
+    let mut others: Vec<(Id, Id)> = Vec::new();
     let sites: Vec<(i64, i64)> = (0..crews as i64)
         .map(|k| ((k % 5 - 2) * 14_000, -14_000 - k / 5 * 12_000))
         .collect();
-    let mut named = Vec::new();
-    for &(dx, dz) in &sites {
-        let site = ops.len() as u64 + 1;
-        let mut op = ground(field(&plan, "kind"), dx, dz);
-        let Op::Place { name, .. } = &mut op else {
-            unreachable!()
-        };
-        *name = site;
-        ops.push(op);
-        for (i, (label, slot)) in slots.iter().enumerate() {
-            if label == "rail_l" || label == "cloth" {
+    for (n, &(dx, dz)) in sites.iter().enumerate() {
+        let mut ops = vec![ground(field(&deck, "kind"), dx, dz)];
+        for (i, (label, slot)) in parts.iter().enumerate() {
+            if label == "joist_1_1" || (i >= 6 && slot_kind(slot) != slot_kind(open)) {
                 continue;
             }
             let mut op = ground(slot_kind(slot), 0, 0);
@@ -109,27 +111,27 @@ fn world(tag: &str, crews: usize) -> Figures {
                 unreachable!()
             };
             *name = ops.len() as u64 + 1;
-            *parent = Ref::New(site);
+            *parent = Ref::New(1);
             at.slot = Some(i as u64 + 1);
             at.position = Vec3::ZERO;
             at.support = Support::Slot;
             ops.push(op);
         }
-        let stock = ops.len() as u64 + 1;
-        for (kind, off) in [
-            (slot_kind(&slots[rail as usize - 1].1), -6_850),
-            ("yard:post", -850),
+        let joist = ops.len() as u64 + 1;
+        for (kind, x, z) in [
+            (slot_kind(open), dx + jx - 7_000, dz + jz),
+            ("yard:post", dx + jx, dz + jz),
         ] {
-            let mut op = ground(kind, dx + off, dz);
+            let mut op = ground(kind, x, z);
             let Op::Place { name, .. } = &mut op else {
                 unreachable!()
             };
             *name = ops.len() as u64 + 1;
             ops.push(op);
         }
-        named.push((site, stock));
+        let ids = place_from(&w, &socket, author, 100 + 20 * n as u64, &ops);
+        others.push((ids[&1], ids[&joist]));
     }
-    let ids = place(&w, &socket, author, &ops);
 
     // Everybody walks to where they start: four beside the going build, one out of the way who proposes, two at each
     // other rail.
@@ -141,7 +143,10 @@ fn world(tag: &str, crews: usize) -> Figures {
         at(-10_000, -4_000),
     ];
     for &(dx, dz) in &sites {
-        starts.extend([at(dx - 8_000, dz - 1_500), at(dx - 8_000, dz + 1_500)]);
+        starts.extend([
+            at(dx + jx - 9_000, dz - 1_500),
+            at(dx + jx - 9_000, dz + 1_500),
+        ]);
     }
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     for (hand, to) in hands.iter_mut().zip(&starts) {
@@ -158,7 +163,7 @@ fn world(tag: &str, crews: usize) -> Figures {
         created_by(&w, &got.entries, "mars:carry_activity@")
     };
     let going = propose(ids[&1]);
-    let builds: Vec<Id> = named.iter().map(|(site, _)| propose(ids[site])).collect();
+    let builds: Vec<Id> = others.iter().map(|(site, _)| propose(*site)).collect();
     let mut join = |k: usize, build: Id| {
         hands[k].send("activity:join", build, BTreeMap::new());
         let got = socket_end(&mut hands[k].s);
@@ -192,7 +197,7 @@ fn world(tag: &str, crews: usize) -> Figures {
                             let phase =
                                 matches!(&f[&3], Value::Text(t) if t.as_str() == "souls:lifted");
                             if let (true, Some(n)) =
-                                (phase, named.iter().position(|(_, s)| ids[s] == load))
+                                (phase, others.iter().position(|(_, s)| *s == load))
                             {
                                 lifted[n].get_or_insert(tick);
                             }
