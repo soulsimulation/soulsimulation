@@ -3958,6 +3958,18 @@ fn guide(carry: &Carry, center: Vec3, turn: Quat) -> R<(Vec3, Quat)> {
     Ok((at, sim::activity::carry::yaw_toward([axis.x, axis.z])?))
 }
 
+pub(super) fn trace9278(what: String) {
+    use std::io::Write as _;
+    let p = std::env::temp_dir().join("l15b-trace.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(p)
+    {
+        let _ = writeln!(f, "{what}");
+    }
+}
+
 impl Engine {
     pub(super) fn member_recovery_word(
         &self,
@@ -4591,6 +4603,17 @@ impl Engine {
             else {
                 return Err(r);
             };
+            trace9278(format!(
+                "{} {} : {} | {}",
+                now / 1000,
+                match hint.approach {
+                    crate::assembly::Approach::Straight(p) => format!("straight {p:?}"),
+                    crate::assembly::Approach::Feed(p, q) => format!("feed {p:?} {q:?}"),
+                    _ => "passage".into(),
+                },
+                r.name,
+                r.detail
+            ));
             let (at, face) = match hint.approach {
                 crate::assembly::Approach::Passage(w) => {
                     return Ok(Some(ApproachWalk::Passage(w, r)));
@@ -4626,6 +4649,14 @@ impl Engine {
                     let along = front.minus(back).map_err(|_| invalid_station())?;
                     let face = sim::activity::carry::yaw_toward([along.x, along.z])?;
                     let aside = Vec3::new(x, front.y, z);
+                    trace9278(format!(
+                        "{} ASIDE {:?} back {:?} to {:?}, meant for {:?}",
+                        now / 1000,
+                        front,
+                        back,
+                        aside,
+                        point
+                    ));
                     return Ok(Some(ApproachWalk::Lead(m, ground, aside, face)));
                 }
                 match by {
@@ -4640,6 +4671,14 @@ impl Engine {
             }
             _ => {}
         }
+        trace9278(format!(
+            "{} lead {:?} back {:?} to {:?} face {:?}",
+            now / 1000,
+            front,
+            back,
+            point,
+            face
+        ));
         check_delta(front, point)?;
         let params = BTreeMap::from([(CREW_WALK, crew.to_value())]);
         if let Some(r) = self.bound(tree, m.body, "carry:walk", Some(ground), &params) {

@@ -7398,6 +7398,7 @@ impl Engine {
                 }
                 if let Some(Held { said, way }) = stop {
                     eprintln!("worldd: the carry {} stopped: {said}", show(activity));
+                    steps::trace9278(format!("{} STOPPED {said}", now / 1000));
                     blocked.push((activity, said, way));
                 }
             }
