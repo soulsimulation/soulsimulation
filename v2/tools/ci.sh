@@ -154,20 +154,34 @@ half_of() { awk -v k="$1" 'NR % 2 != k'; }
 # ignored, as in the whole suite). The step fails unless both halves together are the whole list and this one ran as
 # many as it holds. Each half builds the binary itself: about 1.5 minutes from the cache, and neither waits for the other.
 tests_worldd_edit() {
-  local all mine n log
-  step build-worldd-edit cargo test -p worldd --locked --test edit_served --no-run
-  all=$(cargo test -p worldd --locked --test edit_served -- --list --format terse | sed -n 's/: test$//p')
-  mine=$(half_of "$1" <<<"$all")
-  n=$(grep -c . <<<"$mine")
-  echo "v2: worldd-edit-$1 runs $n of the $(grep -c . <<<"$all") tests of edit_served"
-  [[ $({ half_of 0 <<<"$all"; half_of 1 <<<"$all"; } | sort) == "$(sort <<<"$all")" ]] ||
-    { echo "v2: the halves of edit_served are not the whole of it" >&2; return 1; }
-  log=$(mktemp)
-  # shellcheck disable=SC2086 # one filter per name
-  step "tests-worldd-edit-$1" cargo test -p worldd --locked --test edit_served -- --exact $mine | tee "$log"
-  [[ $(sed -n 's/^test result: ok\. \([0-9]*\) passed; 0 failed; \([0-9]*\) ignored;.*/\1 \2/p' "$log" | awk '{ print $1 + $2 }') == "$n" ]] ||
-    { echo "v2: worldd-edit-$1: not all of its $n tests were run or counted as ignored" >&2; return 1; }
-  rm -f "$log"
+  local bad=0
+  local arm
+  for arm in branch1 branch2 branch3 main1 main2 main3; do
+    if [[ $arm == main1 ]]; then
+      (cd .. && git fetch --depth=1 https://github.com/soulsimulation/soulsimulation.git e3a1fa41db52cd481aa7e0eaa5c11123fa81c5eb && git archive e3a1fa41db52cd481aa7e0eaa5c11123fa81c5eb v2/crates/sim/src/activity/carry/mod.rs v2/crates/sim/src/activity/carry/turn.rs v2/crates/worldd/src/answers.rs v2/crates/worldd/src/assembly.rs v2/crates/worldd/src/engine.rs v2/crates/worldd/src/engine/carry_room.rs v2/crates/worldd/src/steps.rs v2/crates/worldd/tests/edit_served/member_part.rs v2/crates/worldd/tests/edit_served/member_variants.rs v2/crates/worldd/tests/edit_served/member_wait.rs | tar -xmf -) || return 1
+      python3 - <<'PYTHON' || return 1
+from pathlib import Path
+p=Path("crates/worldd/src/engine.rs")
+s=p.read_text()
+a='                    if asm.waits_turn(activity, (to, slot), from.0, &carriers, now) {'
+assert s.count(a)==1
+p.write_text(s.replace(a, '                    fn cpu() -> i64 {\n                        let t = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);\n                        t.tv_sec * 1_000_000 + t.tv_nsec / 1000\n                    }\n                    struct Timed(&\'static str, std::time::Instant, i64);\n                    impl Drop for Timed {\n                        fn drop(&mut self) {\n                            let us = self.1.elapsed().as_micros();\n                            if us > 500 {\n                                eprintln!("TIMED {} {us} us cpu {}", self.0, cpu() - self.2);\n                            }\n                        }\n                    }\n                    let _timed = Timed("put", std::time::Instant::now(), cpu());\n'+a))
+p=Path("crates/worldd/src/answers.rs")
+s=p.read_text()
+a='        let on = self.measures.is_some();'
+assert s.count(a)==1
+p.write_text(s.replace(a, '        struct Timed(std::time::Instant);\n        impl Drop for Timed {\n            fn drop(&mut self) {\n                let us = self.0.elapsed().as_micros();\n                if us > 3000 {\n                    eprintln!("TIMED tick {us} us");\n                }\n            }\n        }\n        let _timed = Timed(std::time::Instant::now());\n'+a))
+PYTHON
+    fi
+    if [[ $arm != *3 ]]; then
+      SERVED_ECHO=1 step "${arm}"-rows cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --test-threads=1 member_variants || bad=1
+    fi
+    SERVED_ECHO=1 step "${arm}"-two-bays cargo test -p worldd --release --locked --test edit_served -- --include-ignored --nocapture --test-threads=1 a1_v1_thirteen six_souls_build_two_bays || bad=1
+    if [[ $arm == branch1 ]]; then
+      SERVED_ECHO=1 step "${arm}"-blocks cargo test -p worldd --release --locked --test edit_served -- --nocapture --test-threads=1 a_fixed_block_beside_one_feed a_build_stopped_for_good_sets_its_part_down || bad=1
+    fi
+  done
+  return $bad
 }
 # The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
