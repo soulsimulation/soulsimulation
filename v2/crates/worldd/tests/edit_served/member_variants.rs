@@ -60,8 +60,6 @@ struct Variant {
     change: bool,
     /// A Soul that never joins stands where a carrier must. It moves off once the world has said for 15 s why it waits.
     bystander: bool,
-    /// The open issue this variant fails for, 0 with none: its row names it, and the test fails all the same.
-    known: u32,
 }
 
 const PLAIN: Variant = Variant {
@@ -72,7 +70,6 @@ const PLAIN: Variant = Variant {
     far: false,
     change: false,
     bystander: false,
-    known: 0,
 };
 
 #[test]
@@ -155,7 +152,6 @@ fn variant_shade_from_stock_laid_out_from_the_plan() {
     let v = Variant {
         plan: SHADE,
         stock: Stock::FromPlan,
-        known: 9172,
         ..PLAIN
     };
     run("the shade, stock from the plan", "vl", v);
@@ -177,7 +173,6 @@ struct Row {
     from: i64,
     now: i64,
     faults: Vec<String>,
-    known: u32,
 }
 
 impl Drop for Row {
@@ -202,12 +197,10 @@ impl Drop for Row {
             if self.faults.is_empty() {
                 "pass".into()
             } else {
-                let known = match self.known {
-                    0 => String::new(),
-                    issue => format!(" (known, #{issue})"),
-                };
-                let faults = self.faults.join("; ").replace(['|', '\n'], " ");
-                format!("FAIL{known}: {faults}")
+                format!(
+                    "FAIL: {}",
+                    self.faults.join("; ").replace(['|', '\n'], " ")
+                )
             }
         );
         eprintln!("{line}");
@@ -350,7 +343,6 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         from: 0,
         now: 0,
         faults: Vec::new(),
-        known: v.known,
     };
     let entries = d.join("entries");
     std::fs::create_dir(&entries).unwrap();

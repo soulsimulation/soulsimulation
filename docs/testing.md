@@ -357,7 +357,8 @@ them did not run (#8759). A test over about 5 minutes is
 on a leg of its own, `v2-worldd-nightly`, which only those runs have): the joined build of a bay
 in seven variants and the shade (`edit_served/member_variants.rs`, #6503), each of which writes a row (places, joints,
 leaves, longest stop with no reason published, ticks with a body over loose stock) to the run's summary and, on a red
-run, to the "Nightly battery" comment. No test
+run, to the "Nightly battery" comment. An edit_served test marked `#[ignore = "gap: #n"]` fails for that open issue and
+does not run; it has a row there too, NOT PROVED with the issue's number, so a green leg is not every build proved. No test
 only reports: a leg that runs a test fails with it, and a red full run comments on the "Nightly battery" issue, naming each
 job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Ten more legs only those runs have, `v2-facts-sim-0` and `-1`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
 each every second or seventh chosen test) and `v2-facts-tools` (the tools' crates' facts tests, #7648), so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;
