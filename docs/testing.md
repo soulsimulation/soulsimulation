@@ -110,8 +110,9 @@ The bars live in `v2/crates/worldd/tests/acts/crowd_gate.rs`; one changes only w
 Every night (`v2-crowd-gate`, a leg of its own) it runs three seeds; the table is in the run's summary and the report is
 the run's artifact `crowd-gate-<run>`. The leg does not fail for a bar that main misses already: it lists it as missed.
 It fails when the run did not finish, a scene or a bar is missing, the world had a fault, or a figure is over its limit in
-`v2/tools/bench/crowd-gate/limits.json` (`check.mjs`). A limit is the worst of several groups of three seeds on one
-commit of main: the run is deterministic, but any change to the walk sends every body another way, as another seed does.
+`v2/tools/bench/crowd-gate/limits.json` (`check.mjs`). A limit is what the three worst of many recorded seeds
+give together on one commit of main: the run is deterministic, but any change to the walk sends every body another way,
+as another seed does.
 A change that makes a figure better records new limits in the same pull request (`check.mjs --record`). Every bar is
 read in world time from the log, so the machine's speed moves none of them; the tick's wall time (`tick p99`) does
 depend on the machine, and nothing judges it.

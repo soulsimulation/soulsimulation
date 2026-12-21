@@ -14,7 +14,8 @@
 // `--record`: the reports are of one commit over different seeds, the nightly's own seeds first. The run is
 // deterministic, so the same commit gives the same figures to the last digit and needs no margin; but a change to the
 // engine that does no harm still sends every body another way, which is what another seed does. So a figure's limit is
-// the worst of the recorded reports, and its margin is what seeds alone move it by.
+// what the worst seeds of all those recorded give together, as many as a night runs: a night over it is worse than
+// any choice of seeds could make the recorded commit.
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -23,6 +24,9 @@ export const BARS = [1, 2, 3, 4, 5, 6, 7, 8];
 /** Short names for the row's head; the report holds each bar's full text. */
 const NAMES = ['no answer', 'stall s', 'stuck %', 'rest < 540 mm', 'walk < 300 mm', 'way p99 / max', 'off ground', 'same digest'];
 
+/** How a night's figure comes from its seeds': counts add up, a share is the mean, the rest is the worst seed's. */
+const OVER_SEEDS = { 1: 'sum', 2: 'worst', 3: 'mean', 4: 'sum', 5: 'sum', 6: 'worst', 7: 'sum', 8: 'sum' };
+
 const round = (n) => Math.round(n * 100) / 100;
 const figures = (bar) => bar.figures.map(round);
 
@@ -30,15 +34,20 @@ const figures = (bar) => bar.figures.map(round);
 export function record(reports, commit) {
   const scenes = {};
   for (const s of reports[0].scenes) {
-    const same = reports.map((r) => r.scenes.find((x) => x.scene === s.scene));
+    const each = reports.flatMap((r) => r.scenes.find((x) => x.scene === s.scene).by_seed);
+    if (new Set(each.map((e) => e.seed)).size !== each.length) throw new Error(`${s.scene}: a seed is in two reports`);
     const bars = {};
     for (const b of s.bars) {
-      const all = same.map((x) => figures(x.bars.find((y) => y.bar === b.bar)));
-      bars[b.bar] = { main: all[0], limit: all[0].map((_, i) => Math.max(...all.map((f) => f[i]))) };
+      const main = figures(b);
+      bars[b.bar] = { main, limit: main.map((_, i) => {
+        const worst = each.map((e) => e.figures[b.bar - 1][i]).sort((x, y) => y - x).slice(0, s.seeds);
+        const sum = worst.reduce((x, y) => x + y, 0), how = OVER_SEEDS[b.bar];
+        return round(how === 'sum' ? sum : how === 'mean' ? sum / worst.length : worst[0]);
+      }) };
     }
-    scenes[s.scene] = { seeds: s.seeds, bars };
+    scenes[s.scene] = { seeds: s.seeds, recorded: each.length, bars };
   }
-  return { format: FORMAT, commit, reports: reports.length, scenes };
+  return { format: FORMAT, commit, scenes };
 }
 
 /** What a report says against the limits: `faults` (each fails the leg), `missed` (bars not met, over a limit or not)

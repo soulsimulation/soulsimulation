@@ -10,21 +10,27 @@ import { BARS, check, page, record } from './check.mjs';
 
 const here = (f) => fileURLToPath(new URL(f, import.meta.url));
 const SCENES = ['mingle-24', 'event-60', 'indoors-12', 'gather-50'];
-/** A report whose every figure is `n`, bars 4 and 5 missed. */
-const report = (n) => ({ format: 'souls-crowd-gate/1', verdict: 'FAIL', scenes: SCENES.map((scene) => ({
+/** A report whose every figure is `n`, bars 4 and 5 missed; its three seeds from `from`, each figure `each`. */
+const report = (n, from = 0, each = 1) => ({ format: 'souls-crowd-gate/1', verdict: 'FAIL', scenes: SCENES.map((scene) => ({
   scene, seeds: 3, faults: 0, panicked: 0,
+  by_seed: [0, 1, 2].map((k) => ({ seed: from + k, figures: BARS.map((bar) => (bar === 6 ? [each + k, each + k + 1] : [each + k])) })),
   bars: BARS.map((bar) => ({ bar, what: `what ${bar}`, measured: `${n}`, figures: bar === 6 ? [n, n + 1] : [n], limit: '0', pass: bar !== 4 && bar !== 5, fails: [] })),
 })) });
-const limits = record([report(3), report(5), report(4)], 'a'.repeat(40));
+/** Seeds of 1 to 3 and of 2 to 4: the three worst are 4, 3 and 3. */
+const limits = record([report(3), report(5, 3, 2)], 'a'.repeat(40));
 const bar = (r, scene, n) => r.scenes.find((s) => s.scene === scene).bars.find((b) => b.bar === n);
 
-test('the limit is the worst of the recorded reports, main the first', () => {
-  assert.deepEqual(limits.scenes['event-60'].bars[5], { main: [3], limit: [5] });
-  assert.deepEqual(limits.scenes['event-60'].bars[6], { main: [3, 4], limit: [5, 6] });
+test('a limit is what the worst seeds of all give together, as many as a night runs; main is the first report', () => {
+  const { seeds, recorded, bars } = limits.scenes['event-60'];
+  assert.deepEqual([seeds, recorded], [3, 6]);
+  assert.deepEqual(bars[5], { main: [3], limit: [10] }, 'a count adds up');
+  assert.deepEqual(bars[3], { main: [3], limit: [3.33] }, 'a share is the mean');
+  assert.deepEqual([bars[2], bars[6]], [{ main: [3], limit: [4] }, { main: [3, 4], limit: [4, 5] }], 'a longest stall and a way are the worst seed\'s');
+  assert.throws(() => record([report(3), report(3)], 'a'), /a seed is in two reports/);
 });
 
 test('a run within the limits passes, and its missed bars are listed as missed', () => {
-  const r = check(report(5), limits);
+  const r = check(report(3), limits);
   assert.deepEqual(r.faults, []);
   assert.equal(r.missed.length, 8);
   assert.match(page(r, { commit: 'b'.repeat(40) }), /Bars not met: 8/);
@@ -34,8 +40,8 @@ test('a run within the limits passes, and its missed bars are listed as missed',
 
 test('one figure over its limit, a bar met or not, is a fault that names the scene and the bar', () => {
   for (const n of [2, 5, 6]) {
-    const r = report(5);
-    bar(r, 'gather-50', n).figures[n === 6 ? 1 : 0] = 6.5;
+    const r = report(3);
+    bar(r, 'gather-50', n).figures[n === 6 ? 1 : 0] = 10.5;
     const { faults } = check(r, limits);
     assert.equal(faults.length, 1);
     assert.match(faults[0], new RegExp(`^gather-50 bar ${n} .*over the limit`));
@@ -66,7 +72,7 @@ test('the command: exit 0 and no `not ok` within the limits; exit 1 and a `not o
     const good = run('good.json', report(3));
     assert.equal(good.status, 0, good.stderr);
     assert.doesNotMatch(good.stdout, /^not ok/m);
-    const bad = run('bad.json', report(9));
+    const bad = run('bad.json', report(11));
     assert.equal(bad.status, 1);
     assert.match(bad.stdout, /^not ok 1 - crowd-gate mingle-24 bar 1/m);
     const none = run('none.json', null);

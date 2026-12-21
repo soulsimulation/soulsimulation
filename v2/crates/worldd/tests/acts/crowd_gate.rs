@@ -2308,8 +2308,17 @@ fn crowd_gate() {
                 )
             })
             .collect();
+        // Each seed's figures alone, bar 1 first: what a seed moves them by (`check.mjs --record`).
+        let by_seed: Vec<String> = runs
+            .iter()
+            .map(|m| {
+                let own = judge(scene, std::slice::from_ref(m), &[]);
+                let figures: Vec<&Vec<f64>> = own.iter().map(|l| &l.figures).collect();
+                format!("{{\"seed\": {}, \"figures\": {figures:?}}}", m.seed)
+            })
+            .collect();
         json_scenes.push(format!(
-            "{{\"scene\": {}, \"seeds\": {}, \"faults\": {}, \"panicked\": {}, \"bars\": [{}], \"reported\": {}, \"overlaps\": [{}]}}",
+            "{{\"scene\": {}, \"seeds\": {}, \"faults\": {}, \"panicked\": {}, \"bars\": [{}], \"reported\": {}, \"overlaps\": [{}], \"by_seed\": [{}]}}",
             json_str(scene),
             runs.len(),
             runs.iter().map(|m| m.faults).sum::<u64>(),
@@ -2319,7 +2328,8 @@ fn crowd_gate() {
             near.iter()
                 .map(|l| json_str(l))
                 .collect::<Vec<_>>()
-                .join(", ")
+                .join(", "),
+            by_seed.join(", ")
         ));
     }
     let verdict = if all_pass { "PASS" } else { "FAIL" };
