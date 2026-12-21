@@ -1541,6 +1541,7 @@ fn under_held(tag: &str, worn: [Option<&str>; 2], tall: [i64; 2]) {
         assert_eq!(back.kind, 2, "{name}: not under it again: {back:?}");
         let radius = replica::kinds::sizes::Size::Standard.radius_mm();
         assert!(-dz >= wide / 2 + radius, "{name}: {dz} mm from its middle");
+        y.walk(&[(2, (x, z - 2_500))], "Soul 3 clear of the put");
         let down = y.ground_at(x, z);
         y.ok(0, "part:put", pair, down, "put down");
         y.leave(0, pair);
