@@ -131,9 +131,10 @@ async function pair(seat, { world, page }) {
 export async function startEden({ dir, n = 8, dress = true, named = null, log }) {
   const record = (row) => appendFileSync(join(dir, 'commands.jsonl'), JSON.stringify(row) + '\n');
   const served = join(dir, 'served');
-  await exec(process.execPath, [join(REPO_ROOT, 'v2/client/pin.mjs'), 'served', '--out', served], { cwd: REPO_ROOT, maxBuffer: 16_000_000 });
+  const { startOldPage, releaseBin, pinnedClient } = await import('../arena/new-engine/old-page.mjs');
+  await pinnedClient(served);   // the pinned release, or the one SOUL_CLIENT_RELEASE names
   const release = JSON.parse(readFileSync(join(served, 'soul-client.json'), 'utf8'));
-  log(`client: the pinned release ${release.version ?? JSON.stringify(release).slice(0, 80)}`);
+  log(`client: ${process.env.SOUL_CLIENT_RELEASE ? 'a built' : 'the pinned'} release ${release.version ?? JSON.stringify(release).slice(0, 80)}`);
   // Undressed seats wear the default body, so the world gets no body catalogue: each body class a catalogue brings is
   // one more walk check per creator edit, and on Eden with the presets' three classes a plan's edit took up to 20 s,
   // past the edit's 8 s, so its ops ended `act.timed-out` (#7058)
@@ -142,7 +143,6 @@ export async function startEden({ dir, n = 8, dress = true, named = null, log })
   if (dress) await exec(process.execPath, [join(REPO_ROOT, 'v2/tools/import-body/presets.ts'), '--out', bodies], { cwd: REPO_ROOT, maxBuffer: 64_000_000 });
   const presets = dress ? presetsFor(n, JSON.parse(readFileSync(join(bodies, 'bodies.json'), 'utf8')), named) : [];
   const facts = exportFacts(TEMPLATE, join(dir, 'eden.facts.json'), MAP);
-  const { startOldPage, releaseBin } = await import('../arena/new-engine/old-page.mjs');
   const run = servedRun({ log }), seats = [];  // #8220: every client and the world end with the run, however it ends
   let god = null;
   try {
@@ -150,10 +150,10 @@ export async function startEden({ dir, n = 8, dress = true, named = null, log })
     run.onStop(() => starting.then((w) => w.stop(), () => {}));  // a start that fails has stopped what it started
     const world = await starting;
     // the old page serves a build of this checkout's client tree (0.0.0), and a client follows the version its world
-    // serves: the world serves the pinned release instead, as production does
-    await exec(process.execPath, [join(REPO_ROOT, 'v2/client/pin.mjs'), 'served', '--out', join(dir, 'world', 'client')], { cwd: REPO_ROOT, maxBuffer: 16_000_000 });
+    // serves: the world serves the pinned release (or the built one) instead, as production does
+    await pinnedClient(join(dir, 'world', 'client'));
     const config = await fetch(new URL('v1/config', world.page)).then((r) => r.json());
-    if (config.soulClient?.version !== release.version) throw Error(`the world serves client ${config.soulClient?.version}, not the pinned ${release.version}`);
+    if (config.soulClient?.version !== release.version) throw Error(`the world serves client ${config.soulClient?.version}, not ${release.version}`);
     run.home(join(dir, 'creator/.souls'), () => god?.quit());
     god = await run.starting(pairCreator({ world: world.world, worldDir: join(dir, 'world', 'world'), dir }));
     for (let i = 0; i < 240 && !((await god('describe')).nodes ?? []).length; i++) await sleep(500);
