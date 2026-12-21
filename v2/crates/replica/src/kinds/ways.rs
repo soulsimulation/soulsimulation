@@ -5,10 +5,10 @@
 //! the floor it meets at its height: a deck's). Every length is whole mm in the thing's own frame.
 //!
 //! - **A floor** `{top_mm, size_mm: [x, z], at_mm: [x, z], while_joined}`: a rectangle `size_mm` about `at_mm` (the
-//!   thing's origin when left out) at height `top_mm`. With `while_joined: true` it is ground only while a part
-//!   joined to the thing sits at its height (a frame's standing place, there while a beam braces the frame at that
-//!   level): read by `sim::ground::scene::braced`. A standing place is declared only [`STANDING_HEIGHT_MM`] or more
-//!   above the ground or the thing's floor under it (a body fits under it); a ladder may still reach a lower level.
+//!   thing's origin when left out) at height `top_mm`. With `while_joined: true` it is ground only while a part of the
+//!   same assembly lies under its middle, that part's top at its height: read by `sim::ground::scene::braced`. A
+//!   standing place is declared only [`STANDING_HEIGHT_MM`] or more above the ground or the thing's floor under it (a
+//!   body fits under it); a ladder may still reach a lower level.
 //! - **A stair** `{from_mm: [x, z], to_mm: [x, z], bottom_mm, top_mm, width_mm}`: a flight from its foot to its top.
 //! - **A ladder** `{face, at_mm, bottom_mm, top_mm, width_mm, run_mm}`: a ladder up the thing's `front` (+z) or `back`
 //!   (-z) face, `at_mm` along x (0 when left out), from `run_mm` (600 when left out) out from that face to the face;
