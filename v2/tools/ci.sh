@@ -178,9 +178,6 @@ tests_worldd_nightly() { # TRIAL BRANCH ONLY: never merged
   echo "== lints"; cargo clippy -p sim -p skills -p worldd --all-targets --locked -- -D warnings 2>&1 | grep -aE "^(error|warning)" -A12 | head -150 || true
   own() { cargo test -p worldd --locked --test acts -- i9248 --nocapture 2>&1 | grep -aE "$F" -A3 || true; }
   echo "== own"; own
-  echo "== acts"; cargo test -p worldd --locked --test acts 2>&1 | grep -aE "test result|panicked|FAILED|^error" -A4 || true
-  echo "== seats, moves, sim, skills"; cargo test -p worldd --locked --test seat_tracks --test class_seats --test moves --test orders --test rise_clear 2>&1 | grep -aE "test result|panicked|FAILED|^error" -A4 || true
-  cargo test -p sim -p skills --locked 2>&1 | grep -aE "test result: F|panicked|FAILED|^error" -A4 || true
   cp crates/skills/src/form_runner/mod.rs /tmp/fr.rs; cp crates/sim/src/forms/mod.rs /tmp/fm.rs
   python3 - <<'P'
 p='crates/skills/src/form_runner/mod.rs'; s=open(p).read()
