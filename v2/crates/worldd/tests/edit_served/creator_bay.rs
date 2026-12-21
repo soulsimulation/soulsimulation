@@ -1260,7 +1260,7 @@ fn rows_of(w: &Seeded, body: Id) -> Vec<(Id, Vec3)> {
 /// Exploring #8508 (prints only): ordinary walks round installed low beams.
 #[tokio::test(flavor = "multi_thread")]
 async fn i8508_explore_walks_round_installed_beams() {
-    for (tag, parts) in [("low", 4usize), ("whole", 13)] {
+    for (tag, parts) in [("beams", 6usize), ("whole", 13)] {
         let mut site = Site::serve_souls(&format!("i8508-{tag}"), 1).await;
         let ops: Vec<Op> = BUILT[..parts]
             .iter()
