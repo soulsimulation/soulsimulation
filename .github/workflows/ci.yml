@@ -8,7 +8,7 @@ jobs:
   trial:
     strategy:
       fail-fast: false
-      matrix: { what: [upgrade, pins] }
+      matrix: { what: [upgrade] }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -19,7 +19,8 @@ jobs:
         run: |
           cd v2
           cargo test -q -p worldd --test edit_served --locked --no-run
-          timeout 900 cargo test -q -p worldd --test edit_served --locked -- --nocapture --test-threads=1 r2_a_running_world 2>&1 | cut -c1-3000 | grep -E "R2|panicked|assert|the batch|refused|test result|error" || true
+          export SERVED_ECHO=1
+          timeout 900 cargo test -q -p worldd --test edit_served --locked -- --nocapture --test-threads=1 r2_a_running_world 2>&1 | cut -c1-1500 | grep -E "R2|header|worldd: |kinds added|panicked|assert|the batch|refused|test result|error" || true
       - name: The tests that pin the entries' digests
         if: matrix.what == 'pins'
         run: |

@@ -1344,7 +1344,6 @@ async fn r2_a_running_world_with_old_beams_takes_the_new_entries() {
     supervisor::deploy::swap_entries(&w.dir, true).unwrap();
     let socket = d.join("s2");
     let s = serve_with(&w, &socket, None);
-    println!("R2 start: {}", s.line("header: ", 120));
     s.line("listening ", 120);
     let (url, tokens) = gateway(&socket, &[actor]).await;
     let maker = sign_in(&url, &tokens[0]).await;
