@@ -2318,9 +2318,28 @@ pub fn node_way(
         i128::from(load.half_length) * 2
     };
     let n = i64::try_from((far + swing) / i128::from(SWEEP_STEP) + 1).unwrap_or(i64::MAX);
+    // Equal turns stay equal throughout `between`. For a level load the rotated corners
+    // have zero rise, so keep their offsets and do the same checked additions at each sample.
+    let offsets = if from.1 == to.1 {
+        level_outline(load, (Vec3::ZERO, from.1))?
+    } else {
+        None
+    };
     for k in 0..=n {
         let at = between(from, to, (0, n), k)?;
-        let (q, band) = outline_at(load, at, floor)?;
+        let (q, band) = if let Some(corners) = &offsets {
+            let mut quad = *corners;
+            for v in &mut quad {
+                let p = at.0.plus(Vec3::new(v[0], 0, v[1])).map_err(pose_refusal)?;
+                *v = [p.x, p.z];
+            }
+            let middle = at.0.y + load.above - floor;
+            (quad, [middle - load.half.y, middle + load.half.y])
+        } else {
+            outline_at(load, at, floor)?
+        };
+        #[cfg(test)]
+        assert_eq!((q, band), outline_at(load, at, floor)?);
         if let Some(f) = fixed.hit_but(&q, band, &[]) {
             return refuse(
                 "part.way-blocked",
