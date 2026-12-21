@@ -162,21 +162,18 @@ tests_worldd_nightly() {
   # shellcheck disable=SC2086 # one filter per name
   step tests-worldd-nightly nightly_tests $names
 }
-# The tests named in the arguments, then the rows they wrote: a test that measures appends its row to $NIGHTLY_ROWS,
-# passed or not (member_variants.rs, #6503). It ends as cargo did.
+# The tests named in the arguments. One that measures writes its row to the log as it ends, passed or not
+# (`nightly row: `, member_variants.rs, #6503), under the heading said first here, and nightly-report.mjs puts the rows in
+# a red run's comment, one cut off at its time limit too. The same rows go to the run's summary. It ends as cargo did.
 nightly_tests() {
-  local rc=0
+  local rc=0 head="| build | plan | places | joints | leaves | longest unexplained stop | ticks with a body over loose stock | world time | result |"
+  head+=$'\n'$(sed 's/[^|][^|]*/---/g' <<< "$head")
   NIGHTLY_ROWS=$(mktemp "${TMPDIR:-/tmp}/nightly-rows.XXXXXX"); export NIGHTLY_ROWS
+  sed 's/^/nightly row: /' <<< "$head"
   cargo test -p worldd --locked --test edit_served -- --ignored "$@" || rc=$?
-  nightly_rows "$NIGHTLY_ROWS" "| build | plan | places | joints | leaves | longest unexplained stop | ticks with a body over loose stock | world time | result |"
+  { echo "$head"; sort "$NIGHTLY_ROWS"; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   rm -f "$NIGHTLY_ROWS"
   return "$rc"
-}
-# The rows a run wrote ($1), under their heading ($2): a table in the run's summary, and one `nightly row: ` line each in
-# the log, which nightly-report.mjs puts in a red run's comment. Nothing when no test wrote one.
-nightly_rows() {
-  [[ -s $1 ]] || return 0
-  { echo "$2"; echo "$2" | sed 's/[^|][^|]*/---/g'; sort "$1"; } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}" | sed 's/^/nightly row: /'
 }
 # The served slot exits (#5669, #5695): each test a served world of its own, one at a time, about 14 minutes in all.
 # Daily and manual full runs only, on a leg of its own (worldd-slots): on the worldd leg, after its 30 minutes of tests,

@@ -32,6 +32,8 @@ const SHADE: (&str, &str, usize) = (
 const QUIET_MOST: i64 = 10_000_000 / TICK_US;
 /// A build that fills no place for this long has stopped, ticks (4 minutes). A bound on the test, not a rule of the build.
 const STOPPED: i64 = 240_000_000 / TICK_US;
+/// A run takes no more real time than this: the leg has a limit of its own, and says nothing more once past it.
+const REAL_MOST: Duration = Duration::from_secs(12 * 60);
 /// A leave is answered within this much world time once every place is filled, ticks (1 minute).
 const LEAVE_MOST: i64 = 60_000_000 / TICK_US;
 
@@ -140,8 +142,9 @@ fn variant_shade_from_stock_laid_out_from_the_plan() {
     run("the shade, stock from the plan", "vl", Variant { plan, stock, ..PLAIN });
 }
 
-/// One run's result, written when it goes, a panic among the ways it can: to stderr, and to the file `NIGHTLY_ROWS`
-/// names, which `ci.sh` prints for the run's summary and the nightly report.
+/// One run's result, written when it goes, a panic among the ways it can. In the nightly leg (`NIGHTLY_ROWS` names a
+/// file) it goes straight to the job's log, past the test's captured output, so a leg cut off at its time limit has said
+/// it, and to that file, for the run's summary.
 struct Row {
     name: &'static str,
     plan: String,
@@ -184,6 +187,7 @@ impl Drop for Row {
         );
         eprintln!("{line}");
         if let Some(file) = std::env::var_os("NIGHTLY_ROWS") {
+            let _ = std::io::stderr().write_all(format!("nightly row: {line}\n").as_bytes());
             let mut f = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -497,6 +501,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut stands_by = v.bystander;
     let mut carriers: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
     let mut busy = true;
+    let began = Instant::now();
     while !(placed.len() == n && !busy) {
         let mut tail = Vec::new();
         log.read_to_end(&mut tail).unwrap();
@@ -650,9 +655,15 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             row.quiet = now - got_on;
             row.quiet_at = last.clone();
         }
-        if now - last_place > STOPPED {
+        let stopped = now - last_place > STOPPED;
+        if stopped || began.elapsed() > REAL_MOST {
             row.faults.push(format!(
-                "stopped with {} of {n} places filled, at {last}, waiting on {reason:?}",
+                "{} with {} of {n} places filled, at {last}, waiting on {reason:?}",
+                if stopped {
+                    "stopped"
+                } else {
+                    "out of real time"
+                },
                 placed.len()
             ));
             break;

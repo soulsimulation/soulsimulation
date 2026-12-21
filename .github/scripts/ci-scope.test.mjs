@@ -924,17 +924,18 @@ test('the release bundle check runs on what the release bundle reads or installs
     'the bundle check counts as checking the release scripts');
 });
 
-test('#6503: the nightly worldd leg ends as cargo did, and prints the rows its tests wrote either way', () => {
+test('#6503: the nightly worldd leg ends as cargo did, and gives the rows its tests wrote either way', () => {
   const v2 = fileURLToPath(new URL('../../v2', import.meta.url)), dir = mkdtempSync(join(tmpdir(), 'nightly-leg-'));
-  const pick = ['step', 'tests_worldd_nightly', 'nightly_tests', 'nightly_rows'].map(f => `/^${f}()/,/^}/p`).join(';');
+  const pick = ['step', 'tests_worldd_nightly', 'nightly_tests'].map(f => `/^${f}()/,/^}/p`).join(';');
   const run = code => spawnSync('bash', ['-c', `set -euo pipefail; eval "$(sed -n '${pick}' tools/ci.sh)"
-    cargo() { echo '| a | row |' >> "$NIGHTLY_ROWS"; return ${code}; }
-    tests_worldd_nightly`], { cwd: v2, encoding: 'utf8', env: { PATH: process.env.PATH, TMPDIR: dir } });
+    cargo() { echo '| b | row |' >> "$NIGHTLY_ROWS"; echo '| a | row |' >> "$NIGHTLY_ROWS"; echo CARGO; return ${code}; }
+    tests_worldd_nightly`], { cwd: v2, encoding: 'utf8', env: { PATH: process.env.PATH, TMPDIR: dir, GITHUB_STEP_SUMMARY: join(dir, `summary-${code}`) } });
   try {
     for (const code of [0, 101]) {
       const r = run(code);
       assert.equal(r.status, code, r.stderr);
-      assert.match(r.stdout, /^nightly row: \| build \|.*\nnightly row: \|---.*\nnightly row: \| a \| row \|$/m);
+      assert.match(r.stdout, /^nightly row: \| build \|.*\nnightly row: \|(---\|){9}\nCARGO$/m, 'the heading comes before the tests, which write their rows as they end');
+      assert.match(readFileSync(join(dir, `summary-${code}`), 'utf8'), /^\| build \|.*\n\|(---\|){9}\n\| a \| row \|\n\| b \| row \|\n$/);
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
