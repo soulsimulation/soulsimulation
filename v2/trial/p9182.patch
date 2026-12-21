@@ -1,0 +1,625 @@
+diff --git a/v2/crates/sim/src/controller/mod.rs b/v2/crates/sim/src/controller/mod.rs
+index 081488a06b..b23bba3592 100644
+--- a/v2/crates/sim/src/controller/mod.rs
++++ b/v2/crates/sim/src/controller/mod.rs
+@@ -569,13 +569,16 @@ struct Slot {
+     track_len: i64,
+     /// Ticks its carry has stood at the last point of its track, held while another body stands where it lands (#4215).
+     landing: u32,
++    /// Ticks a crossing has stood on its line, held for a body beside the next of it; none once no body is (#9112).
++    beside: u32,
+     /// A carry taken in turns (#6263): held at its end while its landing is taken, for at most [`HOLD_MAX`]; the
+     /// other spots along the link's end it may land on instead ([`Controller::hold_along`]).
+     along: Option<Vec<EndSpot>>,
+     /// A crossing of an ordinary link (#7549): the spots along its link's end it lands on instead, the first free, when
+     /// a body stands where it lands ([`Controller::land_along`]).
+     ends: Vec<EndSpot>,
+-    /// Held at its track's end in the last step, a carry taken in turns whose landing is taken ([`Controller::held`]).
++    /// Held in the last step, by a body beside its line or, a carry taken in turns, at its track's end with its landing
++    /// taken ([`Controller::held`]).
+     held: bool,
+     /// A carry taken in turns: the node it began on and its way back there, the line's points the other way and the
+     /// point it began at ([`Controller::set_down`]).
+@@ -706,6 +709,9 @@ pub struct Controller {
+     /// the world with its entries, read where bodies are judged against each other ([`Controller::step_crews`]'s
+     /// crossings). None: only the points things list.
+     pub slot_points: Option<std::sync::Arc<crate::setdown::SlotPoints>>,
++    /// Bodies that stay where they are by their own order, lent by the runner for its step: nobody moves one aside, so
++    /// a crossing never waits for one beside its line (#9112).
++    pub(crate) staying: BTreeSet<Id>,
+     /// Monotonic activity-track installation identity; never reused after body removal.
+     track_generation: u64,
+     bodies: BTreeMap<Id, Slot>,
+@@ -941,6 +947,7 @@ impl Controller {
+                 track_started: false,
+                 trip: None,
+                 landing: 0,
++                beside: 0,
+                 along: None,
+                 ends: Vec::new(),
+                 held: false,
+@@ -1513,8 +1520,9 @@ impl Controller {
+         Ok(())
+     }
+ 
+-    /// Whether the carry of `body`, taken in turns, was held at its track's end in the last step, its landing taken
+-    /// ([`Controller::hold_along`]): the ladder's to climb as any walker held (#6263).
++    /// Whether the carry of `body` was held in the last step: a body stands beside the next of its line (#9112), or,
++    /// taken in turns, it is at its track's end with its landing taken ([`Controller::hold_along`]). The ladder's to
++    /// climb as any walker held (#6263).
+     pub fn held(&self, body: Id) -> bool {
+         self.bodies.get(&body).is_some_and(|s| s.held)
+     }
+@@ -1846,6 +1854,63 @@ impl Controller {
+             })
+     }
+ 
++    /// Whether a body, not carried, is beside the line of the crossing under way of `body` (#9112): level with it, within
++    /// [`LANDING_ROOM`] of where its next step ends, on the floor its line is drawn in or the one it lands on. None when
++    /// there is none; else whether the step waits, as it would bring the crossing nearer. A crossing is carried, so no
++    /// walk's guard keeps that room for it. It waits [`BESIDE_WAIT`] at most, then goes on as its line lies: a body nobody
++    /// can move aside shuts no link, and none is left on one. One that stays by its own order is not waited for at all. Its
++    /// last step is the landing's to judge, and so, for a crossing with other spots along its link's end to land on, is a
++    /// body within that room of its line's end.
++    fn beside_line(
++        &self,
++        body: Id,
++        dt: Micros,
++        tree: Option<&replica::tree::Tree>,
++        places: &returning::Places<'_>,
++    ) -> Option<bool> {
++        let s = self.get(body).filter(|s| !s.returning())?;
++        let mut t = s.track.clone().filter(|t| t.link.is_some())?;
++        let now = s.moved.pose;
++        let end = *t.line.last()?;
++        let next = t.step_line(now.position, dt, false).ok()?;
++        if t.line.is_empty() {
++            return None;
++        }
++        let here = crate::walk::node_of(&s.moved);
++        let on_to = *t.line.first()?;
++        let mut on = vec![(here, now.position, next, on_to, end)];
++        if t.to != here {
++            let there = |position| returning::point(tree, t.to, Pose { position, ..now }, places);
++            if let (Some(a), Some(b), Some(c), Some(end)) =
++                (there(now.position), there(next), there(on_to), there(end))
++            {
++                on.push((t.to, a, b, c, t.arrive.unwrap_or(end)));
++            }
++        }
++        let mut waits = None;
++        for (node, a, b, c, end) in on {
++            for (o, d) in self.near.bodies_within(node, [b.x, b.z], LANDING_ROOM) {
++                // A body in a place is where its entry puts it; one not known is in nobody's way (#9097).
++                let at = (self
++                    .body(o)
++                    .filter(|_| o != body && !self.staying.contains(&o)))
++                .and_then(|m| returning::point(tree, node, m.pose, places));
++                let Some(q) = at.filter(|q| (q.y - height_beside(*q, b, c)).abs() < LEVEL) else {
++                    continue;
++                };
++                if (s.along.is_some() || !s.ends.is_empty())
++                    && dist2(Vec3 { y: end.y, ..q }, end) < i128::from(LANDING_ROOM).pow(2)
++                {
++                    continue;
++                }
++                let was = i128::from(a.x - q.x).pow(2) + i128::from(a.z - q.z).pow(2);
++                let nearer = s.beside < BESIDE_WAIT && i128::from(d).pow(2) < was;
++                waits = Some(waits.unwrap_or(false) || nearer);
++            }
++        }
++        waits
++    }
++
+     /// Whether a body other than `body` and those in `leaving`, not carried, stands within `room` (x and z) of where
+     /// `track` lands it (#4215): a crossing waits rather than land one body on another.
+     pub fn landing_taken(
+@@ -2204,7 +2269,16 @@ impl Controller {
+         // A carry taken in turns (`along`, #6263) is held instead while a body stands or another carry lands within
+         // LANDING_ROOM; at its end it lands on a free spot along the link's end if any. After HOLD_MAX ticks held,
+         // whatever its order, it lands on its track's end and is stepped out of any body's room (`landed_by_bound`).
++        // Before any of that, a crossing waits where it is on its line while the next of it would bring it into the
++        // room of a body beside the line, on the floor it leaves or the one it goes to (#9112). That body is asked to
++        // step aside as one at a landing is; after BESIDE_WAIT ticks held the crossing goes on.
+         let mut hold: BTreeSet<Id> = BTreeSet::new();
++        let beside: BTreeMap<Id, bool> = {
++            let places = returning::Places::new(tree, self.slot_points.as_deref(), at);
++            (self.crossing.iter())
++                .filter_map(|&id| Some((id, self.beside_line(id, dt, tree, &places)?)))
++                .collect()
++        };
+         let mut bound: Vec<(Id, i64)> = Vec::new();
+         let mut landings: Vec<(Id, Id, Vec3)> = self
+             .bodies
+@@ -2219,6 +2293,9 @@ impl Controller {
+             let Some(t) = s.track.as_ref().filter(|t| t.hold) else {
+                 continue;
+             };
++            if beside.get(id) == Some(&true) {
++                continue;
++            }
+             // An ordinary link's crossing (#7549) waits LANDING_WAIT at most, then lands.
+             let last = s.along.is_none() && s.landing >= LANDING_WAIT;
+             if s.landing >= HOLD_MAX {
+@@ -2312,7 +2389,10 @@ impl Controller {
+             }
+         }
+         for (id, s) in self.bodies.iter_mut() {
+-            s.held = s.along.is_some() && hold.contains(id);
++            // It counts on while a body is still beside the line, so one going by after its wait is not held again each step.
++            let waits = beside.get(id).copied();
++            s.beside = waits.map_or(0, |w| s.beside + u32::from(w));
++            s.held = waits == Some(true) || s.along.is_some() && hold.contains(id);
+             if hold.contains(id) {
+                 s.landing += 1;
+             } else if s.track.is_none() {
+@@ -2322,6 +2402,11 @@ impl Controller {
+                 s.back = None;
+             }
+         }
++        hold.extend(
++            beside
++                .into_iter()
++                .filter_map(|(id, waits)| waits.then_some(id)),
++        );
+         let hold = &hold;
+         // One body's step of this tick, into what it gives: the same for a crew's copy and for every other body.
+         let step_body = |id: Id, s: &mut Slot, o: &mut Gave| {
+@@ -2330,7 +2415,7 @@ impl Controller {
+                     s.stand_held(id, at, o);
+                 }
+                 Some(_) if hold.contains(&id) => {
+-                    // Held at its track's end: it stands there, still carried, out of "who is near".
++                    // Held at its track's end or on its line: it stands there, still carried, out of "who is near".
+                     s.stand_held(id, at, o);
+                 }
+                 Some(on) => {
+@@ -2529,9 +2614,25 @@ pub(crate) fn gait_cut(v: Vec3, ground: Ground) -> Vec3 {
+     Vec3::new(cut(v.x), v.y, cut(v.z))
+ }
+ 
++/// The height of the line from `b` to `c` where it passes `q` (x and z), at an end when `q` is before or past it (#9112).
++fn height_beside(q: Vec3, b: Vec3, c: Vec3) -> i64 {
++    let (dx, dz) = (i128::from(c.x - b.x), i128::from(c.z - b.z));
++    let long = dx * dx + dz * dz;
++    if long == 0 {
++        return q.y.clamp(b.y.min(c.y), b.y.max(c.y));
++    }
++    let along = (i128::from(q.x - b.x) * dx + i128::from(q.z - b.z) * dz).clamp(0, long);
++    b.y + (i128::from(c.y - b.y) * along / long) as i64
++}
+ /// A carry waits at its track's end while another body stands within this of where it lands, µm: two personal radii
+ /// and slack, as the walk skill keeps them apart (`skills::route`, `ROOM` and `SLACK`, #4215).
+ pub const LANDING_ROOM: i64 = 315_000;
++/// How near in height to the line a body stands for a crossing to meet it beside that line, µm (#9112): more than a
++/// step, less than one standing under a flight is below it.
++const LEVEL: i64 = 300_000;
++/// The most ticks a crossing waits for a body beside its line (#9112): the ladder's shoulder turn (9 s), by when it has
++/// asked that body to step aside.
++const BESIDE_WAIT: u32 = 180;
+ /// The most ticks a carry waits at its track's end for a body standing where it lands (2 s at 20 ticks a second).
+ pub const LANDING_WAIT: u32 = 40;
+ /// The most ticks a carry taken in turns is held at its track's end (#6263), whatever its order: 16 s at 20 ticks a
+@@ -3561,6 +3662,130 @@ mod class_tests {
+         assert!(!c.carried(id));
+     }
+ 
++    /// #9112: a body of `size` crossing a link along 3 m of level ground, and one that stands `off` µm beside the
++    /// middle of its line.
++    fn crossing_beside(size: Size, off: i64) -> (Id, Id, Controller, BTreeMap<Id, Surface>) {
++        let (id, family, surface) = fixture();
++        let other = Id::new(Scope([0x65; 16]), 2).unwrap();
++        let build = Build {
++            size,
++            ..Build::STANDARD
++        };
++        let mut c = Controller::new();
++        for (who, at, build) in [
++            (id, Vec3::ZERO, build),
++            (other, Vec3::new(off, 0, 1_500_000), Build::STANDARD),
++        ] {
++            let frame = Frame {
++                node: id,
++                slot: None,
++            };
++            let body = (surface.place_built(who, frame, at, Quat::IDENTITY, build)).unwrap();
++            c.add_built(family.clone(), body, build).unwrap();
++        }
++        let track = Track {
++            link: Some(Id::new(Scope([0x65; 16]), 3).unwrap()),
++            line: vec![Vec3::new(0, 0, 3_000_000)],
++            speed: 1_400_000,
++            to: id,
++            arrive: None,
++            hold: true,
++        };
++        c.carry(id, track).unwrap();
++        (id, other, c, BTreeMap::from([(id, surface)]))
++    }
++
++    /// The crosser's place after each of `ticks` steps, and the least distance to the other body in them.
++    fn cross_ticks(
++        (id, other): (Id, Id),
++        c: &mut Controller,
++        floors: &BTreeMap<Id, Surface>,
++        (from, ticks): (i64, i64),
++    ) -> (Vec3, i64) {
++        let mut least = i64::MAX;
++        for k in from..from + ticks {
++            let out = c.step_on_selected(|_, _, _| Some(floors), 50_000, (k + 1) * 50_000, 1);
++            assert!(out.refused.is_empty(), "{:?}", out.refused);
++            let [p, q] = [id, other].map(|b| c.body(b).unwrap().pose.position);
++            least = least.min(dist2(Vec3 { y: q.y, ..p }, q).isqrt() as i64);
++        }
++        (c.body(id).unwrap().pose.position, least)
++    }
++
++    /// A crossing keeps its room from a body standing beside its line, whatever its size: it waits on its line, held,
++    /// and goes on once that body has stepped aside. Before #9112 only where it lands was read, and it passed by.
++    #[test]
++    fn i9112_a_crossing_waits_for_a_body_beside_its_line_and_goes_on_when_it_steps_aside() {
++        for size in Size::ALL {
++            let (id, other, mut c, floors) = crossing_beside(size, 250_000);
++            let (p, least) = cross_ticks((id, other), &mut c, &floors, (0, 100));
++            assert!(least >= LANDING_ROOM, "{size:?}: {least} µm");
++            assert!(p.z > 1_000_000 && p.z < 1_500_000, "{size:?}: {p:?}");
++            assert!(c.carried(id) && c.held(id), "{size:?}: held on its line");
++            let aside = Track {
++                link: None,
++                line: vec![Vec3::new(1_000_000, 0, 1_500_000)],
++                ..owned_track(id)
++            };
++            c.carry(
++                other,
++                Track {
++                    speed: 1_400_000,
++                    ..aside
++                },
++            )
++            .unwrap();
++            let (p, least) = cross_ticks((id, other), &mut c, &floors, (100, 60));
++            assert!(least >= LANDING_ROOM, "{size:?}: {least} µm");
++            assert_eq!(p.z, 3_000_000, "{size:?}: across");
++            assert!(!c.carried(id), "{size:?}");
++        }
++    }
++
++    /// One nobody moves aside never shuts the link, however near the line it stands: the crossing waits as long as the
++    /// ladder's shoulder turn, then goes on as its line lies. It is never sent back, so nobody at its start holds it.
++    #[test]
++    fn i9112_a_crossing_goes_on_after_its_wait_past_a_body_nobody_moves() {
++        for off in [50_000, 250_000] {
++            let (id, other, mut c, floors) = crossing_beside(Size::Standard, off);
++            let wait = i64::from(BESIDE_WAIT);
++            let (p, least) = cross_ticks((id, other), &mut c, &floors, (0, wait));
++            assert!(least >= LANDING_ROOM && c.held(id), "{off}: {least} µm");
++            assert!(p.z < 1_500_000, "{off}: {p:?}");
++            let (p, _) = cross_ticks((id, other), &mut c, &floors, (wait, 80));
++            assert_eq!((p.z, c.carried(id)), (3_000_000, false), "{off}: across");
++        }
++    }
++
++    /// One that stays by its own order is not waited for: the crossing goes by as its line lies.
++    #[test]
++    fn i9112_one_that_stays_by_its_own_order_never_shuts_the_link() {
++        let (id, other, mut c, floors) = crossing_beside(Size::Standard, 50_000);
++        c.staying.insert(other);
++        let (p, _) = cross_ticks((id, other), &mut c, &floors, (0, 60));
++        assert_eq!(p.z, 3_000_000, "across, never held");
++    }
++
++    /// The line's height where it passes a body tells one beside it from one under it.
++    #[test]
++    fn i9112_a_body_under_a_flight_is_not_beside_its_line() {
++        let (b, c) = (Vec3::new(0, 200_000, 0), Vec3::new(3_000_000, 3_200_000, 0));
++        let at = |x| height_beside(Vec3::new(x, 0, 180_000), b, c);
++        assert_eq!(
++            [-500_000, 0, 1_500_000, 4_000_000].map(at),
++            [200_000, 200_000, 1_700_000, 3_200_000]
++        );
++        assert!(
++            at(0) < LEVEL && at(500_000) > LEVEL,
++            "level with its foot, under it farther on"
++        );
++        let ladder = Vec3::new(0, 3_000_000, 0);
++        assert_eq!(
++            height_beside(Vec3::new(0, 1_000_000, 200_000), Vec3::ZERO, ladder),
++            1_000_000
++        );
++    }
++
+     fn owned_track(id: Id) -> Track {
+         Track {
+             link: None,
+diff --git a/v2/crates/sim/src/controller/returning.rs b/v2/crates/sim/src/controller/returning.rs
+index c5d2acb415..ada980dcd3 100644
+--- a/v2/crates/sim/src/controller/returning.rs
++++ b/v2/crates/sim/src/controller/returning.rs
+@@ -251,7 +251,12 @@ impl<'a> Places<'a> {
+ 
+ /// Where a body at `pose` is in `node`'s frame: in a place, where [`Places`] has it, never its thing's origin; None
+ /// when that is not known.
+-fn point(tree: Option<&Tree>, node: Id, pose: Pose, places: &Places<'_>) -> Option<Vec3> {
++pub(super) fn point(
++    tree: Option<&Tree>,
++    node: Id,
++    pose: Pose,
++    places: &Places<'_>,
++) -> Option<Vec3> {
+     use crate::ground::scene::xform_to;
+     let Frame { node: from, slot } = pose.frame;
+     let mut at = pose.position;
+diff --git a/v2/crates/sim/src/host/mod.rs b/v2/crates/sim/src/host/mod.rs
+index ce62ef7c7b..9a14e569e4 100644
+--- a/v2/crates/sim/src/host/mod.rs
++++ b/v2/crates/sim/src/host/mod.rs
+@@ -2422,6 +2422,7 @@ impl Runner {
+         // Wading ground and water, the standard class's only (#3225).
+         let wet = [crate::gaits::Ground::Wading, crate::gaits::Ground::Water]
+             .map(|g| town.surfaces_on(replica::kinds::sizes::Size::Standard, g));
++        std::mem::swap(&mut self.controller.staying, &mut self.staying);
+         let stepped = self.controller.step_in(
+             move |_, size, ground| {
+                 if ground != crate::gaits::Ground::Dry {
+@@ -2442,6 +2443,7 @@ impl Runner {
+             joint,
+             Some(&town.tree),
+         );
++        std::mem::swap(&mut self.controller.staying, &mut self.staying);
+         refused.extend(stepped.refused);
+         for (&who, &(_, order)) in &self.asks {
+             if !self.granted.contains_key(&who) && self.controller.return_timed_out(who, order) {
+diff --git a/v2/crates/sim/src/unstick/mod.rs b/v2/crates/sim/src/unstick/mod.rs
+index 990f3d5598..2bd79c5600 100644
+--- a/v2/crates/sim/src/unstick/mod.rs
++++ b/v2/crates/sim/src/unstick/mod.rs
+@@ -1455,6 +1455,11 @@ impl Ladder {
+             if w.carried && !carried {
+                 w.leg += 1;
+             }
++            // Boarding a link is progress as a new leg is: one held on its line from the first step (#9112) has the
++            // whole ladder ahead of it, not what its walk to the link left.
++            if !w.carried && carried {
++                self.clocks.remove(&who);
++            }
+             w.carried = carried;
+             // A carry taken in turns held at its end, its landing taken, climbs as any walker held (#6263): the bodies
+             // standing where it lands are asked to make way, and at END its order ends and it is carried back or set
+diff --git a/v2/crates/sim/tests/spiral_landing.rs b/v2/crates/sim/tests/spiral_landing.rs
+index aea4ca612f..9e8525e2d1 100644
+--- a/v2/crates/sim/tests/spiral_landing.rs
++++ b/v2/crates/sim/tests/spiral_landing.rs
+@@ -5,8 +5,8 @@
+ //! all along the stair and on the landings; both arrive.
+ //!
+ //! The two walkers do come inside each other's room: the wall beside a landing turns a walker's step toward the other.
+-//! That is #9192's to end; here it is counted, and may happen no more often than it does today ([`CLOSE`]). How near one
+-//! carried along a flight comes to the third, who stands by the opening, is #9112's and not held here.
++//! That is #9192's to end; here it is counted, and may happen no more often and no nearer than it does today ([`CLOSE`],
++//! [`NEAREST`]). One carried along a flight keeps its room from the third, who stands by the opening (#9112).
+ //!
+ //! What holds a body there is the floor's own ground: a floor is cut a body's radius and `ground::MARGIN` inside its
+ //! outline (`sim::ground`), open rail or not, and the mover never leaves that ground; on a flight a body is carried
+@@ -41,8 +41,11 @@ const SEAM: f64 = 150_000.0;
+ /// slack (`skills::route`).
+ const ROOM: i64 = 2 * skills::route::ROOM + skills::route::SLACK - 1_000;
+ 
+-/// How many of the meetings came inside [`ROOM`] when the test was written. Not a goal: #9192 is to bring it to none.
+-const CLOSE: usize = 42;
++/// How many of the meetings come inside [`ROOM`]. Not a goal: #9192 is to bring it to none. It was 42 before #9112: on the
++/// tower the two now wait for the third, who stands by the opening, and so ten more of them meet on the landing.
++const CLOSE: usize = 52;
++/// How near the two come in the nearest of those meetings, before #9112 and since: none may be nearer.
++const NEAREST: i64 = 260_000;
+ 
+ /// How far `p` lies from `ring`'s edge, µm, and whether it is inside.
+ fn edge(ring: &[[i64; 2]], p: Vec3) -> (f64, bool) {
+@@ -301,6 +304,8 @@ fn faults_of(
+         let mut asks = vec![(0, up, top, high), (start, down, f0, low)];
+         let (mut ticks, mut on_stair, mut moved, mut closest) = (0i64, 0i64, 0i64, f64::MAX);
+         let (mut met, mut inside) = (i64::MAX, 0i64);
++        // How near one carried along a flight came to the third, level with it (#9112).
++        let mut passed = i64::MAX;
+         while (!asks.is_empty() || !ladder.done(&r)) && ticks < 12_000 {
+             while let Some(k) = asks.iter().position(|a| a.0 <= ticks) {
+                 let (_, body, f, goal) = asks.remove(k);
+@@ -340,6 +345,12 @@ fn faults_of(
+             }
+             let at = |b: Id| r.controller.body(b).unwrap().pose.position;
+             moved = moved.max(dist(at(still.id), still.pose.position));
++            for w in [up.id, down.id] {
++                let (p, q) = (at(w), at(still.id));
++                if r.controller.carrying(w).is_some() && (p.y - q.y).abs() < 300_000 {
++                    passed = passed.min(dist(Vec3::new(p.x, 0, p.z), Vec3::new(q.x, 0, q.z)));
++                }
++            }
+             // On the same storey, on a floor or on a flight: one on the next turn of the stair is overhead.
+             let (p, q) = (at(up.id), at(down.id));
+             if (p.y - q.y).abs() < 1_500_000 {
+@@ -348,6 +359,23 @@ fn faults_of(
+                 inside += i64::from(apart < ROOM);
+             }
+         }
++        println!(
++            "PASSED {what}, {size:?}, {} s after: {} mm",
++            start * TICK / 1_000_000,
++            passed / 1000
++        );
++        if passed < ROOM {
++            out.insert(format!(
++                "{what}, {size:?}: one on a flight came {} mm from the one by the opening",
++                passed / 1000
++            ));
++        }
++        if met < NEAREST {
++            out.insert(format!(
++                "{what}, {size:?}: two walkers {} mm apart",
++                met / 1000
++            ));
++        }
+         if met < ROOM {
+             close.fetch_add(1, Ordering::Relaxed);
+             println!(
+@@ -402,7 +430,7 @@ fn i8772_nobody_steps_off_the_side_between_two_spiral_flights() {
+     println!("CLOSE {close}");
+     assert!(
+         close <= CLOSE,
+-        "{close} meetings inside the room, {CLOSE} when the test was written"
++        "{close} meetings inside the room, {CLOSE} at most"
+     );
+ }
+ 
+diff --git a/v2/crates/sim/tests/turns.rs b/v2/crates/sim/tests/turns.rs
+index 5a7a2ba9d0..14aa6006d1 100644
+--- a/v2/crates/sim/tests/turns.rs
++++ b/v2/crates/sim/tests/turns.rs
+@@ -7,6 +7,7 @@
+ mod common;
+ 
+ use common::{arrived, dist, humanoid, id, stand, walk};
++use replica::host::Progress;
+ use replica::ids::Id;
+ use replica::pose::{Frame, Quat, Support, Vec3};
+ use replica::time::Micros;
+@@ -1663,3 +1664,141 @@ fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
+         "two reaching the stair's two ends at once came within two radii: {nearest:?}"
+     );
+ }
++
++/// #9112: one stands 100 mm beside the stair's line, 350 mm from its foot, and a crosser comes. Whoever that is, the
++/// crosser waits, and then is off the stair with its order done within 30 s: once the one beside has made way; or past
++/// one whom nobody moves (`Runner::in_place`: seated, or in a move of its own), after the wait. One who came to
++/// stand where the crossing began holds nobody, and one who follows it arrives too.
++#[test]
++fn i9112_nobody_is_left_on_a_stair_by_one_beside_it() {
++    #[derive(Clone, Copy, Debug, PartialEq)]
++    enum Case {
++        MayBeMoved,
++        HoldsItsPlace,
++        AndOneStandsAtTheStart,
++        AndOneFollows,
++        Asleep,
++    }
++    let (t0, nodes) = town();
++    let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
++    let l = (t0.buildings.iter().flat_map(|b| b.links.iter()))
++        .find(|l| l.kind == Kind::Stairs)
++        .expect("the stair");
++    let (s, e) = (l.line[0], l.line[l.line.len() - 1]);
++    // `by` µm along the line's way from its start, `side` µm to one side of it.
++    let along = |y: i64, by: i64, side: i64| {
++        let (dx, dz) = (i128::from(e.x - s.x), i128::from(e.z - s.z));
++        let n = (dx * dx + dz * dz).isqrt();
++        let (by, side) = (i128::from(by), i128::from(side));
++        let off = |v: i128| i64::try_from(v / n).unwrap();
++        Vec3::new(
++            s.x + off(dx * by - dz * side),
++            y,
++            s.z + off(dz * by + dx * side),
++        )
++    };
++    let run = dist(Vec3::new(s.x, 0, s.z), Vec3::new(e.x, 0, e.z));
++    // The ground past each end of the line, as far as there is any.
++    let past = |node: Id, y: i64, by: &dyn Fn(i64) -> i64| {
++        let frame = Frame { node, slot: None };
++        [900_000, 700_000, 500_000, 300_000]
++            .iter()
++            .map(|&d| along(y, by(d), 0))
++            .find(|&p| {
++                t0.surfaces[&node]
++                    .place(id(0), frame, p, Quat::IDENTITY)
++                    .is_ok()
++            })
++            .expect("ground past the end")
++    };
++    let (from, goal) = (past(f0, s.y, &|d| -d), past(f1, e.y, &|d| run + d));
++    for case in [
++        Case::MayBeMoved,
++        Case::HoldsItsPlace,
++        Case::AndOneStandsAtTheStart,
++        Case::AndOneFollows,
++        Case::Asleep,
++    ] {
++        let (mut t, _) = town();
++        let mut c = Runner::new(TICK);
++        let mut ladder = Ladder::new();
++        let (walker, beside, third) = (id(1), id(2), id(3));
++        let at = along(s.y, 350_000, 100_000);
++        c.add_body(humanoid(), stand(&t, beside, f0, at))
++            .expect("one beside the line");
++        if case == Case::Asleep {
++            // In a place there, as a sleeper is on its mat: where that is, the thing's entry says.
++            let lie = replica::bodies::SkillShape {
++                name: replica::encode::Name::new("test:lie").unwrap(),
++                claims: vec![replica::bodies::Want::All(
++                    replica::bodies::Class::Locomotion,
++                )],
++                blocks: vec![],
++                cancelled_by: vec![],
++            };
++            let held = c.controller.claim(beside, &lie).unwrap();
++            let mat = Frame {
++                node: f0,
++                slot: Some(1),
++            };
++            c.controller.slot_in(beside, held, mat, 0).unwrap();
++            c.controller.slot_points = Some(std::sync::Arc::new(move |_: &_, thing, _| {
++                (thing == f0).then_some(sim::setdown::Given { at, stand: at })
++            }));
++        }
++        let send = |c: &mut Runner, t: &mut Town, ladder: &mut Ladder, who: Id| {
++            let w = stand(t, who, f0, from);
++            let legs = walk(c, t, w, SPEED, f1, goal).expect("a way up");
++            ladder.add(who, who, SPEED, f1, goal, legs);
++        };
++        send(&mut c, &mut t, &mut ladder, walker);
++        let (mut held, mut came, mut was_on, mut off) = (0u32, false, false, None);
++        while !(ladder.done(&c) && c.ended.contains_key(&walker)) && c.now < 60_000_000 {
++            if case != Case::MayBeMoved {
++                c.in_place = [beside].into();
++            }
++            ladder.step(&mut c, &mut t).expect("a step");
++            let on = c.controller.carrying(walker).is_some();
++            held += u32::from(on && c.controller.held(walker));
++            was_on |= on;
++            if was_on && !on && off.is_none() {
++                off = Some(c.now);
++            }
++            let p = c.controller.body(walker).unwrap().pose.position;
++            if on && !came && dist(Vec3::new(p.x, 0, p.z), Vec3::new(s.x, 0, s.z)) >= 30_000 {
++                match case {
++                    Case::AndOneStandsAtTheStart => {
++                        let at = stand(&t, third, f0, along(s.y, 0, 0));
++                        c.add_body(humanoid(), at).expect("one where it began");
++                        came = true;
++                    }
++                    Case::AndOneFollows => {
++                        send(&mut c, &mut t, &mut ladder, third);
++                        came = true;
++                    }
++                    _ => {}
++                }
++            }
++        }
++        let done = |who: Id| match c.ended.get(&who) {
++            Some((at, Progress::Done)) => Some(*at / 1000),
++            _ => None,
++        };
++        println!(
++            "#9112 {case:?}: held {held} ticks, off the stair at {:?} ms, done at {:?} ms, the third at {:?}",
++            off.map(|at| at / 1000),
++            done(walker),
++            done(third)
++        );
++        assert!(held > 0, "{case:?}: it waits for the one beside the line");
++        assert!(off.is_some(), "{case:?}: off the stair");
++        assert!(
++            done(walker).is_some_and(|at| at <= 30_000),
++            "{case:?}: {:?}",
++            c.ended.get(&walker)
++        );
++        if case == Case::AndOneFollows {
++            assert!(done(third).is_some(), "{case:?}: {:?}", c.ended.get(&third));
++        }
++    }
++}

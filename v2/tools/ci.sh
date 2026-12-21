@@ -296,11 +296,19 @@ tests_facts() {
 # more thing to do, two of the facts legs were cut off at 45 minutes on 20 Dec. The table goes to the run's summary and
 # the report is kept (ci.yml). Its bars are not all met on main yet, so run.sh's own verdict fails nothing here; the leg
 # fails when the run did not finish, a scene or a bar is missing, or a figure is over its recorded limit (check.mjs).
-crowd_gate() {
+crowd_gate() { # TRIAL BRANCH ONLY: never merged
   step export-eden-facts bash -c 'cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json'
-  step crowd-gate bash -c 'tools/bench/crowd-gate/run.sh || echo "v2: run.sh ended with $?"'
-  node tools/bench/crowd-gate/check.mjs ../.local/crowd-gate/crowd-gate.json --commit "$(git rev-parse HEAD)" \
-    ${GITHUB_STEP_SUMMARY:+--summary "$GITHUB_STEP_SUMMARY"}
+  scene() {
+    echo "== $1"; date -u; mkdir -p /tmp/cg
+    EDEN_FACTS=$(cd .. && pwd)/.local/import-eden/eden-2026.facts.json CROWD_GATE_SEEDS=1 CROWD_GATE_SEED_FROM=1 CROWD_GATE_SCENES=event-60 CROWD_GATE_OUT=/tmp/cg CROWD_GATE_TRACE=1:20 \
+      cargo test -p worldd --release --test acts --quiet crowd_gate::crowd_gate -- --ignored --nocapture --exact 2>&1 | grep -aE '^(crowd-gate|  )|^error|panicked|20' | cut -c1-600 | head -90 || true
+    date -u
+  }
+  patch -s -R -p2 < trial/p9182.patch
+  scene "main without 9182"
+  patch -s -p2 < trial/p9182.patch
+  (cd .. && git apply v2/trial/before.patch)
+  scene "the commit before 9182"
 }
 
 small_node() {
