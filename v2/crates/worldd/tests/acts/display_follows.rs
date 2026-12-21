@@ -460,3 +460,146 @@ fn i9130_a_television_follows_the_lecture_and_only_the_speaker_changes_what_both
          show is refused already_linked while it follows"
     );
 }
+
+/// #9129: a deck's text with how many slides it has, as `prepare_deck` takes them.
+fn deck_of(text: &str, slides: u64) -> BTreeMap<u64, Value> {
+    let mut p = words("deck", text);
+    let Some(Value::Array(pairs)) = p.get_mut(&1) else {
+        unreachable!()
+    };
+    pairs.push(Value::Array(vec![
+        Value::Bytes(b"slides".to_vec()),
+        Value::Uint(slides),
+    ]));
+    p
+}
+
+/// #9129: a deck of slides prepared ahead. The speaker prepares four slides at once; `next_slide` and
+/// `previous_slide` move the one count every face reads (the lecture's own, and the television's through its link:
+/// the page picks the slide, `apps/web/src/v2-engine/creator-kinds.test.ts`). Nothing is copied to the television.
+/// A listener's `next_slide` is refused by name, and the last slide says that it is the last.
+/// `cargo test -p worldd --test acts i9129 -- --nocapture`.
+#[test]
+fn i9129_the_speaker_prepares_a_deck_and_turns_its_slides_and_the_last_says_so() {
+    /// The lecture's `shown` and `left` (its entry's state).
+    const SHOWN: u64 = 35;
+    const LEFT: u64 = 36;
+    let (run, mut speaker, mut listener) = fixture();
+    let deck = "Tides | Twice a day | --- | Springs | picture: colour_study | --- | Neaps | --- | Questions";
+    let count = |n: u64| run.field(lecture(), n);
+
+    assert_eq!(
+        speaker.act("eden:next_slide", Some(lecture()), BTreeMap::new()),
+        Err("field_differs".into()),
+        "no deck is prepared yet"
+    );
+    let none = speaker.detail();
+    println!("#9129 next_slide with no deck: {none:?}");
+    assert!(none.is_some_and(|d| d.contains("No deck is prepared")));
+
+    speaker
+        .act("eden:prepare_deck", Some(lecture()), deck_of(deck, 4))
+        .expect("the speaker prepares a deck of four slides");
+    assert_eq!(
+        run.words(lecture(), LECTURE_SLIDE, w2()).as_deref(),
+        Some(deck.as_bytes()),
+        "the deck is the lecture's one text, read by anyone"
+    );
+    assert_eq!(count(SHOWN), Some(Value::Uint(1)), "the first slide is shown");
+    assert_eq!(count(LEFT), Some(Value::Uint(4)));
+
+    // A listener turns nothing, by name.
+    for verb in ["eden:next_slide", "eden:previous_slide", "eden:clear_deck"] {
+        assert_eq!(
+            listener.act(verb, Some(lecture()), BTreeMap::new()),
+            Err("not-permitted".into()),
+            "{verb} is the speaker's"
+        );
+    }
+    assert_eq!(
+        listener.act("eden:prepare_deck", Some(lecture()), deck_of("Mine", 1)),
+        Err("not-permitted".into())
+    );
+    // While the speaker is at the lectern the screen is not a bystander's to clear either, and the answer says why.
+    assert_eq!(
+        listener.act("eden:clear_left_screen", Some(lecture()), BTreeMap::new()),
+        Err("already_linked".into())
+    );
+    let theirs = listener.detail();
+    println!("#9129 a listener's clear_left_screen: {theirs:?}");
+    assert!(theirs.is_some_and(|d| d.contains("The speaker is at the lectern")));
+    assert_eq!(count(SHOWN), Some(Value::Uint(1)), "the refusals turned nothing");
+
+    // Next three times, previous once: slide 3 is shown, and every entry that says so is for everyone.
+    for _ in 0..3 {
+        speaker
+            .act("eden:next_slide", Some(lecture()), BTreeMap::new())
+            .expect("the next slide");
+    }
+    assert_eq!(count(SHOWN), Some(Value::Uint(4)));
+    speaker
+        .act("eden:previous_slide", Some(lecture()), BTreeMap::new())
+        .expect("the slide before");
+    assert_eq!(count(SHOWN), Some(Value::Uint(3)), "the stream shows slide 3");
+    assert_eq!(count(LEFT), Some(Value::Uint(2)));
+    let told = run.written_for(lecture(), SHOWN);
+    assert_eq!(told.len(), 5, "prepared, three next, one previous");
+    assert!(
+        told.iter().all(|a| *a == Audience::Everyone),
+        "which slide is shown is written for everyone: {told:?}"
+    );
+    assert_eq!(
+        run.field(television(), TELEVISION_SLIDE),
+        None,
+        "nothing is copied to the display that follows"
+    );
+    assert_eq!(
+        run.written_for(lecture(), LECTURE_SLIDE).len(),
+        1,
+        "the deck's words were written once; turning a slide writes none"
+    );
+
+    // On to the last slide; the next one is refused, and the answer says that it was the last and what may follow.
+    speaker
+        .act("eden:next_slide", Some(lecture()), BTreeMap::new())
+        .expect("the last slide");
+    assert_eq!(
+        speaker.act("eden:next_slide", Some(lecture()), BTreeMap::new()),
+        Err("field_differs".into())
+    );
+    let last = speaker.detail();
+    println!("#9129 next_slide on the last slide: {last:?}");
+    assert!(
+        last.as_deref()
+            .is_some_and(|d| d.contains("That was the last slide") && d.contains("previous_slide")),
+        "{last:?}"
+    );
+    assert_eq!(count(SHOWN), Some(Value::Uint(4)), "it stays on the last");
+
+    // A count the deck cannot have: what the world answers, and that the count it keeps is within a deck's ten.
+    let many = speaker.act("eden:prepare_deck", Some(lecture()), deck_of(deck, 11));
+    println!(
+        "#9129 prepare_deck slides=11: {many:?} {:?}; left {:?}",
+        speaker.detail(),
+        count(LEFT)
+    );
+    assert!(matches!(count(LEFT), Some(Value::Uint(n)) if n <= 10));
+
+    // Prepared again, the first slide has none before it; cleared, the count goes with the words.
+    speaker
+        .act("eden:prepare_deck", Some(lecture()), deck_of(deck, 4))
+        .expect("the deck prepared again");
+    assert_eq!(
+        speaker.act("eden:previous_slide", Some(lecture()), BTreeMap::new()),
+        Err("field_differs".into())
+    );
+    let first = speaker.detail();
+    println!("#9129 previous_slide on the first slide: {first:?}");
+    assert!(first.is_some_and(|d| d.contains("first slide")));
+    speaker
+        .act("eden:clear_deck", Some(lecture()), BTreeMap::new())
+        .expect("the speaker clears the deck");
+    assert_eq!(run.words(lecture(), LECTURE_SLIDE, w2()), None);
+    assert_eq!(count(SHOWN), Some(Value::Uint(0)));
+    assert_eq!(count(LEFT), Some(Value::Uint(0)));
+}
