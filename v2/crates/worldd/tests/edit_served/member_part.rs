@@ -977,7 +977,9 @@ fn i8500_a_build_does_not_raise_again_under_a_body_that_stays() {
     }
     let got = socket_end(&mut y.hands[2].s);
     assert_eq!(got.kind, 1, "behind the frame's foot: {got:?}");
-    y.hands[2].walk_to(ground, behind(200));
+    // A standard body's radius is 280 mm and half the frame's thickness 38 mm: here it is clear of the frame lying
+    // down and in the way of it standing up.
+    y.hands[2].walk_to(ground, behind(300));
     let words = |y: &Yard| -> Vec<String> {
         track_words(&y.w, 0, stock)
             .into_iter()
@@ -1007,7 +1009,16 @@ fn i8500_a_build_does_not_raise_again_under_a_body_that_stays() {
         (first.0.as_str(), first.2),
         ("raise.arc-blocked", Some(stranger))
     );
-    until(&y.w, || phase(&y.w, stock, "souls:lowered"));
+    let t0 = world_tick(&y.w);
+    while !phase(&y.w, stock, "souls:lowered") {
+        pass(&y.w, Duration::from_millis(500));
+        assert!(
+            world_since(&y.w, t0) < Duration::from_secs(60),
+            "never laid down: {:?}, the build says {:?}",
+            words(&y),
+            said(&y)
+        );
+    }
     pass(&y.w, Duration::from_secs(45));
     let once = words(&y);
     let passed = said(&y).expect("the build says why it goes no further");
