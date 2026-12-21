@@ -464,6 +464,26 @@ impl Raise {
         )
     }
 
+    /// A conservative solid check for choosing a different approach. The
+    /// entire quarter turn fits inside the lying footprint extended by
+    /// half the thickness at either end. Include the slide to the slot
+    /// at the foot and a millimetre for the rounded axes.
+    pub fn clear_to(&self, fixed: &super::Fixed, slot: Vec3) -> bool {
+        let d = (i128::from(self.foot.x - slot.x).pow(2) + i128::from(self.foot.z - slot.z).pow(2))
+            .isqrt() as i64;
+        let pad = d + super::RESTS_ON;
+        let w = self.spec.half_width + pad;
+        let reach = self.spec.half_thick + pad;
+        let far = self.spec.height + reach;
+        let area = [(-w, -reach), (w, -reach), (w, far), (-w, far)].map(|(x, z)| {
+            let p = self.at(x, z);
+            [p.x, p.z]
+        });
+        fixed
+            .hit_but(&area, [0, far + self.spec.half_thick], &[])
+            .is_none()
+    }
+
     /// Where the lifter stands with the part raised to `r`: beside its post, `r` from the base line.
     pub fn lifter_at(&self, r: i64) -> Vec3 {
         self.lifter_for(r, Size::Standard)

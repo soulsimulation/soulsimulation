@@ -4828,7 +4828,8 @@ impl Engine {
         (plan, slot): (Id, u64),
         kind: &str,
         spec: Spec,
-    ) -> R<(Vec3, Quat)> {
+        load: &Load,
+    ) -> R<((Vec3, Quat), Option<(Fixed, Vec3)>)> {
         let (ph, gh) = tree
             .handle(plan)
             .zip(tree.handle(ground))
@@ -4874,7 +4875,37 @@ impl Engine {
             .plus(Vec3::new(off.x, spec.half_thick, off.z))
             .map_err(|_| invalid_station())?;
         check_delta(at, p)?;
-        Ok((p, lie))
+        let normal = ((p, lie), None);
+        // A symmetric part can stand either way. Keep a declared approach
+        // and any balanced lay unchanged. Otherwise try its opposite on
+        // clear floor before asking the crew to walk and turn (#9306).
+        if !spec.symmetric || entry.1.get("approach_mdeg").is_some() {
+            return Ok(normal);
+        }
+        let fixed = Fixed::of(tree, ground).map_err(|_| invalid_station())?;
+        let at_lay = load.lying((p, lie))?;
+        let here = fixed.seen_from(at.y);
+        let top = sim::activity::carry::rest_top(&here, load, at_lay, &[])?;
+        if top == 0
+            || sim::activity::carry::borne_at_top(
+                &here,
+                top,
+                sim::activity::carry::resting_outline(load, at_lay)?,
+            )
+        {
+            return Ok(normal);
+        }
+        let other = at
+            .plus(Vec3::new(-off.x, spec.half_thick, -off.z))
+            .map_err(|_| invalid_station())?;
+        let reverse = Quat::from_yaw_mdeg(180_000)
+            .and_then(|q| q.then(lie))
+            .map_err(|_| invalid_station())?;
+        let geo = up(spec, (other, reverse), at)?;
+        if !geo.clear_to(&here, at) {
+            return Ok(normal);
+        }
+        Ok(((other, reverse), Some((fixed, at))))
     }
 
     fn member_part(
@@ -5256,7 +5287,8 @@ impl Engine {
         let (point, face) = if let Some(&spec) = self.raise_specs.get(kind)
             && load.lies_along(actual.1)?.is_some()
         {
-            let lay = self.member_raise_lay(tree, ground, (plan, slot), kind, spec)?;
+            let (lay, opposite) =
+                self.member_raise_lay(tree, ground, (plan, slot), kind, spec, load)?;
             let proposed = up(spec, lay, front)?;
             self.raise_slot(tree, ground, plan, slot, &proposed, stock)?;
             lay.1
@@ -5271,6 +5303,14 @@ impl Engine {
                 && actual.0.y == lay.0.y
                 && admitted.is_ok()
             {
+                if let Some((fixed, slot)) = opposite
+                    && !geo.clear_to(&fixed.seen_from(geo.foot.y), slot)
+                {
+                    return Err(refusal(
+                        "raise.way-blocked",
+                        "the opposite approach needs clear ground through the turn",
+                    ));
+                }
                 act(self, c, Verb::SetDown, BTreeMap::new())?;
                 return Ok(None);
             }
