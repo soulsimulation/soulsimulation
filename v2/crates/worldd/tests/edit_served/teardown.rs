@@ -464,8 +464,10 @@ const HIGH_X: [i64; 2] = [-1_572, 1_572];
 const BEAM_END: i64 = 1_547;
 /// The frames' places along z, mm from the bay's middle.
 const FRAME_Z: [i64; 2] = [-1_448, 1_448];
-/// Where a holder stands beside a frame, along its own x (the client's `carry grip <frame> left|right`, 1.2 m).
-const BESIDE: i64 = 1_200;
+/// Where a holder stands beside a frame, along its own x: 0.45 m beyond its edge, so that standing [`HOLDER_OUT`]
+/// outside its line it is within a grip's reach (0.7 m) of that edge, where its hands hold it (#9110: a member out of
+/// reach holds nothing; at 1.2 m along and 0.5 m out it stood 0.77 m from the edge).
+const BESIDE: i64 = 1_060;
 /// Where a frame's footer and lifter stand to lower it (the client's `carry grip <frame> foot|top`): beside its base,
 /// half its width (1.219 m) and 0.42 m beyond each post's outer face.
 const LOWER_SIDE: i64 = 1_030;
