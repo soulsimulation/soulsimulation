@@ -935,8 +935,9 @@ mod contact_reach_regression {
         // Standing: the third on the base line, the two top lifters a file's step behind.
         let end: Vec<i64> = places.iter().map(|pl| pl.along(0, s.height)).collect();
         assert_eq!(end, [FILE, FILE, 0]);
-        // A part with two grips has no third lifter's place; the bent, 1.9 m long, has room for two lifters.
-        let (bent, grips) = entry("carpentry/timber_bent.json");
-        assert_eq!((bent.crew, bent.most_lifters(&grips)), (2, 2));
+        // A part with two grips has no third lifter's place: the 12 ft upright has room for two lifters. (No shipped
+        // part outside the rack family names a foot yet: the timber bent waits for #9172.)
+        let (frame, grips) = entry("construction/rack_upright_12ft.json");
+        assert_eq!((frame.crew, frame.most_lifters(&grips)), (2, 2));
     }
 }

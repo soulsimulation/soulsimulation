@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-Every part that is held standing now says where its foot is and how many raise it. The timber bent can be laid down by its crew, and the 6 m upright says it takes four. The entry check refuses a standing part that leaves these out.
+The 6 m upright now says where its foot is and that four raise it. The entry check refuses a standing part that says only one of the two. The timber bent still says neither: it is put and carried standing, as before.

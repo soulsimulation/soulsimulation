@@ -159,10 +159,11 @@ turn within 15 degrees.
 Raised and lowered (#5067, `sim::activity::carry::raise`): a part whose entry names a point `foot` at its origin (role
 `contact`) and whose height is its longest side is tilted up about that foot by a crew of two, from lying to standing,
 and laid down again (`part:raise`, `part:lower`); `state.raise_crew`'s default is how many it takes (two when it says
-none). A kind *held standing* must say both (#9133): one that states `state.hold_crew` and declares no joining link
-of its own (`links`: other parts join to it, as to a frame or a bent, while a beam or a rail joins down to others) is
-refused by the entry check without a `foot` contact point (`points.foot`) and an int `state.raise_crew` whose default
-is 2 or more, so nothing a plan sets standing is left that no crew can lay down. A raise takes the crew its entry says (#9152), and no more than
+none). A kind *held standing* (it states `state.hold_crew` and declares no joining link of its own: other parts join to
+it, as to a frame or a bent, while a beam or a rail joins down to others) that says one of the two must say both
+(#9133): the entry check refuses a `foot` contact point (`points.foot`) without an int `state.raise_crew` whose
+default is 2 or more, and the reverse. One that says neither (the timber bent, until #9172) is put and carried
+standing, and no crew can lay it down. A raise takes the crew its entry says (#9152), and no more than
 the part has grips and places for: one foots it, one lifts at each post's top, and a third lifts the asker's post at the
 grip nearest the middle of its length (the 6 m upright's four). Of the others, the one standing nearest the footer's
 place foots it; each lifter has its own hold and its own line beside its post, ending a 0.5 m step behind another of the
