@@ -1432,24 +1432,33 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
         .flatten()
         .map(|c| &c.change)
         .collect();
-    let sitter = changes
+    // The sit starts on the floor. The form names both the sitter and its chair.
+    let event = handoff
+        .effects
         .iter()
-        .find_map(|c| match c {
-            Change::Reparent { node, pose, .. } if pose.frame.node == chair() => Some(*node),
-            _ => None,
-        })
-        .expect("the sitter goes into the chair");
-    let (_, pose, _) = rows
+        .flat_map(|e| e.events.iter().flatten())
+        .find(|ev| ev.name.as_str() == "souls:form-move")
+        .expect("a form starts");
+    let Some(Value::Map(form)) = event.fields.get(&3) else {
+        panic!("no form record")
+    };
+    assert_eq!(form.get(&2), Some(&Value::Bytes(b"souls:sit".to_vec())));
+    assert_eq!(form.get(&5), Some(&chair().to_value()));
+    assert_eq!(form.get(&7), Some(&Value::Uint(47_250_000)));
+    let (sitter, pose, _) = rows
         .iter()
         .filter_map(worldd::bodies::read_row)
-        .find(|(id, ..)| *id == sitter)
-        .expect("the turn is in the restart row");
+        .find(|(id, ..)| form.get(&1) == Some(&id.to_value()))
+        .expect("the sitter's turn is in the restart row");
+    assert_eq!(pose.frame.node, ground());
     assert_eq!(pose.orientation, Quat::from_yaw_mdeg(-90_000).unwrap());
+    assert!(changes.iter().any(|c| matches!(c, Change::Motion(h) if h.node == sitter && h.at == 47_250_000 && h.pose == pose)),
+        "the handoff keeps that pose at the start of the sit");
     assert!(
-        changes
-            .iter()
-            .any(|c| matches!(c, Change::Motion(h) if h.node == sitter && h.pose == pose)),
-        "the motion before the handoff keeps that pose"
+        changes.iter().any(
+            |c| matches!(c, Change::Reparent {node, pose: at, ..} if *node == sitter && *at == pose)
+        ),
+        "the sitter starts on the floor in the same pose"
     );
     assert_eq!(hash, PINNED_MOTION_HISTORY, "the history is bit-identical");
 }
