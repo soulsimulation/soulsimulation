@@ -64,6 +64,11 @@ struct Variant {
     far: bool,
     /// One carrier leaves with a part in its hands, and a fifth Soul joins.
     change: bool,
+    /// With stock off its points: how many quarter turns on each part's 300 mm is pushed.
+    off_turn: usize,
+    /// The one who left with a part in its hands gives its body an order of its own as soon as its leave is answered:
+    /// a walk to a point 8 m off. The world's step clear ends there, and the Soul ends where it asked (#9230).
+    own_order: bool,
     /// The one that holds the first standing part alone asks to leave while the others work, and a fifth Soul joins
     /// (#9230).
     holder_leaves: bool,
@@ -81,6 +86,8 @@ const PLAIN: Variant = Variant {
     fourth_after: Duration::ZERO,
     far: false,
     change: false,
+    off_turn: 0,
+    own_order: false,
     holder_leaves: false,
     stranger: None,
     bystander: false,
@@ -138,6 +145,21 @@ fn variant_6_one_leaves_while_carrying_and_a_fifth_joins() {
         "v6",
         Variant { change, ..PLAIN },
     );
+}
+
+/// #9230: every piece lies 300 mm off its listed point, each pushed a quarter turn on from variant 5's. The Soul that
+/// holds the first frame then stands where the low beam must pass. Its hold changes hands: the beam's crew sets the
+/// beam down, one of its two takes the hold at the frame's other end, the first holder lets go and steps clear, and the
+/// beam goes in.
+#[test]
+#[ignore = "gap: #9202"]
+fn variant_5b_a_holder_stands_in_the_way_of_a_low_beam() {
+    let v = Variant {
+        stock: Stock::Off,
+        off_turn: 1,
+        ..PLAIN
+    };
+    run("stock 0.3 m off, a turn on", "v5b", v);
 }
 
 /// #9230: the Soul that holds the first frame alone asks to leave while two carry the second. The fourth, free, is
@@ -200,6 +222,41 @@ fn variant_shade_one_leaves_while_carrying_and_a_fifth_joins() {
         Variant {
             plan: SHADE,
             change,
+            ..PLAIN
+        },
+    );
+}
+
+/// #9230 on a plan that is no rack: the Soul that holds the shade's first bent alone asks to leave while two carry the
+/// next part; a free member takes its hold over, and a fifth joins.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_shade_a_lone_holder_leaves_and_a_free_member_takes_its_hold() {
+    let holder_leaves = true;
+    run(
+        "the shade, a holder leaves, a fifth joins",
+        "vs9",
+        Variant {
+            plan: SHADE,
+            holder_leaves,
+            ..PLAIN
+        },
+    );
+}
+
+/// #9230: the same, and the one who left gives its body an order of its own while the world walks it clear: the
+/// world's walk ends, the Soul's own is carried out, and the shade is built to its end.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_shade_the_one_who_left_walks_off_by_its_own_order() {
+    let (change, own_order) = (true, true);
+    run(
+        "the shade, the leaver walks off itself",
+        "vs7",
+        Variant {
+            plan: SHADE,
+            change,
+            own_order,
             ..PLAIN
         },
     );
@@ -451,7 +508,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     };
     if v.stock == Stock::Off {
         for (k, r) in rows.iter_mut().enumerate() {
-            let (dx, dz) = [(300, 0), (0, 300), (-300, 0), (0, -300)][k % 4];
+            let (dx, dz) = [(300, 0), (0, 300), (-300, 0), (0, -300)][(k + v.off_turn) % 4];
             (r.1, r.2) = (r.1 + dx, r.2 + dz);
         }
     }
@@ -540,8 +597,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let parent = created_by(&w, &got.entries, "mars:carry_activity@");
     // A join. A Soul that starts more than 8 m from the site and from the build's opener, and is told that it stands
     // too far, does what that says once: it walks over and joins again. That is no fault: the refusal gave the next
-    // step and the step worked. A second refusal fails the run, and so does one to a Soul that stands nearer.
+    // step and the step worked. A second refusal to the same Soul fails the run, and so does one to a Soul that stands
+    // nearer.
     let told = std::cell::Cell::new(0);
+    let told_who = std::cell::RefCell::new(BTreeSet::new());
     let joined = std::cell::RefCell::new(BTreeMap::new());
     let join = |hand: &mut Hand| loop {
         hand.send("activity:join", parent, BTreeMap::new());
@@ -558,10 +617,11 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         let off_site = flat(own, v3(x * 1000, 0, z * 1000));
         if got.kind == 2
             && got.reason == "together.too-far"
-            && told.get() < 1
+            && !told_who.borrow().contains(&hand.soul)
             && d.min(off_site) > JOIN_WITHIN
         {
             told.set(told.get() + 1);
+            told_who.borrow_mut().insert(hand.soul);
             eprintln!(
                 "{name}: the joiner stands {} mm from the site's point and {} mm from the opener",
                 off_site / 1000,
@@ -616,6 +676,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut wants_holder = v.holder_leaves;
     let mut handed: Option<(usize, i64)> = None;
     let mut held_crew: Option<(Id, Id)> = None;
+    let mut own_goal: Option<Vec3> = None;
+    let mut sixth = false;
     let mut stranger = v.stranger;
     let mut first_word: Option<i64> = None;
     let mut stands_by = v.bystander;
@@ -873,6 +935,27 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 join(&mut hands[5]);
             }
         }
+        if v.own_order
+            && own_goal.is_none()
+            && let Some(k) = leaver
+            && answered(&hands[k])
+        {
+            let to = point(-8_000, 3_000);
+            eprintln!("{name}: Soul {k}, its leave answered, walks off by its own order");
+            hands[k].walk_to(w.ground, to);
+            own_goal = Some(to);
+        }
+        // The one who left may have been the build's only front or back member: the build then waits for the
+        // required members, and says so. The Soul that proposed the build joins, as any Soul may.
+        if v.holder_leaves
+            && !sixth
+            && reason.starts_with("member.crew-missing")
+            && said_since.is_some_and(|t| now - t >= 5_000_000 / TICK_US)
+        {
+            sixth = true;
+            eprintln!("{name}: told {reason:?} for 5 s: the Soul that proposed the build joins it");
+            join(&mut hands[4]);
+        }
         if let Some((k, since)) = handed {
             let now = world_tick(&w);
             if answered(&hands[k]) {
@@ -944,7 +1027,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
 
     // Everybody still in leaves; the one who left on the way was answered by now.
     let last_in: Vec<usize> = (0..6)
-        .filter(|k| *k != 4 && Some(*k) != leaver && (*k < 4 || leaver.is_some()))
+        .filter(|k| (*k != 4 || sixth) && Some(*k) != leaver && (*k < 4 || leaver.is_some()))
         .filter(|k| Some(*k) != fourth)
         .collect();
     for k in &last_in {
@@ -966,6 +1049,24 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             row.leaves.0 += 1;
             // #9201: the one who left with a part in its hands is walked clear. Its leave's answer says so, with how
             // far and that an order of its own ends it; the walk names its join as the cause.
+            // #9230: an order of the leaver's own ended the world's step clear: its walk is answered and it stands
+            // where it asked, not where the world was walking it.
+            if Some(k) == leaver
+                && let Some(to) = own_goal
+            {
+                let walked = socket_end(&mut hands[k].s);
+                let at = body_at(&w, bodies[k]);
+                eprintln!(
+                    "{name}: the leaver's own walk ended {} mm from where it asked",
+                    flat(at, to) / 1000
+                );
+                if walked.kind != 1 || flat(at, to) > 500_000 {
+                    row.faults.push(format!(
+                        "Soul {k}'s own order did not end its step clear: {walked:?}, {} mm off",
+                        flat(at, to) / 1000
+                    ));
+                }
+            }
             // #9230: the hold changed hands with the part held throughout: its crew's holds named the one who took it
             // over beside the one who left before the leave was carried out, and never named nobody while held.
             if Some(k) == leaver
@@ -991,7 +1092,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 let both = said.iter().find(|(_, h)| {
                     h.phase == HELD && h.holds.len() >= 2 && h.holds.iter().any(|x| x.body == body)
                 });
-                if !both.is_some_and(|(n, _)| *n < left) {
+                if both.is_none_or(|(n, _)| *n >= left) {
                     row.faults.push(format!(
                         "Soul {k}'s hold was not taken over before its leave was carried out"
                     ));
