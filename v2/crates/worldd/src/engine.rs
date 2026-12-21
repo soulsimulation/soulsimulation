@@ -4235,6 +4235,26 @@ impl Engine {
                                 )
                             };
                             match check((f, k), &crew) {
+                                // #9169: where its carriers stand they reach the part at its seat and along a clear
+                                // way out: it is taken from there, hands on it before it moves, and nobody is
+                                // stepped anywhere first.
+                                Ok((t, slot))
+                                    if crate::assembly::way_refuses()
+                                        && admitted.as_ref().is_some_and(|l| {
+                                            way_out(
+                                                &tree,
+                                                &self.loads,
+                                                ground,
+                                                (activity, part),
+                                                l,
+                                                &t,
+                                                slot,
+                                            )
+                                            .is_ok()
+                                        }) =>
+                                {
+                                    (f, k)
+                                }
                                 Ok((t, _)) => {
                                     let (len, (dx, dz)) =
                                         (apart(f, k).max(1), (f.x - k.x, f.z - k.z));
