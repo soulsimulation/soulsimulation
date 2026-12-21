@@ -726,6 +726,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                         }
                     }
                 }
+                if tick % 4 == 0 {
+                    said(format!("{name}: tick {} FEET {:?}", tick - row.from, feet.iter().map(|p| mm(*p)).collect::<Vec<_>>()));
+                }
                 for (id, boxes) in &solid {
                     let node = t.node(t.handle(*id).unwrap()).unwrap();
                     if node.parent() == Some(w.ground)
