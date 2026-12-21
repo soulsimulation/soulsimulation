@@ -81,16 +81,20 @@ const REMAINING: [Entry; 3] = [
     Entry {
         label: "rack_upright_6m",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_6m.json"),
-        sha: "4a6812ffb18e8117435ee8c7a8053f10a544f67b4f379b8b111fc8f86428d2dd",
-        // Its entry is unchanged since 29 Nov: main's trace then, 61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642.
-        expected_trace_sha: "8601895fd3b05167bea313e52953ca48f18fee5b3c633d268dd264d73eb906b6",
+        sha: "ef743bb370c83192434168267d0ece8964dca2d5b5174eb404415434aeb2cdda",
+        // Main trace with the 29 Nov entry: 61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642.
+        // #9133 adds its foot and raise_crew. Only the 32-byte entry digest differs (entry was 4a6812ff, trace
+        // 8601895f).
+        expected_trace_sha: "7079b414110c92899ee3186e905794b8fe357624962fb5d2109be373d78477c7",
     },
     Entry {
         label: "timber_bent",
         bytes: include_str!("../../../../content/kinds/carpentry/timber_bent.json"),
-        sha: "fa03782760b4f84880228f3b42af30d873b8539a3fd03bcac1df5f0c06c9ba2c",
+        sha: "844adb4c2b8a8372b8c3ce4d2ca1cf0595031de6444a2fc1b8aaf61c17d04a4a",
         // Main trace with the 29 Nov entry: 8de681667d1796c5865465a5b6379d19d723b487de2af3eb907e15e8d66eece4
-        expected_trace_sha: "30f3df5169c76199a795c64121604893b44299f1e0e5d0bbe9ccb1d7a24e3801",
+        // #9133 adds its foot and raise_crew. Only the 32-byte entry digest differs (entry was fa037827, trace
+        // 30f3df51).
+        expected_trace_sha: "edd57397ccfe5a3749f27fc5f09df555b4fd825a90f142a8c23a40c7a2549ab9",
     },
 ];
 
