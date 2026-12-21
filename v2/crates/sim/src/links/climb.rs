@@ -10,7 +10,8 @@
 //! - **The ends.** The foot of the ladder and the landing are points of the line too: both feet are on the one at the
 //!   start and on the other at the end. Between the rungs and the landing the body crosses a stride or so: going up, one
 //!   foot takes the landing half way across and the other as it lands; going down, one takes the highest rung half way
-//!   across and the other as the body is over the ladder.
+//!   across and the other as the body is over the ladder. The hands hold rungs in reach of one standing at the landing's
+//!   height as the body leaves the ladder, and only on the ladder's side of half way.
 
 use replica::encode::Name;
 use replica::ids::Id;
@@ -271,8 +272,67 @@ impl Climb {
         for (at, (_, foot)) in out.line.iter_mut().zip(&feet) {
             *at = *foot;
         }
+        if speed.is_some() && hi + 1 < line.len() && (here < to[hi]) == up {
+            let mid = when(to[hi] + (to[to.len() - 1] - to[hi]) / 2);
+            let over = feet
+                .last()
+                .map_or(place, |(_, f)| Vec3::new(f.x, place.y, f.z));
+            let pts = &out.line[..out.line.len() - 1];
+            let grip: Vec<Option<u32>> = reach
+                .grip(pts, feet.len(), over, hands.len())
+                .into_iter()
+                .map(|k| k.and_then(|k| u32::try_from(k).ok()))
+                .collect();
+            cross_hands(&mut out.contacts, hands, &grip, up, when(to[hi]), mid);
+        }
         Some(out)
     }
+}
+
+/// The hands of a body crossing between the top of its ladder and the landing, which hold `grip` there. Going up each
+/// takes its own as the body comes off the rungs at `top` (one that holds one of them already stays) and lets go half way
+/// across, at `mid`; going down a free hand takes its own at `mid`.
+fn cross_hands(
+    contacts: &mut Vec<Contact>,
+    hands: &[Name],
+    grip: &[Option<u32>],
+    up: bool,
+    top: Micros,
+    mid: Micros,
+) {
+    if up {
+        contacts.retain(|c| c.at <= top || !hands.contains(&c.limb));
+    }
+    let at = if up { top } else { mid };
+    let holds = |hand: &Name| {
+        let last = contacts.iter().rfind(|c| c.limb == *hand && c.at <= at);
+        last.and_then(|c| c.hold)
+    };
+    let now: Vec<Option<u32>> = hands.iter().map(holds).collect();
+    let mut free: Vec<u32> = grip.iter().flatten().copied().collect();
+    free.retain(|k| !now.contains(&Some(*k)));
+    for (hand, now) in hands.iter().zip(&now) {
+        let stays = if up {
+            grip.contains(now)
+        } else {
+            now.is_some()
+        };
+        if !stays && !free.is_empty() {
+            contacts.push(Contact {
+                at,
+                limb: hand.clone(),
+                hold: Some(free.remove(0)),
+            });
+        }
+        if up {
+            contacts.push(Contact {
+                at: mid,
+                limb: hand.clone(),
+                hold: None,
+            });
+        }
+    }
+    contacts.sort_by_key(|c| c.at);
 }
 
 /// `d` µm on from `now` at `speed` µm a second.
@@ -364,6 +424,43 @@ mod tests {
         ];
         assert_eq!(feet, want);
         assert_eq!(c.lands(c.line[0], 0, S), 2_400_000);
+    }
+
+    /// Over the top the hands hold rungs in reach of one standing on the landing, and only on the ladder's side of half way
+    /// across: a short body never bows to a rung behind it.
+    #[test]
+    fn the_hands_leave_the_rungs_half_way_to_the_landing() {
+        let mut c = face();
+        c.holds
+            .extend((0..6).map(|k| mm([0, 1_650 + 350 * k, 400])));
+        let on = Id::new(Scope([1; 16]), 1).unwrap();
+        let short = replica::kinds::sizes::Build {
+            height_mm: 1_500,
+            ..crate::slots::STANDARD_BUILD
+        };
+        let legs = names(["souls:leg-left", "souls:leg-right"]);
+        let hands = names(["souls:hand-left", "souls:hand-right"]);
+        let go = |c: &Climb| {
+            let r = HandReach::of(short);
+            c.contacts(on, c.line[0], Some(S), r, &legs, &hands, 0)
+                .unwrap()
+        };
+        let over = |l: &HoldLine, t| {
+            let held = held(l, t);
+            ["souls:hand-left", "souls:hand-right"]
+                .map(|h| held[h].map(|k| l.line[k as usize].y / 1_000 - 1_500))
+        };
+        let up = go(&c);
+        let mut there = over(&up, 1_500_000);
+        there.sort();
+        assert_eq!(there, [Some(850), Some(1_200)], "off the rungs: {up:?}");
+        assert_eq!(over(&up, 1_950_000), [None, None], "half way across");
+        c.line.reverse();
+        let down = go(&c);
+        assert_eq!(over(&down, 400_000), [None, None]);
+        let mut there = over(&down, 450_000);
+        there.sort();
+        assert_eq!(there, [Some(850), Some(1_200)], "half way across: {down:?}");
     }
 
     /// Down again: over the edge backwards, both feet on the highest rung before the body goes down past it.

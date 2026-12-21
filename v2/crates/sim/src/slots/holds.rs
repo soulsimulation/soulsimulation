@@ -118,7 +118,13 @@ impl HandReach {
 
     /// Each hand's point from feet `feet` high: the first hand the highest in reach, the next the one below it, and so
     /// on; a hand with none left shares the lowest held, and with none at all holds nothing.
-    fn grip(&self, pts: &[Vec3], grips: usize, feet: Vec3, hands: usize) -> Vec<Option<usize>> {
+    pub(crate) fn grip(
+        &self,
+        pts: &[Vec3],
+        grips: usize,
+        feet: Vec3,
+        hands: usize,
+    ) -> Vec<Option<usize>> {
         let mut held: Vec<Option<usize>> = Vec::new();
         for _ in 0..hands {
             let free = self.highest(pts, grips, feet, &held);
