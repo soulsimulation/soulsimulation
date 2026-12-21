@@ -226,9 +226,11 @@ carry's back (E202, [#7604](https://github.com/soulsimulation/soulsimulation/iss
 that grip whichever end the lift was opened from and in whatever order the sides joined, and a crew standing off the
 load's middle by more than half a grip's pitch has each side one grip along rather than one side left with the far grip. It is kept on the carry's node (its field 6) and said to its
 audience each time it changes (`souls:carry-grips`): `{1: carry, 2: load, 3: phase, 4: since µs, 5?: until µs, 6:
-[{1: body, 2: point:<grip>, 3: grip [x, y, z], 4: [hand, hand]}, ...]}`, points in µm in the load's own (entry) frame,
+[{1: body, 2: point:<grip>, 3: grip [x, y, z], 4: [hand, hand], 5?: [hand, hand]}, ...]}`, points in µm in the load's own (entry) frame,
 the two hands taken from the grip's optional `hand_offsets_mm`, or otherwise 0.1 m either side of where the carrier
-holds along the load's length, from the carry's back toward its front. `hand_offsets_mm` is exactly two three-integer
+holds along the load's length, from the carry's back toward its front. A hand its carrier's own arm does not reach as
+the load is carried, fed in or set down is said where the arm reaches: the two closer together along that line, down to
+0.1 m apart, else both at one point; field 5 then keeps the two this rule gives (#9225). `hand_offsets_mm` is exactly two three-integer
 vectors in the entry's own frame, added to the grip's `at_mm`; the vectors sum to zero on each axis. For example,
 `[[-100, 0, 0], [100, 0, 0]]` puts the hands across a crossbar while keeping the named grip at its center. Each vector
 must convert to signed micrometres without overflow. Two zero vectors put both hands at the grip's own point: the grip
@@ -261,7 +263,7 @@ sheet, a frame laid flat), each end by itself (E202): as near as 0.25 m to its g
 load than 0.34 m beyond it (a body's radius and its clearance), so no part of a carrier stands on the part it takes (a
 rack beam: 1.711 m from its middle; a lying 2.4 m rack frame: 1.559 m; a lying 12 ft frame: 2.169 m). So a load's
 end grips lie within 0.36 m of its ends, or its end carriers could not reach them (0.7 m). Every carrier must be within reach of its
-own hold, measured from its feet to the middle of its two hands as they are said: at most 0.7 m on the plan, and its
+own hold, measured from its feet to the middle of the two hands the rule above gives it: at most 0.7 m on the plan, and its
 standing reach above its feet. No carrier is exempt, at any step:
 
 - **Take** (`part:take`, `part:unseat`): refused `part.grip-out-of-reach`, naming the carrier, its grip by its point
