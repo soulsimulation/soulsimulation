@@ -2858,6 +2858,9 @@ pub const TIMED_OUT: &str = "act.timed-out";
 /// (`sim::unstick::UNREACHABLE_NEXT`).
 pub const TIMED_OUT_NEXT: &str = "its walk had not arrived by the act's deadline; next: walk again, ask those in the way to make way, or walk by \
      another way";
+/// What a put says when its deadline passes while the world still searches for it (#9186).
+pub const STILL_LOOKING: &str = "the world is still looking for a place its crew can set the part in from; next: stand where you are and ask the \
+     same put again: it goes on from where it is";
 /// How an act its own Soul stopped ends (#3705, a `souls:cancel` naming it), and the walk it drove with it.
 pub const STOPPED: &str = "act.stopped";
 /// How a crew's walk ends when one of its carriers is held up off its place (#5441, `Engine::held_up`): the walk
@@ -8761,6 +8764,12 @@ impl Clock {
                 // names where its front goes when its way comes back (0.135 R2).
                 Ok(()) if a.verb.deferred() || waits => {}
                 Ok(()) => self.engine_done.push(a.id),
+                // #9186: a put whose search goes on is asked again at the next tick, and answered when it ends.
+                Err(t) if t.refusal.name == crate::assembly::SEARCHING => {
+                    if let Some(e) = self.engine.as_mut() {
+                        e.ask_again(a);
+                    }
+                }
                 // #8833: with the place to stand its refusal names, when it names one.
                 Err(t) => self.end(a.id, |c| c.told(actor, sequence, a.body, &t)),
             }
@@ -9778,7 +9787,9 @@ impl Clock {
         // #5441: a crew held up (a carrier half a metre off its place and further off than as the walk began) stops
         // its leader's walk, refused `souls:crew-held-up`, and its carriers' orders, before the carry would break off;
         // the crew keeps holding its load.
-        let held = e.held_up(&b.runner.controller, self.replica.tree(), |x| b.moving(x));
+        let held = e.held_up(&b.runner.controller, self.replica.tree(), now, |x| {
+            b.moving(x)
+        });
         let mut cancel: Vec<sim::orders::Order> = Vec::new();
         let mut held_walks = Vec::new();
         for (a, walk, said) in held {
@@ -10539,7 +10550,15 @@ impl Clock {
                 None => {}
             }
             self.stop_put(id, now);
-            self.end(id, |c| c.refusal(actor, sequence, TIMED_OUT));
+            let detail = match self.engine.as_mut().is_some_and(|e| e.put_late(id)) {
+                true => STILL_LOOKING,
+                false => "",
+            };
+            let why = Refusal {
+                name: TIMED_OUT,
+                detail: detail.to_owned(),
+            };
+            self.end(id, |c| c.refused(actor, sequence, &why));
         }
         // 1. The clock's mapping, when this start applies one (E7b, #3516); then the world node's sky: its timers due
         // in this tick, each at its due time (E6, #3369).

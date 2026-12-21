@@ -234,6 +234,21 @@ fn i9257_an_idle_member_over_the_shades_only_cloth_is_walked_off() {
     waits("shade-wait-pickup-member", Some((Blocker::Pickup, nowhere)));
 }
 
+/// #9257: one who has nowhere to walk to holds up that place alone. The build says who is over the part, passes the place
+/// over, and lets the crew go.
+#[test]
+fn i9257_a_place_whose_idle_member_has_nowhere_to_go_is_passed_over() {
+    let nowhere = Way {
+        from: Vec3::ZERO,
+        to: Vec3::ZERO,
+        other: Vec3::ZERO,
+    };
+    waits(
+        "member-wait-pickup-member-shut",
+        Some((Blocker::Pickup, nowhere)),
+    );
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Blocker {
     Thing,
@@ -351,6 +366,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     }
     fs::write(entries.join("yard_block.json"), BLOCK).unwrap();
     fs::write(entries.join("yard_post.json"), POST).unwrap();
+    fs::write(entries.join("yard_wall.json"), WALL).unwrap();
     fs::copy(kinds.join("food/apple.json"), entries.join("apple.json")).unwrap();
     fs::copy(
         kinds.join("body/humanoid.json"),
@@ -426,10 +442,13 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     }
     let rows = staging(slots, &root, !shade);
     let (_, dx, dz, yaw) = rows.iter().find(|row| row.0 == label).unwrap();
+    // #9257: the member over the part is shut in: the part lies where the site is clear about it.
+    let shut = tag.ends_with("-shut");
+    let joist_z = if shut { -6_000 } else { 1_178 };
     let mut joist = ground(
         open,
         if shade { 3_500 } else { *dx },
-        if shade { *dz } else { 1178 },
+        if shade { *dz } else { joist_z },
     );
     let Op::Place { name, at, .. } = &mut joist else {
         unreachable!()
@@ -437,6 +456,17 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     *name = target + 1;
     at.orientation = Quat::from_yaw_mdeg(*yaw).unwrap();
     ops.push(joist);
+    // A wall along each of the four lines from the member that a place beside it is looked for on, from past the part.
+    let walls = [(4_500, 440, 0), (-4_500, 440, 0), (0, 4_000, 90_000), (0, -3_800, 90_000)];
+    for (i, (wx, wz, yaw)) in walls.into_iter().enumerate().filter(|_| shut) {
+        let mut wall = ground("yard:wall", *dx + wx, joist_z + wz);
+        let Op::Place { name, at, .. } = &mut wall else {
+            unreachable!()
+        };
+        *name = 200 + i as u64;
+        at.orientation = Quat::from_yaw_mdeg(yaw).unwrap();
+        ops.push(wall);
+    }
     // The thing, a metre by 1.2 m, its nearer face 150 mm from the carrier's way: clear of the part, which slides along
     // that way, and nearer than a body's radius. The body, 520 mm from it: clear of the part, within a body's room.
     // On the shade the thing is a post under the open place, taller than it: the part's way in ends in it from any side.
@@ -448,7 +478,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             // Its feet 150 mm off the part's long axis.
             return match shade {
                 true => point(3_500_000, *dz * 1000 + 150_000),
-                false => point(*dx * 1000, 1_328_000),
+                false => point(*dx * 1000, joist_z * 1000 + 150_000),
             };
         }
         if shade {
@@ -599,8 +629,10 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         let asked = crew[3].sequence;
         let from = world_tick(&w);
         let seated = || in_slot(served_copy(&w).0.tree(), site, target) == Some(stock);
-        while !seated() && world_since(&w, from) < Duration::from_secs(90) {
+        let mut past = None;
+        while !seated() && past.is_none() && world_since(&w, from) < Duration::from_secs(90) {
             pass(&w, Duration::from_millis(250));
+            past = said_on(&w, parent).filter(|s| s.words.contains("is passed over until"));
         }
         let (end, took) = (body_at(&w, stranger), world_since(&w, from));
         let said = said_on(&w, parent);
@@ -608,6 +640,15 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             "#9257 {tag}: seated {}, {took:?}, {stood:?} to {end:?}, said {said:?}",
             seated()
         );
+        if shut {
+            let past = past.unwrap_or_else(|| panic!("{tag}: the place is passed over: {said:?}"));
+            let show = replica::world_model::show;
+            let words = format!("{} stands where {} ", show(stranger), show(stock));
+            assert!(past.words.contains(&words), "{tag}: {past:?}");
+            assert_eq!(end, stood, "{tag}: it had nowhere to go");
+            assert_eq!(where_is(&w, stock).0, Some(w.ground), "{tag}: not taken up");
+            return blocked_by.expect("a blocked build").1;
+        }
         assert!(seated(), "{tag}: the only part is seated: {said:?}");
         assert!(flat(end, stood) > 100_000, "{tag}: it walked off: {end:?}");
         assert_eq!(crew[3].sequence, asked, "{tag}: by no command of its own");
@@ -1801,6 +1842,11 @@ const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner"
 /// A post 2.4 m tall that no crew can carry.
 const POST: &str = r#"{"format": "souls-entry/1", "kind": "yard:post", "owner": "thing",
   "geometry": {"bounds_mm": [200, 2400, 200]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// A low wall, as long as the places beside a body are searched along one line.
+const WALL: &str = r#"{"format": "souls-entry/1", "kind": "yard:wall", "owner": "thing",
+  "geometry": {"bounds_mm": [6600, 1100, 200]},
   "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
 /// A later edit by the creator who staged the world (`place` used the first sequences).
