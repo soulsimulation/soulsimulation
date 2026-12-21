@@ -8,12 +8,15 @@
 // `--ways` and its `--arrival` and `--entries` go to import-world as given: the one-way floors and seats (W9, #4085).
 //
 // The export runs under Node's permission model: it may read the content packages, the core asset index, the map and
-// the one backup file (and the asset store `--assets` names, read-only), write only its facts file, and has no network, no child processes and no workers. SQLite opens
-// the backup read-only and immutable. A backup that does not export is a row that is not clean, with the reason.
+// the one backup file (and the asset store `--assets` names, read-only), write only its facts file, and has no child
+// processes and no workers. It has no network: export/no-network.mjs, preloaded, refuses it, which Node 22's
+// permission model does not. SQLite opens the backup read-only and immutable. A backup that does not export is a row
+// that is not clean, with the reason.
 import { isMain } from '../../../tools/lib/is-main.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
 
@@ -24,6 +27,7 @@ export function exportArgv(backup: string, out: string, map: string, world = '',
   read.push(resolve(backup));
   if (assets) read.push(`${resolve(assets)}/`);
   return ['--permission', ...read.map((p) => `--allow-fs-read=${p}`), `--allow-fs-write=${dirname(resolve(out))}/`,
+    `--import=${pathToFileURL(join(ROOT, 'v2/tools/import-world/export/no-network.mjs')).href}`,
     join(ROOT, 'v2/tools/import-eden/export/export.ts'), '--backup', resolve(backup), '--map', resolve(map), '--out', resolve(out), ...(world ? ['--world', world] : []), ...(assets ? ['--assets', resolve(assets)] : [])];
 }
 
