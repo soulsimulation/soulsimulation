@@ -392,7 +392,7 @@
     "test_card": "test card",
     "howto_watch": "Switch it on (it shows the garden), then watch the sea, the stars or the test card.",
     "howto_present": "From where you stand, show words on its screen for everyone, then clear it.",
-    "follows_notice": "It is tied to another screen's words now: it shows its own only when it follows nothing and nothing follows it.",
+    "follows_notice": "It is tied to another screen, so it takes no words of its own, whichever of the two follows: clear the tie first.",
     "power_button": "power button",
     "channel_button": "channel button",
     "screen": "screen"
