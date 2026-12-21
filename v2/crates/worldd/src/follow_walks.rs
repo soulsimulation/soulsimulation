@@ -1,7 +1,8 @@
 //! A follow whose leader crossed a link (#7183). A standing `souls:follow` along a trail or beside its leader
 //! (`sim::orders`, `skills::close::Follow`; #9121: hand in hand) walks by velocity, in close quarters: it never
-//! crosses a link. When the leader stands on another node than its follower (through a doorway, up a stair), the world pauses
-//! the follow and gives the follower one planned walk to where the leader stands, by the town's route as any walk:
+//! crosses a link. When the leader stands on another node than its follower (through a doorway, up a stair), the
+//! world pauses the follow and gives the follower one planned walk to where the leader stands, by the town's route as
+//! any walk:
 //! shut doors asked to open under their rules, narrow links taken in turns, other bodies' room, support and
 //! admission all as a walk's. When the walk has brought it onto its leader's node the follow takes up the trail again
 //! there. A walk refused or ended short ends the follow by the walk's own reason (`souls:order-ended`), the follower
