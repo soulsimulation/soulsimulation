@@ -421,3 +421,78 @@ test('#7092: a live-placed apple and carry weight in the hand are drawn from the
     assert.equal(heldKindOf(held('a.3', 'eden:apple')), null);
   } finally { release(); }
 });
+
+test('#9130: a face that follows a thing draws that thing\'s words as the stream holds them: a talk\'s slide on a television, both off once cleared', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { followedText } = await import('./followed-text.ts');
+  const entry = (f: string) => JSON.parse(readFileSync(new URL(`../../../../content/kinds/${f}.json`, import.meta.url), 'utf8'));
+  const lecture = entry('hall/screen_lecture'), tv = entry('music/television'), wall = entry('signage/wall_display');
+  const d = kindDef('eden:television@1220abcdef012345', bytes(tv))!;
+  const faces = (d.def.make as unknown as { args: { faces: { shows: string }[] } }).args.faces;
+  assert.deepEqual(faces.map((f) => f.shows), ['follows.slide'], 'the face keeps its words under <link>.<field>');
+  assert.equal(d.texts, undefined, 'its own field is not fed to that face directly');
+  assert.deepEqual(d.follow, { textFields: { slide: 29 }, follows: [{ key: 'follows.slide', link: 'follows', field: 'slide', else: 29 }] });
+  const heard = new Map<string, string | null | undefined>();
+  const k = new CreatorKinds(undefined, undefined, (e, f, w) => heard.set(`${e} ${f}`, w));
+  const layer = { seq: 1, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
+  const defs = [root, node('entry:eden:screen_lecture@1220aa', 'souls:kind', [0, 0, 0], { defines: 'eden:screen_lecture@1220aa', entry: bytes(lecture) }),
+    node('entry:eden:television@1220bb', 'souls:kind', [0, 0, 0], { defines: 'eden:television@1220bb', entry: bytes(tv) }),
+    node('entry:eden:wall_display@1220cc', 'souls:kind', [0, 0, 0], { defines: 'eden:wall_display@1220cc', entry: bytes(wall) })];
+  const talk = (texts?: Record<number, string | null>) => node('w.1', 'eden:screen_lecture@1220aa', [0, 0, 0], texts ? { texts } : {});
+  const set = (id: string, kind: string, extra = {}) => node(id, `eden:${kind}`, [5, 0, 0], extra);
+  const to = (id: string) => ({ links: [['eden:follows', id]] as [string, string][] });
+  const words = 'Tides | Twice a day | Pulled by the moon';
+  let seq = 1;
+  const pass = (nodes: unknown[], removed: string[] = []) => { k.apply(nodes as Parameters<typeof k.apply>[0], removed); k.next(layer, seq++); };
+  const tvWords = () => heard.get(`${entityId('w.2')} follows.slide`), lectureWords = () => heard.get(`${entityId('w.1')} slide`);
+
+  // the speaker shows a slide: the lecture's own face and the television that follows it draw the same words
+  pass([...defs, talk({ 34: words }), set('w.2', 'television@1220bb', to('w.1'))]);
+  assert.equal(lectureWords(), words);
+  assert.equal(tvWords(), words, 'the television draws the talk\'s slide');
+  // drawn as a slide by the same drawing as any face (title, lines)
+  const { faceShows, showWords, forgetAllText } = await import('../gen-mesh/kits/slide.ts');
+  forgetAllText();
+  const drawn: (string | null)[] = [];
+  faceShows(entityId('w.2'), 'follows.slide', 0, { redraw: (s) => drawn.push(s ? JSON.stringify(s) : null), dispose: () => {} });
+  showWords(entityId('w.2'), 'follows.slide', tvWords() as string);
+  assert.deepEqual(JSON.parse(drawn.at(-1)!), { title: 'Tides', lines: ['Twice a day', 'Pulled by the moon'] });
+  forgetAllText();
+  // the next slide: only the source changed in the stream, and the follower draws it
+  pass([talk({ 34: 'Springs and neaps' })]);
+  assert.equal(tvWords(), 'Springs and neaps');
+  // cleared: both faces are off
+  pass([talk()]);
+  assert.equal(lectureWords(), undefined);
+  assert.equal(tvWords(), undefined, 'both faces off after clear_slide');
+
+  // what each case shows, and why, by name
+  const nodes = new Map<string, ReturnType<typeof node> & { links?: [string, string][]; texts?: Record<number, string | null>; gone?: true }>();
+  const put = (n: ReturnType<typeof node>) => { nodes.set(n.id, n); return n; };
+  const kindOf = (kind: string) => kindDef(kind.replace(/@.*/, '@1220abcdef012345'), bytes(kind.includes('lecture') ? lecture : kind.includes('wall') ? wall : tv))?.follow;
+  const read = (n: ReturnType<typeof node>, e = tv) => followedText(n, kindDef('eden:x@1220abcdef012345', bytes(e))!.follow!.follows![0], (id) => nodes.get(id), kindOf);
+  put(talk({ 34: words }));
+  assert.deepEqual(read(put(set('w.2', 'television@1', to('w.1')))), { words, why: 'shown', source: 'w.1' });
+  // it follows nothing: its own words
+  assert.deepEqual(read(set('w.3', 'television@1', { texts: { 29: 'Soup at noon' } })), { words: 'Soup at noon', why: 'display.unlinked' });
+  // a viewer the source is hidden from is sent no link: the world holds no own words while it follows, so the face is off
+  assert.deepEqual(read(set('w.3', 'television@1')), { words: undefined, why: 'display.unlinked' });
+  // the source is not in this stream (put away in a closed container, or removed): off, whatever its own words were
+  assert.deepEqual(read(set('w.3', 'television@1', { ...to('w.9'), texts: { 29: 'old words' } })), { words: undefined, why: 'display.source-not-seen' });
+  nodes.set('w.8', { ...talk({ 34: words }), id: 'w.8', gone: true });
+  assert.equal(read(set('w.3', 'television@1', to('w.8'))).why, 'display.source-not-seen');
+  // one hop only: a display that follows a following display shows nothing, and no loop is walked
+  assert.deepEqual(read(set('w.4', 'television@1', to('w.2'))), { words: undefined, why: 'display.source-follows', source: 'w.2' });
+  put(set('w.5', 'television@1', to('w.6'))); put(set('w.6', 'television@1', to('w.5')));
+  assert.equal(read(nodes.get('w.5')!).why, 'display.source-follows');
+  // a display that follows nothing is a source for one hop: its own words
+  put(set('w.7', 'television@1', { texts: { 29: 'Soup at noon' } }));
+  assert.deepEqual(read(set('w.4', 'television@1', to('w.7'))), { words: 'Soup at noon', why: 'shown', source: 'w.7' });
+  // the source has no text field of that name for everyone: nothing is read from it
+  assert.equal(read(set('w.4', 'television@1', to('w.1')), { ...tv, looks: { shape: { ...tv.looks.shape, faces: [{ ...tv.looks.shape.faces[0], shows: { link: 'follows', field: 'phase' } }] } } }).why, 'display.no-such-field');
+  const hidden = { ...lecture, state: { ...lecture.state, slide: { ...lecture.state.slide, audience: { rule: 'linked', link: 'speaker' } } } };
+  assert.equal(kindDef('eden:x@1220abcdef012345', bytes(hidden))!.follow?.textFields, undefined, 'a field that is not for everyone is never read for a face');
+  // an empty source and the words unknown yet (their text file has not come): off, and what is drawn stays
+  put(talk()); assert.equal(read(nodes.get('w.2')!).why, 'display.source-empty');
+  put(talk({ 34: null })); assert.equal(read(nodes.get('w.2')!).words, null);
+});
