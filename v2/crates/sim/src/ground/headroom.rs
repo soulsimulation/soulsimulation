@@ -37,10 +37,18 @@ impl Limit {
 type Here = Vec<(Arc<Limit>, bool)>;
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Headroom(BTreeMap<Square, Arc<Here>>, BTreeMap<Square, Arc<Lying>>);
+pub(crate) struct Headroom(
+    BTreeMap<Square, Arc<Here>>,
+    BTreeMap<Square, Arc<Lying>>,
+    BTreeMap<Square, Arc<Standing>>,
+);
 
 /// The outlines (µm) of the things lying loose on one square, within a stride's height.
 type Lying = Vec<[Xz; 4]>;
+
+/// The grown bounds (mm) of what stands on one square, higher than a stride and lower than a roof: all but the things
+/// lying loose.
+type Standing = Vec<[i32; 4]>;
 
 fn squares([x, z, u, v]: [i32; 4]) -> impl Iterator<Item = Square> {
     let s = SQUARE as i32;
@@ -85,7 +93,12 @@ impl Headroom {
         if !s.open {
             return Ok(out);
         }
-        for ((_, _, top, ..), solid) in boxes.iter().zip(&s.solids) {
+        for ((_, under, top, bb, ..), solid) in boxes.iter().zip(&s.solids) {
+            if !solid.lying && *top > scene::STRIDE && *under < BAND {
+                for sq in squares(*bb) {
+                    Arc::make_mut(out.2.entry(sq).or_default()).push(*bb);
+                }
+            }
             if !solid.lying || *top <= 0 || *top > scene::STRIDE {
                 continue;
             }
@@ -202,23 +215,46 @@ impl Headroom {
         } else {
             self.1.remove(&sq);
         }
+        if let Some(standing) = source.2.get(&sq) {
+            self.2.insert(sq, Arc::clone(standing));
+        } else {
+            self.2.remove(&sq);
+        }
     }
 
     /// What lies loose within a stride's height on the squares that meet `bb` (µm), each once, by its outline's
-    /// coordinates: the same however the squares were cut (#5602).
-    pub(crate) fn lying(&self, bb: [i64; 4]) -> Vec<[Xz; 4]> {
+    /// coordinates: the same however the squares were cut (#5602). One within `off` (µm) of a [`Standing`] thing is
+    /// left out.
+    pub(crate) fn lying(&self, bb: [i64; 4], off: i64) -> Vec<[Xz; 4]> {
         if self.1.is_empty() {
             return Vec::new();
         }
-        let [x, z, u, v] = bb.map(|x| x.div_euclid(SQUARE * 1000) as i32);
+        let near = |bb: [i64; 4]| {
+            let [x, z, u, v] = bb.map(|x| x.div_euclid(SQUARE * 1000) as i32);
+            ((x, z)..=(u, v), z..=v)
+        };
+        let stands_by = |ring: &[Xz; 4]| {
+            let (xs, zs) = (ring.map(|p| p[0]), ring.map(|p| p[1]));
+            let least = |v: [i64; 4]| v.into_iter().fold(i64::MAX, i64::min) - off;
+            let most = |v: [i64; 4]| v.into_iter().fold(i64::MIN, i64::max) + off;
+            let about = [least(xs), least(zs), most(xs), most(zs)];
+            let (squares, across) = near(about);
+            self.2
+                .range(squares)
+                .filter(|((_, j), _)| across.contains(j))
+                .flat_map(|(_, s)| s.iter())
+                .any(|s| overlap(about, s.map(|x| i64::from(x) * 1000)).is_some())
+        };
+        let (squares, across) = near(bb);
         let mut out: Vec<[Xz; 4]> = self
             .1
-            .range((x, z)..=(u, v))
-            .filter(|((_, j), _)| (z..=v).contains(j))
+            .range(squares)
+            .filter(|((_, j), _)| across.contains(j))
             .flat_map(|(_, l)| l.iter().copied())
             .collect();
         out.sort_unstable();
         out.dedup();
+        out.retain(|r| !stands_by(r));
         out
     }
 

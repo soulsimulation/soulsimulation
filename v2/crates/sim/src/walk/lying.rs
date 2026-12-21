@@ -6,6 +6,8 @@
 //! - **A cost, never a bar.** Such a run costs [`DEARER`] times its length, and the cheapest line round the pieces'
 //!   corners is taken. The straight stretch is always among the lines weighed, so where only the way over leads on
 //!   (a body that starts or ends on a piece, a gap filled with stock) the body goes over.
+//! - **In the open.** A piece near a thing that stands ([`WORKED`]) counts for nothing: a body is sent there to work, in
+//!   narrow room and among others, which a way over the ground alone knows nothing of. There it walks as if none lay.
 //! - **Only where needed.** Nothing is searched for a stretch that runs along no piece, and only pieces a line runs
 //!   along are gone round, [`MOST`] at the most.
 //!
@@ -19,6 +21,10 @@ pub(super) const CROSSING: i64 = 350_000;
 /// How far beside a piece a way round it goes, µm: a body's feet, and the room a walker turns in
 /// ([`super::town::AT_CORNER`]).
 pub(super) const ASIDE: i64 = 300_000;
+/// How near what stands a piece lies when no way is led round it, µm: one who works at the standing thing has its feet
+/// up to a grip's reach from it, a walker keeps its room from that one, and the way goes [`ASIDE`] beside the piece.
+pub(super) const WORKED: i64 =
+    crate::activity::carry::GRIP_REACH + crate::unstick::APART + ASIDE;
 /// What a metre along a piece costs, in metres beside it.
 const DEARER: i128 = 10;
 /// The most pieces one stretch is led round.

@@ -10510,14 +10510,16 @@ fn a_soul_walks_round_the_end_of_a_live_placed_frame_that_lies() {
     let frame = got.names[&1];
     let (copy, _) = served_copy(&w);
     let t = copy.tree();
-    let solids = t
-        .node(t.handle(frame).unwrap())
-        .unwrap()
-        .fields()
-        .get(&12)
-        .cloned();
+    let lies =
+        sim::ground::scene::xform_to(t, t.handle(frame).unwrap(), t.handle(w.ground).unwrap())
+            .unwrap();
     drop(copy);
-    println!("the live-placed frame's solids: {solids:?}");
+    let up = lies.rot.rotate(Vec3::new(0, M, 0)).unwrap();
+    println!("the live-placed frame at {lies:?}, its posts along {up:?}");
+    assert!(
+        up.y.abs() < M / 100 && up.x.abs() > M * 99 / 100,
+        "the frame lies, its posts along x: {up:?}"
+    );
     let mut hand = Hand::new(&socket, &w, w.souls[0]);
     // To 3 m in front of the frame, then to 3 m behind it: its way crosses the frame's line past an end of it.
     for (at, what) in [
@@ -10555,6 +10557,19 @@ fn a_soul_walks_round_the_end_of_a_live_placed_frame_that_lies() {
         "round the near end: {} mm from the middle",
         (crossed - x) / 1000
     );
+    // All the way, not at that crossing alone: never over the frame, 2.438 by 1.067 m.
+    let over = way
+        .windows(2)
+        .flat_map(|p| {
+            (0..=50).map(|k| {
+                [
+                    p[0].x + (p[1].x - p[0].x) * k / 50,
+                    p[0].z + (p[1].z - p[0].z) * k / 50,
+                ]
+            })
+        })
+        .find(|p| (p[0] - x).abs() < 1_219_000 && (p[1] - z).abs() < 533_000);
+    assert_eq!(over, None, "the Soul's way goes over the frame");
     let p = body_at(&w, body);
     assert!(p.z > z + 2_500_000, "out behind the frame: {p:?}");
 }

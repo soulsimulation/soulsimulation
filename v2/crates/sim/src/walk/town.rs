@@ -5622,7 +5622,8 @@ impl<'a> View<'a> {
             [i64::MAX, i64::MAX, i64::MIN, i64::MIN],
             |[x, z, u, v], p| [x.min(p[0]), z.min(p[1]), u.max(p[0]), v.max(p[1])],
         );
-        s.lying([bb[0] - ABOUT, bb[1] - ABOUT, bb[2] + ABOUT, bb[3] + ABOUT])
+        let about = [bb[0] - ABOUT, bb[1] - ABOUT, bb[2] + ABOUT, bb[3] + ABOUT];
+        s.lying(about, super::lying::WORKED)
     }
 
     /// Leads the line `points` round what lies loose underfoot, where it runs along it and the ground allows

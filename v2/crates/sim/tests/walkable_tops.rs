@@ -684,6 +684,24 @@ fn a_loose_low_thing_is_crossed_but_not_walked_along() {
     let (over, _) = over_on_the_way(&[at(sheet(), [0, 0])], [0, -3_000], [0, 0]);
     assert!(over > 0, "it stands on the sheet");
     over_on_the_way(&[at(sheet(), [0, 0])], [0, 0], [0, 3_000]);
+    // Among sheets on every side, where no way round is known, and from beside or on a stud: it goes, and arrives.
+    let field: Vec<Placed> = (-2..=2)
+        .flat_map(|i| (-1..=1).map(move |j| (i, j)))
+        .map(|(i, j)| at(sheet(), [1_230 * i, 2_450 * j]))
+        .collect();
+    let (over, ticks) = over_on_the_way(&field, [0, 0], [0, 6_000]);
+    assert!(over > 0 && ticks * 100 <= bare * 115, "{ticks} ticks");
+    for x in [0, 60, 250] {
+        let (_, ticks) = over_on_the_way(&[at(stud(), [0, 0])], [x, 0], [0, 3_000]);
+        assert!(ticks * 100 <= bare * 65, "from {x}: {ticks} ticks");
+    }
+    // Near a thing that stands it is walked along, as if it did not lie there; farther off it is gone round.
+    let post = |x: i64| at(kit_box("post", [100, 2_000, 100]), [x, 0]);
+    let (over, ticks) =
+        over_on_the_way(&[at(stud(), [0, 0]), post(1_200)], [0, -3_000], [0, 3_000]);
+    assert!(over > 3 && ticks == bare, "by a post: {over}, {ticks}");
+    let (over, _) = over_on_the_way(&[at(stud(), [0, 0]), post(3_000)], [0, -3_000], [0, 3_000]);
+    assert_eq!(over, 0, "a post 3 m off");
     // On ground that rises, across the way and along it, as on the level.
     for slope in [20, 50, 100] {
         for x in [-6_000, 6_000] {
