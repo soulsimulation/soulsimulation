@@ -911,6 +911,7 @@ fn creator_edit(
                 has: sim::routes::ALL,
                 crossing: None,
                 rise: None,
+                held_at: None,
             }
         })
         .collect();

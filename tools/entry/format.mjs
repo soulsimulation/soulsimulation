@@ -339,6 +339,13 @@ export function validateEntry(entry) {
   }
   // E101.1: at how many different heights each brace must be joined; absent means 1
   if (state.brace_levels !== undefined && !(isObj(state.brace_levels) && state.brace_levels.type === 'int' && isInt(state.brace_levels.default) && state.brace_levels.default >= 1)) err('state.brace_levels', 'an int field: at how many different heights each brace must be joined, a whole number from 1');
+  // #9133: a kind held standing (it states a hold crew and declares no joining link: other parts join to it, a frame, a
+  // bent) that is raised and laid down about its foot (`part:raise`, `part:lower`) says both where its foot is and how
+  // many raise it. One that says neither is put standing and carried standing, and is not checked here.
+  if (state.hold_crew !== undefined && entry.links === undefined && (points.foot !== undefined || state.raise_crew !== undefined)) {
+    if (points.foot?.role !== 'contact') err('points.foot', 'a kind held standing that says how many raise it names its foot, a contact point at its origin, the point it is raised and laid down about');
+    if (!(isObj(state.raise_crew) && state.raise_crew.type === 'int' && isInt(state.raise_crew.default) && state.raise_crew.default >= 2)) err('state.raise_crew', 'a kind held standing that names its foot says how many raise and lower it: an int field whose default is 2 or more');
+  }
   for (const [name, s] of Object.entries(slots)) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
@@ -1213,7 +1220,7 @@ function fieldIs(entry, w, p, err, own = null) {
 
 /** An activity's "now" line (SA-G1b, #2873), `roles.now`: a member of the activity's own section (17), so `now` is never a
  *  role's name. The role or link whose ends have the floor (a link that is no role: a panel's floor, one speaker at a time,
- *  #6092), the enum field that is its stage, and the timed field counting down to its end. Each part is optional; no other
+ *  #6092), or the holder of a linked thing (`{"held": "<link>"}`, a microphone's, #8648), the enum field that is its stage, and the timed field counting down to its end. Each part is optional; no other
  *  key. */
 function nowLine(entry, err) {
   const n = isObj(entry.roles) ? entry.roles.now : undefined;
@@ -1222,7 +1229,10 @@ function nowLine(entry, err) {
   const state = isObj(entry.state) ? entry.state : {};
   only(n, ['floor', 'stage', 'ends'], 'roles.now', err);
   const links = isObj(entry.links) ? entry.links : {};
-  if (n.floor !== undefined && !(n.floor !== 'now' && (n.floor in entry.roles || isObj(links[n.floor])))) err('roles.now.floor', 'names a role or a link of this kind');
+  // #8648: or whoever holds the thing at the end of a link: `{"held": "<link>"}`
+  const held = isObj(n.floor) && Object.keys(n.floor).length === 1 && typeof n.floor.held === 'string' && isObj(links[n.floor.held]) ? links[n.floor.held] : undefined;
+  const named = typeof n.floor === 'string' && n.floor !== 'now' && (n.floor in entry.roles || isObj(links[n.floor]));
+  if (n.floor !== undefined && !named && !(held?.from === 'thing' && held.most === 1)) err('roles.now.floor', 'names a role or a link of this kind, or is {"held": "<link>"}, a link of most 1 from a thing: whoever holds that thing has the floor');
   if (n.stage !== undefined && state[n.stage]?.type !== 'enum') err('roles.now.stage', 'names an enum field of this kind');
   if (n.ends !== undefined && state[n.ends]?.type !== 'timed') err('roles.now.ends', 'names a timed field of this kind, counting down');
 }

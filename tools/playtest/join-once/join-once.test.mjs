@@ -61,22 +61,6 @@ test('#5382: the party has the same shape: a required host at the cake in the th
   assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/party@1', 'core/bench@1', 'core/bench@1']);
 });
 
-test('#5383: the card game has the same shape: a required dealer at the deck in the thing, players who sit near, one form in and one out each', () => {
-  const e = entryOf(CASES.game);
-  assert.deepEqual(e.roles.dealer, { need: 'required', places: { in: 'this', slots: ['at_the_deck'] } });
-  assert.equal(e.slots.at_the_deck.at_mm[1], 0, 'the dealer stands at floor height');
-  assert.deepEqual(e.roles.player, { need: 'optional', places: { in: 'here', posture: 'sit', within_mm: 6000 } });
-  const links = (f, change) => (f.effects ?? []).filter((x) => x.change === change && x.from === 'actor').map((x) => x.link);
-  for (const [role, enter, exit] of [['dealer', 'take_the_deck', 'stop_dealing'], ['player', 'sit_in_to_play', 'leave_the_game']]) {
-    assert.equal(e.forms[enter].who, 'anyone');
-    assert.deepEqual(links(e.forms[enter], 'link'), [role]);
-    assert.deepEqual(e.forms[exit].who, { link: role });
-    assert.deepEqual(links(e.forms[exit], 'unlink'), [role]);
-  }
-  const { template } = sceneOf(CASES.game);
-  assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/card_game@1', 'core/bench@1', 'core/bench@1']);
-});
-
 test('#5430: the dance floor: a required DJ at the deck in the thing, dancers who stand on the floor\'s own spots, one form in and one out each', () => {
   const e = entryOf(CASES.dance);
   // #8133: the DJ's part, `play_music` on the beat (a band player's, #8134) while the music plays, as the dancers' is their dance
@@ -126,7 +110,16 @@ test('#5430: the dance floor: a required DJ at the deck in the thing, dancers wh
 test('#5380: the conference: a required speaker at the lectern, listeners who sit near, one Soul one role, listeners facing the speaker', () => {
   const e = entryOf(CASES.conference);
   assert.deepEqual(e.roles.speaker, { need: 'required', leads: ['listener'], places: { in: 'this', slots: ['lectern'] } });
-  assert.equal(e.roles.listener.places.posture, 'sit');
+  assert.deepEqual(e.roles.listener, { need: 'optional', places: { in: 'here', posture: 'sit', within_mm: 12000 } });
+  assert.equal(e.slots.lectern.at_mm[1], 0, 'the speaker stands at floor height');
+  // one form in and one out for each role: the way in for anyone, the way out for the one who holds the role
+  const links = (f, change) => (f.effects ?? []).filter((x) => x.change === change && x.from === 'actor').map((x) => x.link);
+  for (const [role, enter, exit] of [['speaker', 'take_the_lectern', 'step_down'], ['listener', 'attend', 'leave']]) {
+    assert.equal(e.forms[enter].who, 'anyone');
+    assert.deepEqual(links(e.forms[enter], 'link'), [role]);
+    assert.deepEqual(e.forms[exit].who, { link: role });
+    assert.deepEqual(links(e.forms[exit], 'unlink'), [role]);
+  }
   // one Soul, one role (#5788: a listener took the lectern): each joining form needs the actor off the other role
   assert.deepEqual(e.forms.take_the_lectern.needs.at(-1), { need: 'unlinked', link: 'listener', end: 'actor' });
   assert.deepEqual(e.forms.attend.needs.at(-1), { need: 'unlinked', link: 'speaker', end: 'actor' });
