@@ -1361,32 +1361,46 @@ impl Engine {
             let led = child.and_then(|a| {
                 let (goal, _, since) = *self.led_stalls.get(&a)?;
                 let front = self.activities.members(a)?.first()?.body;
-                if now - since < LED_SAMPLE {
+                let stalled = now - since;
+                if stalled < LED_SAMPLE {
                     return None;
                 }
                 // A stopped lead settles like a stopped follower if the same
-                // bystander stays beside the way. Ignore passing bodies.
-                if !self.led_near.contains_key(&a) {
-                    let near = self.beside_way(&tree, c, a, activity);
-                    self.led_near.insert(a, near);
-                }
-                let seen = self.led_near[&a];
-                let near = seen.filter(|&(id, at)| {
+                // bystander stays beside the way. A passing body or an empty
+                // sample must not mask a later arrival at the ordinary notice.
+                let stationary = |id, at| {
                     c.body(id).is_some_and(|p| {
                         p.linear == Vec3::ZERO && apart(at, p.pose.position) < LED_NEARER
                     }) && shown_as(&tree, Some(&self.closed), id) == id
-                });
-                let secs = if led_stalled(since, now) >= Stalled::Said {
-                    LED_SAID
-                } else if now - since >= SETTLING_SAID && near.is_some() {
-                    SETTLING_SAID
+                        && members
+                            .iter()
+                            .all(|m| replica::who_may::private_to(&tree, id, m.soul).is_none())
+                };
+                if !(SETTLING_SAID..LED_SAID).contains(&stalled) && !self.led_near.contains_key(&a)
+                {
+                    let near = self
+                        .beside_way(&tree, c, a, activity)
+                        .filter(|&(id, at)| stationary(id, at));
+                    self.led_near.insert(a, near);
+                }
+                let near = self
+                    .led_near
+                    .get(&a)
+                    .copied()
+                    .flatten()
+                    .filter(|&(id, at)| stationary(id, at));
+                let why = if stalled >= LED_SAID {
+                    led_held_up(front, goal, LED_SAID / 1_000_000)
+                } else if stalled >= SETTLING_SAID {
+                    if near.is_none() {
+                        self.led_near.remove(&a);
+                        return None;
+                    }
+                    unsettled(front, SETTLING_SAID)
                 } else {
                     return None;
                 };
-                Some(beside_its_way(
-                    led_held_up(front, goal, secs / 1_000_000),
-                    near.map(|p| p.0),
-                ))
+                Some(beside_its_way(why, near.map(|p| p.0)))
             });
             let short = child
                 .and_then(|a| self.asm.as_ref()?.short(a))
