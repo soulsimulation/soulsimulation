@@ -613,8 +613,35 @@ fn rail_round_a_bent(tag: &str, restart: bool) {
         return;
     }
     let from_at = Instant::now();
-    while !seated(&y.w) && from_at.elapsed() < Duration::from_secs(45) {
-        std::thread::sleep(Duration::from_millis(100));
+    let begun = world_tick(&y.w);
+    while !seated(&y.w) && world_since(&y.w, begun) < Duration::from_secs(120) {
+        pass(&y.w, Duration::from_secs(1));
+    }
+    println!("SPARE {spare:?}: world time {:?}", world_since(&y.w, begun));
+    let mut told: Vec<String> = Vec::new();
+    for ev in (logged(&y.w)[from..].iter().flat_map(|p| &p.effects))
+        .flat_map(|e| e.events.iter().flatten())
+    {
+        let line = match ev.name.as_str() {
+            "souls:member-waiting" => match (&ev.fields[&2], &ev.fields[&3]) {
+                (Value::Bytes(n), Value::Bytes(w)) => {
+                    format!(
+                        "waits {} {}",
+                        String::from_utf8_lossy(n),
+                        String::from_utf8_lossy(w)
+                    )
+                }
+                _ => continue,
+            },
+            "souls:carry-track" if ev.fields[&2] == stock.to_value() => {
+                format!("carry {:?}", ev.fields[&3])
+            }
+            _ => continue,
+        };
+        if told.last() != Some(&line) && told.len() < 40 {
+            println!("SPARE {spare:?} says {line}");
+            told.push(line);
+        }
     }
     println!(
         "SPARE {spare:?}: seated {} in {:?}, lifts {}, set-downs {}, part {:?}",
