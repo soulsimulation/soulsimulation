@@ -95,6 +95,7 @@
 //! set-down; walking on after a restart; the gathering walk to the ends (the carriers start at their places); a crew
 //! carried from one floor onto another (through a doorway, up a stair).
 
+pub mod clear;
 pub mod grips;
 pub mod raise;
 pub mod room;
@@ -694,6 +695,14 @@ impl Load {
         let m = lay.1.rotate(self.middle).map_err(pose_refusal)?;
         let q = lay.1.then(inverse(self.turn)?).map_err(pose_refusal)?;
         Ok((Vec3::new(lay.0.x + m.x, lay.0.y + m.y, lay.0.z + m.z), q))
+    }
+
+    /// The load held in the carry's slot turned as it lies (`lay`) while the carry's node is turned to its carriers'
+    /// line (`line`), as a take holds one (#8486): so its carriers keep their places along that line, whatever the angle
+    /// between it and the load.
+    pub fn held_as_it_lies(&self, lay: Quat, line: Quat) -> R<Load> {
+        let turn = inverse(line)?.then(lay).map_err(pose_refusal)?;
+        Ok(Load { turn, ..*self })
     }
 
     /// The load an entry states, read once at a world's start (#7136): `None` for an entry that states none ([`states_load`]),
@@ -3314,6 +3323,12 @@ impl Carry {
     /// carriers' line. A take's node is not, however far off that line its part lay.
     pub fn held_across(&self) -> bool {
         self.across
+    }
+
+    /// Its load, just lifted `kept` ([`Carry::lift_as`]), is held beside its carriers' line and not across it (#8486):
+    /// off their middle and along their line, as a take's is.
+    pub fn held_beside(&mut self) {
+        self.across = false;
     }
 
     /// [`Carry::lift`] with the choice of where the node goes stated (#8446): `kept` false brings it to its carriers'

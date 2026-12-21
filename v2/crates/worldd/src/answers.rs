@@ -3312,7 +3312,8 @@ fn left_tried_again(planned: &R<sim::setdown::SetDown>) -> bool {
 }
 
 /// Whether refusal `reason` says that something is not there (`thing-missing`, `order-target-gone`, `role-unknown`): all
-/// that a request gets for an id that never was, and so for a hidden one (#9226).
+/// that a request gets for an id that never was, and so for a hidden one (#9226). An id its asker gave is said back in
+/// it, so its words name no other thing than those its asker gave ([`Clock::names_only_given`]).
 fn says_not_there(reason: &str) -> bool {
     ["missing", "gone", "unknown"]
         .iter()
@@ -3332,12 +3333,34 @@ impl Clock {
 
     /// `answer` as its asker is sent it, who gave the ids `given` in its request ([`Clock::given`]).
     fn frame(&self, answer: &Answer, given: &[Id]) -> Vec<u8> {
+        debug_assert!(
+            self.names_only_given(answer, given),
+            "a refusal that says something is not there names a thing nobody asked for: {answer:?}, asked for {given:?}"
+        );
         let unsaid = self.unsaid(answer, given);
         let answer = unsaid.as_ref().unwrap_or(answer);
         encode(&Value::Map(
             [(1, self.version()), (2, answer.to_value())].into(),
         ))
         .unwrap_or_default()
+    }
+
+    /// Whether a Soul's refusal that says something is not there names only ids that Soul gave, or its own (#9226). With
+    /// another in its words, a holder's or a support's, an asker that sent its guesses along would have the right one
+    /// said back, where every other refusal keeps a hidden id from it.
+    fn names_only_given(&self, answer: &Answer, given: &[Id]) -> bool {
+        let Answer::Refused {
+            actor: Actor::Soul(soul),
+            reason,
+            detail: Some(words),
+            ..
+        } = answer
+        else {
+            return true;
+        };
+        let own = self.life.as_ref().and_then(|l| l.life.body_of(*soul));
+        !says_not_there(reason.as_str())
+            || crate::closed::says_only(words, given.iter().copied().chain([*soul]).chain(own))
     }
 
     /// #9226: a refusal as its Soul may be told it, where its words or its list of changed nodes name a thing or a body
@@ -3398,10 +3421,11 @@ impl Clock {
     }
 
     /// The ids the asker of request `sequence` under `key` gave in it (#9226): those of `intent`, the request as it is
-    /// kept, or of the one arriving now where it is answered without it. None in a world with nothing closed.
+    /// kept, or of the one arriving now where it is answered without it. None in a world with nothing closed, but where
+    /// what a refusal names is checked ([`Clock::names_only_given`]).
     fn given(&self, key: &[u8], sequence: u64, intent: Option<&Value>) -> Vec<Id> {
         let mut out = Vec::new();
-        if self.closed.is_empty() {
+        if self.closed.is_empty() && !cfg!(debug_assertions) {
             return out;
         }
         if let Some(i) = intent {
@@ -3669,7 +3693,7 @@ impl Clock {
             }
             Seen::Fresh => {}
         }
-        if !self.closed.is_empty() {
+        if !self.closed.is_empty() || cfg!(debug_assertions) {
             let mut ids = Vec::new();
             replica::unnamed::ids(&intent.to_value(), &mut |id| ids.push(id));
             self.arriving = Some((key.clone(), sequence, ids));
