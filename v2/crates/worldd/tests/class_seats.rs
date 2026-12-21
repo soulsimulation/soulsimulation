@@ -1086,7 +1086,7 @@ fn turnover(
                     "{next} was given {given:?}, not the freed {slot:?}"
                 ));
             }
-            let after = stood()?;
+            let after = stood(who(k))?;
             if after != before {
                 return Err(format!("{k} moved from {before:?} to {after:?}"));
             }
