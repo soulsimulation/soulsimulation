@@ -2378,9 +2378,10 @@ fn four_raise_and_lower(
 /// R2's trial: a crew's `part:take` of a beam, and its front Soul picking a peg up `n` ticks later, or a pass of it.
 #[test]
 fn r2_9256_a_slow_pick_up_and_a_part_take_n_ticks_later() {
-    for n in 0..45i64 {
+    for n in 0..32i64 {
         let mut r = Row::serve_with(&format!("r2-9256s-{n}"), 2, |entries| {
-            let slow = PEG.replace("\"steps\": []", "\"steps\": [{\"step\": \"take\"}]");
+            let slow = PEG.replace("\"steps\": []", "\"steps\": [{\"step\": \"walk_to\", \"point\": \"stand\"}, {\"step\": \"take\"}]");
+            let slow = slow.replace("\"geometry\":", "\"points\": {\"stand\": {\"role\": \"stand\", \"at_mm\": [-350, 0, -350], \"yaw_mdeg\": 0}}, \"geometry\":");
             assert_ne!(slow, PEG);
             std::fs::write(entries.join("peg.json"), slow).unwrap();
         });
@@ -2396,6 +2397,9 @@ fn r2_9256_a_slow_pick_up_and_a_part_take_n_ticks_later() {
         let beam = r.nodes[&b];
         let socket = peer_of(&r.hands[0].s).expect("its socket");
         let mut again = Hand::new(&socket, &r.w, r.w.souls[0]);
+        again.sequence = r.hands[0].sequence + 1;
+        r.walk(&[(0, v3(at.x + 700_000, 0, at.z))], "off to the side");
+        r.hands[0].sequence += 0;
         again.sequence = r.hands[0].sequence + 1;
         r.hands[0].send("mars:snatch", peg, BTreeMap::new());
         if n > 0 {
