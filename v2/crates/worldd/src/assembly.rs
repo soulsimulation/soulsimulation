@@ -412,6 +412,12 @@ pub struct Assembly {
     pub(crate) approaches: BTreeMap<Id, Admitted>,
     /// What each crew's last refused put was tested against, with that refusal (#8717, [`Assembly::state`]).
     stated: BTreeMap<Id, Stated>,
+    /// Each crew's search for where its set-in would be admitted (#9186, [`Assembly::look`]), and whose turn it is.
+    searches: BTreeMap<Id, Search>,
+    turns: Turns,
+    /// The crew whose last put searched, and the answers kept ([`Assembly::kept_put`]).
+    searched: Option<Id>,
+    kept: BTreeMap<Id, Kept>,
     /// The crews that cannot go on (#8717 part 1b, [`Assembly::stalls`]).
     stalls: Stalls,
     /// The places passed over, by plan and place ([`Assembly::skip`]).
@@ -1700,19 +1706,27 @@ pub fn admitted_from_with_way(
     admitted_clear_from(carriers, ends, from, to, walkable, &|_| true, incoming)
 }
 
-/// The same search when the final part also cuts the ground beneath its own carriers.
+/// The same search when the final part also cuts the ground beneath its own carriers. In one go: a put carries it over
+/// ticks instead ([`Assembly::look`]), over the same places in the same order.
 pub(crate) fn admitted_clear_from(
     carriers: &[Carrier],
     ends: [Id; 2],
     from: (Vec3, Quat),
-    (to, end_turn): (Vec3, Quat),
+    to: (Vec3, Quat),
     walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
     clear: &dyn Fn(Vec3) -> bool,
     incoming: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
+    admission_spots(carriers, from, to.0)
+        .into_iter()
+        .find_map(|p| admitted_at(carriers, ends, from, to, walkable, clear, incoming, p))
+}
+
+/// The places [`admitted_clear_from`] tries (x and z, µm), nearest `from` first.
+fn admission_spots(carriers: &[Carrier], from: (Vec3, Quat), to: Vec3) -> Vec<[i64; 2]> {
     // Moving the whole crew keeps every carrier's reach where the set-in starts: one out of reach there is not helped.
     if out_of_reach(carriers, from).is_err() {
-        return None;
+        return Vec::new();
     }
     // Leave the same existing admission margin for a crew arriving beside its named point.
     let distance = PUT_REACH - ADMIT_MARGIN;
@@ -1732,64 +1746,224 @@ pub(crate) fn admitted_clear_from(
         })
         .collect();
     spots.sort_unstable();
-    spots.into_iter().find_map(|(_, x, z)| {
-        let d = (x - from.0.x, z - from.0.z);
-        let moved: Vec<Carrier> = carriers
-            .iter()
-            .map(|c| Carrier {
-                feet: Vec3::new(c.feet.x + d.0, c.feet.y, c.feet.z + d.1),
+    spots.into_iter().map(|(_, x, z)| [x, z]).collect()
+}
+
+/// Whether the set-in would be admitted with the crew's node at `[x, z]`, and that place. Every check only refuses, so
+/// their order changes no answer: the cheap ones come first and the crew's own ways there last (#9186).
+#[allow(clippy::too_many_arguments)]
+fn admitted_at(
+    carriers: &[Carrier],
+    ends: [Id; 2],
+    from: (Vec3, Quat),
+    (to, end_turn): (Vec3, Quat),
+    walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
+    clear: &dyn Fn(Vec3) -> bool,
+    incoming: &dyn Fn(Vec3) -> bool,
+    [x, z]: [i64; 2],
+) -> Option<Vec3> {
+    let d = (x - from.0.x, z - from.0.z);
+    let moved: Vec<Carrier> = carriers
+        .iter()
+        .map(|c| Carrier {
+            feet: Vec3::new(c.feet.x + d.0, c.feet.y, c.feet.z + d.1),
+            ..*c
+        })
+        .collect();
+    let at = Vec3::new(x, from.0.y, z);
+    if !incoming(at) {
+        return None;
+    }
+    // With a margin: every carrier who stands to the end (walks for no one) is [`ADMIT_MARGIN`] inside its reach
+    // there, judged with its feet that much further off its grip, so a walk that ends a few centimetres off still
+    // reaches.
+    let walks = ways_turning(&moved, ends, at, to, (from.1, end_turn), walkable).ok()?;
+    if moved.iter().any(|c| {
+        !clear(
+            walks
+                .iter()
+                .find(|w| w.body == c.body)
+                .map_or(c.feet, |w| w.to),
+        )
+    }) {
+        return None;
+    }
+    let standing: Vec<Carrier> = moved
+        .iter()
+        .filter(|c| !walks.iter().any(|w| w.body == c.body))
+        .map(|c| {
+            let g = end_turn.rotate(c.grip).unwrap_or(c.grip);
+            let grip = [to.x + g.x, to.z + g.z];
+            let (dx, dz) = (
+                i128::from(c.feet.x - grip[0]),
+                i128::from(c.feet.z - grip[1]),
+            );
+            let d = (dx * dx + dz * dz).isqrt().max(1);
+            let k = |v: i128| (v * (d + i128::from(ADMIT_MARGIN)) / d) as i64;
+            Carrier {
+                feet: Vec3::new(grip[0] + k(dx), c.feet.y, grip[1] + k(dz)),
                 ..*c
+            }
+        })
+        .collect();
+    out_of_reach(&standing, (to, end_turn)).ok()?;
+    // This advice translates the existing crew to the candidate before the set-in.
+    // Each real carrier must be able to make that incoming movement too.
+    carriers
+        .iter()
+        .zip(&moved)
+        .all(|(before, after)| walkable(before.body, before.feet, after.feet))
+        .then_some(at)
+}
+
+/// How many places the search for a set-in tries in one tick, in the whole world (#9186): counted, never timed, so a
+/// replay tries the same.
+pub(crate) const TRIES: usize = 32;
+/// A put whose search goes on next tick: no answer, never told to a Soul and never a build's wait. The caller asks the
+/// same put again at the next tick.
+pub(crate) const SEARCHING: &str = "part.search-goes-on";
+/// How long the build keeps the answer of a put refused after a search, its crew where it was, before it asks that put
+/// again.
+pub(crate) const ASKED_AGAIN: Micros = 1_000_000;
+
+/// What a search reads of the world besides its crew and its place (#9186): the boxes the part's way meets, the walkers'
+/// ground, and each carrier's size class and whether the world carries it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reads {
+    pub fixed: Option<Fixed>,
+    pub ground: u64,
+    pub carriers: Vec<(replica::kinds::sizes::Size, bool)>,
+}
+
+/// How far a crew may shift, µm on each axis, and still stand where it was (#9186): a carrier that has arrived is still
+/// brought to its place by a few micrometres at a time. Far less than [`ADMIT_MARGIN`], which a place found allows for.
+const SHIFTED: i64 = 1_000;
+
+/// Whether `b` is where `a` was, to [`SHIFTED`].
+fn unshifted(a: Vec3, b: Vec3) -> bool {
+    [(a.x, b.x), (a.y, b.y), (a.z, b.z)]
+        .iter()
+        .all(|(a, b)| (a - b).abs() <= SHIFTED)
+}
+
+/// What a search is for: another crew's place, pose or carriers is another search.
+#[derive(Clone, Debug)]
+struct Sought {
+    part: Id,
+    goal: (Id, Option<u64>),
+    from: (Vec3, Quat),
+    end: (Vec3, Quat),
+    ends: [Id; 2],
+    carriers: Vec<Carrier>,
+}
+
+impl Sought {
+    /// Whether `o` is for the same place with the crew where it was. How the part is turned follows from where its
+    /// carriers stand.
+    fn same(&self, o: &Sought) -> bool {
+        (self.part, self.goal, self.ends) == (o.part, o.goal, o.ends)
+            && unshifted(self.from.0, o.from.0)
+            && unshifted(self.end.0, o.end.0)
+            && self.carriers.len() == o.carriers.len()
+            && self
+                .carriers
+                .iter()
+                .zip(&o.carriers)
+                .all(|(a, b)| Carrier { feet: b.feet, ..*a } == *b && unshifted(a.feet, b.feet))
+    }
+}
+
+/// A put's search, carried over ticks (#9186). In memory alone: after a restart it begins again and ends the same.
+#[derive(Debug)]
+struct Search {
+    sought: Sought,
+    /// What it read as it began.
+    reads: Option<Reads>,
+    spots: Vec<[i64; 2]>,
+    /// The next place to try.
+    next: usize,
+    /// Its answer, once it has one.
+    found: Option<Option<Vec3>>,
+}
+
+/// Whose put is worked on this tick (#9186): one crew's in the whole world, each in turn, so ten that wait cost a tick
+/// what one does.
+#[derive(Debug, Default)]
+struct Turns {
+    now: Option<Micros>,
+    /// Those who asked at the tick before and had no answer yet, and those of this one.
+    before: std::collections::BTreeSet<Id>,
+    asking: std::collections::BTreeSet<Id>,
+    /// The last one served.
+    served: Option<Id>,
+    used: bool,
+    /// The tries left this tick.
+    left: usize,
+}
+
+impl Turns {
+    /// Whether crew `crew`'s put is worked on at `now`.
+    fn take(&mut self, crew: Id, now: Micros) -> bool {
+        use std::ops::Bound::{Excluded, Unbounded};
+        if self.now != Some(now) {
+            self.now = Some(now);
+            self.before = std::mem::take(&mut self.asking);
+            (self.used, self.left) = (false, TRIES);
+        }
+        if self.used && self.served == Some(crew) {
+            return true;
+        }
+        self.asking.insert(crew);
+        if self.used {
+            return false;
+        }
+        // The next after the last one served; round to the first.
+        let next = self
+            .served
+            .and_then(|s| self.before.range((Excluded(s), Unbounded)).next())
+            .or_else(|| self.before.first());
+        if next.is_some_and(|n| *n != crew) {
+            return false;
+        }
+        (self.used, self.served) = (true, Some(crew));
+        true
+    }
+
+    /// Crew `crew`'s put has its answer: it asks no more.
+    fn answered(&mut self, crew: Id) {
+        self.asking.remove(&crew);
+    }
+}
+
+/// A build's put as it was last refused, kept while its crew is where it was (#9186).
+#[derive(Debug)]
+struct Kept {
+    asked: Asked,
+    until: Micros,
+    stated: Stated,
+    approach: Option<Admitted>,
+}
+
+/// What a build asks a put with: the part and its place, where the part is held, and each member of the crew with its
+/// join and where it stands.
+#[derive(Clone, Debug)]
+pub(crate) struct Asked {
+    pub part: Id,
+    pub goal: (Id, u64),
+    pub held: Vec3,
+    pub crew: Vec<(Id, Id, Option<Vec3>)>,
+}
+
+impl Asked {
+    /// Whether `o` asks the same with the crew where it was ([`unshifted`]).
+    fn same(&self, o: &Asked) -> bool {
+        (self.part, self.goal) == (o.part, o.goal)
+            && unshifted(self.held, o.held)
+            && self.crew.len() == o.crew.len()
+            && self.crew.iter().zip(&o.crew).all(|(a, b)| {
+                (a.0, a.1) == (b.0, b.1) && a.2.zip(b.2).is_some_and(|(a, b)| unshifted(a, b))
             })
-            .collect();
-        // This advice translates the existing crew to the candidate before the set-in.
-        // Each real carrier must be able to make that incoming movement too.
-        if carriers
-            .iter()
-            .zip(&moved)
-            .any(|(before, after)| !walkable(before.body, before.feet, after.feet))
-        {
-            return None;
-        }
-        let at = Vec3::new(x, from.0.y, z);
-        if !incoming(at) {
-            return None;
-        }
-        // With a margin: every carrier who stands to the end (walks for no one) is [`ADMIT_MARGIN`] inside its reach
-        // there, judged with its feet that much further off its grip, so a walk that ends a few centimetres off still
-        // reaches.
-        let walks = ways_turning(&moved, ends, at, to, (from.1, end_turn), walkable).ok()?;
-        if moved.iter().any(|c| {
-            !clear(
-                walks
-                    .iter()
-                    .find(|w| w.body == c.body)
-                    .map_or(c.feet, |w| w.to),
-            )
-        }) {
-            return None;
-        }
-        let standing: Vec<Carrier> = moved
-            .iter()
-            .filter(|c| !walks.iter().any(|w| w.body == c.body))
-            .map(|c| {
-                let g = end_turn.rotate(c.grip).unwrap_or(c.grip);
-                let grip = [to.x + g.x, to.z + g.z];
-                let (dx, dz) = (
-                    i128::from(c.feet.x - grip[0]),
-                    i128::from(c.feet.z - grip[1]),
-                );
-                let d = (dx * dx + dz * dz).isqrt().max(1);
-                let k = |v: i128| (v * (d + i128::from(ADMIT_MARGIN)) / d) as i64;
-                Carrier {
-                    feet: Vec3::new(grip[0] + k(dx), c.feet.y, grip[1] + k(dz)),
-                    ..*c
-                }
-            })
-            .collect();
-        out_of_reach(&standing, (to, end_turn))
-            .is_ok()
-            .then_some(at)
-    })
+    }
 }
 
 /// A take, written (#5067): the crew's node's pose where the part was taken (`from`: the part did not move), its pose
@@ -2119,6 +2293,8 @@ pub struct Feed<'a, T> {
     pub walk: &'a dyn Fn(&T, Id, Vec3, Vec3) -> bool,
     /// A body's radius, mm: its size class's (#7584), so a step aside keeps the room of the two bodies it passes.
     pub radius: &'a dyn Fn(Id) -> i64,
+    /// What a search for another place to set the part in from reads of the world (#9186).
+    pub reads: &'a dyn Fn(&T) -> Reads,
 }
 
 /// A fed set-in, admitted: its turn (the node raised, and how long that takes), how long its slide takes, who walks
@@ -2884,6 +3060,7 @@ pub fn waits_at_commit(
 }
 
 /// Only the straight approach has been admitted. Feed names a geometric possibility only.
+#[derive(Clone, Debug)]
 pub(crate) enum Approach {
     Straight(Vec3),
     Feed(Vec3, Quat),
@@ -2891,6 +3068,7 @@ pub(crate) enum Approach {
     Passage(Walk),
 }
 
+#[derive(Clone, Debug)]
 pub(crate) struct Admitted {
     pub part: Id,
     pub goal: (Id, u64),
@@ -2951,6 +3129,10 @@ impl Assembly {
             ),
             held: BTreeMap::new(),
             approaches: BTreeMap::new(),
+            searches: BTreeMap::new(),
+            turns: Turns::default(),
+            searched: None,
+            kept: BTreeMap::new(),
             stated: BTreeMap::new(),
             stalls: Stalls::default(),
             skipped: BTreeMap::new(),
@@ -3724,6 +3906,7 @@ impl Assembly {
         around: &Around,
     ) -> R<(Vec<Effect>, Vec<Walk>)> {
         self.approaches.remove(&activity);
+        self.searched = None;
         let part = *self
             .held
             .get(&activity)
@@ -3939,6 +4122,23 @@ impl Assembly {
                 tested: Some(Tested::AtRest { thing, loose }),
             }
         };
+        // #9186: where the set-in would be admitted, or [`SEARCHING`] while the search goes on.
+        let (searches, turns, searched) = (&mut self.searches, &mut self.turns, &mut self.searched);
+        let mut look = |tree: &Tree, incoming: &dyn Fn(Vec3) -> bool| {
+            *searched = Some(activity);
+            let sought = Sought {
+                part,
+                goal: (to, slot),
+                from,
+                end,
+                ends,
+                carriers: judged.clone(),
+            };
+            let try_at = |p| admitted_at(&judged, ends, from, end, walkable, &clear, incoming, p);
+            let reads = || feed.map(|f| (f.reads)(tree));
+            Self::look(searches, &mut turns.left, activity, sought, &reads, &try_at)
+                .ok_or_else(|| refusal(SEARCHING, show(activity)))
+        };
         let mut feeding = None;
         let mut unfed = None;
         let mut walks = match (straight, feed.filter(|_| rests)) {
@@ -3954,15 +4154,8 @@ impl Assembly {
                         // A straight set-in admitted from nearby keeps its own answer, as before the feed (the client
                         // carries the crew there and asks again): the feed's is for a part with no such place.
                         if matches!(r.name, "part.grip-out-of-reach" | "part.out-of-reach")
-                            && let Some(p) = admitted_clear_from(
-                                &judged,
-                                ends,
-                                from,
-                                end,
-                                walkable,
-                                &clear,
-                                &|p| (feed.clear)(&*tree, from, (p, from.1)).is_ok(),
-                            )
+                            && let Some(p) =
+                                look(&*tree, &|p| (feed.clear)(&*tree, from, (p, from.1)).is_ok())?
                         {
                             admit(p);
                             r.detail = format!(
@@ -4033,11 +4226,9 @@ impl Assembly {
             (Err(mut r), None)
                 if matches!(r.name, "part.grip-out-of-reach" | "part.out-of-reach") =>
             {
-                if let Some(p) =
-                    admitted_clear_from(&judged, ends, from, end, walkable, &clear, &|p| {
-                        feed.is_none_or(|f| (f.clear)(&*tree, from, (p, from.1)).is_ok())
-                    })
-                {
+                if let Some(p) = look(&*tree, &|p| {
+                    feed.is_none_or(|f| (f.clear)(&*tree, from, (p, from.1)).is_ok())
+                })? {
                     admit(p);
                     r.detail = format!(
                         "{}; {ADMITTED_AT} x={} z={} mm",
@@ -5031,6 +5222,98 @@ impl Assembly {
     }
 
     /// The crew's activity ended: whatever it held stays where it is.
+    /// Whether crew `activity`'s put is worked on at `now` ([`Turns`]): when not, it is asked again at the next tick.
+    pub(crate) fn turn(&mut self, activity: Id, now: Micros) -> bool {
+        self.turns.take(activity, now)
+    }
+
+    /// Crew `activity`'s put came back with the refusal named `name` (none: it goes in).
+    pub(crate) fn put_ended(&mut self, activity: Id, name: Option<&str>) {
+        if name != Some(SEARCHING) {
+            self.turns.answered(activity);
+        }
+        if name.is_none() {
+            self.searches.remove(&activity);
+            self.kept.remove(&activity);
+        }
+    }
+
+    /// Goes on with crew `activity`'s search for `sought`, at most `left` places this tick: its answer once it has one
+    /// (the first place in order that `try_at` admits, or that there is none), else none yet. A search under way goes on
+    /// whatever else changes, so one always ends; ended, it is made again only when what it read is not as it was.
+    fn look(
+        searches: &mut BTreeMap<Id, Search>,
+        left: &mut usize,
+        activity: Id,
+        sought: Sought,
+        reads: &dyn Fn() -> Option<Reads>,
+        try_at: &dyn Fn([i64; 2]) -> Option<Vec3>,
+    ) -> Option<Option<Vec3>> {
+        let same = searches
+            .get(&activity)
+            .is_some_and(|s| s.sought.same(&sought) && (s.found.is_none() || s.reads == reads()));
+        if !same {
+            let spots = admission_spots(&sought.carriers, sought.from, sought.end.0);
+            let search = Search {
+                sought,
+                reads: reads(),
+                spots,
+                next: 0,
+                found: None,
+            };
+            searches.insert(activity, search);
+        }
+        let s = searches.get_mut(&activity)?;
+        while s.found.is_none() {
+            let Some(&p) = s.spots.get(s.next) else {
+                s.found = Some(None);
+                break;
+            };
+            if *left == 0 {
+                return None;
+            }
+            *left -= 1;
+            s.next += 1;
+            s.found = try_at(p).map(Some);
+        }
+        s.found
+    }
+
+    /// The refusal kept for crew `activity`'s put as `asked`, with what it was tested against and the place it names,
+    /// each as it was given: while it stands at `now`, or, with `late`, while the put asked again has no answer yet.
+    pub(crate) fn kept_put(
+        &mut self,
+        activity: Id,
+        asked: &Asked,
+        now: Micros,
+        late: bool,
+    ) -> Option<Refusal> {
+        let k = self
+            .kept
+            .get(&activity)
+            .filter(|k| k.asked.same(asked) && (late || now < k.until))?;
+        if let Some(a) = &k.approach {
+            self.approaches.insert(activity, a.clone());
+        }
+        Some(Self::state(&mut self.stated, activity, k.stated.clone()))
+    }
+
+    /// Keeps `refusal` of crew `activity`'s put as `asked`: made again [`ASKED_AGAIN`] later when it searched.
+    pub(crate) fn keep_put(&mut self, activity: Id, asked: Asked, refusal: &Refusal, now: Micros) {
+        // One that searched nothing costs no search: it is asked again as soon as it is the crew's turn.
+        let searched = self.searched == Some(activity);
+        let kept = Kept {
+            asked,
+            until: now.saturating_add(if searched { ASKED_AGAIN } else { 0 }),
+            stated: Stated {
+                refusal: refusal.clone(),
+                tested: self.tested(activity, refusal),
+            },
+            approach: self.approaches.get(&activity).cloned(),
+        };
+        self.kept.insert(activity, kept);
+    }
+
     /// Keeps what crew `activity`'s refusal was tested against, with the refusal it belongs to, and gives the
     /// refusal back (#8717).
     fn state(kept: &mut BTreeMap<Id, Stated>, activity: Id, stated: Stated) -> Refusal {
@@ -5264,6 +5547,9 @@ impl Assembly {
         self.sent.remove(&activity);
         self.stated.remove(&activity);
         self.approaches.remove(&activity);
+        self.searches.remove(&activity);
+        self.kept.remove(&activity);
+        self.turns.answered(activity);
         self.held.remove(&activity);
         self.setting.remove(&activity);
         self.committing.remove(&activity);
@@ -5892,6 +6178,7 @@ mod tests {
             bears: &borne,
             walk: &ground,
             radius: &|_| sim::ground::HUMAN_RADIUS,
+            reads: &|_| UNREAD,
         };
         let f = fed(&(), &crew, from, to, &feed).expect("fed");
         assert_eq!(f.via, (Vec3::new(2_200_000, 1_946_000, 0), Quat::IDENTITY));
@@ -6355,6 +6642,7 @@ mod tests {
                     bears: &|_, _| true,
                     walk: &|_: &(), _, _, p| p.z > 0 && p.z <= width,
                     radius: &radius,
+                    reads: &|_| UNREAD,
                 };
                 step_asides(
                     &(),
@@ -6463,6 +6751,7 @@ mod tests {
             bears: &|_, _| true,
             walk: &open,
             radius: &|_| sim::ground::HUMAN_RADIUS,
+            reads: &|_| UNREAD,
         };
         let slide = 5_500_000;
         let lets = [(id(2), 1_000_000)];
@@ -7692,7 +7981,21 @@ mod tests {
             self.put_at(span, feet, Vec3::new(5_000_000, 0, 0))
         }
 
+        /// Asked again each tick while its search goes on (#9186), as the world asks it.
         fn put_at(&mut self, span: i64, feet: [i64; 2], at: Vec3) -> R<Vec<Walk>> {
+            loop {
+                assert!(self.asm.turn(self.crew, self.now), "no other crew asks");
+                let r = self.put_once(span, feet, at);
+                self.asm
+                    .put_ended(self.crew, r.as_ref().err().map(|r| r.name));
+                if !r.as_ref().is_err_and(|r| r.name == SEARCHING) {
+                    return r;
+                }
+                self.now += 50_000;
+            }
+        }
+
+        fn put_once(&mut self, span: i64, feet: [i64; 2], at: Vec3) -> R<Vec<Walk>> {
             let node = (
                 Vec3::new(5_000_000, sim::activity::carry::STAND_LIFT, 0),
                 self.turn,
@@ -8894,6 +9197,7 @@ mod tests {
             bears: &|_: &(), _| true,
             walk: &|_: &(), _, _, _| true,
             radius: &|_| sim::ground::HUMAN_RADIUS,
+            reads: &|_| UNREAD,
         };
         let admitted = fed(&(), &crew, from, to, &feed);
         // Execute the original candidate even when admission refuses it: this checks
@@ -9096,6 +9400,248 @@ mod tests {
                 <= i128::from(PUT_REACH).pow(2),
             "the offered approach must not strand a normally arrived crew at the Put boundary"
         );
+    }
+
+    /// What a search of the tests below reads: nothing that changes.
+    const UNREAD: Reads = Reads {
+        fixed: None,
+        ground: 0,
+        carriers: Vec::new(),
+    };
+
+    /// A crew's search on the plan (#9186): its carriers 0.9 m either side of its node, 3 m from its place, over ground
+    /// where nobody stands nearer that place than `shut` µm (`i64::MAX`: nowhere, so there is no answer).
+    struct Hunt {
+        carriers: Vec<Carrier>,
+        from: (Vec3, Quat),
+        end: (Vec3, Quat),
+        shut: i64,
+    }
+
+    impl Hunt {
+        fn new(shut: i64) -> Hunt {
+            let scope = replica::ids::Scope([0x73; 16]);
+            let feet = |x| Vec3::new(x, 0, 0);
+            let carriers = [(1, 900_000), (2, -900_000)]
+                .map(|(n, x)| Carrier {
+                    body: Id::new(scope, n).unwrap(),
+                    feet: feet(x),
+                    reach: 2_060_000,
+                    grip: Vec3::new(x, 0, 0),
+                    hands: None,
+                })
+                .to_vec();
+            Hunt {
+                carriers,
+                from: (Vec3::ZERO, Quat::IDENTITY),
+                end: (feet(3_000_000), Quat::IDENTITY),
+                shut,
+            }
+        }
+
+        fn walkable(&self, _: Id, _: Vec3, to: Vec3) -> bool {
+            self.shut != i64::MAX && dist(to, self.end.0) >= self.shut
+        }
+
+        fn ends(&self) -> [Id; 2] {
+            [self.carriers[0].body, self.carriers[1].body]
+        }
+
+        /// The search in one go, with how many places it tries.
+        fn whole(&self) -> (Option<Vec3>, usize) {
+            let walkable = |b, p, q| self.walkable(b, p, q);
+            let yes = |_| true;
+            let (ends, from, to) = (self.ends(), self.from, self.end);
+            let found = admitted_clear_from(&self.carriers, ends, from, to, &walkable, &yes, &yes);
+            let spots = admission_spots(&self.carriers, from, to.0);
+            let tried = found.map_or(spots.len(), |f| {
+                1 + spots.iter().position(|p| *p == [f.x, f.z]).unwrap()
+            });
+            (found, tried)
+        }
+
+        /// One tick of it for `crew` when it is its turn at `now`, its tries added to `tried`; its ground at `version`.
+        fn tick(
+            &self,
+            asm: &mut Assembly,
+            crew: Id,
+            now: Micros,
+            version: u64,
+            tried: &std::cell::Cell<usize>,
+        ) -> Option<Option<Vec3>> {
+            if !asm.turn(crew, now) {
+                return None;
+            }
+            let walkable = |b, p, q| self.walkable(b, p, q);
+            let yes = |_| true;
+            let (ends, from, end) = (self.ends(), self.from, self.end);
+            let sought = Sought {
+                part: crew,
+                goal: (crew, Some(1)),
+                from,
+                end,
+                ends,
+                carriers: self.carriers.clone(),
+            };
+            let try_at = |p| {
+                tried.set(tried.get() + 1);
+                admitted_at(&self.carriers, ends, from, end, &walkable, &yes, &yes, p)
+            };
+            let reads = || {
+                Some(Reads {
+                    ground: version,
+                    ..UNREAD
+                })
+            };
+            let left = &mut asm.turns.left;
+            let found = Assembly::look(&mut asm.searches, left, crew, sought, &reads, &try_at);
+            asm.put_ended(crew, Some(found.map_or(SEARCHING, |_| "part.out-of-reach")));
+            found
+        }
+    }
+
+    /// #9186: a search carried over ticks tries at most [`TRIES`] places in each, ends with the answer it would have in
+    /// one go whether it finds a place or none, tries nothing more while what it read stands, and begins again when
+    /// that changes. One begun again in the middle, as after a restart, ends the same.
+    #[test]
+    fn a_search_carried_over_ticks_is_bounded_and_answers_as_in_one_go() {
+        let crew = Id::new(replica::ids::Scope([0x74; 16]), 1).unwrap();
+        // Found late, found nowhere.
+        for shut in [1_050_000, i64::MAX] {
+            let hunt = Hunt::new(shut);
+            let (whole, most) = hunt.whole();
+            assert_eq!(whole.is_some(), shut != i64::MAX);
+            assert!(most > 3 * TRIES, "takes some ticks: {most}");
+            for restart in [false, true] {
+                let mut asm = PutWorld::new().asm;
+                let tried = std::cell::Cell::new(0);
+                let (mut now, mut ticks) = (0, 0);
+                let mut run = |asm: &mut Assembly, version, stop: usize| {
+                    let (before, mut n) = (tried.get(), 0);
+                    loop {
+                        now += 50_000;
+                        n += 1;
+                        let was = tried.get();
+                        let found = hunt.tick(asm, crew, now, version, &tried);
+                        assert!(tried.get() - was <= TRIES, "one tick's tries");
+                        if found.is_some() || n == stop {
+                            ticks = n;
+                            return (found, tried.get() - before);
+                        }
+                    }
+                };
+                if restart {
+                    assert_eq!(run(&mut asm, 1, 2), (None, 2 * TRIES));
+                    asm = PutWorld::new().asm;
+                }
+                assert_eq!(run(&mut asm, 1, 1_000), (Some(whole), most));
+                // Asked every tick with nothing changed, it tries nothing.
+                for _ in 0..40 {
+                    assert_eq!(run(&mut asm, 1, 1), (Some(whole), 0));
+                }
+                // The ground changed: once more, and no more than once.
+                assert_eq!(run(&mut asm, 2, 1_000), (Some(whole), most));
+                assert_eq!(run(&mut asm, 2, 1), (Some(whole), 0));
+                assert_eq!(ticks, 1);
+                // A carrier brought 38 µm nearer its place has not moved.
+                let mut nudged = Hunt::new(shut);
+                nudged.carriers[1].feet.z += 38;
+                nudged.from.0.z += 19;
+                let was = tried.get();
+                let found = nudged.tick(&mut asm, crew, 1_000_000_000, 2, &tried);
+                assert_eq!((found, tried.get() - was), (Some(whole), 0));
+            }
+        }
+    }
+
+    /// #9186: ten crews that wait cost a tick no more tries than one does, each in turn, and each has its answer.
+    #[test]
+    fn ten_waiting_crews_cost_a_tick_what_one_does() {
+        let hunt = Hunt::new(i64::MAX);
+        let (_, most) = hunt.whole();
+        let scope = replica::ids::Scope([0x74; 16]);
+        let crews: Vec<Id> = (1..=10).map(|n| Id::new(scope, n).unwrap()).collect();
+        let mut asm = PutWorld::new().asm;
+        let tried = std::cell::Cell::new(0);
+        let mut done = std::collections::BTreeMap::new();
+        for t in 1..=10 * most.div_ceil(TRIES) + 10 {
+            let was = tried.get();
+            let mut worked = Vec::new();
+            for crew in crews
+                .iter()
+                .filter(|c| !done.contains_key(*c))
+                .collect::<Vec<_>>()
+            {
+                let before = tried.get();
+                if let Some(found) = hunt.tick(&mut asm, *crew, 50_000 * t as i64, 1, &tried) {
+                    done.insert(*crew, (found, t));
+                }
+                if tried.get() > before {
+                    worked.push(*crew);
+                }
+            }
+            assert!(
+                tried.get() - was <= TRIES,
+                "tick {t} tries {}",
+                tried.get() - was
+            );
+            assert!(worked.len() <= 1, "one crew a tick: {worked:?}");
+            if t <= crews.len() {
+                assert_eq!(worked, [crews[t - 1]], "each in turn");
+            }
+        }
+        assert_eq!(done.len(), 10, "every crew has its answer: {done:?}");
+        assert!(done.values().all(|(found, _)| found.is_none()));
+        assert_eq!(tried.get(), 10 * most, "each searched once");
+        // The first and the last ended within one round of each other: none waits for another's whole search.
+        let ends: Vec<usize> = done.values().map(|(_, t)| *t).collect();
+        assert!(
+            ends.iter().max().unwrap() - ends.iter().min().unwrap() < 10,
+            "{ends:?}"
+        );
+    }
+
+    /// #9186: a build's refused put is asked again a second later while its crew is where it was, at once when it is
+    /// not, and what it was told, tested against and offered stays as it was meanwhile.
+    #[test]
+    fn a_refused_put_that_searched_is_kept_for_a_second() {
+        let mut w = PutWorld::new();
+        let target = Vec3::new(10_000_000, 0, 0);
+        let r = w
+            .put_at(1_870_000, [960_000, 960_000], target)
+            .expect_err("carry closer first");
+        let asked = |x| Asked {
+            part: w.crew,
+            goal: (w.ground, 1),
+            held: Vec3::ZERO,
+            crew: vec![(w.bodies[0], w.crew, Some(Vec3::new(x, 0, 0)))],
+        };
+        let (crew, now) = (w.crew, w.now);
+        w.asm.keep_put(crew, asked(0), &r, now);
+        let kept = |asm: &mut Assembly, x, at, late| asm.kept_put(crew, &asked(x), at, late);
+        assert_eq!(
+            kept(&mut w.asm, 0, now + ASKED_AGAIN - 1, false),
+            Some(r.clone())
+        );
+        assert_eq!(kept(&mut w.asm, 0, now + ASKED_AGAIN, false), None);
+        assert_eq!(
+            kept(&mut w.asm, 0, now + ASKED_AGAIN, true),
+            Some(r.clone())
+        );
+        // A carrier brought to its place by micrometres has not moved.
+        assert_eq!(kept(&mut w.asm, SHIFTED, now, false), Some(r.clone()));
+        assert_eq!(
+            kept(&mut w.asm, SHIFTED + 1, now, true),
+            None,
+            "its crew has moved"
+        );
+        // One that searched nothing is asked again at the next tick, and stands until that is answered.
+        w.asm.searched = None;
+        w.asm.keep_put(crew, asked(0), &r, now);
+        assert_eq!(kept(&mut w.asm, 0, now, false), None);
+        assert_eq!(kept(&mut w.asm, 0, now, true), Some(r));
+        w.asm.put_ended(crew, None);
+        assert_eq!(kept(&mut w.asm, 0, now, true), None, "it went in");
     }
 
     #[test]
