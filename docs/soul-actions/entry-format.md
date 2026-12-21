@@ -176,7 +176,9 @@ tried again once a tick while the walkers' maps go stale (bodies moving near it)
 never turned back for it; past that the raise stops held where it stands: `souls:carry-track` `souls:raise-held` why
 `souls:map-busy`, then `souls:carry-grips` `souls:held`, the ask refused `raise.map-busy` if still open. Asked again
 (`part raise` by a member of the crew), it is seated as its end would have been; `part lower` lays it down from there
-(`souls:lower` why `souls:lower-asked`). Another slot named is refused `raise.not-at-slot`, a holder out of reach
+(`souls:lower` why `souls:lower-asked`). A raise whose ticks fail in a row is given up: `souls:carry-track`
+`souls:raise-given-up` why `souls:raise-ticks-failed`, then `souls:carry-grips` `souls:released`, the part where its
+last sample had it. Another slot named is refused `raise.not-at-slot`, a holder out of reach
 `part.grip-out-of-reach`; a leave is refused `raise.under-way` until it is seated or laid down; a world started again
 lays it down (`souls:world-restarted`), as any raise part way. A put's set-in waits the same 30 s, then is refused.
 A part raised about its foot cannot stand loose: a creator's place of one on a surface, not into a slot and with a turn

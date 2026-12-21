@@ -1834,6 +1834,30 @@ impl Slots {
         self.at_home(thing, now, crate::links::boarding::CROSSING)
     }
 
+    /// #9075: when thing `thing`, moving on a course of its own, next rests at a stop from world time `now`, with a
+    /// crossing's time of that stop left ([`Slots::rests_on_course`]), world µs; `None` for one on no course here, or
+    /// whose course never stops that long.
+    pub fn next_rest(&self, thing: Id, now: Micros) -> Option<Micros> {
+        let (t, _) = self.moving.get(&thing)?;
+        let now = self.judged(now);
+        t.next(now, None, 16)
+            .into_iter()
+            .map(|stop| (stop.arrives.max(now), stop.leaves))
+            .find(|(from, leaves)| leaves.saturating_sub(*from) >= crate::links::boarding::CROSSING)
+            .map(|(from, _)| from)
+    }
+
+    /// #9075: whether thing `thing`, moving on a course of its own, is at rest at `now`: stopped at one of its stops
+    /// with [`crate::links::boarding::CROSSING`] of the stop left, as [`Slots::boardable`] asks of its home. `None` for
+    /// one on no course here.
+    pub fn rests_on_course(&self, thing: Id, now: Micros) -> Option<bool> {
+        let (t, _) = self.moving.get(&thing)?;
+        Some(matches!(
+            t.stopped(self.judged(now)),
+            Ok(Some(s)) if s.left >= crate::links::boarding::CROSSING
+        ))
+    }
+
     /// `boarding-frame-away` unless `thing`, when it moves on a course, stands at its home at `now`: where its riders
     /// rise from it. The refusal says when it is back there.
     pub fn leavable(&self, thing: Id, now: Micros) -> R<()> {
@@ -3901,8 +3925,9 @@ impl Slots {
     }
 
     /// A sit cut before contact (P4d D2) glides its body back from where it is to `from`, where its glide onto the
-    /// seat began, over as long as it had glided (at least a tick, and for a body part-way up to a raised standing
-    /// place at least [`climb_glide`] of its way down, #5695), and stands it on the seat's floor.
+    /// seat began, over as long as it had glided (at least a tick, at least a walk's pace at its fastest over the
+    /// straight line back, #9082, and for a body part-way up to a raised standing place at least [`climb_glide`] of its
+    /// way down, #5695), and stands it on the seat's floor.
     #[allow(clippy::too_many_arguments)]
     fn glide_back(
         c: &mut Controller,
@@ -3922,7 +3947,14 @@ impl Slots {
         let via: Vec<Vec3> = here.map_or_else(Vec::new, |q| {
             line.iter().rev().filter(|h| h.y < q.y).copied().collect()
         });
-        let mut least = climb_glide(down).max(TICK);
+        // #9082: and across its floor at a walk at its fastest, by the straight line it has left to go back, in whole
+        // ticks, as the glide on's start-up is paced (#9035): timed only by how long it had glided, an eased glide cut
+        // three quarters through went back at 1.125 times its own peak, over a walk.
+        let across = here.map_or(0, |q| {
+            (walk_glide_time(plan_between(q, p)).saturating_add(TICK - 1) / TICK)
+                .saturating_mul(TICK)
+        });
+        let mut least = climb_glide(down).max(TICK).max(across);
         if let Some(q) = here
             && !via.is_empty()
         {

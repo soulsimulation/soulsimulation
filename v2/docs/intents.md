@@ -110,7 +110,9 @@ prove interrupted pending operations or crash replay.
    writes one node); 6 is an edit's (rule 15), left out when empty. A refusal is `{.., 3: 2, 4: reason, 5: version
    now, 6: [node, ...], 7: operation, 8: detail}`, naming what changed since its basis (6 left out when empty), for an
    edit, the operation that failed by its place in the batch (7 left out when none), and the refusal's own words
-   (8: UTF-8 bytes, at most 240, left out when it has none; `together.too-far`'s say how far apart and how far the
+   (8: UTF-8 bytes, at most 240, left out when it has none; words over 240 are cut at a word and end in `…`, and a
+   next step, last after `; next: `, is kept whole: the words before it are cut, and only a step over 240 alone is cut,
+   with the words before it left out (#9085); `together.too-far`'s say how far apart and how far the
    move reaches, and a form whose move is out of reach says how far its thing is and the move's reach, `look: 31200 mm
    to <id>, reach 20000 mm`; an aimed move at a thing it does not see adds `, not in sight`, or past 60 m `, sight 60000
    mm`). An aimed move at a thing seen beyond its reach, within 60 m, is made from afar (#5063): its act's end
@@ -128,7 +130,7 @@ prove interrupted pending operations or crash replay.
    place is the walk's own for the asker's body, so it tells nothing a walk to the same thing would not, and it is
    left out, with its clause of the words, when a closed container keeps what the refusal is about from the asker, or
    keeps the asker from the places of the node to stand on. Its words are made from the same value: `stand at (x, z)
-   mm` on the open ground, `stand at (x, y, z) mm on <node>` elsewhere; words cut at 240 bytes leave the field whole.
+   mm` on the open ground, `stand at (x, y, z) mm on <node>` elsewhere; words cut at 240 bytes keep this clause, the next step, and the field is whole.
    It is in the answer alone, which goes to its asker; no event carries it. Today a set-down
    out of reach carries one (as its place is chosen, and again as it is written, where the body stood), a rider's set-down
    while its seat runs (the ride and the stand point of the stop it gets off at next, in the ride's own axes, with 4), and a crew's lift or take whose asker is the carrier out of reach of its

@@ -1060,7 +1060,10 @@ fn a_form_makes_a_creators_kind_with_its_timed_field_set_at_the_make() {
         header: None,
         body: maker,
         soul: maker,
-        hands: &[1],
+        hands: &[crate::slots::hands::Hand {
+            resource: replica::encode::Name::new("test:hand").unwrap(),
+            slot: 1,
+        }],
         controller: &crate::controller::Controller::new(),
         node: w.room,
         reserved: &reserved,
