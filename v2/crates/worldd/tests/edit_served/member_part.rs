@@ -32,6 +32,8 @@ fn prepared(
 enum Layout {
     Current,
     TwoPosts,
+    /// The same, in a world whose crews are sent straight, their ways not judged first (a debug build's switch).
+    SentStraight,
     Neighbour,
     /// The plan's other upright is of a length nobody has here: the loose one has one place to go, and no other.
     OnePlace,
@@ -97,7 +99,7 @@ fn prepare_in(
     }
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     // Retain the old walk between two posts as a separate obstruction control.
-    if layout == Layout::TwoPosts {
+    if matches!(layout, Layout::TwoPosts | Layout::SentStraight) {
         let path = entries.join("rack_upright_12ft.json");
         let mut entry = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let mut geometry = entry.get("geometry").unwrap().clone();
@@ -148,7 +150,11 @@ fn prepare_in(
     let (maker_id, actor) = creator(0xe3);
     static_creator(&w, maker_id);
     let socket = d.join("s");
-    let server = serve_clocked(&w, &socket);
+    let straight: &[_] = match layout {
+        Layout::SentStraight => &[("WORLDD_TEST_NO_ROUTES", "1")],
+        _ => &[],
+    };
+    let server = serve_clocked_env(&w, &socket, straight);
     server.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let mut ops = Vec::new();
@@ -290,6 +296,18 @@ fn join_receipt(y: &mut Yard, site: Id, workers: &[usize], opener: usize) -> (Id
         assert_eq!(y.hands[i].sequence, before + 1);
     }
     (parent, proposed.entries)
+}
+
+/// How many times `part` was lifted.
+fn lifted(w: &Seeded, part: Id) -> usize {
+    (logged(w).iter().flat_map(|p| &p.effects))
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| {
+            ev.name.as_str() == "souls:carry-track"
+                && ev.fields[&2] == part.to_value()
+                && matches!(&ev.fields[&3], Value::Text(t) if t.as_str() == "souls:lifted")
+        })
+        .count()
 }
 
 pub(super) fn phase(w: &Seeded, part: Id, name: &str) -> bool {
@@ -595,6 +613,53 @@ fn a_seated_beam_blocks_the_rear_sheet_worker() {
         None,
         false,
         Layout::TwoPosts,
+    );
+    closing::frames(&y, site, 2);
+    let parent = join(&mut y, site, &[0, 1, 2, 3], 4);
+    let w = &y.w;
+    // #6034: its way is asked before it walks: with no room for the rear worker past the seated beam it is not sent
+    // there. It sets the sheet down where it was lifted, says who and what, and does not lift it again for that place.
+    let blocked = || reason(w, "carry-load-blocked");
+    until(w, || {
+        blocked().is_some() && phase(w, stock, "souls:set-down")
+    });
+    let (_, detail) = blocked().unwrap();
+    let beam = in_slot(served_copy(w).0.tree(), site, y.slots["beam_low_r"]).unwrap();
+    let rear = body_of(w, y.hands[1].soul);
+    let said = replica::world_model::show;
+    let said = format!(
+        "{} would walk into {}, seated in {}",
+        said(rear),
+        said(beam),
+        said(site)
+    );
+    assert!(detail.contains(&said), "{detail}");
+    assert!(reason(w, "souls:crew-held-up").is_none());
+    until(w, || where_is(w, stock).0 == Some(w.ground));
+    let lifts = || lifted(w, stock);
+    let before = lifts();
+    pass(w, Duration::from_secs(90));
+    assert_eq!(lifts(), before, "it is not lifted again for that place");
+    assert!(!phase(w, stock, "souls:fit"));
+    y.leave(1, parent);
+    assert_eq!(tree_members(&y.w, parent), Some(3));
+    let t = served_copy(&y.w).0;
+    assert_eq!(in_slot(t.tree(), site, y.slots["s2"]), None);
+}
+
+/// #9201: a joined crew that is on its way when a seated part holds it up gives that walk up, sets its part down and has
+/// the place passed over; a member may leave. A crew's way is judged before it sets off (#6034), so none is sent into a
+/// seated part any more: this world sends its crews straight, as one whose way thread has ended does.
+#[test]
+fn a_walk_held_up_by_a_seated_beam_is_given_up() {
+    let (mut y, site, stock, _) = prepare_in(
+        "ms-held-straight",
+        "s2",
+        (1500, 607),
+        4,
+        None,
+        false,
+        Layout::SentStraight,
     );
     closing::frames(&y, site, 2);
     let parent = join(&mut y, site, &[0, 1, 2, 3], 4);
@@ -995,82 +1060,63 @@ mod closing {
         assert_eq!(in_slot(served_copy(w).0.tree(), site, y.slots["s2"]), None);
     }
 
+    /// #6034: straight to its place the rear worker would walk into the next bay's low beam. The way round it is found
+    /// before anyone sets off: nobody is held up on the way and the sheet is seated.
     #[test]
-    fn a_reachable_rear_worker_holds_at_the_next_low_beam() {
+    fn a_rear_worker_is_led_round_the_next_low_beam() {
+        led_round("ms-neighbour", false);
+    }
+
+    /// The same, the world stopped with the crew on its way and served again. A load found riding at a restart is set
+    /// down where it is, as ever; it is lifted once more, its way searched again from there, and seated with no further
+    /// join.
+    #[test]
+    fn a_crew_led_round_a_beam_goes_on_after_a_restart() {
+        led_round("ms-neighbour-restart", true);
+    }
+
+    fn led_round(tag: &str, restart: bool) {
         // Stock east of the second bay. Both pickup points are outside,
         // with the rear worker 379 mm clear of its right low beam.
-        let (mut y, site, stock, _) = prepare_in(
-            "ms-neighbour",
-            "s2",
-            (7240, 607),
-            4,
-            None,
-            false,
-            Layout::Neighbour,
-        );
+        let at = (7240, 607);
+        let (mut y, site, stock, _) = prepare_in(tag, "s2", at, 4, None, false, Layout::Neighbour);
         let next = y.nodes["next"];
         frames(&y, site, 3);
         frames(&y, next, 3);
-        let parent = join(&mut y, site, &[0, 1, 2, 3], 4);
+        join(&mut y, site, &[0, 1, 2, 3], 4);
+        let place = y.slots["s2"];
+        if restart {
+            until(&y.w, || phase(&y.w, stock, "souls:lifted"));
+            pass(&y.w, Duration::from_secs(2));
+            assert!(!phase(&y.w, stock, "souls:fit"), "on its way");
+            let tick = world_tick(&y.w);
+            y._s.child.kill().unwrap();
+            y._s.child.wait().unwrap();
+            y._s = restart_on_time(&y.w, tick);
+            y._s.line("listening ", 120);
+            let start = Instant::now();
+            while in_slot(served_copy(&y.w).0.tree(), site, place) != Some(stock) {
+                assert!(start.elapsed() < Duration::from_secs(90), "not seated");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        } else {
+            assert!(seated_in(&y, site, place, stock), "the sheet is seated");
+        }
         let w = &y.w;
-        let refused = || reason(w, "souls:crew-held-up");
-        until(w, || refused().is_some() || phase(w, stock, "souls:fit"));
-        let (child, detail) = refused().unwrap();
-        let beam = in_slot(served_copy(w).0.tree(), next, y.slots["beam_low_r"]).unwrap();
-        let workers = [0, 1].map(|i| body_of(w, y.hands[i].soul));
-        let said = format!(
-            "{} would walk into {}, seated in {}",
-            replica::world_model::show(workers[1]),
-            replica::world_model::show(beam),
-            replica::world_model::show(next)
-        );
-        assert!(detail.starts_with(&said), "{detail}");
-        assert!(phase(w, stock, "souls:lifted"));
+        assert_eq!(reason(w, "souls:crew-held-up"), None);
+        assert_eq!(reason(w, "carry-load-blocked"), None);
         assert!(reason(w, "member.place-unreachable").is_none());
-        let held = || {
-            let (copy, _) = served_copy(w);
-            let hands = worldd::engine::holds_on(copy.tree(), child).unwrap();
-            assert_eq!(hands.load, stock);
-            assert_eq!(hands.phase, grips::CARRY);
-            assert_eq!(hands.holds.len(), 2);
-            assert!(workers.iter().all(|id| hands.of(*id).is_some()));
-        };
-        held();
-        let feet = workers.map(|id| body_at(w, id));
-        assert_eq!(where_is(w, stock).0, Some(child));
-        let start = logged_all(w).len();
-        pass(w, Duration::from_secs(1));
-        for part in &logged_all(w)[start..] {
-            if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
-                for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                    if let Some(i) = workers.iter().position(|id| *id == body) {
-                        assert_eq!(pose.position, feet[i]);
-                    }
-                }
-            }
-        }
-        assert_eq!(workers.map(|id| body_at(w, id)), feet);
-        held();
-        assert_eq!(where_is(w, stock).0, Some(child));
-        assert!(!phase(w, stock, "souls:fit"));
-        y.leave(1, parent);
-        assert_eq!(tree_members(&y.w, parent), Some(3));
-        grips_said(&y.w, child, |phase, _| phase == grips::RELEASED);
-        let (copy, _) = served_copy(&y.w);
-        let tree = copy.tree();
-        for id in [parent, child] {
-            if let Some(node) = tree.handle(id).and_then(|h| tree.node(h)) {
-                let activity = Node::from_fields(node.fields()).unwrap();
-                assert!(activity.members.iter().all(|m| m.body != workers[1]));
-            }
-        }
-        let (on, slot, at) = where_is(&y.w, stock);
-        assert_eq!((on, slot, at.y), (Some(y.w.ground), None, 0));
+        let lifts = if restart { 2 } else { 1 };
         assert_eq!(
-            in_slot(served_copy(&y.w).0.tree(), site, y.slots["s2"]),
-            None
+            lifted(w, stock),
+            lifts,
+            "lifted once in each run of the world"
         );
-        assert!(!phase(&y.w, stock, "souls:fit"));
+        let steps = step_points(w, body_of(w, y.hands[0].soul)).len();
+        assert!(
+            steps > 2,
+            "its leader walks by more than one place: {steps}"
+        );
     }
 }
 

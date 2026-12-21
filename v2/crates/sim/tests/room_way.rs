@@ -1,0 +1,430 @@
+//! #6034: a crew's way with room for its load ([`sim::activity::carry::room`]): the joist of #9202 beside its bay's
+//! post, both ways of proving that there is none, a body that stands still, and a load that is no rack part.
+
+use replica::rules::json::parse;
+use sim::activity::carry::room::{
+    Ask, BUDGET, Search, Standing, Stop, led, room_way, stopped_by, walk_clear,
+};
+use sim::activity::carry::trail::trailing;
+use sim::activity::carry::turn::Ends;
+use sim::activity::carry::{Fixed, Load, Quad, way};
+
+const MM: i64 = 1000;
+
+fn load(kind: &str) -> Load {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/construction")
+        .join(kind);
+    Load::of(&parse(&std::fs::read_to_string(path).unwrap()).unwrap()).unwrap()
+}
+
+fn ends(front: [i64; 2], back: [i64; 2]) -> Ends {
+    (front.map(|v| v * MM), back.map(|v| v * MM))
+}
+
+/// A crew of two at `from` with `load` between them, sent to `to`.
+fn ask(load: Load, (from, to): (Ends, Ends)) -> Ask {
+    let d = [from.0[0] - from.1[0], from.0[1] - from.1[1]].map(|v| v as f64);
+    Ask {
+        load,
+        span: d[0].hypot(d[1]) as i64,
+        held: None,
+        sides: Vec::new(),
+        radius: 280 * MM,
+        from,
+        to,
+        began: None,
+        standing: Vec::new(),
+        seated: Vec::new(),
+        ahead: 140 * MM,
+        pace: 1_400 * MM,
+    }
+}
+
+fn rect(x0: i64, z0: i64, x1: i64, z1: i64) -> Quad {
+    [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(|p| p.map(|v| v * MM))
+}
+
+/// The bay of #9202 as the crew of its first joist met it: two uprights, each two posts and the plane between them,
+/// and the beams between the uprights at both levels (measured on a served world, 21 Dec).
+fn bay() -> Fixed {
+    let mut quads = Vec::new();
+    let mut heights = Vec::new();
+    for z in [-22590, -25486] {
+        for x in [64390, 65534] {
+            quads.push(rect(x, z, x + 76, z + 76));
+            heights.push([0, 3_658 * MM]);
+        }
+        quads.push(rect(64466, z + 19, 65534, z + 57));
+        heights.push([0, 3_658 * MM]);
+    }
+    for x in [64403, 65547] {
+        for [lo, hi] in [[500, 602], [1800, 1902]] {
+            quads.push(rect(x, -25371, x + 50, -22629));
+            heights.push([lo * MM, hi * MM]);
+        }
+    }
+    Fixed::with_heights(quads, heights)
+}
+
+/// Every walk of `way` is clear as a step asks it, in pieces of 50 mm.
+fn walked(fixed: &Fixed, load: &Load, way_: &[Ends]) {
+    for w in way_.windows(2) {
+        let poses = led(w[0], w[1], 100).expect("less than a quarter turn");
+        for p in poses.windows(2) {
+            way(fixed, load, p[0], p[1], &[]).unwrap_or_else(|r| panic!("{w:?}: {}", r.detail));
+        }
+    }
+}
+
+/// The joist's crew at its first lift, sent to the bay's far side: straight on it meets the post, and there is a way
+/// round it in a few walks. In pieces as a step takes them, the load meets nothing on it.
+#[test]
+fn e6034_a_joist_beside_a_post_has_a_way_round_it() {
+    let (load, fixed) = (load("two_by_four.json"), bay());
+    let from = ends([66082, -21895], [63918, -21895]);
+    let to = ends([68451, -25172], [66287, -25172]);
+    let straight = led(from, to, 100).unwrap();
+    assert!(
+        straight
+            .windows(2)
+            .any(|w| way(&fixed, &load, w[0], w[1], &[]).is_err()),
+        "straight on it is refused"
+    );
+    let found = room_way(&ask(load, (from, to)), &fixed, BUDGET).expect("a way");
+    assert_eq!((found[0], found[found.len() - 1]), (from, to));
+    assert!(found.len() > 2 && found.len() <= 7, "{} poses", found.len());
+    walked(&fixed, &load, &found);
+}
+
+/// With nothing in the way the crew goes straight there, turning on the way.
+#[test]
+fn e6034_a_clear_way_is_one_walk() {
+    let load = load("two_by_four.json");
+    let from = ends([1082, 0], [-1082, 0]);
+    let to = ends([5000, 4000], [5000, 1836]);
+    let to = (to.0, [to.1[0] - 400 * MM, to.1[1]]);
+    let found = room_way(&ask(load, (from, to)), &Fixed::new(Vec::new()), BUDGET);
+    assert_eq!(found, Ok(vec![from, to]));
+}
+
+/// No way, proven: the place it is sent to is not clear, or the crew stands in a yard it cannot leave with its load. Not
+/// proven: the search gave up.
+#[test]
+fn e6034_a_refusal_says_whether_it_is_proven() {
+    let load = load("two_by_four.json");
+    let from = ends([1082, 0], [-1082, 0]);
+    let to = ends([1082, 8000], [-1082, 8000]);
+    let ask = |quads: Vec<Quad>, budget: usize| {
+        room_way(&ask(load, (from, to)), &Fixed::new(quads), budget)
+    };
+    let Err(refusal) = ask(vec![rect(-100, 7900, 100, 8100)], BUDGET) else {
+        panic!("a post where it goes");
+    };
+    assert_eq!(refusal.name, "carry-load-blocked");
+    assert!(
+        refusal.detail.contains("(-100, 7900) mm"),
+        "{}",
+        refusal.detail
+    );
+
+    let yard = || {
+        vec![
+            rect(-2200, -900, 2200, -800),
+            rect(-2200, 800, 2200, 900),
+            rect(-2200, -900, -2100, 900),
+            rect(2100, -900, 2200, 900),
+        ]
+    };
+    let Err(refusal) = ask(yard(), BUDGET) else {
+        panic!("a closed yard");
+    };
+    assert_eq!(refusal.name, "carry-load-blocked");
+    assert!(refusal.detail.contains("straight on"), "{}", refusal.detail);
+
+    let Err(refusal) = ask(yard(), 3) else {
+        panic!("a closed yard, given up");
+    };
+    assert_eq!(refusal.name, "carry-unproven");
+}
+
+/// A body that holds something on the straight way is gone round, load and carriers both; and a load that is no rack
+/// part (a frame stand's plywood) keeps the same rule.
+#[test]
+fn e6034_a_body_that_stands_still_is_gone_round() {
+    for kind in [
+        "two_by_four.json",
+        "plywood_sheet.json",
+        "pallet_crates.json",
+    ] {
+        let load = load(kind);
+        let [b, f] = load.places();
+        let (from, to) = ((([f, 0]), [b, 0]), ([f, 6_000 * MM], [b, 6_000 * MM]));
+        let at = [0, 3_000 * MM];
+        let body = Standing {
+            at,
+            load: 280 * MM,
+            carrier: 560 * MM,
+        };
+        let mut ask = ask(load, (from, to));
+        ask.standing.push(body);
+        let found = room_way(&ask, &Fixed::new(Vec::new()), BUDGET)
+            .unwrap_or_else(|n| panic!("{kind}: {n:?}"));
+        assert!(found.len() > 2, "{kind}: not through the body");
+        for w in found.windows(2) {
+            for (p, q) in led(w[0], w[1], 200).unwrap() {
+                for end in [p, q] {
+                    let d = [end[0] - at[0], end[1] - at[1]].map(|v| v as f64);
+                    assert!(
+                        d[0].hypot(d[1]) >= 555_000.0,
+                        "{kind}: a carrier at {end:?}"
+                    );
+                }
+                // The line between the carriers, less half the load's width, off the body.
+                let (d, v) = (
+                    [(q[0] - p[0]) as f64, (q[1] - p[1]) as f64],
+                    [(at[0] - p[0]) as f64, (at[1] - p[1]) as f64],
+                );
+                let t = (d[0] * v[0] + d[1] * v[1]) / (d[0] * d[0] + d[1] * d[1]);
+                let off = (v[0] - t * d[0]).hypot(v[1] - t * d[1]);
+                assert!(
+                    !(0.2..0.8).contains(&t) || off >= 275_000.0,
+                    "{kind}: the load {off} from the body"
+                );
+            }
+        }
+    }
+}
+
+/// Where the crew stands already nearer to something than the room asked for, it may still move off, never closer.
+#[test]
+fn e6034_a_crew_close_to_a_post_and_a_holder_moves_off() {
+    let load = load("two_by_four.json");
+    let from = ends([1082, 0], [-1082, 0]);
+    let to = ends([1082, 5000], [-1082, 5000]);
+    // 40 mm behind the joist's side; and a holder 500 mm from the front carrier, behind it.
+    let fixed = Fixed::new(vec![rect(-50, -160, 50, -60)]);
+    let holder = Standing {
+        at: [1082 * MM, -500 * MM],
+        load: 280 * MM,
+        carrier: 560 * MM,
+    };
+    let mut ask = ask(load, (from, to));
+    ask.standing.push(holder);
+    let found = room_way(&ask, &fixed, BUDGET);
+    assert_eq!(found, Ok(vec![from, to]));
+}
+
+/// A rail taken from opposite sides (#8143's trellis: its carriers stand 0.45 m off either side of it, so it lies
+/// across their line) is asked for where it is held, not on its carriers' line.
+#[test]
+fn e6034_a_load_held_off_its_carriers_line_is_asked_for_where_it_is() {
+    let mut a = ask(
+        load("two_by_four.json"),
+        (ends([500, 0], [-500, 0]), ends([500, 4000], [-500, 4000])),
+    );
+    // Held 1 m ahead of its carriers' middle, across their line: it runs from z -914 to 914 at x 1000.
+    let quarter = replica::pose::Quat::from_yaw_mdeg(90_000).unwrap();
+    a.held = Some((replica::pose::Vec3::new(1000 * MM, 0, 0), quarter));
+    let beside = Fixed::new(vec![rect(-50, 2000, 50, 2100)]);
+    let ahead = Fixed::new(vec![rect(950, 2000, 1050, 2100)]);
+    let straight = Ok(vec![a.from, a.to]);
+    assert_ne!(room_way(&a, &ahead, BUDGET), straight, "the rail meets it");
+    let between = room_way(&a, &beside, BUDGET);
+    assert_eq!(between, straight, "nothing of the crew passes there");
+}
+
+/// A seated part is met by a carrier as its walk's own guard reads it: a circle of its radius, to the micrometre. One
+/// that would stand nearer it has no way there, and it is named; one already nearer may walk off.
+#[test]
+fn a_carrier_keeps_off_a_seated_part_as_its_walk_does() {
+    let beam = rect(-2_000, 3_000, 2_000, 3_050);
+    let fixed = Fixed::with_heights(vec![beam], vec![[500 * MM, 602 * MM]]);
+    let from = ends([1_500, 0], [-1_500, 0]);
+    let to = |z| ends([1_500, z], [-1_500, z]);
+    let asked = |from, to| Ask {
+        seated: vec![beam],
+        ..ask(load("plywood_sheet.json"), (from, to))
+    };
+    assert!(walk_clear(&asked(from, to(2_720)), &fixed));
+    let near = asked(from, to(2_721));
+    assert!(!walk_clear(&near, &fixed));
+    let why = room_way(&near, &fixed, BUDGET).unwrap_err();
+    assert_eq!(why.name, "carry-load-blocked", "{}", why.detail);
+    assert_eq!(stopped_by(&near, &fixed), Some(Stop::Carrier(0, beam)));
+    assert!(walk_clear(&asked(to(2_800), from), &fixed));
+
+    // From rest a carrier is looked for a step ahead straight toward its own place, not along the curve the pair turns
+    // on: here its front stands and its back goes round by 80 degrees, past a beam that only the straight line nears.
+    let beam = rect(-2_715, -50, -2_600, 50);
+    let fixed = Fixed::with_heights(vec![beam], vec![[500 * MM, 602 * MM]]);
+    let from = ends([0, 0], [-3_000, 0]);
+    let turned = |ahead| Ask {
+        seated: vec![beam],
+        ahead,
+        ..ask(
+            load("two_by_four.json"),
+            (from, ends([0, 0], [-521, -2_954])),
+        )
+    };
+    assert!(walk_clear(&turned(0), &fixed), "its way is clear");
+    assert!(!walk_clear(&turned(140 * MM), &fixed));
+    assert_eq!(
+        stopped_by(&turned(140 * MM), &fixed),
+        Some(Stop::Carrier(1, beam))
+    );
+}
+
+/// A post keeps a carrier as far off as the walkers' ground is cut round it, for no walk of its own takes it nearer;
+/// but where the crew is sent to stand nearer, it may come as near as that, and never nearer than its body.
+#[test]
+fn a_carrier_keeps_the_walkers_room_off_a_post() {
+    let post = rect(1_900, 3_000, 2_000, 3_100);
+    let fixed = Fixed::with_heights(vec![post], vec![[0, 1_800 * MM]]);
+    let load = load("pallet_crates.json");
+    let to = |x: i64, z: i64| ends([x, z], [x - 3_000, z]);
+    let from = |x: i64| to(x, 0);
+    let clear = |x: i64, end: Ends| walk_clear(&ask(load, (from(x), end)), &fixed);
+    assert!(clear(1_560, to(1_560, 6_000)));
+    assert!(!clear(1_561, to(1_561, 6_000)), "past it in its cut");
+    assert!(clear(1_600, to(1_600, 3_050)), "to stand 300 mm from it");
+    assert!(!clear(1_621, to(1_621, 3_050)), "into it");
+}
+
+/// A row of `n` bays as the deck's stands: two posts and a web at each end of a bay, and beams at two heights along it.
+fn row(n: i64) -> Fixed {
+    let mut quads = Vec::new();
+    let mut heights = Vec::new();
+    for z in (0..=n).map(|k| k * 2_896) {
+        for x in [0, 1_144] {
+            quads.push(rect(x, z, x + 76, z + 76));
+            heights.push([0, 3_658 * MM]);
+        }
+        quads.push(rect(76, z + 19, 1_144, z + 57));
+        heights.push([0, 3_658 * MM]);
+        for x in [13, 1_157].into_iter().filter(|_| z < n * 2_896) {
+            for [lo, hi] in [[500, 602], [1_800, 1_902]] {
+                quads.push(rect(x, z + 115, x + 50, z + 2_857));
+                heights.push([lo * MM, hi * MM]);
+            }
+        }
+    }
+    Fixed::with_heights(quads, heights)
+}
+
+/// How far a crew's way leads round what stands before it, and what the search takes for it: one post between the
+/// carriers, two posts, right round a bay to its other side, and round the end of a row of three from its middle.
+#[test]
+fn a_way_round_a_post_a_bay_and_a_row_is_found() {
+    let joist = load("two_by_four.json");
+    let long = |z: i64| ends([1_500, z], [-1_500, z]);
+    let side = |x: i64, z: i64| ends([x, z + 1_082], [x, z - 1_082]);
+    let post = |x: i64, z: i64| rect(x, z, x + 200, z + 200);
+    let span = 3_000 * MM;
+    let past = || Ask {
+        span,
+        ..ask(joist, (long(0), long(5_000)))
+    };
+    let cases = [
+        ("one post", past(), Fixed::new(vec![post(500, 2_400)])),
+        (
+            "two posts",
+            past(),
+            Fixed::new(vec![post(500, 2_400), post(-1_000, 2_800)]),
+        ),
+        (
+            "a bay",
+            ask(joist, (side(2_510, 1_444), side(-1_390, 1_444))),
+            row(1),
+        ),
+        (
+            "a row's end",
+            ask(joist, (side(2_510, 4_340), side(-1_390, 4_340))),
+            row(3),
+        ),
+    ];
+    for (name, ask, fixed) in cases {
+        let mut search = Search::new(BUDGET);
+        let mut slices = 1;
+        let way = loop {
+            match search.go(&ask, &fixed, 100) {
+                Some(said) => break said.unwrap_or_else(|r| panic!("{name}: {}", r.detail)),
+                None => slices += 1,
+            }
+        };
+        println!(
+            "{name}: {} poses tried, {} walks",
+            search.tried(),
+            way.len() - 1
+        );
+        assert_eq!((way[0], way[way.len() - 1]), (ask.from, ask.to), "{name}");
+        assert!(
+            way.len() > 2 && search.tried() < 2_500,
+            "{name}: {}",
+            search.tried()
+        );
+        assert!(slices > search.tried() / 100, "{name}: {slices} slices");
+        assert_eq!(
+            room_way(&ask, &fixed, BUDGET),
+            Ok(way),
+            "{name}: the same in one go"
+        );
+    }
+}
+
+/// Where the back carrier is on a walk that turns its crew: as a served world had it (the turned bay's second frame, its
+/// front 62326, -22329), and further off its place the longer the crew is.
+#[test]
+fn a_back_carrier_is_off_its_place_while_its_crew_turns() {
+    let far =
+        |a: [i64; 2], b: [i64; 2]| ((a[0] - b[0]) as f64).hypot((a[1] - b[1]) as f64) / 1000.0;
+    let from = ends([62_699, -21_126], [66_419, -21_126]);
+    let to = ends([62_043, -23_241], [64_674, -20_610]);
+    let real = trailing(from, to, 1_400_000);
+    let held = [62_326_256, -22_329_606];
+    let near = |e: &&Ends| far(e.0, held) as i64;
+    let there = real.iter().min_by_key(near).unwrap();
+    assert!(far(there.0, held) < 5.0, "{there:?}");
+    let off = far(there.1, [65_742_978, -20_817_335]);
+    assert!(off < 20.0, "{off} mm from where it was");
+    assert!(far(real[real.len() - 1].1, to.1) < 50.0, "it arrives");
+    // The most either crew's back is off its place at the same share of the way.
+    let most = |span: i64| {
+        let part = span * 707 / 1000;
+        let (a, b) = (
+            ends([0, 0], [-span, 0]),
+            ends([0, 2_000], [-part, 2_000 + part]),
+        );
+        let places = led(a, b, 2_000).unwrap();
+        let place = |f: [i64; 2]| places[(f[1] / 1000).clamp(0, 2_000) as usize].1;
+        let off = trailing(a, b, 1_400_000)
+            .into_iter()
+            .map(|e| far(place(e.0), e.1));
+        off.fold(0.0, f64::max) as i64
+    };
+    let [short, long] = [1_500, 3_720].map(most);
+    println!("off its place: {short} mm in a crew of 1.5 m, {long} mm in one of 3.72 m");
+    assert!(long > short, "{short} {long}");
+}
+
+/// The turned bay, measured on a served world: its second frame is carried past the body that holds the first. By its
+/// carriers' places the walk is clear of that body; with the back trailing its place the load swings into it.
+#[test]
+fn a_load_that_swings_into_a_holder_is_led_round_it() {
+    let load = load("rack_upright_12ft.json");
+    let from = ends([62_699, -21_126], [66_419, -21_126]);
+    let mut ask = ask(load, (from, ends([62_043, -23_241], [64_673, -20_610])));
+    ask.standing = vec![Standing {
+        at: [64_040 * MM, -22_552 * MM],
+        load: 280 * MM,
+        carrier: 560 * MM,
+    }];
+    let fixed = Fixed::new(Vec::new());
+    assert!(!walk_clear(&ask, &fixed));
+    assert_eq!(stopped_by(&ask, &fixed), Some(Stop::Standing(0)));
+    let way = room_way(&ask, &fixed, BUDGET).unwrap();
+    assert!(way.len() > 2, "{way:?}");
+    // As if every carrier stood at its place at once, the same walk was clear.
+    ask.pace = 0;
+    assert!(walk_clear(&ask, &fixed));
+}

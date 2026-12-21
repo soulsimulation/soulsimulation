@@ -55,6 +55,7 @@ use replica::time::{Mapping, Micros, Tempo, TickRate, Timeline};
 use replica::tree::{Handle, Rules, Tree};
 use replica::world_model::{named, plain, show};
 use sim::activity::carry::grips::{self, Grip, Holds};
+use sim::activity::carry::room::{quad_distance, walks_into};
 use sim::activity::carry::{Carry, Fixed, Holder, Load, NoLift, OffGrip, turn};
 use sim::activity::{Activities, Ask};
 use sim::controller::Controller;
@@ -69,6 +70,7 @@ mod holding_stance;
 mod lift_room;
 mod named;
 mod raise;
+mod route;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
 #[path = "steps.rs"]
 pub mod steps;
@@ -92,7 +94,7 @@ pub const CREW_WALK: u64 = 4;
 pub const GOAL_NEAR: i64 = 2_000_000;
 
 /// Crew `activity`'s goal on `tree` (`sim::activity::carry::F_GOAL`, #5373): its bay and slot, if it names one.
-fn goal_of(tree: &Tree, activity: Id) -> Option<(Id, u64)> {
+pub(crate) fn goal_of(tree: &Tree, activity: Id) -> Option<(Id, u64)> {
     let n = tree.handle(activity).and_then(|h| tree.node(h))?;
     match n.fields().get(&sim::activity::carry::F_GOAL)? {
         Value::Array(v) => match v.as_slice() {
@@ -892,6 +894,14 @@ pub struct Engine {
     /// Leaves taken that wait while bodies outside the crew stand where the carry they break off would set its load
     /// down (#7250), by intent: the crew.
     leave_waits: BTreeMap<Id, Id>,
+    /// #6034: each crew's way with room for its part, those asked since the last call to [`Engine::routes_asked`], how
+    /// many were ever asked, and whether nobody searches them (the way thread is gone).
+    routes: route::Routes,
+    routes_asked: Vec<CrewAsk>,
+    /// #6034: the last straight walk judged of each crew.
+    ways_judged: BTreeMap<Id, route::Judged>,
+    route_number: u64,
+    no_routes: bool,
     /// #9201: the bodies that step clear of the part they carried as the last part of their leave of a joined build
     /// ([`steps::StepClear`]).
     step_clears: BTreeMap<Id, steps::StepClear>,
@@ -1253,6 +1263,13 @@ impl Stated {
 
 mod physical;
 pub use physical::Physical;
+pub use route::{CrewAsk, CrewWay};
+
+/// What the way thread searches: a lift's way, or a crew's with its part (#6034).
+pub enum Search {
+    Lift(Box<WayAsk>),
+    Crew(Box<CrewAsk>),
+}
 
 /// The holds kept on `activity`'s node (#5067, [`grips::F_GRIPS`]), if it keeps any.
 pub fn holds_on(tree: &Tree, activity: Id) -> Option<Holds> {
@@ -1879,6 +1896,54 @@ const LIFT_HELD_GAP: Micros = 500_000;
 
 fn class_radius(c: &Controller, body: Id) -> i64 {
     body_class(c, body).radius_mm()
+}
+
+/// Each carrier's body where it stands, as its load is judged against it (#8486).
+fn holders_stand<'a>(
+    c: &Controller,
+    crew: impl Iterator<Item = &'a (Id, Vec3)>,
+) -> Vec<sim::activity::carry::clear::Stands> {
+    crew.map(|(body, feet)| {
+        let build = c
+            .build(*body)
+            .unwrap_or(replica::kinds::sizes::Build::STANDARD);
+        sim::activity::carry::clear::Stands {
+            body: *body,
+            feet: *feet,
+            radius: build.size.radius_mm(),
+            height: build.height_mm * 1000,
+        }
+    })
+    .collect()
+}
+
+/// `part.through-holder` (#8486): `thing` would go `met.1` µm into the body of `met.0` on its way into its carriers'
+/// hands, and cannot be held clear of them from where they stand. `ends`: its front and back; `places`: where its back
+/// and its front stand clear of it (mm).
+fn through_holder(
+    thing: Id,
+    met: (Id, i64),
+    ends: [(Id, Vec3); 2],
+    [b, f]: [[i64; 2]; 2],
+) -> Refusal {
+    let who = match met.0 {
+        id if id == ends[0].0 => "its front".to_owned(),
+        id if id == ends[1].0 => "its back".to_owned(),
+        id => format!("its side carrier {}", show(id)),
+    };
+    refusal(
+        "part.through-holder",
+        format!(
+            "{} would go {} mm into the body of {who} on its way into its carriers' hands; next: stand beyond its ends, \
+             the back at x={} z={} mm and the front at x={} z={} mm, then ask again",
+            show(thing),
+            met.1 / 1000,
+            b[0],
+            b[1],
+            f[0],
+            f[1]
+        ),
+    )
 }
 
 fn body_class(c: &Controller, body: Id) -> replica::kinds::sizes::Size {
@@ -3514,6 +3579,13 @@ impl Engine {
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             leave_waits: BTreeMap::new(),
+            routes: BTreeMap::new(),
+            routes_asked: Vec::new(),
+            ways_judged: BTreeMap::new(),
+            route_number: 0,
+            // A debug build's switch, so that a test can drive a walk its crew would not be sent on.
+            no_routes: cfg!(debug_assertions)
+                && std::env::var_os("WORLDD_TEST_NO_ROUTES").is_some(),
             step_clears: BTreeMap::new(),
             led_stalls: BTreeMap::new(),
             led_near: BTreeMap::new(),
@@ -5740,7 +5812,7 @@ impl Engine {
                         asker,
                         now,
                     );
-                    let (load, lay, facing) = match checked {
+                    let (load, lay, facing, beside) = match checked {
                         Ok(v) => v,
                         Err(t) => {
                             self.told = t.place;
@@ -5754,15 +5826,18 @@ impl Engine {
                         .ok_or_else(|| refusal("activity-missing", show(activity)))?;
                     // #8446: a load lifted by two opposed side holds keeps its own place and turn and goes straight up.
                     let by_sides = self.by_side_holds(&tree, board, &load, lay.1, crew)?;
-                    if by_sides {
+                    // #8486: so does one whose way to its carriers' middle goes through one of them.
+                    let kept = by_sides || beside;
+                    if kept {
                         // It is never turned to its carriers' line, and a way to a destination is searched for a load
                         // held along that line: not proven for this one.
                         if to.is_some() {
                             return Err(refusal(
                                 "carry-unproven",
                                 format!(
-                                    "{}: a load lifted by its side holds is not turned, so its way to a destination \
-                                     is not proven; next: carry:lift it with no destination, then walk it",
+                                    "{}: a load lifted from beside it is held where it lies and not turned, so its way \
+                                     to a destination is not proven; next: carry:lift it with no destination, then \
+                                     walk it",
                                     show(board)
                                 ),
                             ));
@@ -5801,7 +5876,7 @@ impl Engine {
                     // never the load's own resting box (#6494: a creator's edit records it on a load it places).
                     // The lift is made on a private copy first, so the scene reads the load as carried, and
                     // every other obstacle stays; neither its effects nor that carry enter the engine.
-                    let fixed = if to.is_some() || !by_sides {
+                    let fixed = if to.is_some() || !kept {
                         let mut projected = tree.frozen();
                         let mut preview = Carry::new(
                             activity,
@@ -5821,7 +5896,7 @@ impl Engine {
                     } else {
                         None
                     };
-                    if let (false, Some(fixed)) = (by_sides, &fixed) {
+                    if let (false, Some(fixed)) = (kept, &fixed) {
                         // #8885: any other lift brings the load into its carriers' hands between them. As it is
                         // carried there it meets no fixed thing or seated part in the heights between its top where it
                         // lies and its top as carried (a ceiling or a shelf over a tall thing), or nothing is written:
@@ -5881,7 +5956,10 @@ impl Engine {
                     // later starts when it is ([`Engine::lift_written`]).
                     let start = now + sim::activity::carry::HOIST_TICK;
                     // #8446: kept where it lies or brought to its carriers' middle, decided once above.
-                    let times = carry.lift_as(&mut tree, start, f, k, lay, transfer, by_sides)?;
+                    let times = carry.lift_as(&mut tree, start, f, k, lay, transfer, kept)?;
+                    if beside {
+                        carry.held_beside();
+                    }
                     carry.sides = sides
                         .iter()
                         .map(|(b, at)| (*b, Carry::place_of(f, k, *at)))
@@ -8901,6 +8979,7 @@ impl Engine {
             Load,
             (Vec3, replica::pose::Quat),
             Option<(Vec<crate::assembly::Carrier>, (Vec3, replica::pose::Quat))>,
+            bool,
         ),
         Told,
     > {
@@ -8971,6 +9050,8 @@ impl Engine {
         load.side_grips(crew, xz(f), xz(k), xz(middle), axis, &on_plan, names)
             .map_err(no_lift)?;
         let mut facing = None;
+        // #8486: held where it lies, off its carriers' middle, for on its way there it would go through one of them.
+        let mut off_middle = None;
         // #5067: and each carrier within reach of the hold it will be said to have, the load lifted between
         // its front and its back: the lift admits no carrier a seating would then find out of reach.
         if let Some(grips) = self.grips.for_kind(node.kind().as_str()) {
@@ -9042,12 +9123,57 @@ impl Engine {
                         .map_err(|n| no_lift(named(n)))?;
                     crate::assembly::out_of_reach(&holding, node)
                         .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
-                    node
+                    let from = load.lying(lay)?;
+                    let ends = [(front, f), (back, k)];
+                    let crew = holders_stand(c, ends.iter().chain(sides));
+                    // One that stands turns flat between them: its turn is no track this can put right, so it is as it was.
+                    let met = match axis {
+                        Some(a) => sim::activity::carry::clear::meets(&load, &[from, node], &crew)?
+                            .map(|met| (met, a)),
+                        None => None,
+                    };
+                    match met {
+                        None => node,
+                        Some((met, line)) => {
+                            // Straight up from where it lies, when every hand reaches it all the way.
+                            let kept = load.held_as_it_lies(lay.1, node.1)?;
+                            let holding = lifted.carriers(kept.held()?)?;
+                            let from = kept.lying(lay)?;
+                            let up = Carry::straight_up(from, node);
+                            let reached = [from, up]
+                                .iter()
+                                .all(|at| crate::assembly::out_of_reach(&holding, *at).is_ok());
+                            if !reached
+                                || sim::activity::carry::clear::meets(&kept, &[from, up], &crew)?
+                                    .is_some()
+                            {
+                                let places = load.places().map(|p| {
+                                    Load::stand_at(xz(middle), line, [p, 0]).map(|v| v / 1000)
+                                });
+                                return Err(through_holder(board, met, ends, places).into());
+                            }
+                            lift_room::others_clear(
+                                tree,
+                                c,
+                                ground,
+                                &kept,
+                                [from, up],
+                                &crew,
+                                Some(&*self.slot_points()),
+                                now,
+                            )?;
+                            off_middle = Some((kept, holding));
+                            up
+                        }
+                    }
                 }
             };
             facing = Some((holding, node));
         }
-        Ok((load, lay, facing))
+        if let Some((kept, holding)) = off_middle {
+            return Ok((kept, lay, facing.map(|(_, node)| (holding, node)), true));
+        }
+        Ok((load, lay, facing, false))
     }
 
     /// Whether a crew of `crew` lifts `board`, lying turned `lay` and read as `load`, by two opposed side holds
@@ -12222,8 +12348,7 @@ impl Engine {
                 if !(lo < band[1] && hi > band[0]) {
                     continue;
                 }
-                let (dp, dq) = (quad_distance(quad, p), quad_distance(quad, q));
-                if dq < r && (dp >= r || dq < dp) {
+                if walks_into(quad, p, q, r) {
                     let (part, holder, _) = seated.parts[n];
                     return Some((m.body, part, holder));
                 }
@@ -12544,25 +12669,6 @@ pub const CREW_PACE: i64 = 1_400_000;
 fn plan_len(v: [i64; 2]) -> i64 {
     let (x, z) = (i128::from(v[0]), i128::from(v[1]));
     i64::try_from((x * x + z * z).isqrt()).unwrap_or(i64::MAX)
-}
-
-/// How far `p` is from the convex quad `q` on the plan, µm: 0 inside it or on its edge.
-fn quad_distance(q: &sim::activity::carry::Quad, p: [i64; 2]) -> i64 {
-    if sim::ground::scene::within(q, p, 0) {
-        return 0;
-    }
-    (0..4)
-        .map(|k| {
-            let (a, b) = (q[k], q[(k + 1) % 4]);
-            let d = [i128::from(b[0] - a[0]), i128::from(b[1] - a[1])];
-            let w = [i128::from(p[0] - a[0]), i128::from(p[1] - a[1])];
-            let dd = (d[0] * d[0] + d[1] * d[1]).max(1);
-            let t = (w[0] * d[0] + w[1] * d[1]).clamp(0, dd);
-            let e = [w[0] - d[0] * t / dd, w[1] - d[1] * t / dd];
-            i64::try_from((e[0] * e[0] + e[1] * e[1]).isqrt()).unwrap_or(i64::MAX)
-        })
-        .min()
-        .unwrap_or(i64::MAX)
 }
 
 /// A carrier of a carry off its place (#5441): its body, how far off (µm: an end, its distance from the other end
