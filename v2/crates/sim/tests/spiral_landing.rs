@@ -129,10 +129,8 @@ fn faults(
     starts: &[i64],
     close: &AtomicUsize,
 ) -> BTreeSet<String> {
-    let jobs: Vec<(Place, Size, i64)> = (places.iter())
-        .flat_map(|&p| {
-            (sizes.iter()).flat_map(move |&s| starts.iter().map(move |&start| (p, s, start)))
-        })
+    let jobs: Vec<(Place, Size)> = (places.iter())
+        .flat_map(|&p| (sizes.iter()).map(move |&s| (p, s)))
         .collect();
     let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
@@ -140,10 +138,9 @@ fn faults(
             .map(|_| {
                 scope.spawn(|| {
                     let mut out = BTreeSet::new();
-                    while let Some(&(place, size, start)) =
-                        jobs.get(next.fetch_add(1, Ordering::Relaxed))
+                    while let Some(&(place, size)) = jobs.get(next.fetch_add(1, Ordering::Relaxed))
                     {
-                        out.extend(faults_of(text, drawn, &[place], &[size], start, close));
+                        out.extend(faults_of(text, drawn, place, size, starts, close));
                     }
                     out
                 })
@@ -156,12 +153,14 @@ fn faults(
     })
 }
 
+/// [`faults`] for one place and size. One town for all the starts (loading Eden is most of a walk's time): each has a runner
+/// and three bodies of its own, and leaves nothing in the town that a later one reads.
 fn faults_of(
     text: &str,
     drawn: &str,
-    places: &[Place],
-    sizes: &[Size],
-    start: i64,
+    (what, def, x, z): Place,
+    size: Size,
+    starts: &[i64],
     close: &AtomicUsize,
 ) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
@@ -169,10 +168,8 @@ fn faults_of(
     let im = import_eden::load(text).expect("Eden loads");
     let ids: Vec<Id> = im.nodes.values().copied().collect();
     let (mut t, _) = common::town_of(im, b"souls/spiral-landing/1");
-    t.prepare_classes(sizes.iter().copied()).unwrap();
-    let mut who = 0;
-    for &(what, def, x, z) in places {
-        let h = (ids.iter())
+    t.prepare_classes([size]).unwrap();
+    let h = (ids.iter())
             .filter_map(|&n| t.tree.handle(n))
             .find(|&h| {
                 t.tree.node(h).is_some_and(|n| {
@@ -183,209 +180,204 @@ fn faults_of(
                 })
             })
             .unwrap_or_else(|| panic!("{what}"));
-        let mut floors: BTreeMap<u64, Id> = BTreeMap::new();
-        for &c in t.tree.children(h).unwrap() {
-            let n = t.tree.node(c).unwrap();
-            if let Some(Value::Uint(l)) = n.fields().get(&F_LEVEL)
-                && plain(n.kind().as_str()) == FLOOR
-            {
-                floors.insert(*l, n.id());
+    let mut floors: BTreeMap<u64, Id> = BTreeMap::new();
+    for &c in t.tree.children(h).unwrap() {
+        let n = t.tree.node(c).unwrap();
+        if let Some(Value::Uint(l)) = n.fields().get(&F_LEVEL)
+            && plain(n.kind().as_str()) == FLOOR
+        {
+            floors.insert(*l, n.id());
+        }
+    }
+    let solids: Vec<Solid> = solids_under(&t.tree, h, h).unwrap();
+    // Each floor's outlines as drawn, in the building's frame, which is the floor's own (`Scene::of`).
+    let outlines: BTreeMap<Id, Vec<Surface>> = (floors.values())
+        .map(|&f| (f, Scene::of(&drawn.tree, f).unwrap().surfaces))
+        .collect();
+    let top = *floors.last_key_value().unwrap().1;
+    let (f0, f1) = (floors[&0], floors[&1]);
+    // The opening over the stair at the first landing: midway between where the flight up from the ground floor
+    // last stands on its treads and where the next flight first does.
+    let building = t
+        .buildings
+        .iter()
+        .find(|b| b.floors.contains_key(&f1))
+        .unwrap();
+    let flights = |up: bool| {
+        (building.links.iter())
+            .filter(|l| l.kind == Kind::Stairs && l.line.len() > 2)
+            .find(|l| l.ends[usize::from(up)].is_some_and(|e| e.floor == f1))
+            .unwrap_or_else(|| panic!("{what}: a flight at the first landing"))
+    };
+    let (a, b) = (&flights(true).line, &flights(false).line);
+    let (a, b) = (a[a.len() - 2], b[1]);
+    let opening = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    let room = (size.radius_mm() + MARGIN) as f64 * 1000.0;
+    // The ground each upper floor gives a body of this size, from edge to edge: whole inside the floor.
+    let mut least = f64::MAX;
+    for (l, f) in floors.iter().filter(|(l, _)| **l > 0) {
+        let scene = Scene::of(&t.tree, *f).unwrap();
+        let patch = cut_floor(&scene, size.radius_mm(), Turn::NONE)
+            .unwrap_or_else(|e| panic!("{what} floor {l}: {e}"));
+        assert!(
+            !patch.pieces.is_empty(),
+            "{what} floor {l}: ground for {size:?}"
+        );
+        for p in patch.pieces.iter().flat_map(|p| &p.vertices) {
+            let at = Vec3::new(i64::from(p[0]) * 1000, 0, i64::from(p[2]) * 1000);
+            match held(&outlines[f], at) {
+                Some(off) => least = least.min(off),
+                None => {
+                    out.insert(format!("{what}, {size:?}: ground off floor {l}"));
+                }
             }
         }
-        let solids: Vec<Solid> = solids_under(&t.tree, h, h).unwrap();
-        // Each floor's outlines as drawn, in the building's frame, which is the floor's own (`Scene::of`).
-        let outlines: BTreeMap<Id, Vec<Surface>> = (floors.values())
-            .map(|&f| (f, Scene::of(&drawn.tree, f).unwrap().surfaces))
-            .collect();
-        let top = *floors.last_key_value().unwrap().1;
-        let (f0, f1) = (floors[&0], floors[&1]);
-        // The opening over the stair at the first landing: midway between where the flight up from the ground floor
-        // last stands on its treads and where the next flight first does.
-        let building = t
-            .buildings
-            .iter()
-            .find(|b| b.floors.contains_key(&f1))
-            .unwrap();
-        let flights = |up: bool| {
-            (building.links.iter())
-                .filter(|l| l.kind == Kind::Stairs && l.line.len() > 2)
-                .find(|l| l.ends[usize::from(up)].is_some_and(|e| e.floor == f1))
-                .unwrap_or_else(|| panic!("{what}: a flight at the first landing"))
+    }
+    if least < room - 2_000.0 {
+        out.insert(format!(
+            "{what}, {size:?}: ground nearer a floor's edge than the body's room"
+        ));
+    }
+    // The place nearest `to` on the floor's ground for `size`, on a 25 mm lattice.
+    let nearest = |t: &Town, size: Size, f: Id, to: Vec3| -> Vec3 {
+        let ground = &t.surfaces_for(size).unwrap()[&f];
+        (-100..=100i64)
+            .flat_map(|i| (-100..=100i64).map(move |j| Vec3::new(i * 25_000, 0, j * 25_000)))
+            .filter(|p| ground.place(id(1), frame(f), *p, Quat::IDENTITY).is_ok())
+            .min_by_key(|p| dist(*p, to))
+            .unwrap_or_else(|| panic!("{what}: a standing point for {size:?}"))
+    };
+    for &start in starts {
+        let mut who = 0;
+        let mut r = Runner::new(TICK);
+        let mut ladder = Ladder::new();
+        let mut put = |t: &mut Town, size: Size, f: Id, at: Vec3| {
+            who += 1;
+            let build = Build {
+                size,
+                ..Build::STANDARD
+            };
+            let body = t.surfaces_for(size).unwrap()[&f]
+                .place_built(id(who), frame(f), at, Quat::IDENTITY, build)
+                .unwrap_or_else(|e| panic!("{what} {size:?}: {}: {}", e.name, e.detail));
+            t.set_class(body.id, size);
+            (body, build)
         };
-        let (a, b) = (&flights(true).line, &flights(false).line);
-        let (a, b) = (a[a.len() - 2], b[1]);
-        let opening = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
-        for &size in sizes {
-            let room = (size.radius_mm() + MARGIN) as f64 * 1000.0;
-            // The ground each upper floor gives a body of this size, from edge to edge: whole inside the floor.
-            let mut least = f64::MAX;
-            for (l, f) in floors.iter().filter(|(l, _)| **l > 0) {
-                let scene = Scene::of(&t.tree, *f).unwrap();
-                let patch = cut_floor(&scene, size.radius_mm(), Turn::NONE)
-                    .unwrap_or_else(|e| panic!("{what} floor {l}: {e}"));
+        // A body too wide for the flights is refused them by name. It can still stand on the landing, where a god may
+        // put it: two standard bodies then pass it.
+        let (low, high) = (
+            nearest(&t, size, f0, Vec3::ZERO),
+            nearest(&t, size, top, Vec3::ZERO),
+        );
+        let (asks, _) = put(&mut t, size, f0, low);
+        let walkers = match t.plan_with_metrics(&asks, top, high) {
+            Ok(_) => size,
+            Err(e) => {
                 assert!(
-                    !patch.pieces.is_empty(),
-                    "{what} floor {l}: ground for {size:?}"
+                    size > Size::Standard && e.detail.contains("link-too-narrow"),
+                    "{what} {size:?}: no way: {}: {}",
+                    e.name,
+                    e.detail
                 );
-                for p in patch.pieces.iter().flat_map(|p| &p.vertices) {
-                    let at = Vec3::new(i64::from(p[0]) * 1000, 0, i64::from(p[2]) * 1000);
-                    match held(&outlines[f], at) {
-                        Some(off) => least = least.min(off),
+                println!("{what}, {size:?}: {}", e.detail);
+                Size::Standard
+            }
+        };
+        let (low, high) = (
+            nearest(&t, walkers, f0, Vec3::ZERO),
+            nearest(&t, walkers, top, Vec3::ZERO),
+        );
+        let by_the_opening = nearest(&t, size, f1, opening);
+        let [up, down, still] = [
+            (walkers, f0, low),
+            (walkers, top, high),
+            (size, f1, by_the_opening),
+        ]
+        .map(|(size, f, at)| {
+            let (body, build) = put(&mut t, size, f, at);
+            r.controller.add_built(humanoid(), body, build).unwrap();
+            body
+        });
+        let mut asks = vec![(0, up, top, high), (start, down, f0, low)];
+        let (mut ticks, mut on_stair, mut moved, mut closest) = (0i64, 0i64, 0i64, f64::MAX);
+        let (mut met, mut inside) = (i64::MAX, 0i64);
+        while (!asks.is_empty() || !ladder.done(&r)) && ticks < 12_000 {
+            while let Some(k) = asks.iter().position(|a| a.0 <= ticks) {
+                let (_, body, f, goal) = asks.remove(k);
+                let legs = walk(&mut r, &mut t, body, SPEED, f, goal).unwrap_or_else(|e| {
+                    panic!("{what} {size:?}: no way: {}: {}", e.name, e.detail)
+                });
+                ladder.add(body.id, body.id, SPEED, f, goal, legs);
+            }
+            ladder
+                .step(&mut r, &mut t)
+                .unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
+            ticks += 1;
+            for (body, size) in [(up.id, walkers), (down.id, walkers), (still.id, size)] {
+                let pose = r.controller.body(body).unwrap().pose;
+                let (f, p) = (pose.frame.node, pose.position);
+                if r.controller.carrying(body).is_some() {
+                    on_stair += 1;
+                    let tread =
+                        (solids.iter()).any(|s| (s.y1 - p.y).abs() < 400_000 && over(&s.ring, p));
+                    let floor = (outlines.values().flatten())
+                        .any(|s| (s.y - p.y).abs() < 400_000 && over(&s.ring, p));
+                    if !tread && !floor {
+                        out.insert(format!(
+                            "{what}, {size:?}: nothing under the feet on a flight"
+                        ));
+                    }
+                } else if f != f0 {
+                    match held(&outlines[&f], p) {
+                        Some(off) => {
+                            closest = closest.min(off - (size.radius_mm() + MARGIN) as f64 * 1000.0)
+                        }
                         None => {
-                            out.insert(format!("{what}, {size:?}: ground off floor {l}"));
+                            out.insert(format!("{what}, {size:?}: a body stands off the floor"));
                         }
                     }
                 }
             }
-            if least < room - 2_000.0 {
-                out.insert(format!(
-                    "{what}, {size:?}: ground nearer a floor's edge than the body's room"
-                ));
+            let at = |b: Id| r.controller.body(b).unwrap().pose.position;
+            moved = moved.max(dist(at(still.id), still.pose.position));
+            // On the same storey, on a floor or on a flight: one on the next turn of the stair is overhead.
+            let (p, q) = (at(up.id), at(down.id));
+            if (p.y - q.y).abs() < 1_500_000 {
+                let apart = dist(Vec3::new(p.x, 0, p.z), Vec3::new(q.x, 0, q.z));
+                met = met.min(apart);
+                inside += i64::from(apart < ROOM);
             }
-            // The place nearest `to` on the floor's ground for `size`, on a 25 mm lattice.
-            let nearest = |t: &Town, size: Size, f: Id, to: Vec3| -> Vec3 {
-                let ground = &t.surfaces_for(size).unwrap()[&f];
-                (-100..=100i64)
-                    .flat_map(|i| {
-                        (-100..=100i64).map(move |j| Vec3::new(i * 25_000, 0, j * 25_000))
-                    })
-                    .filter(|p| ground.place(id(1), frame(f), *p, Quat::IDENTITY).is_ok())
-                    .min_by_key(|p| dist(*p, to))
-                    .unwrap_or_else(|| panic!("{what}: a standing point for {size:?}"))
-            };
-            let mut r = Runner::new(TICK);
-            let mut ladder = Ladder::new();
-            let mut put = |t: &mut Town, size: Size, f: Id, at: Vec3| {
-                who += 1;
-                let build = Build {
-                    size,
-                    ..Build::STANDARD
-                };
-                let body = t.surfaces_for(size).unwrap()[&f]
-                    .place_built(id(who), frame(f), at, Quat::IDENTITY, build)
-                    .unwrap_or_else(|e| panic!("{what} {size:?}: {}: {}", e.name, e.detail));
-                t.set_class(body.id, size);
-                (body, build)
-            };
-            // A body too wide for the flights is refused them by name. It can still stand on the landing, where a god may
-            // put it: two standard bodies then pass it.
-            let (low, high) = (
-                nearest(&t, size, f0, Vec3::ZERO),
-                nearest(&t, size, top, Vec3::ZERO),
-            );
-            let (asks, _) = put(&mut t, size, f0, low);
-            let walkers = match t.plan_with_metrics(&asks, top, high) {
-                Ok(_) => size,
-                Err(e) => {
-                    assert!(
-                        size > Size::Standard && e.detail.contains("link-too-narrow"),
-                        "{what} {size:?}: no way: {}: {}",
-                        e.name,
-                        e.detail
-                    );
-                    println!("{what}, {size:?}: {}", e.detail);
-                    Size::Standard
-                }
-            };
-            let (low, high) = (
-                nearest(&t, walkers, f0, Vec3::ZERO),
-                nearest(&t, walkers, top, Vec3::ZERO),
-            );
-            let by_the_opening = nearest(&t, size, f1, opening);
-            let [up, down, still] = [
-                (walkers, f0, low),
-                (walkers, top, high),
-                (size, f1, by_the_opening),
-            ]
-            .map(|(size, f, at)| {
-                let (body, build) = put(&mut t, size, f, at);
-                r.controller.add_built(humanoid(), body, build).unwrap();
-                body
-            });
-            let mut asks = vec![(0, up, top, high), (start, down, f0, low)];
-            let (mut ticks, mut on_stair, mut moved, mut closest) = (0i64, 0i64, 0i64, f64::MAX);
-            let (mut met, mut inside) = (i64::MAX, 0i64);
-            while (!asks.is_empty() || !ladder.done(&r)) && ticks < 12_000 {
-                while let Some(k) = asks.iter().position(|a| a.0 <= ticks) {
-                    let (_, body, f, goal) = asks.remove(k);
-                    let legs = walk(&mut r, &mut t, body, SPEED, f, goal).unwrap_or_else(|e| {
-                        panic!("{what} {size:?}: no way: {}: {}", e.name, e.detail)
-                    });
-                    ladder.add(body.id, body.id, SPEED, f, goal, legs);
-                }
-                ladder
-                    .step(&mut r, &mut t)
-                    .unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
-                ticks += 1;
-                for (body, size) in [(up.id, walkers), (down.id, walkers), (still.id, size)] {
-                    let pose = r.controller.body(body).unwrap().pose;
-                    let (f, p) = (pose.frame.node, pose.position);
-                    if r.controller.carrying(body).is_some() {
-                        on_stair += 1;
-                        let tread = (solids.iter())
-                            .any(|s| (s.y1 - p.y).abs() < 400_000 && over(&s.ring, p));
-                        let floor = (outlines.values().flatten())
-                            .any(|s| (s.y - p.y).abs() < 400_000 && over(&s.ring, p));
-                        if !tread && !floor {
-                            out.insert(format!(
-                                "{what}, {size:?}: nothing under the feet on a flight"
-                            ));
-                        }
-                    } else if f != f0 {
-                        match held(&outlines[&f], p) {
-                            Some(off) => {
-                                closest =
-                                    closest.min(off - (size.radius_mm() + MARGIN) as f64 * 1000.0)
-                            }
-                            None => {
-                                out.insert(format!(
-                                    "{what}, {size:?}: a body stands off the floor"
-                                ));
-                            }
-                        }
-                    }
-                }
-                let at = |b: Id| r.controller.body(b).unwrap().pose.position;
-                moved = moved.max(dist(at(still.id), still.pose.position));
-                // On the same storey, on a floor or on a flight: one on the next turn of the stair is overhead.
-                let (p, q) = (at(up.id), at(down.id));
-                if (p.y - q.y).abs() < 1_500_000 {
-                    let apart = dist(Vec3::new(p.x, 0, p.z), Vec3::new(q.x, 0, q.z));
-                    met = met.min(apart);
-                    inside += i64::from(apart < ROOM);
-                }
-            }
-            if met < ROOM {
-                close.fetch_add(1, Ordering::Relaxed);
-                println!(
-                    "CLOSE {what}, {size:?}, {} s after: two walkers {} mm apart, inside each other's room for {} ms",
-                    start * TICK / 1_000_000,
-                    met / 1000,
-                    inside * TICK / 1000
-                );
-            }
-            if closest < -2_000.0 {
-                out.insert(format!("{what}, {size:?}: a body over the edge"));
-            }
-            let aside = (ladder.log.iter())
-                .filter(|l| l.who == still.id && matches!(l.rung, Rung::StepAside { .. }))
-                .count();
+        }
+        if met < ROOM {
+            close.fetch_add(1, Ordering::Relaxed);
             println!(
-                "{what}, {size:?}: two {walkers:?} bodies up and down in {} s, {on_stair} body ticks on the flights; they came within {} mm of each other; the {size:?} one by the opening moved up to {} mm ({aside} steps aside); off the flights every body kept its radius and clearance from a floor's edge, with {:.0} mm to spare at the least (the ground for {size:?} ends {:.0} mm inside, its radius is {} mm)",
-                ticks * TICK / 1_000_000,
+                "CLOSE {what}, {size:?}, {} s after: two walkers {} mm apart, inside each other's room for {} ms",
+                start * TICK / 1_000_000,
                 met / 1000,
-                moved / 1000,
-                closest / 1000.0,
-                least / 1000.0,
-                size.radius_mm()
+                inside * TICK / 1000
             );
-            for body in [up.id, down.id] {
-                if arrived(&r, body).is_none() {
-                    out.insert(format!(
-                        "{what}, {size:?}: no arrival, {:?}",
-                        r.ended.get(&body)
-                    ));
-                }
+        }
+        if closest < -2_000.0 {
+            out.insert(format!("{what}, {size:?}: a body over the edge"));
+        }
+        let aside = (ladder.log.iter())
+            .filter(|l| l.who == still.id && matches!(l.rung, Rung::StepAside { .. }))
+            .count();
+        println!(
+            "{what}, {size:?}: two {walkers:?} bodies up and down in {} s, {on_stair} body ticks on the flights; they came within {} mm of each other; the {size:?} one by the opening moved up to {} mm ({aside} steps aside); off the flights every body kept its radius and clearance from a floor's edge, with {:.0} mm to spare at the least (the ground for {size:?} ends {:.0} mm inside, its radius is {} mm)",
+            ticks * TICK / 1_000_000,
+            met / 1000,
+            moved / 1000,
+            closest / 1000.0,
+            least / 1000.0,
+            size.radius_mm()
+        );
+        for body in [up.id, down.id] {
+            if arrived(&r, body).is_none() {
+                out.insert(format!(
+                    "{what}, {size:?}: no arrival, {:?}",
+                    r.ended.get(&body)
+                ));
             }
         }
     }
