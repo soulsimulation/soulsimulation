@@ -60,7 +60,7 @@ test('spareFrame keeps fractional metres and refreshes each participant before n
 
 // #8978: a crew's step is taken only clear of every other body (#8406), so a beam's carriers must pass the frames'
 // holders with two bodies' room. The holders stand HOLD_OUT beyond the frames' planes; the carriers stand along the
-// beam, `--from` its middle. On the beam's own places (no `--from`, 1.711 m out) or 1.45 m out they walked into a
+// beam, `--from` its middle. On the beam's own places (no `--from`, 1.75 m out) or 1.45 m out they walked into a
 // holder and the crew stood until its walk ended `goal-unreachable`.
 const steps = async (play) => {
   const said = [];

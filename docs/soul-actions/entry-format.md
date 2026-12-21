@@ -273,7 +273,7 @@ underside) is carried that much higher, as before. An end carrier stands 0.35 m 
 for a load that blocks a walker where it is set down. For one too low to block (220 mm or less as it lies: a beam, a
 sheet, a frame laid flat), each end by itself (E202): as near as 0.25 m to its grip, but never nearer that end of the
 load than 0.34 m beyond it (a body's radius and its clearance), so no part of a carrier stands on the part it takes (a
-rack beam: 1.711 m from its middle; a lying 2.4 m rack frame: 1.559 m; a lying 12 ft frame: 2.169 m). So a load's
+rack beam: 1.75 m from its middle; a lying 2.4 m rack frame: 1.559 m; a lying 12 ft frame: 2.169 m). So a load's
 end grips lie within 0.36 m of its ends, or its end carriers could not reach them (0.7 m). Every carrier must be within reach of its
 own hold, measured from its feet to the middle of its two hands as they are said: at most 0.7 m on the plan, and its
 standing reach above its feet. No carrier is exempt, at any step:
@@ -643,7 +643,9 @@ tried again.
   another place of the same plan, `own` this part's join point and `its` the other part's. Each pair is listed once, on
   the place whose kind declares the joining link (a beam lists its two frames). `its` is required toward a kind whose
   join points name braces, and names a point with a brace. A part that rests on another meets it along a length (a joist
-  on beams, a sheet on joists, a flight on a beam), so its joins name the place only.
+  on beams, a sheet on joists, a flight on a beam), so its joins name the place only. Where a part ends at the face
+  of what bears it, the two points are one place in the plan and its end reaches that face, no gap and no overlap
+  (`tools/entry/joints-meet.test.mjs`, over every plan of the library and the generated rows, #8550).
 - **A join point's `brace`**: on a `joint` point of a standing kind, the name of the brace a join there counts toward,
   the kind's own (a rack frame's seats say `left` or `right`, its two posts).
 - **`state.brace_levels`**: an `int` field, at how many different heights each brace must be joined; absent means 1
