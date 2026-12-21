@@ -65,6 +65,15 @@ struct Variant {
     far: bool,
     /// One carrier leaves with a part in its hands, and a fifth Soul joins.
     change: bool,
+    /// The one who left with a part in its hands gives its body an order of its own as soon as its leave is answered:
+    /// a walk to a point 8 m off. The world's step clear ends there, and the Soul ends where it asked (#9230).
+    own_order: bool,
+    /// The one that holds the first standing part alone asks to leave while the others work, and a fifth Soul joins
+    /// (#9230).
+    holder_leaves: bool,
+    /// With `holder_leaves`: only three have joined, so nobody is free to take the hold. The world says so on the build
+    /// within 10 s, naming the holder; 2 s after that word a fourth Soul joins (#9230).
+    nobody_free: bool,
     /// A Soul that never joins stands at this point (mm from the plan) from the start, beside a part's way, and moves
     /// off once the world has said for this many seconds why it waits (#9201).
     stranger: Option<(i64, i64, i64)>,
@@ -79,6 +88,9 @@ const PLAIN: Variant = Variant {
     fourth_after: Duration::ZERO,
     far: false,
     change: false,
+    own_order: false,
+    holder_leaves: false,
+    nobody_free: false,
     stranger: None,
     bystander: false,
 };
@@ -177,6 +189,41 @@ fn variant_6_one_leaves_while_carrying_and_a_fifth_joins() {
     );
 }
 
+/// #9230: the Soul that holds the first frame alone asks to leave while two carry the second. The fourth, free, is
+/// sent to the frame's other end and takes the hold over; the leave is answered within 30 s; a fifth joins and the bay
+/// is built to its end.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_9_a_lone_holder_leaves_and_a_free_member_takes_its_hold() {
+    let holder_leaves = true;
+    run(
+        "a holder leaves, a fifth joins",
+        "v9",
+        Variant {
+            holder_leaves,
+            ..PLAIN
+        },
+    );
+}
+
+/// #9230: the same with three joined, so that nobody is free while two carry the second frame. The build says within
+/// 10 s that a member is wanted for the hold and names who holds; 2 s after that word a fourth Soul joins, the hold
+/// changes hands, and the bay is built to its end.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_9_a_lone_holder_leaves_and_nobody_is_free() {
+    let (holder_leaves, nobody_free) = (true, true);
+    run(
+        "a holder leaves, nobody free",
+        "v9n",
+        Variant {
+            holder_leaves,
+            nobody_free,
+            ..PLAIN
+        },
+    );
+}
+
 /// #9201: a Soul that never joined stands beside the second frame's way, 0.9 m from where its back carrier stands,
 /// where the one who left stood in variant 6 before a leaver stepped clear. The crew lifts the frame and its leader
 /// cannot walk it on. The build says so within 10 s; after 30 s the world gives the walk up and asks the set-down; the
@@ -220,6 +267,41 @@ fn variant_shade_one_leaves_while_carrying_and_a_fifth_joins() {
         Variant {
             plan: SHADE,
             change,
+            ..PLAIN
+        },
+    );
+}
+
+/// #9230 on a plan that is no rack: the Soul that holds the shade's first bent alone asks to leave while two carry the
+/// next part; a free member takes its hold over, and a fifth joins.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_shade_a_lone_holder_leaves_and_a_free_member_takes_its_hold() {
+    let holder_leaves = true;
+    run(
+        "the shade, a holder leaves, a fifth joins",
+        "vs9",
+        Variant {
+            plan: SHADE,
+            holder_leaves,
+            ..PLAIN
+        },
+    );
+}
+
+/// #9230: the same, and the one who left gives its body an order of its own while the world walks it clear: the
+/// world's walk ends, the Soul's own is carried out, and the shade is built to its end.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_shade_the_one_who_left_walks_off_by_its_own_order() {
+    let (change, own_order) = (true, true);
+    run(
+        "the shade, the leaver walks off itself",
+        "vs7",
+        Variant {
+            plan: SHADE,
+            change,
+            own_order,
             ..PLAIN
         },
     );
@@ -560,8 +642,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let parent = created_by(&w, &got.entries, "mars:carry_activity@");
     // A join. A Soul that starts more than 8 m from the site and from the build's opener, and is told that it stands
     // too far, does what that says once: it walks over and joins again. That is no fault: the refusal gave the next
-    // step and the step worked. A second refusal fails the run, and so does one to a Soul that stands nearer.
+    // step and the step worked. A second refusal to the same Soul fails the run, and so does one to a Soul that stands
+    // nearer.
     let told = std::cell::Cell::new(0);
+    let told_who = std::cell::RefCell::new(BTreeSet::new());
     let joined = std::cell::RefCell::new(BTreeMap::new());
     let join = |hand: &mut Hand| loop {
         hand.send("activity:join", parent, BTreeMap::new());
@@ -578,10 +662,11 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         let off_site = flat(own, v3(x * 1000, 0, z * 1000));
         if got.kind == 2
             && got.reason == "together.too-far"
-            && told.get() < 1
+            && !told_who.borrow().contains(&hand.soul)
             && d.min(off_site) > JOIN_WITHIN
         {
             told.set(told.get() + 1);
+            told_who.borrow_mut().insert(hand.soul);
             eprintln!(
                 "{name}: the joiner stands {} mm from the site's point and {} mm from the opener",
                 off_site / 1000,
@@ -599,7 +684,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         break;
     };
     let mut to_join = v.order.to_vec();
-    let mut fourth = (!v.fourth_after.is_zero()).then(|| to_join.pop().unwrap());
+    let mut fourth = (!v.fourth_after.is_zero() || v.nobody_free).then(|| to_join.pop().unwrap());
     for k in to_join {
         join(&mut hands[k]);
     }
@@ -633,6 +718,12 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let (mut inside, mut inside_from) = (false, third_at);
     let mut leaver: Option<usize> = None;
     let mut wants_change = v.change;
+    let mut wants_holder = v.holder_leaves;
+    let mut handed: Option<(usize, i64)> = None;
+    let mut held_crew: Option<(Id, Id)> = None;
+    let mut unsaid: Option<(Id, i64)> = None;
+    let mut own_goal: Option<Vec3> = None;
+    let mut sixth = false;
     let mut stranger = v.stranger;
     let mut first_word: Option<i64> = None;
     let mut stands_by = v.bystander;
@@ -835,6 +926,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         }
         // What this variant changes on the way.
         if let Some(k) = fourth
+            && !v.nobody_free
             && world_since(&w, third_at) >= v.fourth_after
         {
             fourth = None;
@@ -855,6 +947,98 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             hands[k].send("activity:leave", parent, BTreeMap::new());
             leaver = Some(k);
             join(&mut hands[5]);
+        }
+        if wants_holder
+            && !placed.is_empty()
+            && let Some(lifters) = lifting.and_then(|c| carriers.get(&c))
+        {
+            // The crew that is not lifting and still has a member: its one member holds the part that stands.
+            let (served, _) = served_copy(&w);
+            let st = served.tree();
+            let holder = carriers
+                .keys()
+                .filter(|c| Some(**c) != lifting)
+                .filter_map(|c| Some((*c, st.node(st.handle(*c)?)?)))
+                .filter_map(|(c, n)| {
+                    Some((c, replica::activity::Node::from_fields(n.fields()).ok()?))
+                })
+                .filter(|(_, n)| n.members.len() == 1)
+                .map(|(c, n)| (c, n.members[0].body))
+                .find(|(_, b)| !lifters.contains(b));
+            if let Some((crew, body)) = holder {
+                held_crew = Some((crew, body));
+                wants_holder = false;
+                let k = bodies
+                    .iter()
+                    .position(|b| *b == body)
+                    .expect("one of the four");
+                eprintln!(
+                    "{name}: tick {} Soul {k}, alone holding a standing part, asks to leave",
+                    now - row.from
+                );
+                hands[k].send("activity:leave", parent, BTreeMap::new());
+                leaver = Some(k);
+                if v.nobody_free {
+                    unsaid = Some((body, world_tick(&w)));
+                } else {
+                    handed = Some((k, world_tick(&w)));
+                    join(&mut hands[5]);
+                }
+            }
+        }
+        // Nobody free: the build says so within 10 s and names the holder, and then another Soul joins.
+        if let Some((body, since)) = unsaid {
+            let wanted = reason.starts_with("member.holder-wanted")
+                && reason.contains(&replica::world_model::show(body));
+            if wanted && said_since.is_some_and(|t| now - t >= 2_000_000 / TICK_US) {
+                unsaid = None;
+                eprintln!("{name}: told {reason:?} for 2 s: a fourth Soul joins");
+                let k = fourth.take().expect("the fourth has not joined");
+                join(&mut hands[k]);
+                handed = leaver.map(|k| (k, world_tick(&w)));
+            } else if !wanted && now - since > 10_000_000 / TICK_US {
+                unsaid = None;
+                row.faults.push(format!(
+                    "10 s after the lone holder asked to leave with nobody free, the build says {reason:?}"
+                ));
+            }
+        }
+        if v.own_order
+            && own_goal.is_none()
+            && let Some(k) = leaver
+            && answered(&hands[k])
+        {
+            let to = point(-8_000, 3_000);
+            eprintln!("{name}: Soul {k}, its leave answered, walks off by its own order");
+            hands[k].walk_to(w.ground, to);
+            own_goal = Some(to);
+        }
+        // The one who left may have been the build's only front or back member: the build then waits for the
+        // required members, and says so. The Soul that proposed the build joins, as any Soul may.
+        if v.holder_leaves
+            && !sixth
+            && reason.starts_with("member.crew-missing")
+            && said_since.is_some_and(|t| now - t >= 5_000_000 / TICK_US)
+        {
+            sixth = true;
+            eprintln!("{name}: told {reason:?} for 5 s: the Soul that proposed the build joins it");
+            join(&mut hands[4]);
+        }
+        if let Some((k, since)) = handed {
+            let now = world_tick(&w);
+            if answered(&hands[k]) {
+                handed = None;
+                eprintln!(
+                    "{name}: tick {} the holder's leave is answered, {} s after it was asked",
+                    now - row.from,
+                    (now - since) * TICK_US / 1_000_000
+                );
+            } else if now - since > 30_000_000 / TICK_US {
+                handed = None;
+                row.faults.push(format!(
+                    "Soul {k}'s hold was not taken over within 30 s of its leave"
+                ));
+            }
         }
         if stranger.is_some() && first_word.is_none() && !reason.is_empty() {
             first_word = Some(now);
@@ -911,7 +1095,11 @@ fn run(name: &'static str, tag: &str, v: Variant) {
 
     // Everybody still in leaves; the one who left on the way was answered by now.
     let last_in: Vec<usize> = (0..6)
-        .filter(|k| *k != 4 && Some(*k) != leaver && (*k < 4 || leaver.is_some()))
+        .filter(|k| {
+            (*k != 4 || sixth)
+                && Some(*k) != leaver
+                && (*k < 4 || leaver.is_some() && !v.nobody_free)
+        })
         .filter(|k| Some(*k) != fourth)
         .collect();
     for k in &last_in {
@@ -933,7 +1121,62 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             row.leaves.0 += 1;
             // #9201: the one who left with a part in its hands is walked clear. Its leave's answer says so, with how
             // far and that an order of its own ends it; the walk names its join as the cause.
-            if Some(k) == leaver {
+            // #9230: an order of the leaver's own ended the world's step clear: its walk is answered and it stands
+            // where it asked, not where the world was walking it.
+            if Some(k) == leaver
+                && let Some(to) = own_goal
+            {
+                let walked = socket_end(&mut hands[k].s);
+                let at = body_at(&w, bodies[k]);
+                eprintln!(
+                    "{name}: the leaver's own walk ended {} mm from where it asked",
+                    flat(at, to) / 1000
+                );
+                if walked.kind != 1 || flat(at, to) > 500_000 {
+                    row.faults.push(format!(
+                        "Soul {k}'s own order did not end its step clear: {walked:?}, {} mm off",
+                        flat(at, to) / 1000
+                    ));
+                }
+            }
+            // #9230: the hold changed hands with the part held throughout: its crew's holds named the one who took it
+            // over beside the one who left before the leave was carried out, and never named nobody while held.
+            if Some(k) == leaver
+                && let Some((crew, body)) = held_crew
+            {
+                use sim::activity::carry::grips::{GRIPS, HELD, Holds};
+                let parts = logged_all(&w);
+                let said: Vec<(u64, Holds)> = parts
+                    .iter()
+                    .flat_map(|p| p.effects.iter())
+                    .flat_map(|e| {
+                        e.events
+                            .iter()
+                            .flatten()
+                            .map(move |ev| (e.envelope.sequence, ev))
+                    })
+                    .filter(|(_, ev)| {
+                        ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&crew.to_value())
+                    })
+                    .filter_map(|(n, ev)| Some((n, Holds::read(&Value::Map(ev.fields.clone()))?)))
+                    .collect();
+                let left = got.entries.iter().copied().max().unwrap_or(0);
+                let both = said.iter().find(|(_, h)| {
+                    h.phase == HELD && h.holds.len() >= 2 && h.holds.iter().any(|x| x.body == body)
+                });
+                if both.is_none_or(|(n, _)| *n >= left) {
+                    row.faults.push(format!(
+                        "Soul {k}'s hold was not taken over before its leave was carried out"
+                    ));
+                }
+                if said
+                    .iter()
+                    .any(|(_, h)| h.phase == HELD && h.holds.is_empty())
+                {
+                    row.faults.push("the part stood held by nobody".to_owned());
+                }
+            }
+            if Some(k) == leaver && v.change {
                 let parts = logged_all(&w);
                 let effects = || parts.iter().flat_map(|p| p.effects.iter());
                 let said = effects()

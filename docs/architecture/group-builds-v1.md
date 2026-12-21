@@ -44,6 +44,10 @@ leader cannot walk its lifted part on says so on the build within 10 s, and afte
 and passes its place over. A walk held up is asked again from where the crew stands; when that is the same walk, held up by what
 does not leave by itself (a seated part, another floor, one of the crew), it is given up; held up by a body that is not of the crew, the crew holds up to 10 s and walks on
 once that body has gone by.
+A Soul that alone holds a seated part and asks to leave hands its hold over first (#9230): the build goes on with the
+work that does not need it and sends a free member to the part, whose hold is written beside the leaver's; only then does
+the leave go through, so the part is held at every tick. With nobody free the build says so (`member.holder-wanted`),
+naming who holds what.
 The exact policy boundary, affected files and estimate must amend the task before implementation; this contract
 prescribes no new policy field or API.
 

@@ -895,6 +895,11 @@ pub struct Engine {
     /// #9201: the bodies that step clear of the part they carried as the last part of their leave of a joined build
     /// ([`steps::StepClear`]).
     step_clears: BTreeMap<Id, steps::StepClear>,
+    /// #9230: the crews whose hold changes hands, each with the body that takes it over, the end of the part its
+    /// hands go on and where it stands ([`Engine::hand_overs`]).
+    hand_overs: BTreeMap<Id, (Id, i64, Vec3)>,
+    /// #9230: the builds with a holder that asked to leave and nobody free to take its hold, each with what it says.
+    holders_wanted: BTreeMap<Id, Refusal>,
     /// #9201: each crew of a joined build whose leader walks its lifted part to a place: the place, how near the
     /// leader has come to it, and since when it has come no nearer ([`steps::LED_SAID`], [`steps::LED_GIVEN_UP`]).
     led_stalls: BTreeMap<Id, (Vec3, i64, Micros)>,
@@ -3515,6 +3520,8 @@ impl Engine {
             held: BTreeMap::new(),
             leave_waits: BTreeMap::new(),
             step_clears: BTreeMap::new(),
+            hand_overs: BTreeMap::new(),
+            holders_wanted: BTreeMap::new(),
             led_stalls: BTreeMap::new(),
             led_near: BTreeMap::new(),
             lift_holds: BTreeMap::new(),
@@ -4566,7 +4573,10 @@ impl Engine {
                 let said = self.activities.stream.len();
                 // #9201: what the leaver of a joined build's crew carried, and where it goes, as the leave finds them.
                 let carried = (activity != request)
-                    .then(|| self.carried_way(&tree, activity))
+                    .then(|| {
+                        self.carried_way(&tree, activity)
+                            .or_else(|| self.held_way(&tree, c, activity, a.body))
+                    })
                     .flatten();
                 self.carrier_leaves(c, &mut tree, activity, a.body, now, (a.id, a.soul), true)?;
                 let joined = self
@@ -4607,17 +4617,33 @@ impl Engine {
                     && let Some(from) = c.body(a.body).map(|m| m.pose.position)
                 {
                     // Its leave's answer says the walk; the walk itself is under its join, as its other moves were.
+                    // The member is out already: a word that cannot be written never refuses the leave (#9230), it
+                    // is logged and there is no step.
                     self.activities.next = tree.next();
-                    self.activities.stepping_clear(
+                    let said = self.activities.stream.len();
+                    match self.activities.stepping_clear(
                         &mut tree,
                         request,
                         a.body,
                         (ground, to.0, sim::spots::flat(from, to.0)),
                         (now, Actor::Soul(a.soul), Cause::Intent(a.id)),
-                    )?;
-                    let step =
-                        steps::StepClear::new(request, (a.soul, join, a.id), ground, to, now);
-                    self.step_clears.insert(a.body, step);
+                    ) {
+                        Ok(()) => {
+                            let step = steps::StepClear::new(
+                                request,
+                                (a.soul, join, a.id),
+                                ground,
+                                to,
+                                now,
+                            );
+                            self.step_clears.insert(a.body, step);
+                        }
+                        Err(r) => {
+                            self.activities.stream.truncate(said);
+                            self.activities.next = tree.next();
+                            eprintln!("worldd: a step clear was not said, and is not taken: {r}");
+                        }
+                    }
                 }
                 // A carry ends with its activity: what it carried stays where the last sample put it.
                 if self.activities.members(activity).is_none() {
@@ -12300,6 +12326,7 @@ impl Engine {
         self.aside_told.retain(|a, _| carries.contains_key(a));
         let mut told_now = Vec::new();
         let mut held_by = Vec::new();
+        let mut going = Vec::new();
         for (a, led) in &self.led {
             let Some(carry) = self
                 .carries
@@ -12325,7 +12352,12 @@ impl Engine {
                 (None, None) if !walking => continue,
                 (None, None) => match self.off(c, tree, *a, Some(led.front)) {
                     Some(o) if o.over > HELD_UP.max(led.from + HELD_SLACK) => Some(o),
-                    _ => continue,
+                    _ => {
+                        // #9230: its leader walks again and is not held: who held it before is forgotten, so the
+                        // same body in its way later has its 10 s anew.
+                        going.push(*a);
+                        continue;
+                    }
                 },
             };
             let (Ok(l), Ok(Some((f, b)))) =
@@ -12438,7 +12470,8 @@ impl Engine {
             }
         }
         let carries = &self.carries;
-        self.held_by.retain(|a, _| carries.contains_key(a));
+        steps::keep_held_by(&mut self.held_by, |a| carries.contains_key(&a), &going);
+        self.held_over.retain(|a| carries.contains_key(a));
         out
     }
 

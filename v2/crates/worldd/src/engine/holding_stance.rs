@@ -375,7 +375,7 @@ impl Engine {
     /// in nothing, each holder on the side its own z says, as the build stands it. `Ok(None)` only when the entry says
     /// no `hold_mm` (its holders stand at [`grips::stance_for`]); an entry that says it but cannot be placed is
     /// refused by name, never held from a second place (#9091).
-    fn hold_said(
+    pub(super) fn hold_said(
         &self,
         t: &Tree,
         part: Id,
