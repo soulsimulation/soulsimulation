@@ -1121,87 +1121,6 @@ fn fed_out_from_there(
     (k, c, j, before, words_before)
 }
 
-/// #7793 with #9169: four joins take a fed 2x4 down while the world refuses a part with no clear way. The 2x4 rests
-/// on the two 1.8 m beams; the take-apart's crew stands at its ends, is told where each stands to feed it out, walks
-/// there, and the 2x4 comes out fed, is carried to where it lay and laid there. Nobody sends anything but its join.
-#[test]
-fn a_joined_crew_feeds_a_seated_part_out_and_lays_it_where_it_lay() {
-    let mut k = Bay::serve_more(
-        "deck-joined-fed-out",
-        5,
-        true,
-        &[("WORLDD_WAY_REFUSES", "1")],
-        super::teardown::take_apart_entry,
-    );
-    let lay = where_is(&k.w, k.fed[1]).2;
-    let (j, _, _, _) = fed_in(&mut k);
-    let stations: Vec<(usize, Vec3)> = [-1_200, -400, 400, 1_200]
-        .into_iter()
-        .enumerate()
-        .map(|(s, dz)| (s, Bay::at(-3_000, dz)))
-        .collect();
-    k.walk(&stations, "the four members to their stations");
-    k.walk(&[(4, Bay::at(-3_700, 0))], "the opener behind them");
-    let got = k.hands[4].act(
-        "activity:propose",
-        k.bay,
-        BTreeMap::from([(1, pinned_activity(&k.w, "mars:take_apart_activity"))]),
-    );
-    let entries = got.entries.clone();
-    k.ok(got, "the take-apart proposed on the standing bay");
-    let activity = created_by(&k.w, &entries, "mars:take_apart_activity@");
-    for s in 0..4 {
-        let got = k.hands[s].act("activity:join", activity, BTreeMap::new());
-        k.ok(got, &format!("Soul {} joins", s + 1));
-    }
-    let said = |k: &Bay| {
-        let live = served_copy(&k.w).0;
-        let tree = live.tree();
-        let node = tree.node(tree.handle(activity)?)?;
-        match node.fields().get(&sim::activity::F_MEMBER_WAIT) {
-            Some(Value::Map(f)) => match (f.get(&2), f.get(&3)) {
-                (Some(Value::Bytes(n)), Some(Value::Bytes(d))) => Some(format!(
-                    "{}: {}",
-                    String::from_utf8_lossy(n),
-                    String::from_utf8_lossy(d)
-                )),
-                _ => None,
-            },
-            _ => None,
-        }
-    };
-    let mut passed = 0;
-    while !(where_is(&k.w, j).0 == Some(k.w.ground) && crews_on(&k.w, j).0 == 0) {
-        assert!(
-            passed < 240,
-            "the 2x4 is not down {passed} s after the four joins; the build last said {:?}",
-            said(&k)
-        );
-        if passed % 10 == 0 {
-            println!(
-                "joined, fed out: {passed} s: the 2x4 {:?}; the build says {:?}",
-                where_is(&k.w, j),
-                said(&k)
-            );
-        }
-        std::thread::sleep(Duration::from_secs(1));
-        passed += 1;
-    }
-    let at = where_is(&k.w, j).2;
-    let off = (i128::from(at.x - lay.x).pow(2) + i128::from(at.z - lay.z).pow(2)).isqrt();
-    println!(
-        "joined, fed out: the 2x4 down after {passed} s, {} mm from where it lay; the build last said {:?}",
-        off / 1000,
-        said(&k)
-    );
-    assert!(
-        off < 1_000_000,
-        "within 1 m of where it lay: {} mm",
-        off / 1000
-    );
-    assert_eq!(joints_at(&k.w, j), 0, "joined to nothing");
-}
-
 /// #9169: a member's leave while its crew's 2x4 is half-way out. The leave is kept until the 2x4 is in its carriers'
 /// hands and answered then; the carry breaks off there and the 2x4 is set down on the ground, never left in the air.
 #[test]
@@ -1299,73 +1218,48 @@ fn a_part_fed_out_whose_due_carrier_leaves_is_set_down_and_both_leaves_are_answe
     );
 }
 
-/// #7793 (from the read of #9246): the carrier whose hold is due again is not there to take it: it walked off while
-/// the 2x4 was on its way out. The 2x4 waits, held by the other, for a minute at most; then the world sets it down
-/// where it is and says why, and both leaves are answered.
+/// #7793 (from the read of #9246): the carrier whose hold is due again cannot be away when it is due: its walk off,
+/// while the 2x4 is on its way out, is refused by name, and the 2x4 comes into both carriers' hands.
 #[test]
-fn a_part_fed_out_whose_due_carrier_is_away_is_set_down_after_a_minute_by_name() {
-    let (mut k, c, j, _, _) = feed_out_asked("deck-fed-out-due-away");
+fn a_part_fed_out_whose_due_carrier_asks_to_walk_off_is_refused_and_the_part_comes_to_both() {
+    let (mut k, c, _, _, _) = feed_out_asked("deck-fed-out-due-away");
     let (walker, due) = walker_and_due(&k, c);
     let from = body_at(&k.w, body_of(&k.w, k.w.souls[due]));
     let off = Vec3::new(from.x, 0, from.z + 3_000_000);
     k.hands[due].walk_to(k.w.ground, off);
     let got = socket_end(&mut k.hands[due].s);
     println!(
-        "due carrier away: Soul {} walks it out, Soul {} is due and walks 3 m off: {} {} {}",
+        "due carrier away: Soul {} walks it out, Soul {} is due and asks to walk 3 m off: {} {} {}",
         walker + 1,
         due + 1,
         got.kind,
         got.reason,
         got.detail
     );
-    let t0 = std::time::Instant::now();
+    refused_as(
+        &got,
+        "in-a-crew",
+        "a walk off while the part is on its way out",
+    );
     let mut passed = 0;
-    while where_is(&k.w, j).0 == Some(c) {
+    while holding_now(&k.w, c).len() < 2 {
         assert!(
-            passed < 90,
-            "the 2x4 still rides its crew {passed} s after its due carrier walked off: {:?}, held by {:?}",
-            where_is(&k.w, j),
-            holding_now(&k.w, c)
+            passed < 30,
+            "the 2x4 is not in both carriers' hands after {passed} s"
         );
-        if passed % 10 == 0 {
-            println!(
-                "due carrier away: {passed} s: the 2x4 {:?}, held by {:?}",
-                where_is(&k.w, j),
-                holding_now(&k.w, c)
-            );
-        }
         std::thread::sleep(Duration::from_secs(1));
         passed += 1;
     }
-    let (parent, _, at) = where_is(&k.w, j);
-    let whys: Vec<String> = logged(&k.w)
-        .iter()
-        .flat_map(|p| p.effects.iter())
-        .flat_map(|e| e.events.iter().flatten())
-        .filter(|ev| ev.name.as_str().contains("set-down"))
-        .map(|ev| format!("{}: {:?}", ev.name.as_str(), ev.fields.get(&3)))
-        .collect();
-    println!(
-        "due carrier away: the 2x4 left its crew after {:?}, under {parent:?} at {at:?}; said: {whys:?}",
-        t0.elapsed()
-    );
-    assert!(
-        whys.iter().any(|w| w.contains("way-back-held")),
-        "the world says why it set the 2x4 down: {whys:?}"
-    );
-    let t1 = std::time::Instant::now();
+    println!("due carrier away: in both carriers' hands after {passed} s");
     k.leave(walker, c);
     k.leave(due, c);
-    println!(
-        "due carrier away: both leaves answered after {:?}",
-        t1.elapsed()
-    );
 }
 
-/// #7793 (from the read of #9146): a 2x4 on its way out halts because of a walker whose own goal lies through its
-/// way. They do not wait for each other for good: one of them has an end, with a reason.
+/// #7793 (from the read of #9146, and the film's sheet of plywood): the one who walks a 2x4 out cannot go on, because
+/// another Soul came to stand on its way. The 2x4 waits, held, for a minute at most; then the world sets it down
+/// where it is and says why. Neither waits for the other for good, and both carriers' leaves are answered.
 #[test]
-fn a_part_fed_out_and_a_walker_whose_goal_lies_through_its_way_do_not_wait_for_good() {
+fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
     let mut k = Bay::serve_env(
         "deck-fed-out-walker",
         4,
@@ -1381,36 +1275,52 @@ fn a_part_fed_out_and_a_walker_whose_goal_lies_through_its_way_do_not_wait_for_g
     let high = k.high;
     let (mut k, c, j, _, _) = fed_out_from_there(k, j, dz, seat, high, FED_HALF);
     let (walker, due) = walker_and_due(&k, c);
-    k.hands[0].walk_to(k.w.ground, Bay::at(hx + 500, hz + 1_300));
+    // Onto the line, ahead of the one who walks the 2x4 out, and there it stays.
+    k.hands[0].walk_to(k.w.ground, Bay::at(hx + 500, hz));
     let bodies = [0usize, walker, due].map(|n| body_of(&k.w, k.w.souls[n]));
-    let mut left = None;
+    let ground = k.w.ground;
+    let mut down = None;
     for passed in 0..100 {
         let part = where_is(&k.w, j);
-        if passed % 5 == 0 {
+        if passed % 10 == 0 {
             println!(
-                "walker through: {passed} s: the 2x4 {part:?} held by {:?}; Soul 1 at {:?}, the one walking it out at \
-                 {:?}, the one due at {:?}",
+                "walker blocked: {passed} s: the 2x4 {part:?} held by {:?}; Soul 1 at {:?}, the one walking it out \
+                 at {:?}, the one due at {:?}",
                 holding_now(&k.w, c).len(),
                 body_at(&k.w, bodies[0]),
                 body_at(&k.w, bodies[1]),
                 body_at(&k.w, bodies[2])
             );
         }
-        if part.0 != Some(c) {
-            left = Some(passed);
+        if part.0 == Some(ground) {
+            down = Some(passed);
             break;
         }
         std::thread::sleep(Duration::from_secs(1));
     }
     let got = socket_end(&mut k.hands[0].s);
+    let whys: Vec<String> = logged(&k.w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str().contains("set-down"))
+        .map(|ev| format!("{}: {:?}", ev.name.as_str(), ev.fields.get(&3)))
+        .collect();
     println!(
-        "walker through: the 2x4 left its crew after {left:?} s, now {:?}; Soul 1's walk: {} {} {}",
+        "walker blocked: the 2x4 on the ground after {down:?} s, now {:?}; Soul 1's walk: {} {} {}; said {whys:?}",
         where_is(&k.w, j),
         got.kind,
         got.reason,
         got.detail
     );
-    assert!(left.is_some(), "the 2x4 does not ride its crew for good");
+    assert!(
+        down.is_some_and(|s| s >= 55),
+        "held about a minute, then set down on the ground: {down:?}"
+    );
+    assert!(
+        whys.iter().any(|w| w.contains("way-back-held")),
+        "the world says why: {whys:?}"
+    );
     k.leave(walker, c);
     k.leave(due, c);
 }

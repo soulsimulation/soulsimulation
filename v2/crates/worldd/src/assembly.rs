@@ -6653,6 +6653,22 @@ mod tests {
             guard_wide_passes(&mut world.asm, &mut c, &world.tree, &town, true, t);
             assert!(!c.carried(front) && !c.carried(back));
         }
+        // #7793: held where it is since the first tick it did not move, by name; overdue a minute on, not before.
+        let held = world.asm.return_held(world.crew).expect("held");
+        assert_eq!(held.name, "part.way-back-held");
+        let since = t0 + 50_000;
+        assert!(
+            world
+                .asm
+                .overdue_returns(since + STALLED_CLEARABLE - 1, STALLED_CLEARABLE)
+                .is_empty()
+        );
+        assert_eq!(
+            world
+                .asm
+                .overdue_returns(since + STALLED_CLEARABLE, STALLED_CLEARABLE),
+            [world.crew]
+        );
         // A retired carrier cannot keep extending a paused return. Retain
         // the other path and let normal return/leave recovery finish it.
         let paused = world.asm.returning[&world.crew].clone();
@@ -6684,6 +6700,16 @@ mod tests {
         assert!(!c.carried(back));
         world.asm.keep_returns(t0 + 150_000);
         assert_eq!(world.asm.asides(t0 + 150_000).len(), 1);
+        // #7793: moving again, it is held no more, however long ago it was.
+        world.asm.keep_returns(t0 + 200_000);
+        assert!(world.asm.return_held(world.crew).is_none());
+        let later = t0 + 2 * STALLED_CLEARABLE;
+        assert!(
+            world
+                .asm
+                .overdue_returns(later, STALLED_CLEARABLE)
+                .is_empty()
+        );
     }
 
     #[test]

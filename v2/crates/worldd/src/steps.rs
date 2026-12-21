@@ -338,6 +338,9 @@ struct ClearanceRejection {
     tried_again: bool,
 }
 
+/// How long a take-apart's crew is walked to a place it was told before the build says it is not getting there.
+const TOLD_WALK_WAIT: Micros = 10_000_000;
+
 impl ClearanceRejection {
     /// Called only after the new chord passed the current static and body checks.
     fn can_retry(&self, ground_version: u64) -> bool {
@@ -407,6 +410,7 @@ impl Engine {
             }
         }
         self.build_waits.retain(|a, _| active(a));
+        self.told_walks.retain(|a, _| self.activities.started(*a));
         self.joined_clearances.retain(|a, _| active(a));
         if candidates.is_empty() {
             return;
@@ -4060,6 +4064,20 @@ impl Engine {
                     let point = Vec3::new(x, y, z);
                     if apart(feet, point) > crate::bodies::ON_PLACE {
                         check_delta(feet, point)?;
+                        // Told the same place for ten seconds and no nearer it: the build says so, by the refusal
+                        // that names who stands where. Never a walk asked over and over with no word.
+                        let (_, _, since) = *self
+                            .told_walks
+                            .entry(crew)
+                            .and_modify(|t| {
+                                if t.0 != point || apart(t.1, feet) > crate::bodies::ON_PLACE {
+                                    *t = (point, feet, now);
+                                }
+                            })
+                            .or_insert((point, feet, now));
+                        if now - since > TOLD_WALK_WAIT {
+                            return Err(told.refusal);
+                        }
                         let face = sim::activity::carry::yaw_toward([middle.x - x, middle.z - z])?;
                         return Ok(Some(ApproachWalk::Lead(h.clone(), ground, point, face)));
                     }
