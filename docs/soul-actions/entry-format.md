@@ -724,7 +724,8 @@ already serves, so nothing a Soul types is loaded as an address, and nothing is 
 picture and stays on the face as the line the speaker typed (`slide.picture-unknown` on the page); the world does not refuse it when the
 deck is prepared, because it does not read the words. `node tools/entry/deck.mjs <file> [count]` reads a deck ahead
 of sending and names what is wrong (`deck.picture-unknown`, `deck.count-differs`, `deck.too-many-slides`,
-`deck.too-long`, `deck.empty`, `deck.picture-twice`).
+`deck.too-long`, `deck.empty`, `deck.picture-twice`). The rule and the list are that one library file (its `deck` and its
+rows), and each world serves them to its clients after its entries (`souls-slides/1`, #9218).
 
 **The code hatch** (SA-F9, [#2850](https://github.com/soulsimulation/soulsimulation/issues/2850); Engine v2 F8
 [#2823](https://github.com/soulsimulation/soulsimulation/issues/2823), T9 [#2663](https://github.com/soulsimulation/soulsimulation/issues/2663)).

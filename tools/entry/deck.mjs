@@ -7,11 +7,14 @@
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
-export const DECK = Object.freeze({slides: 10, rule: '---', bytes: 2000});
-const PICTURE = /^picture:\s*(\S+)$/i;
+const LIBRARY = JSON.parse(readFileSync(fileURLToPath(new URL('../../content/library/pictures.json', import.meta.url)), 'utf8'));
+/** How a deck is read (the library file's `deck`): the most slides, the line between two, the most bytes. */
+export const DECK = Object.freeze({slides: LIBRARY.deck.slides, rule: LIBRARY.deck.slides_part_at, bytes: LIBRARY.deck.bytes});
+const PICTURE = /^picture:\s*(\S+)$/i, LINES = [/\r\n?/, /\n/, LIBRARY.deck.lines_part_at];
+const linesOf = text => LINES.reduce((ls, by) => ls.flatMap(l => l.split(by)), [text]);
 
 /** The ids of content/library/pictures.json. */
-export const pictureIds = () => JSON.parse(readFileSync(fileURLToPath(new URL('../../content/library/pictures.json', import.meta.url)), 'utf8')).pictures.map(r => r.id);
+export const pictureIds = () => LIBRARY.pictures.map(r => r.id);
 
 /** A deck's text read: its slides (`title`, `lines`, `picture`: the id as the list has it), and what is refused, each by
  *  name: `deck.empty`, `deck.too-long` (over the bytes a text may have), `deck.too-many-slides`, `deck.count-differs`
@@ -20,7 +23,7 @@ export const pictureIds = () => JSON.parse(readFileSync(fileURLToPath(new URL('.
 export function readDeck(text, {stated, pictures = pictureIds()} = {}) {
   const refused = [], no = (name, slide, detail) => refused.push({name, ...(slide ? {slide} : {}), detail});
   const parts = [[]];
-  for (const l of String(text).split(/\r\n?|\n|\|/)) { if (l.trim() === DECK.rule) parts.push([]); else parts[parts.length - 1].push(l.replace(/\s+/g, ' ').trim()); }
+  for (const l of linesOf(String(text))) { if (l.trim() === DECK.rule) parts.push([]); else parts[parts.length - 1].push(l.replace(/\s+/g, ' ').trim()); }
   const blocks = parts.map(b => b.filter(Boolean)).filter(b => b.length);
   if (!blocks.length) no('deck.empty', 0, 'no slide has words');
   if (Buffer.byteLength(String(text)) > DECK.bytes) no('deck.too-long', 0, `${Buffer.byteLength(String(text))} bytes; a text holds at most ${DECK.bytes}`);
