@@ -978,6 +978,31 @@ impl Skill for Route {
                 walk(host, step);
                 return Progress::Going;
             }
+            // #9193: one who waits for nothing stands held in the mouth: come off the link and shut in by those who wait
+            // round its end. Each of them backs straight away from the end while it stands there, those behind first as
+            // the guard lets them, so their half circle opens; out to QUEUE, and nobody comes nearer than that.
+            let shut_in = gap < QUEUE + KEEP
+                && near.iter().any(|n| {
+                    n.velocity == Vec3::ZERO
+                        && len([n.position.x - leg.to.x, n.position.z - leg.to.z]) < KEEP
+                        && mark_of(host, n.id).is_none()
+                });
+            if shut_in {
+                (self.aside, self.apart_step) = (None, None);
+                let half = if gap < QUEUE { self.speed / 2 } else { 0 };
+                let o = [p.x - leg.to.x, p.z - leg.to.z];
+                let want = [o[0] * half / gap.max(1), o[1] * half / gap.max(1)];
+                let step = guard(
+                    [p.x, p.z],
+                    want,
+                    self.tick,
+                    &near,
+                    2 * self.room + SLACK,
+                    None,
+                );
+                walk(host, step);
+                return Progress::Going;
+            }
             if gap <= QUEUE || (gap <= MARK && behind) {
                 // A walker let into its own narrow place close by: it stands aside, square to the line between
                 // them, so it never stands in the mouth that walker goes to (#4215, N8).
