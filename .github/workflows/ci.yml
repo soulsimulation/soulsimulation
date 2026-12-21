@@ -10,8 +10,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: diagnosis, ref: a4f380045a2cea5d57685e8d2f440b6b2a865b0c, what: diag }
-          - { name: diagnosis-release, ref: a4f380045a2cea5d57685e8d2f440b6b2a865b0c, what: diagr }
+          - { name: diagnosis, ref: de7ac76c03bde6dea4a1b6eaacd48b0210270cfb, what: diag }
+          - { name: diagnosis-release, ref: de7ac76c03bde6dea4a1b6eaacd48b0210270cfb, what: diagr }
+          - { name: diagnosis-refuses, ref: de7ac76c03bde6dea4a1b6eaacd48b0210270cfb, what: diagr, refuses: "1" }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -54,6 +55,7 @@ jobs:
         run: cargo test -p worldd --locked --test edit_served -- --ignored ten_crews_that --nocapture
       - if: matrix.what == 'diagr'
         working-directory: v2
+        env: { T9234: "${{ matrix.refuses }}" }
         run: cargo test --release -p worldd --locked --test edit_served -- --ignored ten_crews_that --nocapture
       - if: matrix.what == 'clear'
         working-directory: v2
