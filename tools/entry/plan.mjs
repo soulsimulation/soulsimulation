@@ -6,7 +6,8 @@
 //   node tools/entry/plan.mjs --check         say whether those files are as this writes them; exit 1 if not
 //   node tools/entry/plan.mjs --bays <n> [--deck-mm <mm>] [--stair <bay>:<l|r> | --stair none] [--kind <ns:name>]
 //                                             print one row's entry
-//   Add --joined --kind <creator:name> to admit a build activity under a kind in your own namespace.
+//   Add --joined --kind <creator:name> to admit a build activity under a kind in your own namespace. The library's
+//   rows admit one always (#7767): Souls each join once and the world builds the row.
 //
 // A row of n bays has n + 1 frames: each bay's beams meet the frame before it at its front seats and the frame after it
 // at its back seats, so a frame between two bays is one place that both bays' beams join. Each bay has a low and a high
@@ -66,7 +67,8 @@ function buildChild(kinds) {
   return {kind, most: 1};
 }
 
-/** One row of deck bays as a plan entry. `stair` is `{bay, side}` or null. Joined rows use a creator's own namespace. */
+/** One row of deck bays as a plan entry. `stair` is `{bay, side}` or null. Joined rows use a creator's own namespace; a
+ *  row under one of the library's own kinds ([`ROWS`]) admits a build activity as they do. */
 export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, joined = false,
   kind = joined ? undefined : `mars:deck_row_${bays}`, kinds = libraryKinds()}) {
   if (!(Number.isSafeInteger(bays) && bays >= 1)) fail('bays is a whole number from 1');
@@ -91,13 +93,15 @@ export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, joine
   // The middle frame lies toward -z before its near neighbour stands. Each loose frame is
   // brought to its foot when called for, not laid among all the other frames at the start.
   // Brace bay 1 before the last frame arrives, freeing its holders for the next bay.
+  // A frame raised after the one behind it (-z) lies the other way, toward +z: the usual lay runs through that frame.
+  const raise = i => place(`frame_${i}`, frame, [0, 0, frameZ(i)], slots[`frame_${i - 1}`] ? {approach_mdeg: 180000} : {});
   if (bays === 2) {
-    for (const i of [2, 1]) place(`frame_${i}`, frame, [0, 0, frameZ(i)]);
+    for (const i of [2, 1]) raise(i);
   } else {
-    for (let i = 1; i <= bays + 1; i++) place(`frame_${i}`, frame, [0, 0, frameZ(i)]);
+    for (let i = 1; i <= bays + 1; i++) raise(i);
   }
   for (let b = 1; b <= bays; b++) {
-    if (bays === 2 && b === 2) place('frame_3', frame, [0, 0, frameZ(3)]);
+    if (bays === 2 && b === 2) raise(3);
     for (const [level, y] of [['low', low], ['high', deckMm]]) for (const side of ['l', 'r']) {
       place(`beam_${b}_${level}_${side}`, beam, [side === 'l' ? -BAY.side : BAY.side, y, mid(b)], {joins: [
         {to: `frame_${b}`, own: ends[-1], its: seat(frame, 'front', side, y)},
@@ -126,7 +130,7 @@ export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, joine
     motion: {how: 'fixed'}, loose: {ever: true}, text: {card}, card: {text: 'card'},
   };
   entry.looks = {shape: groundMarks(entry, kinds)};
-  if (joined) {
+  if (joined || ROWS.some(row => kind === `mars:deck_row_${row.bays}`)) {
     entry.children = {build: buildChild(kinds)};
     const [error] = [...validateEntry(entry), ...joinErrors(entry, kinds)];
     if (error) fail(`${error.path}: ${error.reason}`);

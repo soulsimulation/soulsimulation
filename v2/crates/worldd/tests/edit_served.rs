@@ -4159,6 +4159,8 @@ mod member_bay;
 mod member_frame;
 #[path = "edit_served/member_join.rs"]
 mod member_join;
+#[path = "edit_served/member_row.rs"]
+mod member_row;
 #[path = "edit_served/member_shade.rs"]
 mod member_shade;
 #[path = "edit_served/member_steps.rs"]

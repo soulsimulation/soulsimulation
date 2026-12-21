@@ -17,7 +17,8 @@
     "mars:rack_upright_12ft"
    ],
    "most": 1,
-   "at_mm": [0, 0, -1448]
+   "at_mm": [0, 0, -1448],
+   "approach_mdeg": 180000
   },
   "frame_3": {
    "admits": "thing",
@@ -25,7 +26,8 @@
     "mars:rack_upright_12ft"
    ],
    "most": 1,
-   "at_mm": [0, 0, 1448]
+   "at_mm": [0, 0, 1448],
+   "approach_mdeg": 180000
   },
   "frame_4": {
    "admits": "thing",
@@ -33,7 +35,8 @@
     "mars:rack_upright_12ft"
    ],
    "most": 1,
-   "at_mm": [0, 0, 4344]
+   "at_mm": [0, 0, 4344],
+   "approach_mdeg": 180000
   },
   "beam_1_low_l": {
    "admits": "thing",
@@ -721,6 +724,12 @@
      "tint": "line"
     }
    ]
+  }
+ },
+ "children": {
+  "build": {
+   "kind": "mars:carry_activity",
+   "most": 1
   }
  }
 }
