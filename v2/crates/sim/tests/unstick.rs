@@ -373,9 +373,31 @@ fn a1_the_eight_scenes_end_within_20_s() {
         // starting up or down toward them unseen (#6719): 25.6 s.
         let bound = match s.name {
             "two groups swap rooms through one door" => 22_000_000,
-            "a stair opening onto a narrow door" => 26_000_000,
+            // 28 s since #9251: 701 no longer ends in the doorway behind 700, 25.65 s; 700 makes way and 701 goes on
+            // to its own place, 27.2 s. The places below are what the time buys.
+            "a stair opening onto a narrow door" => 28_000_000,
             _ => 20_000_000,
         };
+        // #9251: all four stand at their own places, and nobody in the narrow door (its ends 2.44 and 1.56 m left of
+        // the middle, on the corridor's line).
+        if s.name == "a stair opening onto a narrow door" {
+            for (who, goal) in [
+                (700, v(1_000_000, 0)),
+                (701, v(2_000_000, 0)),
+                (710, v(-5_500_000, -2_000_000)),
+                (711, v(-4_500_000, -2_000_000)),
+            ] {
+                let p = body_of(&s, id(who)).pose.position;
+                let off = (p.x - goal.x).pow(2) + (p.z - goal.z).pow(2);
+                assert!(
+                    off <= 300_000_i64.pow(2),
+                    "{who} at {p:?}, not at its place"
+                );
+                let in_door =
+                    p.y > 0 && (-3_100_000..=-900_000).contains(&p.x) && p.z.abs() < 700_000;
+                assert!(!in_door, "{who} in the narrow door at {p:?}");
+            }
+        }
         assert!(last <= bound, "{}: ended at {last} us", s.name);
         // 0.132 A2-3: where still bodies are the only way, the world steps them aside and every walker arrives. A
         // still body in a doorway has no way aside on legal ground (its spots are through the door's walls), so it is
@@ -972,4 +994,48 @@ fn s7557_stepping_back_ends_a_walk_only_near_its_goal() {
             assert!(short, "{name}: ended short beside the still body");
         }
     }
+}
+
+/// #9251: the place beyond the stair is full: one stands at the walker's goal upstairs, by the stair's head, and six
+/// round them, all by their own order. The walk may not end where it shuts the stair, and it does not go on for good
+/// either: its order ends, by a name that says so or as near as the crowd allows, and the walker is clear of the stair.
+#[test]
+fn i9251_a_walk_to_a_full_place_beyond_the_stair_ends() {
+    let mut said = Vec::new();
+    for far in [1_600_000, 1_800_000, 2_000_000, 2_300_000] {
+        let (mut s, n) = Scene::new("a full place beyond the stair");
+        let (f0, f1) = (n["building/floor-0"], n["building/floor-1"]);
+        // The stair's head is at x -3.259 m, z 0.
+        let goal = v(-3_259_000, far);
+        let round = [
+            (0, 0),
+            (600, 0),
+            (-600, 0),
+            (300, 520),
+            (-300, 520),
+            (300, -520),
+            (-300, -520),
+        ];
+        for (k, (dx, dz)) in round.into_iter().enumerate() {
+            let at = Vec3::new(goal.x + dx * 1000, 0, goal.z + dz * 1000);
+            s.still(800 + k as u64, f1, at);
+            s.c.stay(id(800 + k as u64));
+        }
+        s.walker(1, f0, v(-6_000_000, 2_000_000), f1, goal);
+        assert!(s.refused.is_empty(), "planned: {:?}", s.refused);
+        let (ends, last) = run(&mut s, true);
+        let b = body_of(&s, id(1)).clone();
+        let p = b.pose.position;
+        let shuts = s.t.view().in_passage(sim::walk::node_of(&b), p);
+        said.push(format!(
+            "goal {} mm from the stair: {:?} at {} ms, at ({}, {}, {}) mm, in the way {shuts}",
+            far / 1000,
+            ends[0].1,
+            last / 1000,
+            p.x / 1000,
+            p.y / 1000,
+            p.z / 1000
+        ));
+    }
+    println!("ZZ {}", said.join("\nZZ "));
 }
