@@ -43,7 +43,14 @@
     "white_seat": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 460, -580], "stand": "white_stand"},
     "black_seat": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 460, 580], "stand": "black_stand"}
   },
-  "geometry": {"bounds_mm": [700, 940, 1600]},
+  "geometry": {"bounds_mm": [700, 2800, 1600],
+    "solids_mm": [
+      [0, 0, 350, 350, 0, 0, 940],
+      [0, -590, 220, 210, 0, 0, 940],
+      [0, 590, 220, 210, 0, 0, 940],
+      [-332, 300, 18, 18, 0, 940, 2200],
+      [-332, 300, 15, 500, 0, 2200, 2780]
+    ]},
   "forms": {
     "play_white": {
       "who": "anyone",
@@ -256,7 +263,13 @@
           "tint": "ebony",
           "role": "lid",
           "pivot": [300, 724, 0]
-        }
+        },
+        {"kind": "box", "at": [-332, 1460, 300], "size": [36, 1480, 36], "tint": "post"},
+        {"kind": "box", "at": [-332, 2490, 300], "size": [30, 580, 1000], "tint": "post"}
+      ],
+      "faces": [
+        {"shows": {"board": {"turn": {"field": "turn", "says": "board_turn", "while": {"field": "phase", "is": "playing"}}, "idle": "board_idle"}}, "at": [-315, 2490, 300], "width": 960, "height": 540, "lit": true, "yaw": 90000, "bg": "#f4f1e8", "ink": "#1d2a3a", "off": "#2a2f36"},
+        {"shows": {"board": {"turn": {"field": "turn", "says": "board_turn", "while": {"field": "phase", "is": "playing"}}, "idle": "board_idle"}}, "at": [-349, 2490, 300], "width": 960, "height": 540, "lit": true, "yaw": 270000, "bg": "#f4f1e8", "ink": "#1d2a3a", "off": "#2a2f36"}
       ],
       "palette": {
         "wood": "#5b3a22",
@@ -264,12 +277,15 @@
         "cream": "#e9dfc4",
         "chair": "#7d8f6a",
         "ivory": "#f4efe2",
-        "ebony": "#1f1b18"
+        "ebony": "#1f1b18",
+        "post": "#2e3034"
       },
       "tags": ["chess", "game", "table", "furniture"]
     }
   },
   "text": {
+    "board_turn": "{name}'s turn",
+    "board_idle": "No game on",
     "card": "A chess table for two: sit as white or black, move in turn, or resign.",
     "game": "game",
     "chess": "chess",

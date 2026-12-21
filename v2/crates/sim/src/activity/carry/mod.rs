@@ -3030,6 +3030,90 @@ impl Carry {
         ))
     }
 
+    /// #9123: hands the carry over to floor `to`, the one every one of its carriers now stands on: its working frame
+    /// moves there in one transform of all it keeps in that frame (its track, where it was last stopped, its way, the
+    /// outlines it began in, a set-down's place aside), so nothing of it moves in the world: every pose is the same
+    /// place said in `to`'s frame. What is kept from its carriers (its span, its sides' places, where the node is
+    /// held off them) is no frame's and stays. From then on its steps, its fixed geometry and its set-down are
+    /// `to`'s. Not while the node is on a lift's or a set-down's track or a step of it is not yet written
+    /// (`carry-on-track`): the caller hands over at a later tick. All or nothing.
+    pub fn move_onto(&mut self, tree: &Tree, to: Id) -> R<()> {
+        if to == self.ground {
+            return Ok(());
+        }
+        if self.hoist.is_some() || self.staged.is_some() {
+            return refuse("carry-on-track", replica::world_model::show(self.activity));
+        }
+        let handle = |id: Id| {
+            tree.handle(id).ok_or(Refusal {
+                name: "node-unknown",
+                detail: replica::world_model::show(id),
+            })
+        };
+        // Through the node that holds both: up from the old floor, then down onto the new.
+        let mut root = self.ground;
+        while let Some(up) = tree.node(handle(root)?).and_then(|n| n.parent()) {
+            root = up;
+        }
+        let said = |e: String| Refusal {
+            name: "carry-pose",
+            detail: e,
+        };
+        let up = xform_to(tree, handle(self.ground)?, handle(root)?).map_err(said)?;
+        let down = xform_to(tree, handle(to)?, handle(root)?).map_err(said)?;
+        let mv = |p: Vec3, q: Quat| -> R<(Vec3, Quat)> {
+            back_onto(
+                &down,
+                up.point(p).map_err(said)?,
+                up.rot.then(q).map_err(pose_refusal)?,
+            )
+        };
+        let level = self.track.last().map_or(0, |t| t.1.y);
+        let plan = |p: Xz| -> R<Xz> {
+            let at = mv(Vec3::new(p[0], level, p[1]), Quat::IDENTITY)?.0;
+            Ok([at.x, at.z])
+        };
+        let track = self
+            .track
+            .iter()
+            .map(|&(t, p, q)| mv(p, q).map(|(p, q)| (t, p, q)))
+            .collect::<R<Vec<_>>>()?;
+        let stopped = self
+            .stopped
+            .map(|((p, q), h)| mv(p, q).map(|at| (at, h)))
+            .transpose()?;
+        let way = self
+            .way
+            .iter()
+            .map(|&(f, k)| Ok((plan(f)?, plan(k)?)))
+            .collect::<R<Vec<_>>>()?;
+        let began_in = self
+            .began_in
+            .as_ref()
+            .map(|quads| {
+                quads
+                    .iter()
+                    .map(|q| Ok([plan(q[0])?, plan(q[1])?, plan(q[2])?, plan(q[3])?]))
+                    .collect::<R<Vec<Quad>>>()
+            })
+            .transpose()?;
+        // A place aside is a step from the node, not a point: turned, never shifted.
+        let aside = self
+            .aside
+            .map(|a| -> R<Xz> {
+                let (o, to) = (plan([0, 0])?, plan(a)?);
+                Ok([to[0] - o[0], to[1] - o[1]])
+            })
+            .transpose()?;
+        self.track = track;
+        self.stopped = stopped;
+        self.way = way;
+        self.began_in = began_in;
+        self.aside = aside;
+        self.ground = to;
+        Ok(())
+    }
+
     /// Keeps the floor this carry works on on its node now ([`F_FLOOR`]), for a carry that begins with nothing else
     /// to write (a take with no track of its own): every other carry says it with its first write.
     pub fn keep_floor(&mut self, tree: &mut Tree, at: Micros) -> R<()> {

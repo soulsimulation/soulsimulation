@@ -24,10 +24,11 @@ use crate::commit::write_guarded;
 
 const PLACE: &str =
     "souls:place@12200000000000000000000000000000000000000000000000000000000000000001";
-const HOLD: &str = "test:hold@12200000000000000000000000000000000000000000000000000000000000000003";
+pub(super) const HOLD: &str =
+    "test:hold@12200000000000000000000000000000000000000000000000000000000000000003";
 /// A body, and a floor a part holds (racks T9), for the deck's checks.
 pub(super) const WALKER: &str =
-    "test:walker@12200000000000000000000000000000000000000000000000000000000000000002";
+    "souls:body@12200000000000000000000000000000000000000000000000000000000000000002";
 pub(super) const FLOOR: &str =
     "eden:floor@12200000000000000000000000000000000000000000000000000000000000000004";
 const JOINT: &str = "mars:joint";
@@ -396,6 +397,21 @@ impl World {
     /// Commits `changes` through the rule (`write_guarded`); a refusal changes nothing.
     pub(super) fn write(&mut self, node: Id, changes: Vec<Change>) -> Result<(), (String, String)> {
         self.write_all(vec![(node, changes)])
+    }
+
+    /// [`World::write`], in an entry for `audience` (#8774: a body not everyone may see).
+    pub(super) fn write_for(
+        &mut self,
+        node: Id,
+        audience: Audience,
+        changes: Vec<Change>,
+    ) -> Result<(), (String, String)> {
+        let mut e = effect(self.live.version(), node, changes);
+        e.envelope.audience = audience;
+        match write_guarded(&mut self.live, &[e], &self.s.structure) {
+            Ok(_) => Ok(()),
+            Err(r) => Err((r.name.to_owned(), r.detail)),
+        }
     }
 
     /// Commits each node's changes, written by that node, as one part through the rule.
