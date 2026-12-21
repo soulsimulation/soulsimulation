@@ -274,10 +274,12 @@ pub fn start(
         thread::Builder::new()
             .name(format!("checker-{i}"))
             .spawn(move || {
-                while let Some(w) = turns.next() {
-                    let copy = match w.act.recheck {
-                        Some(v) => publisher.wait_for(v, super::RECHECK_WAIT),
-                        None => publisher.latest(),
+                while let Some(mut w) = turns.next() {
+                    // #8822: a copy the clock pinned is read as the plain pool reads it.
+                    let copy = match (w.act.pinned.take(), w.act.recheck) {
+                        (Some(super::Pinned(copy)), _) => copy,
+                        (None, Some(v)) => publisher.wait_for(v, super::RECHECK_WAIT),
+                        (None, None) => publisher.latest(),
                     };
                     turns.serve(w, &*copy, &rules);
                 }
