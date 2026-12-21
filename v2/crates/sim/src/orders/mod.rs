@@ -6,10 +6,12 @@
 //!   the body carrying K13b's [`ORDER`] event (`{1: intent, 2: verb, 3: target node, 4: [0, 0, 0], 5: expiry}`) with
 //!   the intent itself as field 6, so the log alone hands it back after a restart ([`Orders::resume`]). It is for
 //!   everyone, but where its target may not be named ([`Where::thing_named`]: a closed container or a thing in one)
-//!   it is for the ordering body alone (#9055); the world's log keeps it whole either way.
+//!   it is for the ordering body alone (#9055); the world's log keeps it whole either way. So is every entry the order
+//!   writes once its target may not be named, its end among them, whenever that is found (#9076).
 //! - **Ends, each a named effect** (K13b's [`ORDER_ENDED`]): [`EXPIRED`] at its expiry, [`CANCELLED`] by a
 //!   `souls:cancel` naming its sequence, [`REPLACED`] by an intent whose field 10 names it, [`TARGET_GONE`] when the
-//!   leader or the slot is gone, and [`DISPLACED`] when another claim took what it held (B2's cancel rules: a body
+//!   leader or the slot is gone (a queue's thing carried into a closed container its Soul does not see into is gone
+//!   for it, #9076), and [`DISPLACED`] when another claim took what it held (B2's cancel rules: a body
 //!   that walks away has left its queue). A queue's head that took its slot ends [`DONE`].
 //! - **Every input it produces is logged** as an entry on the body whose cause is the order's intent and whose actor
 //!   is the order's Soul: each controller input of its skill when it changes ([`INPUT`]), the stance a hold sets, and
@@ -205,6 +207,22 @@ pub trait Where: Ground {
     fn thing_named(&self, _thing: Id) -> bool {
         true
     }
+    /// Whether `thing` is in a closed container whose audience leaves out the Soul of `body` (#9076): for that body, a
+    /// thing that is not there. A queue's thing carried in while the queue is open ends it [`TARGET_GONE`], as a thing
+    /// taken away does; a queue whose Soul sees in goes on, its entries its body's own. By default, whenever it may not
+    /// be named: closed, on a doubt.
+    fn kept_from(&self, thing: Id, _body: Id) -> bool {
+        !self.thing_named(thing)
+    }
+}
+
+/// Who an order's entry is for: everyone, or its body alone where it is private (#9055, #9076).
+fn audience(o: &Order, private: bool) -> Audience {
+    if private {
+        Audience::Of(o.body)
+    } else {
+        Audience::Everyone
+    }
 }
 
 /// A queue's head taking its slot by the act its order names: the world commits it (B3).
@@ -228,6 +246,18 @@ struct Open {
     /// A follow the world has paused while it walks the body after its leader by a planned walk (#7183): no skill
     /// runs and no driver holds the legs; its record stays open until the world takes it up again or ends it.
     paused: bool,
+    /// #9076: its target may not be named ([`Where::thing_named`]) since it began or since a tick found it so: every
+    /// entry it writes from then on, its end among them, is its body's own, as its record is (#9055). It stays so.
+    private: bool,
+}
+
+/// What an order names as its target: the leader of a follow, the thing a queue is for, the body itself for a hold.
+fn target(o: &Order) -> Id {
+    match &o.what {
+        What::Hold { .. } => o.body,
+        What::Follow { leader, .. } => *leader,
+        What::Queue { slot, .. } => *slot,
+    }
 }
 
 struct Line {
@@ -601,8 +631,13 @@ impl Orders {
         self.entry(o, at, ev);
     }
 
+    /// [`Orders::entry_for`], for everyone, or for `o`'s body alone while it is open and private (#9076).
     fn entry(&mut self, o: &Order, at: Micros, ev: Event) {
-        self.entry_for(o, at, ev, Audience::Everyone);
+        let private = self
+            .open
+            .get(&o.body)
+            .is_some_and(|x| x.order.intent == o.intent && x.private);
+        self.entry_for(o, at, ev, audience(o, private));
     }
 
     /// [`Orders::entry`], for `audience`.
@@ -760,12 +795,9 @@ impl Orders {
             What::Queue { .. } => Box::new(Queue { until }),
         };
         let driver = c.claim(body, &skill.shape())?;
+        let to = target(&order);
+        let private = to != body && !w.thing_named(to);
         if record {
-            let to = match &order.what {
-                What::Hold { .. } => body,
-                What::Follow { leader, .. } => *leader,
-                What::Queue { slot, .. } => *slot,
-            };
             let mut ev = restart::Order {
                 intent: order.intent,
                 body,
@@ -787,12 +819,7 @@ impl Orders {
             // #9055: its 3 and its intent (6) name the target, so where that may not be named (a closed container or a
             // thing in one) the record is the ordering body's own, as an act's words are. The world keeps it whole: a
             // restart reads its own log whatever an entry's audience.
-            let audience = if to == body || w.thing_named(to) {
-                Audience::Everyone
-            } else {
-                Audience::Of(body)
-            };
-            self.entry_for(&order, now, ev, audience);
+            self.entry_for(&order, now, ev, audience(&order, private));
         }
         // The claim cancelled any order this body held before (B2): it ends now, displaced.
         self.sweep(c, w, now);
@@ -840,6 +867,7 @@ impl Orders {
                 waits: None,
                 told: std::collections::BTreeSet::new(),
                 paused: false,
+                private,
             },
         );
         Ok(())
@@ -922,7 +950,7 @@ impl Orders {
             }
         }
         let ev = restart::ended(o.order.intent, reason);
-        self.entry(&o.order, now, ev);
+        self.entry_for(&o.order, now, ev, audience(&o.order, o.private));
     }
 
     /// Ends each order whose driver no longer holds its claim: another claim took it (B2).
@@ -976,6 +1004,11 @@ impl Orders {
         w: &dyn Where,
         now: Micros,
     ) -> (Vec<Take>, crate::host::Staged) {
+        // #9076: an order whose target may no longer be named writes its body's own entries from here on.
+        for o in self.open.values_mut() {
+            let to = target(&o.order);
+            o.private |= to != o.order.body && !w.thing_named(to);
+        }
         self.sweep(c, w, now);
         let due: Vec<(Id, &'static str)> = self
             .open
@@ -984,7 +1017,10 @@ impl Orders {
                 let gone = match &o.order.what {
                     What::Hold { .. } => false,
                     What::Follow { leader, .. } => c.body(*leader).is_none(),
-                    What::Queue { slot, .. } => w.slot(*slot).is_none(),
+                    // #9076: a thing that may no longer be named, kept from this body's Soul, is gone for it.
+                    What::Queue { slot, .. } => {
+                        w.slot(*slot).is_none() || (!w.thing_named(*slot) && w.kept_from(*slot, *b))
+                    }
                 };
                 // A body on another floor than its line's has no way to it on this one (B7c): ended by name.
                 let elsewhere = match &o.order.what {
