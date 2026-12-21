@@ -878,7 +878,13 @@ impl Engine {
             // or a minute on where its reason names nothing.
             if let Some(asm) = self.asm.as_mut() {
                 let joins = members.iter().map(|m| m.intent).collect();
-                let body_at = |id| c.body(id).map(|m| m.pose.position);
+                // #9230: a holder released since the place was passed over for it counts as moved.
+                let released = std::mem::take(&mut self.holds_released);
+                let body_at = |id| {
+                    c.body(id)
+                        .filter(|_| !released.contains(&id))
+                        .map(|m| m.pose.position)
+                };
                 asm.retry_skipped(&tree, plan, &joins, &body_at, now);
             }
             let work = match child {
@@ -4130,7 +4136,7 @@ impl Engine {
             };
             let goes = leaving(self, tree, &from);
             // Somebody else who stays holds it already. A leave goes through by itself. A holder in the way lets go
-            // now, as a holder no longer needed does, and steps clear of the build's work under its own join.
+            // now, as a holder no longer needed does.
             if crew
                 .iter()
                 .any(|m| m.body != from.body && holder(m.body) && !leaving(self, tree, m))
@@ -4152,18 +4158,9 @@ impl Engine {
                         self.collect(None);
                         *tree = tr;
                         self.holds_asked.remove(&a);
-                        let c = &b.runner.controller;
-                        let ground = c.body(from.body).map(|m| m.pose.frame.node);
-                        if let Some(ground) = ground
-                            && let Some(ways) = self.work_ways(tree, plan, ground)
-                            && let Some((to, face)) =
-                                step_clear_to(c, &b.town, from.body, ground, &ways)
-                            && !todo.iter().any(|t| t.1 == from.body)
-                        {
-                            todo.push((parent, from.body, from.soul, ground, to, face));
-                            joins.insert((parent, from.body), from.intent);
-                            assigned.insert(from.body);
-                        }
+                        // It holds nothing now and is an idle member: the place passed over for it is tried again
+                        // at once, and the build walks an idle member out of a part's way as it always does.
+                        self.holds_released.insert(from.body);
                     } else {
                         self.activities.stream.truncate(start);
                         self.activities.next = tree.next();
@@ -4727,9 +4724,13 @@ impl Engine {
                     node,
                     at,
                 }) if *join == m.intent => {
+                    self.held_over.remove(&crew);
                     given_up = Some((*at, off_place(*body, *node, *at)));
                 }
-                _ => {}
+                _ => {
+                    // #9230: the wait is no longer a held-up walk of this join: its mark does not outlive it.
+                    self.held_over.remove(&crew);
+                }
             }
             if given_up.is_none()
                 && let Some(&(goal, _, since)) = self.led_stalls.get(&crew)
@@ -4740,6 +4741,7 @@ impl Engine {
         } else {
             self.led_stalls.remove(&crew);
             self.led_near.remove(&crew);
+            self.held_over.remove(&crew);
         }
         // Who stood nearest the part's way as the walk was given up, of those that are no members of the build: no
         // cause is claimed, the place is tried again once that body has moved.

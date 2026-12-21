@@ -876,6 +876,9 @@ pub struct Engine {
     holds_asked: BTreeMap<Id, (Id, Micros, bool)>,
     /// #9230: the carry crews whose put is refused for a member that only holds, each with that member and since when.
     holders_in_way: BTreeMap<Id, (Id, Micros)>,
+    /// #9230: the bodies released from a hold that changed hands since the build's last pass: a place passed over
+    /// for one of them is tried again ([`Engine::hand_overs`]).
+    holds_released: BTreeSet<Id>,
     /// #9201: each crew of a joined build whose leader walks its lifted part to a place: the place, how near the
     /// leader has come to it, and since when it has come no nearer ([`steps::LED_SAID`], [`steps::LED_GIVEN_UP`]).
     led_stalls: BTreeMap<Id, (Vec3, i64, Micros)>,
@@ -3500,6 +3503,7 @@ impl Engine {
             holders_wanted: BTreeMap::new(),
             holds_asked: BTreeMap::new(),
             holders_in_way: BTreeMap::new(),
+            holds_released: BTreeSet::new(),
             led_stalls: BTreeMap::new(),
             led_near: BTreeMap::new(),
             lift_holds: BTreeMap::new(),
@@ -12245,6 +12249,7 @@ impl Engine {
         self.aside_told.retain(|a, _| carries.contains_key(a));
         let mut told_now = Vec::new();
         let mut held_by = Vec::new();
+        let mut going = Vec::new();
         for (a, led) in &self.led {
             let Some(carry) = self
                 .carries
@@ -12270,7 +12275,12 @@ impl Engine {
                 (None, None) if !walking => continue,
                 (None, None) => match self.off(c, tree, *a, Some(led.front)) {
                     Some(o) if o.over > HELD_UP.max(led.from + HELD_SLACK) => Some(o),
-                    _ => continue,
+                    _ => {
+                        // #9230: its leader walks again and is not held: who held it before is forgotten, so the
+                        // same body in its way later has its 10 s anew.
+                        going.push(*a);
+                        continue;
+                    }
                 },
             };
             let (Ok(l), Ok(Some((f, b)))) =
@@ -12383,7 +12393,9 @@ impl Engine {
             }
         }
         let carries = &self.carries;
-        self.held_by.retain(|a, _| carries.contains_key(a));
+        self.held_by
+            .retain(|a, _| carries.contains_key(a) && !going.contains(a));
+        self.held_over.retain(|a| carries.contains_key(a));
         out
     }
 
