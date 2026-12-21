@@ -1531,9 +1531,10 @@ fn building(
 }
 
 /// #9202, on a build that is no rack: a rail lies 4 m from its place with a row of posts between, too close for the
-/// rail and wide enough for its carriers, so each time it is taken up the world soon sets it down. From the second
-/// time on the build says why within ten seconds, naming a post, with its other rail in. Once the posts are gone it is
-/// finished with the joins it had.
+/// rail and wide enough for its carriers, so it never comes to its place. The build says why, naming a post, before the
+/// rail is taken up again (#6034: no way for it is found), or, where that is not known ahead, within ten seconds of the
+/// world setting it down the second time; its other rail is in. Once the posts are gone it is finished with the joins it
+/// had.
 #[test]
 fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
     let file = "carpentry/shade_site.json";
@@ -1616,7 +1617,12 @@ fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
     };
     let said = || -> Vec<(i64, Wait)> {
         let all = waits_since(w, 0, parent).into_iter();
-        all.filter(|(_, s)| s.name == "souls:carry-blocked")
+        let whys = [
+            "souls:carry-blocked",
+            "carry-load-blocked",
+            "carry-unproven",
+        ];
+        all.filter(|(_, s)| whys.contains(&s.name.as_str()))
             .collect()
     };
     let from = world_tick(w);
@@ -1635,11 +1641,8 @@ fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
     until("the cause is said", 180, &|| !said().is_empty());
     let (fell, (at, why)) = (fallen(), said().remove(0));
     eprintln!("set down at {fell:?}; at {at}: {why:?}");
-    let second = *fell.get(1).expect("not said before the second time");
-    assert!(
-        (second..=second + 10_000_000).contains(&at),
-        "{at} for {fell:?}"
-    );
+    let second = fell.get(1).copied().unwrap_or(at);
+    assert!(at <= second + 10_000_000, "{at} for {fell:?}");
     assert_eq!(why.tested, Some(0), "{why:?}");
     assert!(why.thing.is_some_and(|t| posts.contains(&t)), "{why:?}");
     // Either rail fits either place: the one within the posts goes in, and its place is not the one named.
