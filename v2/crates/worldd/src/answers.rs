@@ -8821,6 +8821,11 @@ impl Clock {
         let mut acts = Vec::new();
         if let Some(e) = self.engine.as_mut() {
             for (ask, way) in std::mem::take(&mut self.ways_back) {
+                // #7793: a take-apart crew's own way, no lift's.
+                if ask.back_to.is_some() {
+                    e.lay_way_back(&ask, way);
+                    continue;
+                }
                 if !self.open.contains_key(&ask.intent) {
                     e.way_late(ask.intent);
                     continue;
@@ -8839,6 +8844,9 @@ impl Clock {
         }
         // The way thread ended: every lift still waiting for a way is refused by name, and none waits again.
         if std::mem::take(&mut self.ways_gone) {
+            if let Some(e) = self.engine.as_mut() {
+                e.lay_ways_gone();
+            }
             let waiting = self
                 .engine
                 .as_ref()
@@ -8920,6 +8928,11 @@ impl Clock {
                 Err(t) => self.end(a.id, |c| c.told(actor, sequence, a.body, &t)),
             }
         }
+        // A leave first kept this tick is said to be in progress at once: accepted, and answered when it goes through.
+        let kept = self.engine.as_mut().map(Engine::leaves_first_kept);
+        for id in kept.unwrap_or_default() {
+            self.leave_goes_on(id, now);
+        }
         // The ways the lifts asked for go to the way thread, each outstanding until it comes back, so lockstep waits
         // for it before the next tick as for every check.
         let asked = self
@@ -8929,12 +8942,17 @@ impl Clock {
             .unwrap_or_default();
         for ask in asked {
             let id = ask.intent;
+            let crews = ask.back_to.is_some();
             if self.ways.as_ref().is_some_and(|tx| tx.send(ask).is_ok()) {
                 self.outstanding += 1;
                 self.ways_out += 1;
                 continue;
             }
             if let Some(e) = self.engine.as_mut() {
+                if crews {
+                    e.lay_ways_gone();
+                    continue;
+                }
                 e.way_late(id);
             }
             if let Some(o) = self.open.get(&id) {
@@ -9364,6 +9382,20 @@ impl Clock {
         self.deadlines.close(body, id);
         self.deadlines.open(body, id, due);
         self.note_with(id, ACT_DEADLINE, None, Some(due), now);
+    }
+
+    /// Kept leave `id` goes on (#7793): its asker is told so, with this act's own deadline from now, by which it is told
+    /// again ([`progress`]).
+    fn leave_goes_on(&mut self, id: Id, now: Micros) {
+        let Some(o) = self.open.get(&id) else {
+            return;
+        };
+        let (body, left) = (o.body, self.deadline);
+        let answer = (id, o.waiters.clone(), o.actor, o.sequence, left, None);
+        self.progress.retain(|p| p.0 != id);
+        self.progress.push(answer);
+        self.deadlines.close(body, id);
+        self.deadlines.open(body, id, now + left);
     }
 
     /// A form's run ended: an entry naming how (and for a walk that stalled, what blocked it: C21), then its intent's
@@ -10711,13 +10743,15 @@ impl Clock {
             };
             let (actor, sequence, body) = (o.actor, o.sequence, o.body);
             // A leave kept waiting for its safe moment (the fifth order) is answered when it goes through, never by
-            // the act's deadline. Its deadline is dropped here, not set again: every held act runs again when what it
-            // waits for ends (`Engine::unhold`) or each tick (`Engine::reruns`), and is answered then.
+            // the act's deadline: every held act runs again when what it waits for ends (`Engine::unhold`) or each tick
+            // (`Engine::reruns`), and is answered then. Its asker is told again that it is in progress, or the gateway
+            // takes a world that says nothing for one that has stopped and ends it `act.timed-out` (#7793).
             if self
                 .engine
                 .as_ref()
                 .is_some_and(|e| e.member_leave_pending(self.replica.tree(), id))
             {
+                self.leave_goes_on(id, now);
                 continue;
             }
             // A lift still waiting for its way (0.135 R2) is refused by name; the way, when it comes, is dropped.
