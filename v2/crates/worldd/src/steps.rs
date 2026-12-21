@@ -2015,14 +2015,15 @@ impl Engine {
             }
         }
         let (reach, order, work) = best;
-        if reach == Reach::Shut {
-            let (_, places) = work?;
-            let shut = free.iter().zip(&places).find_map(|(m, (node, at, _))| {
+        if reach == Reach::Shut
+            && let Ok((_, places)) = &work
+            && let Some(u) = free.iter().zip(places).find_map(|(m, (node, at, _))| {
                 marks
                     .iter()
                     .find(|u| (u.join, u.node, u.at) == (m.intent, *node, *at) && !u.again)
-            });
-            return Err(shut.map_or_else(stale, |u| off_place(u.body, u.node, u.at, u.by)));
+            })
+        {
+            return Err(off_place(u.body, u.node, u.at, u.by));
         }
         *free = order;
         work
