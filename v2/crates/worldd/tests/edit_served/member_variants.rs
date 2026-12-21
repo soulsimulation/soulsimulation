@@ -622,6 +622,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 // The tick before this one is whole: its bodies, its loads and the hands said on them.
                 for c in carriers.keys() {
                     for (phase, k, said) in out_of_arm(copy.tree(), *c, &bodies, &feet) {
+                        println!("PROBE {name}: {read_at} {} {phase} soul {k} {} {said}", read_at - row.from, crews.get(c).map_or("a carry", String::as_str));
                         let at = beyond.entry(phase).or_insert_with(|| {
                             let of = crews.get(c).map_or("a carry", String::as_str);
                             (
