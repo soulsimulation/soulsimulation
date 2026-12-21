@@ -369,7 +369,14 @@ export class CreatorKinds {
   /** The layer's id of a node: its own origin when the world's scene draws it, else the one this class gives it. */
   /** #9130: what a kind's entry says of faces that follow (its text fields, its following faces), by the kind a node names. */
   private followOf(kind: string): FollowKind | undefined {
-    return (this.defs.get(kind) ?? this.shapes.get(kind) ?? this.defs.get(plain(kind)) ?? this.shapes.get(plain(kind)))?.follow;
+    const d = this.defs.get(kind) ?? this.shapes.get(kind) ?? this.defs.get(plain(kind)) ?? this.shapes.get(plain(kind));
+    return d ? d.follow : this.looked.get(plain(kind));
+  }
+  /** #9130: the same of the content kinds the world's own scene draws (no definition of theirs reaches `apply`), from
+   *  the build's looks file: whole entries by kind name. */
+  private readonly looked = new Map<string, FollowKind>();
+  addFollows(entries: Record<string, unknown>): void {
+    for (const [kind, e] of Object.entries(entries)) { const f = e && typeof e === 'object' ? followKind(e as Record<string, unknown>) : undefined; if (f) this.looked.set(kind, f); }
   }
   private entityOf(id: string): string { const n = this.nodes.get(id); return n?.origin && layerDraws(n) ? n.origin : entityId(id); }
 

@@ -477,17 +477,27 @@ test('#9130: a face that follows a thing draws that thing\'s words as the stream
   assert.deepEqual(read(set('w.3', 'television@1', { texts: { 29: 'Soup at noon' } })), { words: 'Soup at noon', why: 'display.unlinked' });
   // a viewer the source is hidden from is sent no link: the world holds no own words while it follows, so the face is off
   assert.deepEqual(read(set('w.3', 'television@1')), { words: undefined, why: 'display.unlinked' });
-  // the source is not in this stream (put away in a closed container, or removed): off, whatever its own words were
-  assert.deepEqual(read(set('w.3', 'television@1', { ...to('w.9'), texts: { 29: 'old words' } })), { words: undefined, why: 'display.source-not-seen' });
+  // the source is not in this stream (put away in a closed container, or removed): off
+  assert.deepEqual(read(set('w.3', 'television@1', to('w.9'))), { words: undefined, why: 'display.source-not-seen' });
   nodes.set('w.8', { ...talk({ 34: words }), id: 'w.8', gone: true });
   assert.equal(read(set('w.3', 'television@1', to('w.8'))).why, 'display.source-not-seen');
-  // one hop only: a display that follows a following display shows nothing, and no loop is walked
-  assert.deepEqual(read(set('w.4', 'television@1', to('w.2'))), { words: undefined, why: 'display.source-follows', source: 'w.2' });
-  put(set('w.5', 'television@1', to('w.6'))); put(set('w.6', 'television@1', to('w.5')));
-  assert.equal(read(nodes.get('w.5')!).why, 'display.source-follows');
-  // a display that follows nothing is a source for one hop: its own words
-  put(set('w.7', 'television@1', { texts: { 29: 'Soup at noon' } }));
+  // the stream lists a link at both ends: the talk holds its followers' links, and the television is still read from it
+  const both = (...ids: string[]) => ({ links: ids.map((id) => ['eden:follows', id]) as [string, string][] });
+  put({ ...talk({ 34: words }), ...both('w.2', 'w.4') });
+  assert.deepEqual(read(nodes.get('w.2')!), { words, why: 'shown', source: 'w.1' });
+  // one hop only: a display (w.4) that follows a following display (w.2) shows nothing; w.2 still shows the talk
+  put(set('w.2', 'television@1', both('w.1', 'w.4')));
+  assert.deepEqual(read(put(set('w.4', 'television@1', to('w.2')))), { words: undefined, why: 'display.source-follows', source: 'w.2' });
+  assert.deepEqual(read(nodes.get('w.2')!), { words, why: 'shown', source: 'w.1' });
+  // a loop: nothing anywhere
+  put(set('w.5', 'television@1', both('w.6', 'w.6'))); put(set('w.6', 'television@1', both('w.5', 'w.5')));
+  assert.equal(read(nodes.get('w.5')!).words, undefined);
+  // a display with words of its own is a source for one hop, and draws its own though a link is at it
+  put(set('w.7', 'television@1', { ...to('w.4'), texts: { 29: 'Soup at noon' } }));
+  assert.deepEqual(read(nodes.get('w.7')!), { words: 'Soup at noon', why: 'display.own' });
   assert.deepEqual(read(set('w.4', 'television@1', to('w.7'))), { words: 'Soup at noon', why: 'shown', source: 'w.7' });
+  // two linked things with words and none of its own: it cannot tell which it follows, and shows neither
+  assert.equal(read(set('w.4', 'television@1', both('w.7', 'w.1'))).why, 'display.link-unclear');
   // the source has no text field of that name for everyone: nothing is read from it
   assert.equal(read(set('w.4', 'television@1', to('w.1')), { ...tv, looks: { shape: { ...tv.looks.shape, faces: [{ ...tv.looks.shape.faces[0], shows: { link: 'follows', field: 'phase' } }] } } }).why, 'display.no-such-field');
   const hidden = { ...lecture, state: { ...lecture.state, slide: { ...lecture.state.slide, audience: { rule: 'linked', link: 'speaker' } } } };
@@ -495,4 +505,13 @@ test('#9130: a face that follows a thing draws that thing\'s words as the stream
   // an empty source and the words unknown yet (their text file has not come): off, and what is drawn stays
   put(talk()); assert.equal(read(nodes.get('w.2')!).why, 'display.source-empty');
   put(talk({ 34: null })); assert.equal(read(nodes.get('w.2')!).words, null);
+
+  // things the world's own scene draws send no definition here: their kinds' facts come from the build's looks file,
+  // and the words go to the entity the layer drew (the node's origin)
+  const heard2 = new Map<string, string | null | undefined>();
+  const k2 = new CreatorKinds(undefined, undefined, (e, f, w) => heard2.set(`${e} ${f}`, w));
+  k2.addFollows({ 'eden:screen_lecture': lecture, 'eden:television': tv });
+  k2.apply([root, { ...talk({ 34: words }), origin: 'e_0000a001', ...both('w.2') }, { ...set('w.2', 'television@1220bb', to('w.1')), origin: 'e_0000a002' }] as Parameters<typeof k2.apply>[0], []);
+  k2.next(layer, seq++);
+  assert.equal(heard2.get('e_0000a002 follows.slide'), words);
 });

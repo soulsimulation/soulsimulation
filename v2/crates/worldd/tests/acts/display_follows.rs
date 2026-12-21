@@ -22,17 +22,17 @@ const TELEVISION: &str = "eden:television";
 const LECTURE_SLIDE: u64 = 34;
 const TELEVISION_SLIDE: u64 = 29;
 fn lecture() -> Id {
-    id(30)
+    id(120)
 }
 fn television() -> Id {
-    id(31)
+    id(121)
 }
 /// The speaker's role link and the television's `follows` link.
 fn speaker_link() -> Id {
-    id(32)
+    id(122)
 }
 fn follows_link() -> Id {
-    id(33)
+    id(123)
 }
 fn pinned(kind: &str) -> String {
     full(kind, if kind == LECTURE { 0x5a } else { 0x5b })
@@ -152,7 +152,7 @@ fn bodies_with(furniture: &Part) -> Result<Bodies, replica::effects::Refusal> {
     base.tree.apply(&header, &part)?;
     base.doors.header = header;
     base.doors.next = base.tree.next();
-    let mut town = Town::new(base.tree, ground, base.doors).expect("the same town with the hall's things");
+    let town = Town::new(base.tree, ground, base.doors).expect("the same town with the hall's things");
     let planner = town.copy().expect("independent planner town");
     let frame = Frame {
         node: ground,
