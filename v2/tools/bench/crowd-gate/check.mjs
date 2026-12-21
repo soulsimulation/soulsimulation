@@ -15,7 +15,8 @@
 // deterministic, so the same commit gives the same figures to the last digit and needs no margin; but a change to the
 // engine that does no harm still sends every body another way, which is what another seed does. So a figure's limit is
 // what the worst seeds of all those recorded give together, as many as a night runs: a night over it is worse than
-// any choice of seeds could make the recorded commit.
+// any choice of seeds could make the recorded commit. It is never under the bar itself: a stall of 6 s where the bar is
+// 45 is no fault though main's longest was 5, and a bar main meets fails the leg only once it is missed.
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -42,7 +43,8 @@ export function record(reports, commit) {
       bars[b.bar] = { main, limit: main.map((_, i) => {
         const worst = each.map((e) => e.figures[b.bar - 1][i]).sort((x, y) => y - x).slice(0, s.seeds);
         const sum = worst.reduce((x, y) => x + y, 0), how = OVER_SEEDS[b.bar];
-        return round(how === 'sum' ? sum : how === 'mean' ? sum / worst.length : worst[0]);
+        const bar = Number(b.limit.split(' / ')[i]) || 0; // bar 8's is a word: no digest may differ
+        return Math.max(bar, round(how === 'sum' ? sum : how === 'mean' ? sum / worst.length : worst[0]));
       }) };
     }
     scenes[s.scene] = { seeds: s.seeds, recorded: each.length, bars };

@@ -112,7 +112,7 @@ the run's artifact `crowd-gate-<run>`. The leg does not fail for a bar that main
 It fails when the run did not finish, a scene or a bar is missing, the world had a fault, or a figure is over its limit in
 `v2/tools/bench/crowd-gate/limits.json` (`check.mjs`). A limit is what the three worst of many recorded seeds
 give together on one commit of main: the run is deterministic, but any change to the walk sends every body another way,
-as another seed does.
+as another seed does. It is never under the bar itself, so a bar main meets fails the leg only when it is missed.
 A change that makes a figure better records new limits in the same pull request (`check.mjs --record`). Every bar is
 read in world time from the log, so the machine's speed moves none of them; the tick's wall time (`tick p99`) does
 depend on the machine, and nothing judges it.
