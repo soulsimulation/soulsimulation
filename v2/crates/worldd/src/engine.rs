@@ -4699,6 +4699,28 @@ impl Engine {
                         && fed_out.is_none()
                         && let Some((body, o)) = off_seat(&check, front, back)
                     {
+                        // One of its two already stands in place for a feed out: the other is told its place there.
+                        if feeds_out
+                            && let Some(l) = admitted.as_ref()
+                            && let Err((Some(n), _, placed)) = feed_out(
+                                &tree,
+                                &self.loads,
+                                c,
+                                town,
+                                ground,
+                                part,
+                                l,
+                                [(front, stand.0), (back, stand.1)],
+                                &take_from,
+                            )
+                            && placed > 0
+                        {
+                            let ends = ((front, stand.0), (back, stand.1));
+                            let asker = Some((a.body, town.ground));
+                            let t = grip_told(n, ground, ends, &[], part, asker);
+                            self.told = t.place;
+                            return Err(t.refusal);
+                        }
                         let here = check
                             .carriers
                             .iter()
