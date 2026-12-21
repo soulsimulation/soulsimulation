@@ -393,7 +393,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     };
     if v.stock == Stock::Off {
         for (k, r) in rows.iter_mut().enumerate() {
-            let (dx, dz) = [(300, 0), (0, 300), (-300, 0), (0, -300)][k % 4];
+            let env = |n: &str, d: i64| std::env::var(n).map_or(d, |v| v.parse().unwrap());
+            let mm = env("OFF_MM", 300);
+            let (dx, dz) = [(mm, 0), (0, mm), (-mm, 0), (0, -mm)][(k + env("OFF_SHIFT", 0) as usize) % 4];
             (r.1, r.2) = (r.1 + dx, r.2 + dz);
         }
     }
@@ -583,6 +585,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             if inside {
                 row.in_stock += (tick - inside_from).max(0);
             }
+            if (inside_from - row.from) / 40 != (tick - row.from) / 40 && std::env::var("FEET").is_ok() {
+                let at: Vec<_> = feet.iter().map(|p| (p.x / 1000 - testworld::SITE_X, p.z / 1000 - testworld::YARD_Z)).collect();
+                eprintln!("{name}: FEET {} {at:?}", tick - row.from);
+            }
             inside_from = tick;
             let mut moved = false;
             if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
@@ -650,9 +656,12 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                                 lifting = Some(child);
                             }
                         }
+                        "souls:member-step" => {
+                            got_on = tick;
+                            if std::env::var("FEET").is_ok() { eprintln!("{name}: STEP {} {:?} {:?}", tick - row.from, e.envelope.node.counter, ev.fields); }
+                        }
                         "souls:activity-joined"
                         | "souls:activity-left"
-                        | "souls:member-step"
                         | sim::activity::carry::grips::GRIPS => got_on = tick,
                         _ => {}
                     }
