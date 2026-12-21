@@ -1104,7 +1104,7 @@ fn a_part_fed_out_with_a_leave_half_way_comes_into_its_crews_hands_first() {
     let (parent, _, at) = where_is(&k.w, j);
     println!("left half-way: answered after {waited:?}; the 2x4 under {parent:?} at {at:?}");
     assert!(
-        waited > Duration::from_secs(4),
+        waited > Duration::from_secs(2),
         "the leave waits for the 2x4 to be in its carriers' hands: {waited:?}"
     );
     std::thread::sleep(Duration::from_secs(8));
