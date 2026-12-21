@@ -1566,11 +1566,36 @@ fn met_among(things: &[AtRest], meets: &dyn Fn(&Fixed) -> bool) -> Option<(Id, b
     met.min_by_key(|t| t.id).map(|t| (t.id, t.loose))
 }
 
-/// Whether `meets` meets some of `things` and each of those can be carried away as it lies: loose, and holding nothing in
-/// its places. A build's own frame reads as loose by the parts seated in it, and is no such thing.
-fn only_loose(tree: &Tree, things: &[AtRest], meets: &dyn Fn(&Fixed) -> bool) -> bool {
-    let mut met = things.iter().filter(|t| meets(&t.boxes)).peekable();
-    met.peek().is_some() && met.all(|t| t.loose && filled(tree, t.id) == 0)
+/// What stands in a carrier's way beside a feed. A build's own frame reads as loose
+/// by the parts seated in it, but it cannot be carried away.
+#[derive(Debug, PartialEq, Eq)]
+enum FeedBlock {
+    Free,
+    Fixed,
+}
+
+fn feed_block(
+    tree: &Tree,
+    plan: Id,
+    things: &[AtRest],
+    meets: &dyn Fn(&Fixed) -> bool,
+) -> Option<FeedBlock> {
+    let mut block = None;
+    for t in things.iter().filter(|t| meets(&t.boxes)) {
+        if t.id == plan || filled(tree, t.id) != 0 {
+            return None;
+        }
+        let next = if t.loose {
+            FeedBlock::Free
+        } else {
+            FeedBlock::Fixed
+        };
+        if block.as_ref().is_some_and(|was| *was != next) {
+            return None;
+        }
+        block = Some(next);
+    }
+    block
 }
 
 /// All that is at rest on `ground` and takes up room there, each by itself.
@@ -2165,6 +2190,9 @@ struct Tries<'a> {
 struct Tried {
     refused: std::cell::Cell<usize>,
     more: std::cell::Cell<usize>,
+    /// A clear load path where a freestanding obstacle stops the final carrier walk. Used
+    /// only when no feed works, so the ordinary put can name what must move (#8717).
+    blocked_walk: std::cell::Cell<Option<Vec3>>,
 }
 
 /// One try of a search: a place, and whether the crew comes round to it.
@@ -4878,13 +4906,12 @@ impl Assembly {
                             Unfed::Load([a, b]) => (feed.meets)(fixed, a, b),
                         };
                         let met = |why| met_among(things(), &|fixed| meets(&why, fixed));
-                        let loose = |why| only_loose(tree, things(), &|fixed| meets(&why, fixed));
-                        // A crew the world itself brings there (#6034) is sent only where its feed would be admitted,
-                        // its carriers standing about the part as they do now: along its length, else all round its
-                        // slot. A place along its length where only free things are in the way still counts: the refusal
-                        // there names one, and the place is tried again once it is moved. One of the build's own parts
-                        // in the way does not: nobody moves that. Searched in turns, as
-                        // a set-in's place is (none: the search goes on).
+                        // Search along the part, then all round its slot. A free thing in
+                        // the way can be carried off. A fixed one beside a carrier's walk is
+                        // named only after exhausting the alternatives.
+                        let obstacle = |why: &Unfed| {
+                            feed_block(tree, to, things(), &|fixed| meets(why, fixed))
+                        };
                         let brought = crate::engine::steps::member_parent(tree, activity).is_some();
                         let feeds = &mut self.feeds;
                         let place = std::cell::OnceCell::new();
@@ -4910,8 +4937,24 @@ impl Assembly {
                                 };
                                 let will = match along.contains(&[x, z]) {
                                     true => {
-                                        legs_clear(&*tree, p, end, feed)
-                                            && (goes() || stops.is_some_and(loose))
+                                        if !legs_clear(&*tree, p, end, feed) {
+                                            return None;
+                                        }
+                                        if goes() {
+                                            return Some(p);
+                                        }
+                                        let why = stops.as_ref()?;
+                                        match obstacle(why)? {
+                                            FeedBlock::Free => true,
+                                            FeedBlock::Fixed => {
+                                                if tried.blocked_walk.get().is_none()
+                                                    && matches!(why, Unfed::Walk(..))
+                                                {
+                                                    tried.blocked_walk.set(Some(p));
+                                                }
+                                                false
+                                            }
+                                        }
                                     }
                                     false => {
                                         let stands =
@@ -6308,7 +6351,7 @@ impl Assembly {
             let n = s.spots.len();
             let round = s.next >= n && n > 0 && *s.round.get_or_insert_with(tries.rounds);
             let Some(&p) = s.spots.get(if round { s.next - n } else { s.next }) else {
-                s.found = Some(None);
+                s.found = Some(s.tried.blocked_walk.get());
                 break;
             };
             if !turns.take(activity, now) {
@@ -7203,11 +7246,15 @@ mod tests {
             (filled(&w.tree, w.crew), filled(&w.tree, w.holders[0])),
             (1, 0)
         );
-        let of = |things: &[AtRest]| only_loose(&w.tree, things, &|_| true);
+        let of = |things: &[AtRest]| feed_block(&w.tree, w.ground, things, &|_| true);
         let (free, frame) = (|| thing(w.holders[0], true), || thing(w.crew, true));
-        assert!(of(&[free()]));
-        assert!(!of(&[frame()]) && !of(&[free(), frame()]));
-        assert!(!of(&[thing(w.holders[0], false)]) && !of(&[]));
+        let fixed = || thing(w.holders[0], false);
+        assert_eq!(of(&[free()]), Some(FeedBlock::Free));
+        assert_eq!(of(&[fixed()]), Some(FeedBlock::Fixed));
+        assert_eq!(of(&[frame()]), None);
+        assert_eq!(of(&[free(), frame()]), None);
+        assert_eq!(of(&[free(), fixed()]), None);
+        assert_eq!(of(&[]), None);
     }
 
     /// #8717: a place passed over for one of the build's own members, whose move is not waited for, names that member
