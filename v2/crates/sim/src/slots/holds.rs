@@ -118,7 +118,13 @@ impl HandReach {
 
     /// Each hand's point from feet `feet` high: the first hand the highest in reach, the next the one below it, and so
     /// on; a hand with none left shares the lowest held, and with none at all holds nothing.
-    fn grip(&self, pts: &[Vec3], grips: usize, feet: Vec3, hands: usize) -> Vec<Option<usize>> {
+    pub(crate) fn grip(
+        &self,
+        pts: &[Vec3],
+        grips: usize,
+        feet: Vec3,
+        hands: usize,
+    ) -> Vec<Option<usize>> {
         let mut held: Vec<Option<usize>> = Vec::new();
         for _ in 0..hands {
             let free = self.highest(pts, grips, feet, &held);
@@ -162,7 +168,7 @@ fn dist(a: Vec3, b: Vec3) -> i128 {
 }
 
 /// How far along `pts` each of its points is from the first, µm.
-fn along(pts: &[Vec3]) -> Vec<i64> {
+pub(crate) fn along(pts: &[Vec3]) -> Vec<i64> {
     let mut out = vec![0i64];
     for w in pts.windows(2) {
         let last = out[out.len() - 1];

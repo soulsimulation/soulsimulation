@@ -371,20 +371,22 @@ fn stair_ops(
             "ladder" => "eden:ladder",
             _ => "eden:float",
         };
+        let mut row = vec![
+            Value::Text(kind(ty)?),
+            i(hi),
+            i(int(st, "width")?),
+            i(int(st, "y0")?),
+            i(int(st, "y1")?),
+            points(need(st, "path")?)?,
+        ];
+        row.extend(st.get("holds").map(points).transpose()?);
         out.push(Op::Link {
             name: fresh(),
             ty: kind(ty)?,
             ends: [a, z],
             owner: End::First,
             field: F_STAIRS,
-            row: vec![
-                Value::Text(kind(ty)?),
-                i(hi),
-                i(int(st, "width")?),
-                i(int(st, "y0")?),
-                i(int(st, "y1")?),
-                points(need(st, "path")?)?,
-            ],
+            row,
             door: None,
             bare: false,
         });
