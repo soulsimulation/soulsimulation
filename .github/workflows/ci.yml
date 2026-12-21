@@ -14,6 +14,7 @@ jobs:
       - name: Who is let go, as written, then with the room beside the line not looked at (as on main)
         run: |
           run() { (cd v2 && cargo test -q -p sim --test turns --locked -- --nocapture r2_9182 2>&1 | grep -E '^#R2|panicked|^test result|error|^ *-->' | cut -c1-900); }
+          echo "== the start taken meanwhile"; (cd v2 && cargo test -q -p sim --lib --locked -- --nocapture r2_9182 2>&1 | grep -E '^#R2|panicked|^test result|error|^ *-->' | cut -c1-900) || true
           echo "== as written"; run || true
           (cd v2 && python3 r2-control.py)
           echo "== as on main"; run || true

@@ -1693,7 +1693,7 @@ fn r2_9182_who_is_let_go() {
                 println!("#R2 {:?} of {} mm: no ground past an end", l.kind, long / 1000);
                 continue;
             };
-            // Beside the line: 100 mm off it, 330 mm or more from both ends, nearest its middle.
+            // Beside the line: 100 mm off it, 330 mm or more from both ends, nearest its start.
             let flat = |a: Vec3, b: Vec3| dist(Vec3::new(a.x, 0, a.z), Vec3::new(b.x, 0, b.z));
             let mut at: Vec<(i64, Id, Vec3)> = Vec::new();
             for w in l.line.windows(2) {
@@ -1711,7 +1711,7 @@ fn r2_9182_who_is_let_go() {
                                 && flat(got, e) >= 330_000
                                 && flat(got, from) >= 600_000
                             {
-                                at.push(((flat(got, s) - flat(got, e)).abs(), node, got));
+                                at.push((flat(got, s), node, got));
                             }
                         }
                     }

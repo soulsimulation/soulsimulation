@@ -3812,6 +3812,33 @@ mod class_tests {
         );
     }
 
+    /// TRIAL (a reader's, never merged): held by one who does not move, the crosser is sent back; another has come to
+    /// stand at, or 250 mm from, where it began.
+    #[test]
+    fn r2_9182_the_start_is_taken_meanwhile() {
+        for (off, gap) in [(50_000, None), (50_000, Some(0)), (50_000, Some(250_000)), (250_000, Some(0))] {
+            let (id, other, mut c, floors) = crossing_beside(Size::Standard, off);
+            cross_ticks((id, other), &mut c, &floors, (0, 40));
+            if let Some(gap) = gap {
+                let third = Id::new(Scope([0x65; 16]), 9).unwrap();
+                let (_, family, surface) = fixture();
+                let frame = Frame { node: id, slot: None };
+                let at = Vec3::new(gap, 0, 0);
+                let b = (surface.place_built(third, frame, at, Quat::IDENTITY, Build::STANDARD)).unwrap();
+                c.add_built(family, b, Build::STANDARD).unwrap();
+            }
+            let mut said = Vec::new();
+            for (from, ticks) in [(40, 260), (300, 60), (360, 640), (1_000, 11_000)] {
+                if from == 300 {
+                    said.push(format!("set_down {:?}", c.set_down(id)));
+                }
+                let (p, _) = cross_ticks((id, other), &mut c, &floors, (from, ticks));
+                said.push(format!("tick {}: z {} mm, carried {}, held {}", from + ticks, p.z / 1000, c.carried(id), c.held(id)));
+            }
+            println!("#R2 one {} mm beside the line, another at the start {gap:?}: {said:?}", off / 1000);
+        }
+    }
+
     fn owned_track(id: Id) -> Track {
         Track {
             link: None,
