@@ -398,6 +398,21 @@ impl World {
         self.write_all(vec![(node, changes)])
     }
 
+    /// [`World::write`], in an entry for `audience` (#8774: a body not everyone may see).
+    pub(super) fn write_for(
+        &mut self,
+        node: Id,
+        audience: Audience,
+        changes: Vec<Change>,
+    ) -> Result<(), (String, String)> {
+        let mut e = effect(self.live.version(), node, changes);
+        e.envelope.audience = audience;
+        match write_guarded(&mut self.live, &[e], &self.s.structure) {
+            Ok(_) => Ok(()),
+            Err(r) => Err((r.name.to_owned(), r.detail)),
+        }
+    }
+
     /// Commits each node's changes, written by that node, as one part through the rule.
     fn write_all(&mut self, by: Vec<(Id, Vec<Change>)>) -> Result<(), (String, String)> {
         let before = (self.live.version(), self.live.tree().to_state());

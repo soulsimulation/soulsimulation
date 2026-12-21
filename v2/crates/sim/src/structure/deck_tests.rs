@@ -322,7 +322,7 @@ fn deck_who_stands_on_a_part_is_named_only_when_everyone_may_see_them() {
         (unseen, hidden, "someone".to_owned()),
     ] {
         accepted(
-            w.write(floor, vec![make(body, WALKER, floor, audience)]),
+            w.write_for(floor, audience, vec![make(body, WALKER, floor, audience)]),
             "a body onto the sheet",
         );
         refused(
@@ -350,7 +350,7 @@ fn deck_who_stands_on_a_part_is_named_only_when_everyone_may_see_them() {
         // Beside it or under it: on the ground it stands over.
         assert_eq!(w.stood_on(sheet, &[(body, w.site())]), None);
         accepted(
-            w.write(body, vec![Change::Remove { node: body }]),
+            w.write_for(body, audience, vec![Change::Remove { node: body }]),
             "it steps off",
         );
     }
