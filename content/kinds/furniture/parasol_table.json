@@ -11,9 +11,9 @@
     "by_seat_3": { "role": "stand", "at_mm": [-588, 0, -1046] }
   },
   "slots": {
-    "seat_1": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [820, 470, 0], "stand": "by_seat_1" },
-    "seat_2": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [-414, 470, 708], "stand": "by_seat_2" },
-    "seat_3": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [-402, 470, -715], "stand": "by_seat_3" }
+    "seat_1": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [820, 470, 0], "yaw_mdeg": 270000, "stand": "by_seat_1" },
+    "seat_2": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [-414, 470, 708], "yaw_mdeg": 149683, "stand": "by_seat_2" },
+    "seat_3": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [-402, 470, -715], "yaw_mdeg": 29346, "stand": "by_seat_3" }
   },
   "geometry": { "bounds_mm": [2300, 2490, 2300], "front": "none" },
   "forms": {
