@@ -644,6 +644,28 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                                 let said = format!("{pending} {}", text(3));
                                 if !pending.is_empty() && trial_said.insert(said.clone()) {
                                     eprintln!("WAIT {} us before {remaining} after {last}: {said}", env.at);
+                                    for m in &ms {
+                                        let b = t.node(t.handle(m.body).unwrap()).unwrap();
+                                        eprintln!(
+                                            "  member {} parent {:?} at {:?}",
+                                            replica::world_model::show(m.body),
+                                            b.parent().map(replica::world_model::show),
+                                            b.place().map(|p| p.position)
+                                        );
+                                    }
+                                    for id in &stock {
+                                        let b = t.node(t.handle(*id).unwrap()).unwrap();
+                                        if plain(b.kind().as_str()).starts_with("mars:rack_upright_") {
+                                            eprintln!(
+                                                "  frame {} slot {:?} at {:?} turned {:?}",
+                                                replica::world_model::show(*id),
+                                                b.slot(),
+                                                b.place().map(|p| p.position),
+                                                b.place().map(|p| p.orientation)
+                                            );
+                                        }
+                                    }
+                                    eprintln!("  site {} at {:?}", replica::world_model::show(site), t.node(t.handle(site).unwrap()).unwrap().place().map(|p| p.position));
                                 }
                             } else if !pending.is_empty() && !joining && !releasing {
                                 panic!(
