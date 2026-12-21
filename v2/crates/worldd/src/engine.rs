@@ -1857,6 +1857,11 @@ fn hands_free(
     Ok(())
 }
 
+/// #9084: whether `body`'s hands are on `part` with its crew ([`sim::slots::hands::on_load`]).
+fn holds_part(tree: &Tree, body: Id, part: Id) -> bool {
+    sim::slots::hands::on_load(tree, body).is_some_and(|on| on.load == part)
+}
+
 /// Whether crew `activity` carries a load: lifted, or its lift or landing being written (#7128).
 fn carrying<V, W, X>(
     carries: &BTreeMap<Id, V>,
@@ -3506,15 +3511,31 @@ impl Engine {
                 // A lone holder of a seated part lays it down beside its bay (0.135 A2): it cannot carry it alone, and
                 // B18 would keep it holding the part for good. Alone counts the members whose bodies are in the world
                 // (a retired one leaves the crew, `Engine::holder_retired`; a body taken out at a restart has none).
+                // #9084: a kept leave's lay-down counts only the members whose hands are on the part: a helper that
+                // joined with its hands full is no holder, so the last holder lays the part down alone.
+                let kept_step = self.leave_waits.contains_key(&a.id);
+                // Where no member's hands are on it (a hold whose holds name nobody), every member present counts.
+                let alone = |members: &[replica::activity::Member], part: Option<Id>| {
+                    let here: Vec<Id> = members
+                        .iter()
+                        .map(|m| m.body)
+                        .filter(|b| c.body(*b).is_some())
+                        .collect();
+                    let on: Vec<Id> = here
+                        .iter()
+                        .copied()
+                        .filter(|b| part.is_some_and(|p| holds_part(&tree, *b, p)))
+                        .collect();
+                    match (kept_step, on.is_empty()) {
+                        (true, false) => on,
+                        _ => here,
+                    }
+                };
                 if a.verb == Verb::Unseat
                     && let Some(activity) = a.target
                     && let Some(members) = self.activities.members(activity)
-                    && let [m] = members
-                        .iter()
-                        .filter(|m| c.body(m.body).is_some())
-                        .collect::<Vec<_>>()
-                        .as_slice()
-                    && m.body == a.body
+                    && let [m] = alone(members, param_id(&a.params, 1, "").ok()).as_slice()
+                    && *m == a.body
                 {
                     let part = param_id(&a.params, 1, "take-needs-a-part")?;
                     return self.lay_down(
@@ -3544,6 +3565,25 @@ impl Engine {
                 if !members.iter().any(|m| m.body == a.body) {
                     return Err(refusal("not-a-member", show(a.body)));
                 }
+                // #9084: a kept leave's lay-down is carried by the members whose hands are on the part, never by a
+                // helper that holds nothing of it (its hands may be full).
+                let holders: Vec<_>;
+                let members = match (a.verb, kept_step) {
+                    (Verb::Unseat, true) => {
+                        let part = param_id(&a.params, 1, "take-needs-a-part")?;
+                        holders = members
+                            .iter()
+                            .filter(|m| holds_part(&tree, m.body, part))
+                            .cloned()
+                            .collect();
+                        if holders.is_empty() {
+                            members
+                        } else {
+                            holders.as_slice()
+                        }
+                    }
+                    _ => members,
+                };
                 // A crew of any size the carry takes (0.135 C5): its first two are its front and back, its sides
                 // walk beside the part.
                 let (front, back) = match members {
@@ -6495,7 +6535,11 @@ impl Engine {
             h.holds.retain(|x| x.body != body);
             h.since = now;
             self.activities.next = tree.next();
-            if let Err(r) = self.activities.carry_grips(tree, activity, &h, word) {
+            // #9084: the last hold refused by B18 is a holder's leave that is kept (the fifth order), asked again each
+            // tick and said on the crew why it waits: nothing to say here.
+            if let Err(r) = self.activities.carry_grips(tree, activity, &h, word)
+                && !matches!(r.name, "support.none" | "support.holders")
+            {
                 eprintln!("worldd: the grips of {} were not said: {r}", show(activity));
             }
         }
@@ -7882,11 +7926,40 @@ impl Engine {
                     show(part)
                 )
             } else {
-                format!(
-                    "{}: no side clear of walls and parts; next: ask another Soul to join this crew, then take it \
-                     down together (part:unseat)",
-                    show(part)
-                )
+                // #9084: a member of the crew whose hands are not on the part (a helper that joined with them full)
+                // is named, with the step it takes: no other Soul need join.
+                let idle: BTreeSet<Id> = sim::slots::hands::on_load(tree, holder)
+                    .and_then(|on| self.activities.members(on.activity))
+                    .map(|ms| {
+                        ms.iter()
+                            .map(|m| m.body)
+                            .filter(|b| *b != holder && !holds_part(tree, *b, part))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                // R101: one body named, one that everyone may see, else "someone"; its next step an act that works.
+                let seen = |b: &Id| {
+                    tree.handle(*b)
+                        .and_then(|h| tree.node(h))
+                        .is_some_and(|n| n.audience() == replica::world_model::Audience::Everyone)
+                };
+                let who = idle
+                    .iter()
+                    .find(|b| seen(b))
+                    .map_or("someone".to_owned(), |b| show(*b));
+                match idle.first() {
+                    Some(_) => format!(
+                        "{}: no side clear of walls and parts; {who} in this crew has no hands on it; next: {who} \
+                         frees its hands (hands:set-down) and asks part:unseat with this crew, or {} cancels its leave",
+                        show(part),
+                        show(holder)
+                    ),
+                    None => format!(
+                        "{}: no side clear of walls and parts; next: ask another Soul to join this crew, then take it \
+                         down together (part:unseat)",
+                        show(part)
+                    ),
+                }
             };
             return Err(refusal("laydown.no-room", detail));
         };
