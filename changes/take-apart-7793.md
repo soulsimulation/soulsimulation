@@ -1,4 +1,4 @@
 ---
 type: feature
 ---
-A structure built by a joined crew can be taken down the same way: a `mars:take_apart` activity on the single bay or the shade takes each part that keeps no other up out of its place and lays it back where it lay, two members holding each standing frame meanwhile. Each Soul sends one join. A part that cannot be taken yet is named with the reason, and the crew goes on with what it can. A part on its way out that is held where it is for a minute is set down there, by name, so no crew waits for ever.
+Four Souls can each join a single bay's `mars:take_apart` once to return its beams to their piles. Two hold the frames while the other two carry. The activity says when a carrier has been held up for ten seconds and names a blocked pile. A crew whose withdrawal has stopped for a minute can set its part down on support or feed it back into its seat. A leave stays in progress until it is safe. Parts that need more than two carriers and the standing frames themselves still wait.
