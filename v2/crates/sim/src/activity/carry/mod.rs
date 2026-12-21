@@ -95,6 +95,7 @@
 //! set-down; walking on after a restart; the gathering walk to the ends (the carriers start at their places); a crew
 //! carried from one floor onto another (through a doorway, up a stair).
 
+pub mod arms;
 pub mod grips;
 pub mod raise;
 #[cfg(test)]

@@ -531,7 +531,8 @@ fn side_contacts(
             return Some(false);
         }
         let (support, reach) = stance(id)?;
-        let hands = [local(hold.hands[0])?, local(hold.hands[1])?];
+        let [a, b] = hold.by_rule();
+        let hands = [local(a)?, local(b)?];
         if !contact_clear(sweep, path, support, reach, hands, samples)? {
             return Some(false);
         }

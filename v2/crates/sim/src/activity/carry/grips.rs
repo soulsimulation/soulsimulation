@@ -29,9 +29,14 @@
 //!   ground, not at the load's foot). A
 //!   side's stays where its grip lies along the line.
 //!
+//! - **Within its arm** (#9225, [`super::arms`]): where a carrier's own arm does not reach a hand's point as the load is
+//!   carried, fed in or set down, its two points are said closer together along the load, or as one; the hold then keeps
+//!   the two this rule gives beside them ([`Hold::usual`]), by which its reach is judged as before.
+//!
 //! The word and the field, `{1: activity, 2: load, 3: phase, 4: since µs (the phase's start, or a carrier's leave),
 //! 5?: until µs, 6: [hold, ...]}`, a hold
-//! `{1: body, 2: point:<grip>, 3: [x, y, z], 4: [[x, y, z], [x, y, z]]}`. B9's board, a load of no entry, has no grips:
+//! `{1: body, 2: point:<grip>, 3: [x, y, z], 4: [[x, y, z], [x, y, z]], 5?: [[x, y, z], [x, y, z]]}` (5 the usual
+//! points, where 4 are not them). B9's board, a load of no entry, has no grips:
 //! its holds are empty.
 
 use std::collections::BTreeMap;
@@ -95,6 +100,7 @@ pub fn standing(holds: &[Hold], half: Vec3) -> Vec<Hold> {
             let x = half.x * if minus(h) { -1 } else { 1 };
             Hold {
                 hands: HOLD_HANDS.map(|y| Vec3::new(x, (y - above * HOLD_BELOW).max(0), 0)),
+                usual: None,
                 ..h.clone()
             }
         })
@@ -247,19 +253,36 @@ pub struct Hold {
     pub grip: String,
     pub at: Vec3,
     pub hands: [Vec3; 2],
+    /// Its two points by the grips' own rule, where `hands` are others its body reaches (#9225).
+    pub usual: Option<[Vec3; 2]>,
 }
 
 impl Hold {
-    /// Where the carrier holds the load: the middle of its two hands, µm in the load's own frame. A carrier's reach of
+    /// Its two hands' points by the grips' own rule ([`assign`]), wherever its arm has its hands now (#9225).
+    pub fn by_rule(&self) -> [Vec3; 2] {
+        self.usual.unwrap_or(self.hands)
+    }
+
+    /// The same hold with its hands at `hands` (#9225), its points by the rule kept beside them when they differ.
+    pub fn moved_to(&self, hands: [Vec3; 2]) -> Hold {
+        let rule = self.by_rule();
+        Hold {
+            hands,
+            usual: (hands != rule).then_some(rule),
+            ..self.clone()
+        }
+    }
+
+    /// Where the carrier holds the load: the middle of its two hands by the rule, µm in the load's own frame. A carrier's reach of
     /// its hold is measured to here, at a take, a lift and a seating alike (#5067).
     pub fn middle(&self) -> Vec3 {
-        let [a, b] = self.hands;
+        let [a, b] = self.by_rule();
         Vec3::new((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2)
     }
 
     /// The hands this hold takes (#8800, [`hands_of`]).
     pub fn needs(&self) -> usize {
-        hands_of(self.hands)
+        hands_of(self.by_rule())
     }
 }
 
@@ -349,12 +372,16 @@ impl Holds {
                     detail: format!("the grip {}", h.grip),
                 }
             })?;
-            holds.push(Value::Map(BTreeMap::from([
+            let mut said = BTreeMap::from([
                 (1, h.body.to_value()),
                 (2, Value::Text(grip)),
                 (3, point(h.at)),
                 (4, Value::Array(vec![point(h.hands[0]), point(h.hands[1])])),
-            ])));
+            ]);
+            if let Some([a, b]) = h.usual {
+                said.insert(5, Value::Array(vec![point(a), point(b)]));
+            }
+            holds.push(Value::Map(said));
         }
         let mut f = BTreeMap::from([
             (1, activity.to_value()),
@@ -388,11 +415,20 @@ impl Holds {
             let [a, b] = hands.as_slice() else {
                 return None;
             };
+            let usual = match h.get(&5) {
+                Some(Value::Array(u)) => match u.as_slice() {
+                    [a, b] => Some([read_point(a)?, read_point(b)?]),
+                    _ => return None,
+                },
+                Some(_) => return None,
+                None => None,
+            };
             holds.push(Hold {
                 body: id(h.get(&1)?)?,
                 grip: grip.as_str().strip_prefix(POINT)?.to_owned(),
                 at: read_point(h.get(&3)?)?,
                 hands: [read_point(a)?, read_point(b)?],
+                usual,
             });
         }
         Some(Holds {
@@ -548,6 +584,7 @@ pub fn assign(
             grip: g.name.clone(),
             at: g.at,
             hands,
+            usual: None,
         })
     };
     let mut out = vec![hold(front, front_grip, None)?, hold(back, back_grip, None)?];
@@ -1110,6 +1147,7 @@ mod tests {
                     grip: "foot".to_owned(),
                     at: Vec3::ZERO,
                     hands: [Vec3::ZERO, Vec3::new(0, 300_000, 0)],
+                    usual: None,
                 })
                 .collect(),
         };

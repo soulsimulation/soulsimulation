@@ -16,7 +16,7 @@ use replica::rules::json::Value as J;
 use replica::tree::Place;
 use replica::world_model::plain;
 use sim::activity::F_MEMBER_WAIT;
-use sim::activity::carry::F_LOAD;
+use sim::activity::carry::{F_LOAD, grips};
 use std::collections::BTreeSet;
 use worldd::assembly::in_slot;
 use worldd::engine::steps::F_MEMBER_ACTIVITY;
@@ -253,6 +253,37 @@ fn boxes(entry: &J) -> Vec<[[i64; 2]; 3]> {
         panic!("three bounds")
     };
     vec![[[-w / 2, w / 2], [0, h], [-d / 2, d / 2]]]
+}
+
+/// The hands crew `crew`'s holds say on its load that their body's arm does not reach (#9225): the phase, which of
+/// `bodies`, and where, `feet` being where each stands. Hands let go are said no more.
+fn out_of_arm(t: &Tree, crew: Id, bodies: &[Id], feet: &[Vec3]) -> Vec<(String, usize, String)> {
+    use sim::activity::carry::arms;
+    let holds = t
+        .handle(crew)
+        .and_then(|h| t.node(h))
+        .and_then(|n| grips::Holds::read(n.fields().get(&grips::F_GRIPS)?))
+        .filter(|h| h.phase != grips::RELEASED);
+    let Some((h, x)) = holds.and_then(|h| {
+        let x = sim::ground::scene::xform_to(t, t.handle(h.load)?, t.root()).ok()?;
+        Some((h, x))
+    }) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for hold in &h.holds {
+        let Some(k) = bodies.iter().position(|b| *b == hold.body) else {
+            continue;
+        };
+        let hands = hold.hands.map(|p| x.point(p).expect("a point"));
+        let build = sim::slots::STANDARD_BUILD;
+        if hands.iter().any(|p| !arms::reaches(feet[k], build, *p, 0)) {
+            let mm = |p: Vec3| [p.x, p.y, p.z].map(|v| v / 1000);
+            let off = hands.map(|p| mm(p.minus(feet[k]).expect("near")));
+            out.push((h.phase.clone(), k, format!("{off:?} mm from its feet")));
+        }
+    }
+    out
 }
 
 /// Whether feet at `at` are over (within 0.3 m above the ground) one of `boxes` lying with the pose `p`.
@@ -550,6 +581,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         .collect();
     let mut crews: BTreeMap<Id, String> = BTreeMap::new();
     let mut busy = true;
+    // #9225: how often a hand said on a carried part was farther from its body than its arm reaches, and the first.
+    let mut beyond = BTreeMap::<String, (usize, String)>::new();
+    let mut read_at = third_at;
     let began = Instant::now();
     while placed.len() != n || busy {
         let mut tail = Vec::new();
@@ -572,6 +606,19 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 Some(Value::Uint(t)) => i64::try_from(*t).unwrap(),
                 _ => world_tick(&w),
             };
+            if tick != read_at {
+                // The tick before this one is whole: its bodies, its loads and the hands said on them.
+                for c in carriers.keys() {
+                    for (phase, k, said) in out_of_arm(copy.tree(), *c, &bodies, &feet) {
+                        let at = beyond.entry(phase).or_insert_with(|| {
+                            let of = crews.get(c).map_or("a carry", String::as_str);
+                            (0, format!("Soul {k} at tick {}, {of}: {said}", read_at - row.from))
+                        });
+                        at.0 += 1;
+                    }
+                }
+                read_at = tick;
+            }
             if reason.is_empty() {
                 if tick - got_on > row.quiet {
                     row.quiet = tick - got_on;
@@ -653,7 +700,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                         "souls:activity-joined"
                         | "souls:activity-left"
                         | "souls:member-step"
-                        | sim::activity::carry::grips::GRIPS => got_on = tick,
+                        | grips::GRIPS => got_on = tick,
                         _ => {}
                     }
                 }
@@ -843,6 +890,14 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             row.quiet as f64 * TICK_US as f64 / 1e6,
             row.quiet_at
         ));
+    }
+    // #9225: a part carried, fed in or on its way back. One raised, and a standing one held, are not carried.
+    for (phase, (n, first)) in &beyond {
+        eprintln!("{name}: hands beyond an arm in {phase}: {n}, first {first}");
+        if ![grips::HELD, "souls:raise"].contains(&phase.as_str()) {
+            row.faults
+                .push(format!("a hand beyond its arm {n} times in {phase}, first {first}"));
+        }
     }
     assert!(row.faults.is_empty(), "{name}: {}", row.faults.join("; "));
 }

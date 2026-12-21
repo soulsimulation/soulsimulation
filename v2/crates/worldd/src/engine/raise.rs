@@ -1007,6 +1007,7 @@ impl Engine {
             grip: name.to_owned(),
             at,
             hands: contact_pair(p, h),
+            usual: None,
         };
         Ok(Holds {
             load: ra.part,
@@ -2378,12 +2379,14 @@ pub(super) mod contact_tests {
                     grip: "top".into(),
                     at: Vec3::ZERO,
                     hands: contact_pair(Vec3::new(half.x, 1_900_000, 0), height),
+                    usual: None,
                 },
                 Hold {
                     body: id(3),
                     grip: "foot".into(),
                     at: Vec3::ZERO,
                     hands: contact_pair(Vec3::new(-half.x, 400_000, 0), height),
+                    usual: None,
                 },
             ],
         };
@@ -2450,6 +2453,7 @@ pub(super) mod contact_tests {
             grip: "g".into(),
             at: Vec3::ZERO,
             hands: contact_pair(Vec3::new(x, y, 0), 3_657_600),
+            usual: None,
         };
         let from = Holds {
             load: id(1),

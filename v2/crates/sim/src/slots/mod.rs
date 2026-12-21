@@ -1544,9 +1544,14 @@ impl Slots {
         self.builds.insert(body, build);
     }
 
+    /// `body`'s admitted build, else the standard body's.
+    pub fn build_of(&self, body: Id) -> Build {
+        self.builds.get(&body).copied().unwrap_or(STANDARD_BUILD)
+    }
+
     /// `body`'s standing reach, µm: its admitted build's, else the standard body's.
     pub fn reach_of(&self, body: Id) -> i64 {
-        standing_reach(self.builds.get(&body).copied().unwrap_or(STANDARD_BUILD))
+        standing_reach(self.build_of(body))
     }
 
     /// The reach `bodies` share, µm: the least of theirs ([`Slots::reach_of`]), as a carry, take or raise holds a part

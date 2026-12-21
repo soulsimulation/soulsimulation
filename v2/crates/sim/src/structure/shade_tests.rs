@@ -901,6 +901,7 @@ fn i9084_a_bents_holders_are_the_members_its_holds_name() {
                 grip: "foot".to_owned(),
                 at: Vec3::new(0, 0, 0),
                 hands: [Vec3::new(0, 1_050_000, 0), Vec3::new(0, 1_350_000, 0)],
+                usual: None,
             })
             .collect(),
     };
@@ -967,6 +968,7 @@ fn i9096_released_holds_or_holds_on_another_load_hold_nothing() {
                 grip: "foot".to_owned(),
                 at: Vec3::new(0, 0, 0),
                 hands: [Vec3::new(0, 1_050_000, 0), Vec3::new(0, 1_350_000, 0)],
+                usual: None,
             })
             .collect(),
     };
@@ -1020,6 +1022,7 @@ pub(super) fn held(part: Id, bodies: &[Id]) -> crate::activity::carry::grips::Ho
                 grip: "foot".to_owned(),
                 at: Vec3::new(0, 0, 0),
                 hands: [Vec3::new(0, 1_050_000, 0), Vec3::new(0, 1_350_000, 0)],
+                usual: None,
             })
             .collect(),
     }

@@ -617,6 +617,7 @@ impl W {
                     grip: "foot".to_owned(),
                     at: Vec3::ZERO,
                     hands: [Vec3::new(0, 1_050_000, 0), Vec3::new(0, 1_350_000, 0)],
+                    usual: None,
                 })
                 .collect(),
         };

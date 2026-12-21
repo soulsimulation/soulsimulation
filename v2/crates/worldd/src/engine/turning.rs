@@ -173,7 +173,7 @@ fn reach_at_start(
     let mut most = None;
     for h in holds.holds.iter().filter(|h| members.contains(&h.body)) {
         let feet = c.body(h.body)?.pose.position;
-        for hand in &h.hands {
+        for hand in &h.by_rule() {
             let o = load.orientation.rotate(*hand).ok()?;
             let o = Vec3::new(
                 load.position.x + o.x,
@@ -910,6 +910,7 @@ pub(crate) mod support_tests {
                         grip: "end".into(),
                         at: p,
                         hands: [p, p],
+                        usual: None,
                     }
                 })
                 .collect(),

@@ -495,7 +495,7 @@ pub fn authored_hands(grips: &[Grip], h: &grips::Hold) -> bool {
     else {
         return false;
     };
-    let [p, q] = h.hands;
+    let [p, q] = h.by_rule();
     let (d, o) = (
         [q.x - p.x, q.y - p.y, q.z - p.z],
         [b.x - a.x, b.y - a.y, b.z - a.z],

@@ -1596,6 +1596,7 @@ fn helper_first() -> Commands {
                 grip: "foot".to_owned(),
                 at: Vec3::ZERO,
                 hands: [Vec3::ZERO, Vec3::new(0, 300_000, 0)],
+                usual: None,
             })
             .collect(),
     };

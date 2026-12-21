@@ -18206,6 +18206,7 @@ mod made_way_tests {
                     grip: "test".into(),
                     at: Vec3::ZERO,
                     hands: [Vec3::ZERO; 2],
+                    usual: None,
                 })
                 .collect(),
         };

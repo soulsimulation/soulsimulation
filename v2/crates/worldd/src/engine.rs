@@ -5603,7 +5603,7 @@ impl Engine {
         h.holds
             .iter()
             .filter_map(|hold| {
-                let [a, b] = hold.hands;
+                let [a, b] = hold.by_rule();
                 let mid = Vec3::new((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
                 let g = at.orientation.rotate(mid).ok()?;
                 // Both hands' contacts on the crew's ground: admission checks each of an authored pair (#7755).
@@ -5634,6 +5634,57 @@ impl Engine {
                 Some((ground, carrier))
             })
             .collect()
+    }
+
+    /// Crew `activity`'s holds with each carrier's hands where its own arm reaches the load, its node at `node` on the
+    /// crew's ground (#9225, [`sim::activity::carry::arms`]); None when they are there already. One whose arm reaches
+    /// no point of the load along its hands keeps the ones said: whether it still carries is not judged here.
+    fn hands_in_reach(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        slots: &Slots,
+        activity: Id,
+        node: (Vec3, replica::pose::Quat),
+    ) -> Option<Holds> {
+        use sim::activity::carry::arms;
+        let h = holds_on(tree, activity).filter(|h| h.phase != grips::RELEASED)?;
+        let n = tree
+            .handle(h.load)
+            .and_then(|n| tree.node(n))
+            .filter(|n| n.parent() == Some(activity))?;
+        let (at, load) = (n.place()?, self.loads.for_kind(n.kind().as_str())?);
+        let ground = self.carries.get(&activity).map(|k| k.ground).or_else(|| {
+            let n = tree.handle(activity).and_then(|n| tree.node(n))?;
+            n.parent()
+        })?;
+        let place = |p: Vec3| {
+            let p = at.orientation.rotate(p).ok()?.plus(at.position).ok()?;
+            node.1.rotate(p).ok()?.plus(node.0).ok()
+        };
+        let on = |p: Vec3| {
+            let (m, h) = (load.middle, load.half);
+            (p.x - m.x).abs() <= h.x && (p.y - m.y).abs() <= h.y && (p.z - m.z).abs() <= h.z
+        };
+        let holds: Vec<grips::Hold> = h
+            .holds
+            .iter()
+            .map(|hold| {
+                let Ok(feet) = stands_on(tree, c, ground, hold.body) else {
+                    return hold.clone();
+                };
+                let holder = arms::Holder {
+                    body: hold.body,
+                    feet,
+                    build: slots.build_of(hold.body),
+                };
+                match arms::within(holder, hold.by_rule(), hold.hands, &place, &on) {
+                    Some(hands) if hands != hold.hands => hold.moved_to(hands),
+                    _ => hold.clone(),
+                }
+            })
+            .collect();
+        (holds != h.holds).then_some(Holds { holds, ..h })
     }
 
     /// The fixed geometry of each ground a carry is on, read again where it is stale (0.135 C7, [`FixedRead`]): the
@@ -6772,6 +6823,16 @@ impl Engine {
         for (activity, node) in nodes {
             let carriers = self.reaches(live, c, slots, activity);
             face_holds(c, &carriers, node);
+            // #9225: each one's hands where its arm reaches as the load is now.
+            let on = tree.as_ref().unwrap_or(live);
+            if let Some(holds) = self.hands_in_reach(on, c, slots, activity, node) {
+                let tr = tree.get_or_insert_with(|| live.frozen());
+                self.activities.next = tr.next();
+                let word = (now, Actor::World, Cause::World);
+                if let Err(r) = self.activities.carry_grips(tr, activity, &holds, word) {
+                    eprintln!("worldd: the grips of {} were not said: {r}", show(activity));
+                }
+            }
         }
         // #5373: a crew's goal is set to `[]` once a part is seated in its slot, or once the load the crew held is
         // set down (it leaves the crew's slot): T3.3.
@@ -8248,6 +8309,7 @@ impl Engine {
                         grip: String::new(),
                         at: hands[0],
                         hands,
+                        usual: None,
                     };
                     stand_at.extend(
                         grips::stance_for(&hold, body_class(c, b))
@@ -8277,6 +8339,7 @@ impl Engine {
                 grip: grip.map_or("hold".to_owned(), |g| g.name.clone()),
                 at: grip.map_or(hands[0], |g| g.at),
                 hands,
+                usual: None,
             });
         }
         for (body, ground, at, full) in stand_at {
@@ -12317,6 +12380,7 @@ mod fed_tests {
             grip: format!("g{n}"),
             at: Vec3::ZERO,
             hands: [Vec3::ZERO; 2],
+            usual: None,
         };
         let holds = |hs: Vec<grips::Hold>| Holds {
             load: id(9),

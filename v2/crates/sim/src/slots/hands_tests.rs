@@ -926,6 +926,7 @@ fn i8800_hands_on_the_part_already_are_not_asked_for() {
                 grip: "high".to_owned(),
                 at: Vec3::ZERO,
                 hands: [Vec3::new(0, 1, 0), Vec3::new(0, 2, 0)],
+                usual: None,
             }],
         };
         let fields = Value::Map(holds.fields(crew).expect("the holds"));
@@ -1007,6 +1008,7 @@ fn i8867_a_hand_on_a_load_is_not_free() {
                 grip: "high".to_owned(),
                 at: Vec3::ZERO,
                 hands: grip,
+                usual: None,
             }],
         };
         let fields = Value::Map(holds.fields(crew).expect("the holds"));
