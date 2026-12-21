@@ -370,12 +370,14 @@ fn body_in_arc(
     ground: Id,
     load: &sim::activity::carry::Load,
     [from, to]: [(Vec3, Quat); 2],
+    places_at: Option<&carry_room::PlacesAt>,
 ) -> R<Option<Id>> {
     let sweep = carry_room::Sweep::new(load, (Vec3::ZERO, Quat::IDENTITY), [from, to])
         .ok_or_else(|| refusal("carry-pose", "the part's turn cannot be read"))?;
     let still = |b: Id| Some([*c.body(b)?; 2]);
     Ok(c.ids().find(|&id| {
-        !carry_room::body_path(tree, ground, c, &still, id).is_some_and(|path| sweep.clear(path))
+        !carry_room::body_path(tree, ground, c, &still, id, places_at)
+            .is_some_and(|path| sweep.clear(path))
     }))
 }
 
@@ -577,6 +579,19 @@ impl Engine {
             .and_then(|g| g.iter().max_by_key(|g| g.at.y))
             .map_or(("foot".to_owned(), Vec3::ZERO), |g| (g.name.clone(), g.at));
         let n = members.len() as u64;
+        // #9133: a part its entry says more than two raise is not raised by two, and no crew of its own size can turn
+        // it yet: a footer and a lifter are all a raise has (#9152). Said as it is, at any size, so no next step is
+        // offered that cannot succeed.
+        if spec.crew > 2 {
+            return Err(refusal(
+                "raise.crew-beyond-two",
+                format!(
+                    "{} takes {} to raise or lay down; the world raises with two only for now",
+                    show(part),
+                    spec.crew
+                ),
+            ));
+        }
         if n < spec.crew.max(2) {
             return Err(refusal(
                 "raise.crew-too-small",
@@ -1258,7 +1273,8 @@ impl Engine {
             Some(carry) if ra.r != ra.goal() => {
                 let next = ra.geo.spec.toward(ra.r, ra.goal());
                 let samples = [ra.geo.node(ra.r)?, ra.geo.node(next)?];
-                body_in_arc(tree, c, ra.ground, &carry.load, samples)?
+                let places = carry_room::places_at(tree, c, Some(&*self.slot_points()), now);
+                body_in_arc(tree, c, ra.ground, &carry.load, samples, Some(&places))?
             }
             _ => None,
         };
@@ -2208,7 +2224,7 @@ mod not_at_slot_tests {
             while r != goal {
                 let next = spec.toward(r, goal);
                 let samples = [geo.node(r).unwrap(), geo.node(next).unwrap()];
-                if let Some(b) = body_in_arc(tree, &c, ground, &load, samples).unwrap() {
+                if let Some(b) = body_in_arc(tree, &c, ground, &load, samples, None).unwrap() {
                     return (r, Some(b));
                 }
                 r = next;

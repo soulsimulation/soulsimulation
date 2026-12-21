@@ -884,6 +884,12 @@ impl Hub {
         &self.places
     }
 
+    /// Where the places bodies are held in are now, as the world tells it with a tick (#9150): the next ticks measure a
+    /// body in one from there.
+    pub fn placed(&mut self, at: Arc<super::placed::PlacesAt>) {
+        self.places.placed(at);
+    }
+
     /// Subscribes to the public entries alone; the subscription's number. A budget below the least for its scopes is
     /// refused (`budget-below-minimum`); an accepted one is never dropped.
     pub fn subscribe(&mut self, r: Request) -> R<usize> {
