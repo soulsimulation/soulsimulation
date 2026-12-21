@@ -2905,9 +2905,9 @@ impl Forms {
             return Ok(());
         };
         let id = fr.intent.id;
-        let hands: Vec<u64> = controller
+        let hands = controller
             .claims(fr.body)
-            .map(|b| hands(b.family()).iter().map(|h| h.slot).collect())
+            .map(|b| hands(b.family()))
             .unwrap_or_default();
         let reserved = self.in_use_but(Some(run));
         // #8725: the things whose places bodies use, none taken or put from under its body.

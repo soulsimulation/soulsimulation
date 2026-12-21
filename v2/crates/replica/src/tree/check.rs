@@ -274,9 +274,10 @@ impl Rules {
     /// build's, each with this build's definition (`worldd`'s `adopt`), in its loaded rules, which have no index: equal
     /// kinds, so the one definition is the entry.
     ///
-    /// #9050: a fork whose entry this build reads otherwise keeps the old reading under the fork's pin beside this
-    /// build's (`worldd`'s `kept_revisions`): two definitions. Rules that fix [`Rules::lends`] as built take the kind
-    /// their writes read; rules that fix none do not choose between two definitions.
+    /// #9050, #9078: a fork whose entry this build reads otherwise reads the fork's pin as this build's revision
+    /// (`worldd`'s `kept_revisions`), one definition under two pins. Where this build makes several revisions of the
+    /// name, the fork's pin keeps its old reading beside them: two definitions. Rules that fix [`Rules::lends`] as built
+    /// take the kind their writes read; rules that fix none do not choose between two definitions.
     fn borrowed(&self, tree: &Tree, node: Id) -> Option<&Kind> {
         let n = tree.node(tree.handle(node)?)?;
         let Some(Value::Text(entry)) = n.fields().get(&F_BORROWS) else {
@@ -310,7 +311,13 @@ impl Rules {
             return k.hands;
         }
         let n = tree.node(tree.handle(node)?)?;
-        self.kinds.get(self.named(n.kind().as_str()))?.hands
+        self.hands_of_kind(n.kind().as_str())
+    }
+
+    /// The hands a thing of kind `kind` takes when held (section 18), by full name or, where these rules index plain
+    /// names, the one kind of its plain name (#8899): a kind an entry makes may carry another pin than these rules'.
+    pub fn hands_of_kind(&self, kind: &str) -> Option<u8> {
+        self.kinds.get(self.named(kind))?.hands
     }
 
     /// #8809: [`Rules::takes_in`] asked of a part before it is written, on `tree` as it stands, as the write's last

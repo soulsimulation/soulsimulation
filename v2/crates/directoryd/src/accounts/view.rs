@@ -57,6 +57,19 @@ pub fn grant_text(kind: &str, id: Id) -> String {
     format!("{kind}-{}-{}", to_hex(&id.scope().0), id.counter())
 }
 
+/// #9081: how many Souls one account can hold in one world before that world's view token, a creator grant beside them,
+/// passes `frame` bytes as the page's sign-in (`{1: token}`: a CBOR map of one, its key, and the text's 3-byte head).
+pub fn souls_in_a_frame(frame: usize) -> usize {
+    let id = Id::new(replica::ids::Scope([0xff; 16]), 0).expect("an id");
+    let (soul, creator) = (
+        grant_text("soul", id).len(),
+        grant_text("creator", id).len(),
+    );
+    // `view.`, ten digits of expiry and a dot, the grants, a dot and the MAC's 64 hex digits
+    let fixed = 5 + "view.".len() + 10 + 1 + creator + 1 + 64;
+    frame.saturating_sub(fixed) / (soul + 1)
+}
+
 /// The body the page follows for a grant (V13c): a Soul's own, since a Soul drives the body with its own id; none for
 /// a creator's. The body is written as the page's key, `<scope hex>.<counter>`.
 pub fn follow_of(grant: &str) -> Option<String> {

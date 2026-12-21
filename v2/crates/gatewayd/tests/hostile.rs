@@ -529,75 +529,72 @@ async fn a6585_a_pages_put_flood_makes_at_most_two_calls_at_once() {
     println!("#6585 A3: {sent} puts, {taken} calls, at most {most} at once, {busy} answered busy");
 }
 
-/// #9071: a view token names every grant its account holds, so a page's sign-in is sized for its token, not for an
-/// intent's frame: one naming 150 grants (about 6.6 KB) is started, as is its renewal on the open socket. Before, it
-/// was closed 1009 `message.too-big` and the owner's card said the world was unavailable. Every other message is still
-/// held to the frame: a page's 5 KB request after it, and an agent's 5 KB intent, are closed 1009 by name.
+/// #9081: a page's view token holds its own world's grants (the directory mints it for the world the page names), so
+/// its sign-in fits an intent's frame and the gateway holds every message to it, a sign-in too. A world's page with 41
+/// of the account's Souls (about 1.9 KB) is started and renewed on the open socket; a token naming 150 (about 6.6 KB,
+/// as one for every world of a large account did) is closed 1009 `message.too-big`, refused from its length.
 #[tokio::test]
-async fn i9071_a_view_sign_in_is_sized_for_its_token_and_nothing_else_is() {
+async fn i9081_a_worlds_view_sign_in_fits_the_frame_and_every_message_is_held_to_it() {
     const KEY: [u8; 32] = [0x5a; 32];
-    let mut tokens = Tokens::default();
-    let agent = issue(&mut tokens, soul(1));
-    let (gw, url) = start("view-sign-in", tokens).await;
+    let (gw, url) = start("view-sign-in", Tokens::default()).await;
     let _ = gw.view_key.set(ViewKey::new(KEY));
-    let token = || {
-        let grants: Vec<String> = (1..=150).map(|n| soul(n).to_text()).collect();
+    let token = |n: u64| {
+        let grants: Vec<String> = (1..=n).map(|n| soul(n).to_text()).collect();
         let body = format!("view.{}.{}", gatewayd::unix_now() + 60, grants.join("/"));
         format!("{body}.{}", to_hex(&ViewKey::new(KEY).mac(body.as_bytes())))
     };
-    let first = token();
-    assert!(first.len() > 6000, "{} bytes", first.len());
-    let started = |m: Option<Result<Message, _>>| match m {
-        Some(Ok(Message::Binary(b))) => decode(&b).map(|d| d.value).ok(),
-        _ => None,
-    };
-    let (mut page, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
-    page.send(hello()).await.unwrap();
-    assert!(matches!(page.next().await, Some(Ok(Message::Binary(_)))));
-    page.send(sign_in(&first)).await.unwrap();
-    let said = |v: Option<Value>| match v {
+    let said = |m: Option<Result<Message, tokio_tungstenite::tungstenite::Error>>| match m
+        .and_then(Result::ok)
+        .and_then(|m| match m {
+            Message::Binary(b) => decode(&b).map(|d| d.value).ok(),
+            _ => None,
+        }) {
         Some(Value::Map(m)) => match m.get(&4) {
             Some(Value::Text(t)) => t.as_str().to_owned(),
             _ => String::new(),
         },
         _ => String::new(),
     };
-    assert_eq!(said(started(page.next().await)), socket::VIEW_STARTED);
-    page.send(sign_in(&token())).await.unwrap();
-    // read past the gateway's word on each of the 150 grants' agents
+    let world = token(41);
+    let most = replica::intent_decode::LIMITS.frame_bytes as usize;
+    assert!(world.len() + 8 < most, "{} bytes", world.len());
+    let (mut page, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    page.send(hello()).await.unwrap();
+    assert!(matches!(page.next().await, Some(Ok(Message::Binary(_)))));
+    page.send(sign_in(&world)).await.unwrap();
+    assert_eq!(said(page.next().await), socket::VIEW_STARTED);
+    page.send(sign_in(&token(41))).await.unwrap();
+    // read past the gateway's word on each of the grants' agents
     let mut renewed = String::new();
-    for _ in 0..400 {
-        renewed = said(started(
+    for _ in 0..200 {
+        renewed = said(
             tokio::time::timeout(Duration::from_secs(5), page.next())
                 .await
                 .ok()
                 .flatten(),
-        ));
+        );
         if renewed == socket::VIEW_RENEWED {
             break;
         }
     }
     assert_eq!(renewed, socket::VIEW_RENEWED);
-    page.send(Message::Binary(vec![0xA5u8; 5000].into()))
-        .await
-        .unwrap();
+    let whole = token(150);
+    assert!(whole.len() > 6000, "{} bytes", whole.len());
+    let (mut big, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    big.send(hello()).await.unwrap();
+    assert!(matches!(big.next().await, Some(Ok(Message::Binary(_)))));
+    let _ = big.send(sign_in(&whole)).await;
     assert_eq!(
-        closed(&mut page).await,
-        Some((socket::TOO_BIG, socket::MESSAGE_TOO_BIG.to_owned()))
-    );
-    let mut ws = connect(&url, agent.reveal()).await;
-    let _ = ws.send(Message::Binary(vec![0xA5u8; 5000].into())).await;
-    assert_eq!(
-        closed(&mut ws).await,
+        closed(&mut big).await,
         Some((socket::TOO_BIG, socket::MESSAGE_TOO_BIG.to_owned()))
     );
 }
 
-/// #9071 (its read): only a page's view sign-in, or its renewal with a token this gateway takes, may pass the intent
-/// frame. A 5 KB first message, a 5 KB agent sign-in, a view sign-in with another key beside the token, a 5 KB text on
-/// a view socket, and a 5 KB renewal whose token is refused are each closed 1009 by name, never read on.
+/// #9071 (its read), and #9081: nothing passes the intent frame. A 5 KB first message, a 5 KB agent sign-in, a view
+/// sign-in with another key beside the token, a 5 KB text on a view socket, and a 5 KB renewal whose token is refused
+/// are each closed 1009 by name, never read on.
 #[tokio::test]
-async fn i9071_nothing_but_a_view_sign_in_passes_the_frame() {
+async fn i9071_every_message_over_the_frame_is_closed_by_name_a_view_sign_in_too() {
     const KEY: [u8; 32] = [0x5a; 32];
     let (gw, url) = start("view-sign-in-only", Tokens::default()).await;
     let _ = gw.view_key.set(ViewKey::new(KEY));
