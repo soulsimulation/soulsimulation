@@ -914,7 +914,7 @@ mod from_entry {
     #[test]
     fn e202_each_end_carrier_stands_off_its_own_end_of_a_low_load() {
         for (file, places) in [
-            ("rack_beam.json", [-1_711_500, 1_711_500]),
+            ("rack_beam.json", [-1_750_000, 1_750_000]),
             ("two_by_four.json", [-1_254_500, 1_254_500]),
             ("plywood_sheet.json", [-1_254_500, 1_254_500]),
             ("rack_upright.json", [-1_559_000, 1_559_000]),

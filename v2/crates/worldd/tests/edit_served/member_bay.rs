@@ -196,6 +196,21 @@ pub(super) fn proposal(
     valid.then_some((*node, intent))
 }
 
+/// How far apart two level boxes are, µm, by the sides of the box each fits in: 0 as they touch, less as one is inside
+/// the other.
+fn apart(a: &sim::ground::scene::Solid, b: &sim::ground::scene::Solid) -> i64 {
+    let span = |s: &sim::ground::scene::Solid, i: usize| {
+        let v = s.ring.iter().map(|p| p[i]);
+        (v.clone().min().unwrap(), v.max().unwrap())
+    };
+    let [(ax, bx), (az, bz)] = [0, 1].map(|i| (span(a, i), span(b, i)));
+    [(ax, bx), (az, bz), ((a.y0, a.y1), (b.y0, b.y1))]
+        .iter()
+        .map(|(p, q)| (q.0 - p.1).max(p.0 - q.1))
+        .max()
+        .unwrap()
+}
+
 pub(super) fn build(tag: &str, file: &str, hash: &str, n: usize, joints: usize) {
     run_build(tag, file, hash, n, joints, false);
 }
@@ -717,6 +732,51 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         .map(|(k, id)| (*id, *k))
         .collect::<BTreeMap<_, _>>();
     assert_eq!(inverse.keys().copied().collect::<BTreeSet<_>>(), stock);
+    // #8550: where a join names both its points, they meet in the world, and the part's end reaches the face it meets
+    // there and goes no farther (a rail that rests on its bearer ends past its face: only the heights meet).
+    let mut met = 0;
+    for (k, id) in &placed {
+        let slot = &slots[*k as usize - 1].1;
+        for j in slot.get("joins").and_then(J::arr).unwrap_or_default() {
+            let (Some(own), Some(its)) = (j.get("own"), j.get("its")) else {
+                continue;
+            };
+            let to = number(slots, field(j, "to"));
+            let at = |id: Id, point: &J| {
+                let h = t.handle(id).unwrap();
+                let entry = content.get(plain(t.node(h).unwrap().kind().as_str()));
+                let p = entry
+                    .and_then(|e| e.get("points")?.get(point.str().unwrap())?.get("at_mm"))
+                    .and_then(J::arr)
+                    .unwrap();
+                let p = Vec3::new(num(&p[0]) * 1000, num(&p[1]) * 1000, num(&p[2]) * 1000);
+                sim::ground::scene::xform_to(t, h, t.handle(w.ground).unwrap())
+                    .unwrap()
+                    .point(p)
+                    .unwrap()
+            };
+            let (a, b) = (at(*id, own), at(placed[&to], its));
+            assert_eq!(a.y, b.y, "{} to {}", slots[*k as usize - 1].0, field(j, "to"));
+            if n == 13 {
+                assert_eq!(a, b, "{} to {}", slots[*k as usize - 1].0, field(j, "to"));
+                // µm between the two materials, as the world holds them.
+                let boxes = |id: Id| {
+                    let ground = t.handle(w.ground).unwrap();
+                    let v =
+                        sim::ground::scene::solids_under(t, t.handle(id).unwrap(), ground).unwrap();
+                    assert!(!v.is_empty());
+                    v
+                };
+                let gap = boxes(*id)
+                    .iter()
+                    .flat_map(|p| boxes(placed[&to]).into_iter().map(move |q| apart(p, &q)))
+                    .min();
+                assert_eq!(gap, Some(0), "{} to {}", slots[*k as usize - 1].0, field(j, "to"));
+                met += 1;
+            }
+        }
+    }
+    assert_eq!(met, if n == 13 { 8 } else { 0 });
     // Compare the undirected slot pairs, counting each native joint once.
     let mut expected = Vec::new();
     let mut actual = Vec::new();

@@ -79,7 +79,11 @@ export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, joine
   }
   const [frame, beam, joist, sheet, flight] = ['frame', 'beam', 'joist', 'sheet', 'flight'].map(p => ({kind: PARTS[p], entry: need(kinds, PARTS[p])}));
   if (stair && !(Number.isSafeInteger(stair.bay) && stair.bay >= 1 && stair.bay <= bays && ['l', 'r'].includes(stair.side))) fail(`the stair goes on a bay from 1 to ${bays}, side l or r`);
-  const levels = [...new Set(joints(frame.entry).map(([, p]) => p.at_mm[1]))].sort((a, b) => a - b);
+  // a level is where a beam's underside goes: the frame's seat meets the beam's end point, `endY` above that underside
+  const endYs = [...new Set(joints(beam.entry).map(([, p]) => p.at_mm[1]))];
+  if (endYs.length !== 1) fail(`${beam.kind} has its ends at ${endYs.join(', ')} mm, not one height`);
+  const [endY] = endYs;
+  const levels = [...new Set(joints(frame.entry).map(([, p]) => p.at_mm[1] - endY))].sort((a, b) => a - b);
   if (!levels.includes(deckMm) || deckMm === levels[0]) fail(`${frame.kind} seats beams at ${levels.join(', ')} mm; the deck goes on one above the lowest`);
   const low = levels[0];
   // the beam's end toward the frame before it (-z) and toward the frame after it (+z)
@@ -100,8 +104,8 @@ export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, joine
     if (bays === 2 && b === 2) place('frame_3', frame, [0, 0, frameZ(3)]);
     for (const [level, y] of [['low', low], ['high', deckMm]]) for (const side of ['l', 'r']) {
       place(`beam_${b}_${level}_${side}`, beam, [side === 'l' ? -BAY.side : BAY.side, y, mid(b)], {joins: [
-        {to: `frame_${b}`, own: ends[-1], its: seat(frame, 'front', side, y)},
-        {to: `frame_${b + 1}`, own: ends[1], its: seat(frame, 'back', side, y)},
+        {to: `frame_${b}`, own: ends[-1], its: seat(frame, 'front', side, y + endY)},
+        {to: `frame_${b + 1}`, own: ends[1], its: seat(frame, 'back', side, y + endY)},
       ]});
     }
   }
