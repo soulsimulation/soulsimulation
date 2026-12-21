@@ -1097,13 +1097,15 @@ impl Engine {
             .filter(|&a| member_parent(tree, a).is_some())
             .filter_map(|a| named_load(tree, a))
             .collect();
-        // #9202: the places in the order they are asked.
+        // #9202: the places in the order they are asked. One whose part lies ready to be raised into it comes first: laid
+        // there, that part has moved the middle of the loose ones, and another place would now be the farthest.
         let mut points =
             sim::ground::scene::slot_points(tree, tree.handle(plan).ok_or_else(missing)?, gh)
                 .unwrap_or_default();
         points.retain(|(slot, _)| ready.get(slot).is_some_and(Vec::is_empty));
         let slots = self.rules.kinds.get(parent.kind().as_str());
         let mut fits: BTreeMap<u64, Vec<Vec3>> = BTreeMap::new();
+        let mut laid = BTreeSet::new();
         for n in tree
             .children(gh)
             .unwrap_or(&[])
@@ -1122,10 +1124,14 @@ impl Engine {
                     .is_some_and(|a| a.contains(k))
                 {
                     fits.entry(*slot).or_default().push(place.position);
+                    let raise = self.raise_here(tree, ground, (plan, *slot), n.id(), origin);
+                    if raise.is_ok_and(|v| v.is_some()) {
+                        laid.insert(*slot);
+                    }
                 }
             }
         }
-        Self::select_candidate(farthest_first(&ready, &points, &fits), |slot| {
+        Self::select_candidate(farthest_first(&ready, &points, &fits, &laid), |slot| {
             // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
             if let Some(said) = asm.skipped(plan, slot) {
                 return Err(said.refusal.clone());
@@ -1343,14 +1349,16 @@ impl Engine {
     }
 }
 
-/// The places of `ready` in the order a build asks them (#9202): of those that wait for no other, the one farthest from
-/// the middle of the loose parts that fit it first (`points`: where each is on the ground, `fits`: where those lie), so
-/// that nothing built stands between the crew and what is left. Then those with no such part, and those that wait.
+/// The places of `ready` in the order a build asks them (#9202): of those that wait for no other, first any whose part
+/// lies ready to be raised into it (`laid`), then the one farthest from the middle of the loose parts that fit it
+/// (`points`: where each is on the ground, `fits`: where those lie), so that nothing built stands between the crew and
+/// what is left. Then those with no such part, and those that wait.
 /// Equal ones keep the plan's order. The middle and not one part: which part is taken is chosen after the place.
 fn farthest_first<'a>(
     ready: &'a BTreeMap<u64, Vec<u64>>,
     points: &[(u64, Vec3)],
     fits: &BTreeMap<u64, Vec<Vec3>>,
+    laid: &BTreeSet<u64>,
 ) -> Vec<(&'a u64, &'a Vec<u64>)> {
     let far = |slot: &u64| -> Option<i128> {
         let (_, at) = points.iter().find(|(k, _)| k == slot)?;
@@ -1364,7 +1372,8 @@ fn farthest_first<'a>(
     let mut out: Vec<_> = ready.iter().collect();
     // Stable: the plan's order stays between equals.
     out.sort_by_cached_key(|(slot, needs)| {
-        std::cmp::Reverse((needs.is_empty(), far(slot).filter(|_| needs.is_empty())))
+        let open = needs.is_empty();
+        std::cmp::Reverse((open, laid.contains(slot), far(slot).filter(|_| open)))
     });
     out
 }
@@ -1390,13 +1399,14 @@ fn places_are_asked_farthest_from_the_loose_parts_that_fit_them_first() {
         (7, at(-9_000, 0)),
         (8, at(-9_000, 0)),
     ];
-    let order = |loose: &[Vec3]| -> Vec<u64> {
+    let asked = |loose: &[Vec3], laid: &[u64]| -> Vec<u64> {
         let fits = (3..=7).map(|k| (k, loose.to_vec())).collect();
-        farthest_first(&ready, &points, &fits)
+        farthest_first(&ready, &points, &fits, &laid.iter().copied().collect())
             .into_iter()
             .map(|(k, _)| *k)
             .collect()
     };
+    let order = |loose: &[Vec3]| asked(loose, &[]);
     let beams = [at(100, 0), at(600, 0), at(2_400, 300), at(3_000, -300)];
     assert_eq!(order(&beams), [4, 6, 3, 5, 8, 7]);
     // One taken at a time, whichever: the order holds.
@@ -1408,6 +1418,9 @@ fn places_are_asked_farthest_from_the_loose_parts_that_fit_them_first() {
     // Stock on the other side: the other way about. None at all: the plan's order.
     assert_eq!(order(&[at(-3_000, 0)]), [3, 5, 4, 6, 8, 7]);
     assert_eq!(order(&[]), [3, 4, 5, 6, 8, 7]);
+    // One laid at the foot of place 6 shifts the middle to the other side; its own place is asked first all the same.
+    let shifted = [at(-3_000, 0)];
+    assert_eq!(asked(&shifted, &[6]), [6, 3, 5, 4, 8, 7]);
 }
 
 #[test]
