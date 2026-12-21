@@ -72,15 +72,24 @@ try {
   say('from its pile', got);
   const p = /fed with the crew's node at x=(-?\d+) z=(-?\d+) mm/.exec(String(got.detail));
   if (got.ok === true || !p) throw Error('no place named');
-  const went = await Promise.all([[a, 1.264], [b, -1.264]].map(([s, o]) => s.cli('walk', `${p[1] / 1000 + o},${p[2] / 1000}`, '--wait')));
-  say('walks', went.map(w => w.ok === true || w));
+  // The front Soul walks the whole crew there, as the client's help says; a put that names another place is followed.
+  const carryTo = async q => { const w = await a.cli('carry', 'to', crew, `${q[1] / 1000},${q[2] / 1000}`); say('carry to', q[1], q[2], w.ok === true || w); const m = await nodes(); say('crew at', m.get(cid(crew))?.at); };
+  await carryTo(p);
   for (const s of [c, d]) must(await act(s, 'activity:join', cid(crew), { 1: 'mars:stay' }), 'join apart');
   await where('before the put');
   const shot = Date.now(), done = put().then(r => { say('put answered', (Date.now() - shot) / 1000, r); return r; });
   let over;
   done.then(() => { over = true; }, () => { over = true; });
   for (let i = 0; i < 120 && !over; i++, await sleep(150)) { const m = await nodes(), v = m.get(sheet); say('track', cid(v.parent) === row ? 'in the row' : m.get(cid(crew))?.at, v.at, v.slot ?? null); }
-  must(await done, 'put');
+  let last = await done;
+  for (let i = 0; i < 3 && last.ok !== true; i++) {
+    const q = /fed with the crew's node at x=(-?\d+) z=(-?\d+) mm/.exec(String(last.detail));
+    if (!q) break;
+    await carryTo(q);
+    last = await put();
+    say('put again', last);
+  }
+  must(last, 'put');
   await sleep(3500);
   n = await where('after');
   say('the sheet', n.get(sheet));
