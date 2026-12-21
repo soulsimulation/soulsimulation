@@ -4484,9 +4484,14 @@ impl Engine {
                     return self.holder_leave_step(live, c, slots, town, activity, a, None, now);
                 }
                 // 0.135 A2: while a crew's part is on its way in or back, or its take or seating waits for its commit,
-                // the crew is not left; at any other time a leave breaks its carry off, as any carry's.
+                // the crew is not left; at any other time a leave breaks its carry off, as any carry's. #9274: one apart
+                // from the crew leaves on a way in: the rest of the way is judged again without it as the part goes on.
+                let apart = self.activities.everyone(activity).is_some_and(|all| {
+                    let own = all.iter().find(|m| m.body == a.body);
+                    own.is_some_and(|m| self.activities.is_apart(&m.role))
+                });
                 if self.taking.contains_key(&activity)
-                    || self.asm.as_ref().is_some_and(|s| s.busy(activity))
+                    || !apart && self.asm.as_ref().is_some_and(|s| s.busy(activity))
                 {
                     return Err(refusal("crew.setting-in", show(activity)));
                 }
