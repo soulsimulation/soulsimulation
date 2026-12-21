@@ -44,9 +44,13 @@ const lastAt = (c: HoldClimb) => c.contacts.reduce((m, x) => Math.max(m, x.at), 
 /** The body's climbs of ladder links as the world gives them: from when to when, and the way each faces (foot to landing,
  *  radians, atan2(dz, dx); null when its line rises straight up). */
 export function ladderClimbs(climbs: readonly HoldClimb[] | undefined): { from: number; off: number; facing: number | null }[] {
-  return (climbs ?? []).filter((c) => c.ladder && c.contacts.length).map((c) => {
+  return (climbs ?? []).flatMap((c, i, all) => {
+    if (!c.ladder || !c.contacts.length) return [];
     const a = c.line[0], b = c.line[c.line.length - 1], dx = b[0] - a[0], dz = b[2] - a[2];
-    return { from: firstAt(c), off: lastAt(c), facing: Math.hypot(dx, dz) < 150 ? null : Math.atan2(dz, dx) };
+    // A pause has no later contacts until a new record resumes or cuts the climb.
+    // A newer record also supersedes the predicted end of the preceding one.
+    const off = Math.min(keeps(c) ? Infinity : lastAt(c), all[i + 1]?.start ?? Infinity);
+    return { from: firstAt(c), off, facing: Math.hypot(dx, dz) < 150 ? null : Math.atan2(dz, dx) };
   });
 }
 
@@ -55,7 +59,7 @@ export function ladderClimbs(climbs: readonly HoldClimb[] | undefined): { from: 
 function keeps(c: HoldClimb): boolean {
   const now = new Map<string, number | undefined>();
   for (const x of [...c.contacts].sort((a, b) => a.at - b.at)) now.set(x.limb, x.hold);
-  return [...now].some(([limb, hold]) => hold !== undefined && (/(^|[:-])hand/.test(limb) || hold !== c.line.length - 1));
+  return [...now].some(([limb, hold]) => hold !== undefined && (/(^|[:-])hand/.test(limb) || (c.ladder && hold !== c.line.length - 1)));
 }
 
 /** The climb the page draws at world µs t, as the take carries it (metres), or null: from RAMP before its first contact

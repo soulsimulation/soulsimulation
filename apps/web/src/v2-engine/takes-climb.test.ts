@@ -7,7 +7,7 @@ import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { frameCtx, framePose } from '../../../../mars/viewer/app/engine-view/frame-gait.ts';
 import { wayRows } from './source/source.ts';
-import type { HoldClimb } from './take-holds.ts';
+import { ladderClimbs, type HoldClimb } from './take-holds.ts';
 import { holdLinePose, type HoldLineTake } from '../../../../mars/viewer/app/engine-view/hold-line-pose.ts';
 import { chunkOf, ladderAt, ladderOn, laddersOf, TICK_US, TURN_RATE, type Body, type WorldSample } from './takes.ts';
 
@@ -189,4 +189,19 @@ test('#5563: the body turns to the ladder and back over several pictures from th
     prev = e.yaw;
   }
   assert.ok(facing > 40, `faces the frame on the rungs: ${facing}`);
+});
+
+test('#5563: a paused climb keeps its recorded rungs until the next record supersedes it', () => {
+  const b = climber('paused'), c = given(b);
+  const pause: HoldClimb = { ...c, start: t0, contacts: [{ at: t0, limb: 'souls:leg-left', hold: 1 }] };
+  b.holdClimbs = [pause];
+  b.samples = [0, 10, 20, 30, 40].map(k => ({ at: t0 + k * TICK_US, p: [foot[0], 320, foot[1]] }));
+  const unread = [new Proxy({}, { get: () => { throw new Error('inferred a ladder during a pause'); } })] as unknown as typeof ladders;
+  const take = chunkOf([b], FROM, frame, 40, [], unread).take as unknown as Take;
+  const shown = sampleTake(take, take.dt * 30).entities.paused;
+  assert.ok((shown.state.holdLine as HoldLineTake).keep);
+  assert.equal(shown.state.on ?? null, null);
+  const resume = t0 + 40 * TICK_US;
+  const next: HoldClimb = { ...c, start: resume, contacts: [{ at: resume, limb: 'souls:leg-left' }] };
+  assert.deepEqual(ladderClimbs([c, pause, next]).map(x => x.off), [t0, resume, resume]);
 });
