@@ -51,6 +51,19 @@ fn sitter_from() -> Vec3 {
     Vec3::new(sofa_at().x - 500_000, 0, sofa_at().z + 900_000)
 }
 
+/// #9224: the Soul that sits down under the held load, and where it stands before it does.
+fn comer() -> Id {
+    id(97)
+}
+fn comer_from() -> Vec3 {
+    Vec3::new(origin().x, 0, origin().z + 2_000_000)
+}
+
+/// Where the sofa stands for it: its first seat 450 mm from the load's middle, inside the load's outline.
+fn sofa_by_the_load() -> Vec3 {
+    Vec3::new(origin().x + 500_000, 0, origin().z + 350_000)
+}
+
 /// The fixed geometry the load is swept against: the fixture without the load itself.
 fn fixed(blocked: bool) -> carry::Fixed {
     carry::Fixed::of(built(blocked, false).tree(), ground()).unwrap()
@@ -94,6 +107,9 @@ fn built_with(blocked: bool, load: bool, stranger: Option<(Id, Vec3)>) -> Replic
             }
             changes.push((sofa(), seated));
         } else {
+            if body == comer() {
+                changes.push(create(sofa(), SOFA, g, sofa_by_the_load()));
+            }
             changes.push(create(body, WALKER, g, at));
         }
     }
@@ -257,12 +273,12 @@ impl Clock {
         tick: i64,
         soul: Id,
         verb: &str,
-        target: Id,
+        target: impl Into<Option<Id>>,
         parameters: BTreeMap<u64, Value>,
     ) -> Receiver<Vec<u8>> {
         let sequence = self.sequences.entry(soul).or_default();
         *sequence += 1;
-        let bytes = intent_bytes(soul, *sequence, verb, Some(target), parameters);
+        let bytes = intent_bytes(soul, *sequence, verb, target.into(), parameters);
         let (reply, rx) = channel();
         self.run
             .world
@@ -661,6 +677,141 @@ fn i9097_a_soul_seated_by_its_entry_holds_no_crew() {
             "the crew advances past where it would have been held"
         );
     }
+}
+
+/// #9224: a Soul sits down, in a seat only the sofa's entry gives a point for, under a load two others hold. A set-down
+/// asked then is refused as over anybody (`edit.would-bury`) and names it, and the crew goes on holding the load; a turn
+/// that brings the load against it is refused. Once it is up and gone, the load is set down. Read by the point the sofa
+/// lists (none), it was under no load, and the set-down was refused only by where it could walk out to.
+#[test]
+fn i9224_a_soul_seated_by_its_entry_under_a_load_is_named() {
+    let g = ground();
+    let fixture = || built_with(false, true, Some((comer(), comer_from())));
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    cfg.measures = false;
+    cfg.tick = Duration::from_micros(50_000);
+    cfg.bodies = Some(Box::new(move |_| {
+        let r = fixture();
+        let town = Town::new(
+            r.tree().frozen(),
+            g,
+            Doors::new(r.header().clone(), tree_rules(), r.tree().to_state().next),
+        )
+        .unwrap();
+        let frame = Frame {
+            node: g,
+            slot: None,
+        };
+        let placed: Vec<_> = positions()
+            .into_iter()
+            .chain([(comer(), comer_from())])
+            .map(|(body, p)| {
+                town.surfaces[&g]
+                    .place(body, frame, p, Quat::IDENTITY)
+                    .unwrap()
+            })
+            .collect();
+        let mut b = Bodies::new(town, 50_000)?;
+        for body in placed {
+            b.add_body(humanoid(), body)?;
+        }
+        for mut p in sofa_places(g) {
+            let off = sofa_by_the_load().minus(sofa_at()).unwrap();
+            p.point = p.point.plus(off).unwrap();
+            b.add_place(p)?;
+        }
+        Ok(b)
+    }));
+    cfg.engine = Some((
+        tree_rules(),
+        vec![activity(CARRY, ["test:front", "test:back"])],
+    ));
+    let Json::Obj(mut kinds) = entries() else {
+        unreachable!()
+    };
+    kinds.iter_mut().find(|(k, _)| k == PLANK).unwrap().1 = panel();
+    let rules = Rules {
+        kinds: Json::Obj(kinds).into(),
+        moves: Json::Obj(Vec::new()),
+    };
+    let store = Mem::default();
+    let world = answers::start(fixture(), rules, store.clone(), cfg).unwrap();
+    let mut clock = Clock {
+        run: Run {
+            world,
+            store,
+            path: std::path::PathBuf::new(),
+        },
+        sequences: BTreeMap::new(),
+        seated: false,
+    };
+    let [(front, _), (back, _)] = positions();
+    let carry = Value::Text(name(&fullname(CARRY)));
+    let made = clock.act(1, front, "activity:propose", g, p(&[(1, carry)]));
+    let crew = clock.run.created(&made, CARRY);
+    for (tick, body, role) in [(3, front, "test:front"), (5, back, "test:back")] {
+        let role = p(&[(1, Value::Text(name(role)))]);
+        clock.act(tick, body, "activity:join", crew, role);
+    }
+    clock.act(7, front, "activity:start", crew, BTreeMap::new());
+    let part = p(&[(1, plank().to_value())]);
+    clock.act(9, front, "carry:lift", crew, part);
+    clock.to(40);
+    let sat = clock.ask(41, comer(), "test:sit_first", sofa(), BTreeMap::new());
+    clock.to(140);
+    terminal(&sat).expect("seated under the load");
+    let held = |clock: &Clock| {
+        let bytes = clock.run.store.0.lock().unwrap().bytes.clone();
+        let mut r = built_with(false, true, Some((comer(), comer_from())));
+        for record in recover(&bytes).unwrap().records {
+            if !sim::recorder::is_input(&record) {
+                r.apply(&Part::read(&record).unwrap()).unwrap();
+            }
+        }
+        (parent(&r, plank()), parent(&r, comer()))
+    };
+    let holding = (Some(crew), Some(carry::SLOT));
+    assert_eq!(held(&clock), (holding, (Some(sofa()), Some(1))));
+
+    let who = replica::world_model::show(comer());
+    let refused = |rx: &Receiver<Vec<u8>>| {
+        let f = rx
+            .try_iter()
+            .find(|f| answers::progress_of(f).is_none())
+            .expect("a terminal answer");
+        (
+            answer_in(&f).1.expect_err("refused"),
+            arm_reach::words_in(&f),
+        )
+    };
+    let down = clock.ask(141, front, "carry:set-down", crew, BTreeMap::new());
+    clock.to(143);
+    let (rule, words) = refused(&down);
+    assert_eq!(rule, replica::edit::BURIES, "{words}");
+    assert!(words.contains(&who), "names who sits there: {words}");
+    let heading = p(&[(
+        3,
+        Value::Array(vec![Value::Uint(0), Value::Uint(0), Value::Uint(20_000)]),
+    )]);
+    let turn = clock.ask(144, front, "carry:turn", crew, heading);
+    clock.to(146);
+    let (rule, words) = refused(&turn);
+    assert_eq!(rule, "carry-turn-way-occupied", "{words}");
+    assert_eq!(held(&clock).0, holding, "the crew holds the load still");
+
+    let up = clock.ask(147, comer(), "eden:rise", None, BTreeMap::new());
+    clock.to(260);
+    terminal(&up).expect("up");
+    let away = point(Vec3::new(comer_from().x, 0, comer_from().z + 1_000_000));
+    let gone = clock.ask(261, comer(), "eden:walk", g, away);
+    clock.to(360);
+    terminal(&gone).expect("away");
+    let down = clock.ask(361, front, "carry:set-down", crew, BTreeMap::new());
+    clock.to(420);
+    terminal(&down).expect("set down once nobody is under it");
+    assert_eq!(held(&clock).0, (Some(g), None), "on the ground");
+    clock.run.world.stop();
 }
 
 #[path = "crew_tick.rs"]
