@@ -172,17 +172,25 @@ tests_worldd_edit() {
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
 # or a facts file CI lacks.
-tests_worldd_nightly() {
-  local attrs names
-  # None marked is nothing to run (#7578 removed the last one); marked tests whose names are not read is a fault.
-  attrs=$(cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | grep -c '#\[ignore = "nightly' || true)
-  [[ $attrs -gt 0 ]] || { echo "v2: no edit_served test is marked nightly; nothing to run"; return 0; }
-  names=$(grep -h -A3 '#\[ignore = "nightly' crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs |
-    sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
-  [[ $(printf '%s\n' "$names" | grep -c .) == "$attrs" ]] ||
-    { echo "v2: $attrs edit_served tests marked nightly, but their names were not all read" >&2; return 1; }
-  # shellcheck disable=SC2086 # one filter per name
-  step tests-worldd-nightly nightly_tests $names
+tests_worldd_nightly() { # TRIAL BRANCH ONLY: never merged
+  local F="#9248|test result|panicked|^error|FAILED|left:|right:"
+  echo "== fmt"; cargo fmt --all -- --check || true
+  echo "== lints"; cargo clippy -p sim -p skills -p worldd --all-targets --locked -- -D warnings 2>&1 | grep -aE "^(error|warning)" -A12 | head -150 || true
+  own() { cargo test -p worldd --locked --test acts -- i9248 --nocapture 2>&1 | grep -aE "$F" -A3 || true; }
+  echo "== own"; own
+  echo "== acts"; cargo test -p worldd --locked --test acts 2>&1 | grep -aE "test result|panicked|FAILED|^error" -A4 || true
+  echo "== seats, moves, sim, skills"; cargo test -p worldd --locked --test seat_tracks --test class_seats --test moves --test orders --test rise_clear 2>&1 | grep -aE "test result|panicked|FAILED|^error" -A4 || true
+  cargo test -p sim -p skills --locked 2>&1 | grep -aE "test result: F|panicked|FAILED|^error" -A4 || true
+  cp crates/skills/src/form_runner/mod.rs /tmp/fr.rs; cp crates/sim/src/forms/mod.rs /tmp/fm.rs
+  python3 - <<'P'
+p='crates/skills/src/form_runner/mod.rs'; s=open(p).read()
+a=" if point.as_str() == TO_THING)"; assert s.count(a)==1
+open(p,'w').write(s.replace(a," if !point.as_str().is_empty())"))
+p='crates/sim/src/forms/mod.rs'; s=open(p).read()
+a="                let _ = w.controller.set(fr.body, d, Part::Facing(q));\n"; assert s.count(a)==1
+open(p,'w').write(s.replace(a,"                let _ = q;\n"))
+P
+  echo "== without: a named point kept, the turn after a step"; own
 }
 # The tests named in the arguments. One that measures writes its row to the log as it ends, passed or not
 # (`nightly row: `, member_variants.rs, #6503), under the heading said first here, and nightly-report.mjs puts the rows in
