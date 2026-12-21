@@ -243,8 +243,8 @@ fn a_seat_without_class_spacing_and_a_named_shoulder_keep_their_own_rules() {
         .insert(F_SHOULDER, Value::Array(vec![g.other.id.to_value()]));
     let mut route = sent(x(5_000_000));
     assert_eq!(route.step(&mut g), Progress::Going);
-    assert_eq!(g.at, x(70_000));
-    assert!(gap(g.at, other) >= ROOM + SLACK);
+    assert!(g.at.x > 0, "{:?}", g.at);
+    assert!(gap(g.at, other) >= skills::passing::least(Some(min)));
     g.at = at;
     g.other.velocity = x(1);
     let mut route = sent(x(5_000_000));
@@ -326,5 +326,106 @@ fn a_place_beyond_a_narrow_gap_is_approached_from_the_open_side() {
         }
         assert!(gap(g.at, goal) <= ON_SPOT, "{:?}", g.at);
         assert!(!g.fields.contains_key(&F_SHORT));
+    }
+}
+
+/// An ordinary walk along `route` to its end or for `most` ticks: how near it came to the other body, and how it stood.
+fn walked(g: &mut Ground, route: &mut Route, most: i64) -> (i64, Progress) {
+    let mut near = gap(g.at, g.other.position);
+    for _ in 0..most {
+        let before = g.at;
+        let end = route.step(g);
+        assert!(gap(before, g.at) <= SPEED * TICK / 1_000_000 + 1);
+        near = near.min(gap(g.at, g.other.position));
+        g.now += TICK;
+        if end != Progress::Going {
+            return (near, end);
+        }
+    }
+    (near, Progress::Going)
+}
+
+fn ordinary(to: Vec3) -> Route {
+    Route::new(vec![Leg { to, link: None }], SPEED, TICK)
+}
+
+/// #8483, #9191: the two approaches of the rehearsals, a walk whose line runs 328.6 mm and 379.4 mm beside a body at
+/// rest on open ground, both ways past it and on either side: it keeps three quarters of the two bodies' room, and
+/// arrives. Under the one distance for every size (what it keeps when no size is known) it passes nearer.
+#[test]
+fn i9191_a_walk_passes_a_standing_body_at_three_quarters_of_their_room() {
+    for (a, b, keeps) in [
+        (Size::Standard, Size::Standard, 420_000),
+        (Size::Standard, Size::Medium, 502_500),
+        (Size::Medium, Size::Medium, 585_000),
+    ] {
+        for beside in [328_575, 379_400, -328_575, -379_400] {
+            for way in [1, -1] {
+                for me in [1, 2] {
+                    let past = |apart: Option<i64>| {
+                        let still = Vec3::new(0, 0, beside);
+                        let mut g = Ground::new(me, x(-3_000_000 * way), still, apart);
+                        let goal = x(5_000_000 * way);
+                        let (near, end) = walked(&mut g, &mut ordinary(goal), 400);
+                        assert_eq!(end, Progress::Done, "{a:?} {b:?} {beside} {way}: {:?}", g.at);
+                        assert!(!g.fields.contains_key(&F_SHORT));
+                        near
+                    };
+                    let near = past(Some(a.apart_mm(b) * 1000));
+                    assert!(near >= keeps, "{a:?} {b:?} {beside} {way}: {near} µm");
+                    assert!(past(None) < 420_000);
+                }
+            }
+        }
+    }
+}
+
+/// #9191: a walk whose only way another body stands in does its waiting outside their whole room: not a tick at rest
+/// inside it, and it goes on once that body has gone.
+#[test]
+fn i9191_a_held_walk_waits_outside_the_other_bodys_room() {
+    for size in [Size::Standard, Size::Medium] {
+        let apart = size.apart_mm(size) * 1000;
+        let mut g = Ground::new(1, x(0), x(2_000_000), Some(apart));
+        g.width = 50_000;
+        let mut route = ordinary(x(9_000_000));
+        let (mut at_rest, mut moved, mut last) = (0, 0, g.at);
+        for t in 0..400 {
+            assert_eq!(route.step(&mut g), Progress::Going, "{size:?} tick {t}");
+            g.now += TICK;
+            at_rest = if g.at == last { at_rest + 1 } else { 0 };
+            moved += i64::from(t >= 200 && g.at != last);
+            last = g.at;
+            let near = gap(g.at, g.other.position);
+            assert!(near >= skills::passing::passing(Some(apart)), "{near}");
+            assert!(at_rest < 20 || near >= apart, "{size:?} tick {t}: at rest at {near} µm");
+        }
+        assert!(moved < 20, "{size:?}: it stands, never up to it and back again: {moved} ticks");
+        g.other.position = x(60_000_000);
+        assert_eq!(walked(&mut g, &mut route, 400).1, Progress::Done, "{size:?}: {:?}", g.at);
+    }
+}
+
+/// #9191: a squeeze past the body the world named keeps as wide of it as the ground leaves: half their room, or three
+/// tenths where half does not fit, dead ahead or not; and it comes out beyond.
+#[test]
+fn i9191_a_squeeze_is_as_shallow_as_the_place_allows() {
+    for (size, width, least) in [
+        (Size::Standard, 320_000, 280_000),
+        (Size::Standard, 200_000, 168_000),
+        (Size::Medium, 420_000, 390_000),
+        (Size::Medium, 260_000, 234_000),
+    ] {
+        for off in [0, 60_000, -60_000] {
+            let apart = size.apart_mm(size) * 1000;
+            let mut g = Ground::new(1, Vec3::new(0, 0, off), x(2_000_000), Some(apart));
+            g.width = width;
+            g.fields
+                .insert(F_SHOULDER, Value::Array(vec![g.other.id.to_value()]));
+            let (near, end) = walked(&mut g, &mut ordinary(x(9_000_000)), 400);
+            assert_eq!(end, Progress::Done, "{size:?} {width} {off}: {:?}", g.at);
+            let most = least + SLACK + 5_000;
+            assert!((least..=most).contains(&near), "{size:?} {width} {off}: {near} µm");
+        }
     }
 }
