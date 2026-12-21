@@ -508,7 +508,10 @@ fn a_walker_goes_round_a_body_that_closes_the_way_at_a_corner() {
             near = p;
         }
     }
-    println!("alone: {took} ticks, {} mm from the corner", common::dist(near, corner) / 1000);
+    println!(
+        "alone: {took} ticks, {} mm from the corner",
+        common::dist(near, corner) / 1000
+    );
     let l = common::dist(near, corner).max(1);
     let holder = Vec3::new(
         near.x + (near.x - corner.x) * 250_000 / l,
@@ -525,13 +528,28 @@ fn a_walker_goes_round_a_body_that_closes_the_way_at_a_corner() {
             n += 1;
             let p = w.runner.controller.body(id(1)).unwrap().pose.position;
             if n % 10 == 0 {
-                println!("{n}: {} mm from it, {} mm to go", common::dist(p, holder) / 1000, common::dist(p, to) / 1000);
+                println!(
+                    "{n}: {} mm from it, {} mm to go",
+                    common::dist(p, holder) / 1000,
+                    common::dist(p, to) / 1000
+                );
             }
         }
         let ended = w.ended();
-        println!("ended: {ended:?} after {n} ticks; nearest {} mm", w.nearest / 1000);
-        assert!(w.nearest >= 315_000, "never into its space: {} um", w.nearest);
-        assert_eq!(ended.get(&id(1)).expect("the walk ends").1, "Done", "it arrives");
+        println!(
+            "ended: {ended:?} after {n} ticks; nearest {} mm",
+            w.nearest / 1000
+        );
+        assert!(
+            w.nearest >= 315_000,
+            "never into its space: {} um",
+            w.nearest
+        );
+        assert_eq!(
+            ended.get(&id(1)).expect("the walk ends").1,
+            "Done",
+            "it arrives"
+        );
         assert!(n - took <= 80, "{n} ticks, {took} alone");
     }
 }

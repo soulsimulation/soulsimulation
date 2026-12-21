@@ -153,6 +153,11 @@ pub const STANDING: u32 = 10;
 pub const DETOUR_TICKS: u32 = 60;
 /// A way round's point is reached within this, µm.
 pub const AT_DETOUR: i64 = 100_000;
+/// How far round a body at rest each point of a way round it lies from the last, thousandths (cosine, sine), the
+/// farthest first (#9252): a quarter turn, 60, 45, 30 and 20 degrees.
+const ROUND: [(i64, i64); 5] = [(0, 1000), (500, 866), (707, 707), (866, 500), (940, 342)];
+/// The most points one way round a body takes (#9252): once round it, at 30 degrees each.
+const ROUND_MOST: u32 = 12;
 /// How far beyond two radii a way round passes a body at rest, µm.
 pub const PASS: i64 = 100_000;
 /// A walker the mover slid along a ground edge is taken to walk along it this many ticks.
@@ -182,6 +187,20 @@ enum Crossing {
     Asked,
     /// Seen carried.
     Carried,
+}
+
+/// A way round a body at rest it keeps to (#9252): until the body no longer closes the way on, or has moved.
+#[derive(Clone, Copy, Debug)]
+struct Round {
+    /// The body, where it stood when the way was found, and the space it is passed at, µm.
+    at: Near,
+    space: i64,
+    /// The side it is passed on (right of the walk's line positive).
+    side: i64,
+    /// The points taken so far.
+    points: u32,
+    /// Its first side was shut on the way: it goes back round by the other.
+    turned: bool,
 }
 
 /// N7's walk along `legs` (planned by the world for the intent), at free speed `speed`, ticks of `tick`.
@@ -220,6 +239,8 @@ pub struct Route {
     /// A way out through an opening in a row ahead (#7456): the point past the opening, walked to once the detour's
     /// point before it is reached.
     exit: Option<Vec3>,
+    /// The body its way round goes round (#9252). Set with a detour, and ends with it.
+    round: Option<Round>,
     /// The bodies near and how many ticks in a row each has been seen at rest.
     resting: Vec<(Id, u32)>,
     /// A body it stepped back from, to find a way round once back.
@@ -300,6 +321,7 @@ impl Route {
             blocked: 0,
             detour: None,
             exit: None,
+            round: None,
             resting: Vec::new(),
             retry: None,
             giving: None,
@@ -1228,8 +1250,19 @@ impl Skill for Route {
                 walk(host, [0, 0]);
                 return Progress::Done;
             }
+            // #9252: at a point of its way round a body: on round it while the way on still leads past it too near.
+            Some((s, l, _))
+                if l == self.leg
+                    && len([s.x - p.x, s.z - p.z]) <= AT_DETOUR
+                    && self.round.is_some() =>
+            {
+                let next = self.on_round(host, (p, leg.to), &near, space);
+                self.detour = next.map(|s| (s, l, DETOUR_TICKS));
+                next
+            }
             _ => {
                 (self.detour, self.exit, self.out) = (None, None, false);
+                self.round = None;
                 None
             }
         };
@@ -1595,6 +1628,7 @@ impl Skill for Route {
         {
             self.detour = Some((s, self.leg, DETOUR_TICKS));
             self.exit = exit;
+            self.round = Some(Round::of(b, space(&b), (p, aim), s));
         }
         // Held by a body standing ahead: after DETOUR_AFTER ticks, a way round it (A2-2). Not while it gives way: it
         // stands for the one it named, and a step back would end the giving uncounted (#6775).
@@ -1726,6 +1760,7 @@ impl Skill for Route {
                             }
                             self.detour = Some((s, self.leg, DETOUR_TICKS));
                             self.exit = exit;
+                            self.round = (!back).then(|| Round::of(*b, space(b), (p, aim), s));
                             self.yielding = None;
                             // Stepped back: from there it looks for a way round the same body at once.
                             self.retry = back.then_some(*b);
@@ -1867,6 +1902,13 @@ impl Route {
                 }
             }
         }
+        // So near `b` that every straight way beside it cuts into its space (#9252): round it, close by, a part of a turn
+        // at a time.
+        for side in [first, -first] {
+            if let Some(s) = self.point_round(host, p, (b, space), side, near, spacing) {
+                return Some((s, false, None));
+            }
+        }
         // Hemmed in, no way round from here: a step back the way it came, to look again from there; half as far when
         // a whole step back would end too near a body (#7456).
         for k in [1, 2] {
@@ -1876,6 +1918,73 @@ impl Route {
             }
         }
         None
+    }
+
+    /// The next point of a way round the body at `b`, passed at `space`, for a walker at `p` going to `side` of it: the
+    /// farthest round it that a straight walk reaches clear of every body near (#9252).
+    fn point_round(
+        &self,
+        host: &mut dyn Host,
+        p: Vec3,
+        (b, space): (Vec3, i64),
+        side: i64,
+        near: &[Near],
+        spacing: impl Fn(&Near) -> i64 + Copy,
+    ) -> Option<Vec3> {
+        let o = [p.x - b.x, p.z - b.z];
+        let l = len(o).max(1);
+        for (c, s) in ROUND {
+            let u = [
+                (o[0] * c + side * o[1] * s) / 1000,
+                (o[1] * c - side * o[0] * s) / 1000,
+            ];
+            for far in [space + PASS, space + PASS / 3] {
+                let q = Vec3::new(b.x + u[0] * far / l, p.y, b.z + u[1] * far / l);
+                if clear_by(p, q, near, spacing) && reaches(host, q) {
+                    return Some(q);
+                }
+            }
+        }
+        None
+    }
+
+    /// On its way round a body (#9252), at one of its points `p`: the next one, while the world's way on to `to` still
+    /// passes too near that body, as it does from every place where the shortest way leads between the body and a wall.
+    /// None once the way on is clear of it, once it has moved, when it stands on `to` itself (no way round leads there),
+    /// or when there is no way on round it by either side.
+    fn on_round(
+        &mut self,
+        host: &mut dyn Host,
+        (p, to): (Vec3, Vec3),
+        near: &[Near],
+        spacing: impl Fn(&Near) -> i64 + Copy,
+    ) -> Option<Vec3> {
+        let mut r = self.round.take()?;
+        let b = r.at.position;
+        let stays = near
+            .iter()
+            .all(|n| n.id != r.at.id || (n.position == b && n.velocity == Vec3::ZERO));
+        if !stays || r.points >= ROUND_MOST || len([to.x - b.x, to.z - b.z]) < r.space {
+            return None;
+        }
+        let from = host.body();
+        let Some(Answer::Point(aim)) = host.ask(&Ask::Toward { from, to }) else {
+            return None;
+        };
+        if clear_by(p, aim, &[r.at], |_| r.space) {
+            return None;
+        }
+        r.points += 1;
+        loop {
+            if let Some(s) = self.point_round(host, p, (b, r.space), r.side, near, spacing) {
+                self.round = Some(r);
+                return Some(s);
+            }
+            if r.turned {
+                return None;
+            }
+            (r.side, r.turned) = (-r.side, true);
+        }
     }
 
     /// The room at rest `n` keeps from this walker, µm (#7557): the two bodies' distance apart at rest, as the world
@@ -1950,6 +2059,20 @@ impl Route {
             }
         }
         None
+    }
+}
+
+impl Round {
+    /// Round `at`, passed at `space`, for a walker at `p` aiming at `aim` whose way round begins at `s`.
+    fn of(at: Near, space: i64, (p, aim): (Vec3, Vec3), s: Vec3) -> Round {
+        let across = (s.z - p.z) * (aim.x - p.x) - (s.x - p.x) * (aim.z - p.z);
+        Round {
+            at,
+            space,
+            side: if across < 0 { -1 } else { 1 },
+            points: 0,
+            turned: false,
+        }
     }
 }
 
