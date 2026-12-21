@@ -1,7 +1,8 @@
 // #5766: a slide's words are untrusted plain text: capped, control characters dropped, first line the title.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SLIDE_LIMITS, faceShows, forgetAllText, forgetText, laySlide, showText, slideOf, textHeld, wordsOf, wrap, type Measure, type Slide } from './slide.ts';
+import library from '../../../../../content/library/pictures.json' with { type: 'json' };
+import { DECK, SLIDE_LIMITS, deckSlide, deckSlides, layPicture, faceShows, forgetAllText, forgetText, laySlide, showText, slideOf, textHeld, wordsOf, wrap, type Measure, type Slide } from './slide.ts';
 
 test('a slide is a title and up to five short lines of plain text; nothing is a slide when empty', () => {
   assert.equal(slideOf(null), null);
@@ -126,4 +127,29 @@ test('words that cannot fit even at the smallest size end in an ellipsis, never 
 test('a word wider than a row is broken between its characters', () => {
   const rows = wrap('x'.repeat(30), 50, 10, '500', measure);
   assert.deepEqual(rows.map((r) => r.length), [10, 10, 10]);
+});
+
+test('#9129: a deck is its slides parted by a line ---; the count picks one; a picture line names a library picture', () => {
+  const deck = 'Tides\nTwice a day\n---\nSprings\npicture: picture:colour_study\nIn line\n --- \n\n---\nQuestions';
+  assert.deepEqual(deckSlides(deck), ['Tides\nTwice a day', 'Springs\npicture: picture:colour_study\nIn line', 'Questions'], 'a part with no words is no slide');
+  // #9218: the sign that ends a line is the library file's, which every world serves its clients
+  assert.deepEqual(deckSlides(['A', library.deck.slides_part_at, 'B'].join(library.deck.lines_part_at)), ['A', 'B']);
+  assert.deepEqual(deckSlides('A | a1 | --- | B'), ['A \n a1 ', ' B'], 'on one command line, | ends a line');
+  assert.deepEqual(deckSlides('No rule here'), ['No rule here']);
+  assert.equal(deckSlides(Array.from({ length: 14 }, (_, i) => `S${i}`).join('\n---\n')).length, DECK.slides);
+  assert.equal(deckSlide(deck, 1), 'Tides\nTwice a day');
+  assert.equal(deckSlide(deck, 3), 'Questions');
+  assert.equal(deckSlide(deck, 0), 'Tides\nTwice a day', 'no count: the first');
+  assert.equal(deckSlide(deck, undefined), 'Tides\nTwice a day');
+  assert.equal(deckSlide(deck, 4), undefined, 'past the end: an empty face');
+  assert.equal(deckSlide(null, 2), null); assert.equal(deckSlide(undefined, 2), undefined);
+  assert.deepEqual(slideOf(deckSlide(deck, 2)), { title: 'Springs', lines: ['In line'], picture: 'picture:colour_study' });
+  assert.deepEqual(slideOf('picture: colour_study'), { title: '', lines: [], picture: 'colour_study' }, 'a picture alone is a slide');
+  assert.deepEqual(slideOf('Title | picture: https://example.com/x.png'), { title: 'Title', lines: [], picture: 'https://example.com/x.png' }, 'an address is only an id that is no row: never loaded');
+  assert.deepEqual(slideOf('Title | a picture: of words'), { title: 'Title', lines: ['a picture: of words'] });
+  // the picture has the right of the face, whole and unstretched; the words keep 58 % of it
+  const wide = layPicture(1000, 500, 400, 100), tall = layPicture(1000, 500, 100, 400);
+  assert.equal(wide.words, 580); assert.equal(tall.words, 580);
+  for (const p of [wide, tall]) { assert.ok(p.x >= 580 && p.x + p.w <= 1000 - 34 && p.y >= 35 && p.y + p.h <= 465, JSON.stringify(p)); }
+  assert.ok(Math.abs(wide.w / wide.h - 4) < 1e-9 && Math.abs(tall.w / tall.h - 0.25) < 1e-9);
 });

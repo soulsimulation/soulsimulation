@@ -249,7 +249,7 @@ read back. Your activity gets its own file beside it:
    on a sofa about 3.3 m away, and its "nobody moved" check holds only because the toast's `within_mm` is 15000.
    Drop the spread layout and the sofa, and place every member within your roles' `within_mm` (the trial put twenty
    in four rows of five, 0.7 m apart, within 2.2 m of a bell whose `within_mm` is 3000). A member beyond it walks
-   on joining, and twenty doing that at once were refused `thing-reserved`. A role with places of the thing's own
+   on joining; a join that does more than link the member is refused `thing-reserved` while another's walks. A role with places of the thing's own
    (`"in": "this"`) or a seat (`"posture": "sit"`) needs those places registered with the bodies, as a served world
    does (`b.add_place(sim::slots::PlaceAt { .. })`, as `sofa_places` and `circle_place` in `acts.rs`); without them
    the join is refused `arg-missing`. A seated role gets one seat per member (the shared meal's test,
@@ -387,7 +387,8 @@ Each fault is now said above.
 - `prove` fails `check`: each finding carries its `fix`; `cases` and `look` are skipped until `check` passes.
 - `draws.mjs` refuses a clip "is not a clip the rig carries": the name must be in every frame's `clipNames`.
 - The served test's joins are refused `thing-reserved`: members placed beyond the role's `within_mm` walk to the thing
-  on joining, and twenty joining at once from beyond it were refused so (13 Dec). Place the test's members within it.
+  on joining, and a join that also changes the thing (sets or counts a field) holds the whole thing on that walk. Let
+  the join only link the member (#9214), or place the test's members within it.
 - The still shows the Souls standing still: the picture was taken before the part's first beat or after the timer
   turned the field off; take one a second or two after the form. Check the part's act is a humanoid form.
 - The thing is a plain box on the page: the page was built before its kind. Build it again

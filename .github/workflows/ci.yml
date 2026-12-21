@@ -290,11 +290,11 @@ jobs:
       # Every v2 leg restores the one cache (8.3 GB of the repo's 10 GB on 20 Dec, before line tables only, so no cache
       # per leg); only the rust leg, which builds most of the workspace's dependencies, saves it, on main and on a miss,
       # after its checks (below). Not the worldd
-      # and tools facts legs: they build only in release, which the cache (debug builds) holds none of, and its 9 GB took
-      # them 3 to 7 minutes to restore for nothing (#7648).
+      # and tools facts legs, nor the speed bars': they build only in release, which the cache (debug builds) holds none
+      # of, and its 9 GB took them 3 to 7 minutes to restore for nothing (#7648).
       - name: Restore cargo cache
         id: cargo-cache
-        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools' && matrix.leg != 'crowd-gate') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
+        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools' && matrix.leg != 'speed-bars' && matrix.leg != 'crowd-gate') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -471,6 +471,10 @@ jobs:
               # packages/form-rules/cases. Picked only by content/kinds, packages/form-rules and tools/entry (ci-scope.mjs).
               node --test --test-concurrency=4 tools/entry/*.test.mjs
               node --test --test-concurrency=4 packages/form-rules/src/*.test.ts
+              # #8654: two playtest tests read the entries themselves (a face's shape, a form's effects) and need no
+              # media, so a change to an entry runs them here; the playtest job, picked only by tools/playtest, did not
+              # (#9183 changed a display's face and its own run never ran the first).
+              node --test tools/playtest/join-once/join-once.test.mjs tools/playtest/gathering/rehearse.test.mjs
               ;;
             playtest)
               # tools/playtest's unit tests (#6669), picked by tools/playtest changes (ci-scope.mjs) and the full runs; the
@@ -888,10 +892,11 @@ jobs:
 
   # A red full run (the daily run on main, a manual run with no `pr`) posts one comment on the "Nightly battery" issue,
   # naming each failed or cut-off job and the tests that failed in it (.github/scripts/nightly-report.mjs, #5536). A
-  # green run, and one that stood down, post nothing. It stays above ci-ok: ci-scope.test.mjs reads ci-ok's script to the end of the file.
+  # green run, and one that stood down, post no such comment. The daily run, red or green, also keeps the one comment that
+  # counts the clean nights of the bay builds (#6503). It stays above ci-ok: ci-scope.test.mjs reads ci-ok's script to the end of the file.
   nightly-report:
     needs: [ci-ok]
-    if: always() && needs.ci-ok.result == 'failure' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+    if: always() && (needs.ci-ok.result == 'failure' || github.event_name == 'schedule') && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:

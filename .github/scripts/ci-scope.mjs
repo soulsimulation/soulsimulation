@@ -42,10 +42,10 @@ import { TEST_LEGS, legDurations, legTestFiles } from './test-legs.mjs';
 /** v2/tools/ci.sh's legs: lints and every package's tests but sim's and worldd's; sim's tests; worldd's tests but
  * tests/edit_served.rs and the long and slow files (ci.sh WORLDD_LONG, WORLDD_SLOW); those long files (about 16 minutes
  * on 7 Dec: with them the worldd leg's tests took 30, #6793); the slow files (about 19 minutes on 20 Dec: with them the
- * worldd job took 42 to 44 of its 45, #8947); tests/edit_served.rs on its own (about 23 minutes on 29 Nov, so worldd's tests
- * in one job ran into the v2 jobs' 45-minute limit); the WASM build against the native answers; the client and page
+ * worldd job took 42 to 44 of its 45, #8947); tests/edit_served.rs in two halves (31 to 39 minutes in one job on 21 Dec,
+ * and past the v2 jobs' 45-minute limit on a slow runner, #9266); the WASM build against the native answers; the client and page
  * tests against the built binaries. */
-export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', 'worldd-edit', 'wasm', 'client'];
+export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', 'worldd-edit-0', 'worldd-edit-1', 'wasm', 'client'];
 
 /** What each v2 leg reads, so a change runs only the legs it can affect (when in doubt, a path runs the leg).
  * Every leg: the Rust workspace (v2/crates, v2/tools, the files at v2/'s root, any v2 folder not named below) and the
@@ -67,10 +67,12 @@ export const V2_PATHS = {
   // rust also builds the entries runner and runs its tests (tools/entry/v2, v2.mjs and v2-runner.test.mjs; #7672).
   rust: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)|${FORM_CASES}|tools/entry/v2`),
   sim: v2Paths(String.raw`v2/web/src/hatch/|${FORM_CASES}`),
-  worldd: v2Paths(''),
+  // worldd also reads the slides' library: it serves it to its clients and tests that at its start it can (worldd/src/slides.rs, #9218).
+  worldd: v2Paths(String.raw`content/library/pictures\.json$`),
   'worldd-long': v2Paths(''),
   'worldd-slow': v2Paths(''),
-  'worldd-edit': v2Paths(''),
+  'worldd-edit-0': v2Paths(''),
+  'worldd-edit-1': v2Paths(''),
   wasm: v2Paths(String.raw`v2/client/test/compat/pinned/source\.mjs$`),
   // client also applies the Eden showcase plans to current Eden (ci.sh showcase-plans, #7058): Eden's template and the plans
   client: v2Paths(String.raw`v2/(?:client/|web/)|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)`),
@@ -131,13 +133,16 @@ export const JOBS = [
   // `pathsOnly`: only the replica crate, the lockfile and the two tests' own files select it, and the full runs.
   { name: 'decoder', kind: 'decoder', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(v2\/crates\/replica\/|v2\/Cargo\.lock$|tools\/world-launcher\/canonical-appearance|apps\/web\/src\/v2-engine\/creator-build)/ },
   // worldd's nightly tests (`ci.sh worldd-nightly`: the real-grips step-out, about 15 minutes), on
-  // their own runner so neither they nor tests/edit_served.rs (about 23 minutes, v2-worldd-edit) runs into the v2 jobs'
+  // their own runner so neither they nor tests/edit_served.rs (v2-worldd-edit-0 and -1) runs into the v2 jobs'
   // 45-minute limit. `fullOnly`: no diff selects it, and only the daily and manual full runs (FULL_EVENTS) run it, the
   // runs where ci.sh runs those tests.
   { name: 'v2-worldd-nightly', kind: 'v2', leg: 'worldd-nightly', assets: false, steps: [], fullOnly: true },
   // worldd's served slot exits (`ci.sh worldd-slots`: tests/slot_exits.rs's ignored tests, one at a time, about 14
   // minutes), full runs only like the nightly leg: on the worldd leg they took it past its 45-minute limit on 7 Dec (#6793).
   { name: 'v2-worldd-slots', kind: 'v2', leg: 'worldd-slots', assets: false, steps: [], fullOnly: true },
+  // The speed bars (`ci.sh speed-bars`), full runs only: their release build of the tests, 11 to 15 minutes, took the
+  // client leg to its 45-minute limit on 21 Dec (#5540).
+  { name: 'v2-speed-bars', kind: 'v2', leg: 'speed-bars', assets: false, steps: [], fullOnly: true },
   // The crowd gate (#8114: `ci.sh crowd-gate`), full runs only: four crowd scenes on Eden, one row of every bar a night.
   // It fails when the run is not whole or a figure is over its recorded limit, never for a bar main missed already.
   { name: 'v2-crowd-gate', kind: 'v2', leg: 'crowd-gate', pnpm: true, assets: false, steps: [], fullOnly: true },

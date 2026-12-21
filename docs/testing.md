@@ -120,6 +120,14 @@ depend on the machine, and nothing judges it.
 - A walking or crowd pull request quotes the gate's table before and after the change.
 - A walking issue is filed only for a gate FAIL, or for a Soul stuck on a real or served world.
 
+## The stair under load
+
+Every night (on `v2-worldd-nightly`) `i9251_a_hundred_seeds_of_the_stair` (`v2/crates/sim/tests/turns.rs`) has a hundred
+walkers change places over one stair while one more stands on it, a hundred times. The run's summary says how many of
+the ten thousand arrive and how many rest by the stair's ends; the leg fails under 9800. Every pull request runs ten of
+the seeds, as a guard against a collapse only (950 of a thousand): ten seeds swing by some tens with any change to the
+walk.
+
 ## Bundle gate
 
 `tools/test-harness/bundle-budget/` measures the web build's code chunks (keyed by name without the content hash, raw
@@ -318,7 +326,10 @@ green full run; after a red one, one more full run goes ahead if main has moved 
 full run also builds a bay five times and the shade once through real clients (job `client-builds`,
 `tools/playtest/rack-bay/nightly.mjs`, #9120): four released Soul clients with fake minds on a local world each send
 `look`, one `join`, wait, and one `leave`. A run fails on an empty place, a missing joint, a client error or more than
-six minutes, and writes a row with its time, client errors and refusals by code to the run's summary. GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
+six minutes, and writes a row with its time, client errors and refusals by code to the run's summary. The daily run on
+main, red or green, keeps one comment on the "Nightly battery" issue up to date: every bay build of the night, those of
+the engine alone and those of the real clients, in one table, and for how many nights in a row all of them passed
+(#6503). A build set aside as a known gap makes a night not clean. GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
 28 Nov). Cancelled runs say nothing. The merge train's `mainCiState` (used only when the
 merge queue is off) reads the newest completed full run, daily or manual, and a red light push after it still counts.
 The release gate's CI evidence takes the fullest successful run at the exact candidate: a daily or manual run on main,
@@ -343,13 +354,13 @@ the tools' folders that need no Rust, media, ffmpeg or browser (`TOOL_DIRS` in `
 `mars-engine` those beside the renderer's sources. The few too slow for a pull request (`SLOW`) run daily, in `packages`.
 What only a person starts is listed by name with its reason (`BY_HAND` in `.github/scripts/tests-not-run.mjs`).
 
-**Engine v2 (`v2/`).** Eight parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
+**Engine v2 (`v2/`).** Nine parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
 on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that file and `v2/Cargo.lock` (every cargo build in `ci.yml` keeps line numbers only,
 `CARGO_PROFILE_DEV_DEBUG=line-tables-only`, which the key's `lt` names, so the target and the cache stay small, #8947; every leg
 restores it; `v2-rust` saves it on main, on a miss: an entry saved from a pull request would evict main's); they skip the pnpm install. `v2-rust` runs format, Clippy, the small checks
 and every package's tests but sim's and worldd's; `v2-sim` and `v2-worldd` run those two packages' tests, all but
-worldd's `tests/edit_served.rs`, which runs on its own as `v2-worldd-edit` (about 23 minutes on 29 Nov: in one job
-worldd's tests came within minutes of the 45-minute limit), and worldd's long test files (`v2/tools/ci.sh`
+worldd's `tests/edit_served.rs`, which runs in two halves, every second test of its list each, as `v2-worldd-edit-0` and
+`-1` (31 to 39 minutes in one job on 21 Dec, and past the 45-minute limit on a slow runner, #9266), and worldd's long test files (`v2/tools/ci.sh`
 `WORLDD_LONG`, about 16 minutes on 7 Dec), which run as `v2-worldd-long` (#6793), and its slow ones (`WORLDD_SLOW`,
 about 19 minutes on 20 Dec: with them `v2-worldd` took 42 to 44 of its 45 minutes), which run as `v2-worldd-slow`
 (#8947). A new test file runs in `v2-worldd`; one that takes minutes there moves to a list by its time in that job's
@@ -358,8 +369,11 @@ log. The tests that fill a disk are
 runs them by that reason, each on a 64 MiB file system `ci.yml` mounts for it, and fails if one is missing or any of
 them did not run (#8759). A test over about 5 minutes is
 `#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
-on a leg of its own, `v2-worldd-nightly`, which only those runs have): the real-grips step-out, about 15 minutes (on
-2 Dec, after edit_served's 23 minutes in one job, the nightly tests ran into its 45-minute limit). No test
+on a leg of its own, `v2-worldd-nightly`, which only those runs have): the joined build of a bay
+in seven variants and the shade (`edit_served/member_variants.rs`, #6503), each of which writes a row (places, joints,
+leaves, longest stop with no reason published, ticks with a body over loose stock) to the run's summary and, on a red
+run, to the "Nightly battery" comment. An edit_served test marked `#[ignore = "gap: #n"]` fails for that open issue and
+does not run; it has a row there too, NOT PROVED with the issue's number, so a green leg is not every build proved. No test
 only reports: a leg that runs a test fails with it, and a red full run comments on the "Nightly battery" issue, naming each
 job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Ten more legs only those runs have, `v2-facts-sim-0` and `-1`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
 each every second or seventh chosen test) and `v2-facts-tools` (the tools' crates' facts tests, #7648), so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;
@@ -368,7 +382,8 @@ each every second or seventh chosen test) and `v2-facts-tools` (the tools' crate
 `needs … facts`, chosen by that reason and checked by count; a measure starts its reason `a measure:` and stays out, and
 a test that fails is set aside as `fails: #<issue>, …` with its issue open. Each writes "facts tests: N ran, M set aside"
 to the job summary. On those runs only, `v2-worldd-slots` runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
-for their own world each, one at a time (about 14 minutes; #5695; on `v2-worldd` they took it past 45 minutes, #6793).
+for their own world each, one at a time (about 14 minutes; #5695; on `v2-worldd` they took it past 45 minutes, #6793), and `v2-speed-bars` asserts the
+wall-clock bounds in release (a miss warns; on `v2-client` their build took it to 45 minutes, #5540).
 `v2-wasm` compares WASM with native answers. `v2-client` drives the pinned client through pairing, movement and
 owner messages. It also tests the served-set switch, calendar, climbing, ground walking and speech
 (`v2/client/served/`). The [client repository's served-world suite](https://github.com/soulsimulation/soul/blob/main/served/e2e/world.test.mjs)

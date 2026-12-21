@@ -169,8 +169,10 @@ export function buildingJob(ctx: Pick<MeshCtx, 'def' | 'params' | 'args'>, L: Bu
   const look = (buildingLooks as Record<string, string>)[ctx.def.hash] ?? ctx.def.hash;
   // Nor may where a stair's line turns (args.stairTurn, #8772): it moves nothing that is drawn. Nor the room a house
   // leaves a body upstairs (args.stairClear, corridor and frontRoom, #8883): they move the landing's wall and the line,
-  // and the shutters, flower boxes and finish stay the ones the house had.
-  const { stairTurn: _turn, stairClear: _clear, corridor: _corridor, frontRoom: _front, ...legacyArgs } = ctx.args as Record<string, unknown>;
+  // and the shutters, flower boxes and finish stay the ones the house had. Nor the landing between spiral flights
+  // (args.stairGap, #8772): the stair changes, and the tower round it stays as it was. Nor the floor at a flight's foot
+  // (args.stairFoot, #9188), which shortens the flight alone.
+  const { stairFoot: _foot, stairGap: _gap, stairTurn: _turn, stairClear: _clear, corridor: _corridor, frontRoom: _front, ...legacyArgs } = ctx.args as Record<string, unknown>;
   const seed = hashStr(`${look}|${JSON.stringify(legacyParams)}|${paint}|${JSON.stringify(legacyArgs)}`);
   // Keep the library's original sill palette at its preset trim (drawBuilding)
   const presetTrim = (ctx.def.params.trim as { default?: unknown } | undefined)?.default ?? '#6b4a2b';

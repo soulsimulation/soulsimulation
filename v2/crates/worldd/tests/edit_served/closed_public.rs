@@ -11,7 +11,7 @@ use replica::history::{Bundle, DayIndex, seek};
 use replica::stream::{Pointer, StreamPart, public::PublicPlayer};
 
 /// The shipped stump with room for two, and the shipped mug.
-fn entries(d: &Path) -> PathBuf {
+pub(super) fn entries(d: &Path) -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let out = d.join("entries");
     std::fs::create_dir_all(&out).unwrap();
@@ -40,7 +40,7 @@ fn entries(d: &Path) -> PathBuf {
 }
 
 /// `v` as a log entry; none when it is another sort of record (a subtree carried in).
-fn entry_of(v: &Value) -> Option<Effect> {
+pub(super) fn entry_of(v: &Value) -> Option<Effect> {
     let part = Value::Map(BTreeMap::from([
         (1, Value::Bytes([&[0x12, 0x20][..], &[0; 32]].concat())),
         (2, Value::Array(vec![v.clone()])),
@@ -49,7 +49,7 @@ fn entry_of(v: &Value) -> Option<Effect> {
     part.effects.into_iter().next()
 }
 
-fn has(bytes: &[u8], id: Id) -> bool {
+pub(super) fn has(bytes: &[u8], id: Id) -> bool {
     let id = encode(&id.to_value()).unwrap();
     bytes.windows(id.len()).any(|w| w == id)
 }
@@ -59,7 +59,7 @@ fn has(bytes: &[u8], id: Id) -> bool {
 type Span = (i64, i64, bool);
 
 /// What a view was sent: each entry's world time and bytes, as they come.
-type Seen = Arc<std::sync::Mutex<Vec<(i64, Vec<u8>)>>>;
+pub(super) type Seen = Arc<std::sync::Mutex<Vec<(i64, Vec<u8>)>>>;
 
 struct Told {
     place: &'static str,
@@ -88,7 +88,7 @@ impl Told {
 }
 
 /// Follows `soul`'s body on the view tier's socket, at `full`, as the gateway subscribes a Soul: every entry it is sent.
-fn watch(socket: &Path, soul: Id, body: Id) -> Seen {
+pub(super) fn watch(socket: &Path, soul: Id, body: Id) -> Seen {
     let mut s = connect_socket(&socket.with_extension("views"));
     let follow = Value::Map([(2, body.to_value())].into());
     let request = BTreeMap::from([
@@ -144,14 +144,25 @@ fn watch(socket: &Path, soul: Id, body: Id) -> Seen {
 
 /// The public stream's folder, and its pointer once it shows the world past `t`: a part ends after `t`, or nothing
 /// happens until after it. Refused after 60 s, saying how far behind the pointer stands; the served world has said
-/// what holds it back (`worldd: the public stream is held back: ...`, #9104), shown with the test's output.
-fn stream_past(w: &Seeded, t: i64) -> (PathBuf, Pointer, Vec<u8>) {
-    let world =
-        json::parse(&std::fs::read_to_string(w.dir.join("views/world.json")).unwrap()).unwrap();
+/// what holds it back (`worldd: the public stream is held back: ...`, #9104), shown with the test's output. A fresh world
+/// listens before its stream's first flush, which writes `views/world.json` (#8398): that is waited for too, not read
+/// once.
+pub(super) fn stream_past(w: &Seeded, t: i64) -> (PathBuf, Pointer, Vec<u8>) {
+    let end = Instant::now() + Duration::from_secs(60);
+    let named = w.dir.join("views/world.json");
+    let world = loop {
+        if let Ok(text) = std::fs::read_to_string(&named) {
+            break json::parse(&text).unwrap();
+        }
+        assert!(
+            Instant::now() < end,
+            "the public stream's first flush: no views/world.json"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
     let dir = w
         .dir
         .join(world.get("stream").and_then(json::Value::str).unwrap());
-    let end = Instant::now() + Duration::from_secs(60);
     loop {
         let raw = std::fs::read(dir.join("pointer")).unwrap_or_default();
         let read = Pointer::read(&raw);

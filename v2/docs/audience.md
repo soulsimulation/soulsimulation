@@ -47,7 +47,15 @@ removal end to end (W7) and who may act (F6) are not here.
    that Soul its body's entries too. The client holds such a record as
    withheld, a leaf it never reads and asks for again at every sync. The container's record, and each ancestor's up
    to its top, is served to that Soul without the withheld children's hashes, under hashes of its own, so its copy
-   neither counts nor can test them. The view tier's hub sends an entry that puts a thing into such a container, or
+   neither counts nor can test them. A thing in the open is served to it the same way, without each link it lists
+   to such a child or to anything under one (#9213), and a record from before the thing was hidden that lists one is
+   answered empty; the link is there again once the thing is out. A copy whose sync the hiding came in the middle of
+   is without that open thing until it next follows. **A field that names such a child** (#9226: an activity's
+   members, a crew's load, whom a walker gives way to) is served to it without the name, whatever the field's number,
+   by its shape alone (`replica::unnamed`): a list of ids or of rows loses the one that names it, a pair's place reads
+   `0`, as for a free one, and any other value that names it is left out whole. So are the values and events of an
+   entry sent to a Soul it is hidden from, and the public stream's; an event about it alone goes to its own Soul only.
+   The world's node keeps it: a member that hides stays a member. The view tier's hub sends an entry that puts a thing into such a container, or
    touches one in it, to its actor alone. The page's public stream (#3948) asks as nobody: what such a container
    holds is out of its state, baselines included, and out of its entries, by the same rule (`Closed::hides`, and the
    hub's `Inside` for entries), until it is taken out; a part where only hidden things changed is not written. A

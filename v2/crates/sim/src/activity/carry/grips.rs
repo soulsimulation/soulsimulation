@@ -70,22 +70,31 @@ pub const HOLD_HANDS: [i64; 2] = [1_050_000, 1_350_000];
 /// part joining its faces goes.
 pub const HOLD_STAND: i64 = 350_000;
 
+/// How far below the holder above it on the same end of a standing part a further holder's hands are, µm (#9152): a
+/// crew of more than two has two on an end, and no two hands share a place.
+pub const HOLD_BELOW: i64 = 400_000;
+
 /// The holds of a standing part's holders ([`HELD`], after a put or a raise; #5067, E209): each holder keeps its end
 /// (the side of the part its hands are on now) and holds it there, in the part's own plane, as it is held when carried
 /// standing ([`assign`]): both hands on that end's outer edge at [`HOLD_HANDS`] above its foot, the lower first. `half`
-/// is half the part in its own frame, its plane its x and y.
+/// is half the part in its own frame, its plane its x and y. In a crew of more than two (#9152), of two holders on one end
+/// the one whose hands are higher now keeps that place, and the other's are [`HOLD_BELOW`] under it, so their hands
+/// never cross; a crew of two is held as it always was.
 pub fn standing(holds: &[Hold], half: Vec3) -> Vec<Hold> {
+    let minus = |h: &Hold| h.hands[0].x + h.hands[1].x < 0;
+    let up = |h: &Hold| h.hands[0].y + h.hands[1].y;
     holds
         .iter()
         .map(|h| {
-            let x = half.x
-                * if h.hands[0].x + h.hands[1].x < 0 {
-                    -1
-                } else {
-                    1
-                };
+            // How many on its end hold higher than it now, in a crew of more than two. A crew of two keeps the one
+            // standing height it always had, on one end or two.
+            let above = holds
+                .iter()
+                .filter(|o| holds.len() > 2 && minus(o) == minus(h) && up(o) > up(h))
+                .count() as i64;
+            let x = half.x * if minus(h) { -1 } else { 1 };
             Hold {
-                hands: HOLD_HANDS.map(|y| Vec3::new(x, y, 0)),
+                hands: HOLD_HANDS.map(|y| Vec3::new(x, (y - above * HOLD_BELOW).max(0), 0)),
                 ..h.clone()
             }
         })
@@ -410,6 +419,64 @@ fn conj(q: Quat) -> R<Quat> {
         .map_err(pose_refusal)
 }
 
+/// The two hands of a hold of `load` at `contact` (its own frame, µm): its grip's authored pair (`offsets`) about it,
+/// else `apart` either side along the load's long axis, kept within its length.
+fn hands_about(
+    load: &Load,
+    contact: Vec3,
+    offsets: Option<[Vec3; 2]>,
+    apart: i64,
+) -> R<(Vec3, Vec3)> {
+    if let Some([a, b]) = offsets {
+        return Ok((
+            contact.plus(a).map_err(pose_refusal)?,
+            contact.plus(b).map_err(pose_refusal)?,
+        ));
+    }
+    let unit = {
+        let l = load.long;
+        let m = l.x.abs().max(l.y.abs()).max(l.z.abs()).max(1);
+        Vec3::new(
+            l.x * 1_000_000 / m,
+            l.y * 1_000_000 / m,
+            l.z * 1_000_000 / m,
+        )
+    };
+    let dot = |a: Vec3, b: Vec3| {
+        (i128::from(a.x) * i128::from(b.x)
+            + i128::from(a.y) * i128::from(b.y)
+            + i128::from(a.z) * i128::from(b.z))
+            / 1_000_000
+    };
+    let middle = i64::try_from(dot(load.middle, unit)).unwrap_or(0);
+    let t = i64::try_from(dot(contact, unit)).unwrap_or(0) - middle;
+    let half = load.half_length;
+    let hand = |d: i64| {
+        let to = (t + d).clamp(-half, half) - t;
+        let s = |v: i64| i64::try_from(i128::from(v) * i128::from(to) / 1_000_000).unwrap_or(0);
+        Vec3::new(
+            contact.x + s(unit.x),
+            contact.y + s(unit.y),
+            contact.z + s(unit.z),
+        )
+    };
+    Ok((hand(-apart), hand(apart)))
+}
+
+/// #9131: the hold of one who takes grip `g` of `load` on a way under way, the load lying as it is held at `held` (its
+/// position and turn in the carry's frame): at the grip itself, its hands as an end carrier's ([`assign`]).
+pub fn hold_at(g: &Grip, load: &Load, held: (Vec3, Quat), body: Id) -> R<Hold> {
+    let x = |p: Vec3| -> R<i64> { Ok(held.1.rotate(p).map_err(pose_refusal)?.x + held.0.x) };
+    let (a, b) = hands_about(load, g.at, g.hand_offsets, HAND_HALF)?;
+    let hands = if x(b)? < x(a)? { [b, a] } else { [a, b] };
+    Ok(Hold {
+        body,
+        grip: g.name.clone(),
+        at: g.at,
+        hands,
+    })
+}
+
 /// Each carrier's hold of `load` (its kind's `grips`, [`grips_of`]), the load held at `held` in its carry's slot (its
 /// position and turn in the carry's frame, µm), by the carry's rule (see the module's notes): `front` and `back` its
 /// ends, `sides` its side carriers in join order with where each stands in the carry's frame (`[along, across]` µm,
@@ -436,21 +503,6 @@ pub fn assign(
     };
     // The grips between, as many as `Load::of` keeps, in the load's own order.
     let inner: Vec<&Grip> = grips[1..n - 1].iter().take(INNER).collect();
-    let unit = {
-        let l = load.long;
-        let m = l.x.abs().max(l.y.abs()).max(l.z.abs()).max(1);
-        Vec3::new(
-            l.x * 1_000_000 / m,
-            l.y * 1_000_000 / m,
-            l.z * 1_000_000 / m,
-        )
-    };
-    let dot = |a: Vec3, b: Vec3| {
-        (i128::from(a.x) * i128::from(b.x)
-            + i128::from(a.y) * i128::from(b.y)
-            + i128::from(a.z) * i128::from(b.z))
-            / 1_000_000
-    };
     // A load that stands as it is held (a frame taken standing) is taken along the line its carriers stand on: its
     // front and its back at its edge on that line, a side where its grip lies along it and at the load's edge on the
     // side it stands, each [`STAND_HOLD`] up it from its foot.
@@ -495,7 +547,7 @@ pub fn assign(
             .map_err(pose_refusal)
     };
     let hold = |body: Id, g: &Grip, across: Option<i64>| -> R<Hold> {
-        // A side carrier holds at its grip's edge on the side it stands: half the load's extent that way.
+        // A side carrier holds at the load's edge on the side it stands, level with its grip along the load.
         let contact = match across {
             _ if standing => stood_at(g, across)?,
             Some(c) => {
@@ -507,32 +559,21 @@ pub fn assign(
                     + i128::from(h.y) * i128::from(a.y).abs()
                     + i128::from(h.z) * i128::from(a.z).abs())
                     / 1_000_000;
-                let s = |v: i64| i64::try_from(i128::from(v) * e / 1_000_000).unwrap_or(0);
+                // How far its grip already lies toward that side from the load's middle: one on the centre line (a
+                // beam's) not at all, one at an edge (a sheet's side grip) the whole half extent, or as far the other
+                // way. The contact is at the edge on the carrier's side either way, never half an extent past the grip.
+                let m = load.middle;
+                let out = (i128::from(g.at.x - m.x) * i128::from(a.x)
+                    + i128::from(g.at.y - m.y) * i128::from(a.y)
+                    + i128::from(g.at.z - m.z) * i128::from(a.z))
+                    / 1_000_000;
+                let s = |v: i64| i64::try_from(i128::from(v) * (e - out) / 1_000_000).unwrap_or(0);
                 Vec3::new(g.at.x + s(a.x), g.at.y + s(a.y), g.at.z + s(a.z))
             }
             None => g.at,
         };
-        // Its hands either side along the long axis, kept within the load's length.
-        let middle = i64::try_from(dot(load.middle, unit)).unwrap_or(0);
-        let t = i64::try_from(dot(contact, unit)).unwrap_or(0) - middle;
-        let half = load.half_length;
-        let hand = |d: i64| {
-            let to = (t + d).clamp(-half, half) - t;
-            let s = |v: i64| i64::try_from(i128::from(v) * i128::from(to) / 1_000_000).unwrap_or(0);
-            Vec3::new(
-                contact.x + s(unit.x),
-                contact.y + s(unit.y),
-                contact.z + s(unit.z),
-            )
-        };
         let apart = if standing { STAND_HAND_HALF } else { HAND_HALF };
-        let (a, b) = match g.hand_offsets.filter(|_| !standing) {
-            Some([a, b]) => (
-                contact.plus(a).map_err(pose_refusal)?,
-                contact.plus(b).map_err(pose_refusal)?,
-            ),
-            None => (hand(-apart), hand(apart)),
-        };
+        let (a, b) = hands_about(load, contact, g.hand_offsets.filter(|_| !standing), apart)?;
         let hands = if x(b)? < x(a)? { [b, a] } else { [a, b] };
         Ok(Hold {
             body,
@@ -544,9 +585,14 @@ pub fn assign(
     let mut out = vec![hold(front, front_grip, None)?, hold(back, back_grip, None)?];
     // E202 (#5424, #7604): the sides hold the grips between the ends in order along the carry (`super::pair_sides`, as
     // the lift checks it), not the k-th to join the k-th grip.
-    let along: Vec<i64> = inner.iter().map(|g| x(g.at)).collect::<R<_>>()?;
-    let stood: Vec<i64> = sides.iter().map(|(_, p)| p[0]).collect();
-    for ((body, place), k) in sides.iter().zip(super::pair_sides(&along, &stood)) {
+    // A grip off the load's centre line (a sheet's, on its edge) only to a side on its own side of the carry.
+    let across = |p: Vec3| -> R<i64> { Ok(held.1.rotate(p).map_err(pose_refusal)?.z + held.0.z) };
+    let along: Vec<(i64, i64)> = inner
+        .iter()
+        .map(|g| Ok((x(g.at)?, across(g.at)? - across(load.middle)?)))
+        .collect::<R<_>>()?;
+    let stood: Vec<(i64, i64)> = sides.iter().map(|(_, p)| (p[0], p[1])).collect();
+    for ((body, place), k) in sides.iter().zip(super::pair_sides_across(&along, &stood)) {
         if let Some(k) = k {
             out.push(hold(*body, inner[k], Some(place[1]))?);
         }
@@ -601,6 +647,98 @@ mod tests {
 
     fn names(h: &[Hold]) -> Vec<&str> {
         h.iter().map(|h| h.grip.as_str()).collect()
+    }
+
+    /// A sheet's side grips lie on its two long edges, two at each place along it. A crew of six, its four sides two
+    /// on each side of the carry: each side holds a grip on its own side, at the sheet's edge there, either way round.
+    /// On main a side's contact was half the sheet's width past its grip (the sheet's middle, or 0.6 m out in the air),
+    /// and a side could be given the grip on the far edge.
+    #[test]
+    fn a_side_holds_a_sheets_edge_on_its_own_side_either_way_round() {
+        let e = entry("construction", "plywood_sheet");
+        let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
+        assert_eq!(g.len(), 6, "two ends and four side grips");
+        let sides = [
+            (id(3), [-500_000, -900_000]),
+            (id(4), [-500_000, 900_000]),
+            (id(5), [500_000, 900_000]),
+            (id(6), [500_000, -900_000]),
+        ];
+        for load in [load, load.reversed().unwrap()] {
+            let held = load.held().unwrap();
+            let carry = |p: Vec3| {
+                let q = held.1.rotate(p).unwrap();
+                (q.x + held.0.x, q.z + held.0.z)
+            };
+            let h = assign(&g, &load, held, id(1), id(2), &sides).unwrap();
+            assert_eq!(h.len(), 6, "every side holds");
+            let mut named: Vec<&str> = h.iter().map(|h| h.grip.as_str()).collect();
+            named.sort_unstable();
+            named.dedup();
+            assert_eq!(named.len(), 6, "no grip twice");
+            for (body, place) in sides {
+                let hold = h.iter().find(|h| h.body == body).unwrap();
+                let (grip, hands) = (carry(hold.at), carry(hold.middle()));
+                // Its grip on its own side, beside where it stands along the carry.
+                assert_eq!(grip.1 > 0, place[1] > 0, "{}: {grip:?}", hold.grip);
+                assert_eq!(grip.0 > 0, place[0] > 0, "{}: {grip:?}", hold.grip);
+                // Its hands on the sheet's edge on that side (1219 mm across), not its middle nor past it.
+                assert!(
+                    (hands.1.abs() - 609_500).abs() <= 1_000 && (hands.1 > 0) == (place[1] > 0),
+                    "{}: {hands:?}",
+                    hold.grip
+                );
+                assert!(
+                    (hands.0 - grip.0).abs() <= 1_000,
+                    "{}: {hands:?}",
+                    hold.grip
+                );
+            }
+            // Where the world stands its sides (`Load::side_places`), the lift's own check pairs them the same way
+            // and finds each within reach of its grip.
+            let stood: Vec<(Id, [i64; 2])> = load
+                .side_places()
+                .into_iter()
+                .enumerate()
+                .map(|(k, p)| (id(k as u64 + 3), p))
+                .collect();
+            let [b, f] = load.places();
+            let axis = Some([load.half_length, 0]);
+            let lift = load.check_sides(6, [f, 0], [b, 0], [0, 0], axis, &stood, &g);
+            assert!(lift.is_ok(), "{lift:?}");
+            let h = assign(&g, &load, held, id(1), id(2), &stood).unwrap();
+            for (body, place) in stood {
+                let hold = h.iter().find(|h| h.body == body).expect("it holds");
+                assert_eq!(carry(hold.at).1 > 0, place[1] > 0, "{}", hold.grip);
+            }
+            // Three sides on one edge, which has two grips: the one left with none is refused at the lift and told
+            // the place beside a free grip on the other edge. It is not let through to walk along holding nothing.
+            let off = load.half_width + crate::activity::carry::SIDE_REACH;
+            let edge: Vec<(Id, [i64; 2])> = [-500_000, 0, 500_000]
+                .into_iter()
+                .enumerate()
+                .map(|(k, x)| (id(k as u64 + 3), [x, off]))
+                .collect();
+            let no = load
+                .side_grips(5, [f, 0], [b, 0], [0, 0], axis, &edge, &g)
+                .unwrap_err();
+            let crate::activity::carry::NoLift::OffGrip(no) = no else {
+                panic!("a fact beside the words: {no:?}")
+            };
+            assert_eq!(no.name, "carry-grip-out-of-reach");
+            assert_eq!(
+                no.who,
+                crate::activity::carry::Holder::Side(id(4)),
+                "{}",
+                no.words
+            );
+            assert_eq!(
+                no.to[1], -off,
+                "beside a free grip on the other edge: {}",
+                no.words
+            );
+            assert_eq!(no.to[0].abs(), 500_000, "{}", no.words);
+        }
     }
 
     #[test]
