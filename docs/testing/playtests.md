@@ -193,7 +193,8 @@ node tools/playtest/gathering/rehearse.mjs --dir .local/<fresh folder>
 ```
 
 Five scripted Souls (a host, a helper who agrees, a helper who declines, a guest, a late guest) use only the pinned
-client's ordinary commands: the host's public line and a calendar notice, asking by speech, a table pushed in and
+client's ordinary commands: the host's public line and a calendar notice, each guest asked by name with `invite` from
+where the host stands, a favour asked by speech, a table pushed in and
 chairs carried over from the houses, one round at the card table with a late arrival and a hand left mid-turn, then
 everyone leaves, the borrowed chair goes home and the next person sits down to a new round. The setup stores one
 card table on the square and a notice board on the commons before the world starts; nothing is built.
