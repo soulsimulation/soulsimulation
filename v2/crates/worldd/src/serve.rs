@@ -6304,7 +6304,8 @@ mod tests {
             [
                 row("mars:front", 1, 1, false),
                 row("mars:back", 1, 1, false),
-                row("mars:side", 4, 0, false)
+                row("mars:side", 4, 0, false),
+                row("mars:stay", 4, 0, false)
             ]
         );
         let offerer = |k: &ActivityKind| k.offerer().map(|r| r.name.as_str().to_owned());
@@ -6336,6 +6337,22 @@ mod tests {
                 .map(str::to_owned)
         };
         assert_eq!(said("mars:carry").as_deref(), Some("mars:front"));
+        // #5434: its role apart from the crew is said so and is not among the places an offer asks for (a back and
+        // four sides); a join that names no role never takes it.
+        let carry = list
+            .iter()
+            .find(|a| a.get("kind").and_then(Json::str) == Some("mars:carry"))
+            .unwrap();
+        assert_eq!(carry.get("asks"), Some(&Json::Int(5)));
+        let apart: Vec<&str> = carry
+            .get("roles")
+            .and_then(Json::arr)
+            .unwrap()
+            .iter()
+            .filter(|r| r.get("crew") == Some(&Json::Bool(false)))
+            .filter_map(|r| r.get("role").and_then(Json::str))
+            .collect();
+        assert_eq!(apart, ["mars:stay"]);
         assert_eq!(said("eden:hall_panel"), None);
         assert_eq!(said("eden:frisbee").as_deref(), Some("eden:end_a"));
     }

@@ -819,7 +819,8 @@ fn family() -> Family {
 }
 
 /// A hold: two roles, each taking its body's hands.
-fn hold() -> ActivityKind {
+/// With `stay`, a third role, `test:stay` (#5434: apart from the crew).
+fn hold_with(stay: bool) -> ActivityKind {
     let role = |r: &str| {
         Value::Map(BTreeMap::from([
             (1, Value::Text(n(r))),
@@ -838,7 +839,10 @@ fn hold() -> ActivityKind {
         (2, Value::Uint(1)),
         (
             3,
-            Value::Array(vec![role("test:footer"), role("test:lifter")]),
+            Value::Array(match stay {
+                true => vec![role("test:footer"), role("test:lifter"), role("test:stay")],
+                false => vec![role("test:footer"), role("test:lifter")],
+            }),
         ),
         (4, Value::Uint(60_000_000)),
         (5, Value::Uint(400_000)),
@@ -848,13 +852,18 @@ fn hold() -> ActivityKind {
 
 /// A frame of the bay held by two Souls through B5's activity, the hold started; then one of them leaves.
 fn leave_one(crew: u64) -> Result<(), (String, String, Id)> {
+    leave_with(crew, false)
+}
+
+/// [`leave_one`]; with `stay`, a third member has joined the hold in a role apart from its crew (#5434).
+fn leave_with(crew: u64, stay: bool) -> Result<(), (String, String, Id)> {
     let rack = rack(5_791, crew);
     let mut mint = Minter::new(Scope([0x19; 16]));
     let mut id = || mint.mint().expect("an id");
     let root = id();
     let (bay, frame) = (id(), id());
-    let bodies = [id(), id()];
-    let souls = [id(), id()];
+    let bodies = [id(), id(), id()];
+    let souls = [id(), id(), id()];
     let bytes = header(root, &rack);
     let h = Header::read(&bytes).expect("a header");
     let rules = rules(&rack, &souls);
@@ -921,7 +930,7 @@ fn leave_one(crew: u64) -> Result<(), (String, String, Id)> {
         .expect("added");
     }
     let next = tree.to_state().next;
-    let mut acts = Activities::new(h, rules, next, vec![hold()]);
+    let mut acts = Activities::new(h, rules, next, vec![hold_with(stay)]);
     let mut intents = Minter::new(Scope([0x20; 16]));
     let mut ask = |k: usize, at| Ask {
         soul: souls[k],
@@ -932,7 +941,11 @@ fn leave_one(crew: u64) -> Result<(), (String, String, Id)> {
     let act = acts
         .propose(&mut tree, &mut mint, ask(0, 1_000), &n(HOLD), frame)
         .expect("proposed");
-    for (k, role) in ["test:footer", "test:lifter"].iter().enumerate() {
+    let roles: &[&str] = match stay {
+        true => &["test:footer", "test:lifter", "test:stay"],
+        false => &["test:footer", "test:lifter"],
+    };
+    for (k, role) in roles.iter().enumerate() {
         acts.join(
             &mut tree,
             &mut mint,
@@ -972,10 +985,24 @@ fn leave_one(crew: u64) -> Result<(), (String, String, Id)> {
         Ok(_) => Ok(()),
         Err(r) => {
             assert_eq!(tree.to_state(), before, "a refusal changes nothing");
-            assert_eq!(acts.members(act).map(<[_]>::len), Some(2), "still both");
+            assert_eq!(
+                acts.everyone(act).map(<[_]>::len),
+                Some(roles.len()),
+                "still all"
+            );
             Err((r.name.to_owned(), r.detail, frame))
         }
     }
+}
+
+/// #5434: a frame held by two with a third member apart from the crew (it would take a load from another level). One
+/// of the two holders leaves: refused `support.holders`, as with no third member, because one apart holds nothing up.
+/// The holders of a part are those its holds name (#9110), and no hold names one apart from the crew.
+#[test]
+fn i5434_a_member_apart_from_the_crew_does_not_hold_a_frame_up() {
+    let (name, detail, _) = leave_with(2, true).expect_err("refused");
+    println!("crew 2 and one apart, one of the two leaves: {name}: {detail}");
+    assert_eq!(name, "support.holders");
 }
 
 #[test]
