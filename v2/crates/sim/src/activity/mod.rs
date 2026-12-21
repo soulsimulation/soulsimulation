@@ -189,6 +189,20 @@ pub fn crew_of(members: &[Member], apart: &BTreeSet<Name>) -> Option<Vec<Member>
     })
 }
 
+/// #5434: the role one more member of `kind` takes when it names none (a join with [`ANY`], an accept), given its
+/// `members` now: [`ActivityKind::next_role`] among the roles of the crew. A role in `apart` is taken by name only:
+/// one that names no role joins the crew, never the members apart from it, however few those are.
+pub fn next_in_crew<'a>(
+    kind: &'a ActivityKind,
+    apart: &BTreeSet<Name>,
+    members: &[Member],
+) -> Option<&'a replica::activity::Role> {
+    kind.next_role(|r| match apart.contains(r) {
+        true => usize::MAX,
+        false => members.iter().filter(|m| m.role == *r).count(),
+    })
+}
+
 /// #7732: what the leave of an activity of `kind`, which has no definition at a restart, reads in its place: each of
 /// `roles` takes no claim, makes no move, has no place to stand and turns nobody; no follow (nobody's leave takes
 /// another's), no pairs, and a leave bound of zero (no move is restored to wait on). A role's link on the activity's
@@ -1275,7 +1289,7 @@ impl Activities {
         if l.node.members.iter().any(|m| m.body == body) {
             return refuse("already-member", show(body));
         }
-        let role = &Self::place_in(&self.kinds[&l.kind], activity, l, place)?;
+        let role = &Self::place_in(&self.kinds[&l.kind], &self.apart, activity, l, place)?;
         let link = minted(mint)?;
         let mut node = l.node.clone();
         let me = Member {
@@ -1390,7 +1404,13 @@ impl Activities {
     /// one of its places is free, or with [`ANY`] the role [`ActivityKind::next_role`] gives (a free place, the
     /// fewest members, then the kind's order). A role has [`ActivityKind::places`] places. `role-unknown`, `role-taken` (who holds it,
     /// and the free places by the names a join sends: `free: mars:back, mars:side (4)`), `activity-full`.
-    fn place_in(kind: &ActivityKind, activity: Id, l: &Live, place: &Name) -> R<Name> {
+    fn place_in(
+        kind: &ActivityKind,
+        apart: &BTreeSet<Name>,
+        activity: Id,
+        l: &Live,
+        place: &Name,
+    ) -> R<Name> {
         let free = |r: &replica::activity::Role| {
             let held = l.node.members.iter().filter(|m| m.role == r.name).count();
             kind.places(r).saturating_sub(held)
@@ -1405,8 +1425,7 @@ impl Activities {
             );
         }
         if place.as_str() == ANY {
-            let held = |r: &Name| l.node.members.iter().filter(|m| m.role == *r).count();
-            return match kind.next_role(held) {
+            return match next_in_crew(kind, apart, &l.node.members) {
                 Some(r) => Ok(r.name.clone()),
                 None => refuse(
                     "activity-full",
@@ -1462,7 +1481,7 @@ impl Activities {
             .filter(|l| l.node.state == State::Started || now < l.node.expires)?;
         let kind = self.kinds.get(&l.kind)?;
         let opener = l.node.members.first()?.body;
-        let role = Self::place_in(kind, activity, l, place).ok()?;
+        let role = Self::place_in(kind, &self.apart, activity, l, place).ok()?;
         let within = kind
             .role(&role)?
             .within
@@ -2203,6 +2222,22 @@ impl Activities {
         why: Option<&'static str>,
         by: (Micros, Actor, Cause),
     ) -> R<()> {
+        self.carry_track_naming(tree, activity, load, phase, (t0, t1), (why, None), by)
+    }
+
+    /// [`Activities::carry_track`], naming in field 7 what is in its way when there is something (#9144: the body a
+    /// part given up would be laid down onto).
+    #[allow(clippy::too_many_arguments)]
+    pub fn carry_track_naming(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        load: Id,
+        phase: &'static str,
+        (t0, t1): (Micros, Micros),
+        (why, in_way): (Option<&'static str>, Option<Id>),
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
         let audience = self
             .live
             .get(&activity)
@@ -2217,6 +2252,9 @@ impl Activities {
         ]);
         if let Some(why) = why {
             fields.insert(6, Value::Text(name(why)));
+        }
+        if let Some(in_way) = in_way {
+            fields.insert(7, in_way.to_value());
         }
         let node = if tree.handle(activity).is_some() {
             activity

@@ -380,7 +380,8 @@ impl Engine {
             // #8717 part 1b: a passed-over place is tried again when its thing is moved or a member has joined.
             if let Some(asm) = self.asm.as_mut() {
                 let joins = members.iter().map(|m| m.intent).collect();
-                asm.retry_skipped(&tree, plan, &joins);
+                let body_at = |id| c.body(id).map(|m| m.pose.position);
+                asm.retry_skipped(&tree, plan, &joins, &body_at);
             }
             let work = match child {
                 Some(a) => self
@@ -1668,19 +1669,13 @@ fn stations(
                     )
                 };
                 // #9070: where the entry stands its holders, the one at its - end at `hold_mm`'s left, the other at its
-                // right, as far out of its plane as it says; a larger body as much farther along as it reaches more
-                // (as `grips::stance_for` keeps its gap to the edge), within a grip's reach of its hands.
+                // right ([`grips::stance_said`], the rule the holding stance reads too, #9091). A part taken from the
+                // ground is seated in nothing, so its holders stand on the side of its plane `hold_mm`'s z says.
                 if let Some([left, right]) = crew.as_ref().and_then(|c| c.hold_mm) {
-                    let hand = ends[i].hands[0];
-                    let p = if hand.x < 0 { left } else { right };
-                    let out = um(p[0])?
-                        .checked_add(p[0].signum() * size.reach_more_mm() * 1000)
-                        .ok_or_else(invalid_station)?;
-                    let point = Vec3::new(out, 0, um(p[2])?);
-                    let off = sim::spots::flat(point, Vec3::new(hand.x, 0, hand.z));
-                    if off > sim::activity::carry::GRIP_REACH {
-                        return Err(beyond());
-                    }
+                    let p = if ends[i].hands[0].x < 0 { left } else { right };
+                    let said = Vec3::new(um(p[0])?, 0, um(p[2])?);
+                    let (point, _) =
+                        grips::stance_said(&ends[i], size, said, said.z).ok_or_else(beyond)?;
                     return world(point);
                 }
                 let (point, _) = grips::stance_for(&ends[i], size).ok_or_else(beyond)?;
@@ -3391,6 +3386,31 @@ impl Engine {
         let c = &b.runner.controller;
         let stale = || refusal("member.work-changed", show(crew));
         let parent = member_parent(tree, crew).ok_or_else(stale)?;
+        // #9144: a part whose raise was given up and stopped held where it leans (a body stood where it would lie) is
+        // laid down by the build, since no joined Soul asks it: asked on each pass as its first member would. Refused
+        // while the body still stands there (`raise.lower-blocked`), that is the build's wait.
+        if let Some(part) = self.raise_given_up_held(crew) {
+            let m = self
+                .activities
+                .members(crew)
+                .and_then(|ms| ms.first().cloned())
+                .ok_or_else(stale)?;
+            let a = at_member(
+                &m,
+                crew,
+                Verb::Lower,
+                BTreeMap::from([(1, part.to_value())]),
+            );
+            self.act(
+                tree,
+                &mut b.runner.controller,
+                &mut b.slots,
+                &b.town,
+                &a,
+                now,
+            )?;
+            return Ok(None);
+        }
         if self.working(c, crew, now) || self.raise_parked(crew) || self.kept.contains_key(&crew) {
             // #8717: nothing is asked of this crew on this pass, so nothing is said of its settling either. A crew
             // whose carry is broken off and kept is not counted either: that break-off sets the part down (part 1b).
@@ -3595,16 +3615,12 @@ impl Engine {
                 .and_then(|(th, gh)| sim::ground::scene::slot_points(tree, th, gh).ok())
                 .and_then(|v| v.into_iter().find(|(k, _)| *k == slot))
                 .map_or(i64::MAX, |(_, p)| apart(actual.0, p));
+            // #8717 part 2: a body in the way, or a thing that can be carried away, is counted the same way for a
+            // minute ([`crate::assembly::STALLED_CLEARABLE`]): the body may walk off or a Soul take the thing. A refusal
+            // that states no fact (`site.occupied` among them) is not counted and waits as before.
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             let tested = asm.tested(crew, &r);
-            let fixed = matches!(
-                tested,
-                Some(sim::activity::Tested::AtRest { loose: false, .. })
-            );
-            let cause = fixed.then_some((
-                crate::assembly::Stall::AtRest,
-                Some(crate::assembly::STALLED_AT_REST),
-            ));
+            let cause = crate::assembly::Stall::of(tested);
             if asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
                 act(self, Verb::SetDown, BTreeMap::new())?;
                 // Taken is not yet going down: where the part would rest is judged off the clock first, and a member's
@@ -3617,9 +3633,16 @@ impl Engine {
                     .everyone(parent)
                     .map(|ms| ms.iter().map(|m| m.intent).collect())
                     .unwrap_or_default();
+                // Where the body in the way stands now, when the reason names one (#8717 part 2).
+                let stood = match tested {
+                    Some(sim::activity::Tested::Body(body)) => {
+                        b.runner.controller.body(body).map(|m| m.pose.position)
+                    }
+                    _ => None,
+                };
                 let asm = self.asm.as_mut().ok_or_else(stale)?;
                 let reason = crate::assembly::Stated { refusal: r, tested };
-                return Err(asm.skip(tree, (plan, slot), reason, joins));
+                return Err(asm.skip(tree, (plan, slot), reason, joins, stood));
             }
             let Some(hint) = self
                 .asm

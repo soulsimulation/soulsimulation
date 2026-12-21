@@ -572,3 +572,64 @@ fn b10_a_refused_join_through_join_of_a_started_game_claims_nothing() {
     assert!(w.free(b2), "nothing was claimed on the refused body");
     assert!(!w.held(b2));
 }
+
+/// #5434: a role apart from the crew is taken by name only. A kind of a front, a back, four sides and four apart
+/// from the crew: six that name no role join as its front, its back and its four sides, in that order, and a seventh
+/// finds the crew full, the four places apart all free. Were the role not apart, the fourth would take it (the role
+/// with the fewest members): a crew of four had three hands and a member that carried nothing.
+#[test]
+fn i5434_one_that_names_no_role_joins_the_crew_never_the_members_apart() {
+    use replica::activity::Member;
+    let mut w = world(2, 0x54);
+    let mut kind = w.acts.kinds[&n(PAIR)].clone();
+    let base = kind.roles[0].clone();
+    kind.roles = [
+        ("test:front", 1),
+        ("test:back", 1),
+        ("test:side", 4),
+        ("test:stay", 4),
+    ]
+    .into_iter()
+    .map(|(name, most)| replica::activity::Role {
+        name: n(name),
+        link: Some(RoleLink {
+            ty: n(name),
+            soul: false,
+            on: "test:thing".into(),
+            most: Some(most),
+        }),
+        ..base.clone()
+    })
+    .collect();
+    let apart = BTreeSet::from([n("test:stay")]);
+    let mut joined = |apart: &BTreeSet<_>, most: usize| {
+        let mut members: Vec<Member> = Vec::new();
+        while members.len() < most
+            && let Some(role) = crate::activity::next_in_crew(&kind, apart, &members)
+        {
+            let mut id = || w.mint.mint().expect("an id");
+            members.push(Member {
+                role: role.name.clone(),
+                body: id(),
+                soul: id(),
+                link: id(),
+                intent: id(),
+            });
+        }
+        members
+            .iter()
+            .map(|m| m.role.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let crew = ["front", "back", "side", "side", "side", "side"].map(|r| format!("test:{r}"));
+    assert_eq!(
+        joined(&apart, 10),
+        crew,
+        "six join the crew; a seventh has no place"
+    );
+    assert_eq!(
+        joined(&BTreeSet::new(), 4),
+        ["front", "back", "side", "stay"].map(|r| format!("test:{r}")),
+        "a role not apart is taken by the fourth"
+    );
+}
