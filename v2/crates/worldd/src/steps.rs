@@ -58,6 +58,7 @@ fn clear_place(
 impl Engine {
     /// Read this tick's already written effects as well as the committed world, without a second world state.
     pub(crate) fn member_tree(&self, live: &Tree) -> R<Tree> {
+        let _span = crate::assembly::Span9239::new("member_tree");
         let mut tree = live.frozen();
         for original in &self.out {
             let mut e = original.clone();
@@ -582,6 +583,7 @@ impl Engine {
         free: &mut [&Member],
         now: Micros,
     ) -> R<Stations> {
+        let _span = crate::assembly::Span9239::new("member_landing_clearance");
         use sim::ground::scene::{cut_at, xform_to};
         let c = &b.runner.controller;
         let Some((load, hands, (plan, slot))) = self.working_part(tree, c, child, now) else {
@@ -656,6 +658,7 @@ impl Engine {
         walking: &BTreeSet<(Id, Id)>,
         now: Micros,
     ) -> R<Stations> {
+        let _span = crate::assembly::Span9239::new("member_stock_clearance");
         use crate::assembly::{STALLED_CLEARABLE, Stall};
         use sim::activity::{Tested, carry};
         use sim::ground::scene::{floors_held, on_floor_of, stood_on};
@@ -775,6 +778,7 @@ impl Engine {
         why: Refusal,
         free: &mut [&Member],
     ) -> R<Stations> {
+        let _span = crate::assembly::Span9239::new("member_under_clearance");
         let c = &b.runner.controller;
         let hands = self.activities.members(crew).unwrap_or_default();
         let (true, Some(k), [f, h, ..], Some((plan, _))) = (
@@ -827,6 +831,7 @@ impl Engine {
         walks: &BTreeSet<(Id, Id)>,
         now: Micros,
     ) -> R<Option<(Id, Vec3, Quat)>> {
+        let _span = crate::assembly::Span9239::new("joined_approach_clearance");
         let mut clearance = self
             .joined_clearances
             .remove(&parent)
@@ -856,6 +861,7 @@ impl Engine {
         now: Micros,
         clearance: &mut JoinedClearance,
     ) -> R<Option<(Id, Vec3, Quat)>> {
+        let _span = crate::assembly::Span9239::new("joined_clearance_place");
         let c = &b.runner.controller;
         let Some((carry, hands, (plan, _))) = self.working_part(tree, c, clearance.child, now)
         else {
@@ -1089,6 +1095,7 @@ impl Engine {
         hands: &[&Member],
         now: Micros,
     ) -> R<()> {
+        let _span = crate::assembly::Span9239::new("start_work");
         use sim::activity::carry::{F_GOAL, F_LOAD};
         let revision = self
             .kinds
@@ -1188,6 +1195,7 @@ impl Engine {
     /// A refused step of build `activity` as its wait (#8717): with what it was tested against, when one of the
     /// build's crews was given exactly this refusal with that fact ([`crate::assembly::Assembly::tested`]).
     fn refused_wait(&self, tree: &Tree, activity: Id, r: Refusal) -> BuildWait {
+        let _span = crate::assembly::Span9239::new("refused_wait");
         let tested = self.asm.as_ref().and_then(|asm| {
             self.activities
                 .ids()
@@ -1282,6 +1290,7 @@ impl Engine {
         members: &[Member],
         free: &[&Member],
     ) -> R<Work> {
+        let _span = crate::assembly::Span9239::new("build_stations");
         let missing = || refusal("member.crew-missing", "waiting for the required members");
         let roles = &self
             .kinds
@@ -3461,6 +3470,7 @@ impl Engine {
         now: Micros,
         queued: &[Act],
     ) -> bool {
+        let _span = crate::assembly::Span9239::new("release_workers");
         for a in self.activities.ids() {
             // Leave a completed child in place for a direct request addressed to it this tick.
             if member_parent(tree, a) != Some(parent)
@@ -3569,6 +3579,7 @@ impl Engine {
         kind: &str,
         spec: Spec,
     ) -> R<(Vec3, Quat)> {
+        let _span = crate::assembly::Span9239::new("member_raise_lay");
         let (ph, gh) = tree
             .handle(plan)
             .zip(tree.handle(ground))
@@ -3626,6 +3637,7 @@ impl Engine {
         busy: &impl Fn(Id, Id) -> bool,
         walking: &BTreeSet<(Id, Id)>,
     ) -> R<Option<ApproachWalk>> {
+        let _span = crate::assembly::Span9239::new("member_part");
         let c = &b.runner.controller;
         let stale = || refusal("member.work-changed", show(crew));
         let parent = member_parent(tree, crew).ok_or_else(stale)?;

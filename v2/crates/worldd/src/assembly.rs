@@ -2850,6 +2850,21 @@ pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(V
     note_9239(&format!("FED {} {}", began.elapsed().as_micros(), u8::from(r.is_some())));
     r
 }
+/// A span of the builds' work, written as it ends.
+pub struct Span9239(std::time::Instant, String);
+impl Span9239 {
+    pub fn new(name: impl Into<String>) -> Self {
+        Span9239(std::time::Instant::now(), name.into())
+    }
+}
+impl Drop for Span9239 {
+    fn drop(&mut self) {
+        let us = self.0.elapsed().as_micros();
+        if us > 200 {
+            note_9239(&format!("SPAN {us} {}", self.1.replace(' ', "_")));
+        }
+    }
+}
 pub fn note_9239(line: &str) {
     use std::io::Write;
     thread_local!(static F: std::cell::RefCell<Option<std::fs::File>> = const { std::cell::RefCell::new(None) });
@@ -5602,11 +5617,13 @@ impl Assembly {
         reads: &dyn Fn() -> Option<Reads>,
         try_at: &TryAt,
     ) -> Option<Option<Vec3>> {
+        let _span = Span9239::new("look");
         let stood = sought.stood.clone();
         let same = searches
             .get(&activity)
             .is_some_and(|s| s.sought.same(&sought) && (s.found.is_none() || s.reads == reads()));
         if !same {
+            let _new = Span9239::new("look-new");
             let spots = admission_spots(&sought.carriers, sought.from, sought.end.0);
             let search = Search {
                 sought,

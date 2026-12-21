@@ -3613,6 +3613,7 @@ impl Engine {
         a: &Act,
         now: Micros,
     ) -> R<()> {
+        let _span = crate::assembly::Span9239::new(format!("act-{:?}", a.verb));
         self.act_told(live, c, slots, town, a, now)
             .map_err(Told::words_only)
     }
