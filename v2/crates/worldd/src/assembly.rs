@@ -1083,8 +1083,8 @@ pub(crate) enum Stall {
     AtRest,
     /// For a thing at rest that can be carried away (part 2): somebody may take it, so it is waited for longer.
     Loose,
-    /// For a body in the way (part 2): it may walk off, so it is waited for longer. A body that never does is waited
-    /// for no longer than that.
+    /// For a body in the way (part 2), where the refusal states it: it may walk off, so it is waited for longer. A put
+    /// refused `site.occupied`, or for a way that states no fact, is not counted yet.
     Body,
 }
 
@@ -1094,7 +1094,7 @@ pub(crate) const STALLED_AT_REST: Micros = 10_000_000;
 
 /// #8717 part 2: how long a crew's put may be refused for a body in the way, or a thing that can be carried away,
 /// before the world sets its part down and passes the place over, µs of world time: long enough for the body to walk
-/// off or a Soul to take the thing, short enough that a build never waits for good on either.
+/// off or a Soul to take the thing. Only a refusal that states its fact is counted ([`Stall::of`]).
 pub(crate) const STALLED_CLEARABLE: Micros = 60_000_000;
 
 impl Stall {
@@ -1171,7 +1171,8 @@ struct Skipped {
     said: Stated,
     thing: Option<(Id, Option<Rested>)>,
     joins: std::collections::BTreeSet<Id>,
-    /// #8717 part 2: the body in the way, with where it stood at the refusing pass, as the body controller has it.
+    /// #8717 part 2: the body in the way, with where it stood on the pass the part's lowering began, as the body
+    /// controller has it.
     stood: Option<(Id, Vec3)>,
 }
 

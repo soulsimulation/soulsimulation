@@ -3596,8 +3596,8 @@ impl Engine {
                 .and_then(|v| v.into_iter().find(|(k, _)| *k == slot))
                 .map_or(i64::MAX, |(_, p)| apart(actual.0, p));
             // #8717 part 2: a body in the way, or a thing that can be carried away, is counted the same way for a
-            // minute ([`crate::assembly::STALLED_CLEARABLE`]): the body may walk off or a Soul take the thing, and the
-            // build never waits for good on either.
+            // minute ([`crate::assembly::STALLED_CLEARABLE`]): the body may walk off or a Soul take the thing. A refusal
+            // that states no fact (`site.occupied` among them) is not counted and waits as before.
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             let tested = asm.tested(crew, &r);
             let cause = crate::assembly::Stall::of(tested);
