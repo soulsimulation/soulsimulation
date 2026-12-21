@@ -12,20 +12,60 @@ pub(super) fn bodies_clear(
     [from, to]: [(Vec3, Quat); 2],
     places_at: &carry_room::PlacesAt,
 ) -> R<()> {
-    let blocked = |who: Id| {
-        refusal(
+    named(body_in_rise(
+        tree,
+        c,
+        ground,
+        load,
+        [from, to],
+        places_at,
+        c.ids(),
+    )?)
+}
+
+/// The refusal for the body a rise meets, if any.
+fn named(met: Option<Id>) -> R<()> {
+    match met {
+        None => Ok(()),
+        Some(who) => Err(refusal(
             "carry-load-blocked",
             format!(
                 "{} stands where the load rises; next: ask it to stand clear (a carrier stands beside its hold, \
                  off the load's side), then lift again",
                 show(who)
             ),
-        )
-    };
-    match body_in_rise(tree, c, ground, load, [from, to], places_at, c.ids())? {
-        Some(who) => Err(blocked(who)),
-        None => Ok(()),
+        )),
     }
+}
+
+/// [`bodies_clear`] for a load held where it lies beside its carriers `crew` (#8486), of the bodies near its rise
+/// ([`near_rise`]) but its own carriers: [`sim::activity::carry::clear::meets`] judges those, and lets one keep an
+/// overlap it has where the load rests. A crew that waits beside its load asks this each tick, so nobody farther off is
+/// looked at.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn others_clear(
+    tree: &Tree,
+    c: &Controller,
+    ground: Id,
+    load: &Load,
+    [from, to]: [(Vec3, Quat); 2],
+    crew: &[sim::activity::carry::clear::Stands],
+    points: Option<&carry_room::EntryPoints<'_>>,
+    now: i64,
+) -> R<()> {
+    let mut near = near_rise(tree, c, ground, load, from.0);
+    near.retain(|b| crew.iter().all(|h| h.body != *b));
+    let places_at = carry_room::places_of(tree, c, near.iter().copied(), points, now);
+    let near = near.into_iter();
+    named(body_in_rise(
+        tree,
+        c,
+        ground,
+        load,
+        [from, to],
+        &places_at,
+        near,
+    )?)
 }
 
 /// The first body of `ids`, on `ground` (or any other the crew's frame reaches), that the material of
@@ -112,7 +152,8 @@ mod tests {
     /// A long table (not a rack's part) lying on open ground with its length along x, lifted by its two side holds:
     /// straight up from where it lies to carrying height. Its two carriers beside their holds, 450 mm off its sides,
     /// are clear of it all the way; a third body standing on the table's place, or a carrier standing inside its
-    /// outline, is named and the lift refused; a third body 2 m off is not in its way.
+    /// outline, is named and the lift refused; a third body 2 m off is not in its way. For a load held beside its
+    /// carriers (#8486) that same carrier is `clear::meets`' to judge, and the third body is named as before.
     #[test]
     fn a_body_where_the_load_rises_is_named_before_the_lift() {
         let generated = testworld::generate(1, 0).expect("the synthetic world");
@@ -146,7 +187,7 @@ mod tests {
         );
         let scope = replica::ids::Scope([0x46; 16]);
         let id = |n| Id::new(scope, n).unwrap();
-        let rise = |feet: &[Vec3]| {
+        let risen = |feet: &[Vec3], beside: bool| {
             let mut c = Controller::new();
             for (k, at) in feet.iter().enumerate() {
                 let frame = Pose {
@@ -176,9 +217,23 @@ mod tests {
             let from = load.lying((Vec3::ZERO, Quat::IDENTITY)).unwrap();
             let hands = Carry::pose_at(feet[0], feet[1], load.carried).unwrap();
             let up = Carry::straight_up(from, hands);
-            bodies_clear(tree, &c, ground, &load, [from, up], &Default::default())
-                .map_err(|r| (r.name, r.detail))
+            let way = [from, up];
+            if beside {
+                let crew = [0, 1].map(|k| sim::activity::carry::clear::Stands {
+                    body: id(k as u64 + 1),
+                    feet: feet[k],
+                    radius: Build::STANDARD.size.radius_mm(),
+                    height: Build::STANDARD.height_mm * 1000,
+                });
+                let met = sim::activity::carry::clear::meets(&load, &way, &crew).unwrap();
+                assert_eq!(met, None, "no deeper into its carriers straight up");
+                others_clear(tree, &c, ground, &load, way, &crew, None, 0)
+            } else {
+                bodies_clear(tree, &c, ground, &load, way, &Default::default())
+            }
+            .map_err(|r| (r.name, r.detail))
         };
+        let rise = |feet: &[Vec3]| risen(feet, false);
         let (front, back) = (
             Vec3::new(700_000, 0, 900_000),
             Vec3::new(-700_000, 0, -900_000),
@@ -200,8 +255,19 @@ mod tests {
             "names the body on its place: {detail}"
         );
         // A carrier inside its outline (200 mm off its long axis, the table 450 mm to each side).
-        let (name, detail) = rise(&[Vec3::new(700_000, 0, 200_000), back]).unwrap_err();
+        let over = Vec3::new(700_000, 0, 200_000);
+        let (name, detail) = rise(&[over, back]).unwrap_err();
         assert_eq!(name, "carry-load-blocked");
         assert!(detail.contains(&show(id(1))), "names the carrier: {detail}");
+        assert_eq!(risen(&[over, back], true), Ok(()), "it keeps that overlap");
+        let third = Vec3::new(-300_000, 0, 100_000);
+        let (name, detail) = risen(&[over, back, third], true).unwrap_err();
+        assert_eq!(name, "carry-load-blocked");
+        assert!(
+            detail.contains(&show(id(3))),
+            "names the other body: {detail}"
+        );
+        let off = Vec3::new(0, 0, 9_000_000);
+        assert_eq!(risen(&[over, back, off], true), Ok(()), "one 9 m off");
     }
 }

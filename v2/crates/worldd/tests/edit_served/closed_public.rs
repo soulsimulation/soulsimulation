@@ -144,14 +144,25 @@ pub(super) fn watch(socket: &Path, soul: Id, body: Id) -> Seen {
 
 /// The public stream's folder, and its pointer once it shows the world past `t`: a part ends after `t`, or nothing
 /// happens until after it. Refused after 60 s, saying how far behind the pointer stands; the served world has said
-/// what holds it back (`worldd: the public stream is held back: ...`, #9104), shown with the test's output.
+/// what holds it back (`worldd: the public stream is held back: ...`, #9104), shown with the test's output. A fresh world
+/// listens before its stream's first flush, which writes `views/world.json` (#8398): that is waited for too, not read
+/// once.
 pub(super) fn stream_past(w: &Seeded, t: i64) -> (PathBuf, Pointer, Vec<u8>) {
-    let world =
-        json::parse(&std::fs::read_to_string(w.dir.join("views/world.json")).unwrap()).unwrap();
+    let end = Instant::now() + Duration::from_secs(60);
+    let named = w.dir.join("views/world.json");
+    let world = loop {
+        if let Ok(text) = std::fs::read_to_string(&named) {
+            break json::parse(&text).unwrap();
+        }
+        assert!(
+            Instant::now() < end,
+            "the public stream's first flush: no views/world.json"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
     let dir = w
         .dir
         .join(world.get("stream").and_then(json::Value::str).unwrap());
-    let end = Instant::now() + Duration::from_secs(60);
     loop {
         let raw = std::fs::read(dir.join("pointer")).unwrap_or_default();
         let read = Pointer::read(&raw);
