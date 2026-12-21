@@ -777,8 +777,9 @@ pub struct Engine {
     /// slide is left out of the holds said from then, and is said again if the part comes back.
     fed_holds: BTreeMap<Id, Holds>,
     /// #9131: by crew, the hold of each member apart from it who takes a grip on its fed part's way in
-    /// ([`crate::held_way`]): said from when it takes it, while the part is on its way.
-    fed_takes: BTreeMap<Id, Vec<grips::Hold>>,
+    /// ([`crate::held_way`]), with where the grip is in the crew's node's frame: said from when it takes it, while the
+    /// part is on its way, and its reach checked each tick as a carrier's is.
+    fed_takes: BTreeMap<Id, Vec<(Vec3, grips::Hold)>>,
     /// The crews' seating, when the world's kinds join parts (0.135 A2, [`Engine::with_structure`]).
     asm: Option<crate::assembly::Assembly>,
     /// Each take waiting for its commit: the crew's ground, its node's pose and its audience, to start its carry.
@@ -4147,15 +4148,16 @@ impl Engine {
                     {
                         self.fed_holds.insert(activity, h);
                     }
-                    let takes: Vec<grips::Hold> = asm
+                    let takes: Vec<(Vec3, grips::Hold)> = asm
                         .taking(activity)
                         .into_iter()
                         .filter_map(|(body, at)| {
                             let (_, hold) = grips_held.iter().find(|g| g.0 == at)?;
-                            Some(grips::Hold {
+                            let hold = grips::Hold {
                                 body,
                                 ..hold.clone()
-                            })
+                            };
+                            Some((at, hold))
                         })
                         .collect();
                     if !takes.is_empty() {
@@ -6561,6 +6563,7 @@ impl Engine {
                         holds.extend(
                             takes
                                 .iter()
+                                .map(|(_, h)| h)
                                 .filter(|h| {
                                     taken.contains(&h.body) && all.iter().any(|m| m.body == h.body)
                                 })
@@ -6592,10 +6595,31 @@ impl Engine {
                     continue;
                 }
                 let mut carriers = self.reaches(tr, c, slots, activity);
-                carriers.retain(|c| {
-                    (holding.contains(&c.body) && !let_go.contains(&c.body))
-                        || taken.contains(&c.body)
-                });
+                carriers.retain(|c| holding.contains(&c.body) && !let_go.contains(&c.body));
+                // #9131: and each member apart who has taken its grip, a member still: its reach is checked from
+                // where it stands now, in the carry's frame, as a carrier's is.
+                if let Some(ground) = self.carries.get(&activity).map(|k| k.ground) {
+                    let all = self.activities.everyone(activity).unwrap_or_default();
+                    let takes = self.fed_takes.get(&activity).map_or(&[][..], |t| t);
+                    for (grip, h) in takes {
+                        if !taken.contains(&h.body) || !all.iter().any(|m| m.body == h.body) {
+                            continue;
+                        }
+                        let Ok(feet) = stands_on(tr, c, ground, h.body) else {
+                            continue;
+                        };
+                        carriers.push(crate::assembly::Carrier {
+                            body: h.body,
+                            feet,
+                            reach: crate::assembly::reach_standing(
+                                stands_to_hold(c, h.body),
+                                slots.reach_of(h.body),
+                            ),
+                            grip: *grip,
+                            hands: None,
+                        });
+                    }
+                }
                 // #9131: one apart who holds by the way's judgment and holds no more (it is no member now) leaves
                 // the part held by too few: it goes back, as with a holder out of reach.
                 let gone = taken
