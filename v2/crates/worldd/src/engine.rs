@@ -751,8 +751,9 @@ pub struct Engine {
     held_boxes: BTreeSet<String>,
     /// #8998: the closed container kinds the world's entries state, by plain kind: a body in one is never named.
     closed: BTreeSet<String>,
-    /// #9011: for each held-up crew, where it was held (never told as a point aside) and the points aside it was told
-    /// (not told again while another point is clear).
+    /// #9011: for each held-up crew, where it was held (never told as a point aside), the points aside it was told
+    /// (not told again while another point is clear), and those its last words name, which a build walks its crew to
+    /// (#9278, [`Engine::way_aside`]).
     aside_told: BTreeMap<Id, AsideTold>,
     /// #9201: the led carries whose walk was last held up by a body that is not of the crew, each with that body and,
     /// once its build has seen it, since when ([`Engine::held_up`]). Such a body may go by: the crew holds for it up
@@ -12333,9 +12334,10 @@ impl Engine {
             out.push((*a, led.walk, bounded(words)));
         }
         for (a, held, aside) in told_now {
-            let (h, t) = self.aside_told.entry(a).or_default();
+            let (h, t, last) = self.aside_told.entry(a).or_default();
             h.push(held);
-            t.extend(aside);
+            t.extend(&aside);
+            *last = aside;
         }
         for (a, _, _) in &out {
             match held_by.iter().find(|(x, _)| x == a) {
@@ -12863,8 +12865,9 @@ fn swing_clear(
     })
 }
 
-/// #9011: for a held-up crew, where it was held and the points aside it was told (plan µm).
-type AsideTold = (Vec<[i64; 2]>, Vec<[i64; 2]>);
+/// #9011: for a held-up crew, where it was held and the points aside it was told (plan µm), and of those the ones its
+/// last words name (#9278).
+type AsideTold = (Vec<[i64; 2]>, Vec<[i64; 2]>, Vec<[i64; 2]>);
 
 /// #9011: how near a point aside may come to one told before for the same crew, or to where it was held before, and
 /// still be told (µm): the walk's own tolerance at its goal, and slack.

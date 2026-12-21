@@ -11,6 +11,8 @@ pub(super) const LED_SAID: Micros = 10_000_000;
 /// How far past touching a body that held a crew's walk up stands from each of its carriers when the way counts as
 /// clear of it and the walk is asked again, µm (#9201).
 const HELD_CLEAR: i64 = 300_000;
+/// How many times a build walks a held-up crew aside with one lift of its part before it is set down (#9278).
+const ASIDES: usize = 3;
 /// How long before the world gives that walk up, sets the part down and passes its place over (#9201): two of a
 /// walk's own limits without progress (15 s each), so a crowd that passes, or one body that steps aside when told,
 /// has had a whole second try; the place walker's own retries would hold the part up for 90 s.
@@ -3221,6 +3223,13 @@ impl Engine {
             .then_some((crew, m.intent))
     }
 
+    /// #9278: the next point aside that the held-up words of `crew` name, each walked to once and at most [`ASIDES`]
+    /// with one lift.
+    fn way_aside(&mut self, crew: Id) -> Option<[i64; 2]> {
+        let (held, _, next) = self.aside_told.get_mut(&crew)?;
+        (held.len() <= ASIDES && !next.is_empty()).then(|| next.remove(0))
+    }
+
     /// A joined place walk has no open receipt. Cancel the matching live walk only,
     /// never a subsequent move that now owns that body's legs.
     pub fn stop_member_walk(
@@ -4603,8 +4612,19 @@ impl Engine {
             }
             Some(BuildWait::Held(join, at, _)) if (*join, *at) == (m.intent, point) => {
                 // #9201: the same walk again would be held up again. For a body that may go by the crew holds up to
-                // [`LED_SAID`]; else, and after that, the walk is given up on the next pass.
-                match self.held_by.get(&crew).copied() {
+                // [`LED_SAID`]; else the crew walks to the point its held-up words name and goes on from there
+                // (#9278). With none left, and after that hold, the walk is given up on the next pass.
+                let by = self.held_by.get(&crew).copied();
+                if by.is_none()
+                    && let Some([x, z]) = self.way_aside(crew)
+                {
+                    self.build_waits.remove(&crew);
+                    let along = front.minus(back).map_err(|_| invalid_station())?;
+                    let face = sim::activity::carry::yaw_toward([along.x, along.z])?;
+                    let aside = Vec3::new(x, front.y, z);
+                    return Ok(Some(ApproachWalk::Lead(m, ground, aside, face)));
+                }
+                match by {
                     Some((id, since)) if now - since.unwrap_or(now) < LED_SAID => {
                         self.held_by.insert(crew, (id, Some(since.unwrap_or(now))));
                     }
