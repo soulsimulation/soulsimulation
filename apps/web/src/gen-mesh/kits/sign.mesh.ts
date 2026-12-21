@@ -12,6 +12,7 @@ import { artOf, brokenLinkLines, coverWhenReady, imageBroken, imageFailed, image
 import { CHECKERS_CELL, checkersBoard, checkersSquare, frameMediaKind, gameSquare, gameStatus, notebookLine, NOTEBOOK_LINES_MAX, privateThing, pinSlot, signupSlot, signupPageStart, pollSlot, pollOptions, posterSlot, posterList, posterPaper, wantedSlot, wantedList, POSTER_W, POSTER_H, type WantedRec } from '@souls/world-compiler';
 import { posterMesh, posterAgeDays } from '../../../../../mars/viewer/app/engine-view/poster-sheet.ts';
 import { drawSlide, faceShows, slideOf, wordsOf, type Slide } from './slide.ts';
+import { pictureUrl } from './slide-pictures.ts';
 
 type Face = { at: [number, number, number]; w: number; h: number; yaw?: number; pitch?: number; bg?: string; ink?: string; font?: string; line?: number; media?: boolean; slot?: number; fadeDays?: number;
   /** #5766: a slide face (creator-kinds.ts `textFaces`): it shows the thing's text field `shows`, lit while it has words */
@@ -290,6 +291,23 @@ function faceMaterialFor(map: THREE.Texture, art: boolean): THREE.Material {
 }
 const isFaceMaterial = (m: THREE.Material | undefined) => { const map = (m as THREE.MeshBasicMaterial | undefined)?.map, e = map ? faceMaterials.get(map) : undefined; return !!e && (e.std === m || e.art === m); };
 
+/** #9129: a library picture, loaded once and shared by every face that shows it; null until it has loaded (`ready` is
+ *  then called once, when it has), and for good when it does not load. */
+const slidePictures = new Map<string, { image: HTMLImageElement; waiting: (() => void)[] }>();
+function slidePicture(url: string, ready: () => void): HTMLImageElement | null {
+  let p = slidePictures.get(url);
+  if (!p) {
+    const image = new Image(), made = { image, waiting: [] as (() => void)[] };
+    image.onload = () => { for (const w of made.waiting.splice(0)) w(); };
+    image.onerror = () => { made.waiting.length = 0; };
+    image.src = url;
+    slidePictures.set(url, p = made);
+  }
+  if (p.image.complete && p.image.naturalWidth > 0) return p.image;
+  if (!p.image.complete) p.waiting.push(ready);
+  return null;
+}
+
 /** #5766: a slide face: its own canvas, drawn again whenever the field's words change (slide.ts `showWords`), with no
  *  rebuild of the thing. While it shows words a lit face glows (unlit material); empty, it is matte (`off`). Only the
  *  live world's face is registered: a preview (God mode's ghost) or a canonical capture under the same thing's id draws
@@ -300,7 +318,17 @@ export function slidePlane(entity: string, f: Face, index: number, live = true):
   const glow = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }), matte = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.85, metalness: 0 });
   const plane = new THREE.Mesh<THREE.PlaneGeometry, THREE.Material>(new THREE.PlaneGeometry(f.w, f.h), matte);
   plane.position.set(...f.at); plane.rotation.set(f.pitch ?? 0, f.yaw ?? 0, 0, 'YXZ'); plane.name = 'slide-face';
-  const redraw = (slide: Slide | null) => { drawSlide(canvas, slide, f); texture.needsUpdate = true; plane.material = slide && f.lit ? glow : matte; plane.userData.slide = slide; };
+  // #9129: a slide's library picture is drawn beside its words once it has loaded; until then, and when the slide
+  // names no row of the list (`slide.picture-unknown`) or the picture does not load, the words have the whole face.
+  const redraw = (slide: Slide | null) => {
+    const url = slide?.picture ? pictureUrl(slide.picture) : null, image = url ? slidePicture(url, () => { if (plane.userData.slide === slide) redraw(slide); }) : null;
+    // an id that is no row stays on the face as the words the speaker typed, so a slip is seen on the screen
+    const typed = slide?.picture && !url ? `picture: ${slide.picture}` : null;
+    const drawn = slide && typed ? (slide.title ? { ...slide, lines: [...slide.lines, typed] } : { ...slide, title: typed }) : slide;
+    drawSlide(canvas, drawn, f, image && { image, w: image.naturalWidth, h: image.naturalHeight });
+    texture.needsUpdate = true; plane.material = slide && f.lit ? glow : matte; plane.userData.slide = slide;
+    plane.userData.picture = slide?.picture ? (url ? (image ? 'shown' : 'loading') : 'slide.picture-unknown') : undefined;
+  };
   const free = () => { texture.dispose(); glow.dispose(); matte.dispose(); canvas.width = canvas.height = 0; };
   if (live) faceShows(entity, f.shows!, index, { redraw, dispose() { free(); plane.geometry.dispose(); } });
   else { redraw(slideOf(wordsOf(entity, f.shows!))); plane.geometry.addEventListener('dispose', free); }
