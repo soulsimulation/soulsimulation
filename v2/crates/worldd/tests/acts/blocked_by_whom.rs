@@ -281,6 +281,32 @@ fn walk_out(b: &mut Bodies) {
     assert!(!b.runner.controller.carried(w1()), "it stands");
 }
 
+/// A landing can coincide exactly with the occupied goal. The short approach
+/// has no point with room and the positive x direction is also taken.
+#[test]
+fn i9248_a_walk_ending_exactly_on_a_body_finds_a_clear_step() {
+    let who = [(w1(), off(0, 0)), (w2(), off(0, 0)), (id(60), off(600, 0))];
+    for exact in [false, true] {
+        let mut b = standing(town(), &who, &[w2(), id(60)]).expect("they stand");
+        let at = place(&b, w1());
+        assert_eq!(at, place(&b, w2()));
+        let goal = if exact { at } else { off(-100, 0) };
+        let way = [off(-100, 0), at];
+        let (from, to) = b
+            .step_out_blocked(w1(), goal, &way)
+            .expect("a clear way out even at the exact goal");
+        assert_eq!(from, at);
+        assert_ne!(to.z, at.z, "the first direction is blocked");
+        walk_out(&mut b);
+        let end = place(&b, w1());
+        println!("#9248 exact goal {exact}, stepped {} um", apart(end, at));
+        for other in [w2(), id(60)] {
+            assert!(apart(end, place(&b, other)) >= ROOM - 1_000);
+        }
+        assert_eq!(place(&b, w2()), at);
+    }
+}
+
 #[test]
 fn i9248_a_walk_ended_round_a_corner_goes_back_the_way_it_came() {
     let mut b = cornered();
