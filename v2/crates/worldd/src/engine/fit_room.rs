@@ -249,10 +249,12 @@ impl<'a> Fit<'a> {
         match result {
             Err(r) => {
                 s.blocked = Some(r);
+                s.halted = back;
                 None
             }
             Ok(sweep) => {
                 s.checked = (at, node);
+                s.halted = false;
                 Some(sweep)
             }
         }

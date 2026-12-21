@@ -333,6 +333,18 @@ impl Containers {
     }
 }
 
+/// Whether every id in `words` is one of `ids`.
+pub(crate) fn says_only(words: &str, ids: impl Iterator<Item = Id> + Clone) -> bool {
+    ids_said(words)
+        .iter()
+        .all(|(_, scope, n)| (ids.clone()).any(|id| is_said(&id, scope, *n)))
+}
+
+/// Whether `id` is one said by its scope's first bytes and its counter ([`ids_said`]).
+fn is_said(id: &Id, scope: &[u8], n: u64) -> bool {
+    id.counter() == n && id.scope().0.starts_with(scope)
+}
+
 /// `words` with each id in them that is of a node `hidden` says is replaced by [`UNSEEN`]; none when they name none.
 /// Said by its scope's first byte an id can be more than one node's: hidden when one of them is (closed, never open, on
 /// a doubt). An id `given` by the reader itself is said back, hidden or not: that it is replaced would tell its asker
@@ -345,16 +357,15 @@ pub(crate) fn unsaid(
     given: &[Id],
     hidden: &impl Fn(Id) -> bool,
 ) -> Option<String> {
-    let is = |id: &Id, scope: &[u8], n: u64| id.counter() == n && id.scope().0.starts_with(scope);
     let mut said = ids_said(words);
-    said.retain(|(_, scope, n)| !given.iter().any(|id| is(id, scope, *n)));
+    said.retain(|(_, scope, n)| !given.iter().any(|id| is_said(id, scope, *n)));
     if said.is_empty() {
         return None;
     }
     let mut unseen = vec![false; said.len()];
     for id in containers.inside(tree) {
         for (gone, (_, scope, n)) in unseen.iter_mut().zip(&said) {
-            *gone |= !*gone && is(&id, scope, *n) && hidden(id);
+            *gone |= !*gone && is_said(&id, scope, *n) && hidden(id);
         }
     }
     let mut out = words.to_owned();
