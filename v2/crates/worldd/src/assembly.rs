@@ -5897,6 +5897,16 @@ impl Assembly {
         // The crew may have walked since, its places by the part the same.
         s.sought.stood = stood;
         let leave = if same { tries.leave } else { 0 };
+        struct Told(std::time::Instant, bool, usize);
+        impl Drop for Told {
+            fn drop(&mut self) {
+                let us = self.0.elapsed().as_micros();
+                if us > 300 {
+                    eprintln!("LOOK {us} us begun {} from {}", !self.1, self.2);
+                }
+            }
+        }
+        let _told = Told(std::time::Instant::now(), same, s.next);
         while s.found.is_none() {
             let Some(&p) = s.spots.get(s.next) else {
                 s.found = Some(None);
