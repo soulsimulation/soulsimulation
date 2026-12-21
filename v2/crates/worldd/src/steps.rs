@@ -1350,9 +1350,9 @@ impl Engine {
 }
 
 /// The places of `ready` in the order a build asks them (#9202): of those that wait for no other, first any whose part
-/// lies ready to be raised into it (`laid`), then the one farthest from the middle of the loose parts that fit it
-/// (`points`: where each is on the ground, `fits`: where those lie), so that nothing built stands between the crew and
-/// what is left. Then those with no such part, and those that wait.
+/// lies ready to be raised into it (`laid`). Then the plan's order, but among places that the very same loose parts fit
+/// the one farthest from the middle of those parts comes first (`points`: where each place is on the ground, `fits`:
+/// where the parts lie), so that nothing built stands between the crew and what is left. Those that wait come last.
 /// Equal ones keep the plan's order. The middle and not one part: which part is taken is chosen after the place.
 fn farthest_first<'a>(
     ready: &'a BTreeMap<u64, Vec<u64>>,
@@ -1369,11 +1369,25 @@ fn farthest_first<'a>(
         };
         Some(off(at.x, |p| p.x).pow(2) + off(at.z, |p| p.z).pow(2))
     };
+    // The first open place in the plan that the same loose parts fit.
+    let first = |slot: &u64| {
+        let mut open = ready.iter().filter(|(_, needs)| needs.is_empty());
+        open.find(|(k, _)| fits.get(k) == fits.get(slot))
+            .map(|(k, _)| *k)
+    };
     let mut out: Vec<_> = ready.iter().collect();
     // Stable: the plan's order stays between equals.
     out.sort_by_cached_key(|(slot, needs)| {
+        use std::cmp::Reverse;
         let open = needs.is_empty();
-        std::cmp::Reverse((open, laid.contains(slot), far(slot).filter(|_| open)))
+        let place = open.then(|| {
+            (
+                Reverse(laid.contains(slot)),
+                first(slot),
+                Reverse(far(slot)),
+            )
+        });
+        (Reverse(open), place)
     });
     out
 }
@@ -1390,8 +1404,12 @@ fn places_are_asked_farthest_from_the_loose_parts_that_fit_them_first() {
         (6, vec![]),
         (7, vec![4, 6]),
         (8, vec![]),
+        (9, vec![]),
     ]);
+    // Farther than any, but another part's: the plan has it after the beams, and there it stays.
+    let sheet = (9, at(-20_000, 0));
     let points = [
+        sheet,
         (3, at(572, 0)),
         (4, at(-572, 0)),
         (5, at(572, 0)),
@@ -1400,7 +1418,8 @@ fn places_are_asked_farthest_from_the_loose_parts_that_fit_them_first() {
         (8, at(-9_000, 0)),
     ];
     let asked = |loose: &[Vec3], laid: &[u64]| -> Vec<u64> {
-        let fits = (3..=7).map(|k| (k, loose.to_vec())).collect();
+        let mut fits: BTreeMap<_, _> = (3..=7).map(|k| (k, loose.to_vec())).collect();
+        fits.insert(9, vec![at(7_800, 2_707)]);
         farthest_first(&ready, &points, &fits, &laid.iter().copied().collect())
             .into_iter()
             .map(|(k, _)| *k)
@@ -1408,19 +1427,19 @@ fn places_are_asked_farthest_from_the_loose_parts_that_fit_them_first() {
     };
     let order = |loose: &[Vec3]| asked(loose, &[]);
     let beams = [at(100, 0), at(600, 0), at(2_400, 300), at(3_000, -300)];
-    assert_eq!(order(&beams), [4, 6, 3, 5, 8, 7]);
+    assert_eq!(order(&beams), [4, 6, 3, 5, 8, 9, 7]);
     // One taken at a time, whichever: the order holds.
     for k in 0..beams.len() {
         let mut left = beams.to_vec();
         left.remove(k);
-        assert_eq!(order(&left), [4, 6, 3, 5, 8, 7], "without {k}");
+        assert_eq!(order(&left), [4, 6, 3, 5, 8, 9, 7], "without {k}");
     }
     // Stock on the other side: the other way about. None at all: the plan's order.
-    assert_eq!(order(&[at(-3_000, 0)]), [3, 5, 4, 6, 8, 7]);
-    assert_eq!(order(&[]), [3, 4, 5, 6, 8, 7]);
+    assert_eq!(order(&[at(-3_000, 0)]), [3, 5, 4, 6, 8, 9, 7]);
+    assert_eq!(order(&[]), [3, 4, 5, 6, 8, 9, 7]);
     // One laid at the foot of place 6 shifts the middle to the other side; its own place is asked first all the same.
     let shifted = [at(-3_000, 0)];
-    assert_eq!(asked(&shifted, &[6]), [6, 3, 5, 4, 8, 7]);
+    assert_eq!(asked(&shifted, &[6]), [6, 3, 5, 4, 8, 9, 7]);
 }
 
 #[test]
