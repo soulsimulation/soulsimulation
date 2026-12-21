@@ -230,7 +230,8 @@ pub fn follow(
     for &node in moved {
         subtree(tree, node, &mut all);
     }
-    read_where_they_rest(slots, town, c, tree, entries, all)
+    let mut boxes = crate::places::Boxes::default();
+    read_where_they_rest(slots, town, c, tree, entries, all, &mut boxes)
 }
 
 /// Each of `things` that has places and rests under a floor has them registered again where it rests ([`follow`]).
@@ -242,6 +243,7 @@ fn read_where_they_rest(
     tree: &Tree,
     entries: &Json,
     things: BTreeSet<Id>,
+    boxes: &mut crate::places::Boxes,
 ) -> BTreeSet<Id> {
     let ground = Some(town.ground);
     let mut done = BTreeSet::new();
@@ -273,7 +275,7 @@ fn read_where_they_rest(
         let view = town.view();
         for p in &mut places {
             let floor_y = p.point.y - p.place.height;
-            crate::places::stand_clear(&view, on, p, floor_y);
+            crate::places::stand_clear(&view, on, p, floor_y, boxes);
         }
         if !slots.follow(thing, places) {
             continue;
@@ -290,9 +292,10 @@ fn read_where_they_rest(
 
 /// #8871: how many walk map lookups ([`crate::places::ground_looked`]) judging places may make in one tick, a place
 /// read again whole counting one for each of its places. A place without ground costs one for each body size the world
-/// has a walk map for, one with ground most often one. A lookup that finds no ground is the dearest: 0.1 ms in a small
-/// test world, up to 0.25 ms in Eden 2026 (release build, a shared machine), so this keeps a tick's judging near 4 ms
-/// whatever it finds. What is left waits for the next tick, in the order it came ([`GroundDue`]).
+/// has a walk map for, one with ground most often one. #8852: looking round a place whose step something stands across
+/// costs one more, and so does reading a building's boxes the first time since it changed. A lookup that finds no
+/// ground is the dearest: 0.1 ms in a small test world, up to 0.25 ms in Eden 2026 (release build, a shared machine), so
+/// this keeps a tick's judging near 4 ms whatever it finds. What is left waits for the next tick, in the order it came ([`GroundDue`]).
 pub const GROUND_LOOKS: u32 = 16;
 
 /// #9009: how many walk map lookups judging the places this tick's intents ask for ([`judge_ground`]'s `asked`) may
@@ -330,6 +333,8 @@ pub struct GroundDue {
     /// #9046: whether the tick's turn of the queue has judged a place: its first is judged whatever the places asked
     /// for spent before it (a read again whole included), so the queue moves on every tick that has lookups.
     turned: bool,
+    /// #8852: the buildings' boxes places are judged by, each kept until its building changes.
+    boxes: crate::places::Boxes,
 }
 
 /// Why a place is due.
@@ -468,11 +473,11 @@ impl GroundDue {
 /// since) and of the places by ground the town cut again since the last call (`Town::take_recut`: where an obstacle
 /// left and where it came to, whatever moved it), found by that ground ([`Slots::on_ground`]).
 ///
-/// A place by changed ground that nobody can stand at, or could not before, has its thing's places read again first, as
-/// a start reads them, so it is taken from wherever it now can be; one that still has its ground costs its lookups
-/// alone. Clear ground to board a place from is looked for at a start only ([`crate::places::register`]), so one with a
-/// boarding reach keeps its stand point and is offered or not as it was, until somebody can stand there. Nothing here is
-/// stored: a start works the same out from the same ground. Returns the things registered again or no longer offered as
+/// A place by changed ground that nobody can stand at, or could not before, or whose step from there something solid now
+/// stands across (#8852), has its thing's places read again first, as a start reads them, so it is taken from wherever it
+/// now can be; one that still has its ground costs its lookups alone. Clear ground to board a place from is looked for at
+/// a start only ([`crate::places::register`]), so one with a boarding reach keeps its stand point and is offered or not
+/// as it was, until somebody can stand there. Nothing here is stored: a start works the same out from the same ground. Returns the things registered again or no longer offered as
 /// they were.
 ///
 /// #8871: the places are put in `due` and judged from it, in the order they came, until the tick's walk map lookups are
@@ -503,6 +508,7 @@ pub fn judge_ground(
     due: &mut GroundDue,
 ) -> BTreeSet<Id> {
     let cut = town.take_recut();
+    due.boxes.forget(&cut);
     if every {
         for p in slots.every_place() {
             due.add((p.thing, p.place.slot), false, true);
@@ -614,12 +620,13 @@ impl Judging<'_> {
             }
             return true;
         }
-        let (mut ground, n) = ground_looked(self.town, &at);
+        let (mut ground, n) = ground_looked(self.town, &at, &mut self.due.boxes);
         *self.spent = self.spent.saturating_add(n);
         if why.by_cut
             && !self.read.contains(&thing)
             && !self.slots.withheld(thing)
-            && (self.slots.no_ground(thing, slot) || ground == Ground::Nothing)
+            && (self.slots.no_ground(thing, slot)
+                || matches!(ground, Ground::Nothing | Ground::Beside))
             && !boards(self.tree, self.entries, thing, None)
         {
             let all: Vec<u64> = self.slots.places_of(thing).map(|p| p.place.slot).collect();
@@ -646,6 +653,7 @@ impl Judging<'_> {
                 self.tree,
                 self.entries,
                 BTreeSet::from([thing]),
+                &mut self.due.boxes,
             );
             *self.spent = self.spent.saturating_add(cost);
             if again.contains(&thing) {
@@ -661,13 +669,13 @@ impl Judging<'_> {
                 let (g, n) = if now == at {
                     (ground, n)
                 } else {
-                    ground_looked(self.town, &now)
+                    ground_looked(self.town, &now, &mut self.due.boxes)
                 };
                 (ground, *self.spent) = (g, self.spent.saturating_add(n));
             }
         }
         let some = match ground {
-            Ground::Found | Ground::Unknown => true,
+            Ground::Found | Ground::Beside | Ground::Unknown => true,
             // Not looked at for a boarding: it stays as it was.
             Ground::Nothing if !why.start && boards(self.tree, self.entries, thing, Some(slot)) => {
                 return true;
@@ -948,6 +956,7 @@ impl Projection {
         reach: i64,
     ) -> Result<(), Refused> {
         let ground = view.ground();
+        let mut boxes = crate::places::Boxes::default();
         for (thing, places, ..) in &mut self.0 {
             for (p, _) in places {
                 let Ok(s) = p.stand() else { continue };
@@ -957,7 +966,7 @@ impl Projection {
                     continue;
                 }
                 let mut installed = p.clone();
-                crate::places::stand_clear(view, ground, &mut installed, floor_y);
+                crate::places::stand_clear(view, ground, &mut installed, floor_y, &mut boxes);
                 let stand = installed.stand().ok().map(|s| Vec3::new(s.x, floor_y, s.z));
                 let endpoint = stand.and_then(|s| {
                     view.stand_near_shape(p.floor, s, None, reach, None, None, false)
@@ -1021,6 +1030,7 @@ impl Projection {
                 slots.footprint(thing, own);
             }
         }
+        let mut boxes = crate::places::Boxes::default();
         for (thing, places, own, runs, trips, holds) in self.0 {
             let thing = id(thing);
             slots.footprint(thing, own);
@@ -1040,7 +1050,7 @@ impl Projection {
                 let view = t.view();
                 for p in &mut places {
                     let floor_y = p.point.y - p.place.height;
-                    crate::places::stand_clear(&view, ground, p, floor_y);
+                    crate::places::stand_clear(&view, ground, p, floor_y, &mut boxes);
                 }
             }
             slots.replace(thing, places)?;

@@ -65,8 +65,9 @@ pub fn register_on(
                         let (mut lines, spent) = (Vec::new(), std::cell::Cell::default());
                         let view =
                             shared.view(scratch, sim::walk::town::Lines::All(&mut lines), &spent);
+                        let mut boxes = Boxes::default();
                         part.iter()
-                            .filter_map(|s| judge_place(&view, ground, s))
+                            .filter_map(|s| judge_place(&view, ground, s, &mut boxes))
                             .collect::<Vec<_>>()
                     })
                 })
@@ -150,6 +151,7 @@ fn judge_place(
     view: &sim::walk::town::View<'_>,
     ground: Id,
     s: &import_eden::BodySlot,
+    boxes: &mut Boxes,
 ) -> Option<Judged> {
     let (floor, point, facing) = view.on_floor(s.thing, s.at)?;
     let mut place = PlaceAt {
@@ -167,7 +169,7 @@ fn judge_place(
     };
     // The stand point on the floor, at the floor's height under the seat.
     let stand = place.stand().map(|p| Vec3::new(p.x, point.y - s.at.y, p.z));
-    if stand_clear(view, ground, &mut place, point.y - s.at.y) {
+    if stand_clear(view, ground, &mut place, point.y - s.at.y, boxes) {
         return Some((place, true, None));
     }
     let board = match stand {
@@ -232,12 +234,15 @@ fn creator_slots(
 /// one in a doorway's clearance out of it ([`out_of_passage`]). By a doorway, one that finds no such place, or finds it
 /// in a passage or past the doorway from its slot, goes to clear ground round the slot on its own side ([`OwnSide`]);
 /// with none there, it is left as the first two gave it. Never to ground from which the step onto the slot crosses
-/// something solid but the thing's own (#8852). Whether it moved.
+/// something solid but the thing's own (#8852), while there is other ground in reach; with none, it is left as before it,
+/// so that a body that already sits there gets up as it did, and the place is not offered ([`ground_at`]). `boxes` keeps
+/// each building's boxes read for the next place. Whether it moved.
 pub fn stand_clear(
     view: &sim::walk::town::View<'_>,
     ground: Id,
     place: &mut PlaceAt,
     floor_y: i64,
+    boxes: &mut Boxes,
 ) -> bool {
     let (floor, point) = (place.floor, place.point);
     let Ok(stand) = place.stand().map(|p| Vec3::new(p.x, floor_y, p.z)) else {
@@ -268,16 +273,17 @@ pub fn stand_clear(
     } else {
         clear
     };
-    // #8852: never to ground from which the step onto the place crosses something solid but its own thing (a thin
-    // wall the place stands against, its far side within reach): left where it was, where nobody can stand, so the
-    // place is not offered ([`ground_at`]).
-    // With another such point within reach of the slot, as the sit boards one, it goes there instead.
+    // #8852: not to ground from which the step onto the place crosses something solid but its own thing (a thin wall
+    // the place stands against, its far side within reach), while another point within reach of the slot is clear of it,
+    // as the sit boards one: it goes there instead. With none it stays on the ground found: nobody takes the place from
+    // there ([`ground_at`]), and a body in it already is not left where its rise has no point to stand on.
     let slot = Vec3::new(point.x, floor_y, point.z);
-    let mut boxes = StepBoxes::among(view.tree, buildings, ground, place);
+    let mut boxes = StepBoxes::among(view.tree, buildings, ground, place, boxes);
     let clear = match clear {
         Some(c) if !boxes.steps_onto(view, Vec3::new(c.x, floor_y, c.z), slot) => boxes
             .board(view, floor, (slot, stand), skills::form_runner::REACH)
-            .filter(|p| !side.across(*p)),
+            .filter(|p| !side.across(*p))
+            .or(Some(c)),
         // Nor kept on clear ground whose own step is crossed (a seat under a table, taken from past the table's end),
         // unless the sit boards it from beside the slot by itself.
         None if !blocked && !boxes.steps_onto(view, stand, slot) => boxes
@@ -299,6 +305,9 @@ pub fn stand_clear(
 pub enum Ground {
     /// Somebody can stand there.
     Found,
+    /// #8852: somebody can, and from there something solid (a wall built between them since) is in the way of the step
+    /// onto the place, which other ground within a sit's reach is clear of.
+    Beside,
     /// Nobody can: no body the world has a walk map for has ground there that a walk reaches.
     Nothing,
     /// It could not be looked at: no walk map holds the place's floor, or its stand point cannot be read. Never taken
@@ -313,12 +322,12 @@ pub enum Ground {
 /// there is a way to it is the walk's to answer. Map lookups only, no route search; the first that can ends it, the
 /// standard body first. The one rule for every place of every thing, at a start, after a move and after an edit.
 pub fn ground_at(town: &mut Town, place: &PlaceAt) -> Ground {
-    ground_looked(town, place).0
+    ground_looked(town, place, &mut Boxes::default()).0
 }
 
 /// [`ground_at`], with the number of body sizes it looked for ground for (#8871): what the look cost, one walk map
 /// lookup each. Zero when it could not look.
-pub fn ground_looked(town: &mut Town, place: &PlaceAt) -> (Ground, u32) {
+pub fn ground_looked(town: &mut Town, place: &PlaceAt, boxes: &mut Boxes) -> (Ground, u32) {
     use sim::controller::Stance;
     // Each place's walk end, and where its slot is on the floor at the end's height (#8852).
     let ends: Vec<(Vec3, Vec3)> = (0..place.most())
@@ -334,8 +343,10 @@ pub fn ground_looked(town: &mut Town, place: &PlaceAt) -> (Ground, u32) {
     if ends.is_empty() || !town.surfaces.contains_key(&place.floor) {
         return (Ground::Unknown, 0);
     }
-    let mut boxes = StepBoxes::new(town, place);
+    let read = boxes.read;
+    let mut boxes = StepBoxes::among(&town.tree, &town.buildings, town.ground, place, boxes);
     let mut looks = 0;
+    let mut beside = false;
     let standard = replica::kinds::sizes::Size::Standard;
     let rest = replica::kinds::sizes::Size::ALL
         .into_iter()
@@ -359,54 +370,103 @@ pub fn ground_looked(town: &mut Town, place: &PlaceAt) -> (Ground, u32) {
             None,
         ) {
             Ok((floor, from)) => {
-                floor != place.floor
-                    || boxes.steps_onto(&view, from, *at)
-                    || boxes.board(&view, floor, (*at, from), reach).is_some()
+                if floor != place.floor || boxes.steps_onto(&view, from, *at) {
+                    return true;
+                }
+                // The search round the slot costs about what the lookup did.
+                looks += 1;
+                beside |= boxes.board(&view, floor, (*at, from), reach).is_some();
+                beside
             }
             Err(_) => false,
         };
         if ends.iter().any(&mut stands) {
-            return (Ground::Found, looks);
+            let ground = if beside {
+                Ground::Beside
+            } else {
+                Ground::Found
+            };
+            return (ground, looks + boxes.boxes.read - read);
         }
     }
-    (Ground::Nothing, looks)
+    (Ground::Nothing, looks + boxes.boxes.read - read)
 }
 
 /// #8852: how far from a place's slot the boxes a step onto it is judged against are read on the open ground, µm: past a
 /// giant's reach to its seat and half a body more, and the most a place's slots lie apart.
 const STEP_NEAR: i64 = 6_000_000;
 
+/// #8852: each building's boxes, in its frame, kept from place to place so that a tree is not read again for each: a
+/// large building has hundreds, and reading them takes longer than all else a place is judged by. A building's are kept
+/// until one of its floors is cut again ([`Boxes::forget`]), as any change to a box in it cuts them.
+#[derive(Debug, Default)]
+pub struct Boxes {
+    /// By the building (a floor that is in none, by itself): its floors, and its boxes.
+    kept: std::collections::BTreeMap<Id, (Vec<Id>, std::sync::Arc<Vec<Solid>>)>,
+    /// How many buildings were read from the tree so far.
+    pub read: u32,
+}
+
+impl Boxes {
+    fn of(
+        &mut self,
+        tree: &replica::tree::Tree,
+        top: Id,
+        floors: &[Id],
+    ) -> std::sync::Arc<Vec<Solid>> {
+        if let Some((_, solids)) = self.kept.get(&top) {
+            return solids.clone();
+        }
+        self.read += 1;
+        let solids = std::sync::Arc::new(solids_in(tree, top, top));
+        self.kept.insert(top, (floors.to_vec(), solids.clone()));
+        solids
+    }
+
+    /// Forgets the buildings whose floors `cut` says were read again, and all when the ground was built whole.
+    pub fn forget(&mut self, cut: &sim::walk::town::Recut) {
+        if cut.whole {
+            self.kept.clear();
+        }
+        self.kept
+            .retain(|_, (floors, _)| !floors.iter().any(|f| cut.floors.contains(f)));
+    }
+}
+
 /// #8852: the boxes a step onto a place is judged against, as the sit's slide is ([`step_clear`]), in its floor's
 /// frame: its thing's own, read once, and the others near the step. On the open ground those are read from the scene
 /// its walk map is cut from, by the parts that meet the step ([`sim::walk::town::View::ground_solids_near`]), never by
 /// reading the tree; the part of the ground's child that holds the thing is left out with it (its boxes under its own
-/// seats among them). On a building's floor they are its building's, as [`OwnSide`] reads them.
-struct StepBoxes {
+/// seats among them). On a building's floor they are its building's, as [`OwnSide`] reads them, kept in [`Boxes`].
+struct StepBoxes<'b> {
     thing: Id,
     /// The node in whose frame the floor's points are read: its building, or the floor itself.
     top: Id,
+    /// The floors of `top`, all cut again when a box in it changes.
+    floors: Vec<Id>,
     /// On the open ground, the ground's child that holds the thing (the thing itself, or what it stands in).
     on_ground: Option<Id>,
     own: Option<Vec<Solid>>,
     /// The other boxes near the place, read once ([`StepBoxes::solids`]).
-    near: Option<Vec<Solid>>,
+    near: Option<std::sync::Arc<Vec<Solid>>>,
+    boxes: &'b mut Boxes,
 }
 
-impl StepBoxes {
-    fn new(town: &Town, place: &PlaceAt) -> Self {
-        Self::among(&town.tree, &town.buildings, town.ground, place)
-    }
-
+impl<'b> StepBoxes<'b> {
     fn among(
         tree: &replica::tree::Tree,
         buildings: &[sim::links::Building],
         ground: Id,
         place: &PlaceAt,
+        boxes: &'b mut Boxes,
     ) -> Self {
-        let top = buildings
+        let building = buildings
             .iter()
-            .find(|b| b.floors.contains_key(&place.floor))
-            .map_or(place.floor, |b| b.thing);
+            .find(|b| b.floors.contains_key(&place.floor));
+        let (top, floors) = building.map_or_else(
+            || (place.floor, vec![place.floor]),
+            |b| (b.thing, b.floors.keys().copied().collect()),
+        );
         let on_ground = (top == ground).then(|| {
             let mut at = place.thing;
             while let Some(up) = tree
@@ -422,9 +482,11 @@ impl StepBoxes {
         StepBoxes {
             thing: place.thing,
             top,
+            floors,
             on_ground,
             own: None,
             near: None,
+            boxes,
         }
     }
 
@@ -468,9 +530,9 @@ impl StepBoxes {
             Some(skip) => {
                 let far = STEP_NEAR;
                 let bb = [slot.x - far, slot.z - far, slot.x + far, slot.z + far];
-                view.ground_solids_near(bb, skip)
+                std::sync::Arc::new(view.ground_solids_near(bb, skip))
             }
-            None => solids_in(view.tree, top, top),
+            None => self.boxes.of(view.tree, top, &self.floors),
         });
         (own, near)
     }

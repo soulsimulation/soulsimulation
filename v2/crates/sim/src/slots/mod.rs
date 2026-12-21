@@ -2097,8 +2097,9 @@ impl Slots {
         Some(Refusal {
             name: PLACE_NO_GROUND,
             detail: format!(
-                "slot {n} of {}: nobody can stand where this place is taken from, or a step beside it; next: move the \
-                 thing away from the wall or the door, or ask for another place",
+                "slot {n} of {}: nobody can stand where this place is taken from, or beside it with nothing solid in the \
+                 way of the step onto it; next: move the thing away from what stands next to it (a wall, a door, \
+                 other furniture), or ask for another place",
                 show(thing)
             ),
         })
