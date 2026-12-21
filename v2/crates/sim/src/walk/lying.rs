@@ -61,6 +61,12 @@ pub(super) fn runs_along(pieces: &[[Xz; 4]], a: Xz, b: Xz) -> bool {
     pieces.iter().any(|r| along(r, a, b))
 }
 
+/// How much of the way by `points` lies over `pieces`, µm.
+pub(super) fn underfoot(pieces: &[[Xz; 4]], points: &[Xz]) -> i64 {
+    let of = |w: &[Xz]| pieces.iter().map(|r| over(r, w[0], w[1])).sum::<i64>();
+    points.windows(2).map(of).sum()
+}
+
 fn cost(pieces: &[[Xz; 4]], a: Xz, b: Xz) -> i128 {
     let along: i64 = pieces
         .iter()
