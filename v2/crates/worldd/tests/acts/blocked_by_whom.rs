@@ -394,18 +394,15 @@ fn i9248_souls_that_join_a_thing_with_no_places_of_its_own_stand_apart_about_it(
         Mem::with(Vec::new()),
         gathering(),
     );
-    // One after another: a join that walks holds its thing until it is done.
-    let how: Vec<_> = guests()
+    let answers: Vec<_> = guests()
         .into_iter()
-        .enumerate()
-        .map(|(k, (b, _))| {
-            let tick = 1 + 400 * k as i64;
+        .map(|(b, _)| {
             let join = intent_bytes(b, 1, "test:join_in", Some(circle()), BTreeMap::new());
-            let rx = arrive(&run, tick, join);
-            run_to(&run, tick + 399);
-            ended(&rx)
+            arrive(&run, 1, join)
         })
         .collect();
+    run_to(&run, 900);
+    let how: Vec<_> = answers.iter().map(ended).collect();
     let at = stood(&run.store);
     let r = run.replay_on(initial);
     run.stop();

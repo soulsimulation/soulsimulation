@@ -5121,7 +5121,8 @@ type Open = (Option<i128>, Id, u64, Option<i128>);
 /// A body's seat the caller left out that the form selects from the free slots `in` its node's `parent` or `here`
 /// (E14b: a lecture's attendee on a bench of its hall): the things [`ranked_things`] ranks by the select's anchor,
 /// order, rank and `kind`, those with a free seat only, and that thing's free slot whose stand point is nearest the
-/// body (C19's pick). Two open that rank the same, on different things equally far from the anchor, go to the one
+/// body (C19's pick). A seat that is `taken` is not free: another is on its way to it, or its cabin is away, as for the
+/// act's own thing (#9214: two who came to listen at one moment were given one seat, and the second refused). Two open that rank the same, on different things equally far from the anchor, go to the one
 /// nearer the body; equally near both, the choice is not the world's: refused `arg-ambiguous`, naming the argument.
 /// None free is refused by name, as on the act's own thing. `None` for a select of the node's own slots (`in`:
 /// `this`, or none), which [`Acts::start`]'s own pick takes.
@@ -5135,6 +5136,7 @@ fn other_seat(
     node: Id,
     body: Id,
     key: &str,
+    taken: &dyn Fn(Id, u64) -> bool,
     now: Micros,
 ) -> Option<R<(Id, u64)>> {
     if !matches!(
@@ -5160,7 +5162,7 @@ fn other_seat(
         .into_iter()
         .filter(|(_, t)| replica::who_may::private_to(tree, *t, soul).is_none())
         .filter_map(|(far, t)| {
-            let s = b.slots.free(c, body, t)?;
+            let s = b.slots.free_unless(c, body, t, &|s| taken(t, s))?;
             let near = b
                 .slots
                 .place_in(t, s)
@@ -6180,6 +6182,7 @@ impl Acts {
         f: impl FnOnce(&mut Forms, &mut World<'_, Sight<'_>, Sight<'_>>) -> T,
     ) -> T {
         self.forms.defer_solids = self.defer_solids && bodies.is_some();
+        self.forms.asks_arrivals = true;
         let context = self.forms.planning_context();
         let walks = self.forms.walks();
         let approaches = self.forms.approaches();
@@ -6551,7 +6554,19 @@ impl Acts {
                     }
                     if !all.contains_key(key)
                         && let Some(chosen) = take.get("select").and_then(|select| {
-                            other_seat(tree, &self.kinds, &near, b, select, *node, body, key, now)
+                            let taken = |t: Id, s: u64| self.seat_reserved(b, t, s, body, now);
+                            other_seat(
+                                tree,
+                                &self.kinds,
+                                &near,
+                                b,
+                                select,
+                                *node,
+                                body,
+                                key,
+                                &taken,
+                                now,
+                            )
                         })
                     {
                         match chosen {
@@ -7412,7 +7427,8 @@ impl Acts {
                 // A slot of another thing is checked as `Forms::commit` checks it (E14): no body, nothing private
                 // to another, a slot its kind declares or a seat the world holds.
                 forms.other_slots(w, body, &entry, form, &all)?;
-                forms.needs_held(intent.id, &entry, form);
+                let act = sim::forms::touch::Act { node: *node, entry: &entry, form, args: &all };
+                forms.note(intent.id, &act, Some((&steps, &effects)));
                 forms.start(w, body, *node, intent, steps, effects, Limits { on_spot, ..limits() }, now)
             });
             match r {
@@ -7568,6 +7584,7 @@ impl Acts {
             }
             fired
         });
+        self.arrivals(tree, bodies.as_deref_mut(), tick, now);
         for (body, step, node, here, aim, to) in stalled {
             self.made_way.insert((body, step));
             let aside = bodies
@@ -7626,7 +7643,7 @@ impl Acts {
             }
         }
         // #9248: a form's last walk that got there leaves its body apart from the others there, before the form is done.
-        for (run, body, thing) in self.forms.take_arrived() {
+        for (run, body, thing) in self.forms.take_rested() {
             let how = self.settled(tree, bodies.as_deref_mut(), run, body, thing);
             self.with(tree, bodies.as_deref_mut(), (tick, now), |forms, w| {
                 forms.settle(w, run, how, now);
@@ -7665,6 +7682,45 @@ impl Acts {
             let _ =
                 sim::host::carry_past(&staged, &mut b.runner.controller, &mut b.town, now, &queued);
         }
+    }
+
+    /// Each body whose walk ended at the place its act takes (#9214): what the act needs of the thing is decided again on
+    /// the thing as it is now, before the place is taken. One that no longer holds ends the act by the need's own reason,
+    /// with what changed and what is open instead, and nothing of the act is done.
+    fn arrivals(&mut self, tree: &Tree, bodies: Option<&mut Bodies>, tick: u64, now: Micros) {
+        let arrivals = std::mem::take(&mut self.forms.arrivals);
+        if arrivals.is_empty() {
+            return;
+        }
+        let decided: Vec<_> = arrivals
+            .into_iter()
+            .map(|a| {
+                let still = tree
+                    .handle(a.node)
+                    .and_then(|h| tree.node(h))
+                    .and_then(|n| entry_in(&self.kinds, tree, &n))
+                    .map_or(Ok(()), |entry| {
+                        crate::needs::still(
+                            tree,
+                            bodies.as_deref(),
+                            &self.kinds,
+                            &self.forms.out,
+                            a.body,
+                            a.node,
+                            &entry,
+                            &a.form,
+                            &a.args,
+                            now,
+                        )
+                    });
+                (a, still)
+            })
+            .collect();
+        self.with(tree, bodies, (tick, now), |forms, w| {
+            for (a, still) in decided {
+                forms.arrived(w, a, still, now);
+            }
+        });
     }
 
     /// The forms' timers the tree holds (#3991): each pending timer whose node's entry has the form it names goes on
