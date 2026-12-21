@@ -308,6 +308,32 @@ fn i9248_a_walk_that_arrived_steps_apart_and_where_no_place_is_free_says_who_is_
     );
 }
 
+/// Three who arrive on one another in one tick are each sent to a place of its own: nobody to where another goes.
+#[test]
+fn i9248_three_stepped_apart_in_one_tick_never_go_to_one_point() {
+    let who = [
+        (w1(), off(0, 0)),
+        (w2(), off(276, 0)),
+        (id(60), off(138, 239)),
+    ];
+    let about = Some((off(138, 500), 3_000_000));
+    let mut b = standing(town(), &who, &[]).expect("they stand");
+    let how = who.map(|(w, _)| b.stand_apart(w, about));
+    let to = who.map(|(w, p)| b.runner.controller.lands_at(w).map_or(p, |(_, p)| p));
+    println!("#9248 three in one tick: {how:?}, to {to:?}");
+    for (k, l) in [(0, 1), (0, 2), (1, 2)] {
+        assert!(apart(to[k], to[l]) >= ROOM - 1_000, "{k} and {l}: {to:?}");
+    }
+    for (w, _) in who {
+        walk_out(&mut b);
+        assert!(!b.runner.controller.carried(w));
+    }
+    let at: BTreeMap<_, _> = who.map(|(w, _)| (w, place(&b, w))).into();
+    let least = nearest(&at, &who.map(|(w, _)| w));
+    println!("#9248 they stand at {at:?}: the nearest two {least} um");
+    assert!(least >= ROOM - 1_000, "{least} um");
+}
+
 /// A thing with no places of its own, its members within 3 m of it.
 fn gathering() -> Json {
     let Json::Obj(mut all) = entries() else {
