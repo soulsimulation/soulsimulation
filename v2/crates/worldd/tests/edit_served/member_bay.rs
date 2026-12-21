@@ -622,7 +622,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                             assert_eq!(f[&2], m.body.to_value());
                             steps.insert(m.intent);
                             last = format!("{:?} {:?} by {:?}", f[&3], f[&4], m.body);
-                            if n == 7 {
+                            if n != 5 {
                                 eprintln!("{} us step {last}", env.at);
                             }
                         }
@@ -657,7 +657,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                             let Value::Text(phase) = &f[&3] else { panic!() };
                             let phase = phase.as_str();
                             last = format!("{} {id:?} {phase}", slots[slot as usize - 1].0);
-                            if n == 7 {
+                            if n != 5 {
                                 eprintln!("{} us {last}, by {:?}", env.at, f.get(&6));
                                 let part = t.node(t.handle(id).unwrap()).unwrap();
                                 eprintln!("  load {:?}", part.place());
@@ -878,6 +878,7 @@ fn check_handoff(
                         && let Some(Value::Bytes(reason)) = f.get(&2)
                     {
                         assert!(reason.is_empty(), "{}", String::from_utf8_lossy(reason));
+                        eprintln!("TRIAL wait at {}", env.at);
                     }
                     if v.name.as_str() != "souls:activity-started" || env.node == parent {
                         continue;
@@ -891,6 +892,7 @@ fn check_handoff(
                         panic!()
                     };
                     let stock = read_id(&load[0]).unwrap();
+                    eprintln!("TRIAL crew at {} on {stock:?} for {:?}, lying {:?}", env.at, fields[&F_GOAL], node(stock).place());
                     let crew = replica::activity::Node::from_fields(fields).unwrap();
                     let who = |m: &replica::activity::Member| (m.soul, m.body, m.intent);
                     let Some(seated) = in_slot(t, site, 1) else {
