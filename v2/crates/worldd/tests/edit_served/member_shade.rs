@@ -46,3 +46,16 @@ fn a_rail_turned_back_each_time_is_set_down_and_its_place_tried_again_a_minute_l
         ["rail_l", "rail_r"],
     );
 }
+
+/// #9185, on an assembly that is not a rack: a Soul stands at one end of a loose rail. The parts lie close together,
+/// and a carrier of one bent must stand there too: while the Soul stays the other bent goes up and four places wait, as
+/// the rails rest on both bents and the cloth on both rails. Once it leaves, the shade is finished.
+#[test]
+fn a_shade_waits_for_a_bystander_among_its_loose_parts_and_finishes_when_it_leaves() {
+    let shade = (
+        "carpentry/shade_site.json",
+        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+    );
+    super::member_wait::station_kept("shade-station-goes", shade, "rail_l", true, 0);
+    super::member_wait::station_kept("shade-station-stays", shade, "rail_l", false, 4);
+}
