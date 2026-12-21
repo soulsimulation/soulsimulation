@@ -283,6 +283,9 @@ pub struct Measures {
     pub parts: [Hist; 6],
     pub phases: [Hist; NPHASES],
     pub ticks: Hist,
+    /// The joined builds' part of a tick (#9234), in the ticks with one in the world: all of them together, their
+    /// searches included.
+    pub builds: Hist,
     pub queues: [Queue; 4],
     /// The last tick's phases, µs.
     last: [AtomicU64; NPHASES],
@@ -403,6 +406,8 @@ impl Measures {
             self.written.load(Ordering::Relaxed) + 1
         );
         self.ticks.json(&mut o);
+        o.push_str(",\"builds\":");
+        self.builds.json(&mut o);
         let _ = write!(
             o,
             ",\"over_budget\":{},\"inverted_stamps\":{},\"last_tick_us\":{{",

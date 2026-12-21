@@ -305,6 +305,7 @@ impl Engine {
 
     /// Start the parent under the opening member's join and append only the places that still need a walk.
     /// A regular start owns its roles and never becomes a membership scope.
+    /// Whether the world has a joined build now.
     #[allow(clippy::too_many_arguments)]
     pub fn member_builds(
         &mut self,
@@ -316,7 +317,7 @@ impl Engine {
         joins: &mut BTreeMap<(Id, Id), Id>,
         busy: impl Fn(Id, Id) -> bool,
         walking: &BTreeSet<(Id, Id)>,
-    ) {
+    ) -> bool {
         let candidates: Vec<_> = self
             .activities
             .memberships()
@@ -341,10 +342,10 @@ impl Engine {
         self.build_waits.retain(|a, _| active(a));
         self.joined_clearances.retain(|a, _| active(a));
         if candidates.is_empty() {
-            return;
+            return false;
         }
         let Ok(mut tree) = self.member_tree(live) else {
-            return;
+            return true;
         };
         let mut assigned = BTreeSet::new();
         for (activity, kind, members) in candidates {
@@ -570,6 +571,7 @@ impl Engine {
                 joins.insert(key, m.intent);
             }
         }
+        true
     }
 
     /// The same final cut as Put, for each idle worker's own size. Only a destination

@@ -1665,7 +1665,7 @@ const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner"
   "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
 /// A post 2.4 m tall that no crew can carry.
-const POST: &str = r#"{"format": "souls-entry/1", "kind": "yard:post", "owner": "thing",
+pub(super) const POST: &str = r#"{"format": "souls-entry/1", "kind": "yard:post", "owner": "thing",
   "geometry": {"bounds_mm": [200, 2400, 200]},
   "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 

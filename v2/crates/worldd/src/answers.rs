@@ -8016,7 +8016,8 @@ impl Clock {
             // each walk said as its step once it is under way.
             let mut joins = e.member_joins(&todo);
             let regular = todo.len();
-            e.member_builds(
+            let from = self.measures.as_ref().map(|_| measures::steady_us());
+            let builds = e.member_builds(
                 self.replica.tree(),
                 &self.engine_acts,
                 b,
@@ -8031,6 +8032,9 @@ impl Clock {
                 },
                 &place_walks,
             );
+            if let (Some(m), Some(from), true) = (&self.measures, from, builds) {
+                m.builds.record(measures::steady_us().saturating_sub(from));
+            }
             let (mut taken, walked) = b.take_places_by(&todo, &joins);
             e.build_places_taken(
                 self.replica.tree(),
