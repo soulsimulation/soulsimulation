@@ -30,6 +30,18 @@ fn a_wait_does_not_outlive_its_last_member() {
     waits("member-wait-thing-leave", Some((Blocker::Thing, clear)));
 }
 
+/// #6034: the original single fixed block closes one end. The crew feeds from the other
+/// without waiting for the creator to move anything.
+#[test]
+fn a_fixed_block_beside_one_feed_leaves_the_other_end_open() {
+    let clear = waits("member-wait-clear-other", None);
+    let other = waits("member-wait-other-end", Some((Blocker::Fixed, clear)));
+    assert!(
+        (clear.from.x - testworld::SITE_X * 1000).signum()
+            != (other.from.x - testworld::SITE_X * 1000).signum()
+    );
+}
+
 /// #8717 part 1b. A thing that cannot be carried away stands beside the way of the carrier who walks the part in. The
 /// put is refused for it, and the test says which refusal that is. Ten seconds of world time on, the world asks the
 /// ordinary set-down: the part rests on the ground, nobody holds it, the place is passed over and the build's node
@@ -400,6 +412,7 @@ fn wait_of(f: &BTreeMap<u64, Value>) -> Wait {
 pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     use std::fs;
     let blocker = blocked_by.map(|b| b.0);
+    let other_end = tag == "member-wait-other-end";
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
@@ -597,6 +610,20 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         };
         *name = target + 2;
         ops.push(thing);
+        // The same obstruction on the other side shuts the second feed too. Removing
+        // the first must suffice for the crew to finish while this one stays.
+        if b == Blocker::Fixed && !shade && !other_end {
+            let mut other = ground(
+                "yard:block",
+                (x * 1000 - at.x) / 1000,
+                (at.z - z * 1000) / 1000,
+            );
+            let Op::Place { name, .. } = &mut other else {
+                unreachable!()
+            };
+            *name = target + 3;
+            ops.push(other);
+        }
     }
     // What the member who stays holds: within its reach where it will stand, on the side away from the crew's way.
     let holds = tag.ends_with("-member-stays");
@@ -1005,7 +1032,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             walked += 1;
             opener.walk_to(w.ground, far[walked % 2]);
         }
-        if blocker.is_none() && fitted {
+        if (blocker.is_none() || other_end) && fitted {
             break;
         }
         if matches!(blocker, Some(Blocker::Approach | Blocker::Taken))
@@ -1711,7 +1738,11 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         "the unrelated actor kept walking: {walked} walks"
     );
     let live = served_copy(&w).0;
-    let Some(blocker) = blocker else {
+    if other_end {
+        assert!(fitted && !away, "{said:?}");
+        assert_eq!(where_is(&w, thing.unwrap()).0, Some(w.ground));
+    }
+    let Some(blocker) = blocker.filter(|_| !other_end) else {
         // Nothing in the way: the build never waits for its way, and the part is seated.
         assert!(
             fitted,

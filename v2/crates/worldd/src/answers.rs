@@ -185,7 +185,7 @@ use sim::recorder::{self, Input};
 use sim::speech;
 use sim::text::Store;
 use sim::timers::{DueList, Timer};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -433,6 +433,8 @@ pub enum Event {
     Part(Box<PartChecked>),
     /// A lift's way that turns its load, searched off the clock by the way thread (0.135 R2), or its refusal.
     Way(Box<(engine::WayAsk, engine::Way)>),
+    /// A crew's way with its part, searched there too (#6034), or its refusal.
+    CrewWay(Box<(engine::CrewAsk, engine::CrewWay)>),
     /// The way thread ended, however it ended: the ways it held never come back (0.135 R2).
     WaysGone,
     /// The edit checker's thread ended, however it ended: the jobs it held never come back (#8788).
@@ -2048,13 +2050,14 @@ struct Clock {
     held_back: Vec<(Id, R<Option<buildsafe::PreparedMaps>>)>,
     /// Crews' takes and seatings with their maps, committed (or refused) at the next tick (0.135 A2).
     seated: Vec<PartChecked>,
+    ground_writes: GroundWrites,
     /// The crews' lifts of one tick prepared and written together, as one part with one map (#7128): each such
     /// part's lifts, by the activity of its first.
     together: BTreeMap<Id, Vec<crate::assembly::Ready>>,
     /// The crews whose lift is prepared alone next: its part written together with others was refused.
     alone: BTreeSet<Id>,
     /// Where lifts' way searches go, off the clock (0.135 R2): the way thread, with the engine.
-    ways: Option<Sender<engine::WayAsk>>,
+    ways: Option<Sender<engine::Search>>,
     /// Ways back since the last tick, in the order they were asked: their lifts run again at the next (0.135 R2).
     ways_back: Vec<(engine::WayAsk, engine::Way)>,
     /// Ways sent to the way thread and not yet back: each is outstanding.
@@ -2638,9 +2641,48 @@ type PartChecked = (
     crate::assembly::Ready,
     Result<Option<PartMaps>, crate::setdown::PartRefusal>,
 );
+/// A fallback landing can be written without a new walker map (#7128).
+/// The ordinary map stamp cannot order it against a ground put in the same
+/// batch. Keep the successful revisions of just these two kinds of writes.
+#[derive(Default)]
+struct GroundWrites {
+    put: u64,
+    unmapped: u64,
+}
+
+#[derive(Clone, Copy)]
+enum GroundCheck {
+    Put(u64),
+    UnmappedLanding(u64),
+}
+
+impl GroundWrites {
+    fn current(&self, check: GroundCheck) -> R<()> {
+        let stale = match check {
+            GroundCheck::Put(basis) => basis < self.unmapped,
+            GroundCheck::UnmappedLanding(basis) => basis < self.put,
+        };
+        if stale {
+            return Err(Refusal {
+                name: "edit.stale",
+                detail: "a ground placement changed since the check".into(),
+            });
+        }
+        Ok(())
+    }
+
+    fn written(&mut self, check: GroundCheck, version: u64) {
+        match check {
+            GroundCheck::Put(_) => self.put = version,
+            GroundCheck::UnmappedLanding(_) => self.unmapped = version,
+        }
+    }
+}
+
 /// A crew's seating made ready off the clock (0.135 A2): the walkers' maps prepared from it, and G2's guard on it with
 /// the Souls' bodies of the copy it was judged on (BUILDSAFE: no Soul buried, cut off or in a part's way).
 pub struct PartMaps {
+    ground_check: Option<GroundCheck>,
     /// None for a lift or landing whose own holder has no place on its prepared ground (#7128): written without them.
     maps: Option<buildsafe::PreparedMaps>,
     guard: sim::edit::safety::Guard,
@@ -2742,6 +2784,40 @@ fn set_down_on_the_clock(refused: &crate::setdown::PartRefusal) -> bool {
 /// ([`crate::assembly::Ready::holders`]). A body that joins the crew later is judged.
 fn crew_holders(r: &crate::assembly::Ready) -> BTreeSet<Id> {
     r.holders.iter().copied().collect()
+}
+
+/// A loose ground put, by a member runner or by a Soul. The part leaves its crew
+/// for the ground without a slot. A seated joint, lift, probe or holder retirement
+/// has its own rules. As for a one-handed set-down, judge the final solids on
+/// the checker's copy, after the body guard and before preparing the commit.
+fn ground_put_clear(
+    copy: &Replica,
+    ground: Id,
+    r: &crate::assembly::Ready,
+    part: &Part,
+) -> R<Option<GroundCheck>> {
+    use sim::edit::safety;
+    if !r.step.seating()
+        || !part.effects.iter().any(|e| {
+            matches!(&e.body, Body::Transfer(TransferRec::Leave { node, pose, .. })
+            if *node != r.activity && pose.frame.node == ground && pose.frame.slot.is_none())
+        })
+    {
+        return Ok(None);
+    }
+    let found =
+        safety::overlaps(copy.tree(), copy.header(), ground, part).map_err(|_| Refusal {
+            name: "part.unsafe-check",
+            detail: "the solids at this place could not be checked".into(),
+        })?;
+    if safety::refused(&found, |_| false).is_some() {
+        // A shared wait must not disclose another object's identity or position.
+        return Err(Refusal {
+            name: safety::OVERLAPS,
+            detail: "another solid occupies this place. Put the part on clear ground".into(),
+        });
+    }
+    Ok(Some(GroundCheck::Put(copy.version())))
 }
 
 /// A form's arguments from an intent's parameter 1: `[[name as bytes, id or slot number], ...]`, a thing by its id
@@ -5138,6 +5214,16 @@ impl Clock {
                 }
                 .into());
             }
+            let ground_check = checked
+                .as_ref()
+                .ok()
+                .and_then(|pm| pm.as_ref()?.ground_check);
+            if let (Some(check), Ok(Some(pm))) = (ground_check, &mut checked)
+                && let Err(e) = self.ground_writes.current(check)
+            {
+                kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                checked = Err(e.into());
+            }
             // G2's guard, judged again against the bodies as they stand now (lookups only), as a set-down's is.
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies) {
                 let mut bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
@@ -5313,6 +5399,9 @@ impl Clock {
             match done {
                 Ok(part) => {
                     self.unsealed = true;
+                    if let Some(check) = ground_check {
+                        self.ground_writes.written(check, self.replica.version());
+                    }
                     // A lift or landing written without prepared maps (its holder's place left in its footprint)
                     // goes to the walkers whole, as an ordinary part does.
                     let town = town.or_else(|| {
@@ -8759,6 +8848,7 @@ impl Clock {
         if std::mem::take(&mut self.ways_gone) {
             if let Some(e) = self.engine.as_mut() {
                 e.lay_ways_gone();
+                e.routes_off();
             }
             let waiting = self
                 .engine
@@ -8856,7 +8946,11 @@ impl Clock {
         for ask in asked {
             let id = ask.intent;
             let crews = ask.back_to.is_some();
-            if self.ways.as_ref().is_some_and(|tx| tx.send(ask).is_ok()) {
+            if self
+                .ways
+                .as_ref()
+                .is_some_and(|tx| tx.send(engine::Search::Lift(Box::new(ask))).is_ok())
+            {
                 self.outstanding += 1;
                 self.ways_out += 1;
                 continue;
@@ -8871,6 +8965,24 @@ impl Clock {
             if let Some(o) = self.open.get(&id) {
                 let (actor, sequence) = (o.actor, o.sequence);
                 self.end(id, |c| c.refusal(actor, sequence, "carry-way-off"));
+            }
+        }
+        // #6034: the crews' ways go the same way. With no thread to search them the crews go as before.
+        let asked = self
+            .engine
+            .as_mut()
+            .map(Engine::routes_asked)
+            .unwrap_or_default();
+        for ask in asked {
+            if self
+                .ways
+                .as_ref()
+                .is_some_and(|tx| tx.send(engine::Search::Crew(Box::new(ask))).is_ok())
+            {
+                self.outstanding += 1;
+                self.ways_out += 1;
+            } else if let Some(e) = self.engine.as_mut() {
+                e.routes_off();
             }
         }
     }
@@ -12791,6 +12903,7 @@ pub fn start<S: Storage + 'static>(
         held: BTreeMap::new(),
         held_back: Vec::new(),
         seated: Vec::new(),
+        ground_writes: GroundWrites::default(),
         together: BTreeMap::new(),
         alone: BTreeSet::new(),
         ways,
@@ -12959,6 +13072,7 @@ pub fn start<S: Storage + 'static>(
                         // put it, as they are at each tick: a kind a creator re-places is read at once.
                         b.runner.slot_points = c.engine.as_ref().map(Engine::slot_points);
                         b.runner.controller.slot_points = b.runner.slot_points.clone();
+                        b.town.kind_holds = c.engine.as_ref().map(Engine::kind_holds);
                         let at = body_start;
                         b.begin(at);
                         // A free-running clock waits at most a tenth of a tick for each planner batch (K18b); a
@@ -13087,6 +13201,13 @@ pub fn start<S: Storage + 'static>(
                         c.ways_out = c.ways_out.saturating_sub(1);
                         c.outstanding = c.outstanding.saturating_sub(1);
                         c.ways_back.push(*k);
+                    }
+                    Event::CrewWay(k) => {
+                        c.ways_out = c.ways_out.saturating_sub(1);
+                        c.outstanding = c.outstanding.saturating_sub(1);
+                        if let Some(e) = c.engine.as_mut() {
+                            e.route_back(c.replica.tree(), &k.0, k.1);
+                        }
                     }
                     Event::Undone(k) => {
                         c.edit_job_back();
@@ -13414,7 +13535,7 @@ fn definitions_form_checked(c: &edit::Checked) -> Result<(), Refused> {
 /// The way thread (0.135 R2): each lift's way search ([`engine::WayAsk::search`]), off the clock, in the order asked;
 /// each answer goes back to the clock as [`Event::Way`]. However the thread ends, the clock is told
 /// ([`Event::WaysGone`]), so no lift waits for a way that never comes.
-fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::WayAsk>> {
+fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::Search>> {
     /// Says [`Event::WaysGone`] when the thread ends, by a return or by a panic.
     struct Gone(Sender<Event>);
     impl Drop for Gone {
@@ -13422,21 +13543,52 @@ fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::WayAsk>
             let _ = self.0.send(Event::WaysGone);
         }
     }
-    let (tx, rx) = channel::<engine::WayAsk>();
+    let (tx, rx) = channel::<engine::Search>();
     thread::Builder::new()
         .name("carry-way".into())
         .spawn(move || {
             let _gone = Gone(events.clone());
-            for ask in rx {
-                // A panic in one search refuses that lift; the thread goes on.
-                let way = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ask.search()))
-                    .unwrap_or_else(|_| {
-                        Err(Refusal {
-                            name: "carry-unproven",
-                            detail: "the way search failed".into(),
-                        })
-                    });
-                if events.send(Event::Way(Box::new((ask, way)))).is_err() {
+            // A crew's search goes on a slice at a time, in turn with what else is asked, so none waits for a long one.
+            let mut waiting: VecDeque<engine::Search> = VecDeque::new();
+            loop {
+                if waiting.is_empty() {
+                    match rx.recv() {
+                        Ok(ask) => waiting.push_back(ask),
+                        Err(_) => break,
+                    }
+                }
+                waiting.extend(rx.try_iter());
+                let Some(ask) = waiting.pop_front() else {
+                    continue;
+                };
+                // A panic in one search refuses that lift, or tells that crew that no way was proven, so that it sets its
+                // part down and its place is passed over; the thread goes on.
+                fn caught<T>(search: impl FnOnce() -> R<T>) -> R<T> {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(search)).unwrap_or_else(
+                        |_| {
+                            Err(Refusal {
+                                name: "carry-unproven",
+                                detail: "the way search failed".into(),
+                            })
+                        },
+                    )
+                }
+                let back = match ask {
+                    engine::Search::Lift(ask) => {
+                        let way = caught(|| ask.search());
+                        Event::Way(Box::new((*ask, way)))
+                    }
+                    engine::Search::Crew(mut ask) => {
+                        let way =
+                            caught(|| Ok(ask.go_on())).unwrap_or_else(|r| Some(Err((r, None))));
+                        let Some(way) = way else {
+                            waiting.push_back(engine::Search::Crew(ask));
+                            continue;
+                        };
+                        Event::CrewWay(Box::new((*ask, way)))
+                    }
+                };
+                if events.send(back).is_err() {
                     break;
                 }
             }
@@ -13910,6 +14062,8 @@ fn edit_checker(
                                         unsafe_bodies = error.unsafe_bodies;
                                         return Err(error.reason);
                                     }
+                                    let mut ground_check =
+                                        ground_put_clear(&copy, t.ground, &r, &p)?;
                                     let p = Arc::new(p);
                                     let refused = |e: Refused| Refusal {
                                         name: e.name,
@@ -13947,7 +14101,14 @@ fn edit_checker(
                                         }
                                         Err(e) => return Err(refused(e)),
                                     };
+                                    if maps.is_none()
+                                        && r.step == crate::assembly::Step::GenericLanding
+                                    {
+                                        ground_check =
+                                            Some(GroundCheck::UnmappedLanding(copy.version()));
+                                    }
                                     Ok(Some(PartMaps {
+                                        ground_check,
                                         maps,
                                         guard,
                                         class_guards,
@@ -19148,6 +19309,7 @@ mod commit_verdict_tests {
             })
             .collect();
         let maps = PartMaps {
+            ground_check: None,
             maps: None,
             guard: guard(),
             class_guards: prepared.iter().map(|s| (*s, guard())).collect(),
@@ -19155,6 +19317,24 @@ mod commit_verdict_tests {
             holders: BTreeSet::new(),
         };
         (maps, who)
+    }
+
+    #[test]
+    fn i9320_a_put_and_an_unmapped_landing_recheck_in_either_order() {
+        use GroundCheck::{Put, UnmappedLanding};
+        for (first, second, fresh) in [
+            (Put(7), UnmappedLanding(7), UnmappedLanding(10)),
+            (UnmappedLanding(7), Put(7), Put(10)),
+        ] {
+            let mut writes = GroundWrites::default();
+            writes.current(first).unwrap();
+            writes.current(second).unwrap();
+            writes.written(first, 10);
+            let stale = writes.current(second).unwrap_err();
+            assert!(prepared_again(stale.name));
+            assert!(!set_down_on_the_clock(&stale.into()));
+            writes.current(fresh).unwrap();
+        }
     }
 
     #[test]

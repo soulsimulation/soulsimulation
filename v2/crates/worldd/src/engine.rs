@@ -55,6 +55,7 @@ use replica::time::{Mapping, Micros, Tempo, TickRate, Timeline};
 use replica::tree::{Handle, Rules, Tree};
 use replica::world_model::{named, plain, show};
 use sim::activity::carry::grips::{self, Grip, Holds};
+use sim::activity::carry::room::{quad_distance, walks_into};
 use sim::activity::carry::{Carry, Fixed, Holder, Load, NoLift, OffGrip, turn};
 use sim::activity::{Activities, Ask};
 use sim::controller::Controller;
@@ -69,6 +70,7 @@ mod holding_stance;
 mod lift_room;
 mod named;
 mod raise;
+mod route;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
 #[path = "steps.rs"]
 pub mod steps;
@@ -92,7 +94,7 @@ pub const CREW_WALK: u64 = 4;
 pub const GOAL_NEAR: i64 = 2_000_000;
 
 /// Crew `activity`'s goal on `tree` (`sim::activity::carry::F_GOAL`, #5373): its bay and slot, if it names one.
-fn goal_of(tree: &Tree, activity: Id) -> Option<(Id, u64)> {
+pub(crate) fn goal_of(tree: &Tree, activity: Id) -> Option<(Id, u64)> {
     let n = tree.handle(activity).and_then(|h| tree.node(h))?;
     match n.fields().get(&sim::activity::carry::F_GOAL)? {
         Value::Array(v) => match v.as_slice() {
@@ -371,8 +373,7 @@ impl Seated {
         let band = [sim::ground::BODY_LOW * 1000, sim::ground::BODY_HIGH * 1000];
         let boxes = self.fixed.quads.iter().zip(&self.fixed.heights);
         boxes.zip(&self.parts).find_map(|((quad, [lo, hi]), part)| {
-            let (dp, dq) = (quad_distance(quad, p), quad_distance(quad, q));
-            let meets = *lo < band[1] && *hi > band[0] && dq < r && (dp >= r || dq < dp);
+            let meets = *lo < band[1] && *hi > band[0] && walks_into(quad, p, q, r);
             meets.then_some((part.0, part.1))
         })
     }
@@ -926,6 +927,14 @@ pub struct Engine {
     leave_waits: BTreeMap<Id, Id>,
     /// The leaves kept for the first time, not yet said to be in progress ([`Engine::leaves_first_kept`]).
     leaves_new: Vec<Id>,
+    /// #6034: each crew's way with room for its part, those asked since the last call to [`Engine::routes_asked`], how
+    /// many were ever asked, and whether nobody searches them (the way thread is gone).
+    routes: route::Routes,
+    routes_asked: Vec<CrewAsk>,
+    /// #6034: the last straight walk judged of each crew.
+    ways_judged: BTreeMap<Id, route::Judged>,
+    route_number: u64,
+    no_routes: bool,
     /// #9201: the bodies that step clear of the part they carried as the last part of their leave of a joined build
     /// ([`steps::StepClear`]).
     step_clears: BTreeMap<Id, steps::StepClear>,
@@ -1329,6 +1338,13 @@ impl Stated {
 
 mod physical;
 pub use physical::Physical;
+pub use route::{CrewAsk, CrewWay};
+
+/// What the way thread searches: a lift's way, or a crew's with its part (#6034).
+pub enum Search {
+    Lift(Box<WayAsk>),
+    Crew(Box<CrewAsk>),
+}
 
 /// The holds kept on `activity`'s node (#5067, [`grips::F_GRIPS`]), if it keeps any.
 pub fn holds_on(tree: &Tree, activity: Id) -> Option<Holds> {
@@ -3420,6 +3436,16 @@ impl Engine {
         })
     }
 
+    /// #9283: the holds a ladder's kind gives it, as the world's entries give them whenever it is asked
+    /// ([`crate::edit_places::holds_of`]).
+    pub fn kind_holds(&self) -> Arc<sim::links::climb::KindHolds> {
+        let handle = Arc::clone(&self.seat_entries);
+        Arc::new(move |t: &Tree, link| {
+            let entries = Arc::clone(&handle.read().unwrap_or_else(|e| e.into_inner()));
+            crate::edit_places::holds_of(t, &entries, link)
+        })
+    }
+
     /// The entries [`Engine::slot_points`] reads now: the same allocation until a definition changes them.
     pub(crate) fn place_entries(&self) -> Arc<Json> {
         Arc::clone(&self.seat_entries.read().unwrap_or_else(|e| e.into_inner()))
@@ -3743,6 +3769,13 @@ impl Engine {
             held: BTreeMap::new(),
             leave_waits: BTreeMap::new(),
             leaves_new: Vec::new(),
+            routes: BTreeMap::new(),
+            routes_asked: Vec::new(),
+            ways_judged: BTreeMap::new(),
+            route_number: 0,
+            // A debug build's switch, so that a test can drive a walk its crew would not be sent on.
+            no_routes: cfg!(debug_assertions)
+                && std::env::var_os("WORLDD_TEST_NO_ROUTES").is_some(),
             step_clears: BTreeMap::new(),
             led_stalls: BTreeMap::new(),
             led_near: BTreeMap::new(),
@@ -13235,8 +13268,12 @@ impl Engine {
 }
 
 /// How far a carrier of a led carry may be off its place before its leader's walk is stopped, the crew left holding
-/// its load (#5441): half the break's ([`sim::activity::carry::STRETCH`]).
-pub const HELD_UP: i64 = sim::activity::carry::STRETCH / 2;
+/// its load (#5441), µm: short of the break ([`sim::activity::carry::STRETCH`], #6502), and room enough for a follower
+/// to step round somebody who stands in its way. The stop is judged once a tick, so a walk begun already off its place
+/// can be stopped a tick's step late, at up to about 740 mm. Both ends are safe: short of the break the crew holds on,
+/// and a turn asked there is refused where a hand is out of reach; past it the load is set down.
+pub const HELD_UP: i64 = 500_000;
+const _: () = assert!(HELD_UP + HELD_SLACK < sim::activity::carry::STRETCH);
 /// How much further off its place than as its walk began a carrier may fall before that walk is held up (#5441): a
 /// crew that starts a walk already off (held up, say, and now stepping aside) is stopped only if it falls further
 /// behind, not by its first tick's lag.
@@ -13258,25 +13295,6 @@ pub const CREW_PACE: i64 = 1_400_000;
 fn plan_len(v: [i64; 2]) -> i64 {
     let (x, z) = (i128::from(v[0]), i128::from(v[1]));
     i64::try_from((x * x + z * z).isqrt()).unwrap_or(i64::MAX)
-}
-
-/// How far `p` is from the convex quad `q` on the plan, µm: 0 inside it or on its edge.
-fn quad_distance(q: &sim::activity::carry::Quad, p: [i64; 2]) -> i64 {
-    if sim::ground::scene::within(q, p, 0) {
-        return 0;
-    }
-    (0..4)
-        .map(|k| {
-            let (a, b) = (q[k], q[(k + 1) % 4]);
-            let d = [i128::from(b[0] - a[0]), i128::from(b[1] - a[1])];
-            let w = [i128::from(p[0] - a[0]), i128::from(p[1] - a[1])];
-            let dd = (d[0] * d[0] + d[1] * d[1]).max(1);
-            let t = (w[0] * d[0] + w[1] * d[1]).clamp(0, dd);
-            let e = [w[0] - d[0] * t / dd, w[1] - d[1] * t / dd];
-            i64::try_from((e[0] * e[0] + e[1] * e[1]).isqrt()).unwrap_or(i64::MAX)
-        })
-        .min()
-        .unwrap_or(i64::MAX)
 }
 
 /// A carrier of a carry off its place (#5441): its body, how far off (µm: an end, its distance from the other end
