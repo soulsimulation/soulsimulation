@@ -10,11 +10,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: change, ref: 2f59bd40f76a66bc11e38d908bb392683c30e692, what: loop }
-          - { name: main, ref: 8b4b746b2972a617617728939e231f8de1af54fb, what: loop }
-          - { name: ahead-loop, ref: cfe1c53284037727cb066e2d6b59270ce1fa6198, what: loop }
-          - { name: ahead-rows, ref: cfe1c53284037727cb066e2d6b59270ce1fa6198, what: rows }
-          - { name: ahead-all, ref: cfe1c53284037727cb066e2d6b59270ce1fa6198, what: all }
+          - { name: merged-rows, ref: b852ff8a151fa34b88505e1f360a29de7b826a06, what: rows }
+          - { name: merged-all, ref: b852ff8a151fa34b88505e1f360a29de7b826a06, what: all }
+          - { name: merged-unit, ref: b852ff8a151fa34b88505e1f360a29de7b826a06, what: unit }
+          - { name: clear, ref: 9a4852e70834626b6c58a5bcd0577d36091a9d73, what: clear }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -39,3 +38,9 @@ jobs:
       - if: matrix.what == 'all'
         working-directory: v2
         run: cargo test -p worldd --locked --test edit_served
+      - if: matrix.what == 'unit'
+        working-directory: v2
+        run: cargo clippy -p worldd -p sim --all-targets --locked -- -D warnings && cargo test -p worldd -p sim --locked --lib --bins
+      - if: matrix.what == 'clear'
+        working-directory: v2
+        run: cargo test -p sim --locked --lib carry::clear -- --nocapture; cargo test -p worldd --locked --test carry_served
