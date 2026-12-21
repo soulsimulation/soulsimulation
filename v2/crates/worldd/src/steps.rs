@@ -746,6 +746,9 @@ impl Engine {
         };
         let cut = |id, p| Ok(stood_on(&floors, p, class_radius(c, id) * 1000) || met(id, Some(p)));
         let clear = self.send_off(tree, b, (ground, plan, stock), free, there, cut)?;
+        if let Some((id, at)) = &clear {
+            eprintln!("L9 t{} crew {} for {slot}: {} from {:?} sent to {:?}, walking {}, floors {}", now / 50_000, show(crew), show(*id), c.body(*id).map(|m| (m.pose.position, m.linear)), at.1, walking.contains(&(parent, *id)), floors.len());
+        }
         if floors.is_empty() && clear.is_none() {
             return Ok(vec![]);
         }

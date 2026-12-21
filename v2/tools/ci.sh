@@ -155,8 +155,8 @@ tests_worldd_nightly() { # TRIAL BRANCH ONLY: never merged
   one() { cargo test -p worldd --locked --test edit_served -- "$@" --nocapture 2>&1 | grep -aE "$F" -A3 | grep -av ' track at ' | cut -c1-900 || true; }
   echo "== fmt"; cargo fmt --all -- --check || true
   echo "== clippy"; cargo clippy -p worldd --all-targets --locked -- -D warnings 2>&1 | grep -aE "^error|^warning" -A12 || true
-  echo "== with it"; one i9257; one i9197; one i8774_an_idle i8774_a_stranger i8774_a_member i8143 a_part_a
-  echo "== rows with it"; one --ignored variant_1_ variant_shade_a_plan
+  rows() { cargo test -p worldd --locked --test edit_served -- --ignored variant_1_ variant_shade_a_plan --nocapture 2>&1 | grep -aE "^L9|^join order|^the shade|^\\| |test result|^error" -A1 | cut -c1-420 || true; }
+  echo "== rows with it"; rows
   python3 - <<'P'
 p='crates/worldd/src/steps.rs'; s=open(p).read()
 a="                || (sent || m.linear == Vec3::ZERO) && met(id, None)\n"
@@ -166,8 +166,7 @@ assert s.count(b)==1
 s=s.replace(b,b.replace("if ","if false && "))
 open(p,'w').write(s.replace(a,"                || false && (sent || m.linear == Vec3::ZERO) && met(id, None)\n"))
 P
-  echo "== without the change"; one i9257
-  echo "== rows without it"; one --ignored variant_1_ variant_shade_a_plan
+  echo "== rows without it"; rows
 }
 # The tests named in the arguments. One that measures writes its row to the log as it ends, passed or not
 # (`nightly row: `, member_variants.rs, #6503), under the heading said first here, and nightly-report.mjs puts the rows in
