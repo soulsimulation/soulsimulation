@@ -443,8 +443,14 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How, refused: b
                 mm(node.0.y),
                 mm(node.0.z)
             );
-            // It keeps an overlap it had where it rested, and goes no deeper (1 mm: the samples are rounded).
-            if c < rest[k].min(0.0) - 1.0 {
+            // It keeps an overlap it had where it rested, and goes no deeper: 1 mm as it rises (its corners are
+            // rounded), 5 mm as it is walked (a body's row and the load's are not of one instant).
+            let kept = match rest[k] {
+                r if r >= 0.0 => 0.0,
+                r if name == "release" => r - 1.0,
+                r => r - 5.0,
+            };
+            if c < kept {
                 failures.push(format!(
                     "{name}: the part's box is {:.0} mm inside carrier {k}'s body, {:.0} mm at rest",
                     -c, -rest[k]
@@ -511,15 +517,15 @@ fn i8486_a_beam_one_carrier_stands_over_is_lifted_no_deeper_into_it() {
     );
 }
 
-/// The rail lifted by a crew so far to one side that a hand of each does not reach it straight above where it lies:
-/// refused before it moves, and lifted from the two places the refusal names.
+/// The rail lifted by a crew beside it and so far from its grips that a hand of each does not reach it straight above
+/// where it lies (each stands about 680 mm from its grip, 720 mm from the farther hand; 700 mm is the reach): refused before it moves, and lifted from the two places the refusal names.
 #[test]
 fn i8486_a_rail_out_of_reach_from_beside_it_is_lifted_from_the_places_the_refusal_names() {
     released(
         "i8486-rail-far",
         true,
         Some(Beside {
-            stand: [[620, -1_080], [620, 1_080]],
+            stand: [[310, -765], [310, 835]],
             small: false,
         }),
         How::Lift,
