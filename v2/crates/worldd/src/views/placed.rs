@@ -7,6 +7,9 @@
 //!   utterance or a creator's edit ([`measured`]). Any other tick costs nothing.
 //! - **What.** The place's point in its thing's own axes, so the hub carries it to the floor by the poses it follows and
 //!   a thing that moved takes its places with it.
+//! - **Not told.** A place left in the tick itself: the places are read once the tick's changes are made, and the record
+//!   of a leave names where the body goes, not the place it left. A line said in that tick before the body left is
+//!   measured from its thing's origin, as for a place nothing gives a point for.
 //! - **Cost.** A point is read from its entry once, when it is first asked for, and kept while a body is in the place
 //!   and what it is read from is the same: the entries, and the thing's own fields (its size, the places it lists). A
 //!   seat that runs round its thing is read each time, at that tick's world time.
