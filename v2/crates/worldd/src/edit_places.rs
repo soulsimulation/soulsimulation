@@ -2261,3 +2261,39 @@ mod tests {
         );
     }
 }
+
+#[test]
+fn i9283_both_prior_rack_faces_match() {
+    use replica::encode::Value;
+    let old = replica::rules::json::parse(include_str!("old12.json")).unwrap();
+    let new = replica::rules::json::parse(include_str!(
+        "../../../../content/kinds/construction/rack_upright_12ft.json"
+    ))
+    .unwrap();
+    let links = |entry: &Json| {
+        let mut next = 2;
+        import_eden::placed::way_ops(entry, Ref::New(1), FLOOR, &mut next)
+            .unwrap()
+            .into_iter()
+            .filter_map(|op| {
+                let Op::Link { mut row, .. } = op else {
+                    return None;
+                };
+                row.insert(0, Value::Uint(1));
+                Some(row)
+            })
+            .collect::<Vec<_>>()
+    };
+    let was = links(&old);
+    let now = links(&new);
+    assert_eq!(was.len(), 2);
+    assert_eq!(now.len(), 2);
+    for (a, b) in was.iter().zip(&now) {
+        assert_eq!(a.len(), 7);
+        assert_eq!(b.len(), 8);
+        assert_eq!(a, &b[..7]);
+        let holds = missing_rungs(&new, a).expect("unique");
+        assert_eq!(holds.len(), 11);
+        println!("RACK 12ft {a:?} holds {holds:?}");
+    }
+}
