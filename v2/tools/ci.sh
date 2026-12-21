@@ -150,17 +150,20 @@ tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --tes
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
 # or a facts file CI lacks.
-tests_worldd_nightly() {
-  local attrs names
-  # None marked is nothing to run (#7578 removed the last one); marked tests whose names are not read is a fault.
-  attrs=$(cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | grep -c '#\[ignore = "nightly' || true)
-  [[ $attrs -gt 0 ]] || { echo "v2: no edit_served test is marked nightly; nothing to run"; return 0; }
-  names=$(grep -h -A3 '#\[ignore = "nightly' crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs |
-    sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
-  [[ $(printf '%s\n' "$names" | grep -c .) == "$attrs" ]] ||
-    { echo "v2: $attrs edit_served tests marked nightly, but their names were not all read" >&2; return 1; }
-  # shellcheck disable=SC2086 # one filter per name
-  step tests-worldd-nightly cargo test -p worldd --locked --test edit_served -- --ignored $names
+tests_worldd_nightly() { # TRIAL BRANCH ONLY: never merged
+  local F="PROBE|test result|panicked|^error" k
+  python3 - <<'P'
+p='crates/sim/src/slots/mod.rs'; s=open(p).read()
+a="return Err(crate::structure::part_stood_on(tree, thing, on, false));"
+assert s.count(a)==1
+open(p,'w').write(s.replace(a,"let _ = on;"))
+P
+  for k in as-is within; do
+    if [ $k = within ]; then (cd .. && git apply held-within.diff); fi
+    rm -f /tmp/held.log; echo "== $k"
+    cargo test -p worldd --locked --test edit_served -- probe_sheet --nocapture 2>&1 | grep -aE "$F" -A6 || true
+    echo "== $k: the last body's ticks"; grep -c . /tmp/held.log || true; tail -140 /tmp/held.log || true
+  done
 }
 # The rack tests set aside from the blocking set (#6397): `#[ignore = "rack: ..."]`, picked by that reason as the nightly
 # tests are by theirs, in the daily and manual full runs only, on a leg ci-ok does not count (worldd-rack; ci.yml lets

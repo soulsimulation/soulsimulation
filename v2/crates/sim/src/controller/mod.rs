@@ -2433,6 +2433,15 @@ impl Controller {
         let mut paths = BTreeMap::new();
         let mut blocked = Vec::new();
         for (&id, slot) in &self.bodies {
+            if !members.contains(&id) && at % 1_000_000 < 60_000 {
+                use std::io::Write as _;
+                let mut copy = slot.clone();
+                step_body(id, &mut copy, &mut Gave::default());
+                let ok = joint.passes(self, [slot.moved, copy.moved]);
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/held.log") {
+                    let _ = writeln!(f, "body {} at {at}: feet {:?} on {:?}, asked {:?}, moving {:?}, track {}, glide {}, would go to {:?}, joint lets {ok}, crews {}", id.counter(), slot.moved.pose.position, slot.moved.pose.frame.node.counter(), slot.input.velocity, slot.moved.linear, slot.track.is_some(), slot.glide.is_some(), copy.moved.pose.position, members.len());
+                }
+            }
             if !members.contains(&id)
                 && (slot.track.is_some()
                     || slot.glide.is_some()
