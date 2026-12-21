@@ -1573,16 +1573,9 @@ fn holds(w: &Commands) -> Option<sim::activity::carry::grips::Holds> {
         .and_then(sim::activity::carry::grips::Holds::read)
 }
 
-/// #9096: a kept leave's step is carried by the part's holders as B18 reads them, never by a member holding nothing of
-/// it, whatever order they joined in. Soul 3 joins the post's crew first and holds nothing; Souls 1 and 2 join after it,
-/// and the crew's holds name them on the post, which takes two. Soul 1 asks to leave: kept, and its step takes the post
-/// out with its holders, Souls 1 and 2, at its front and back. On main the front and back were the crew's first two
-/// members, Soul 3 and Soul 1: the helper was given the post's grip and Soul 2's hands were let go.
-///
-/// Engine-level, not served: a served crew cannot have a helper ahead of two holders. A raise takes exactly two
-/// members, a join adds no holds, and a hold crew made by an offer says none.
-#[test]
-fn i9096_a_kept_leaves_step_is_carried_by_the_holders_not_a_helper_that_joined_first() {
+/// #9096: the post standing in its bay, its crew joined by Soul 3 first (a helper, holding nothing of it), then Souls 1
+/// and 2, whose holds name them on the post.
+fn helper_first() -> Commands {
     use sim::activity::carry::grips::{F_GRIPS, HELD, Hold, Holds};
     let mut w = Commands::new_with(
         false,
@@ -1627,6 +1620,20 @@ fn i9096_a_kept_leaves_step_is_carried_by_the_holders_not_a_helper_that_joined_f
         events: None,
         rest: Rest::new(),
     }]);
+    w
+}
+
+/// #9096: a kept leave's step is carried by the part's holders as B18 reads them, never by a member holding nothing of
+/// it, whatever order they joined in. Soul 3 joins the post's crew first and holds nothing; Souls 1 and 2 join after it,
+/// and the crew's holds name them on the post, which takes two. Soul 1 asks to leave: kept, and its step takes the post
+/// out with its holders, Souls 1 and 2, at its front and back. On main the front and back were the crew's first two
+/// members, Soul 3 and Soul 1: the helper was given the post's grip and Soul 2's hands were let go.
+///
+/// Engine-level, not served: a served crew cannot have a helper ahead of two holders. A raise takes exactly two
+/// members, a join adds no holds, and a hold crew made by an offer says none.
+#[test]
+fn i9096_a_kept_leaves_step_is_carried_by_the_holders_not_a_helper_that_joined_first() {
+    let mut w = helper_first();
     let leave = id(w.serial + 1);
     w.run(0, Verb::Leave, w.crew, BTreeMap::new())
         .expect("a holder's leave is accepted");
@@ -1656,4 +1663,36 @@ fn i9096_a_kept_leaves_step_is_carried_by_the_holders_not_a_helper_that_joined_f
         vec![id(4), id(5)],
         "carried by its two holders, front and back"
     );
+}
+
+/// R107: every step that reads a crew's front and back (the take, `holds_for`, a lift's or set-down's ends, a put's,
+/// a crew's ready check) reads its holders first, at the ends their holds have (`engine::by_holders`, by
+/// [`sim::activity::carry::grips::holders_first`]). Soul 3
+/// joined first and holds nothing; Soul 1's kept leave's step takes the post out with Souls 1 and 2, and the crew, read
+/// for its ends while it carries the post, is Souls 1 and 2 then Soul 3; Soul 2's set-down is taken.
+#[test]
+fn r107_a_carrying_crews_ends_are_its_holders_not_a_helper_that_joined_first() {
+    let mut w = helper_first();
+    // A plain take by three is refused (`carry-crew-too-large`, the post's grips take two); Soul 1's kept leave's
+    // step takes it out with its two holders.
+    w.run(0, Verb::Leave, w.crew, BTreeMap::new())
+        .expect("a holder's leave is accepted");
+    for r in w.assembled() {
+        w.commit(r.effects.clone());
+        w.engine.part_written(&r, true, 200_000, &w.tree);
+        w.flush();
+    }
+    let taken: Vec<Id> = holds(&w)
+        .map(|h| h.holds.iter().map(|h| h.body).collect())
+        .unwrap_or_default();
+    assert_eq!(taken, vec![id(4), id(5)], "taken out by its holders");
+    assert_eq!(members(&w), vec![id(7), id(4), id(5)]);
+    let ends = sim::activity::carry::grips::holders_first(&members(&w), holds(&w).as_ref(), id(3));
+    assert_eq!(
+        ends,
+        vec![id(4), id(5), id(7)],
+        "its front and back its holders"
+    );
+    w.run(1, Verb::SetDown, w.crew, BTreeMap::new())
+        .expect("Soul 2's set-down is taken");
 }
