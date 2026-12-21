@@ -1303,7 +1303,7 @@ fn deck_bay_a_walk_off_a_fed_joist_is_refused_and_it_goes_in_on_its_two_legs() {
 ///   the first sheet's edge, hooked onto a 2x4: the declared way up;
 /// - a fifth Soul walks from the open ground up the flight onto the first sheet and across to the second: its body rows
 ///   end on each sheet's floor, at its top;
-/// - a crew unseating the sheet under it is refused `part.stood-on`, naming the body;
+/// - a crew unseating the sheet under it is refused `part.stood-on`, naming the body and the next step (#8774);
 /// - the Soul walks down to the ground, and the sheet comes out.
 #[test]
 fn deck_bay_two_sheets_seated_at_1_8_m_a_soul_walks_up_the_stair_and_across_both() {
@@ -1396,6 +1396,12 @@ fn deck_bay_two_sheets_seated_at_1_8_m_a_soul_walks_up_the_stair_and_across_both
     assert!(
         got.detail.contains(&show(walker)),
         "names the body: {got:?}"
+    );
+    // #8774: and says what to do.
+    assert!(
+        got.detail
+            .ends_with("; next: ask again once nothing is on it"),
+        "the next step: {got:?}"
     );
     assert_eq!(where_is(&k.w, sheets[1]).0, Some(k.bay), "the sheet stays");
     assert_eq!(body_on(&k.w, walker).0, decks[1], "the body where it was");

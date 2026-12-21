@@ -40,7 +40,8 @@ import { pathToFileURL } from 'node:url';
 import { REF_ALLOWED, checkoutRef, scrub } from './capacity-qualify.mjs';
 
 export const COMMANDS = ['walk', 'eval-scripted', 'viewers', 'counted', 'clip', 'v2-bench'];
-/** Proof clip kits live here in the workflow's commit; each holds kit.json ({template, eden?, viewport?, localStorage?}) and steps.mjs. */
+/** Proof clip kits live here in the workflow's commit; each holds kit.json ({template, eden?, viewport?, localStorage?,
+ *  bodies?: true for a world with the released body catalogue, so its Souls can wear a preset}) and steps.mjs. */
 export const CLIP_KITS = 'tools/proof/clips';
 /** Counted scenarios: name → kit directory (repository-relative) and its files. Each kit runs one cell with
  *  `run.mjs <arm> <tree> <port> <outDir>`, scores it with `score-frozen.mjs <run.json>`, and classifies it with
@@ -459,8 +460,10 @@ async function runClip(inp, rec, out, env) {
   const { startOldPage } = await import(pathToFileURL(resolve('tools/playtest/arena/new-engine/old-page.mjs')).href);
   const t0 = Date.now(), saved = { BRAIN_MODE: process.env.BRAIN_MODE, HOME: process.env.HOME };
   let world;
+  const bodies = k.bodies ? join(env.PER_RUN, 'bodies') : null;
+  if (bodies) { const r = spawnSync(process.execPath, ['v2/tools/import-body/presets.ts', '--out', bodies], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(`clip kit ${kitName}: the body catalogue was not built: ${String(r.stderr).slice(-400)}`); }
   Object.assign(process.env, { BRAIN_MODE: 'fake', HOME: env.HOME });
-  try { world = await startOldPage({ template: `worlds/templates/${k.template}.json`, dir: join(env.PER_RUN, 'world'), log: (s) => console.log(`world: ${s}`) }); }
+  try { world = await startOldPage({ template: `worlds/templates/${k.template}.json`, dir: join(env.PER_RUN, 'world'), ...(bodies ? { bodies } : {}), log: (s) => console.log(`world: ${s}`) }); }
   finally { for (const [key, v] of Object.entries(saved)) { if (v === undefined) delete process.env[key]; else process.env[key] = v; } }
   console.log(`world up in ${((Date.now() - t0) / 1000).toFixed(1)} s (${k.template}, new engine)`);
   const clipFile = join(dir, `${kitName}-${viewport}.mp4`), log = createWriteStream(join(out, 'clip.log'));

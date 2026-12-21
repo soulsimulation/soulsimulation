@@ -126,7 +126,10 @@ carry the same place at least every 200 ms, as a walk's do. A restart reads no r
 its last row off the link has it.
 
 A part with someone on its floor cannot be taken out of its bay (`part.stood-on`), and nor can a part under it
-(`support.none`). The rows are in the kind's hash (section 7's keys 4 to 6).
+(`support.none`). The first says what is on it and the next step; a body not everyone may see is "someone", and such a
+thing, or what a closed part holds, is "something". A loose thing is refused the same way while a body stands on it: a
+walk to it by name is refused `no-surface`, but one to the ground under a thin sheet ends there, on it. Whoever takes it
+may stand on it. The rows are in the kind's hash (section 7's keys 4 to 6).
 
 `howtos` declares recipe metadata: a text key and an ordered chain of this kind's forms. A step may give the values its
 act is sent with, `{"form": "move_white", "args": {"from": 12, "to": 28, "promotion": 0}}`: a count or duration the form
@@ -858,8 +861,7 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   for `two_souls`; refused as `moves_by`, `motion_unsaid`, `needs_souls` or `no_free_hand`), `hand`
   (`{"free": true}`, one hand free; `{"empty": true}`, every hand empty; `{"holds": "<namespace:name>"}`, a kind
   the hash follows; or `{"holds_none": "<namespace:name>"}`, no hand holds that kind, whatever its revision: refused
-  `holding_kind`, the fix a form that needs the kind held and does the act's links and places with it (a card table's
-  `sit_back_in`), else one that removes it (`give_back`), else `put`. It reads hands only: a thing set down or put in a
+  `holding_kind`, the fix a form that needs the kind held and does the act's links and places with it, else one that removes it (`give_back`), else `put`. It reads hands only: a thing set down or put in a
   container is not counted, and one who holds two of the kind passes a `holds` need with either, #8880), `linked`, `unlinked` (whether the link has any end; with `"end": "actor"`, whether the actor is
   one of its ends, so "only its author takes a note down" refuses with the original's words), `most_per` (the actor is
   linked by this link to fewer than its `most_per` things of this kind under this thing's parent, the link declared
@@ -1372,6 +1374,13 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 | `refs` | a kind that is not loaded, or kinds in a circle | no |
 | `drawn` | a part of `looks.shape` whose `role` is not in the shape language's closed list of roles (`KIT_ROLES`), so the page refuses the whole shape and the thing is not drawn | no |
 | `reach` | a place of a slot a form puts a thing at or takes one from that no stand point, slot `stand` or seat of the kind brings within 950 mm of the shoulder (700 to 1450 mm above the feet, the standard 1.75 m build), or that is above the standing reach; or put or take forms in a kind that names no stand point or seat. It is the world's own rule (`v2/crates/sim/src/slots/hand_places.rs`, `place-out-of-reach` at run time), mirrored in `tools/entry/reach.mjs` | no |
+
+An entry that passes may also have `warnings`, of the same shape: true of a correct entry, worth a look, never a
+refusal (`WARNINGS`). There is one. **`seat-holds-thing`** (#9210): an act that gives the body a place on the thing and
+also changes the thing (an amount moved, a thing made or taken away, a timer, a link passed on) holds the whole thing
+from the walk to it until it ends, so of four Souls who set off for one card table together three were refused. An act
+that only takes the place holds that place alone. The way out: let the act only seat the Soul, and make the change in an
+act of its own, offered to whoever sits there (the card table's `sit_in`, then `draw_a_hand`).
 
 A state field that no form of the kind sets to some declared value is taken as set from outside, so a need on it is not
 a dead end (the kettle's water is filled by something else). A field or value argument stands for each of its choices,

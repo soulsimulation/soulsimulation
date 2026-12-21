@@ -33,7 +33,7 @@
 
 use std::collections::BTreeMap;
 
-use replica::effects::Refusal;
+use replica::effects::{Effect, Refusal};
 use replica::encode::Value as Cbor;
 use replica::ids::Id;
 use replica::pose::Vec3;
@@ -41,6 +41,7 @@ use replica::rules::json::Value;
 use replica::rules::{REASONS, decide_parts};
 use replica::time::Micros;
 use replica::tree::Tree;
+use sim::forms::amounts::{in_slot_now, kind_now};
 use skills::form_runner::{Arg, Args, Step};
 
 use crate::bodies::Bodies;
@@ -125,6 +126,9 @@ struct State<'a> {
     /// The actor's body and its Soul.
     body: Id,
     soul: Option<Id>,
+    /// What this tick's acts already wrote, not in the tree yet (#9210): what the actor's hands hold is read after it, so
+    /// a Soul that asks twice in one tick is answered the second time by what the first gave it, or took from it.
+    out: &'a [Effect],
     now: Micros,
     nodes: BTreeMap<String, Value>,
     /// The records of the kinds the world defines that the act reads (a creator's, #7636), by plain name: R2 reads
@@ -154,6 +158,10 @@ impl State<'_> {
         }
         if let Some(out) = self.record(id) {
             self.nodes.insert(k, Value::Obj(out));
+        } else if let Some(kind) = kind_now(self.tree, self.out, id) {
+            let kind = plain(kind.as_str()).to_owned();
+            self.nodes
+                .insert(k, Value::object([("kind", Value::s(&kind))]));
         }
         if let Some(n) = self.tree.handle(id).and_then(|h| self.tree.node(h)) {
             let kind = plain(import_eden::entry_name(n.kind().as_str(), n.fields())).to_owned();
@@ -287,16 +295,14 @@ impl State<'_> {
             .and_then(|b| b.runner.controller.claims(self.body))
             .map(|c| sim::slots::hands::hands(c.family()))
             .unwrap_or_default();
-        let held: Vec<Option<Id>> = all
-            .iter()
-            .map(|h| sim::slots::hands::in_slot(self.tree, self.body, h.slot))
-            .collect();
+        let in_slot = |slot: u64| in_slot_now(self.tree, self.out, self.body, slot);
+        let held: Vec<Option<Id>> = all.iter().map(|h| in_slot(h.slot)).collect();
         let things: Vec<Id> = held.iter().flatten().copied().collect();
-        let two = |s: &Self, t: Id| two_handed(s.tree, s.kinds, t);
+        let two = |s: &Self, t: Id| two_handed(s.tree, s.out, s.kinds, t);
         let on = sim::slots::hands::on_load(self.tree, self.body);
         let free = sim::slots::hands::free_of(
             &all,
-            |slot| sim::slots::hands::in_slot(self.tree, self.body, slot),
+            in_slot,
             |t| if two(self, t) { 2 } else { 1 },
             on.map_or(0, |on| on.hands),
         );
@@ -339,15 +345,16 @@ fn load_in_hand() -> Value {
 }
 
 /// Whether thing `t` of `tree` is held in two hands, by the `motion` of the entry (of `kinds`, by plain name) it goes by,
-/// as its record is read (#8935): the one it borrows (field 27), else its own kind's.
-fn two_handed(tree: &Tree, kinds: &Value, t: Id) -> bool {
-    let Some(n) = tree.handle(t).and_then(|h| tree.node(h)) else {
+/// as its record is read (#8935): the one it borrows (field 27), else its own kind's. One `out` made is asked by its kind.
+fn two_handed(tree: &Tree, out: &[Effect], kinds: &Value, t: Id) -> bool {
+    let Some(own) = kind_now(tree, out, t) else {
         return false;
     };
-    let own = n.kind().as_str();
     let entry = |kind: &str| kinds.get(plain(kind));
-    entry(import_eden::entry_name(own, n.fields()))
-        .or_else(|| entry(own))
+    let borrowed = tree.handle(t).and_then(|h| tree.node(h));
+    borrowed
+        .and_then(|n| entry(import_eden::entry_name(own.as_str(), n.fields())))
+        .or_else(|| entry(own.as_str()))
         .and_then(|e| e.get("motion"))
         .and_then(|m| m.get("how"))
         .and_then(Value::str)
@@ -406,12 +413,14 @@ fn decided_needs(entry: &Value, form: &str) -> Option<(Value, Vec<usize>)> {
 /// Whether `body` meets every need of form `form` of `entry` (the thing `node`'s kind, with the act's complete
 /// arguments `args`) as the world stands: `Ok`, or the first unmet need refused by its reason's name, with words from
 /// the need in the detail ([`words`]). A need R2 cannot decide on the world's input is not
-/// refused here (`unknown`). See the module doc.
+/// refused here (`unknown`). `out` is what this tick's acts wrote so far, not in the tree yet: what it puts in the
+/// actor's hands counts as held. See the module doc.
 #[allow(clippy::too_many_arguments)]
 pub fn check(
     tree: &Tree,
     bodies: Option<&Bodies>,
     kinds: &Value,
+    out: &[Effect],
     body: Id,
     node: Id,
     entry: &Value,
@@ -439,6 +448,7 @@ pub fn check(
         kinds,
         body,
         soul,
+        out,
         now,
         nodes: BTreeMap::new(),
         defined: BTreeMap::new(),
@@ -1788,7 +1798,7 @@ mod tests {
             (4, "a crate borrowing the mug's entry", false),
             (5, "a box", false),
         ] {
-            assert_eq!(two_handed(&tree, &entries, id(n)), want, "{what}");
+            assert_eq!(two_handed(&tree, &[], &entries, id(n)), want, "{what}");
         }
     }
 

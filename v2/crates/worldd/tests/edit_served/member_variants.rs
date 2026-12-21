@@ -26,6 +26,9 @@ const DECK: (&str, &str, usize) = (
     "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
     24,
 );
+/// How near its site or its opener a build is joined from, µm (#9184).
+const JOIN_WITHIN: i64 = 8_000_000;
+
 const SHADE: (&str, &str, usize) = (
     "carpentry/shade_site",
     "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
@@ -514,23 +517,35 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let got = hands[4].act("activity:propose", site, BTreeMap::from([(1, pin)]));
     assert_eq!(got.kind, 1, "proposed: {got:?}");
     let parent = created_by(&w, &got.entries, "mars:carry_activity@");
-    // A join. A Soul told that it stands too far from the build does what that says once: it walks over and joins
-    // again. That is no fault: the refusal gave the next step and the step worked. A second refusal fails the run.
+    // A join. A Soul that starts more than 8 m from the site and from the build's opener, and is told that it stands
+    // too far, does what that says once: it walks over and joins again. That is no fault: the refusal gave the next
+    // step and the step worked. A second refusal fails the run, and so does one to a Soul that stands nearer.
     let told = std::cell::Cell::new(0);
+    let joined = std::cell::RefCell::new(BTreeMap::new());
     let join = |hand: &mut Hand| loop {
         hand.send("activity:join", parent, BTreeMap::new());
         let got = socket_end(&mut hand.s);
-        if got.kind == 2 && got.reason == "together.too-far" && told.get() < 1 {
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        let node = t.node(t.handle(parent).unwrap()).unwrap();
+        let crew = replica::activity::Node::from_fields(node.fields()).unwrap();
+        let (first, own) = (
+            body_at(&w, crew.members[0].body),
+            body_at(&w, body_of(&w, hand.soul)),
+        );
+        let d = flat(first, own);
+        let off_site = flat(own, v3(x * 1000, 0, z * 1000));
+        if got.kind == 2
+            && got.reason == "together.too-far"
+            && told.get() < 1
+            && d.min(off_site) > JOIN_WITHIN
+        {
             told.set(told.get() + 1);
-            let (copy, _) = served_copy(&w);
-            let t = copy.tree();
-            let node = t.node(t.handle(parent).unwrap()).unwrap();
-            let crew = replica::activity::Node::from_fields(node.fields()).unwrap();
-            let (first, own) = (
-                body_at(&w, crew.members[0].body),
-                body_at(&w, body_of(&w, hand.soul)),
+            eprintln!(
+                "{name}: the joiner stands {} mm from the site's point and {} mm from the opener",
+                off_site / 1000,
+                d / 1000
             );
-            let d = flat(first, own);
             eprintln!("{name}: told {:?}: walks over and joins again", got.detail);
             let to = |a: i64, b: i64| a + (b - a) * 5_000 / (d / 1000);
             hand.walk_to(w.ground, v3(to(first.x, own.x), 0, to(first.z, own.z)));
@@ -539,6 +554,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             continue;
         }
         assert_eq!(got.kind, 1, "joined: {got:?}");
+        joined.borrow_mut().insert(hand.soul, got.entries.clone());
         break;
     };
     let mut to_join = v.order.to_vec();
@@ -874,6 +890,53 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         let got = socket_end(&mut hands[k].s);
         if got.kind == 1 {
             row.leaves.0 += 1;
+            // #9201: the one who left with a part in its hands is walked clear. Its leave's answer says so, with how
+            // far and that an order of its own ends it; the walk names its join as the cause.
+            if Some(k) == leaver {
+                let parts = logged_all(&w);
+                let effects = || parts.iter().flat_map(|p| p.effects.iter());
+                let said = effects()
+                    .filter(|e| got.entries.contains(&e.envelope.sequence))
+                    .flat_map(|e| e.events.iter().flatten())
+                    .find(|ev| ev.name.as_str() == "souls:stepping-clear");
+                let far = said.and_then(|ev| match ev.fields.get(&5) {
+                    Some(Value::Uint(n)) => Some(*n),
+                    _ => None,
+                });
+                let ends = said.is_some_and(|ev| {
+                    matches!(ev.fields.get(&6), Some(Value::Text(t)) if t.as_str() == "souls:own-order-ends-it")
+                });
+                eprintln!("{name}: the leave's answer says a step clear of {far:?} µm");
+                if !far.is_some_and(|n| n > 0 && n <= 8_000_000) || !ends {
+                    row.faults.push(format!(
+                        "Soul {k}'s leave does not say its step clear: {:?}",
+                        said.map(|ev| &ev.fields)
+                    ));
+                }
+                let entries = joined
+                    .borrow()
+                    .get(&hands[k].soul)
+                    .cloned()
+                    .unwrap_or_default();
+                let cause = effects()
+                    .find(|e| entries.contains(&e.envelope.sequence))
+                    .map(|e| e.envelope.cause);
+                let after = got.entries.iter().copied().max().unwrap_or(0);
+                if cause.is_none()
+                    || !effects().any(|e| {
+                        e.envelope.sequence > after
+                            && Some(e.envelope.cause) == cause
+                            && e.events
+                                .iter()
+                                .flatten()
+                                .any(|ev| ev.name.as_str() == "souls:stepping-clear")
+                    })
+                {
+                    row.faults.push(format!(
+                        "Soul {k}'s step clear does not name its join as the cause"
+                    ));
+                }
+            }
         } else {
             row.faults.push(format!("Soul {k}'s leave: {got:?}"));
         }
