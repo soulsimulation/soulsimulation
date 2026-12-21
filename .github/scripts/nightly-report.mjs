@@ -2,14 +2,20 @@
 // A red full run of ci.yml (the daily run on main, or a manual run with no `pr`) posts one comment on the issue titled
 // "Nightly battery", creating it the first time: the run, its head, and each failed job with the tests that failed in
 // it (cargo's `test … FAILED`, node's `not ok` and `✖`), read from the job's log. A green run posts nothing (#5536).
+// GitHub ends a job at its time limit as `cancelled`, so a cancelled job is named too (#9136).
 // About 3 + one per failed job REST calls a night. Reads GH_TOKEN, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_SHA,
 // GITHUB_REF_NAME; uses fetch, not the gh CLI, as ci-scope.mjs does on the light runners.
 import { pathToFileURL } from 'node:url';
 
 export const TITLE = 'Nightly battery';
-/** The jobs that only report (ci-scope.mjs JOBS with `report`): ci-ok does not count them, so neither does this. */
-export const REPORT_ONLY = ['v2-worldd-rack'];
 const MAX_TESTS = 20;
+
+/** The jobs a run's comment names: every one that failed, passed its time limit or was cut off, but ci-ok, which fails
+ * whenever another does and names no test. None when `scope` was cancelled: a scheduled run that stood down (ci.yml). */
+export function redJobs(jobs) {
+  if (jobs.some(j => j.name === 'scope' && j.conclusion === 'cancelled')) return [];
+  return jobs.filter(j => j.name !== 'ci-ok' && ['failure', 'timed_out', 'cancelled'].includes(j.conclusion));
+}
 
 /** The failing tests a job log names, in order, once each. */
 export function failedTests(log) {
@@ -45,14 +51,13 @@ async function main() {
   };
   const run = process.env.GITHUB_RUN_ID;
   const { jobs } = await (await call(`/repos/${repo}/actions/runs/${run}/jobs?per_page=100`)).json();
-  // ci-ok fails whenever another counted job does; it names no test of its own.
-  const red = jobs.filter(j => j.name !== 'ci-ok' && !REPORT_ONLY.includes(j.name) && (j.conclusion === 'failure' || j.conclusion === 'timed_out'));
+  const red = redJobs(jobs);
   if (!red.length) { console.log('nightly-report: no failed job; nothing posted'); return; }
   const named = [];
   for (const j of red) {
     let tests = [];
     try { tests = failedTests(await (await call(`/repos/${repo}/actions/jobs/${j.id}/logs`)).text()); } catch (e) { console.log(`nightly-report: ${j.name}: no log (${e.message})`); }
-    named.push({ name: j.name + (j.conclusion === 'timed_out' ? ' (timed out)' : ''), url: j.html_url, tests });
+    named.push({ name: j.name + (j.conclusion === 'failure' ? '' : ' (cut off before it ended: its time limit, or a cancel)'), url: j.html_url, tests });
   }
   const text = body({ runUrl: `${process.env.GITHUB_SERVER_URL || 'https://github.com'}/${repo}/actions/runs/${run}`, sha: process.env.GITHUB_SHA, ref: process.env.GITHUB_REF_NAME, event: process.env.GITHUB_EVENT_NAME, jobs: named });
   const q = encodeURIComponent(`repo:${repo} is:issue is:open in:title "${TITLE}"`);

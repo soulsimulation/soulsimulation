@@ -138,10 +138,6 @@ export const JOBS = [
   // worldd's served slot exits (`ci.sh worldd-slots`: tests/slot_exits.rs's ignored tests, one at a time, about 14
   // minutes), full runs only like the nightly leg: on the worldd leg they took it past its 45-minute limit on 7 Dec (#6793).
   { name: 'v2-worldd-slots', kind: 'v2', leg: 'worldd-slots', assets: false, steps: [], fullOnly: true },
-  // The rack tests set aside from the blocking set (`ci.sh worldd-rack`: `#[ignore = "rack: ..."]`, a3 and a4 on 7 Dec,
-  // #6397), full runs only. `report`: ci.yml lets the job fail and ci-ok does not count it, and the nightly report names
-  // no failure of it (REPORT_ONLY in nightly-report.mjs); each test's result is a line in the run's summary.
-  { name: 'v2-worldd-rack', kind: 'v2', leg: 'worldd-rack', assets: false, steps: [], fullOnly: true, report: true },
   // The tests that read a world's exported facts file (#6365: `ci.sh facts-sim-<k>`, `facts-worldd-<k>`, sim's in two
   // parts and worldd's in seven, and `facts-tools` for the tools' crates (#7648), so each leg keeps about 15 minutes under the 45-minute limit), each on its own runner. `pnpm`: the leg
   // exports the facts with the workspace's packages, so it runs the install the v2 legs skip.
