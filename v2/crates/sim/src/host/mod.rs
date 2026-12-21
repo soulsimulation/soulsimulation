@@ -841,6 +841,9 @@ fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<E
 /// Skills on bodies in the controller over a town, a tick at a time (T9c #3127).
 pub struct Runner {
     pub controller: Controller,
+    /// #8844: a slot's point as the world's entries give it, for a body seated in a place its thing lists no point
+    /// for: a follower is kept clear of it there ([`Town::guard_followers`]). Set by the world from its entries.
+    pub slot_points: Option<std::sync::Arc<crate::setdown::SlotPoints>>,
     /// Each body's own fields: set by its skill's entries and by the world's rules (N10's ladder). The tree does not
     /// hold bodies yet.
     pub fields: BTreeMap<Id, BTreeMap<u64, Value>>,
@@ -1546,6 +1549,7 @@ impl Runner {
     pub fn new(tick: Micros) -> Runner {
         Runner {
             controller: Controller::new(),
+            slot_points: None,
             fields: BTreeMap::new(),
             runs: Vec::new(),
             staying: BTreeSet::new(),
@@ -2044,6 +2048,7 @@ impl Runner {
             followers,
             &mut staged.controls,
             self.tick,
+            (self.slot_points.as_deref(), self.now),
             &|id, other| {
                 if !self.carried.iter().any(|load| load.carriers.contains(&id)) {
                     return Town::follow_room(&self.activity_memberships, id, other);
@@ -2366,6 +2371,7 @@ impl Runner {
             &self.activity_memberships,
             &mut staged.controls,
             self.tick,
+            (self.slot_points.as_deref(), self.now),
         );
         joint.steer(&self.controller, &mut staged.controls, at, &|id| {
             self.asks.get(&id).map(|a| a.1)
