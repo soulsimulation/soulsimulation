@@ -172,7 +172,7 @@ test('the construction kinds\' own entries draw their own shapes (looks.shape): 
   const frame = shapes('mars:rack_upright@1220eb', 'rack_upright.json');
   assert.equal(frame.length, 5, 'two posts and three braces');
   assert.deepEqual(frame[0].size, [0.076, 2.438, 0.076], 'a post as tall as the frame, in metres');
-  assert.equal(shapes('mars:rack_upright_6m@1220ec', 'rack_upright_6m.json').length, 7);
+  assert.equal(shapes('mars:rack_upright_6m@1220ec', 'rack_upright_6m.json').length, 22, 'two posts, five braces and fifteen rungs');
   assert.equal(shapes('mars:rack_beam@1220cc', 'rack_beam.json').length, 3, 'the beam and its two clips');
   assert.equal(shapes('mars:frame_stand@1220aa', 'frame_stand.json').length, 5, 'its base and four chocks');
   // and a frame placed live (no origin) is handed to CreatorKinds with its own entry, that look included
