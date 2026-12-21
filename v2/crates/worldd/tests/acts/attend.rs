@@ -29,7 +29,7 @@ const NOTICE: &str = "test:timed_notice";
 /// #7911: a post held by a keeper, whose letting go is refused while it is shut (`entry_end.rs`).
 const HELD_POST: &str = "test:held_post";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 15] = [
+const KINDS: [&str; 14] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
