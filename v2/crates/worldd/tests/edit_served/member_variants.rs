@@ -72,6 +72,8 @@ struct Variant {
     stranger: Option<(i64, i64, i64)>,
     /// A Soul that never joins stands where a carrier must. It moves off once the world has said for 15 s why it waits.
     bystander: bool,
+    /// The plan, its stock and everybody's places are turned this far round the plan's point, thousandths of a degree.
+    turned: i64,
 }
 
 const PLAIN: Variant = Variant {
@@ -83,6 +85,7 @@ const PLAIN: Variant = Variant {
     change: false,
     stranger: None,
     bystander: false,
+    turned: 0,
 };
 
 #[test]
@@ -159,6 +162,34 @@ fn variant_10_every_piece_lies_off_the_opposite_way() {
     let stock = Stock::Off(300, 2);
     let name = "stock 0.3 m off, half round";
     run(name, "v10", Variant { stock, ..PLAIN });
+}
+
+/// #9304: the plan, its stock and everybody's starting places turn together.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_11_the_bay_lies_at_an_odd_angle() {
+    run(
+        "bay turned by 37 degrees",
+        "v-angle-37",
+        Variant {
+            turned: 37_000,
+            ..PLAIN
+        },
+    );
+}
+
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_shade_lies_at_an_odd_angle() {
+    run(
+        "shade turned by 37 degrees",
+        "vs-angle-37",
+        Variant {
+            plan: SHADE,
+            turned: 37_000,
+            ..PLAIN
+        },
+    );
 }
 
 fn off(name: &'static str, tag: &str, turns: usize) {
@@ -481,7 +512,11 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let socket = d.join("s");
     let server = serve_clocked(&w, &socket);
     server.line("listening ", 120);
-    let point = |dx: i64, dz: i64| v3((x + dx) * 1000, 0, (z + dz) * 1000);
+    let round = Quat::from_yaw_mdeg(v.turned).unwrap();
+    let point = |dx: i64, dz: i64| {
+        let d = round.rotate(v3(dx * 1000, 0, dz * 1000)).unwrap();
+        v3(x * 1000 + d.x, 0, z * 1000 + d.z)
+    };
 
     // The plan and its stock.
     let mut rows = match v.stock {
@@ -501,9 +536,18 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     assert_eq!(rows.iter().map(|r| &r.0).collect::<BTreeSet<_>>().len(), n);
     eprintln!("{name}: stock {rows:?}");
     let (_, rules) = served_copy(&w);
-    let ground = |k: &str, dx, dz| on_ground(&w, &rules, k, ((x + dx) * 1000, (z + dz) * 1000));
+    let ground = |k: &str, dx, dz| {
+        let at = point(dx, dz);
+        on_ground(&w, &rules, k, (at.x, at.z))
+    };
+    let facing = |yaw: i64| Quat::from_yaw_mdeg(yaw + v.turned).unwrap();
     let labels: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
-    let mut ops = vec![ground(field(&plan, "kind"), 0, 0)];
+    let mut whole = ground(field(&plan, "kind"), 0, 0);
+    let Op::Place { at, .. } = &mut whole else {
+        unreachable!()
+    };
+    at.orientation = facing(0);
+    let mut ops = vec![whole];
     for (label, dx, dz, yaw) in rows {
         let kind = slot_kind(&slots[number(slots, &label) as usize - 1].1);
         let mut op = ground(kind, dx, dz);
@@ -511,7 +555,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             unreachable!()
         };
         *name = ops.len() as u64 + 1;
-        at.orientation = Quat::from_yaw_mdeg(yaw).unwrap();
+        at.orientation = facing(yaw);
         ops.push(op);
     }
     let ids = place(&w, &socket, author, &ops);
