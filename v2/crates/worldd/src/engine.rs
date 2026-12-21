@@ -1679,11 +1679,17 @@ fn way_is_ground(
         return false;
     };
     let n = (apart(a, b) / WALK_STEP).max(1);
-    // Its far end first (#9186): a way is most often stopped by what stands where it would end.
-    (0..=n).rev().all(|k| {
+    let holds = |k: i64| {
         let at = |u: i64, v: i64| u + (i128::from(v - u) * i128::from(k) / i128::from(n)) as i64;
         floor.holds([at(a.x, b.x), at(a.z, b.z)])
-    })
+    };
+    // Its ends, then ever finer between them (#9186), each step once: a way that is stopped is mostly found so in a few.
+    let strides = (0..=n.ilog2()).rev().map(|j| 1_i64 << j);
+    holds(n)
+        && holds(0)
+        && strides
+            .flat_map(|s| (s..n).step_by(2 * s as usize))
+            .all(holds)
 }
 
 /// The holds said for a part being fed in or on its way back (FOR-FABLE 6): of `full`, its holds at the put, each of a
