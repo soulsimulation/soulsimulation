@@ -1107,3 +1107,23 @@ fn c6040_only_a_timed_out_walk_steps_back_a_cancelled_one_stays() {
         }
     }
 }
+
+#[test]
+fn quiet_crowd_clock() {
+    for count in [40, 120] {
+        SIZE.with(|s| s.set(count));
+        let run = crowd_run(starts(11, inland_point()));
+        let warm = run_to(&run, 100);
+        assert_eq!(warm.tick, 100);
+        let start = std::time::Instant::now();
+        let ran = run_to(&run, 2100);
+        let ns = start.elapsed().as_nanos() / 2000;
+        assert_eq!((ran.tick, ran.faults, ran.panicked), (2100, 0, 0));
+        println!(
+            "CLOCK {} {count} {ns} {}",
+            std::env::var("VARIANT").unwrap(),
+            replica::encode::to_hex(&ran.state)
+        );
+        run.world.stop();
+    }
+}
