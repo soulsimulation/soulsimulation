@@ -1719,19 +1719,22 @@ fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
     let short: Vec<u64> = all.clone().filter(|k| !filled(*k)).collect();
     let named = format!("place {} is passed over until ", short[0]);
     assert!(why.words.starts_with(&named), "{short:?} for {why:?}");
-    let gone: Vec<Op> = posts
-        .iter()
-        .map(|p| Op::Remove {
-            node: Ref::Node(*p),
-        })
-        .collect();
-    edit_more(w, &b.socket, b.author, &gone);
-    // The rail goes back to where it is listed: from the side it lay on nothing would bear its far end on its way in.
+    // The posts go, and the rail lies where it is listed: from the side it lay on nothing would bear its far end on its
+    // way in. Both in one edit, while its place is passed over.
     let (rail, at) = listed.into_inner().unwrap();
-    until("the rail rests", 400, &|| {
+    until("the rail rests", 300, &|| {
         where_is(w, rail).0 == Some(w.ground)
     });
-    edit_more(w, &b.socket, b.author, &[to(rail, at, w.ground)]);
+    let gone = posts.iter().map(|p| Op::Remove {
+        node: Ref::Node(*p),
+    });
+    let back = std::iter::once(to(rail, at, w.ground));
+    edit_more(
+        w,
+        &b.socket,
+        b.author,
+        &gone.chain(back).collect::<Vec<_>>(),
+    );
     until("the build is finished", 600, &|| all.clone().all(&filled));
 }
 
