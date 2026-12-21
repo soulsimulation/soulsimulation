@@ -166,9 +166,16 @@ none). A kind *held standing* (it states `state.hold_crew` and declares no joini
 it, as to a frame or a bent, while a beam or a rail joins down to others) that says one of the two must say both
 (#9133): the entry check refuses a `foot` contact point (`points.foot`) without an int `state.raise_crew` whose
 default is 2 or more, and the reverse. One that says neither (the timber bent, until #9172) is put and carried
-standing, and no crew can lay it down. The world raises with two only for
-now: a kind whose `raise_crew` is more than two (the 6 m upright's four) is refused `raise.crew-beyond-two`, by any
-crew, until a raise takes the crew its entry says (#9152). The Soul who asks is the lifter and stands beside the part's top end; the other, the footer, stands beside its base
+standing, and no crew can lay it down. A raise takes the crew its entry says (#9152), and no more than
+the part has grips and places for: one foots it, one lifts at each post's top, and a third lifts the asker's post at the
+grip nearest the middle of its length (the 6 m upright's four). Of the others, the one standing nearest the footer's
+place foots it; each lifter has its own hold and its own line beside its post, ending a 0.5 m step behind another of the
+crew that has the place on the base line, and the world walks them all as the part turns. Every one of them is named in
+the part's holds on every tick; any one out of reach of its hold turns the raise back. A crew too small or too large,
+one out of reach (the refusal names where it stands to reach) and two on one side in the wrong order are refused by
+name (`raise.crew-too-small`, `raise.crew-too-large`, `part.grip-out-of-reach`, `raise.crew-out-of-order`); a kind that
+asks for more than it has places for is refused `raise.crew-no-places`. Standing, of two holders on one end the one
+whose hands were higher holds at the standing height and the other 0.4 m below. The Soul who asks is the lifter and stands beside the part's top end; the other, the footer, stands beside its base
 on the other side, each 0.42 m beyond a post. The world walks the lifter beside the part at 0.4 m/s and the part turns
 as far as the lifter has come, at most 0.9 degrees a tick: the foot never moves on the plan. Raised, the part stands on
 its foot with its crew holding it; a crew too small, a carrier more than 0.7 m from its hold, a part not lying (or not
@@ -665,6 +672,33 @@ below, a line ending at a line break or a `|`, plain text only, capped on the pa
 centre and size, with optional `pitch`/`yaw` (millidegrees), `lit` (it glows while it shows words), `bg`/`ink` while it
 does and `off`, its colour while the field is empty. The page draws it with the sign mesh; a change of words redraws the
 face alone, never the thing. The lecture's screen (`slide`) and the hall board's page (`page`) are the first.
+**A face that follows** (#9130): `"shows": {"link": "<link>", "field": "<text field>", "else": "<own text field>"}` shows
+that text field of the thing at the end of the display's own link (a link `from` `"thing"`, `most` 1, for everyone, which
+the display owns), and, while the link names nothing, its own field `else` (left out: off). One rule for every screen,
+television, board and sign. Nothing is copied: the words are kept once, on the source, so a change costs one field
+write however many displays follow, and who may change them is the source's forms (`who`); a display has no form that
+writes its source. What a display follows is its link: a creator ties it (a `link` op, as a calendar notice is tied to
+its place). Each reader resolves the link in its own copy of the world, so a display never shows what its reader may
+not see: a source in a closed container, or a field that is not for everyone, is not in that reader's stream and
+neither is the link, and the face is off. So that such a reader never sees old words instead, a display's own words are
+never written while it follows: each form that sets `else` to words needs the link unlinked (`kind.face-own-while-linked`),
+and whoever ties the link clears them first. A source that is moved keeps its followers (the link is by id); one that
+is removed takes its links with it. The stream lists a link at both its ends without a direction, so the page reads none
+(`apps/web/src/v2-engine/followed-text.ts`): a display with words of its own draws those, and one without draws the
+words of the one linked thing that has some. That is one hop only: a display that follows a following display finds
+no words there (`display.source-follows`), and a loop finds none anywhere. Two arrangements show the wrong
+thing, both only when a creator ties a display that still holds words of its own (the tie does not clear them): that
+display goes on drawing its own old words and not its source's; and a source of a kind that can itself follow, while
+it is empty, draws those old words of its follower. Clear a display before tying it. A `field` the source's kind does
+not have, or has but not for everyone, is found only on the page (`display.no-such-field`, the face off): the entry
+check cannot know what kind a link will name. Because the world counts a link at both its ends, the `unlinked` need
+also refuses a followed display its own words: two displays of one kind cannot mirror each other until the tie is
+cleared. The stream's link row carrying its owner, and a need that reads one end, would lift all three (#9211). The check refuses by name a link the entry does not have (`kind.face-no-link`), one of
+`most` above 1 (`kind.face-link-many`), one not from a thing or not for everyone (`kind.face-link-not-thing`,
+`kind.face-link-not-public`), and an own field that is missing or not text (`kind.face-no-field`,
+`kind.face-field-not-text`). The television and the projector screen follow by `follows` and show a source's `slide`;
+`signage/wall_display.json` is a wall of lit panels that does the same, `signage/lit_sign.json` a lit sign whose
+keeper alone writes its own words.
 A shape tagged `beat` (#6220, the dance floor and the dance hall) keeps time on the page while its bool field `playing`
 is true: its `wheel` part turns once every 8 s and its `light` parts pulse once every half-second beat, both a pure
 function of world time (`apps/web/src/gen-mesh/vocab-look.ts` `beatAt`); when `playing` is false they rest.
