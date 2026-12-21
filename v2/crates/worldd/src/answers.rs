@@ -3996,11 +3996,35 @@ impl Clock {
                 self.ground_asked.insert(*t);
                 self.places_follow();
             }
-            let result = self
-                .body_of(&intent)
-                .map_err(|name| Refusal {
-                    name,
-                    detail: String::new(),
+            // #9143: an order to wait in line for a role names the role's link and how many it takes; both are checked
+            // against the thing's entry here, where the entries are, before the order is read.
+            let role = match (
+                intent.verb.as_str(),
+                &intent.target,
+                intent.parameters.get(&2),
+            ) {
+                ("souls:queue", Some(Target::Node(t)), Some(Value::Text(link))) if !hidden => {
+                    let most = self.forms.role_most(self.replica.tree(), *t, link.as_str());
+                    match (most, intent.parameters.get(&3)) {
+                        (Some(m), Some(Value::Uint(n))) if m == *n => Ok(()),
+                        (Some(m), _) => Err(Refusal {
+                            name: "order-queue-role",
+                            detail: format!("{} takes {m}: parameter 3", link.as_str()),
+                        }),
+                        (None, _) => Err(Refusal {
+                            name: "order-queue-role",
+                            detail: format!("{} is no link of this thing", link.as_str()),
+                        }),
+                    }
+                }
+                _ => Ok(()),
+            };
+            let result = role
+                .and_then(|()| {
+                    self.body_of(&intent).map_err(|name| Refusal {
+                        name,
+                        detail: String::new(),
+                    })
                 })
                 .and_then(|body| match self.bodies.as_mut() {
                     Some(_) if unnamed => Err(Refusal {
@@ -4056,8 +4080,19 @@ impl Clock {
                 (vec![reply], stamps),
             );
         }
+        // #9143: a place others wait in line for goes to the head of their line: an act that would take that role is
+        // refused to anyone else while the role has no more room than those waiting.
+        if let (Some(Target::Node(t)), Some(b), Ok(body)) =
+            (&intent.target, self.bodies.as_ref(), self.body_of(&intent))
+            && let Some((link, r)) = crate::orders::line_refuses(b, self.replica.tree(), body, *t)
+            && self
+                .forms
+                .takes_role(self.replica.tree(), *t, intent.verb.as_str(), link.as_str())
+        {
+            let answer = self.refused(actor, sequence, &r);
+            return self.answered(key, sequence, None, Some(value), &answer, (vec![reply], stamps));
+        }
         // A sit by kind (#3178) is a seat's own form, its seat bound when it starts.
-        let mut by_kind = match self.bodies {
             Some(_) => {
                 kind_sit(&intent).or_else(|| bare_form(&intent).map(|f| Ok(vec![Rank::Offered(f)])))
             }

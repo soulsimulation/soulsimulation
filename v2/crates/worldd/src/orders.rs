@@ -121,6 +121,56 @@ impl World<'_> {
         self.closed.hides_from(self.tree, a, b) || self.closed.hides_from(self.tree, b, a)
     }
 }
+/// #9143: who holds link `link` of `thing` now: the other end of each link of that type at it (a body or a Soul, as
+/// the kind's entry says the link is from).
+fn holders(tree: &replica::tree::Tree, thing: Id, link: &replica::encode::Name) -> Vec<Id> {
+    let ty = link.as_str();
+    tree.links_at(thing)
+        .iter()
+        .filter(|e| {
+            let t = tree.ty(e).as_str();
+            t == ty || t.split('@').next() == Some(ty)
+        })
+        .map(|e| e.other)
+        .collect()
+}
+
+/// #9143: why `body` may not take a place in the role others wait in line for at `thing`, if it may not: there is a
+/// line for a role there, `body` is not its head with the role offered, and the role has no more room than those
+/// waiting. The caller asks it only of an act that would take that role (its link, the name returned). A line means
+/// its order: a place that frees goes to its head, and to nobody who did not wait.
+pub fn line_refuses(
+    b: &Bodies,
+    tree: &replica::tree::Tree,
+    body: Id,
+    thing: Id,
+) -> Option<(replica::encode::Name, Refusal)> {
+    let (_, link, most, _) = b
+        .orders
+        .role_lines()
+        .into_iter()
+        .find(|(t, ..)| *t == thing)?;
+    if b.orders.offered(body, thing) {
+        return None;
+    }
+    let waiting = b.orders.line(thing).len();
+    let room = usize::try_from(most)
+        .unwrap_or(usize::MAX)
+        .saturating_sub(holders(tree, thing, &link).len());
+    (room <= waiting).then(|| {
+        let detail = format!(
+            "{waiting} wait in line for this place, and it goes to the first of them; wait in line with them (`souls:queue`)"
+        );
+        (
+            link,
+            Refusal {
+                name: "place-line-waits",
+                detail,
+            },
+        )
+    })
+}
+
 fn available(slots: &Slots, thing: Id) -> bool {
     slots
         .places_of(thing)
@@ -198,11 +248,14 @@ fn accept_seen(
     intent.body = Some(body);
     if intent.verb.as_str() == "souls:queue"
         && let Some(replica::encode::Value::Text(act)) = intent.parameters.get(&1)
-        && !matches!(act.as_str().rsplit(':').next(), Some("sit" | "lie"))
+        && !sim::orders::commits(act)
+        && !intent.parameters.contains_key(&2)
     {
+        // #9143: any other act is one the head's Soul sends itself, and its order names the role it waits for.
         return Err(Refusal {
             name: "order-queue-act",
-            detail: "a slot's sit or lie".into(),
+            detail: "a slot's sit or lie, or an act of its own with the role it waits for (parameters 2 and 3)"
+                .into(),
         });
     }
     if hidden && matches!(intent.kind(), Ok(replica::intents::Kind::Order)) {
@@ -248,8 +301,10 @@ fn accept_seen(
         }
         b.orders
             .accept(&mut b.runner.controller, &w, &intent, id, now)?;
+        // #9143: a line for a role is told whether it has room by the tick, which reads who holds the role.
         if intent.verb.as_str() == "souls:queue"
             && let Some(Target::Node(slot)) = intent.target
+            && !b.orders.role_lines().iter().any(|(t, ..)| *t == slot)
             && available(&b.slots, slot)
         {
             b.orders.freed(&w, slot);
@@ -325,7 +380,37 @@ pub fn step(
             // #9020: the town's tree is its ground's; a closed container is a node of the world's.
             tree: world.unwrap_or(tree),
         };
+        // #9143: a line for a role has room when fewer hold the role's link than it takes, and, where the thing has
+        // places, one of them is free. Read from the world's tree each tick for the things that have such a line
+        // (none, in most worlds): a link's end is written by many paths, and each of them is seen here. A body of
+        // the line that holds the role has taken it by its own act: its order is done.
+        let roles = b.orders.role_lines();
+        if let Some(tree) = world {
+            for (thing, link, most, free) in &roles {
+                let held = holders(tree, *thing, link);
+                for body in b.orders.line(*thing) {
+                    let soul = b.orders.open(body).and_then(|o| match o.actor {
+                        Actor::Soul(s) => Some(s),
+                        _ => None,
+                    });
+                    if held.iter().any(|h| *h == body || Some(*h) == soul) {
+                        let c = &mut b.runner.controller;
+                        b.orders.end_by(c, &w, body, sim::orders::DONE, now);
+                    }
+                }
+                let room = u64::try_from(held.len()).unwrap_or(u64::MAX) < *most
+                    && (b.slots.places_of(*thing).next().is_none() || available(&b.slots, *thing));
+                if room && !*free {
+                    b.orders.freed(&w, *thing);
+                } else if !room && *free {
+                    b.orders.taken(&w, *thing);
+                }
+            }
+        }
         for slot in changed {
+            if roles.iter().any(|(t, ..)| *t == slot) {
+                continue;
+            }
             if available(&b.slots, slot) {
                 b.orders.freed(&w, slot);
             } else if no_ground_at_all(&b.slots, slot) {
@@ -408,7 +493,7 @@ pub fn resume(b: &mut Bodies, parts: &[Part], now: Micros) -> R<()> {
             })
             .collect();
         for slot in slots {
-            if available(&b.slots, slot) {
+            if !b.orders.role_lines().iter().any(|(t, ..)| *t == slot) && available(&b.slots, slot) {
                 b.orders.freed(&w, slot);
             }
         }
