@@ -11,7 +11,7 @@ use replica::history::{Bundle, DayIndex, seek};
 use replica::stream::{Pointer, StreamPart, public::PublicPlayer};
 
 /// The shipped stump with room for two, and the shipped mug.
-fn entries(d: &Path) -> PathBuf {
+pub(super) fn entries(d: &Path) -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let out = d.join("entries");
     std::fs::create_dir_all(&out).unwrap();

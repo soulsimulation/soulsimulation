@@ -8,6 +8,8 @@
 //!   `souls:body-of`), `creator` the world's creator. Also the Soul that put the thing in (the hider), and the world's
 //!   creator always. A thing deeper inside (a ring in a bag in the stump) goes with the child of the container that
 //!   holds it.
+//! - **A link to a thing inside** (#9213) is left out of the record of the thing in the open that lists it, for the same
+//!   askers: that thing's own record would name the hidden one. It is listed again once the thing is taken out.
 //! - **A body hidden inside** (#7375): a body in a place of a closed thing (a standing slot inside its bounds, entered
 //!   by the kind's own form) is its child, so it is kept from everyone else as a thing is. Its own Soul always sees
 //!   it and what it holds, and is sent its entries: the hand-off into the place is the world's entry, not the Soul's.
@@ -28,8 +30,8 @@ use replica::effects::{Actor, Body, Change, Part, TransferRec, read_id};
 use replica::encode::{Value, decode, encode};
 use replica::ids::{Hash, Id, Purpose};
 use replica::rules::json::Value as Json;
-use replica::tree::Tree;
-use replica::world_model::plain;
+use replica::tree::{Handle, Tree};
+use replica::world_model::{End, plain};
 
 /// The `souls:body-of` link that names a body's Soul.
 const BODY_OF: &str = "souls:body-of";
@@ -242,8 +244,9 @@ fn soul_of(tree: &Tree, id: Id) -> Id {
 pub(crate) const MADE_MOST: usize = 4096;
 
 /// One asker's view of the sealed tree with the closed contents it may not see left out: each container that holds
-/// some has a record without their hashes, and so has each ancestor up to its top, each with its own hash, so the
-/// asker's copy checks every record against the hash that named it and never holds a withheld child's hash.
+/// some has a record without their hashes, each thing in the open that lists a link to one a record without that link
+/// (#9213), and so has each ancestor up to its top, each with its own hash, so the asker's copy checks every record
+/// against the hash that named it and never holds a withheld child's hash or id.
 #[derive(Default)]
 pub(crate) struct Redaction {
     /// Each rewritten node's hash for this asker.
@@ -342,12 +345,13 @@ impl Withhold {
         if self.closed.is_empty() {
             return false;
         }
-        let (id, chunk) = match decode(record).map(|d| d.value) {
+        let (id, chunk, ties) = match decode(record).map(|d| d.value) {
             Ok(Value::Map(m)) => (
                 m.get(&1).and_then(|v| read_id(v).ok()),
                 !m.contains_key(&1) && m.contains_key(&10),
+                m.get(&9).map(ends_of).unwrap_or_default(),
             ),
-            _ => (None, false),
+            _ => (None, false, Vec::new()),
         };
         match id {
             // A chunk of a node's children (#6675, `tree::CHUNK`) holds only their hashes: each child is withheld or
@@ -355,7 +359,11 @@ impl Withhold {
             // (`rewritten`), the real ones never served to it.
             None => !chunk,
             Some(id) if tree.handle(id).is_none() => true,
-            Some(id) => self.withheld(tree, asker, id),
+            // One made before a thing it lists a link to was hidden, asked for since by its hash (#9213).
+            Some(id) => {
+                self.withheld(tree, asker, id)
+                    || ties.into_iter().any(|e| self.withheld(tree, asker, e))
+            }
         }
     }
 
@@ -426,30 +434,32 @@ impl Withhold {
         // ancestors that share its audience (whose hashes cover it), by depth.
         let mut gone: BTreeSet<Vec<u8>> = BTreeSet::new();
         let mut changed: BTreeMap<Id, u32> = BTreeMap::new();
+        // #9213: the things in the containers the asker is not told of, each with all it holds.
+        let mut hidden: Vec<Handle> = Vec::new();
         for c in self.containers(tree, version) {
             let Some(ch) = tree.handle(c) else { continue };
             let Some(cn) = tree.node(ch) else { continue };
             let mut any = false;
             for &k in tree.children(ch).unwrap_or_default() {
                 let Some(kn) = tree.node(k) else { continue };
-                if kn.audience() == cn.audience() && self.withheld(tree, asker, kn.id()) {
+                if !self.withheld(tree, asker, kn.id()) {
+                    continue;
+                }
+                hidden.push(k);
+                if kn.audience() == cn.audience() {
                     if let Some(h) = kn.sealed() {
                         gone.insert(h.to_bytes());
                     }
                     any = true;
                 }
             }
-            if !any {
-                continue;
+            if any {
+                rewrites(tree, c, &mut changed);
             }
-            let mut at = Some(cn);
-            while let Some(n) = at {
-                changed.insert(n.id(), n.depth());
-                at = n
-                    .parent()
-                    .and_then(|p| tree.node(tree.handle(p)?))
-                    .filter(|p| p.audience() == n.audience());
-            }
+        }
+        let untied = untied(tree, hidden);
+        for owner in untied.values() {
+            rewrites(tree, *owner, &mut changed);
         }
         let mut order: Vec<(u32, Id)> = changed.into_iter().map(|(id, d)| (d, id)).collect();
         order.sort_by(|a, b| b.cmp(a));
@@ -470,6 +480,9 @@ impl Withhold {
             if let Some(Value::Array(kids)) = m.get(&10) {
                 let kids = rewritten(kids, &gone, &new_of, records, &mut out);
                 m.insert(10, Value::Array(kids));
+            }
+            if let Some(Value::Array(links)) = m.get_mut(&9) {
+                links.retain(|l| !link_id(l).is_some_and(|l| untied.contains_key(&l)));
             }
             let public =
                 matches!(m.get(&5), Some(Value::Map(a)) if a.get(&1) == Some(&Value::Uint(1)));
@@ -506,11 +519,17 @@ impl Withhold {
     }
 
     /// A record made for `asker`, by its hash: from its current redaction, which is never let go while current, else
-    /// from the past ones kept.
-    pub(crate) fn made(&self, asker: Option<Actor>, hash: &[u8]) -> Option<&Vec<u8>> {
-        self.redaction(asker)
-            .and_then(|r| r.records.get(hash))
-            .or_else(|| self.made.get(hash))
+    /// from the past ones kept. A past one that `asker` may not see now (it lists a link to a thing hidden since,
+    /// #9213) is answered empty, as a real one is.
+    pub(crate) fn made(&self, tree: &Tree, asker: Option<Actor>, hash: &[u8]) -> Option<Vec<u8>> {
+        if let Some(b) = self.redaction(asker).and_then(|r| r.records.get(hash)) {
+            return Some(b.clone());
+        }
+        let past = self.made.get(hash)?;
+        if self.withholds_record(tree, asker, past) {
+            return Some(Vec::new());
+        }
+        Some(past.clone())
     }
 
     /// Fills the store of past records with `n` records no asker needs (tests).
@@ -520,6 +539,74 @@ impl Withhold {
             .map(|i| (format!("filler {i}").into_bytes(), vec![0u8]))
             .collect();
         self.keep_past(filler);
+    }
+}
+
+/// Adds node `id` to the nodes whose records change for an asker, and its ancestors that share its audience (whose
+/// hashes cover it), by depth; those above one already there are there too.
+fn rewrites(tree: &Tree, id: Id, changed: &mut BTreeMap<Id, u32>) {
+    let mut at = tree.handle(id).and_then(|h| tree.node(h));
+    while let Some(n) = at {
+        if changed.insert(n.id(), n.depth()).is_some() {
+            return;
+        }
+        at = n
+            .parent()
+            .and_then(|p| tree.node(tree.handle(p)?))
+            .filter(|p| p.audience() == n.audience());
+    }
+}
+
+/// #9213: each link with one end in `hidden` (nodes an asker is not told of, with all they hold) and the node at its
+/// other end that lists it, itself not among them: that node's record would name the hidden end. Read from the hidden
+/// nodes' own links, so what it costs goes by those, not by the world.
+fn untied(tree: &Tree, hidden: Vec<Handle>) -> BTreeMap<Id, Id> {
+    let (mut within, mut ties) = (BTreeSet::new(), Vec::new());
+    let mut todo = hidden;
+    while let Some(h) = todo.pop() {
+        let Some(n) = tree.node(h) else { continue };
+        if !within.insert(n.id()) {
+            continue;
+        }
+        todo.extend(tree.children(h).unwrap_or_default());
+        ties.extend(tree.links_of(h).unwrap_or_default().iter().map(|e| e.link));
+    }
+    ties.into_iter()
+        .filter_map(|l| {
+            let (_, ends, owner, _) = tree.link(l)?;
+            Some((l, ends[usize::from(owner == End::Second)]))
+        })
+        .filter(|(_, owner)| !within.contains(owner))
+        .collect()
+}
+
+/// The ends of every link in a record's list of links (field 9: `[link, {2: [end, end], ..}]` each).
+fn ends_of(links: &Value) -> Vec<Id> {
+    let Value::Array(links) = links else {
+        return Vec::new();
+    };
+    links
+        .iter()
+        .filter_map(|l| match l {
+            Value::Array(pair) => match pair.get(1)? {
+                Value::Map(m) => m.get(&2),
+                _ => None,
+            },
+            _ => None,
+        })
+        .filter_map(|ends| match ends {
+            Value::Array(ends) => Some(ends.iter().filter_map(|e| read_id(e).ok())),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// The link's id in an item of a record's list of links (field 9: `[link, value]`).
+fn link_id(item: &Value) -> Option<Id> {
+    match item {
+        Value::Array(pair) => read_id(pair.first()?).ok(),
+        _ => None,
     }
 }
 
