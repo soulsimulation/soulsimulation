@@ -10,8 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: final-bay, ref: d79100486ea822d59ba21b68f26f5e4522ab6dba, what: bay }
-          - { name: final-lint, ref: d79100486ea822d59ba21b68f26f5e4522ab6dba, what: lint }
+          - { name: both, ref: e6d5f18942873fb03a7731360a1dcbb94238cc3e, what: both }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -51,3 +50,16 @@ jobs:
       - if: matrix.what == 'lint'
         working-directory: v2
         run: cargo fmt --all -- --check && cargo clippy -p worldd -p sim --all-targets --locked -- -D warnings && cargo test -p worldd --locked --lib --bins
+      - if: matrix.what == 'both'
+        working-directory: v2
+        run: |
+          git fetch -q origin e397717dbdb9313b576ee352a0d4d532df652535
+          run() {
+            for t in variant_1_ variant_5_every; do for i in 1 2 3 4 5; do
+              rm -f /tmp/t9239.*
+              cargo test --release -q -p worldd --locked --test edit_served -- --ignored $t > /dev/null 2>&1 || true
+              cat /tmp/t9239.* | awk '{print $1, NR}' | sort -rn | head -6 | tr '\n' ';' | sed "s/^/ROW $1 $t $i us tick: /"; echo
+            done; done
+          }
+          cargo test --release -p worldd --locked --test edit_served --no-run 2>&1 | tail -1; run head
+          git checkout -q e397717dbdb9313b576ee352a0d4d532df652535; cargo test --release -p worldd --locked --test edit_served --no-run 2>&1 | tail -1; run before
