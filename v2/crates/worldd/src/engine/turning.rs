@@ -109,7 +109,10 @@ pub(super) fn near_chord(a: Vec3, b: Vec3, p: Vec3, room: i64) -> bool {
 /// controller keeps between a body it lands and one that stands. Every such body counts where it is now, still, walking
 /// or carried; a holder of a standing part too, so the crew never swings into it. A body outside the ways' bounds on
 /// the plan, widened by the room, is passed over at once: no segment within them can come near it.
-fn check_turn_room(c: &Controller, ground: Id, paths: &[(Id, Vec<Vec3>)]) -> R<()> {
+///
+/// #9122: each body is read in `ground`'s frame, whatever node it stands on: one on another node beside the crew's
+/// level (just inside a doorway) counts, one a storey up or down does not.
+fn check_turn_room(tree: &Tree, c: &Controller, ground: Id, paths: &[(Id, Vec<Vec3>)]) -> R<()> {
     let points = paths.iter().flat_map(|(_, path)| path.iter());
     let (mut lo, mut hi) = ([i64::MAX; 2], [i64::MIN; 2]);
     for p in points {
@@ -121,14 +124,19 @@ fn check_turn_room(c: &Controller, ground: Id, paths: &[(Id, Vec<Vec3>)]) -> R<(
         [room(lo[0], -LANDING_ROOM), room(lo[1], -LANDING_ROOM)],
         [room(hi[0], LANDING_ROOM), room(hi[1], LANDING_ROOM)],
     );
+    let on = super::Onto::of(ground);
+    let level = paths.iter().find_map(|(_, path)| path.first()).map(|p| p.y);
     for other in c.ids() {
         if paths.iter().any(|(b, _)| *b == other) {
             continue;
         }
-        let Ok((on, p)) = stands(c, other) else {
+        let Some(m) = c.body(other) else { continue };
+        let Some(p) = super::feet_in(tree, &on, m) else {
             continue;
         };
-        if on != ground || p.x < lo[0] || p.x > hi[0] || p.z < lo[1] || p.z > hi[1] {
+        let beside = sim::index::place_of(m).0 == ground
+            || level.is_some_and(|y| (p.y - y).abs() < super::NEAR_LEVEL);
+        if !beside || p.x < lo[0] || p.x > hi[0] || p.z < lo[1] || p.z > hi[1] {
             continue;
         }
         for (body, path) in paths {
@@ -501,7 +509,7 @@ impl Engine {
                 )
             })
             .collect();
-        check_turn_room(c, ground, &paths)?;
+        check_turn_room(tree, c, ground, &paths)?;
         // #8419: replay the supported steps in lockstep before installing the first one. A carrier
         // already at its endpoint stands there for the remaining steps.
         let [first, second, ..] = members.as_slice() else {
