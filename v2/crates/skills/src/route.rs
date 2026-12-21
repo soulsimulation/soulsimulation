@@ -1659,7 +1659,7 @@ impl Skill for Route {
             && let Some(b) = self.retry.take()
         {
             let mut way = self.way_round(host, (p, aim), b, &near, wait, space);
-            if !wait && vr() != 7 && vr() != 8 && self.tries(b.id) < if vr() >= 2 { most() } else { 99 } {
+            if !wait && vr() != 7 && vr() != 8 && self.tries(b.id) < if (2..13).contains(&vr()) { most() } else { 99 } {
                 way = self.or_round(host, way, (p, aim), &b, &near, space);
             }
             if let Some((s, false, exit)) = way {
@@ -1733,7 +1733,7 @@ impl Skill for Route {
                             self.giving = Some((b.id, 0, 0));
                         } else if let Some((s, back, exit)) = match wait {
                             true => way,
-                            false if vr() >= 2 && (self.tries(b.id) >= most() || (matches!(vr(), 4 | 6 | 8 | 9) && self.tries(b.id) == 0)) => way,
+                            false if (2..13).contains(&vr()) && (self.tries(b.id) >= most() || (matches!(vr(), 4 | 6 | 8 | 9 | 11) && self.tries(b.id) == 0)) => way,
                             false => self.or_round(host, way, (p, aim), b, &near, space),
                         } {
                             // #7557: stepping back again from the same body at rest on its last leg, no nearer its
@@ -1745,7 +1745,7 @@ impl Skill for Route {
                             let last_leg = leg.link.is_none()
                                 && self.leg + 1 == self.legs.len()
                                 && rest_of(b.id).is_some();
-                            let shut = vr() >= 3 && !matches!(way, Some((_, false, _)));
+                            let shut = (3..13).contains(&vr()) && !matches!(way, Some((_, false, _)));
                             if (back || shut) && last_leg {
                                 // In a row: from the same body, no nearer, and each within two ways round of the
                                 // last (a step back and the walk back up to it); else counted afresh.
@@ -1803,7 +1803,7 @@ impl Skill for Route {
                                 }
                             }
                             // #9252: each way was tried and led back here: it stands, and the world's ladder ends it.
-                            if self.tries(b.id) < TRIES || (vr() >= 2 && back && (vr() != 6 || self.tries(b.id) < 8)) {
+                            if self.tries(b.id) < TRIES || ((2..13).contains(&vr()) && back && (vr() != 6 || self.tries(b.id) < 8)) {
                                 self.detour = Some((s, self.leg, DETOUR_TICKS));
                                 self.exit = exit;
                                 self.round = (!back).then(|| Round::of(*b, space(b), (p, aim), s));
@@ -1831,7 +1831,7 @@ fn vr() -> u8 {
 fn most() -> u32 {
     match vr() {
         5 => 1,
-        4 | 6 | 8 | 9 => TRIES + 1,
+        4 | 6 | 8 | 9 | 11 => TRIES + 1,
         _ => TRIES,
     }
 }
@@ -2018,7 +2018,8 @@ impl Route {
             ];
             for far in [space + PASS, space + PASS / 3] {
                 let q = Vec3::new(b.x + u[0] * far / l, p.y, b.z + u[1] * far / l);
-                if clear_by(p, q, near, spacing) && reaches(host, q) {
+                let past = |n: &Near| spacing(n) + if vr() >= 9 && n.position != b { PASS / 3 } else { 0 };
+                if clear_by(p, q, near, past) && reaches(host, q) {
                     return Some(q);
                 }
             }
@@ -2077,9 +2078,9 @@ impl Route {
         // Once round it, or as far as it goes by either side, and no way on: it is not tried again as things stand.
         // One that leads back clear of it is taken then.
         if !clear && let Some(t) = self.tried.1.iter_mut().find(|t| t.0 == r.at.id) {
-            t.2 = if vr() == 0 { TRIES } else { t.2 + 1 };
+            t.2 = if matches!(vr(), 0 | 13) { TRIES } else { t.2 + 1 };
         }
-        if vr() >= 9 && !clear && clear_by(p, r.from, near, spacing) && reaches(host, r.from) {
+        if matches!(vr(), 9 | 10) && !clear && clear_by(p, r.from, near, spacing) && reaches(host, r.from) {
             return Some((r.from, DETOUR_TICKS));
         }
         None
