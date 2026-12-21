@@ -1,4 +1,4 @@
-# Measuring only (#9186): this branch is never merged.
+# Measuring only (#9186, #9239): this branch is never merged.
 name: ci
 on:
   workflow_dispatch:
@@ -9,17 +9,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [v5, v1, body, passed]
+        include:
+          - { name: change, ref: 21ea8211a18b43bb6c8dbb664868103742111fac, what: loop }
+          - { name: main, ref: 690ef1ced7f040d43d9443eeb973d06540bf3f29, what: loop }
+          - { name: trace, ref: b8024e1ef8bda5358ab9a8bc75968ecc14dcdadb, what: trace }
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ matrix.ref }}" }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 22 }
       - run: pnpm install --frozen-lockfile
       - working-directory: v2
         run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
-      - run: bash tools/measure-9186/run.sh ${{ matrix.part }}
+      - if: matrix.what == 'loop'
+        working-directory: v2
+        run: |
+          cargo test -p worldd --locked --test edit_served --no-run; for i in $(seq 1 10); do echo "RUN alone $i"; cargo test -q -p worldd --locked --test edit_served -- joist_idle_clearance_recovers_from_a_displaced_grant_on_the_same_join 2>&1 | grep "panicked\|left:\|right:\|test result\|gap" || true; done; for i in $(seq 1 5); do echo "RUN with others $i"; cargo test -q -p worldd --locked --test edit_served -- member_bay:: 2>&1 | grep "panicked\|left:\|right:\|test result\|gap" || true; done
+      - if: matrix.what == 'trace'
+        working-directory: v2
+        run: |
+          cargo test -p worldd --locked --test edit_served -- --ignored variant_1_the_joins variant_shade_a_plan_that_is --nocapture 2>&1 | grep "T9239\|^error\|^  *-->\|\.\.\. \|panicked\|test result\|^| " || true
