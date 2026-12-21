@@ -1,7 +1,7 @@
 #!/bin/bash
 # TRIAL BRANCH ONLY, never merged (#9213). In v2/: the closed-container tests on main's code and the branch's
 # (worldd-slots); what a Soul's whole sync of Eden costs on each, on one runner (facts-worldd-0).
-main=$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse HEAD~2)
+main=4b1cd078451abaa0c2d2ee6eb5ab4fb60a5b0d38
 export CARGO_TERM_COLOR=never
 old() { cp crates/worldd/src/closed.rs "$RUNNER_TEMP/closed.new"; cp crates/worldd/src/syncs.rs "$RUNNER_TEMP/syncs.new"
   git show "$main:v2/crates/worldd/src/closed.rs" > crates/worldd/src/closed.rs
