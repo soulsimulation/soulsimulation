@@ -118,6 +118,8 @@ fn check_feed(
             bears: &bears,
             walk: &walk,
             radius: &|_| sim::ground::HUMAN_RADIUS,
+            apart: &[],
+            grips: &[],
         },
     )
 }

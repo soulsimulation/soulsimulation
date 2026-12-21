@@ -29,6 +29,7 @@ type R<T> = Result<T, Refusal>;
 
 /// The way's refusal: at some tick too few hold the load.
 pub const UNHELD: &str = "part.unheld";
+const NEXT: &str = "; next: more members where they reach it on the way, on the level it leaves or the one it comes to";
 
 /// A member of the load's activity on its way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +41,15 @@ pub struct Member {
     pub grip: Option<Vec3>,
     /// A carrier's two hands there, when its grip's entry authors them.
     pub hands: Option<[Vec3; 2]>,
+}
+
+/// A member apart from the crew, where it stands as the way starts: its feet in the crew's ground's frame, µm, and
+/// its standing reach above them ([`Member::reach`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stands {
+    pub body: Id,
+    pub feet: Vec3,
+    pub reach: i64,
 }
 
 /// One member's hold on the way: `grip` (the node's frame, µm) from tick `from` until tick `until`, the first tick
@@ -171,20 +181,27 @@ pub fn held(members: &[Member], way: &Way) -> R<Vec<Hold>> {
         if n >= way.crew || (n >= 1 && (way.bears)(k)) {
             continue;
         }
+        // What to do next is said once: by the one who let go, where its reach says it.
         let why = match &lost {
-            Some((body, why)) => format!("; {} let go: {why}", show(*body)),
-            None => String::new(),
+            Some((body, why)) if why.contains("next:") => {
+                format!("; {} let go: {why}", show(*body))
+            }
+            Some((body, why)) => format!("; {} let go: {why}{NEXT}", show(*body)),
+            None => NEXT.to_owned(),
         };
         return Err(Refusal {
             name: UNHELD,
             detail: format!(
-                "with the load at ({}, {}, {}) mm, {n} of the {} it needs would hold it, resting on nothing \
-                 there{why}; next: more members where they reach it on the way, on the level it leaves or the one \
-                 it comes to",
+                "with the load at ({}, {}, {}) mm, {n} of the {} it needs would hold it{}{why}",
                 node.0.x / 1000,
                 node.0.y / 1000,
                 node.0.z / 1000,
-                way.crew
+                way.crew,
+                if n == 0 {
+                    ""
+                } else {
+                    ", resting on nothing there"
+                }
             ),
         });
     }
@@ -265,7 +282,7 @@ mod tests {
     /// below hold from the start until their grips pass their standing reach (2.06 m: the first tick without them
     /// is 2.07 m); each stay takes the free grip on its side once it is less than 0.5 m under its feet (the first
     /// tick over 1.9 m is 1.91 m) and holds it to the end. All four hold from 1.91 m to 2.06 m, then the two stays.
-    /// Main has no such way: `fed` refuses it `part.feed-unheld`, nobody above taking over.
+    /// Main has no such way: a feed's carriers must each reach through its whole first leg, and nobody above takes over.
     #[test]
     fn two_below_hand_a_crate_up_to_two_stays_on_a_floor_2_4_m_up() {
         let holds = raised(2_400 * MM, 2, false).expect("held all the way");
@@ -311,6 +328,75 @@ mod tests {
                 (3, 1_910, None),
             ]
         );
+    }
+
+    /// #9131: a feed judges its holds by this rule. The same crate, raised from its carriers' hands (grips at 1.05 m)
+    /// to a floor 2.4 m up and slid 0.6 m onto it. With two stays on that floor the feed is admitted: both carriers
+    /// let go on the first leg, before the slide starts, each stay takes a grip before they do and keeps it to the
+    /// end, and nobody is stepped aside. With no stay it is refused `part.unheld`. On main the first is refused: every
+    /// carrier had to reach through the whole first leg.
+    #[test]
+    fn a_feed_hands_its_part_up_to_the_members_apart_on_the_floor_it_comes_to() {
+        use crate::assembly::{Carrier, Feed, fed};
+        let floor = 2_400 * MM;
+        let grip = |x: i64, z: i64| Vec3::new(x * MM, 200 * MM, z * MM);
+        let grips = [
+            grip(-500, -200),
+            grip(500, -200),
+            grip(-500, 200),
+            grip(500, 200),
+        ];
+        let carrier = |n: u64, x: i64, grip: Vec3| Carrier {
+            body: id(n),
+            feet: Vec3::new(x * MM, 0, -600 * MM),
+            reach: REACH,
+            grip,
+            hands: None,
+        };
+        let carriers = [carrier(1, -500, grips[0]), carrier(2, 500, grips[1])];
+        let stay = |n: u64, x: i64| Stands {
+            body: id(n),
+            feet: Vec3::new(x * MM, floor, 640 * MM),
+            reach: REACH,
+        };
+        let stays = [stay(3, -500), stay(4, 500)];
+        let from = (Vec3::new(0, 850 * MM, 0), Quat::IDENTITY);
+        let to = (Vec3::new(0, floor, 600 * MM), Quat::IDENTITY);
+        let feed = |apart| Feed::<()> {
+            most: 5_000 * MM,
+            half_length: 500 * MM,
+            place: 0,
+            clear: &|_, _, _| Ok(()),
+            bears: &|_, _| false,
+            walk: &|_, _, _, _| false,
+            radius: &|_| 300,
+            apart,
+            grips: &grips,
+        };
+        let f = fed(&(), &carriers, from, to, &feed(&stays)).expect("handed up");
+        println!("{f:?}");
+        assert!(f.rise > 0 && f.slide > 0);
+        assert_eq!(
+            f.lets.iter().map(|l| l.0).collect::<Vec<_>>(),
+            vec![id(1), id(2)]
+        );
+        assert!(
+            f.lets.iter().all(|l| l.1 < 0),
+            "both let go on the first leg"
+        );
+        assert_eq!(
+            f.takes.iter().map(|t| (t.0, t.1, t.3)).collect::<Vec<_>>(),
+            vec![(id(3), grips[2], None), (id(4), grips[3], None)]
+        );
+        let first_let = f.lets.iter().map(|l| l.1).min().unwrap();
+        assert!(
+            f.takes.iter().all(|t| t.2 < first_let),
+            "each stay holds before a carrier lets go"
+        );
+        assert!(f.walks.is_empty() && f.asides.is_empty());
+        let r = fed(&(), &carriers, from, to, &feed(&[])).expect_err("nobody above");
+        println!("{r}");
+        assert_eq!(r.name, UNHELD);
     }
 
     /// With no stay the two below hold while they reach: a way that ends within their reach is admitted as ever, one

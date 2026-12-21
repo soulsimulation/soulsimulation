@@ -392,6 +392,64 @@ fn conj(q: Quat) -> R<Quat> {
         .map_err(pose_refusal)
 }
 
+/// The two hands of a hold of `load` at `contact` (its own frame, µm): its grip's authored pair (`offsets`) about it,
+/// else `apart` either side along the load's long axis, kept within its length.
+fn hands_about(
+    load: &Load,
+    contact: Vec3,
+    offsets: Option<[Vec3; 2]>,
+    apart: i64,
+) -> R<(Vec3, Vec3)> {
+    if let Some([a, b]) = offsets {
+        return Ok((
+            contact.plus(a).map_err(pose_refusal)?,
+            contact.plus(b).map_err(pose_refusal)?,
+        ));
+    }
+    let unit = {
+        let l = load.long;
+        let m = l.x.abs().max(l.y.abs()).max(l.z.abs()).max(1);
+        Vec3::new(
+            l.x * 1_000_000 / m,
+            l.y * 1_000_000 / m,
+            l.z * 1_000_000 / m,
+        )
+    };
+    let dot = |a: Vec3, b: Vec3| {
+        (i128::from(a.x) * i128::from(b.x)
+            + i128::from(a.y) * i128::from(b.y)
+            + i128::from(a.z) * i128::from(b.z))
+            / 1_000_000
+    };
+    let middle = i64::try_from(dot(load.middle, unit)).unwrap_or(0);
+    let t = i64::try_from(dot(contact, unit)).unwrap_or(0) - middle;
+    let half = load.half_length;
+    let hand = |d: i64| {
+        let to = (t + d).clamp(-half, half) - t;
+        let s = |v: i64| i64::try_from(i128::from(v) * i128::from(to) / 1_000_000).unwrap_or(0);
+        Vec3::new(
+            contact.x + s(unit.x),
+            contact.y + s(unit.y),
+            contact.z + s(unit.z),
+        )
+    };
+    Ok((hand(-apart), hand(apart)))
+}
+
+/// #9131: the hold of one who takes grip `g` of `load` on a way under way, the load lying as it is held at `held` (its
+/// position and turn in the carry's frame): at the grip itself, its hands as an end carrier's ([`assign`]).
+pub fn hold_at(g: &Grip, load: &Load, held: (Vec3, Quat), body: Id) -> R<Hold> {
+    let x = |p: Vec3| -> R<i64> { Ok(held.1.rotate(p).map_err(pose_refusal)?.x + held.0.x) };
+    let (a, b) = hands_about(load, g.at, g.hand_offsets, HAND_HALF)?;
+    let hands = if x(b)? < x(a)? { [b, a] } else { [a, b] };
+    Ok(Hold {
+        body,
+        grip: g.name.clone(),
+        at: g.at,
+        hands,
+    })
+}
+
 /// Each carrier's hold of `load` (its kind's `grips`, [`grips_of`]), the load held at `held` in its carry's slot (its
 /// position and turn in the carry's frame, µm), by the carry's rule (see the module's notes): `front` and `back` its
 /// ends, `sides` its side carriers in join order with where each stands in the carry's frame (`[along, across]` µm,
@@ -418,21 +476,6 @@ pub fn assign(
     };
     // The grips between, as many as `Load::of` keeps, in the load's own order.
     let inner: Vec<&Grip> = grips[1..n - 1].iter().take(INNER).collect();
-    let unit = {
-        let l = load.long;
-        let m = l.x.abs().max(l.y.abs()).max(l.z.abs()).max(1);
-        Vec3::new(
-            l.x * 1_000_000 / m,
-            l.y * 1_000_000 / m,
-            l.z * 1_000_000 / m,
-        )
-    };
-    let dot = |a: Vec3, b: Vec3| {
-        (i128::from(a.x) * i128::from(b.x)
-            + i128::from(a.y) * i128::from(b.y)
-            + i128::from(a.z) * i128::from(b.z))
-            / 1_000_000
-    };
     // A load that stands as it is held (a frame taken standing) is taken along the line its carriers stand on: its
     // front and its back at its edge on that line, a side where its grip lies along it and at the load's edge on the
     // side it stands, each [`STAND_HOLD`] up it from its foot.
@@ -494,27 +537,8 @@ pub fn assign(
             }
             None => g.at,
         };
-        // Its hands either side along the long axis, kept within the load's length.
-        let middle = i64::try_from(dot(load.middle, unit)).unwrap_or(0);
-        let t = i64::try_from(dot(contact, unit)).unwrap_or(0) - middle;
-        let half = load.half_length;
-        let hand = |d: i64| {
-            let to = (t + d).clamp(-half, half) - t;
-            let s = |v: i64| i64::try_from(i128::from(v) * i128::from(to) / 1_000_000).unwrap_or(0);
-            Vec3::new(
-                contact.x + s(unit.x),
-                contact.y + s(unit.y),
-                contact.z + s(unit.z),
-            )
-        };
         let apart = if standing { STAND_HAND_HALF } else { HAND_HALF };
-        let (a, b) = match g.hand_offsets.filter(|_| !standing) {
-            Some([a, b]) => (
-                contact.plus(a).map_err(pose_refusal)?,
-                contact.plus(b).map_err(pose_refusal)?,
-            ),
-            None => (hand(-apart), hand(apart)),
-        };
+        let (a, b) = hands_about(load, contact, g.hand_offsets.filter(|_| !standing), apart)?;
         let hands = if x(b)? < x(a)? { [b, a] } else { [a, b] };
         Ok(Hold {
             body,

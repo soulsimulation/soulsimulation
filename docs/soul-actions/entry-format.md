@@ -302,7 +302,10 @@ standing reach above its feet. No carrier is exempt, at any step:
   height before anyone moves (`part.way-blocked`, naming where and what; sliding on a top is not meeting it). The
   carrier behind the part walks it in. The carrier by the bay cannot follow: it holds while it reaches, then lets go
   (`souls:carry-grips` is said again without it), which is admitted only when the part rests on a fixed part from
-  then on and another carrier holds it to the end (`part.feed-unborne`, `part.feed-unheld`). Once it lets go, the
+  then on and another carrier holds it to the end (`part.unheld`). A member apart from the crew (a role with
+  `crew: false`, on the level the part comes to) takes a grip nobody holds once it reaches one, and counts as a
+  holder from then on: the way is judged whole, tick by tick, and is admitted when at every tick as many hold the
+  part as its crew, or it rests on a fixed part and one holds it (#9131). Once a carrier lets go on the slide, the
   world walks it 0.6 m off the part's line, to a side it can stand on, before the carrier walking the part in comes
   that near, so the two never end in one place (`part.way-blocked`, naming it, when neither side is ground or there
   is no time). A part held across its

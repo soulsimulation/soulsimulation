@@ -604,7 +604,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 // Which refusal it got: the feed's, for the walk beside the part, with the thing and "cannot be
                 // carried away".
                 assert_eq!(wait.name, "part.out-of-reach", "{wait:?}");
-                assert!(wait.words.contains("part.feed-unborne"), "{wait:?}");
+                assert!(wait.words.contains("part.unheld"), "{wait:?}");
                 assert_eq!(wait.tested, Some(0), "{wait:?}");
                 assert_eq!((wait.body, wait.thing, wait.loose), (None, thing, false));
                 assert_ne!(where_is(&w, stock).0, Some(w.ground), "the crew holds it");
