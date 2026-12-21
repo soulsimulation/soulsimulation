@@ -14,7 +14,7 @@ use sim::mover::Body;
 use sim::walk::town::Town;
 use std::collections::BTreeMap;
 
-fn inverse(x: Xform, p: Vec3) -> Option<Vec3> {
+pub(super) fn inverse(x: Xform, p: Vec3) -> Option<Vec3> {
     let [w, i, j, k] = x.rot.parts();
     let inv = Quat::new(w, -i, -j, -k)
         .or_else(|_| Quat::new(-w, i, j, k))
@@ -22,7 +22,7 @@ fn inverse(x: Xform, p: Vec3) -> Option<Vec3> {
     inv.rotate(p.minus(x.pos).ok()?).ok()
 }
 
-fn part_pose(tree: &Tree, part: Id, ground: Id) -> Option<Xform> {
+pub(super) fn part_pose(tree: &Tree, part: Id, ground: Id) -> Option<Xform> {
     xform_to(tree, tree.handle(part)?, tree.handle(ground)?).ok()
 }
 

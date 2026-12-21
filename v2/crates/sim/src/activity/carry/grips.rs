@@ -247,9 +247,9 @@ impl Hold {
 
 /// #9096: who holds `part`, by a crew's holds `holds` (its field [`F_GRIPS`]): the bodies they name while they are on
 /// `part` and not [`RELEASED`]. Holds released, or on another load, hold nothing: an empty set. `None` when the crew
-/// has said no holds at all; a crew made on a standing part by an offer writes none yet, so whoever reads this counts
-/// its members then (B18) until it does. The one reading of holders: B18 ([`crate::structure`]), a kept leave's
-/// lay-down and the page's hands all ask it.
+/// has said no holds at all, which holds nothing either (#9110: every crew on a standing part says its holds, a hold
+/// crew made by an offer as it starts); the engine keeps a crew's join order then. The one reading of holders: B18
+/// ([`crate::structure`]), a kept leave's lay-down and the page's hands all ask it.
 pub fn holders_of(holds: Option<&Holds>, part: Id) -> Option<std::collections::BTreeSet<Id>> {
     let h = holds?;
     Some(match h.load == part && h.phase != RELEASED {
