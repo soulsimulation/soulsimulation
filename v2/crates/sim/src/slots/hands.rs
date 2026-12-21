@@ -124,6 +124,22 @@ pub fn free_hands(tree: &Tree, rules: &Rules, body: Id, all: &[Hand]) -> Vec<Han
     )
 }
 
+/// The names of `body`'s hands that are full, as the tree stands (#9282): those of `family`'s that are not free
+/// ([`free_hands`]). None for a body with nothing in its hands.
+pub fn full_hands(tree: &Tree, rules: &Rules, body: Id, family: &Family) -> BTreeSet<Name> {
+    // Asked of every body at every step, so the many with nothing in them and in no crew cost only this look.
+    let kids = tree.handle(body).and_then(|h| tree.children(h));
+    if kids.is_none_or(|k| k.is_empty()) && on_load(tree, body).is_none() {
+        return BTreeSet::new();
+    }
+    let all = hands(family);
+    let free = free_hands(tree, rules, body, &all);
+    all.into_iter()
+        .filter(|h| !free.contains(h))
+        .map(|h| h.resource)
+        .collect()
+}
+
 /// [`free_hands`] with what each hand's slot holds read by `held`, the hands a thing held takes by `fills` (one or two),
 /// and `load` hands taken by a crew's load ([`on_load`]). A thing held, or a load, takes the free hands last in `all`.
 pub fn free_of(

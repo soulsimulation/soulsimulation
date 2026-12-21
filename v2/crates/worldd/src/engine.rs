@@ -3266,6 +3266,11 @@ impl Engine {
         })
     }
 
+    /// The rules that say how many hands a thing takes, as the world's kinds and entries give it (#9282).
+    pub(crate) fn hand_rules(&self) -> &Rules {
+        &self.rules
+    }
+
     /// The entries [`Engine::slot_points`] reads now: the same allocation until a definition changes them.
     pub(crate) fn place_entries(&self) -> Arc<Json> {
         Arc::clone(&self.seat_entries.read().unwrap_or_else(|e| e.into_inner()))
