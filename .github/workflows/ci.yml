@@ -716,8 +716,8 @@ jobs:
   # A bay and the shade built through real clients (#9120): four released Soul clients with fake minds on a local world
   # each send `look`, one `join`, wait, and one `leave`; the bay five times, the shade once. A run that fails, that is
   # over six minutes or that met a client error fails the job; each writes a row to the summary, and a red run's rows go
-  # to the "Nightly battery" issue (nightly-report). Daily and manual full runs only: about 12 minutes of builds, then
-  # the runs one after another. Release programs, as on soul.game: a debug world does not keep real time (old-page.mjs).
+  # to the "Nightly battery" issue (nightly-report). Daily and manual full runs only: about 8 minutes of builds, then
+  # the runs one after another (32 minutes in all on 21 Dec). Release programs, as on soul.game: a debug world does not keep real time (old-page.mjs).
   client-builds:
     needs: scope
     if: needs.scope.outputs.any == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
