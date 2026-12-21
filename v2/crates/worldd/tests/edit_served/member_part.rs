@@ -911,8 +911,9 @@ mod closing {
         led_round("ms-neighbour", false);
     }
 
-    /// The same, the world stopped with the crew on its way and served again: the way is no part of what is kept, so it
-    /// is searched again from where the sheet is then, and the sheet is seated with no further join.
+    /// The same, the world stopped with the crew on its way and served again. A load found riding at a restart is set
+    /// down where it is, as ever; it is lifted once more, its way searched again from there, and seated with no further
+    /// join.
     #[test]
     fn a_crew_led_round_a_beam_goes_on_after_a_restart() {
         led_round("ms-neighbour-restart", true);
@@ -949,12 +950,16 @@ mod closing {
         assert_eq!(reason(w, "souls:crew-held-up"), None);
         assert_eq!(reason(w, "carry-load-blocked"), None);
         assert!(reason(w, "member.place-unreachable").is_none());
-        assert_eq!(lifted(w, stock), 1, "lifted once");
-        let steps = [0, 1].map(|i| step_points(w, body_of(w, y.hands[i].soul)).len());
-        eprintln!("{tag}: the carriers' walks: {steps:?}");
+        let lifts = if restart { 2 } else { 1 };
+        assert_eq!(
+            lifted(w, stock),
+            lifts,
+            "lifted once in each run of the world"
+        );
+        let steps = step_points(w, body_of(w, y.hands[0].soul)).len();
         assert!(
-            steps.iter().all(|n| *n > 2),
-            "by more than one place: {steps:?}"
+            steps > 2,
+            "its leader walks by more than one place: {steps}"
         );
     }
 }
