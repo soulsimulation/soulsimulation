@@ -39,7 +39,7 @@ jobs:
       - if: success() || failure()
         run: cargo test --locked -p worldd --lib -- climbs bodies seated_floor_tests
       - if: success() || failure()
-        run: cargo test --locked -p sim -p replica --lib -- links:: slots::holds kinds::ways
+        run: "cargo test --locked -p sim -p replica --lib -- links:: slots::holds kinds::ways"
       - if: success() || failure()
         run: cargo test --locked -p import-eden --lib -- ladder holds
   entries:
