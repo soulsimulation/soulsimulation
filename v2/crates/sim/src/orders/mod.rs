@@ -840,7 +840,7 @@ impl Orders {
             {
                 refuse(
                     "order-line-role",
-                    "others wait at this thing for another role, or for a seat of it",
+                    "others wait at this thing for another role, or for a place to sit on it",
                 )
             }
             _ => Ok(()),

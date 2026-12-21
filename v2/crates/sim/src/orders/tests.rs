@@ -1635,7 +1635,7 @@ fn i9143_the_head_of_a_line_for_a_role_is_offered_its_act_and_lapses_if_it_sends
     }
     // One thing has one line for one role.
     let other = w.body(6_000, -6_000);
-    let seat = w.intent(
+    let sitter = w.intent(
         other,
         "souls:queue",
         Some(chair),
@@ -1643,9 +1643,9 @@ fn i9143_the_head_of_a_line_for_a_role_is_offered_its_act_and_lapses_if_it_sends
         600_000_000,
     );
     assert_eq!(
-        w.accept(&seat).unwrap_err().name,
+        w.accept(&sitter).unwrap_err().name,
         "order-line-role",
-        "a seat's line at a thing others wait at for a role"
+        "a line to sit at a thing others wait at for a role"
     );
     assert_eq!(w.orders.role_lines().len(), 1);
     for _ in 0..40 {
