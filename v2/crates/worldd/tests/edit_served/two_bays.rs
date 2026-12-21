@@ -1669,6 +1669,62 @@ fn i9084_a_helper_with_full_hands_holds_nothing_and_the_last_holder_holds_on() {
     r.walk(&[(2, Row::at(fx + 1_500, fz))], "Soul 3 beside the frame");
     let got = r.hands[2].act("activity:join", crew, BTreeMap::new());
     r.ok(&got, "Soul 3 joins with the joist in hand");
+    // #9152: full hands are said, in reach or out of it. Out of reach the word gives the point to stand at; Soul 3
+    // walks there, and at that walk's end, in reach and its hands still full, the word gives its own place.
+    let helper_told = |r: &Row| -> Vec<(Vec3, bool)> {
+        let helper = body_of(&r.w, r.w.souls[2]);
+        logged(&r.w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:hold-out-of-reach"
+                    && ev.fields.get(&1) == Some(&crew.to_value())
+                    && ev.fields.get(&3) == Some(&helper.to_value())
+            })
+            .map(|ev| {
+                let Some(Value::Array(p)) = ev.fields.get(&5) else {
+                    panic!("its point: {ev:?}")
+                };
+                let n = |v: &Value| match v {
+                    Value::Uint(i) => i64::try_from(*i).unwrap(),
+                    Value::Nint(i) => -i64::try_from(*i).unwrap() - 1,
+                    _ => panic!("a point's number: {v:?}"),
+                };
+                let full =
+                    ev.fields.get(&6) == Some(&Value::Text(Name::new("souls:hands-full").unwrap()));
+                (v3(n(&p[0]), n(&p[1]), n(&p[2])), full)
+            })
+            .collect()
+    };
+    let told = helper_told(&r);
+    assert_eq!(told.len(), 1, "told once at its join: {told:?}");
+    assert!(told[0].1, "out of reach with full hands: said so: {told:?}");
+    r.walk(&[(2, told[0].0)], "Soul 3 to the point the world named");
+    let told = helper_told(&r);
+    let stands = body_at(&r.w, body_of(&r.w, r.w.souls[2]));
+    println!("#9152 the helper's words: {told:?}; it stands at {stands:?}");
+    assert_eq!(told.len(), 2, "told again at its walk's end: {told:?}");
+    assert!(told[1].1, "in reach with full hands: said so");
+    assert!(
+        (told[1].0.x - stands.x)
+            .abs()
+            .max((told[1].0.z - stands.z).abs())
+            <= 1_000,
+        "the point is its own place: {:?} against {stands:?}",
+        told[1].0
+    );
+    assert!(
+        r.holds(crew).is_none_or(|h| h
+            .holds
+            .iter()
+            .all(|x| x.body != body_of(&r.w, r.w.souls[2]))),
+        "and no hold names it"
+    );
+    r.walk(
+        &[(2, Row::at(fx + 1_500, fz))],
+        "Soul 3 back beside the frame",
+    );
     r.leave(0, crew, "one holder is enough");
     let seated = where_is(&r.w, frame);
     let holder = body_of(&r.w, r.w.souls[1]);

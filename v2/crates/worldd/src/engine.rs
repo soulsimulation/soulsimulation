@@ -7932,8 +7932,14 @@ impl Engine {
                 }
                 continue;
             }
-            // In reach with its hands full it holds nothing, and is named by no hold.
+            // In reach with its hands full it holds nothing, and is named by no hold: told so as one out of reach is,
+            // the point its own place (it frees its hands where it stands).
             if full {
+                if (all || askers.contains(&b))
+                    && let Some(m) = c.body(b)
+                {
+                    stand_at.push((b, ground, m.pose.position, true));
+                }
                 continue;
             }
             let grip = grips_of

@@ -707,7 +707,11 @@ impl Engine {
         if n < least {
             return Err(refusal(
                 "raise.crew-too-small",
-                format!("{n} at {}; it takes {least}", show(part)),
+                format!(
+                    "{n} at {}; it takes {least}; next: {} more join this crew, then ask again",
+                    show(part),
+                    least - n
+                ),
             ));
         }
         if n > most {
