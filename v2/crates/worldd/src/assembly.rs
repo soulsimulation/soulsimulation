@@ -6575,7 +6575,8 @@ mod tests {
     fn a_part_set_down_short_of_its_place_is_kept_while_it_is_loose() {
         let at = Vec3::new(8_000_000, 0, 3_000_000);
         let mut w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
-        let (plan, gone) = (w.ground, Id { counter: 9_999, ..w.ground });
+        let (plan, mut gone) = (w.ground, w.ground);
+        gone.counter = 9_999;
         w.asm.set_down_short(w.bodies[0], 5);
         w.asm.set_down_short(w.bodies[1], 3);
         w.asm.set_down_short(gone, 1);
