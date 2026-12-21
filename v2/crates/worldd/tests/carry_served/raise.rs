@@ -142,7 +142,9 @@ async fn i9144_a_holders_leave_of_a_part_stopped_held_is_answered_only_once_it_l
 }
 
 /// #9144: a world started again while a part is held over a body does not lay it down onto that body: it stays held
-/// where it leans, and says so again, naming the body. Before, the restart lowered it by itself.
+/// where it leans, and says so again, naming the body. Before, the restart lowered it by itself. #9152: the crew's
+/// second member lifted and asked the raise; after the restart the body moves clear and that same Soul's `part:lower`
+/// lays the part down from the same end, each holder where it was (roles read from the holds, not the join order).
 #[tokio::test(flavor = "multi_thread")]
 async fn i9144_a_restart_while_a_part_is_held_over_a_body_keeps_it_held() {
     raise_and_lower(
@@ -200,7 +202,7 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
         Mode::GivenUp { .. } => &[("WORLDD_TEST_RAISE_FAILS_BELOW_MM", "1500")],
         _ => &[],
     };
-    let (dir, ids, served) = seed_with_env(&d, &facts, (44, -18), &socket, 3, |_| {}, env);
+    let (dir, ids, mut served) = seed_with_env(&d, &facts, (44, -18), &socket, 3, |_| {}, env);
     served.line("listening ", 180);
     let im = import_eden::load(&facts).unwrap();
     let (ground, frame) = (im.nodes["ground"], im.nodes["loose-upright"]);
@@ -304,8 +306,17 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
         )
     };
     let beside = spec.half_width + SIDE;
-    // The lifter (Soul 1) beside its top end, the footer beside its base on the other side.
-    let stations = [on(beside, spec.height), on(-beside, 0)];
+    // The lifter (Soul 1) beside its top end, the footer beside its base on the other side. Before a restart
+    // (#9152) the crew's second member is the one that lifts and asks, so who did what is not its join order.
+    let (li, fo) = match mode {
+        Mode::GivenUp {
+            then: Then::Restart,
+            ..
+        } => (1, 0),
+        _ => (0, 1),
+    };
+    let mut stations = [on(beside, spec.height), on(-beside, 0)];
+    stations.swap(0, li);
     println!(
         "lying with its foot at ({}, {}) mm, its top toward ({}, {}); the lifter to ({}, {}), the footer to ({}, {})",
         foot.x / 1000,
@@ -328,14 +339,14 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
         assert!(off <= 250_000, "at its station: {off} µm off");
     }
     // A carrier out of reach of its hold is refused by name: the footer, at the base, asks to lift the top.
-    let far = souls[1]
+    let far = souls[fo]
         .act("part:raise", carry, BTreeMap::from([(1, frame.to_value())]))
         .await;
     println!("raised by the footer, 2.4 m from the top: {far:?}");
     assert_eq!(far.map(|_| ()), Err("part.grip-out-of-reach".to_owned()));
     assert!(phases(&dir, carry).iter().all(|p| p != "souls:raise"));
     let before = samples(&dir, carry).len();
-    souls[0]
+    souls[li]
         .act("part:raise", carry, BTreeMap::from([(1, frame.to_value())]))
         .await
         .expect("the raise begins");
@@ -452,16 +463,17 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
                 "leaning, held: {lean:?}"
             );
             // Its crew's lowering is refused, naming who stands there and the step; a raise is refused too.
-            let again = souls[0].act("part:raise", carry, BTreeMap::new()).await;
+            let again = souls[li].act("part:raise", carry, BTreeMap::new()).await;
             assert_eq!(again.map(|_| ()), Err("raise.given-up".to_owned()));
-            let refused = souls[0].act("part:lower", carry, BTreeMap::new()).await;
+            let refused = souls[li].act("part:lower", carry, BTreeMap::new()).await;
             println!("#9144 lowered over the body: {refused:?}");
             assert_eq!(refused.map(|_| ()), Err("raise.lower-blocked".to_owned()));
             assert_eq!(samples(&dir, carry).len(), part_way.len());
             if then == Then::Restart {
                 // The world stops and starts again, the third still there: the part is not lowered onto it.
                 drop(served);
-                let served = super::grips::serve_again(&dir, &socket);
+                let socket2 = d.join("s2");
+                served = super::grips::serve_again(&dir, &socket2);
                 served.line("listening ", 180);
                 said(&dir, &served, carry, "souls:raise-held", 2, 40).await;
                 tokio::time::sleep(Duration::from_millis(3000)).await;
@@ -478,8 +490,16 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
                 println!("#9144 held across a restart: phases {p:?}; grips {g:?}");
                 assert!(p.iter().all(|p| p != "souls:lower" && p != "souls:lowered"));
                 assert_eq!(g.last(), Some(&("souls:raise".to_owned(), 2)), "{g:?}");
-                drop(served);
-                return;
+                // #9152: its crew is who it was. The second member lifted and asked; the world started again reads
+                // that from the holds last said, so the same Soul lowers it from the same end once the third is clear.
+                let (url, tokens) = gateway(&socket2, &ids).await;
+                souls.clear();
+                for (s, t) in ids.iter().zip(&tokens) {
+                    let mut soul = Soul::connect(&url, *s, lineage, t).await;
+                    // Past every sequence it sent before the restart: one already answered gets that answer again.
+                    soul.sequence = 1 << 40;
+                    souls.push(soul);
+                }
             }
             // The third moves clear; then the lowering is accepted.
             souls[2]
@@ -507,10 +527,9 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
                     .await
                     .expect("the leave goes through once it lies");
             } else {
-                souls[0]
-                    .act("part:lower", carry, BTreeMap::new())
-                    .await
-                    .expect("the lowering begins once the ground is clear");
+                let lowering = souls[li].act("part:lower", carry, BTreeMap::new()).await;
+                println!("#9144 lowering asked once the ground is clear: {lowering:?}");
+                lowering.expect("the lowering begins once the ground is clear");
             }
         }
         said(&dir, &served, carry, "souls:lowered", 1, 60).await;
@@ -565,6 +584,18 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
             1,
             "{g:?}"
         );
+        if then == Then::Restart {
+            // Nobody changed ends: the one that lifted is beside the top where it lies, the other beside the base.
+            for (k, p) in [(li, on(beside, spec.height)), (fo, on(-beside, 0))] {
+                let off = close_to(&dir, bodies[k], p, 100_000, 5).await;
+                println!(
+                    "#9152 Soul {} ends {} mm from its own end's place",
+                    k + 1,
+                    off / 1000
+                );
+                assert!(off <= 800_000, "Soul {} changed ends: {off} µm", k + 1);
+            }
+        }
         let left = usize::from(then == Then::Leave);
         for s in souls[left..2].iter_mut() {
             s.act("activity:leave", carry, BTreeMap::new())
