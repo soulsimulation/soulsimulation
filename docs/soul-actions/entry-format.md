@@ -1007,7 +1007,7 @@ not prove visible contact.
 
   `floor` is the link type whose ends have the floor. `stage` is an enum field. `ends` is a timed field (SA-F5a)
   counting down in microseconds; the activity ends at the first microsecond it reaches 0. A part the asker may not
-  see is left out and named as unseen. The check gate takes a role or a link of the kind for `floor`, an enum field
+  see is left out and named as unseen. The check gate takes a role or a link of the kind for `floor` (or a held thing's, below), an enum field
   for `stage` and a timed field for `ends`. A link that is no role is a floor held by one member at a time: the
   panel (`content/kinds/hall/panel.json`, #6092) has a `floor` link of `most` 1 that a speaker's `take_the_floor`
   takes down from whoever holds it (`unlink` `from: "all"`) and then links the actor, in one act, so it always has
@@ -1020,6 +1020,24 @@ not prove visible contact.
   what the thing gave (#8297; its unlinks and those removes only, as `souls:member-gone` with field 5 saying whether the round ended and field 6, #7028, naming why when the
   world could not pass the link on and only took it down: `id-counter-exhausted`, or `away-leave-unwritten` once its
   write of the leave was refused six times; the body is not moved, `worldd` `Acts::away_leaves`).
+
+  `floor` may also go with a thing (#8648): `{"held": "<link>"}` names a link of `most` 1 from a `thing`, and whoever
+  has that thing in a hand has the floor. The question stand (`content/kinds/conference/conference_question.json`) and
+  the toast (`content/activities/toast.json`) say `{"held": "mic"}`. The world stores nothing for it: the floor is read
+  from the thing's own place, so it passes when the thing is given, taken or put down.
+
+  ```json
+  "links": { ..., "mic": { "n": 2, "from": "thing", "most": 1, "audience": { "rule": "everyone" } } },
+  "roles": { ..., "now": { "floor": { "held": "mic" } } }
+  ```
+
+  No form links one thing to another, so the creator does, in a batch: `{"op": "link", "name": 1, "type":
+  "eden:mic", "ends": ["<the stand>", "<the microphone>"], "owner": 0, "bare": true}`. Whoever has the thing in
+  a hand has the floor until they give it or put it down: also a Soul that has not joined the activity, and at any
+  distance from it. The floor is told, never enforced: the world refuses nobody's words for want of it. Set down, or left behind by a holder who leaves the world
+  (which puts down what a body holds), nobody has it, and the next Soul may pick the thing up. A holder whose client is
+  away keeps the thing in its hand: another cannot take it, and speaks without it. An engine from before this form
+  refuses a creator's kind that uses it, `kind.invalid`, naming `roles.now.floor`.
 - **Unattended**, an activity is removed at that time by its own world form (`who: "world"`, `starts: "timer"`; the
   check gate counts the crossing as what arms it),
   whose needs are the time (`ends` at most 0) and that no role is linked. The engine's timer runs it then. While
@@ -1033,8 +1051,8 @@ The whole path from a short file to Souls doing it on a local Eden is [the recip
 An activity at a thing can be written as one short file, `content/activities/<name>.json`, and expanded by
 [`tools/entry/activity.mjs`](../../tools/entry/activity.mjs) into the full entry and its case files (#6478). The engine
 reads only the full entry. The short file has `format` (`"souls-activity/1"`), `kind`, `card` (one sentence),
-`category` and `synonyms` (words of the card), `geometry`, `roles`, and optionally `owner`, `state`, `points` (beyond
-the stands), `forms` (beyond join and leave), `motion`, `loose`, `looks` and `text`, each as an entry writes it. Any
+`category` and `synonyms` (words of the card), `geometry`, `roles`, and optionally `owner`, `state`, `links` (beyond the
+roles'), `points` (beyond the stands), `forms` (beyond join and leave), `motion`, `loose`, `looks` and `text`, each as an entry writes it. Any
 other key is refused by name. A role has `need`, `most` (its link's most) and `places`, the keys of a role above
 (`open`, `part`, `least`, `turns`, `move`, `on_beat`, `follows`), and:
 
