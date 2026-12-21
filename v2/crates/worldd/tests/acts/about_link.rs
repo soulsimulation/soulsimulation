@@ -44,12 +44,7 @@ fn shown(r: &Replica) -> (Vec<Id>, Option<Value>, bool, bool) {
         .map(|e| e.other)
         .collect();
     let n = t.node(t.handle(stand()).unwrap()).unwrap();
-    let is = |f: u64| {
-        matches!(
-            n.fields().get(&f),
-            Some(Value::Bool(true) | Value::Uint(1))
-        )
-    };
+    let is = |f: u64| matches!(n.fields().get(&f), Some(Value::Bool(true) | Value::Uint(1)));
     (
         askers,
         n.fields().get(&WORDS).cloned(),
