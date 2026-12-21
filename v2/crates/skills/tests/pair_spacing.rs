@@ -434,8 +434,9 @@ fn i9191_a_held_walk_waits_outside_the_other_bodys_room() {
     }
 }
 
-/// #9191: a squeeze past the body the world named keeps as wide of it as the ground leaves: half their room, or three
-/// tenths where half does not fit, dead ahead or not; and it comes out beyond.
+/// #9191: a squeeze past the body the world named keeps as wide of it as the ground leaves: at least half their room,
+/// or three tenths where half does not fit, and no wider than the place (#9192: all the place leaves, not only the
+/// try that fits), dead ahead or not; and it comes out beyond.
 #[test]
 fn i9191_a_squeeze_is_as_shallow_as_the_place_allows() {
     for (size, width, least) in [
@@ -452,7 +453,8 @@ fn i9191_a_squeeze_is_as_shallow_as_the_place_allows() {
                 .insert(F_SHOULDER, Value::Array(vec![g.other.id.to_value()]));
             let (near, end) = walked(&mut g, &mut ordinary(x(9_000_000)), 400);
             assert_eq!(end, Progress::Done, "{size:?} {width} {off}: {:?}", g.at);
-            let most = least + SLACK + 5_000;
+            // #9192: between that try and the wider one it takes what the ground leaves, up to the place's width.
+            let most = width.max(least + SLACK + 5_000);
             assert!(
                 (least..=most).contains(&near),
                 "{size:?} {width} {off}: {near} µm"
