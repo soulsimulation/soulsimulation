@@ -2045,7 +2045,7 @@ fn i9152_four_souls_raise_the_6m_upright_and_lay_it_down_every_hand_where_the_wo
         lying,
         standing,
         foot,
-    } = four_at_the_upright("i9152-6m");
+    } = four_at_the_upright("i9152-6m", 4);
     four_raise_and_lower(&mut r, upright, crew, &bodies, lying, standing);
     // It lies where it lay, and its crew lets go.
     let (parent, _, at) = where_is(&r.w, upright);
@@ -2071,7 +2071,7 @@ fn i9152_one_of_four_leaves_while_the_upright_leans_and_holds_on_until_it_stands
         crew,
         bodies,
         ..
-    } = four_at_the_upright("i9152-6m-leave");
+    } = four_at_the_upright("i9152-6m-leave", 4);
     let from = logged(&r.w).len();
     let got = r.hands[0].act(
         "part:raise",
@@ -2140,6 +2140,145 @@ fn i9152_one_of_four_leaves_while_the_upright_leans_and_holds_on_until_it_stands
     hands_in_reach(&r.w, upright, last, "held standing by three");
 }
 
+/// #8500: a body in the arc of a part four lay down stops all four. The upright stands held by them; Soul 5 stands 1.5 m
+/// in front of it, where it comes down. It comes down as far as it can and stops, its crew's track naming Soul 5; while
+/// it waits neither the part nor any of the four moves, and its holds go on naming all four, each in reach. Soul 5 gone,
+/// it goes on by itself and lies, and only then is it let go.
+#[test]
+fn i8500_four_souls_stop_with_the_upright_over_a_body_and_go_on_together() {
+    let Four {
+        mut r,
+        upright,
+        crew,
+        bodies,
+        standing,
+        foot,
+        ..
+    } = four_at_the_upright("i8500-6m", 5);
+    let clear = v3(foot.x, 0, foot.z + 7_600_000);
+    r.walk(&[(4, clear)], "Soul 5 beyond the upright's top");
+    let fifth = body_of(&r.w, r.w.souls[4]);
+    let from = logged(&r.w).len();
+    let got = r.hands[0].act(
+        "part:raise",
+        crew,
+        BTreeMap::from([(1, upright.to_value())]),
+    );
+    r.ok(&got, "part:raise");
+    let until = |r: &Row, from: usize, phase: &str| {
+        let t0 = world_tick(&r.w);
+        while holds_said(&r.w, crew, from)
+            .last()
+            .is_none_or(|h| h.phase != phase)
+        {
+            pass(&r.w, Duration::from_millis(200));
+            assert!(
+                world_since(&r.w, t0) < Duration::from_secs(90),
+                "never {phase}"
+            );
+        }
+    };
+    until(&r, from, HELD);
+    let mut to: Vec<(usize, Vec3)> = (0..4).map(|k| (k, standing[k])).collect();
+    to.push((4, v3(foot.x, 0, foot.z + 1_500_000)));
+    r.walk(
+        &to,
+        "the four beside the standing upright, Soul 5 in front of it",
+    );
+    let from = logged(&r.w).len();
+    let toward = Value::Array(vec![int(0), int(0), int(M)]);
+    let got = r.hands[0].act(
+        "part:lower",
+        crew,
+        BTreeMap::from([(1, upright.to_value()), (3, toward)]),
+    );
+    r.ok(&got, "part:lower");
+    // Each `souls:carry-track` of the crew since: its phase, and whom it names in the way.
+    let tracks = |r: &Row| -> Vec<(String, Option<Id>)> {
+        logged(&r.w)
+            .iter()
+            .skip(from)
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:carry-track"
+                    && ev.fields.get(&1) == Some(&crew.to_value())
+            })
+            .filter_map(|ev| match ev.fields.get(&3) {
+                Some(Value::Text(t)) => Some((
+                    t.as_str().to_owned(),
+                    ev.fields
+                        .get(&7)
+                        .and_then(|v| replica::effects::read_id(v).ok()),
+                )),
+                _ => None,
+            })
+            .collect()
+    };
+    let waits = ("souls:raise-waits".to_owned(), Some(fifth));
+    let t0 = world_tick(&r.w);
+    while !tracks(&r).contains(&waits) {
+        pass(&r.w, Duration::from_millis(200));
+        assert!(
+            world_since(&r.w, t0) < Duration::from_secs(30),
+            "never said to wait: {:?}",
+            tracks(&r)
+        );
+    }
+    let now = |r: &Row| -> (Vec3, Vec<Vec3>) {
+        (
+            part_pose(&r.w, upright).rot.rotate(v3(0, M, 0)).unwrap(),
+            bodies.iter().map(|b| body_at(&r.w, *b)).collect(),
+        )
+    };
+    let stopped = now(&r);
+    println!("#8500 four stopped over Soul 5: its length {:?}", stopped.0);
+    assert!(
+        stopped.0.y > M / 10 && stopped.0.y < M - M / 1000,
+        "it leans: {:?}",
+        stopped.0
+    );
+    pass(&r.w, Duration::from_secs(3));
+    let later = now(&r);
+    assert_eq!(later.0, stopped.0, "the part stands still");
+    for (k, (a, b)) in stopped.1.iter().zip(&later.1).enumerate() {
+        assert!(
+            apart_mm(*a, *b) <= 10,
+            "Soul {} walks on: {a:?} {b:?}",
+            k + 1
+        );
+    }
+    let held = holds_said(&r.w, crew, from).pop().expect("its holds");
+    assert_eq!(
+        held.holds.iter().map(|h| h.body).collect::<Vec<_>>(),
+        bodies
+    );
+    hands_in_reach(&r.w, upright, &held, "stopped over a body");
+    r.walk(&[(4, clear)], "Soul 5 out of its way");
+    until(&r, from, sim::activity::carry::grips::RELEASED);
+    let said = tracks(&r);
+    println!("#8500 four lay it down: {said:?}");
+    assert_eq!(said.iter().filter(|t| **t == waits).count(), 1, "{said:?}");
+    assert_eq!(
+        said.last().map(|t| t.0.as_str()),
+        Some("souls:lowered"),
+        "{said:?}"
+    );
+    for h in holds_said(&r.w, crew, from).iter().rev().skip(1) {
+        assert_eq!(
+            h.holds.iter().map(|x| x.body).collect::<Vec<_>>(),
+            bodies,
+            "all four hold it until it lies"
+        );
+    }
+    let (parent, _, at) = where_is(&r.w, upright);
+    assert_eq!(parent, Some(r.w.ground));
+    assert!(apart_mm(at, foot) <= 50, "its foot where it was: {at:?}");
+    for k in 0..4 {
+        r.leave(k, crew, "the upright lies");
+    }
+}
+
 /// What [`four_at_the_upright`] sets up.
 struct Four {
     r: Row,
@@ -2153,7 +2292,7 @@ struct Four {
 
 /// A 6 m upright lying west of the row, four Souls at their places beside it, a crew of two refused, a crew of four
 /// formed.
-fn four_at_the_upright(tag: &str) -> Four {
+fn four_at_the_upright(tag: &str, souls: u64) -> Four {
     use replica::kinds::sizes::Size;
     use sim::activity::carry::raise::Raise;
     // The shipped 6 m upright names no join point yet (its beam seats are #9142's), and the structure rule reads a
@@ -2168,7 +2307,7 @@ fn four_at_the_upright(tag: &str) -> Four {
         "at_mm": [0, 3000, 38], "yaw_mdeg": 0},"#;
     let patched = shipped.replacen("\"points\": {", seat, 1);
     assert_ne!(patched, shipped, "its points were found");
-    let mut r = Row::serve_with(tag, 4, |entries| {
+    let mut r = Row::serve_with(tag, souls, |entries| {
         std::fs::write(entries.join("rack_upright_6m.json"), &patched).unwrap();
         std::fs::write(entries.join("test_tie.json"), TIE_6M).unwrap();
     });
