@@ -1,6 +1,6 @@
 # The limits on an intent's form (Engine v2 I2, #2689), read at build time by `replica::intent_decode::LIMITS`.
-# One line each, `name value`; the build fails if a name is missing, unknown or written twice. The gateway's
-# WebSocket takes its largest message from frame_bytes, so a frame over it is refused from its length alone.
+# One line each, `name value`; the build fails if a name is missing, unknown or written twice. The gateway closes a
+# message over frame_bytes 1009, all but a page's view sign-in, which may be up to 32 KiB (#9071).
 
 # The most bytes an intent's frame may have (v2/docs/intents.md rule 11).
 frame_bytes 4096

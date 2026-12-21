@@ -699,21 +699,7 @@ impl Engine {
         if off > INTO_NEAR || cos < INTO_COS {
             return Err(refusal(
                 "raise.not-at-slot",
-                format!(
-                    "{}'s foot is {} mm from slot {k} of {} (at most {} mm), turned {} thousandths from its turn \
-                     (at least {INTO_COS}); next: lay it with its foot at the slot, {}",
-                    show(part),
-                    off / 1000,
-                    show(bay),
-                    INTO_NEAR / 1000,
-                    cos,
-                    match turn_mdeg {
-                        0 => "its face as the bay's frames face".to_owned(),
-                        t => format!(
-                            "its face as the slot faces: turned {t} millidegrees from the bay's frames"
-                        ),
-                    }
-                ),
+                not_at_slot(part, k, bay, off, cos, turn_mdeg),
             ));
         }
         Ok((bay, k, (at, turn)))
@@ -1714,6 +1700,53 @@ impl Engine {
             }
         }
         Ok(false)
+    }
+}
+
+/// `raise.not-at-slot`'s words for a part whose foot is `off` µm from slot `k` of `bay` and turned `cos` thousandths
+/// from the slot's turn, `turn_mdeg` from the bay's frames: how far and how turned, then the step, which
+/// `replica::intents::answer_detail` keeps whole when the words are cut (#9085).
+fn not_at_slot(part: Id, k: u64, bay: Id, off: i64, cos: i128, turn_mdeg: i64) -> String {
+    format!(
+        "{}'s foot is {} mm from slot {k} of {} (at most {} mm), turned {cos} thousandths from its turn (at least \
+         {INTO_COS}); next: lay it with its foot at the slot, {}",
+        show(part),
+        off / 1000,
+        show(bay),
+        INTO_NEAR / 1000,
+        match turn_mdeg {
+            0 => "its face as the bay's frames face".to_owned(),
+            t =>
+                format!("its face as the slot faces: turned {t} millidegrees from the bay's frames"),
+        }
+    )
+}
+
+#[cfg(test)]
+mod not_at_slot_tests {
+    use super::*;
+    use replica::ids::Scope;
+
+    /// #9085: with six-digit ids, a negative turn and a five-digit distance, `raise.not-at-slot`'s words are over the
+    /// 240 bytes an answer carries; the answer keeps the step, with the turn to lay the part at, whole.
+    #[test]
+    fn i9085_a_long_not_at_slot_keeps_its_turn() {
+        let id = |n| Id::new(Scope([0xab; 16]), n).unwrap();
+        let words = not_at_slot(id(123_456), 2, id(654_321), 12_345_000, -999, -135_000);
+        assert!(words.len() > replica::intents::DETAIL_MOST, "{words}");
+        let said = replica::intents::answer_detail(&words).unwrap();
+        assert!(said.len() <= replica::intents::DETAIL_MOST, "{said}");
+        assert!(
+            said.ends_with(
+                "…; next: lay it with its foot at the slot, its face as the slot faces: turned -135000 \
+                 millidegrees from the bay's frames"
+            ),
+            "{said}"
+        );
+        assert!(
+            said.starts_with("ab:123456's foot is 12345 mm from slot 2 of ab:654321"),
+            "{said}"
+        );
     }
 }
 

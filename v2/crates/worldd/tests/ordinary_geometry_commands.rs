@@ -29,9 +29,9 @@ use worldd::engine::{Act, Engine, Verb};
 
 const ENTRY: &str = include_str!("../../../../content/kinds/construction/rack_upright.json");
 const BEAM: &str = include_str!("../../../../content/kinds/construction/rack_beam.json");
-// #9006 added each a `crew` section, beside the meaning (in no pin).
+// #9006 added each a `crew` section, beside the meaning (in no pin); #9070 moved the frame's `hold_mm` into its plane.
 const BEAM_SHA: &str = "6ad4bca38a90bd8aac3801280d165656513f467e0785094bd316810efe9ef5c2";
-const ENTRY_SHA: &str = "c0a0874fb29034128b956a7cc90fdee328c9a57f0340d52ddcec7f575584a930";
+const ENTRY_SHA: &str = "6ded9673efef6d151356c39d622386f8d7cebc0740e3d2170b619db3054c83f0";
 // Pinned on main with the entries as they are (#7126). Main 30a18b27 recorded these traces with the 29 Nov entries
 // (rack_upright and rack_upright_12ft at b0e51597, timber_bent at 0bf31d8f): today's code, given those entries, still
 // writes them byte for byte (e0eb061b, 73c8a3b7, 61da40e4, 8de68166). With today's entries only the entry hash at the
@@ -49,7 +49,9 @@ const ENTRY_SHA: &str = "c0a0874fb29034128b956a7cc90fdee328c9a57f0340d52ddcec7f5
 // #5583 adds the web to each recorded pair of posts and changes the two entry digests.
 // The two lift traces grow by 96 bytes each, the take/put by 24. All other bytes match.
 // #9006: only the upright's entry hash at the trace's head moves (its 32 bytes from byte 4; main's bc9c7ea8).
-const MAIN_TRACE_SHA: &str = "4bf16b0a69c199baa04105ee1e9618e16ff285dc137674b81781fb3935b7e059";
+// #9070: the same 32 bytes only, for the upright and the 12 ft upright: today's code with their #9006 entries still
+// writes 4bf16b0a and 6d96a63d.
+const MAIN_TRACE_SHA: &str = "d18d2bd0700814b9ecffcdf5e329208fbb0f25d932ea2dc25362fa7ee281b54c";
 
 struct Entry {
     label: &'static str,
@@ -68,12 +70,13 @@ const REMAINING: [Entry; 3] = [
     Entry {
         label: "rack_upright_12ft",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_12ft.json"),
-        sha: "d27e85c2fcd21029252a01cd68cfcde7f82f2b6db04f869d4e69f971b30748ad",
+        sha: "6abf0341093fd4e2594513e1708f5a8dcd45fd2537584da9e2b60dc836ddce5b",
         // Main trace with the 29 Nov entry: 73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249
         // #7765 adds member_stand_mm. Only the entry digest changed (was 4141ae8c, trace 74221b4a).
         // #8141 adds member_raise_foot_mm (was 586208b1, trace 5bf3de84).
         // #6496 changes hold_crew and the card. Only the 32-byte entry digest differs from trace 6d488374.
-        expected_trace_sha: "6d96a63d966c5b9a331cb154ae3c6a41f5fb5148a2844795dd2e1a3fa634c231",
+        // #9070 retires member_stand_mm for its `crew` section, its places on its own y (entry was d27e85c2).
+        expected_trace_sha: "45f6d21db09e39dbd7a4009c1ab1c61fa46e0fa8eb5bad23bfb01af2decf1bbc",
     },
     Entry {
         label: "rack_upright_6m",
