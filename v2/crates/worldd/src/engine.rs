@@ -748,6 +748,9 @@ pub struct Engine {
     /// Each unseat waiting for its commit whose part leaves its place on a planned track of more than one leg (#8511,
     /// [`way_out`]): the place it leaves, the track, and its crew's reach.
     ways_out: BTreeMap<Id, WayOut>,
+    /// #9169: the crews whose part is being fed out of its place: it waits where it is borne for one whose hold is
+    /// due again and who is not within reach of it.
+    fed_outs: std::collections::BTreeSet<Id>,
     /// The crews whose take is on its track into their hands (#5067): their holds are said in the phase `souls:lift`
     /// until the track ends (`souls:lifted`), then `souls:carry`, the part in their hands.
     take_lifting: BTreeSet<Id>,
@@ -1763,8 +1766,10 @@ fn feed_out(
     load: &Load,
     [(front, f), (_, k)]: [(Id, Vec3); 2],
     check: &TakeFrom,
-) -> Result<Option<FedOut>, NoLift> {
+) -> Result<Option<FedOut>, (Option<NoLift>, String)> {
     use crate::assembly::{Carrier, PLACED};
+    // Why the first way tried is not one, for the refusal of a part with no way out at all.
+    let mut why: Option<String> = None;
     let pose = (|| {
         let x =
             sim::ground::scene::xform_to(tree, tree.handle(part)?, tree.handle(ground)?).ok()?;
@@ -1786,8 +1791,12 @@ fn feed_out(
         |a: Vec3, b: Vec3| (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt();
     let mut told: Option<(i128, NoLift)> = None;
     for (fv, kv) in [(at(hi, f.y), at(lo, k.y)), (at(lo, f.y), at(hi, k.y))] {
-        let Ok((t, slot)) = check((fv, kv)) else {
-            continue;
+        let (t, slot) = match check((fv, kv)) {
+            Ok(v) => v,
+            Err(r) => {
+                why.get_or_insert(format!("taken from its ends: {}: {}", r.name, r.detail));
+                continue;
+            }
         };
         let Ok(held) = load.held_at(slot.0, slot.1) else {
             continue;
@@ -1819,6 +1828,9 @@ fn feed_out(
         for side in [1, -1] {
             let Some(p) = crate::assembly::fed_from_side(tree, t.from, t.to.0.y, &feed, side)
             else {
+                why.get_or_insert(
+                    "no place along its length is clear to slide it out to".to_owned(),
+                );
                 continue;
             };
             let start = (p, t.to.1);
@@ -1831,8 +1843,12 @@ fn feed_out(
                     ..*e
                 })
                 .collect();
-            let Ok(mut fed) = crate::assembly::fed(tree, &from, start, t.from, &feed) else {
-                continue;
+            let mut fed = match crate::assembly::fed(tree, &from, start, t.from, &feed) {
+                Ok(fed) => fed,
+                Err(r) => {
+                    why.get_or_insert(format!("{}: {}", r.name, r.detail));
+                    continue;
+                }
             };
             // Where each stands as the way out starts: a walker at its walk's end, by the seated part; one who let
             // go where it stepped off the line, or on the line where it let go; any other where it stood.
@@ -1895,9 +1911,10 @@ fn feed_out(
             }
         }
     }
-    match told {
-        Some((_, n)) => Err(n),
-        None => Ok(None),
+    match (told, why) {
+        (Some((_, n)), _) => Err((Some(n), String::new())),
+        (None, Some(why)) => Err((None, why)),
+        (None, None) => Ok(None),
     }
 }
 
@@ -2852,6 +2869,7 @@ impl Engine {
             taking: BTreeMap::new(),
             take_lifting: BTreeSet::new(),
             ways_out: BTreeMap::new(),
+            fed_outs: std::collections::BTreeSet::new(),
             joining: None,
             library: crate::moves::library().unwrap_or_else(|r| {
                 eprintln!("worldd: no moves for activities: {r}");
@@ -4711,8 +4729,22 @@ impl Engine {
                                     [(front, stand.0), (back, stand.1)],
                                     &take_from,
                                 );
-                                let Err(NoLift::OffGrip(mut o)) = fed else {
-                                    return Err(r);
+                                let mut o = match fed {
+                                    Err((Some(NoLift::OffGrip(o)), _)) => o,
+                                    // Fed out from nowhere: why, before its next step.
+                                    Err((None, no)) => {
+                                        let (met, next) = r
+                                            .detail
+                                            .split_once("; next: ")
+                                            .unwrap_or((&r.detail, ""));
+                                        let met =
+                                            met.split(", its underside").next().unwrap_or(met);
+                                        return Err(refusal(
+                                            r.name,
+                                            format!("{met}; not fed out: {no}; next: {next}"),
+                                        ));
+                                    }
+                                    _ => return Err(r),
                                 };
                                 let why = r.detail.split(", its underside").next().unwrap_or("");
                                 o.words = format!("{why}; {}", o.words);
@@ -6749,6 +6781,7 @@ impl Engine {
                 // the part is back within its reach.
                 // Review of #5386: one who let go is said again only where it reaches its hold from where it stands
                 // now, and one who has left the crew meanwhile never.
+                let mut awaited = None;
                 if let Some(mut said) = holds_on(tr, activity) {
                     let mut changed = false;
                     if let Some(full) = self.fed_holds.get(&activity) {
@@ -6764,6 +6797,12 @@ impl Engine {
                             })
                         };
                         let holds = fed_said(full, &said, &let_go, &members, &reaches);
+                        // #9169: fed out, one whose hold is due again and who is not within reach of it.
+                        if back && self.fed_outs.contains(&activity) {
+                            awaited = full.holds.iter().map(|h| h.body).find(|b| {
+                                !let_go.contains(b) && !holds.iter().any(|x| x.body == *b)
+                            });
+                        }
                         let bodies =
                             |h: &[grips::Hold]| h.iter().map(|x| x.body).collect::<Vec<_>>();
                         if bodies(&holds) != bodies(&said.holds) {
@@ -6787,6 +6826,16 @@ impl Engine {
                     }
                 }
                 if back {
+                    // #9169: the part waits where it is, borne and held by the rest, until that one has its hold.
+                    if let (Some(body), Some(s)) = (awaited, self.asm.as_mut()) {
+                        s.hold_return(
+                            activity,
+                            refusal(
+                                "part.grip-out-of-reach",
+                                format!("{} is not within reach of its hold", show(body)),
+                            ),
+                        );
+                    }
                     continue;
                 }
                 let mut carriers = self.reaches(tr, c, slots, activity);
@@ -6815,6 +6864,7 @@ impl Engine {
             let asm = self.asm.as_ref();
             self.fed_holds
                 .retain(|a, _| asm.is_some_and(|s| s.busy(*a)));
+            self.fed_outs.retain(|a| asm.is_some_and(|s| s.busy(*a)));
         }
         // #5067: those who walked beside a part whose seating was refused walk back beside it, from where each is, while
         // the part is on its way back.
@@ -9794,6 +9844,7 @@ impl Engine {
                             h.since = now;
                             h.until = until;
                             self.fed_holds.insert(r.activity, full);
+                            self.fed_outs.insert(r.activity);
                             self.activities.next = tree.next();
                             self.activities.carry_grips(&mut tree, r.activity, &h, word)
                         }
