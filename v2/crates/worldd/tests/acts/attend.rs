@@ -28,8 +28,9 @@ const CIRCLE_OF_TURNS: &str = "test:story_circle";
 const NOTICE: &str = "test:timed_notice";
 /// #7911: a post held by a keeper, whose letting go is refused while it is shut (`entry_end.rs`).
 const HELD_POST: &str = "test:held_post";
+const QUESTION: &str = "eden:conference_question";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 14] = [
+const KINDS: [&str; 15] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -44,6 +45,7 @@ const KINDS: [&str; 14] = [
     CIRCLE_OF_TURNS,
     NOTICE,
     HELD_POST,
+    QUESTION,
 ];
 
 /// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
@@ -223,6 +225,7 @@ fn pinned(kind: &str) -> String {
         BED => 0x4c,
         NOTICE => 0x4d,
         HELD_POST => 0x4e,
+        QUESTION => 0x4f,
         _ => 0x42,
     };
     full(kind, n)
@@ -251,6 +254,9 @@ fn entry(kind: &str) -> Json {
         QUEUE => QUEUE_ENTRY,
         NOTICE => entry_end::NOTICE_ENTRY,
         HELD_POST => entry_end::HELD_POST_ENTRY,
+        QUESTION => {
+            include_str!("../../../../../content/kinds/conference/conference_question.json")
+        }
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -412,6 +418,12 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             entry_end::ground_notice(),
             NOTICE,
             entry_end::ground_notice_at(),
+            BTreeMap::new(),
+        ),
+        (
+            about_link::stand(),
+            QUESTION,
+            about_link::stand_at(),
             BTreeMap::new(),
         ),
     ]
@@ -2907,5 +2919,9 @@ mod role_part;
 mod entry_end;
 
 /// #7943: a near role's member off its seat.
+/// #9221: a link held only while its body is about the thing.
+#[path = "about_link.rs"]
+mod about_link;
+
 #[path = "near_member.rs"]
 mod near_member;

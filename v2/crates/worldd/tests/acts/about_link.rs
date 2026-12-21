@@ -1,0 +1,173 @@
+//! #9221: a link whose type says how far its body may be (`within_mm`: the conference's question stand, whose asker is
+//! about it within 30 m). An answered question frees the stand; an open one is its asker's while that Soul is there, and
+//! the world ends the link once it has walked off (told why) or its client is away too long, also after a restart.
+//!
+//! `cargo test -p worldd --test acts about_link -- --nocapture`.
+use super::*;
+
+const WORDS: u64 = 28;
+const PENDING: u64 = 29;
+const ANSWERED: u64 = 30;
+
+/// The stand, 8 m east and 10 m north of the first walker: both walkers reach it from where they stand.
+pub(super) fn stand() -> Id {
+    id(80)
+}
+pub(super) fn stand_at() -> Vec3 {
+    Vec3::new(at1().x + 8_000_000, 0, at1().z + 10_000_000)
+}
+
+fn words(n: u64) -> Value {
+    Value::Map(BTreeMap::from([(
+        replica::audience::REFERENCE,
+        id(9_000 + n).to_value(),
+    )]))
+}
+
+fn ask(who: Id, sequence: u64, n: u64) -> Vec<u8> {
+    let pair = Value::Array(vec![Value::Bytes(b"words".to_vec()), words(n)]);
+    let args = BTreeMap::from([(1, Value::Array(vec![pair]))]);
+    intent_bytes(who, sequence, "eden:post_question", Some(stand()), args)
+}
+
+fn at_stand(who: Id, sequence: u64, verb: &str) -> Vec<u8> {
+    intent_bytes(who, sequence, verb, Some(stand()), BTreeMap::new())
+}
+
+/// Who asks at the stand, its words, and whether a question is up and answered.
+fn shown(r: &Replica) -> (Vec<Id>, Option<Value>, bool, bool) {
+    let t = r.tree();
+    let askers = t
+        .links_at(stand())
+        .iter()
+        .filter(|e| t.ty(e).as_str().ends_with(":asker"))
+        .map(|e| e.other)
+        .collect();
+    let n = t.node(t.handle(stand()).unwrap()).unwrap();
+    let is = |f: u64| {
+        matches!(
+            n.fields().get(&f),
+            Some(Value::Bool(true) | Value::Uint(1))
+        )
+    };
+    (
+        askers,
+        n.fields().get(&WORDS).cloned(),
+        is(PENDING),
+        is(ANSWERED),
+    )
+}
+
+/// Runs `bytes` from `now` to its end: its answer and the tick.
+fn send(world: &answers::World, now: i64, bytes: Vec<u8>) -> (Result<Vec<u64>, String>, i64) {
+    let (done, t, _) = run_to(world, now + 300, Some((now + 5, bytes)));
+    (done.expect("answered"), t)
+}
+
+/// `who` walks 22 m south of the first walker, over 30 m from the stand.
+fn walk_off(world: &answers::World, now: i64, who: Id, sequence: u64) -> i64 {
+    let to = point(south(22_000_000));
+    let walk = intent_bytes(who, sequence, "eden:walk", Some(ground()), to);
+    let (walked, t, _) = run_to(world, now + 2_000, Some((now + 5, walk)));
+    assert!(matches!(walked, Some(Ok(_))), "walked off: {walked:?}");
+    t
+}
+
+/// An answered question keeps its words and frees the stand for the next Soul; an open one is refused to others, to
+/// post over or to take down, until its asker has gone: then another may take it down, and post.
+#[test]
+fn i9221_an_answered_question_frees_the_stand_and_an_open_one_is_its_askers_while_it_is_there() {
+    let (world, store, initial, _) = hall("about-link", true);
+    let (posted, t) = send(&world, 0, ask(w1(), 1, 1));
+    posted.expect("posted");
+    assert_eq!(
+        shown(&replay(&initial, &store)),
+        (vec![w1()], Some(words(1)), true, false)
+    );
+    let (over, t) = send(&world, t, ask(w2(), 1, 2));
+    let (down, t) = send(&world, t, at_stand(w2(), 2, "eden:take_down_question"));
+    println!("#9221 over an open question: {over:?}; taken down: {down:?}");
+    for no in [over, down] {
+        let no = no.expect_err("its asker is there");
+        assert!(no.starts_with("already_linked"), "{no}");
+    }
+    let (marked, t) = send(&world, t, at_stand(w1(), 2, "eden:mark_answered"));
+    marked.expect("marked");
+    assert_eq!(
+        shown(&replay(&initial, &store)),
+        (vec![], Some(words(1)), true, true),
+        "its words stay, marked, and nobody holds the stand"
+    );
+    let (posted, t) = send(&world, t, ask(w2(), 3, 3));
+    posted.expect("the next question takes its place");
+    assert_eq!(
+        shown(&replay(&initial, &store)),
+        (vec![w2()], Some(words(3)), true, false)
+    );
+
+    // Its asker goes and never marks it: the question is up, nobody's, and anyone may take it down.
+    let t = walk_off(&world, t, w2(), 4);
+    let r = replay(&initial, &store);
+    let why = near_member::told_at(&store, stand(), "souls:activity-ended");
+    println!("#9221 its asker walked off: {:?}, told {why:?}", shown(&r));
+    assert_eq!(shown(&r), (vec![], Some(words(3)), true, false));
+    assert_eq!(why, vec![Some(Value::Text(name("souls:out-of-reach")))]);
+    let (down, t) = send(&world, t, at_stand(w1(), 3, "eden:take_down_question"));
+    down.expect("taken down");
+    let (askers, _, pending, answered) = shown(&replay(&initial, &store));
+    assert_eq!((askers, pending, answered), (vec![], false, false));
+    let (posted, _) = send(&world, t, ask(w1(), 4, 4));
+    posted.expect("and asked again");
+    assert_eq!(
+        shown(&replay(&initial, &store)),
+        (vec![w1()], Some(words(4)), true, false)
+    );
+    world.stop();
+}
+
+/// A question asked before a restart is still its asker's after it, and ends when that Soul walks off.
+#[test]
+fn i9221_a_question_asked_before_a_restart_ends_when_its_asker_goes() {
+    let (world, store, initial, _) = hall("about-restart", true);
+    let (posted, _) = send(&world, 0, ask(w1(), 1, 1));
+    posted.expect("posted");
+    world.stop();
+    let (world, store, _, _) = hall_on("about-restart", true, store);
+    let (_, now, _) = run_to(&world, 0, None);
+    let (_, now, _) = run_to(&world, now + 20, None);
+    assert_eq!(shown(&replay(&initial, &store)).0, vec![w1()], "kept");
+    walk_off(&world, now, w1(), 2);
+    assert_eq!(
+        shown(&replay(&initial, &store)),
+        (vec![], Some(words(1)), true, false)
+    );
+    world.stop();
+}
+
+/// Its asker's client away: within the time the question is still its own, after it the stand is free. The body stays.
+#[test]
+fn i9221_a_question_ends_when_its_askers_client_is_away_too_long() {
+    const GONE: replica::time::Micros = 1_000_000;
+    const TICKS: i64 = 20; // GONE at 50 ms a tick
+    let (world, store, initial, _) = hall_gone("about-away", true, Mem::default(), GONE, None);
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let (posted, t) = send(&world, 0, ask(w1(), 1, 1));
+    posted.expect("posted");
+    // dropped for a moment: it keeps its question
+    tell(&world, vec![(w1(), false)], false);
+    run_to(&world, t + TICKS / 2, None);
+    tell(&world, vec![(w1(), true)], false);
+    let (_, t, _) = run_to(&world, t + 4 * TICKS, None);
+    assert_eq!(shown(&replay(&initial, &store)).0, vec![w1()], "came back");
+    tell(&world, vec![(w1(), false)], false);
+    let (_, _, _) = run_to(&world, t + TICKS - 2, None);
+    assert_eq!(shown(&replay(&initial, &store)).0, vec![w1()], "within it");
+    let (_, t, _) = run_to(&world, t + TICKS + 20, None);
+    assert!(shown(&replay(&initial, &store)).0.is_empty(), "let go");
+    let why = near_member::told_at(&store, stand(), "souls:activity-ended");
+    assert_eq!(why, vec![Some(Value::Text(name("souls:away")))], "told why");
+    let (posted, _) = send(&world, t, ask(w2(), 1, 2));
+    posted.expect("another asks");
+    assert_eq!(shown(&replay(&initial, &store)).0, vec![w2()]);
+    world.stop();
+}

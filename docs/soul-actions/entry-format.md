@@ -486,7 +486,10 @@ the kind at one end: `from` says what may be at the other end (`soul`, `body`, `
 `from` ends one of these takes (a slot has one signer; a lecture one speaker), `most_per` how many of these one `from`
 end may be linked to (a Soul signs up to three slots). With `"per": "parent"`, `most_per` is counted among the things of
 this kind under one parent, not across the world: one signature per Soul per guestbook, one vote per poll. The
-`most_per` need reads it (below); a world-wide `most_per` is not read from one thing. A record that points at a Soul or a thing is never a list item:
+`most_per` need reads it (below); a world-wide `most_per` is not read from one thing. `within_mm`, on a link from a `body` or a
+`soul`, says how far from the thing that Soul may be and keep it (#9221): once it is farther, or its client has been away two
+minutes, the world takes the link down and leaves the thing's fields as they are (a question stays up when its asker has
+gone, and is nobody's). It is for a Soul that is about a thing without a place at it; a role's place says its own. A record that points at a Soul or a thing is never a list item:
 it is a child node, declared in `children` (section 11) with a bound, and the Soul is a link on it. A sign-up sheet has up to 20
 `eden:signup_slot` children; who signed a slot is its `signed` link, found from the Soul and, through its children, from
 the sheet (`content/kinds/signup/`). What a thing admits is a check at commit by plain kind name (or category), never a hashed reference: the parent's hash covers its own `children` list but does not follow into the child kind. Holding is a change of parent, not a link.

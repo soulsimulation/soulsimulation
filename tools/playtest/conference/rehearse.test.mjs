@@ -163,7 +163,7 @@ function meetingCast({ refusal = 'already_linked', can = 'unknown', current = tr
         if (form.startsWith('attend:')) parents[index] = words.find(w => w.startsWith('seat=')).slice(5).split('/')[0];
         if (form === 'rise' || form.startsWith('step_down:') || form.startsWith('post_question:')) parents[index] = 'ground';
         if (form.startsWith('post_question:')) {
-          if (question.pending || failRepost && posts > 0) {
+          if (question.pending && !question.answered || failRepost && posts > 0) {
             if (mutateDuplicate) question.words = 'unexpected-replacement';
             return { ok: false, phase: 'refused', reason: refusal, code: refusal, sequence: ++sequence,
               ...(missingTerminal ? {} : { receipt: { sequence: wrongSequence ? sequence + 1 : sequence, answers: [{ answer: 'refused', reason: refusal, at: '2026-01-01T00:00:00.000Z' }] } }) };

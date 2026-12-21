@@ -272,14 +272,10 @@ export async function performConference({ seats, lecture, benches, question, rec
   const answered = await readQuestion();
   assert(answered.words === original.words && flag(answered.pending, true) && flag(answered.answered, true),
     'only the author marks the original pending question answered');
-  await act(next, 'withdraw_question', question);
-  const cleared = await readQuestion();
-  assert(cleared.words === null && flag(cleared.pending, false) && flag(cleared.answered, false),
-    'author withdrawal clears the question');
   await act(next, 'post_question', question, 'words=Another question');
   const recovered = await readQuestion();
   assert(typeof recovered.words === 'string' && recovered.words.length && recovered.words !== original.words &&
-    flag(recovered.pending, true) && flag(recovered.answered, false), 'successful new post proves recovery');
+    flag(recovered.pending, true) && flag(recovered.answered, false), 'the next question takes the answered one\'s place');
   await act(next, 'withdraw_question', question);
   const empty = await readQuestion();
   assert(empty.words === null && flag(empty.pending, false) && flag(empty.answered, false), 'recovery leaves the stand free');

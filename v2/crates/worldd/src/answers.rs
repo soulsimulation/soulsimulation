@@ -7729,7 +7729,7 @@ impl Clock {
         let acts::Untied {
             links: ends,
             leaves,
-            out_of_reach,
+            why,
             written,
         } = self
             .forms
@@ -7781,15 +7781,13 @@ impl Clock {
             })
             .collect();
         // #7943: a near role's member gone beyond its reach is told why, at the thing
-        let told = |node: Id, at: u64| {
+        // (#9221: or why a link held only about the thing ended)
+        let told = |node: Id, why: &str, at: u64| {
             vec![replica::effects::Event {
                 name: Name::new(sim::activity::ENDED).expect("a name"),
                 fields: BTreeMap::from([
                     (1, node.to_value()),
-                    (
-                        2,
-                        Value::Text(Name::new(acts::OUT_OF_REACH).expect("a name")),
-                    ),
+                    (2, Value::Text(Name::new(why).expect("a name"))),
                 ]),
                 changes: vec![at],
                 rest: Rest::new(),
@@ -7797,7 +7795,7 @@ impl Clock {
         };
         let plain = |(node, link): &(Id, Id)| {
             let mut e = taken_down(tree, *node, *link, now)?;
-            e.events = out_of_reach.contains(link).then(|| told(*node, 0));
+            e.events = why.get(link).map(|w| told(*node, w, 0));
             Some(e)
         };
         let unlinks: Vec<Effect> = ends.iter().filter_map(plain).collect();
@@ -7810,11 +7808,12 @@ impl Clock {
             let mut effects = written;
             for e in &mut effects {
                 let Body::Changes(c) = &e.body else { continue };
-                let far = c.iter().position(
-                    |r| matches!(r.change, Change::Unlink { link } if out_of_reach.contains(&link)),
-                );
-                if let Some(i) = far {
-                    e.events = Some(told(e.envelope.node, i as u64));
+                let far = c.iter().enumerate().find_map(|(i, r)| match r.change {
+                    Change::Unlink { link } => Some((i, *why.get(&link)?)),
+                    _ => None,
+                });
+                if let Some((i, w)) = far {
+                    e.events = Some(told(e.envelope.node, w, i as u64));
                 }
             }
             effects.extend(
@@ -10857,7 +10856,8 @@ impl Clock {
                 self.forms.stood_away(body);
                 started.extend(b.stand_away(self.replica.tree(), body));
             } else if let Some(body) = body
-                && self.forms.held_near(self.replica.tree(), Some(&*b), body)
+                && (self.forms.held_near(self.replica.tree(), Some(&*b), body)
+                    || self.forms.held_about(body))
             {
                 // #7943: a near role's member standing off its seat has nothing to stand up from: its links end as
                 // the seated one's do (`Acts::untie`, stood up as away), so its place is not held by one who has gone.
