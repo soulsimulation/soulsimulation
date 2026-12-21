@@ -151,19 +151,10 @@ tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --tes
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
 # or a facts file CI lacks.
 tests_worldd_nightly() { # TRIAL BRANCH ONLY: never merged
-  local k F="#8774|bare_sheet|wide_door|test result|panicked|assert|^error|^Diff|FAILED|failed" bad=0
+  local k F="LEAN|bare_sheet|wide_door|test result|panicked|assert|^error|FAILED"
   echo "== fmt"; cargo fmt --all -- --check || true
-  run() {
-    cargo test -p sim --locked --test unstick -- i8774_ --nocapture 2>&1 | grep -aE "$F" -A8 || true
-    cargo test -p worldd --locked --lib -- i8774_ carry_room --nocapture 2>&1 | grep -aE "$F" -A8 || true
-    cargo test -p worldd --locked --test edit_served -- i8774_a_soul_under --nocapture 2>&1 | grep -aE "$F" -A3 || true
-  }
-  echo "== with the change"; for k in 1 2 3; do run; done
-  echo "== walks see its points again"
-  sed -i 's/within(&ring, p, 0))/within(\&ring, p, 0) \&\& false)/' crates/sim/src/host/mod.rs; git diff --stat; run
-  git checkout crates/sim/src/host/mod.rs
-  echo "== the load holds it again"
-  sed -i 's/ || self.leaves(walker))/)/' crates/worldd/src/engine/carry_room.rs; git diff --stat; run
+  echo "== sizes"
+  for k in 1 2 3; do cargo test -p worldd --locked --test edit_served -- i8774_a_soul_under --nocapture 2>&1 | grep -aE "$F" -A3 || true; done
 }
 # The served slot exits (#5669, #5695): each test a served world of its own, one at a time, about 14 minutes in all.
 # Daily and manual full runs only, on a leg of its own (worldd-slots): on the worldd leg, after its 30 minutes of tests,

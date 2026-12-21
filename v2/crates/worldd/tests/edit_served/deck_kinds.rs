@@ -188,6 +188,10 @@ impl Yard {
             ((x - 4_000) / 1000, (z - 5_000) / 1000),
             Some(&d.join("entries")),
         );
+        // A catalogue of bodies an edit left beside the facts is the world's (it cuts each class's ground at its start).
+        if d.join("bodies.json").exists() {
+            std::fs::copy(d.join("bodies.json"), w.dir.join("bodies.json")).unwrap();
+        }
         let socket = d.join("s");
         let s = serve_clocked(&w, &socket);
         s.line("listening ", 120);
@@ -1423,13 +1427,37 @@ fn loose_beam_ground_put_refuses_own_holder_then_retries() {
 /// ends short of the load's edge by its own width. Then the crew puts the load down.
 #[test]
 fn i8774_a_soul_under_a_held_load_walks_off_and_does_not_come_back_under_it() {
+    under_held("under-held", [None; 2], [0; 2]);
+}
+
+/// The same with a small body at one end of each load and a large one at the other, of the heights such bodies have.
+#[test]
+fn i8774_a_soul_under_a_load_held_by_a_small_and_a_large_body_walks_off() {
+    under_held("under-held-mixed", [Some(SMALL), Some(LARGE)], [1_100, 2_300]);
+}
+
+#[test]
+fn i8774_a_soul_under_a_load_held_by_a_small_and_a_large_body_of_one_height_walks_off() {
+    under_held("under-held-even", [Some(SMALL), Some(LARGE)], [1_750; 2]);
+}
+
+fn under_held(tag: &str, worn: [Option<&str>; 2], tall: [i64; 2]) {
     // Each load: its name, its bounds, and where along x its carriers stand, mm.
     const LOADS: [(&str, [i64; 3], i64); 2] = [
         ("bare_sheet", [1829, 19, 1219], 1_264),
         ("wide_door", [2100, 40, 1000], 1_400),
     ];
     let place = |k: usize| (5_000, [3_500, -3_500][k]);
-    let mut y = Yard::serve_edited("under-held", 3, |d, facts| {
+    let mut y = Yard::serve_edited(tag, 3, |d, facts| {
+        if worn.iter().any(Option::is_some) {
+            let body = |name: &str, hash: &str, height: i64| {
+                let hash = hash.repeat(32);
+                format!(r#"{{"preset":"{name}","hash":"{hash}","size":"{name}","height":{height},"hover":0}}"#)
+            };
+            let bodies = [body(SMALL, "53", tall[0]), body(LARGE, "54", tall[1])].join(",");
+            let text = format!(r#"{{"format":"souls/bodies/1","bodies":[{bodies}]}}"#);
+            std::fs::write(d.join("bodies.json"), text).unwrap();
+        }
         let entries = d.join("entries");
         let sheet = std::fs::read_to_string(entries.join("plywood_sheet.json")).unwrap();
         let mut f = json::parse(&facts).unwrap();
@@ -1467,6 +1495,11 @@ fn i8774_a_soul_under_a_held_load_walks_off_and_does_not_come_back_under_it() {
         }
         f.to_json()
     });
+    for (hand, preset) in y.hands.iter_mut().zip(worn) {
+        if let Some(preset) = preset {
+            wear_preset(hand, preset);
+        }
+    }
     let ground = y.w.ground;
     let off = |y: &Yard, (x, z): (i64, i64)| {
         let (_, at) = super::deck::body_on(&y.w, body_of(&y.w, y.w.souls[2]));
@@ -1483,6 +1516,18 @@ fn i8774_a_soul_under_a_held_load_walks_off_and_does_not_come_back_under_it() {
         let pair = y.crew(0, &[1]);
         y.ok(0, "part:take", pair, Yard::part(load), "taken over Soul 3");
         assert_ne!(where_is(&y.w, load).0, Some(ground), "{name}: held");
+        let (copy, _) = served_copy(&y.w);
+        let t = copy.tree();
+        let on = t.handle(ground).unwrap();
+        let held = sim::ground::scene::xform_to(t, t.handle(load).unwrap(), on).unwrap();
+        let rise = |v: Vec3| held.rot.rotate(v).unwrap().y;
+        let (along, across) = (Vec3::new(1_000_000, 0, 0), Vec3::new(0, 0, 1_000_000));
+        println!(
+            "LEAN {tag} {name}: held at {:?}, it rises {} um in a metre along x and {} um along z",
+            held.pos,
+            rise(along),
+            rise(across)
+        );
         // Across the load to its far side, at a slant.
         y.walk(&[(2, (x - 200, z - 1_700))], "Soul 3 out from under it");
         let to = y.at(x, z);
