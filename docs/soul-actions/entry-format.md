@@ -119,7 +119,7 @@ the floor at its top. A thing whose facts give their own `floors` or `stairs` ke
   ladder: a track, with free hands, and drawn with hands and feet on its rungs (#5563). `holds_mm` (optional) are
   those rungs, `[[x, y, z]]` foot to top in the thing's frame, on the drawn bars; each is higher than the one below by
   600 mm at most, the first over `bottom_mm`, `top_mm` over the last under it. One over `top_mm` is for hands only.
-  A thing that stood before they changed is climbed on them too, while its ladder keeps its line (#9283).
+  A thing that stood before they changed is climbed on them too, while its ladder keeps its line (#9283); taken out, it keeps the ones it had.
   With none given the first rung is 250 mm up and the next each 350 mm, on the face, whatever is drawn there.
 
 A body on a stair or a ladder is carried along the link's line (FOR-FABLE 8). The tick's record writes its row every
