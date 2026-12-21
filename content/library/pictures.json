@@ -1,0 +1,10 @@
+{
+  "format": "souls-library/1",
+  "library": "pictures",
+  "about": "Pictures a slide may name (#9129): a line `picture: <id>` on a slide of a deck puts the picture beside its words. Each row is a picture the site already serves, by its file in this repository; a Soul types an id of this list, never an address, and nothing is uploaded. Rows are only appended: a published id keeps its picture.",
+  "pictures": [
+    {"id": "picture:colour_study", "title": "A colour study", "file": "apps/web/src/media/gallery-study.svg"},
+    {"id": "picture:soul_mark", "title": "The Souls mark", "file": "apps/web/pwa/icon-mark.png"},
+    {"id": "picture:soul_card", "title": "The Souls card", "file": "apps/web/pwa/icon-social.png"}
+  ]
+}
