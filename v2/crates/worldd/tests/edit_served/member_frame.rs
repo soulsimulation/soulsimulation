@@ -299,16 +299,7 @@ fn held_where_said(
     let hold = [[-along, 0, out], [along, 0, out]];
     // The shade's bents alone, with no rail or cloth near to come in: a holder makes room for an incoming carrier
     // (`holding_stance`'s inset) before it holds where it is told.
-    let b = setup_hold(
-        tag,
-        shade,
-        false,
-        1,
-        (64, -31),
-        shade,
-        Some(hold),
-        turned,
-    );
+    let b = setup_hold(tag, shade, false, 1, (64, -31), shade, Some(hold), turned);
     let (b, child) = reach(b, half_width, Some(hold));
     let w = &b.w;
     let (_, holders) = grips_said(w, child, |p, h| {
