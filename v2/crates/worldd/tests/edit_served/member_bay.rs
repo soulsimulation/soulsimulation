@@ -863,8 +863,7 @@ fn check_handoff(
                     let joined =
                         replica::activity::Node::from_fields(node(parent).fields()).unwrap();
                     assert!(joined.members.iter().map(who).eq(members.iter().map(who)));
-                    // The frame left for the second place: the first took the one that lies nearest to it (#8143).
-                    let pickup = v3(65_000_000, 0, -26_677_000);
+                    let pickup = v3(67_000_000, 0, -26_081_000);
                     assert!(flat(poses[&members[2].body], pickup) <= worldd::bodies::ON_PLACE);
                     assert!(flat(poses[&members[0].body], pickup) > 3 * M);
                     return;
