@@ -1866,11 +1866,16 @@ impl Engine {
                         return None;
                     }
                     let pos = n.place()?.position;
-                    let distance = (i128::from(origin.x) - i128::from(pos.x))
+                    let goal = tree
+                        .handle(plan)
+                        .and_then(|h| sim::ground::scene::slot_points(tree, h, gh).ok())
+                        .and_then(|v| v.iter().find(|(s, _)| *s == slot).map(|(_, p)| *p))
+                        .unwrap_or(origin);
+                    let distance = (i128::from(goal.x) - i128::from(pos.x))
                         .unsigned_abs()
                         .pow(2)
                         .saturating_add(
-                            (i128::from(origin.z) - i128::from(pos.z))
+                            (i128::from(goal.z) - i128::from(pos.z))
                                 .unsigned_abs()
                                 .pow(2),
                         );
