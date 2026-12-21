@@ -3867,12 +3867,31 @@ impl Engine {
                     let clear = vec![(F_GOAL, empty.clone()), (F_LOAD, empty)];
                     self.set_goal(&mut tree, now, activity, clear)?;
                 }
+                let joined_as = self
+                    .activities
+                    .members(request)
+                    .and_then(|ms| ms.iter().find(|m| m.body == a.body).map(|m| m.intent));
                 if activity != request {
                     self.leave_member(&mut tree, c, ask, a.body, request)?;
                 }
                 self.clear_parked_leave(&mut tree, request, a, now);
-                if let Some((ground, ways)) = carried {
-                    let step = steps::StepClear::new(request, (a.soul, a.id), ground, ways, now);
+                if let Some((ground, ways)) = carried
+                    && let Some(join) = joined_as
+                    && self.activities.members(request).is_some()
+                    && let Some(to) = steps::step_clear_to(c, town, a.body, ground, &ways)
+                    && let Some(from) = c.body(a.body).map(|m| m.pose.position)
+                {
+                    // Its leave's answer says the walk; the walk itself is under its join, as its other moves were.
+                    self.activities.next = tree.next();
+                    self.activities.stepping_clear(
+                        &mut tree,
+                        request,
+                        a.body,
+                        (ground, to.0, sim::spots::flat(from, to.0)),
+                        (now, Actor::Soul(a.soul), Cause::Intent(a.id)),
+                    )?;
+                    let step =
+                        steps::StepClear::new(request, (a.soul, join, a.id), ground, to, now);
                     self.step_clears.insert(a.body, step);
                 }
                 // A carry ends with its activity: what it carried stays where the last sample put it.
