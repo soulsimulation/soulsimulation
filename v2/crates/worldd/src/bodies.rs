@@ -3806,27 +3806,14 @@ impl Bodies {
     /// rest inside each other's room. A body others hold where it is ([`sim::host::Runner::held_to_others`])
     /// is never stepped. The step is recorded on the ladder as a step aside, which
     /// the world writes as the ladder's other rungs. Returns where it stood and where it is carried to.
-    pub fn step_out_blocked(
-        &mut self,
-        body: Id,
-        goal: Vec3,
-        way: &[Vec3],
-    ) -> Option<(Vec3, Vec3)> {
+    pub fn step_out_blocked(&mut self, body: Id, goal: Vec3, way: &[Vec3]) -> Option<(Vec3, Vec3)> {
         if self.runner.held_to_others(body) {
             return None;
         }
         let from = self.runner.controller.body(body)?.pose.position;
         let ladder = &mut self.unstuck.ladder;
         let to = ladder
-            .step_back(
-                &mut self.runner,
-                &self.town,
-                body,
-                body,
-                WALK,
-                goal,
-                None,
-            )
+            .step_back(&mut self.runner, &self.town, body, body, WALK, goal, None)
             .or_else(|| {
                 ladder.step_back_along(&mut self.runner, &self.town, (body, body, WALK), way)
             })?;
@@ -3840,12 +3827,9 @@ impl Bodies {
         if self.runner.held_to_others(body) {
             return sim::unstick::Rest::Room;
         }
-        self.unstuck.ladder.stand_apart(
-            &mut self.runner,
-            &self.town,
-            (body, body, WALK),
-            about,
-        )
+        self.unstuck
+            .ladder
+            .stand_apart(&mut self.runner, &self.town, (body, body, WALK), about)
     }
 
     /// Tells the runner which bodies a make-way never steps aside: each in a move of its own (a walk, a sit, a lie, a

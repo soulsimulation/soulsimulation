@@ -1,6 +1,6 @@
 //! #9248: a walk that ends says who closed its way, and leaves no body inside another's room.
 //!
-//! A pen stands round the sofa, its one gap 1.2 m wide in the east wall, and two Souls stand side by side in the gap.
+//! A pen stands round the sofa, its one gap 0.84 m wide in the east wall, and two Souls stand in it, one behind the other.
 //! Before, a Soul refused there was told of the nearest furniture and of no Soul; and one that had come round a corner
 //! had no straight way out of another's room, so it stood 239 mm from it for minutes.
 use super::listed::{arrive, ended, run_to};
@@ -10,12 +10,12 @@ use sim::unstick::Rest;
 /// Two standing bodies' room, µm.
 const ROOM: i64 = 2 * replica::kinds::sizes::Size::Standard.radius_mm() * 1000;
 
-/// The Souls standing in the gap, 560 mm apart.
+/// The Souls standing in the gap and just inside it, 560 mm apart.
 fn in_gap() -> [(Id, Vec3); 2] {
     let x = sofa_at().x + 2_500_000;
     [
-        (w2(), Vec3::new(x, 0, sofa_at().z - 280_000)),
-        (id(60), Vec3::new(x, 0, sofa_at().z + 280_000)),
+        (w2(), Vec3::new(x, 0, sofa_at().z)),
+        (id(60), Vec3::new(x - 560_000, 0, sofa_at().z)),
     ]
 }
 
@@ -89,8 +89,8 @@ fn pen() -> Result<Bodies, replica::effects::Refusal> {
         [-2_500, 0, 50, 2_550],
         [0, -2_500, 2_550, 50],
         [0, 2_500, 2_550, 50],
-        [2_500, -1_575, 50, 975],
-        [2_500, 1_575, 50, 975],
+        [2_500, -1_485, 50, 1_065],
+        [2_500, 1_485, 50, 1_065],
     ];
     let (town, ground) = town_walled(sofa_at(), &walls);
     let frame = Frame {
@@ -164,6 +164,7 @@ fn nearest(at: &BTreeMap<Id, Vec3>, of: &[Id]) -> i64 {
 
 #[test]
 fn i9248_a_walk_blocked_by_souls_names_them_and_the_same_walk_arrives_once_they_go() {
+    assert!(pen().is_ok(), "they stand");
     let run = lockstep_on(pen_world(), pen);
     let sit = |sequence| {
         intent_bytes(
@@ -211,6 +212,7 @@ fn i9248_a_walk_blocked_by_souls_names_them_and_the_same_walk_arrives_once_they_
 
 #[test]
 fn i9248_three_walks_blocked_at_one_gap_leave_nobody_inside_anothers_room() {
+    assert!(pen().is_ok(), "they stand");
     let run = lockstep_on(pen_world(), pen);
     let asks = [
         ("test:sit_first", sofa()),
@@ -242,7 +244,7 @@ fn i9248_three_walks_blocked_at_one_gap_leave_nobody_inside_anothers_room() {
 }
 
 /// The places measured in the rehearsal, about its floor's origin put on open ground: the listener refused, 239 mm from
-/// one player and 286 mm from the other, a wall behind it and one to its east, and the way it had come.
+/// one player and 286 mm from the other, walls behind it and to its east and west, and the way it had come.
 fn corner() -> Vec3 {
     Vec3::new(-54_000_000, 0, 40_000_000)
 }
@@ -250,8 +252,13 @@ fn off(x: i64, z: i64) -> Vec3 {
     Vec3::new(corner().x + x * 1000, 0, corner().z + z * 1000)
 }
 fn cornered() -> Bodies {
-    // Their faces 285 mm behind the line it stands on, and 285 mm beyond 450 mm east.
-    let walls = [[0, 776, 3_000, 50], [785, 1_800, 50, 1_000]];
+    // Each face 345 mm (a body's radius and the ground's margin) beyond where it may stand: the line it stands on, and
+    // 450 mm east and 300 mm west.
+    let walls = [
+        [0, 716, 3_000, 50],
+        [845, 1_800, 50, 1_100],
+        [-695, 1_800, 50, 1_100],
+    ];
     let who = [
         (w1(), off(24, 1_111)),
         (w2(), off(78, 1_344)),
@@ -387,15 +394,18 @@ fn i9248_souls_that_join_a_thing_with_no_places_of_its_own_stand_apart_about_it(
         Mem::with(Vec::new()),
         gathering(),
     );
-    let answers: Vec<_> = guests()
+    // One after another: a join that walks holds its thing until it is done.
+    let how: Vec<_> = guests()
         .into_iter()
-        .map(|(b, _)| {
+        .enumerate()
+        .map(|(k, (b, _))| {
+            let tick = 1 + 400 * k as i64;
             let join = intent_bytes(b, 1, "test:join_in", Some(circle()), BTreeMap::new());
-            arrive(&run, 1, join)
+            let rx = arrive(&run, tick, join);
+            run_to(&run, tick + 399);
+            ended(&rx)
         })
         .collect();
-    run_to(&run, 900);
-    let how: Vec<_> = answers.iter().map(ended).collect();
     let at = stood(&run.store);
     let r = run.replay_on(initial);
     run.stop();

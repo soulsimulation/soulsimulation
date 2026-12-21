@@ -476,11 +476,7 @@ pub fn closers(
                 here[0] + (dx * t / l2) as i64,
                 here[1] + (dz * t / l2) as i64,
             ];
-            (len(p, q) < mine.apart_mm(size(id)) * 1000).then_some((
-                id,
-                d,
-                b.linear == Vec3::ZERO,
-            ))
+            (len(p, q) < mine.apart_mm(size(id)) * 1000).then_some((id, d, b.linear == Vec3::ZERO))
         })
         .collect();
     out.sort_by_key(|&(id, d, _)| (d, id));

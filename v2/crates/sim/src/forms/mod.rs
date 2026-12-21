@@ -4314,7 +4314,8 @@ impl Forms {
                 let _ = w.controller.release(body, d);
             }
             // #9248: there, and nothing more to do with its body: the caller sees that it stands apart first.
-            if p == Progress::Done && self.apart && self.runs.get(&run).is_some_and(FormRun::rests) {
+            if p == Progress::Done && self.apart && self.runs.get(&run).is_some_and(FormRun::rests)
+            {
                 self.arrived.push(run);
                 continue;
             }

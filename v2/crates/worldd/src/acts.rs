@@ -144,7 +144,8 @@ fn trodden(
 
 /// `ids` as a refusal says them: "a", "a and b", "a, b and 3 more"; one kept from the reader is "somebody".
 fn named(ids: &[Option<Id>]) -> String {
-    let say = |id: &Option<Id>| id.map_or_else(|| "somebody".to_owned(), replica::world_model::show);
+    let say =
+        |id: &Option<Id>| id.map_or_else(|| "somebody".to_owned(), replica::world_model::show);
     match ids {
         [] => "somebody".to_owned(),
         [a] => say(a),
@@ -7588,12 +7589,10 @@ impl Acts {
             }
             let approaching = self.forms.approaching(body);
             let ended = self.with(tree, bodies.as_deref_mut(), (tick, now), |forms, w| {
-                forms
-                    .stall(w, body, BLOCKED, now)
-                    .then(|| {
-                        let by = closers(w.controller, body, node, here, aim);
-                        (by, blocker(w.tree, node, here))
-                    })
+                forms.stall(w, body, BLOCKED, now).then(|| {
+                    let by = closers(w.controller, body, node, here, aim);
+                    (by, blocker(w.tree, node, here))
+                })
             });
             if let Some((by, why)) = ended {
                 // Its walk is over: none of its legs set aside resume.
@@ -7649,8 +7648,7 @@ impl Acts {
                     (seen.then_some((id, far)), still)
                 })
                 .collect();
-            self.blocked
-                .insert(body, closed_by(&by).unwrap_or(thing));
+            self.blocked.insert(body, closed_by(&by).unwrap_or(thing));
         }
         self.approached = approached;
         for t in fired {
