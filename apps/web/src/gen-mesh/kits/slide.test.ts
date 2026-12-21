@@ -1,6 +1,7 @@
 // #5766: a slide's words are untrusted plain text: capped, control characters dropped, first line the title.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import library from '../../../../../content/library/pictures.json' with { type: 'json' };
 import { DECK, SLIDE_LIMITS, deckSlide, deckSlides, layPicture, faceShows, forgetAllText, forgetText, laySlide, showText, slideOf, textHeld, wordsOf, wrap, type Measure, type Slide } from './slide.ts';
 
 test('a slide is a title and up to five short lines of plain text; nothing is a slide when empty', () => {
@@ -131,6 +132,8 @@ test('a word wider than a row is broken between its characters', () => {
 test('#9129: a deck is its slides parted by a line ---; the count picks one; a picture line names a library picture', () => {
   const deck = 'Tides\nTwice a day\n---\nSprings\npicture: picture:colour_study\nIn line\n --- \n\n---\nQuestions';
   assert.deepEqual(deckSlides(deck), ['Tides\nTwice a day', 'Springs\npicture: picture:colour_study\nIn line', 'Questions'], 'a part with no words is no slide');
+  // #9218: the sign that ends a line is the library file's, which every world serves its clients
+  assert.deepEqual(deckSlides(['A', library.deck.slides_part_at, 'B'].join(library.deck.lines_part_at)), ['A', 'B']);
   assert.deepEqual(deckSlides('A | a1 | --- | B'), ['A \n a1 ', ' B'], 'on one command line, | ends a line');
   assert.deepEqual(deckSlides('No rule here'), ['No rule here']);
   assert.equal(deckSlides(Array.from({ length: 14 }, (_, i) => `S${i}`).join('\n---\n')).length, DECK.slides);
