@@ -1714,8 +1714,7 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                         o.walk += 1;
                         o.walk_mm = o.walk_mm.min(d / 1000);
                         let level = (pos[a].y - pos[b].y).abs() <= LEVEL_APART_UM;
-                        let walks =
-                            |k: usize| !matches!(doing(k, t), Some(Verb::Sit | Verb::Rise));
+                        let walks = |k: usize| !matches!(doing(k, t), Some(Verb::Sit | Verb::Rise));
                         if level && walks(a) && walks(b) {
                             let k = BANDS.iter().position(|&of| d * 80 < radii * of);
                             o.bands[usize::from(moving[a] != moving[b])][k.unwrap_or(3)] += 1;

@@ -88,7 +88,9 @@ impl Host for Ground {
         }
     }
     fn apart(&self, other: Id) -> Option<i64> {
-        assert!(other == self.other.id || self.second.is_some_and(|n| n.id == other));
+        assert!(
+            [self.me, self.other.id].contains(&other) || self.second.is_some_and(|n| n.id == other)
+        );
         self.apart
     }
     fn set_timer(&mut self, _: Micros, _: Name) -> Id {
@@ -243,8 +245,12 @@ fn a_seat_without_class_spacing_and_a_named_shoulder_keep_their_own_rules() {
         .insert(F_SHOULDER, Value::Array(vec![g.other.id.to_value()]));
     let mut route = sent(x(5_000_000));
     assert_eq!(route.step(&mut g), Progress::Going);
-    assert!(g.at.x > 0, "{:?}", g.at);
-    assert!(gap(g.at, other) >= skills::passing::least(Some(min)));
+    // Open ground beside it: it goes wide of the body, at the passing distance.
+    assert!(
+        g.at.z != 0 && gap(g.at, other) >= gap(at, other),
+        "{:?}",
+        g.at
+    );
     g.at = at;
     g.other.velocity = x(1);
     let mut route = sent(x(5_000_000));
@@ -349,9 +355,10 @@ fn ordinary(to: Vec3) -> Route {
     Route::new(vec![Leg { to, link: None }], SPEED, TICK)
 }
 
-/// #8483, #9191: the two approaches of the rehearsals, a walk whose line runs 328.6 mm and 379.4 mm beside a body at
-/// rest on open ground, both ways past it and on either side: it keeps three quarters of the two bodies' room, and
-/// arrives. Under the one distance for every size (what it keeps when no size is known) it passes nearer.
+/// #8483, #9191: the two approaches of the rehearsals, which passed a body at rest on open ground at 328.6 mm and at
+/// 379.4 and 380.7 mm. Lines 100 and 220 mm beside it pass so under the one distance for every size (what is kept when
+/// no size is known): 329 and 381 mm. By their sizes the walk keeps three quarters of the two bodies' room, both ways
+/// past it and on either side, and arrives.
 #[test]
 fn i9191_a_walk_passes_a_standing_body_at_three_quarters_of_their_room() {
     for (a, b, keeps) in [
@@ -359,7 +366,12 @@ fn i9191_a_walk_passes_a_standing_body_at_three_quarters_of_their_room() {
         (Size::Standard, Size::Medium, 502_500),
         (Size::Medium, Size::Medium, 585_000),
     ] {
-        for beside in [328_575, 379_400, -328_575, -379_400] {
+        for (beside, was) in [
+            (100_000, 329),
+            (220_000, 381),
+            (-100_000, 329),
+            (-220_000, 381),
+        ] {
             for way in [1, -1] {
                 for me in [1, 2] {
                     let past = |apart: Option<i64>| {
@@ -367,13 +379,18 @@ fn i9191_a_walk_passes_a_standing_body_at_three_quarters_of_their_room() {
                         let mut g = Ground::new(me, x(-3_000_000 * way), still, apart);
                         let goal = x(5_000_000 * way);
                         let (near, end) = walked(&mut g, &mut ordinary(goal), 400);
-                        assert_eq!(end, Progress::Done, "{a:?} {b:?} {beside} {way}: {:?}", g.at);
+                        assert_eq!(
+                            end,
+                            Progress::Done,
+                            "{a:?} {b:?} {beside} {way}: {:?}",
+                            g.at
+                        );
                         assert!(!g.fields.contains_key(&F_SHORT));
                         near
                     };
                     let near = past(Some(a.apart_mm(b) * 1000));
                     assert!(near >= keeps, "{a:?} {b:?} {beside} {way}: {near} µm");
-                    assert!(past(None) < 420_000);
+                    assert_eq!(past(None) / 1000, was);
                 }
             }
         }
@@ -398,11 +415,22 @@ fn i9191_a_held_walk_waits_outside_the_other_bodys_room() {
             last = g.at;
             let near = gap(g.at, g.other.position);
             assert!(near >= skills::passing::passing(Some(apart)), "{near}");
-            assert!(at_rest < 20 || near >= apart, "{size:?} tick {t}: at rest at {near} µm");
+            assert!(
+                at_rest < 20 || near >= apart,
+                "{size:?} tick {t}: at rest at {near} µm"
+            );
         }
-        assert!(moved < 20, "{size:?}: it stands, never up to it and back again: {moved} ticks");
+        assert!(
+            moved < 20,
+            "{size:?}: it stands, never up to it and back again: {moved} ticks"
+        );
         g.other.position = x(60_000_000);
-        assert_eq!(walked(&mut g, &mut route, 400).1, Progress::Done, "{size:?}: {:?}", g.at);
+        assert_eq!(
+            walked(&mut g, &mut route, 400).1,
+            Progress::Done,
+            "{size:?}: {:?}",
+            g.at
+        );
     }
 }
 
@@ -425,7 +453,10 @@ fn i9191_a_squeeze_is_as_shallow_as_the_place_allows() {
             let (near, end) = walked(&mut g, &mut ordinary(x(9_000_000)), 400);
             assert_eq!(end, Progress::Done, "{size:?} {width} {off}: {:?}", g.at);
             let most = least + SLACK + 5_000;
-            assert!((least..=most).contains(&near), "{size:?} {width} {off}: {near} µm");
+            assert!(
+                (least..=most).contains(&near),
+                "{size:?} {width} {off}: {near} µm"
+            );
         }
     }
 }
