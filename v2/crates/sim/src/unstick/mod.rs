@@ -1193,7 +1193,7 @@ impl Ladder {
 
     /// `who`, whose walk ended inside another body's room with no straight way out ([`Ladder::step_back`]), goes back
     /// the way it came (#9248): along `way`, the points it walked through in its node's frame, oldest first, to the
-    /// last of them that has both bodies' room from every other, at most [`BACK_MAX`] back. A body that walked round a
+    /// last of them that has both bodies' room from every other, in no doorway, at most [`BACK_MAX`] back. A body that walked round a
     /// corner to where it was stopped has no straight way out and this one. Each stretch is judged now, as a step back
     /// is: on its own walkable surface, and no nearer another than it is, or than [`BACK_SQUEEZE`]. Returns where it is
     /// carried to, if anywhere.
@@ -1237,7 +1237,7 @@ impl Ladder {
                 return None;
             }
             line.push(p);
-            if room(p) && Unstick::legal(town, node, p) {
+            if room(p) && town.walk_spot(&body, node, p).is_some() {
                 return self.carry_out(runner, (who, order, speed), line);
             }
             body.pose.position = p;
@@ -1247,7 +1247,8 @@ impl Ladder {
 
     /// `who`, whose walk arrived, stands with both bodies' room from every other (#9248), or is stepped to the nearest
     /// place that has it, up to [`BACK_MAX`] away, by a step back's own rule ([`back_out`]). With `about` (a point in its
-    /// node's frame and a distance) it stays that near the point, or as near as it is if that is farther.
+    /// node's frame and a distance) it stays that near the point, or as near as it is if that is farther. It is stepped to
+    /// a place a walk may end at ([`Town::walk_spot`]), so into no doorway and onto no stair.
     pub fn stand_apart(
         &mut self,
         runner: &mut Runner,
@@ -1266,7 +1267,11 @@ impl Ladder {
         {
             return Rest::Room;
         }
-        let near = |p: Vec3| about.is_none_or(|(c, most)| len(c, p) <= most.max(len(c, at)));
+        // Never into a doorway or onto a stair's end, where it would stand in others' way.
+        let near = |p: Vec3| {
+            about.is_none_or(|(c, most)| len(c, p) <= most.max(len(c, at)))
+                && town.walk_spot(&body, node, p).is_some()
+        };
         let goal = about.map_or(at, |(c, _)| c);
         if self
             .step_out(runner, town, (who, order, speed), goal, &taken, near)
