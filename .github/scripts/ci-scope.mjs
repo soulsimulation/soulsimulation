@@ -140,6 +140,9 @@ export const JOBS = [
   // worldd's served slot exits (`ci.sh worldd-slots`: tests/slot_exits.rs's ignored tests, one at a time, about 14
   // minutes), full runs only like the nightly leg: on the worldd leg they took it past its 45-minute limit on 7 Dec (#6793).
   { name: 'v2-worldd-slots', kind: 'v2', leg: 'worldd-slots', assets: false, steps: [], fullOnly: true },
+  // The speed bars (`ci.sh speed-bars`), full runs only: their release build of the tests, 11 to 15 minutes, took the
+  // client leg to its 45-minute limit on 21 Dec (#5540).
+  { name: 'v2-speed-bars', kind: 'v2', leg: 'speed-bars', assets: false, steps: [], fullOnly: true },
   // The crowd gate (#8114: `ci.sh crowd-gate`), full runs only: four crowd scenes on Eden, one row of every bar a night.
   // It fails when the run is not whole or a figure is over its recorded limit, never for a bar main missed already.
   { name: 'v2-crowd-gate', kind: 'v2', leg: 'crowd-gate', pnpm: true, assets: false, steps: [], fullOnly: true },

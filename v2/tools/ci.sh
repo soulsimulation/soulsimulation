@@ -5,8 +5,9 @@
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-slow,
-# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-slots, wasm, client, facts-sim-0 to -1, facts-worldd-0 to -6, facts-tools or crowd-gate (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, crowd-gate and the facts legs only in
-# the daily and manual full runs). No argument
+# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-slots, wasm, client, speed-bars, facts-sim-0 to -1, facts-worldd-0 to -6,
+# facts-tools or crowd-gate (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, speed-bars, crowd-gate and
+# the facts legs only in the daily and manual full runs). No argument
 # (or `all`) runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
 # about a minute, so a three-second rule never costs a CI run (docs/testing.md#pre-push-quick-check).
@@ -14,7 +15,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules: rust leg; hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-slots | wasm | client | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | crowd-gate | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-slots | wasm | client | speed-bars | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | crowd-gate | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 step() {
@@ -640,6 +641,8 @@ step hatch-three-hosts bash -c 'node web/src/hatch/hatch.node.mjs && node web/sr
 # the nightly tests (tests_worldd_nightly) and the speed bars.
 full=
 [[ "${GITHUB_EVENT_NAME:-}" == schedule || "${V2_FULL:-}" == 1 ]] && full=1
+# On a leg of its own (speed-bars): their release build of the tests takes 11 to 15 minutes, which on the client leg ran
+# into its 45-minute limit.
 speed_bars() {
   # The speed bars: the wall-clock bounds the tests above print but do not assert (a loaded runner misses them with
   # no fault in the code), asserted here with V2_SPEED_BARS=1, Rust in release. Printed; a miss warns, never fails.
@@ -725,5 +728,5 @@ if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served
   [[ -z $full ]] || search_score
-  [[ -z $full ]] || speed_bars
 fi
+if on speed-bars && [[ -n $full ]]; then speed_bars; fi

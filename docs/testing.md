@@ -382,7 +382,8 @@ each every second or seventh chosen test) and `v2-facts-tools` (the tools' crate
 `needs … facts`, chosen by that reason and checked by count; a measure starts its reason `a measure:` and stays out, and
 a test that fails is set aside as `fails: #<issue>, …` with its issue open. Each writes "facts tests: N ran, M set aside"
 to the job summary. On those runs only, `v2-worldd-slots` runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
-for their own world each, one at a time (about 14 minutes; #5695; on `v2-worldd` they took it past 45 minutes, #6793).
+for their own world each, one at a time (about 14 minutes; #5695; on `v2-worldd` they took it past 45 minutes, #6793), and `v2-speed-bars` asserts the
+wall-clock bounds in release (a miss warns; on `v2-client` their build took it to 45 minutes, #5540).
 `v2-wasm` compares WASM with native answers. `v2-client` drives the pinned client through pairing, movement and
 owner messages. It also tests the served-set switch, calendar, climbing, ground walking and speech
 (`v2/client/served/`). The [client repository's served-world suite](https://github.com/soulsimulation/soul/blob/main/served/e2e/world.test.mjs)
