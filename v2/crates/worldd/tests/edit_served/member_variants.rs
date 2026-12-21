@@ -186,12 +186,16 @@ fn variant_shade_a_plan_that_is_no_rack() {
 #[test]
 #[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_shade_from_stock_laid_out_from_the_plan() {
+    shade_from_plan("vl");
+}
+
+pub(super) fn shade_from_plan(tag: &str) {
     let v = Variant {
         plan: SHADE,
         stock: Stock::FromPlan,
         ..PLAIN
     };
-    run("the shade, stock from the plan", "vl", v);
+    run("the shade, stock from the plan", tag, v);
 }
 
 /// #9172: the shade's cloth lies behind it, so that its crew brings it in along the line it is fed on: two of them walk on
