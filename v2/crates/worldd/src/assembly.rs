@@ -6525,6 +6525,29 @@ mod tests {
         assert_eq!(brought(&bare), None, "nothing would bear it");
     }
 
+    /// #6034: where no place along a part's length will do, the crew is sent to the nearest one round its slot that will,
+    /// told which of its ends is toward the slot there; nowhere where none will.
+    #[test]
+    fn a_part_is_fed_from_beside_its_length_where_its_ends_are_shut() {
+        let slot = (Vec3::new(0, 1_700_000, 0), Quat::IDENTITY);
+        let most = 3_000_000;
+        let crew = Vec3::new(2_500_000, 1_000_000, 2_600_000);
+        let corner =
+            |(p, q): (Vec3, Quat)| q == slot.1 && p.x.abs() >= 1_500_000 && p.z.abs() >= 1_500_000;
+        let (p, front) = fed_about(crew, slot, most, &corner).unwrap();
+        assert_eq!(p.y, crew.y, "held as high as it is");
+        assert!(
+            corner((p, slot.1)) && p.x > 0 && p.z > 0,
+            "the crew's own corner: {p:?}"
+        );
+        assert!(!front, "its back is toward the slot");
+        let far = |a: Vec3, b: Vec3| (a.x - b.x).pow(2) + (a.z - b.z).pow(2);
+        assert!(far(p, slot.0) <= most.pow(2));
+        let west = |at: (Vec3, Quat)| corner(at) && at.0.x < 0;
+        assert!(fed_about(crew, slot, most, &west).unwrap().1);
+        assert_eq!(fed_about(crew, slot, most, &|_| false), None);
+    }
+
     #[test]
     fn a_wider_pair_stops_an_installed_step_when_another_body_enters() {
         guard_interrupted_pair(replica::kinds::sizes::Size::Medium, 820_000);
