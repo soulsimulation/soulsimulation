@@ -62,6 +62,7 @@ use sim::moves::{Moves, Reach};
 use sim::slots::Slots;
 use sim::timers::DueList;
 
+mod carrier_way;
 mod carry_room;
 mod fit_room;
 mod holding_stance;
@@ -238,6 +239,32 @@ type Taking = (
 /// versions, and the carries on it, each by its activity and when it began; the geometry with its seated parts
 /// (#5571, [`with_seated`]), and those parts alone.
 type FixedRead = (sim::ground::Versions, Vec<(Id, Micros)>, Fixed, Seated);
+
+/// The material outline and vertical band of the part `part` in crew `crew`'s hands, its crew's node at `(p, q)`
+/// ([`sim::host::Carried::outline`]); none when it is not in that crew's hands.
+fn held_outline(
+    tree: &Tree,
+    (crew, part): (Id, Id),
+    load: &Load,
+    (p, q): (Vec3, replica::pose::Quat),
+) -> Option<([[i64; 2]; 4], [i64; 2])> {
+    let node = tree.node(tree.handle(part)?)?;
+    if node.parent() != Some(crew) {
+        return None;
+    }
+    let slot = node.place()?;
+    let offset = slot
+        .position
+        .plus(slot.orientation.rotate(load.middle).ok()?)
+        .ok()?;
+    let centre = p.plus(q.rotate(offset).ok()?).ok()?;
+    let load = Load {
+        above: 0,
+        turn: slot.orientation,
+        ..*load
+    };
+    sim::activity::carry::outline_at(&load, (centre, q), 0).ok()
+}
 
 /// How a crew held its part as a seating's track took it up ([`Engine`]'s `set_held`): the load as it was held, its
 /// node's offset off its carriers (`Carry::held`) and whether it was lifted by its side holds (`Carry::across`).
@@ -11817,28 +11844,12 @@ impl Engine {
                 carriers,
             );
             visible.outline = (|| {
-                let node = tree.node(tree.handle(carry.board)?)?;
-                if node.parent() != Some(*a) {
-                    return None;
-                }
-                let slot = node.place()?;
-                let offset = slot
-                    .position
-                    .plus(slot.orientation.rotate(carry.load.middle).ok()?)
-                    .ok()?;
                 let (p, q) = carry
                     .staged
                     .map(|s| s.sample)
                     .or_else(|| carry.hoist.map(|h| h.at))
                     .unwrap_or((c1, q1));
-                let centre = p.plus(q.rotate(offset).ok()?).ok()?;
-                let load = Load {
-                    above: 0,
-                    turn: slot.orientation,
-                    ..carry.load
-                };
-                let (ring, mut band) =
-                    sim::activity::carry::outline_at(&load, (centre, q), 0).ok()?;
+                let (ring, mut band) = held_outline(tree, (*a, carry.board), &carry.load, (p, q))?;
                 // Once the load is above its landing the approach sees the
                 // remaining descent, even before the underside reaches it.
                 if let Some(h) = carry.hoist.filter(|_| carry.lowering())
@@ -11848,6 +11859,42 @@ impl Engine {
                 }
                 Some((ring, band))
             })();
+            out.push(visible);
+        }
+        // #8776: a part being set in, or on its way back from it, is still in its crew's hands, at the pose the step's
+        // own check keeps occupied ([`CarryJoint`]). A put that a body in the way turns back is asked again and again:
+        // were the part left out while each try lasts, a walker going round the crew would head back at it on every
+        // try. It is told as standing: a set-in goes slowly, and the way round is found anew each tick. Its points are
+        // its own outline's: a part held across its carriers' line has bounds that reach over a body beside it.
+        // A part whose way back is stopped is left out: the body it waits for stands nearer than a walker keeps from
+        // a load, and has to be free to walk off. The step's check still keeps every walker outside its crew out of it.
+        for (key, s) in self.asm.iter().flat_map(|asm| asm.fitting()) {
+            let Some((load, ..)) = self.set_held.get(&key).filter(|_| !s.stopped()) else {
+                continue;
+            };
+            let Some(outline) = held_outline(tree, (key, s.part), load, s.checked.1) else {
+                continue;
+            };
+            let [a, b, c1, d] = outline.0;
+            let mid = |p: [i64; 2], q: [i64; 2]| [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+            let (ab, bc) = (sim::reach::flat(a, b), sim::reach::flat(b, c1));
+            let (ends, across) = match ab >= bc {
+                true => ((mid(b, c1), mid(d, a)), bc),
+                false => ((mid(a, b), mid(c1, d)), ab),
+            };
+            let mut visible = sim::host::Carried::new(
+                s.part,
+                s.ground,
+                ends,
+                across / 2,
+                s.checked.1.0.y - load.carried,
+                Vec3::ZERO,
+                s.workers()
+                    .into_iter()
+                    .filter(|&id| c.body(id).is_some())
+                    .collect(),
+            );
+            visible.outline = Some(outline);
             out.push(visible);
         }
         out

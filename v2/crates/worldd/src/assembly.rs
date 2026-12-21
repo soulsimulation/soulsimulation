@@ -248,6 +248,8 @@ pub struct Setting {
     pub(crate) checked: (Micros, (Vec3, Quat)),
     /// The first refusal of a step of it, with what that was tested against (#8717).
     pub(crate) blocked: Option<Stated>,
+    /// Whether its last step on the way back was refused: it stands until what is in its way leaves.
+    pub(crate) halted: bool,
     explicit: bool,
     target: Target,
     due: Micros,
@@ -2158,6 +2160,77 @@ impl Crew<'_> {
 }
 
 impl Setting {
+    /// A track as it is when it starts, straight from `start` to `end`, each a pose of the crew's node and when it is
+    /// there: nothing of it refused, stopped or paused, nobody walking. Whoever makes one writes only what differs, so
+    /// a field added here is in all of them.
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        part: Id,
+        target: Target,
+        by: (Id, Id),
+        ground: Id,
+        reach: i64,
+        (start, t0): ((Vec3, Quat), Micros),
+        (end, due): ((Vec3, Quat), Micros),
+        span: i64,
+        holding: Vec<Id>,
+    ) -> Setting {
+        Setting {
+            part,
+            checked: (t0, start),
+            blocked: None,
+            halted: false,
+            explicit: false,
+            target,
+            due,
+            by,
+            ground,
+            reach,
+            start,
+            t0,
+            end,
+            span,
+            via: None,
+            pre: None,
+            fed: Vec::new(),
+            walked: true,
+            asides: Vec::new(),
+            paused: None,
+            holding,
+            walks: Vec::new(),
+        }
+    }
+
+    /// The way in that `w` runs backwards, as it stands at its end: the part in its place at `due`.
+    fn out(
+        w: &Withdrawal,
+        hands: ((Vec3, Quat), Micros),
+        due: Micros,
+        holding: Vec<Id>,
+    ) -> Setting {
+        let target = Target {
+            to: w.from,
+            place: Vec3::ZERO,
+            turn: Quat::IDENTITY,
+            at: w.place.0,
+            joins: Vec::new(),
+            hold: false,
+        };
+        let end = (w.place, due);
+        Setting {
+            checked: (due, w.place),
+            ..Setting::new(
+                w.part, target, w.by, w.ground, w.reach, hands, end, w.span, holding,
+            )
+        }
+    }
+
+    /// Whether its way back is stopped, waiting for what is in the way to leave: its own step refused, or its carriers'
+    /// walks interrupted ([`Assembly::pause_return`]).
+    pub(crate) fn stopped(&self) -> bool {
+        self.halted || self.paused.is_some()
+    }
+
     pub(crate) fn to_surface(&self) -> bool {
         self.target.to.slot.is_none()
     }
@@ -4886,27 +4959,23 @@ impl Assembly {
         self.setting.insert(
             activity,
             Setting {
-                part,
-                checked: (now, from),
-                blocked: None,
-                explicit: false,
-                target,
-                due: now + span,
-                by,
-                ground,
-                reach,
-                start: from,
-                t0: now,
-                end,
-                span: apart,
-                holding: rest.iter().map(|c| c.body).collect(),
                 walks: walks.clone(),
                 via,
                 pre,
                 fed: lets,
                 walked,
                 asides,
-                paused: None,
+                ..Setting::new(
+                    part,
+                    target,
+                    by,
+                    ground,
+                    reach,
+                    (from, now),
+                    (end, now + span),
+                    apart,
+                    rest.iter().map(|c| c.body).collect(),
+                )
             },
         );
         Ok((effects, now_walks))
@@ -5530,40 +5599,14 @@ impl Assembly {
                     }
                 })
                 .collect();
+            let holding = w.holding.iter().copied();
+            let holding = holding.filter(|b| !walking.contains(b)).collect();
             let s = Setting {
-                part: w.part,
-                checked: (due, w.place),
-                blocked: None,
-                explicit: false,
-                target: Target {
-                    to: w.from,
-                    place: Vec3::ZERO,
-                    turn: Quat::IDENTITY,
-                    at: w.place.0,
-                    joins: Vec::new(),
-                    hold: false,
-                },
-                due,
-                by: w.by,
-                ground: w.ground,
-                reach: w.reach,
-                start: hands,
-                t0: now,
-                end: w.place,
-                span: w.span,
                 via: Some((f.via, slid)),
-                pre: None,
                 fed: f.lets.iter().map(|(b, t)| (*b, slid + t)).collect(),
-                walked: true,
                 asides,
-                paused: None,
-                holding: w
-                    .holding
-                    .iter()
-                    .copied()
-                    .filter(|b| !walking.contains(b))
-                    .collect(),
                 walks: f.walks.clone(),
+                ..Setting::out(&w, (hands, now), due, holding)
             };
             return self.stop(tree, now, activity, s);
         }
@@ -5581,35 +5624,11 @@ impl Assembly {
         if !stops.is_empty() {
             return Err(refusal("part-pose", "a way out of more than three legs"));
         }
+        let holding = w.holding.clone();
         let s = Setting {
-            part: w.part,
-            checked: (due, w.place),
-            blocked: None,
-            explicit: false,
-            target: Target {
-                to: w.from,
-                place: Vec3::ZERO,
-                turn: Quat::IDENTITY,
-                at: w.place.0,
-                joins: Vec::new(),
-                hold: false,
-            },
-            due,
-            by: w.by,
-            ground: w.ground,
-            reach: w.reach,
-            start: hands,
-            t0: now,
-            end: w.place,
-            span: w.span,
             via,
             pre,
-            fed: Vec::new(),
-            walked: true,
-            asides: Vec::new(),
-            paused: None,
-            holding: w.holding,
-            walks: Vec::new(),
+            ..Setting::out(&w, (hands, now), due, holding)
         };
         self.stop(tree, now, activity, s)
     }
