@@ -1,5 +1,5 @@
 //! Follower inputs keep the published walker gap without stopping a legal pass.
-use crate::walk::town::follower_candidates;
+use crate::walk::town::{follower_candidates, way_held};
 use replica::pose::Vec3;
 
 const TICK: i64 = 50_000;
@@ -57,4 +57,20 @@ fn a_close_stranger_is_never_approached_more_closely() {
     for v in follower_candidates(p, Vec3::new(1_000_000, 0, 0), TICK, &[Vec3::ZERO]) {
         assert!(distance(step(p, v), Vec3::ZERO) >= distance(p, Vec3::ZERO));
     }
+}
+
+/// #8776: a body holds a follower's way when it stands ahead of it and nearer the straight way than its room: on the
+/// place, beside it or before it. One beside the follower, behind it, or a room from the way does not.
+#[test]
+fn a_way_is_held_by_a_body_ahead_and_nearer_than_its_room_only() {
+    let (p, to, room) = (Vec3::ZERO, Vec3::new(600_000, 0, 0), 575_000);
+    let held = |x, z| way_held(p, to, &[(Vec3::new(x, 0, z), room)]);
+    assert!(held(600_000, 0), "on the place");
+    assert!(held(600_000, 450_000), "beside the place");
+    assert!(held(1_100_000, 0), "beyond the place, too near it");
+    assert!(held(300_000, 100_000), "before the place");
+    assert!(!held(0, 575_000), "beside the follower");
+    assert!(!held(-300_000, 0), "behind it");
+    assert!(!held(600_000, 575_000), "a room from the place");
+    assert!(!held(1_175_000, 0), "a room beyond it");
 }

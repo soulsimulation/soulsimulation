@@ -126,7 +126,7 @@ fn variant_4_the_stock_is_laid_out_from_the_plan() {
 }
 
 #[test]
-#[ignore = "gap: #9202"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_5_every_piece_lies_off_its_listed_point() {
     let stock = Stock::Off(300, 0);
     run("stock 0.3 m off", "v5", Variant { stock, ..PLAIN });
@@ -156,6 +156,15 @@ fn variant_9_every_piece_lies_a_little_off_the_third_way_round() {
 #[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_9_every_piece_lies_a_little_off_the_fourth_way_round() {
     off("stock 0.2 m off, three quarters round", "v9d", 3);
+}
+
+/// #9202: a beam that goes on the far side of the deck is carried round to it. As variant 5, each piece the opposite way.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_10_every_piece_lies_off_the_opposite_way() {
+    let stock = Stock::Off(300, 2);
+    let name = "stock 0.3 m off, half round";
+    run(name, "v10", Variant { stock, ..PLAIN });
 }
 
 fn off(name: &'static str, tag: &str, turns: usize) {

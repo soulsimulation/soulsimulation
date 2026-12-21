@@ -62,6 +62,7 @@ use sim::moves::{Moves, Reach};
 use sim::slots::Slots;
 use sim::timers::DueList;
 
+mod carrier_way;
 mod carry_room;
 mod fit_room;
 mod holding_stance;
@@ -238,6 +239,32 @@ type Taking = (
 /// versions, and the carries on it, each by its activity and when it began; the geometry with its seated parts
 /// (#5571, [`with_seated`]), and those parts alone.
 type FixedRead = (sim::ground::Versions, Vec<(Id, Micros)>, Fixed, Seated);
+
+/// The material outline and vertical band of the part `part` in crew `crew`'s hands, its crew's node at `(p, q)`
+/// ([`sim::host::Carried::outline`]); none when it is not in that crew's hands.
+fn held_outline(
+    tree: &Tree,
+    (crew, part): (Id, Id),
+    load: &Load,
+    (p, q): (Vec3, replica::pose::Quat),
+) -> Option<([[i64; 2]; 4], [i64; 2])> {
+    let node = tree.node(tree.handle(part)?)?;
+    if node.parent() != Some(crew) {
+        return None;
+    }
+    let slot = node.place()?;
+    let offset = slot
+        .position
+        .plus(slot.orientation.rotate(load.middle).ok()?)
+        .ok()?;
+    let centre = p.plus(q.rotate(offset).ok()?).ok()?;
+    let load = Load {
+        above: 0,
+        turn: slot.orientation,
+        ..*load
+    };
+    sim::activity::carry::outline_at(&load, (centre, q), 0).ok()
+}
 
 /// How a crew held its part as a seating's track took it up ([`Engine`]'s `set_held`): the load as it was held, its
 /// node's offset off its carriers (`Carry::held`) and whether it was lifted by its side holds (`Carry::across`).
@@ -734,6 +761,8 @@ pub struct Engine {
     mint: Minter,
     /// Entries written and not yet applied.
     out: Vec<Effect>,
+    /// What the forms wrote this tick before the engine's acts, not yet applied either ([`Engine::forms_wrote`]).
+    forms_out: Vec<Effect>,
     /// The start's bay waits (#5374), each to be written in a part of its own ([`Engine::start_waits`]).
     waits: Vec<Effect>,
     /// Whether a creator's edit was committed since the last tick: the assemblies' facts are written again (E209).
@@ -1881,10 +1910,20 @@ fn way_is_ground(
         return false;
     };
     let n = (apart(a, b) / WALK_STEP).max(1);
-    (0..=n).all(|k| {
+    let holds = |k: i64| {
         let at = |u: i64, v: i64| u + (i128::from(v - u) * i128::from(k) / i128::from(n)) as i64;
         floor.holds([at(a.x, b.x), at(a.z, b.z)])
-    })
+    };
+    coarse_to_fine(n).all(holds)
+}
+
+/// Every step from 0 to `n` (1 or more) once, its ends first and then ever finer between them (#9186): a way that is
+/// stopped is mostly found so in a few.
+pub(crate) fn coarse_to_fine(n: i64) -> impl Iterator<Item = i64> {
+    let strides = (0..=n.ilog2()).rev().map(|j| 1_i64 << j);
+    [n, 0]
+        .into_iter()
+        .chain(strides.flat_map(move |s| (s..n).step_by(2 * s as usize)))
 }
 
 /// The holds said for a part being fed in or on its way back (FOR-FABLE 6): of `full`, its holds at the put, each of a
@@ -2062,18 +2101,7 @@ fn feed_out(
             walkable(body, a, b) && walks_beside(fx, a, b, class_radius(c, body))
         };
         let radius = |b: Id| class_radius(c, b);
-        let feed = crate::assembly::Feed {
-            most: 2 * held.half_length + crate::assembly::PUT_REACH,
-            half_length: held.half_length,
-            place: held.places()[1],
-            clear: &clear,
-            straight: &|_, _, _| Ok(()),
-            planned: &|_, _, _, _| None,
-            meets: &|_, _, _| false,
-            bears: &bears,
-            walk: &walk,
-            radius: &radius,
-        };
+        let feed = crate::assembly::Feed::out(&held, &clear, &bears, &walk, &radius);
         for side in [1, -1] {
             let Some(p) = crate::assembly::fed_from_side(tree, t.from, t.to.0.y, &feed, side)
             else {
@@ -3430,6 +3458,7 @@ impl Engine {
             moves: Moves::new(),
             mint: Minter::new(scope),
             out: Vec::new(),
+            forms_out: Vec::new(),
             waits: Vec::new(),
             edited: false,
             steered: BTreeSet::new(),
@@ -3569,6 +3598,26 @@ impl Engine {
     /// The crews' set-downs whose load has come to rest since the last call (#5067), by intent: each answered now.
     pub fn answered(&mut self) -> Vec<Id> {
         std::mem::take(&mut self.answered)
+    }
+
+    /// Asks act `a` again at the next tick: its put's search goes on (#9186, [`crate::assembly::SEARCHING`]).
+    pub fn ask_again(&mut self, a: Act) {
+        self.rerun.push(a);
+    }
+
+    /// Asks act `id`, whose deadline passed, no more: whether it was a put whose search goes on (#9186). The search is
+    /// kept: the same put sent again goes on with it.
+    pub fn put_late(&mut self, id: Id) -> bool {
+        let asm = self.asm.as_ref();
+        let late = |a: &Act| {
+            a.id == id
+                && a.verb == Verb::Put
+                && a.target
+                    .is_some_and(|t| asm.is_some_and(|m| m.searching(t)))
+        };
+        let before = self.rerun.len();
+        self.rerun.retain(|a| !late(a));
+        self.rerun.len() < before
     }
 
     /// The acts held while a carry's node was on a lift's or a set-down's track that has ended since the last call
@@ -3942,9 +3991,12 @@ impl Engine {
     ) -> Result<(), Told> {
         // A leave reads the memberships and the whole pending-leave field. Earlier acts may
         // already have changed both this tick, including rows awaiting their answer context.
-        let current = (a.verb == Verb::Leave && !self.out.is_empty())
-            .then(|| self.member_tree(live))
-            .transpose()?;
+        // Any other act reads the hands as this tick has left them so far (#9223), or as they stood where that cannot be read.
+        let current = if a.verb == Verb::Leave && !self.out.is_empty() {
+            Some(self.member_tree(live)?)
+        } else {
+            self.as_written(live)
+        };
         self.told = None;
         let r = self.act_on(current.as_ref().unwrap_or(live), c, slots, town, a, now);
         // #8833: the place to stand this act's own refusal named, if it named one: made as it was refused, and gone
@@ -4858,6 +4910,10 @@ impl Engine {
                         None => None,
                         _ => return Err(refusal("part-joins", "parameter 4: ids")),
                     };
+                    // #9186: one crew's search goes on in a tick, each in turn; any other put is worked on at once.
+                    if asm.waits_turn(activity, (to, slot), from.0, &carriers, now) {
+                        return Err(refusal(crate::assembly::SEARCHING, show(activity)));
+                    }
                     let reach = slots.shared_reach(&[front, back]);
                     // #5067: a carrier may walk beside the part where every step of the straight way is ground its
                     // body stands on, and the world is not carrying it already.
@@ -4958,6 +5014,14 @@ impl Engine {
                             })
                     };
                     let radius = |b: Id| class_radius(bodies, b);
+                    let reads = |t: &Tree| crate::assembly::Reads {
+                        fixed: geometry(t).clone(),
+                        ground: town.versions.of(ground),
+                        carriers: carriers
+                            .iter()
+                            .map(|c| (body_class(bodies, c.body), bodies.carried(c.body)))
+                            .collect(),
+                    };
                     let feed = crate::assembly::Feed {
                         most: 2 * load.half_length + crate::assembly::PUT_REACH,
                         half_length: load.half_length,
@@ -4969,6 +5033,7 @@ impl Engine {
                         bears: &bears,
                         walk: &walk,
                         radius: &radius,
+                        reads: &reads,
                     };
                     // #5612: what a put's step of its own carrier just clear of its part is judged against, read only
                     // when one is tried: how another body is, and the fixed geometry with every part seated on it.
@@ -5006,7 +5071,7 @@ impl Engine {
                             Some(carry.place_from_node(p).map(|o| (m.body, o)))
                         })
                         .collect::<Result<_, _>>()?;
-                    let (effects, walks) = asm.put(
+                    let put = asm.put(
                         &mut tree,
                         &self.activities,
                         &self.mint,
@@ -5024,7 +5089,9 @@ impl Engine {
                         &walkable,
                         Some(&feed),
                         &around,
-                    )?;
+                    );
+                    asm.put_ended(activity, put.as_ref().err().map(|r| r.name));
+                    let (effects, walks) = put?;
                     // Before any track, grip or transfer is installed, including a straight fit. #9097: each body in a
                     // place where its entry puts it, read once for the whole check.
                     let places_at = carry_room::places_at(
@@ -9480,7 +9547,8 @@ impl Engine {
             })
             .collect();
         for (activity, soul, intent, of) in crews {
-            let mut tree = live.frozen();
+            // The hands as this tick has left them so far (#9223).
+            let mut tree = self.as_written(live).unwrap_or_else(|| live.frozen());
             let by = (now, Actor::Soul(soul), Cause::Intent(intent));
             match self.hold_on_part(&mut tree, c, activity, &of, false, by) {
                 Ok(()) => self.collect(Some((intent, soul))),
@@ -11888,28 +11956,12 @@ impl Engine {
                 carriers,
             );
             visible.outline = (|| {
-                let node = tree.node(tree.handle(carry.board)?)?;
-                if node.parent() != Some(*a) {
-                    return None;
-                }
-                let slot = node.place()?;
-                let offset = slot
-                    .position
-                    .plus(slot.orientation.rotate(carry.load.middle).ok()?)
-                    .ok()?;
                 let (p, q) = carry
                     .staged
                     .map(|s| s.sample)
                     .or_else(|| carry.hoist.map(|h| h.at))
                     .unwrap_or((c1, q1));
-                let centre = p.plus(q.rotate(offset).ok()?).ok()?;
-                let load = Load {
-                    above: 0,
-                    turn: slot.orientation,
-                    ..carry.load
-                };
-                let (ring, mut band) =
-                    sim::activity::carry::outline_at(&load, (centre, q), 0).ok()?;
+                let (ring, mut band) = held_outline(tree, (*a, carry.board), &carry.load, (p, q))?;
                 // Once the load is above its landing the approach sees the
                 // remaining descent, even before the underside reaches it.
                 if let Some(h) = carry.hoist.filter(|_| carry.lowering())
@@ -11919,6 +11971,42 @@ impl Engine {
                 }
                 Some((ring, band))
             })();
+            out.push(visible);
+        }
+        // #8776: a part being set in, or on its way back from it, is still in its crew's hands, at the pose the step's
+        // own check keeps occupied ([`CarryJoint`]). A put that a body in the way turns back is asked again and again:
+        // were the part left out while each try lasts, a walker going round the crew would head back at it on every
+        // try. It is told as standing: a set-in goes slowly, and the way round is found anew each tick. Its points are
+        // its own outline's: a part held across its carriers' line has bounds that reach over a body beside it.
+        // A part whose way back is stopped is left out: the body it waits for stands nearer than a walker keeps from
+        // a load, and has to be free to walk off. The step's check still keeps every walker outside its crew out of it.
+        for (key, s) in self.asm.iter().flat_map(|asm| asm.fitting()) {
+            let Some((load, ..)) = self.set_held.get(&key).filter(|_| !s.stopped()) else {
+                continue;
+            };
+            let Some(outline) = held_outline(tree, (key, s.part), load, s.checked.1) else {
+                continue;
+            };
+            let [a, b, c1, d] = outline.0;
+            let mid = |p: [i64; 2], q: [i64; 2]| [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+            let (ab, bc) = (sim::reach::flat(a, b), sim::reach::flat(b, c1));
+            let (ends, across) = match ab >= bc {
+                true => ((mid(b, c1), mid(d, a)), bc),
+                false => ((mid(a, b), mid(c1, d)), ab),
+            };
+            let mut visible = sim::host::Carried::new(
+                s.part,
+                s.ground,
+                ends,
+                across / 2,
+                s.checked.1.0.y - load.carried,
+                Vec3::ZERO,
+                s.workers()
+                    .into_iter()
+                    .filter(|&id| c.body(id).is_some())
+                    .collect(),
+            );
+            visible.outline = Some(outline);
             out.push(visible);
         }
         out
@@ -12415,7 +12503,30 @@ impl Engine {
 
     /// The entries written since the last call, in order, to be numbered and applied.
     pub fn out(&mut self) -> Vec<Effect> {
+        self.forms_out.clear();
         std::mem::take(&mut self.out)
+    }
+
+    /// What the forms wrote this tick, `effects`, told before the engine's acts run (#9223): they are written in one part
+    /// with the acts' entries, before them, so an act finds in a hand what a form has put there. Kept until
+    /// [`Engine::out`], and only when it changes what a hand holds.
+    pub fn forms_wrote(&mut self, effects: &[Effect]) {
+        if steps::changes_hands(effects) {
+            self.forms_out = effects.to_vec();
+        }
+    }
+
+    /// The world with what this tick has written so far, when that changes what a hand holds or what it is on; none when
+    /// it does not, or cannot be read: the world is then as it stood.
+    pub fn as_written(&self, live: &Tree) -> Option<Tree> {
+        (self.hands_written())
+            .then(|| self.member_tree(live).ok())
+            .flatten()
+    }
+
+    /// Whether what this tick has written so far, not yet applied, changes what a hand holds or what it is on.
+    fn hands_written(&self) -> bool {
+        !self.forms_out.is_empty() || steps::changes_hands(&self.out)
     }
 
     /// The gives in what [`Engine::out`] gave are written, all but those refused ([`Engine::give_unwritten`]) (#8867).
