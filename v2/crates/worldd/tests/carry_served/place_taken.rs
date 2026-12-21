@@ -82,6 +82,9 @@ async fn taken_place(tag: &str, beside: i64) {
         body_of(&dir, souls[2]),
     );
     let stood_at = stood(&dir)[&cb];
+    // How the two carriers stand to each other with the beam lifted: a straight walk keeps it (moving-group rule 3).
+    let lifted = stood(&dir);
+    let kept = [lifted[&bb].x - lifted[&fb].x, lifted[&bb].z - lifted[&fb].z];
     a.act("eden:walk", ground, point(spot(at, front, true)))
         .await
         .expect("the front walks to its goal");
@@ -147,11 +150,7 @@ async fn taken_place(tag: &str, beside: i64) {
     .expect("the third Soul walks away");
     // Its place free, the back carrier takes it with no new command.
     let f = stood(&dir)[&fb];
-    let place = Vec3::new(
-        f.x + taken.x - spot(at, front, true).x,
-        0,
-        f.z + taken.z - spot(at, front, true).z,
-    );
+    let place = Vec3::new(f.x + kept[0], 0, f.z + kept[1]);
     let off = close_to(&dir, bb, place, 60_000, 10).await;
     println!(
         "#8776: the back carrier stands {} mm from its place after the third Soul left",

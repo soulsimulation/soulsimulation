@@ -4848,6 +4848,14 @@ impl<'a> View<'a> {
         r
     }
 
+    /// The corners of `body`'s kept line after the one it aims at, in order (#8776).
+    pub(crate) fn corners_ahead(&self, body: Id) -> Vec<[i64; 2]> {
+        self.lines
+            .borrow_mut()
+            .get_mut(body)
+            .map_or(Vec::new(), |l| l.points[l.next + 1..].to_vec())
+    }
+
     /// Check continuous level support for a possible leg around a stationary obstacle.
     pub(crate) fn clear_level_from(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
         let Some(surface) = self.surface_of(body) else {
