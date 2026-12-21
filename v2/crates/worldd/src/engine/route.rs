@@ -157,12 +157,21 @@ impl Engine {
     fn stopped(&self, tree: &Tree, ask: &CrewAsk, stop: Stop) -> Option<(String, Tested)> {
         use super::show;
         let members = self.activities.members(ask.crew)?;
-        let ground = self.carries.get(&ask.crew)?.ground;
+        let carry = self.carries.get(&ask.crew)?;
+        let ground = carry.ground;
         let (.., seated) = self.fixed.get(&ground)?;
+        // A part placed live stands in the ground's boxes with its own as well (#6022), a rounding off this one.
+        let same = |f: &Quad, q: &Quad| {
+            let near = |p| f.iter().any(|c| sim::reach::flat(*c, p) <= 2_000);
+            q.iter().all(|p| near(*p))
+        };
         // The box as words, the thing it is of, and whether that can be carried away.
-        let of = |q: &Quad| {
-            let n = seated.fixed.quads.iter().position(|f| f == q);
-            if let Some((part, holder, _)) = n.and_then(|n| seated.parts.get(n)) {
+        let of = |q: &Quad, high: [i64; 2]| {
+            let mut all = (seated.fixed.quads.iter())
+                .zip(&seated.fixed.heights)
+                .zip(&seated.parts);
+            let met = all.find(|((f, h), _)| same(f, q) && h[0] < high[1] && h[1] > high[0]);
+            if let Some((_, (part, holder, _))) = met {
                 let said = format!("{}, seated in {}", show(*part), show(*holder));
                 return (said, Some(*part), false);
             }
@@ -176,12 +185,13 @@ impl Engine {
         match stop {
             Stop::Carrier(k, q) => {
                 let who = show(members.get(k)?.body);
-                let (into, thing, loose) = of(&q);
+                let high = [sim::ground::BODY_LOW, sim::ground::BODY_HIGH].map(|h| h * 1000);
+                let (into, thing, loose) = of(&q, high);
                 let tested = Tested::AtRest { thing, loose };
                 Some((format!("{who} would walk into {into}"), tested))
             }
             Stop::Load(q) => {
-                let (into, thing, loose) = of(&q);
+                let (into, thing, loose) = of(&q, carry.load.as_held().ok()?.1);
                 let tested = Tested::AtRest { thing, loose };
                 Some((format!("its load would meet {into}"), tested))
             }
