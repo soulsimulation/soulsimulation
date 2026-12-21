@@ -21,6 +21,7 @@ pub mod engine;
 pub mod entry_ends;
 pub mod follow_walks;
 pub mod handover;
+pub mod held_way;
 pub mod loose;
 pub mod measures;
 pub mod moves;
