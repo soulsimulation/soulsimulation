@@ -521,13 +521,46 @@ impl Engine {
         let (f, b) = carry.ends().ok()??;
         let (plan, slot) = goal_of(tree, activity)?;
         let gh = tree.handle(carry.ground)?;
-        let site = tree.node(tree.handle(plan)?)?;
         let places = sim::ground::scene::slot_points(tree, tree.handle(plan)?, gh).ok()?;
         let to = places.iter().find(|(k, _)| *k == slot)?.1;
         let from = Vec3::new((f[0] + b[0]) / 2, to.y, (f[1] + b[1]) / 2);
         let half = (((f[0] - b[0]) as i128).pow(2) + ((f[1] - b[1]) as i128).pow(2)) as u128;
         let mut ways = vec![([from, to], half.isqrt() as i64 / 2)];
-        ways.extend(places.iter().map(|(_, p)| ([*p, *p], STEP_CLEAR_WORK)));
+        ways.extend(self.work_ways(tree, plan, carry.ground)?);
+        Some((carry.ground, ways))
+    }
+
+    /// #9230: what one who leaves crew `activity` of a joined build steps clear of when all the crew does is hold a
+    /// seated part ([`Engine::kept_hold`]): the build's places and its loose parts, on the ground `body` stands on.
+    pub(super) fn held_way(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        activity: Id,
+        body: Id,
+    ) -> Option<(Id, Vec<Way>)> {
+        let parent = member_parent(tree, activity)?;
+        let h = self.kept_hold(tree, parent, activity)?;
+        let plan = tree.node(tree.handle(h.load)?)?.parent()?;
+        let ground = c
+            .body(body)
+            .filter(|m| m.pose.frame.slot.is_none())?
+            .pose
+            .frame
+            .node;
+        Some((ground, self.work_ways(tree, plan, ground)?))
+    }
+
+    /// The places of `plan` on `ground`, and each loose thing on that ground that one of its places takes, along its
+    /// length, each by [`STEP_CLEAR_WORK`] (#9201).
+    fn work_ways(&self, tree: &Tree, plan: Id, ground: Id) -> Option<Vec<Way>> {
+        let gh = tree.handle(ground)?;
+        let site = tree.node(tree.handle(plan)?)?;
+        let places = sim::ground::scene::slot_points(tree, tree.handle(plan)?, gh).ok()?;
+        let mut ways: Vec<Way> = places
+            .iter()
+            .map(|(_, p)| ([*p, *p], STEP_CLEAR_WORK))
+            .collect();
         let takes = self.rules.kinds.get(site.kind().as_str())?;
         for h in tree.children(gh).unwrap_or(&[]) {
             let Some(n) = tree.node(*h).filter(|n| n.slot().is_none()) else {
@@ -557,7 +590,7 @@ impl Engine {
                 ways.push(([a, z], STEP_CLEAR_WORK));
             }
         }
-        Some((carry.ground, ways))
+        Some(ways)
     }
 
     /// #9201: the places of the Souls stepping clear ([`StepClear`]), added to the build's place walks, each under
@@ -3034,9 +3067,10 @@ impl Engine {
     /// goes on with everything that does not need it, and sends a free member to its hold ([`Engine::hand_overs`]).
     fn scope_leaving(&self, tree: &Tree, parent: Id) -> bool {
         let holds_only = |body: Id| {
-            self.activities
-                .holder(body)
-                .is_some_and(|a| self.kept_hold(tree, parent, a).is_some_and(|h| h.holds.iter().any(|g| g.body == body)))
+            self.activities.holder(body).is_some_and(|a| {
+                self.kept_hold(tree, parent, a)
+                    .is_some_and(|h| h.holds.iter().any(|g| g.body == body))
+            })
         };
         let pending = |a| {
             self.held.get(&a).is_some_and(|acts| {
@@ -3852,11 +3886,16 @@ impl Engine {
         (kind, members): (&Name, &[Member]),
         now: Micros,
         busy: &impl Fn(Id, Id) -> bool,
-        (todo, joins, assigned): (&mut Vec<Place>, &mut BTreeMap<(Id, Id), Id>, &mut BTreeSet<Id>),
+        (todo, joins, assigned): (
+            &mut Vec<Place>,
+            &mut BTreeMap<(Id, Id), Id>,
+            &mut BTreeSet<Id>,
+        ),
     ) {
         let _ = plan;
         let leaving = |e: &Self, tree: &Tree, m: &Member| {
-            parked_leaves(tree, parent).is_ok_and(|v| v.iter().any(|l| (l.body, l.soul) == (m.body, m.soul)))
+            parked_leaves(tree, parent)
+                .is_ok_and(|v| v.iter().any(|l| (l.body, l.soul) == (m.body, m.soul)))
                 || e.held.get(&parent).is_some_and(|acts| {
                     acts.iter()
                         .any(|x| x.verb == Verb::Leave && (x.body, x.soul) == (m.body, m.soul))
@@ -3868,14 +3907,25 @@ impl Engine {
                 self.hand_overs.remove(&a);
                 continue;
             };
-            let crew: Vec<Member> = self.activities.members(a).map(<[Member]>::to_vec).unwrap_or_default();
+            let crew: Vec<Member> = self
+                .activities
+                .members(a)
+                .map(<[Member]>::to_vec)
+                .unwrap_or_default();
             let holder = |body: Id| h.holds.iter().any(|g| g.body == body);
-            let Some(from) = crew.iter().find(|m| holder(m.body) && leaving(self, tree, m)).cloned() else {
+            let Some(from) = crew
+                .iter()
+                .find(|m| holder(m.body) && leaving(self, tree, m))
+                .cloned()
+            else {
                 self.hand_overs.remove(&a);
                 continue;
             };
             // Somebody who stays holds it already: the leave goes through by itself.
-            if crew.iter().any(|m| holder(m.body) && !leaving(self, tree, m)) {
+            if crew
+                .iter()
+                .any(|m| holder(m.body) && !leaving(self, tree, m))
+            {
                 self.hand_overs.remove(&a);
                 continue;
             }
@@ -3909,7 +3959,10 @@ impl Engine {
             let sent = self
                 .hand_overs
                 .get(&a)
-                .and_then(|to| crew.iter().find(|m| m.body == *to && !leaving(self, tree, m)))
+                .and_then(|to| {
+                    crew.iter()
+                        .find(|m| m.body == *to && !leaving(self, tree, m))
+                })
                 .cloned();
             let to = match sent {
                 Some(m) => m,
@@ -3921,14 +3974,22 @@ impl Engine {
                             !leaving(self, tree, m)
                                 && self.activities.holder(m.body).is_none()
                                 && !c.carried(m.body)
-                                && c.body(m.body)
-                                    .is_some_and(|p| p.pose.frame.slot.is_none() && p.pose.frame.node == ground)
+                                && c.body(m.body).is_some_and(|p| {
+                                    p.pose.frame.slot.is_none() && p.pose.frame.node == ground
+                                })
                                 && !b.asking(m.body)
                                 && b.moving(m.body).is_none_or(|id| id == m.intent)
                                 && !assigned.contains(&m.body)
                                 && !busy(parent, m.body)
                                 && !todo.iter().any(|t| t.1 == m.body)
-                                && hands_free(c, tree, &self.rules, h.load, std::iter::once((m.body, 2))).is_ok()
+                                && hands_free(
+                                    c,
+                                    tree,
+                                    &self.rules,
+                                    h.load,
+                                    std::iter::once((m.body, 2)),
+                                )
+                                .is_ok()
                         })
                         .filter_map(|m| {
                             let (at, _) = stance(c, m.body)?;
@@ -3950,7 +4011,12 @@ impl Engine {
                         });
                         continue;
                     };
-                    let Some(revision) = self.kinds.iter().find(|k| &k.name == kind).map(|k| k.revision) else {
+                    let Some(revision) = self
+                        .kinds
+                        .iter()
+                        .find(|k| &k.name == kind)
+                        .map(|k| k.revision)
+                    else {
                         continue;
                     };
                     let ask = Ask {

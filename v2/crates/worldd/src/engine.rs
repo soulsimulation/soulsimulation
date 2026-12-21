@@ -3873,7 +3873,10 @@ impl Engine {
                 let said = self.activities.stream.len();
                 // #9201: what the leaver of a joined build's crew carried, and where it goes, as the leave finds them.
                 let carried = (activity != request)
-                    .then(|| self.carried_way(&tree, activity))
+                    .then(|| {
+                        self.carried_way(&tree, activity)
+                            .or_else(|| self.held_way(&tree, c, activity, a.body))
+                    })
                     .flatten();
                 self.carrier_leaves(c, &mut tree, activity, a.body, now, (a.id, a.soul), true)?;
                 let joined = self
@@ -3914,17 +3917,33 @@ impl Engine {
                     && let Some(from) = c.body(a.body).map(|m| m.pose.position)
                 {
                     // Its leave's answer says the walk; the walk itself is under its join, as its other moves were.
+                    // The member is out already: a word that cannot be written never refuses the leave (#9230), it
+                    // is logged and there is no step.
                     self.activities.next = tree.next();
-                    self.activities.stepping_clear(
+                    let said = self.activities.stream.len();
+                    match self.activities.stepping_clear(
                         &mut tree,
                         request,
                         a.body,
                         (ground, to.0, sim::spots::flat(from, to.0)),
                         (now, Actor::Soul(a.soul), Cause::Intent(a.id)),
-                    )?;
-                    let step =
-                        steps::StepClear::new(request, (a.soul, join, a.id), ground, to, now);
-                    self.step_clears.insert(a.body, step);
+                    ) {
+                        Ok(()) => {
+                            let step = steps::StepClear::new(
+                                request,
+                                (a.soul, join, a.id),
+                                ground,
+                                to,
+                                now,
+                            );
+                            self.step_clears.insert(a.body, step);
+                        }
+                        Err(r) => {
+                            self.activities.stream.truncate(said);
+                            self.activities.next = tree.next();
+                            eprintln!("worldd: a step clear was not said, and is not taken: {r}");
+                        }
+                    }
                 }
                 // A carry ends with its activity: what it carried stays where the last sample put it.
                 if self.activities.members(activity).is_none() {
