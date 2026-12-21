@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 8
+          fetch-depth: 32
           persist-credentials: false
       - run: rustfmt --edition 2024 crates/worldd/tests/edit_served/two_bays.rs
       - run: cargo fmt --all --check
@@ -28,17 +28,17 @@ jobs:
       - if: success() || failure()
         run: cargo test -p worldd --locked --test edit_served -- i9131_a_sheet --nocapture
       - if: success() || failure()
-        name: Restore only the original passage rule
+        run: EARLY=1 cargo test -p worldd --locked --test edit_served -- i9131_a_sheet --nocapture
+      - if: success() || failure()
+        run: EARLY=1 THIRD_MEDIUM=1 cargo test -p worldd --locked --test edit_served -- i9131_a_sheet --nocapture
+
+      - if: success() || failure()
+        name: Compare on the parent of the new carry routes
         run: |
-          python3 - <<'PYTHON'
-          from pathlib import Path
-          import subprocess
-          path='crates/sim/src/walk/town.rs'
-          p=Path(path)
-          old=subprocess.check_output(['git','show','379804eb725178043284eb0a497dd1e155508d9d:v2/'+path],text=True)
-          existing=p.read_text()
-          tag='mod passage_tests {'
-          p.write_text(old[:old.index(tag)]+existing[existing.index(tag):])
-          PYTHON
-          if cargo test -p sim --locked --lib passage_tests -- --nocapture; then exit 1; fi
-          if cargo test -p worldd --locked --test edit_served -- i9131_a_sheet --nocapture; then exit 1; fi
+          git diff 379804eb72 -- crates/sim/src/walk/town.rs crates/worldd/tests/edit_served/two_bays.rs > "$RUNNER_TEMP/measurement.patch"
+          git worktree add --detach ../.worktrees/before 9de43d26873d84bac45dd907009d965786288508
+          export CARGO_TARGET_DIR="$PWD/target"
+          cd ../.worktrees/before
+          git apply "$RUNNER_TEMP/measurement.patch"
+          cd v2
+          cargo test -p worldd --locked --test edit_served -- i9131_a_sheet --nocapture

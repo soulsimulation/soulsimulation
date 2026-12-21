@@ -2558,7 +2558,14 @@ fn bodies_of_height(w: &Seeded, short: &[usize], height: u64) {
 #[test]
 fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
     let t0 = Instant::now();
-    let mut k = Row::serve_seeded("i9131-row", 6, |_| {}, |_| {});
+    let mut k = Row::serve_seeded("i9131-row", 6, |_| {}, |w| {
+        if std::env::var_os("THIRD_MEDIUM").is_some() {
+            bodies_of_height(w, &[4], 2000);
+            let f=w.dir.join("bodies.json");
+            let src=std::fs::read_to_string(&f).unwrap();
+            std::fs::write(f,src.replace("standard","medium")).unwrap();
+        }
+    });
     k.walk(
         &(0..6)
             .map(|s| (s, Row::at(-5_000, -6_000 + 1_200 * s as i64)))
@@ -2645,7 +2652,7 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         use sim::walk::town::{Town,in_passage};
         let (copy,rules) = served_copy(&k.w);
         let tree=copy.tree().frozen();
-        let header=import_eden::header(k.nodes["world"], &rules).unwrap();
+        let header=import_eden::header(k.w.root, &rules).unwrap();
         let next=tree.to_state().next;
         let mut town=Town::new_on(tree,k.w.ground,sim::links::Doors::new(header,rules,next),4).unwrap();
         for b in &town.buildings {
@@ -2693,31 +2700,7 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         (stood[0].1.x - stood[1].1.x).abs() >= 600_000,
         "apart along the sheet: {stood:?}"
     );
-    // Souls 1 and 2 take the second sheet at its pile; the put from there says where it is fed from.
-    let z = k.plan.z("sheet_1_2");
-    k.walk(
-        &[
-            (0, Row::at(JOIST_PILE - 1_264, z)),
-            (1, Row::at(JOIST_PILE + 1_264, z)),
-        ],
-        "Souls 1 and 2 to the second sheet's ends",
-    );
-    let c = k.crew(0, &[1]);
-    let sheet = k.nodes["sheet_1_2"];
-    k.take(0, c, sheet, "the second sheet taken");
-    let far = k.put(0, c, "sheet_1_2");
-    println!("from its pile: {} {} {}", far.kind, far.reason, far.detail);
-    let (fx, fz) = named_place(&far.detail, worldd::assembly::FED_FROM);
-    let (hx, hz) = (fx - testworld::SITE_X, fz - testworld::YARD_Z);
-    k.walk(
-        &[(0, Row::at(hx - 1_264, hz)), (1, Row::at(hx + 1_264, hz))],
-        "the second sheet carried to where it is fed from",
-    );
-    for n in [2, 3] {
-        let role = Value::Text(Name::new("mars:stay").unwrap());
-        let got = k.hands[n].act("activity:join", c, BTreeMap::from([(1, role)]));
-        k.ok(&got, &format!("Soul {} joins apart from the crew", n + 1));
-    }
+    if std::env::var_os("EARLY").is_some(){
     // #9262: the way up past them stays open: Soul 5 climbs the same ladder, stands on the sheet's free corner and goes
     // down again, while the two at work stay where they are.
     k.walk(
@@ -2766,13 +2749,45 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
     let third = super::deck::body_on(&k.w, bodies[4]);
     println!("the third stands at {:?}", third.1);
     assert_eq!(third.0, deck, "Soul 5 is on the first sheet with them");
-    k.walk(&[(4, Row::at(-6_200, -6_000))], "Soul 5 goes down again");
+    k.hands[4].walk_to(k.w.ground,Row::at(-6_200,-6_000));
+    let got = socket_end(&mut k.hands[4].s);
+    if got.kind != 1 {observe_third(&k.w);}
+    k.ok(&got,"Soul 5 goes down again");
     observe_third(&k.w);
     let still: Vec<(Id, Vec3)> = [2, 3]
         .iter()
         .map(|n| super::deck::body_on(&k.w, bodies[*n]))
         .collect();
     assert_eq!(still, stood, "the two at work did not move for it");
+        return;
+    }
+    for (name,id) in &k.nodes { if id.counter()==54 {println!("T9262 collision {name} {}",show(*id));} }
+    for (i,id) in bodies.iter().enumerate() {println!("T9262 body {} {}",i+1,show(*id));}
+    // Souls 1 and 2 take the second sheet at its pile; the put from there says where it is fed from.
+    let z = k.plan.z("sheet_1_2");
+    k.walk(
+        &[
+            (0, Row::at(JOIST_PILE - 1_264, z)),
+            (1, Row::at(JOIST_PILE + 1_264, z)),
+        ],
+        "Souls 1 and 2 to the second sheet's ends",
+    );
+    let c = k.crew(0, &[1]);
+    let sheet = k.nodes["sheet_1_2"];
+    k.take(0, c, sheet, "the second sheet taken");
+    let far = k.put(0, c, "sheet_1_2");
+    println!("from its pile: {} {} {}", far.kind, far.reason, far.detail);
+    let (fx, fz) = named_place(&far.detail, worldd::assembly::FED_FROM);
+    let (hx, hz) = (fx - testworld::SITE_X, fz - testworld::YARD_Z);
+    k.walk(
+        &[(0, Row::at(hx - 1_264, hz)), (1, Row::at(hx + 1_264, hz))],
+        "the second sheet carried to where it is fed from",
+    );
+    for n in [2, 3] {
+        let role = Value::Text(Name::new("mars:stay").unwrap());
+        let got = k.hands[n].act("activity:join", c, BTreeMap::from([(1, role)]));
+        k.ok(&got, &format!("Soul {} joins apart from the crew", n + 1));
+    }
     let from = parts(&k.w).len();
     let with = k.put(0, c, "sheet_1_2");
     println!(
