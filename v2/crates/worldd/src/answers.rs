@@ -4725,8 +4725,8 @@ impl Clock {
                 self.end(id, |c| c.refused(actor, sequence, &r));
             } else if let Some(e) = self.engine.as_mut() {
                 let bodies = self.bodies.as_ref();
-                let at = |b| Some(bodies?.runner.controller.body(b)?.pose.position);
-                e.member_refused(self.replica.tree(), id, &r, now, &at);
+                let c = bodies.map(|b| &b.runner.controller);
+                e.member_refused(self.replica.tree(), id, &r, now, c);
             }
         }
         let mut together = Vec::new();
@@ -5165,8 +5165,8 @@ impl Clock {
                         self.end(id, |c| c.refused(actor, sequence, &e));
                     } else if let (Some(g), Some(id)) = (self.engine.as_mut(), r.answer_intent()) {
                         let bodies = self.bodies.as_ref();
-                        let at = |b| Some(bodies?.runner.controller.body(b)?.pose.position);
-                        g.member_refused(self.replica.tree(), id, &e, now, &at);
+                        let c = bodies.map(|b| &b.runner.controller);
+                        g.member_refused(self.replica.tree(), id, &e, now, c);
                     }
                 }
             }
@@ -8031,6 +8031,7 @@ impl Clock {
             let (mut taken, walked) = b.take_places_by(&todo, &joins);
             e.build_places_taken(
                 self.replica.tree(),
+                b,
                 &todo[regular..],
                 &joins,
                 &mut taken,
