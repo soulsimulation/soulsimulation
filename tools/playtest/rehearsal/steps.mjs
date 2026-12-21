@@ -26,8 +26,9 @@ export async function runSteps({ steps, startAt, endAt, things, run, over = () =
     if (over()) break;
     if (s.do) { await send(s.do, now() + againFor, s.again); continue; }
     const until = Math.min(endAt, startAt + s.until_s * 1000);
-    for (let k = 0; k < s.turns.length && now() < until && !over();) {
-      const left = Math.max(1, Math.min(60, Math.round((until - now()) / 1000)));
+    // the client's listener takes no less than 10 s
+    for (let k = 0; k < s.turns.length && now() + 10_000 <= until && !over();) {
+      const left = Math.min(60, Math.floor((until - now()) / 1000));
       if (myTurn(await run(['next', '--within', `${left}s`])) && !over()) { await send(s.turns[k], until, s.again); k++; }
     }
   }

@@ -164,7 +164,7 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
     say(`the event is posted; it starts in ${cast.ahead_min} min and lasts ${cast.lasts_min}`);
     const looker = (id) => homeFor.Looker.cli('inspect', id, '--soul', 'Looker');
     // a thing's state and who holds what there, by name
-    const stateOf = async (id) => { const a = await looker(id); return { state: a.state ?? null, held: Object.fromEntries(Object.entries(a.linked ?? {}).map(([k, l]) => [k, l.map((x) => x.name ?? 'someone')])) }; };
+    const stateOf = async (id) => { const a = await looker(id); return { ...(a?.ok === true ? {} : { unread: a?.code ?? 'no answer' }), state: a.state ?? null, held: Object.fromEntries(Object.entries(a.linked ?? {}).map(([k, l]) => [k, l.map((x) => x.name ?? 'someone')])) }; };
     let looking = false, was = '';
     timers.push(setInterval(async () => {
       if (looking) return;

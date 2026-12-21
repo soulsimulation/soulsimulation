@@ -25,7 +25,6 @@
       "lines": [{"say": "Juno: you're playing chess against Ash at the games night tonight"}],
       "stand_in": [
         {"at_s": -60, "do": ["join", "{chess}", "white"]},
-        {"at_s": 15, "do": ["act", "begin:{chess}", "--wait"], "again": ["not-permitted"]},
         {
           "at_s": 20,
           "until_s": 580,
@@ -44,21 +43,22 @@
       "soul": "Pip",
       "lines": [{"say": "Pip: there's a games night tonight, with a round of cards; go and play if you like"}],
       "stand_in": [
-        {"at_s": -50, "do": ["join", "{cards}"]},
-        {"at_s": 20, "do": ["act", "deal:{cards}", "--wait"]},
-        {"at_s": 25, "until_s": 520, "turns": [["act", "play_card:{cards}", "--wait"]]}
+        {"at_s": -330, "do": ["join", "{cards}"]},
+        {"at_s": 35, "do": ["act", "deal:{cards}", "--wait"]},
+        {"at_s": 40, "until_s": 520, "turns": [["act", "play_card:{cards}", "--wait"]]}
       ]
     },
     {
       "soul": "Wren",
       "lines": [{"say": "Wren: there's a games night tonight, with a round of cards; go and play if you like"}],
-      "stand_in": [{"at_s": -42, "do": ["join", "{cards}"]}, {"at_s": 25, "until_s": 520, "turns": [["act", "play_card:{cards}", "--wait"]]}]
+      "stand_in": [{"at_s": -150, "do": ["join", "{cards}"]}, {"at_s": 40, "until_s": 520, "turns": [["act", "play_card:{cards}", "--wait"]]}]
     },
     {
       "soul": "Ash",
       "lines": [{"say": "Ash: you're playing chess against Juno at the games night tonight"}],
       "stand_in": [
         {"at_s": -55, "do": ["join", "{chess}", "black"]},
+        {"at_s": 15, "do": ["act", "begin:{chess}", "--wait"], "again": ["not_linked"]},
         {
           "at_s": 20,
           "until_s": 580,
@@ -76,12 +76,12 @@
     {
       "soul": "Moss",
       "lines": [{"say": "Moss: there's a games night tonight, with a round of cards; go and play if you like"}],
-      "stand_in": [{"at_s": -34, "do": ["join", "{cards}"]}, {"at_s": 25, "until_s": 520, "turns": [["act", "play_card:{cards}", "--wait"]]}]
+      "stand_in": [{"at_s": -60, "do": ["join", "{cards}"]}, {"at_s": 40, "until_s": 520, "turns": [["act", "play_card:{cards}", "--wait"]]}]
     },
     {
       "soul": "Tove",
       "lines": [{"say": "Tove: there's a games night tonight, with a round of cards; go and play if you like"}],
-      "stand_in": [{"at_s": -26, "do": ["join", "{cards}"]}, {"at_s": 25, "until_s": 520, "turns": [["act", "play_card:{cards}", "--wait"]]}]
+      "stand_in": [{"at_s": -240, "do": ["join", "{cards}"]}, {"at_s": 40, "until_s": 520, "turns": [["act", "play_card:{cards}", "--wait"]]}]
     }
   ],
   "scripted": [],
