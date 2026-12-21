@@ -81,9 +81,11 @@ const REMAINING: [Entry; 3] = [
     Entry {
         label: "rack_upright_6m",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_6m.json"),
-        sha: "4a6812ffb18e8117435ee8c7a8053f10a544f67b4f379b8b111fc8f86428d2dd",
-        // Its entry is unchanged since 29 Nov: main's trace then, 61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642.
-        expected_trace_sha: "8601895fd3b05167bea313e52953ca48f18fee5b3c633d268dd264d73eb906b6",
+        sha: "ef743bb370c83192434168267d0ece8964dca2d5b5174eb404415434aeb2cdda",
+        // Main trace with the 29 Nov entry: 61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642.
+        // #9133 adds its foot and raise_crew. Only the 32-byte entry digest differs (entry was 4a6812ff, trace
+        // 8601895f).
+        expected_trace_sha: "7079b414110c92899ee3186e905794b8fe357624962fb5d2109be373d78477c7",
     },
     Entry {
         label: "timber_bent",
