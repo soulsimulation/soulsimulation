@@ -685,7 +685,7 @@ fn e8776_a_corner_a_carrier_covers_is_gone_round_or_the_walk_ends_by_name() {
         s.walker(1, g, start, g, goal);
         let mut crew = vec![(3, at(2_674_000, 163_000)), (4, at(560_000, 0))];
         if closed {
-            crew.extend([(5, at(-100_000, -900_000)), (6, goal)]);
+            crew.extend([(5, at(0, -700_000)), (6, goal)]);
         }
         for &(k, p) in &crew {
             let b = stand(&s.t, id(k), g, p);
