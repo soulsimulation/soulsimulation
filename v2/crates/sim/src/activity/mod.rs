@@ -524,10 +524,10 @@ pub struct Activities {
     /// The member leading each hold that walks hand in hand (0.135 R1), by activity.
     leaders: BTreeMap<Id, Id>,
     /// #5434: the roles whose members are apart from their activity's crew ([`Activities::set_apart`]), and, for each
-    /// live activity that has such a member, how many members it had when this was read and its crew then
-    /// ([`Activities::recrew`]).
+    /// live activity that has such a member, its crew: read again wherever its member list changes
+    /// ([`Activities::crew_again`]), so it is never behind it.
     apart: BTreeSet<Name>,
-    crews: BTreeMap<Id, (usize, Vec<Member>)>,
+    crews: BTreeMap<Id, Vec<Member>>,
     /// Activities started, or another joined after they started (a group's later accept), since [`Activities::turns`]
     /// last ran, and members of placed activities left where they stand ([`Activities::pending_places`]), by
     /// (activity, body): who turns to face its activity's middle (#423). Each is read once.
@@ -695,14 +695,23 @@ impl Activities {
     /// The crew of `activity`, in the order they joined: its members, but those of a role apart from the crew (#5434,
     /// [`Activities::set_apart`]: one who takes a load from another level). The one reading of who is first, second and
     /// beside in an activity that carries, and of how many carry: nobody apart is ever one of them. Every member when
-    /// the activity has none apart, which is every activity of a kind with no such role. Read as of the last
-    /// [`Activities::recrew`]; after a join or a leave not yet read so, every member.
+    /// the activity has none apart, which is every activity of a kind with no such role.
     pub fn members(&self, activity: Id) -> Option<&[Member]> {
         let all = self.everyone(activity)?;
-        match self.crews.get(&activity) {
-            Some((n, crew)) if *n == all.len() => Some(crew),
-            _ => Some(all),
-        }
+        Some(self.crews.get(&activity).map_or(all, Vec::as_slice))
+    }
+
+    /// Reads `activity`'s crew again ([`Activities::members`]): called wherever its member list changes (it is made,
+    /// one joins, one leaves, it is forgotten, a restart reads it).
+    fn crew_again(&mut self, activity: Id) {
+        let crew = match self.live.get(&activity) {
+            Some(l) if !self.apart.is_empty() => crew_of(&l.node.members, &self.apart),
+            _ => None,
+        };
+        match crew {
+            Some(crew) => self.crews.insert(activity, crew),
+            None => self.crews.remove(&activity),
+        };
     }
 
     /// Every member of `activity`, in the order they joined, those apart from its crew too (#5434): who is in it, who
@@ -723,17 +732,16 @@ impl Activities {
         self.apart.contains(role)
     }
 
-    /// Reads each live activity's crew again ([`Activities::members`]), after members joined or left. Costs nothing
-    /// in a world whose entries state no role apart.
-    pub fn recrew(&mut self) {
+    /// Reads every live activity's crew again ([`Activities::members`]): the roles apart changed, or a restart read
+    /// the activities. Costs nothing in a world whose entries state no role apart.
+    fn recrew(&mut self) {
         self.crews.clear();
         if self.apart.is_empty() {
             return;
         }
         for (id, l) in &self.live {
-            let all = &l.node.members;
-            if let Some(crew) = crew_of(all, &self.apart) {
-                self.crews.insert(*id, (all.len(), crew));
+            if let Some(crew) = crew_of(&l.node.members, &self.apart) {
+                self.crews.insert(*id, crew);
             }
         }
     }
@@ -1218,6 +1226,7 @@ impl Activities {
                 under: place,
             },
         );
+        self.crew_again(id);
         Ok(id)
     }
 
@@ -1317,6 +1326,7 @@ impl Activities {
         if let Some(l) = self.live.get_mut(&activity) {
             l.node = node;
         }
+        self.crew_again(activity);
         self.seat_joiner(activity, body, driver);
         Ok(link)
     }
@@ -1938,6 +1948,7 @@ impl Activities {
     /// Forgets `activity`, whose node is gone (0.135 A2: a kept hold removed with its part's set-down).
     pub fn forgotten(&mut self, activity: Id) {
         self.live.remove(&activity);
+        self.crews.remove(&activity);
         self.unreadable.remove(&activity);
         self.unknown.remove(&activity);
         self.member_scopes.remove(&activity);
@@ -2862,6 +2873,7 @@ impl Activities {
             self.member_scopes.remove(&activity);
             self.beats.remove(&activity);
         }
+        self.crew_again(activity);
         self.stalled.remove(&(activity, body));
         self.again.remove(&(activity, body));
         if let Some(p) = self.placing.get_mut(&activity) {
@@ -3267,6 +3279,7 @@ impl Activities {
                 under,
             },
         );
+        self.crew_again(id);
     }
 
     /// The activities of `tree` after a restart, read from their nodes and membership links: each started one takes

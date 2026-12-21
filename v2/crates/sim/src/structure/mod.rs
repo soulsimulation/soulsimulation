@@ -875,7 +875,9 @@ impl Structure {
                 .iter()
                 .filter_map(|m| match m {
                     Value::Array(m) => match m.as_slice() {
-                        [Value::Text(role), _, _, link, _] if self.apart.contains(role.as_str()) => {
+                        [Value::Text(role), _, _, link, _]
+                            if self.apart.contains(role.as_str()) =>
+                        {
                             replica::effects::read_id(link).ok()
                         }
                         _ => None,
@@ -1231,7 +1233,11 @@ impl Structure {
                     // An activity comes to a part (B19: a carry becomes a hold), with its members.
                     b.acts.insert(*node, (pose.frame.node, a.0, a.1));
                     let n = tree.handle(*node).and_then(|h| tree.node(h));
-                    self.apart_of(b, *node, n.as_ref().and_then(|n| n.fields().get(&F_MEMBERS)));
+                    self.apart_of(
+                        b,
+                        *node,
+                        n.as_ref().and_then(|n| n.fields().get(&F_MEMBERS)),
+                    );
                     b.hands_of(*node, n.as_ref().and_then(|n| n.fields().get(&F_GRIPS)));
                     let kept = n.as_ref().and_then(|n| uint(n.fields().get(&F_KEPT)));
                     b.kept.insert(*node, kept.unwrap_or(0));

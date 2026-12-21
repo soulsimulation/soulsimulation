@@ -817,6 +817,11 @@ fn family() -> Family {
 
 /// A hold: two roles, each taking its body's hands.
 fn hold() -> ActivityKind {
+    hold_with(false)
+}
+
+/// [`hold`]; with `stay`, a third role, `test:stay` (#5434: apart from the crew where the structure is told so).
+fn hold_with(stay: bool) -> ActivityKind {
     let role = |r: &str| {
         Value::Map(BTreeMap::from([
             (1, Value::Text(n(r))),
@@ -835,11 +840,14 @@ fn hold() -> ActivityKind {
         (2, Value::Uint(1)),
         (
             3,
-            Value::Array(vec![
-                role("test:footer"),
-                role("test:lifter"),
-                role("test:stay"),
-            ]),
+            Value::Array(match stay {
+                true => vec![
+                    role("test:footer"),
+                    role("test:lifter"),
+                    role("test:stay"),
+                ],
+                false => vec![role("test:footer"), role("test:lifter")],
+            }),
         ),
         (4, Value::Uint(60_000_000)),
         (5, Value::Uint(400_000)),
@@ -927,7 +935,7 @@ fn leave_with(crew: u64, stay: bool) -> Result<(), (String, String, Id)> {
         .expect("added");
     }
     let next = tree.to_state().next;
-    let mut acts = Activities::new(h, rules, next, vec![hold()]);
+    let mut acts = Activities::new(h, rules, next, vec![hold_with(stay)]);
     let mut intents = Minter::new(Scope([0x20; 16]));
     let mut ask = |k: usize, at| Ask {
         soul: souls[k],

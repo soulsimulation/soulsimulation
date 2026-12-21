@@ -7155,8 +7155,11 @@ mod tests {
         }
 
         fn put_at(&mut self, span: i64, feet: [i64; 2], at: Vec3) -> R<Vec<Walk>> {
+            // Held at its carrying height over the middle of its two carriers' levels, as a carry holds it
+            // (`Carry::pose_at`): on a slope neither carrier's hold is far below its feet (#5434).
+            let level = (self.rise[0] + self.rise[1]) / 2;
             let node = (
-                Vec3::new(5_000_000, sim::activity::carry::STAND_LIFT, 0),
+                Vec3::new(5_000_000, level + sim::activity::carry::STAND_LIFT, 0),
                 self.turn,
             );
             let end = [1, -1];
