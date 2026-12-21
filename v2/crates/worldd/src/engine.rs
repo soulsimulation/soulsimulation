@@ -773,6 +773,11 @@ pub struct Engine {
     /// The world's entries by kind ([`Engine::with_loads`]): a seat's slots, which a touch reaches a seated body at.
     /// The world's one shared library (M13, #5512).
     entries: Arc<Json>,
+    /// #8844 review: the same entries behind one handle that every reader of a seated body's place shares
+    /// ([`Engine::slot_points`]). It is set again with them, so the walkers' follower guard and a give read a kind a
+    /// creator re-places at once, and a restart's activities read them as the built ones did. Written and read on the
+    /// clock thread only.
+    seat_entries: Arc<std::sync::RwLock<Arc<Json>>>,
     /// Each lifted carry whose front has walked (`v2/docs/moving-group.md` rule 3): its front, which leads, the
     /// front's latest walk, and the turn that walk takes the crew through, if any. While the carry lasts its other
     /// carriers keep their places from the front, by follow orders `crate::answers` keeps ([`Engine::carry_follows`]).
@@ -1736,7 +1741,9 @@ fn stance_reaches(feet: Vec3, line: &[Vec3], hands: [Vec3; 2]) -> bool {
 
 /// Turns each body of `turn` that stands to face the middle of `members` (#423): `middle` when the world set it (an
 /// activity with places: the node its members stand on and the point there), else the middle of where its members
-/// are in its own frame: itself, each standing on its floor, and each seated at the thing it sits in (on the level).
+/// are in its own frame: itself, each standing on its floor, and each seated where it sits (on the level: its place as
+/// [`sim::setdown::body_on`] has it, the slot's point from the thing or its entry `points`; #8844, never the thing's
+/// origin; one whose place is not known, a thing on its own course or no point anywhere, is left out).
 /// With two members that middle lies the way the other is, so two face each other. Its facing input, set by a driver
 /// of its legs as a walk's end sets it (`Bodies::turn_to`). A seated body keeps its seat's facing; one with no other
 /// member to face, within [`sim::controller::FACE_NEAR`] of the middle, or whose legs something else drives (a walk,
@@ -1747,6 +1754,7 @@ fn face_middle(
     turn: &[Id],
     members: &[Id],
     middle: Option<(Id, Vec3)>,
+    (points, now): (&sim::setdown::Points, Micros),
 ) {
     for &body in turn {
         let Some(m) = c.body(body).filter(|m| m.pose.frame.slot.is_none()) else {
@@ -1765,7 +1773,13 @@ fn face_middle(
                     .filter_map(|&o| {
                         let b = c.body(o)?;
                         if b.pose.frame.slot.is_some() {
-                            replica::select::origin_in(tree, b.pose.frame.node, frame).ok()
+                            let f = b.pose.frame;
+                            if sim::setdown::carried_away(tree, f, now) {
+                                return None;
+                            }
+                            let at = sim::setdown::body_on(tree, f, b.pose.position, points, now)
+                                .ok()?;
+                            replica::select::point_in(tree, f.node, at, frame).ok()
                         } else {
                             (sim::index::place_of(b).0 == node).then_some(b.pose.position)
                         }
@@ -2079,12 +2093,27 @@ impl Engine {
         self
     }
 
+    /// #8844: a slot's point as the world's entries give it whenever it is asked ([`crate::edit_places::point_of`]),
+    /// for a body seated in a place its thing lists no point for: what a give, and the walkers' follower guard, read it
+    /// by. It reads the engine's entries as they are then (`seat_entries`), never a copy of them as they were.
+    pub fn slot_points(&self) -> Arc<sim::setdown::SlotPoints> {
+        let handle = Arc::clone(&self.seat_entries);
+        Arc::new(move |t: &Tree, thing, slot| {
+            let entries = Arc::clone(&handle.read().unwrap_or_else(|e| e.into_inner()));
+            crate::edit_places::point_of(t, &entries, thing, slot)
+        })
+    }
+
     fn update_loads(&mut self, entries: &Arc<Json>, stated: Stated) {
         let rules = [&mut self.rules, &mut self.activities.rules];
         for (rules, filled) in rules.into_iter().zip(self.held_filled.iter_mut()) {
             held_in_hands(&mut rules.kinds, entries, filled);
         }
         self.entries = Arc::clone(entries);
+        // #8844: every reader of a seated body's place reads these entries from now on.
+        *self.seat_entries.write().unwrap_or_else(|e| e.into_inner()) = Arc::clone(entries);
+        // A give reaches a taker seated where the entries put it.
+        self.activities.slot_points = Some(self.slot_points());
         self.held_boxes = crate::assembly::held_box_kinds(entries);
         self.closed = crate::assembly::closed_kinds(entries);
         self.loads = stated.loads;
@@ -2368,6 +2397,7 @@ impl Engine {
             waiting: BTreeMap::new(),
             found: BTreeMap::new(),
             entries: Arc::new(Json::Null),
+            seat_entries: Arc::new(std::sync::RwLock::new(Arc::new(Json::Null))),
             led: BTreeMap::new(),
             broke: BTreeMap::new(),
             broke_said: BTreeMap::new(),
@@ -2529,16 +2559,17 @@ impl Engine {
     /// Members turn to face their activity's middle (#423, [`sim::activity::Activities::turns`]): two who begin a
     /// conversation (or any activity with no places) face each other, a group faces its middle as it begins and as
     /// another joins it, and a member of one with places left where it stands faces the middle its places are round.
-    fn face_middles(&mut self, tree: &Tree, c: &mut Controller) {
+    fn face_middles(&mut self, tree: &Tree, c: &mut Controller, now: Micros) {
+        let points = |thing, slot| crate::edit_places::point_of(tree, &self.entries, thing, slot);
         for t in self.activities.turns() {
-            face_middle(c, tree, &t.bodies, &t.members, t.middle);
+            face_middle(c, tree, &t.bodies, &t.members, t.middle, (&points, now));
         }
     }
 
     /// The roles' moves of the activities just started, aimed by each member at the other (0.134 T1). A refused one
     /// is left out, and the member plays its role without it.
     fn begin_moves(&mut self, tree: &mut Tree, c: &mut Controller, now: Micros) {
-        self.face_middles(tree, c);
+        self.face_middles(tree, c, now);
         let bodies = self.activities.beginning();
         if bodies.is_empty() {
             return;
@@ -2758,6 +2789,8 @@ impl Engine {
         if let Some(e) = &self.joining {
             self.activities.structure = sim::structure::Structure::from_entries(e);
         }
+        // #8844 review: the restored activities give to a seated taker as the built ones did.
+        self.activities.slot_points = Some(self.slot_points());
         self.steered = crate::carrier::restore(live, slots)?;
         // 0.135 C3: a carry is not stored, so a load still riding its carry is set down at the first tick.
         for a in self.activities.ids() {
@@ -3623,7 +3656,11 @@ impl Engine {
                     // #5612: what a put's step of its own carrier just clear of its part is judged against, read only
                     // when one is tried: how another body is, and the fixed geometry with every part seated on it.
                     let seated = std::cell::OnceCell::new();
+                    let entries = self.entries.clone();
                     let around = crate::assembly::Around {
+                        points: &|t, thing, slot| {
+                            crate::edit_places::point_of(t, &entries, thing, slot)
+                        },
                         level: &|w| level_pass(bodies, town, ground, w),
                         body: &|b| {
                             let lies = bodies.input(b)?.stance == sim::controller::Stance::Lie;
@@ -3879,7 +3916,13 @@ impl Engine {
                                             let seated = std::cell::OnceCell::new();
                                             let loads = &self.loads;
                                             let bodies = &*c;
+                                            let entries = self.entries.clone();
                                             let around = crate::assembly::Around {
+                                                points: &|t, thing, slot| {
+                                                    crate::edit_places::point_of(
+                                                        t, &entries, thing, slot,
+                                                    )
+                                                },
                                                 level: &|w| level_pass(bodies, town, ground, w),
                                                 body: &|b| {
                                                     let lies = bodies.input(b)?.stance
@@ -9579,7 +9622,7 @@ impl Engine {
             self.activities.left_off(a, b);
         }
         // #423: one left where it stands turns to its activity's middle now.
-        self.face_middles(live, c);
+        self.face_middles(live, c, now);
         if taken.placed.is_empty() && taken.off.is_empty() {
             return;
         }
@@ -12013,6 +12056,78 @@ mod body_in_the_way {
         let e = e.with_loads(&Arc::new(entries));
         assert!(e.asm.is_none(), "no assembly");
         assert_eq!(e.closed, BTreeSet::from(["test:crate".to_owned()]));
+    }
+
+    /// #8844 review: the place a stage gives a body in its spot is read from the engine's entries as they are when it is
+    /// asked. A creator re-places the kind (the spot 1 m further along): the handle the walkers' follower guard was given
+    /// at the start reads the new place, with no restart. And a restart's activities, which a give reads the seated
+    /// taker's place by, read it too (before, a restart left them none, so every give to such a taker was refused).
+    #[test]
+    fn i8844_a_seated_bodys_place_is_read_from_the_entries_as_they_are_now() {
+        use replica::rules::json::{Value as J, parse};
+        let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
+        let rules = Rules {
+            kinds: BTreeMap::new(),
+            souls: BTreeSet::new(),
+            audiences: BTreeMap::new(),
+            plain: Default::default(),
+            lends: Default::default(),
+        };
+        let mut f = parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
+        let J::Obj(top) = &mut f else { panic!("facts") };
+        for (key, value) in top.iter_mut() {
+            match (key.as_str(), value) {
+                ("kinds", J::Arr(a)) => a.push(
+                    parse(&format!(
+                        r#"{{"ref":"core-stage@1","hash":"{:064x}","name":"core:stage","form":"point","layer":"solid","door":false,"mesh":false,"slots":2}}"#,
+                        0x8844
+                    ))
+                    .unwrap(),
+                ),
+                ("things", J::Arr(a)) => a.push(
+                    parse(r#"{"id":"stage","def":"core-stage@1","ref":"core-stage@1","parent":null,"pose":[0,0,-6000,0],"world":[0,0,-6000,0],"scale_ppm":1000000,"name":"stage"}"#)
+                        .unwrap(),
+                ),
+                _ => {}
+            }
+        }
+        let im = import_eden::load(&f.to_json()).expect("the world loads");
+        let (tree, stage) = (im.tree, im.nodes["stage"]);
+        let entry = |x: i64| {
+            parse(&format!(
+                r#"{{"eden:stage": {{"format": "souls-entry/1", "kind": "eden:stage", "owner": "thing",
+                    "points": {{"steps": {{"role": "stand", "at_mm": [0, 0, 3300], "yaw_mdeg": 180000}}}},
+                    "slots": {{"spot_1": {{"admits": "body", "most": 1, "at_mm": [{x}, 940, 1800], "stand": "steps"}}}}}}}}"#
+            ))
+            .unwrap()
+        };
+        let mut e = Engine::new(
+            Header::read(&fixture).unwrap(),
+            rules,
+            Vec::new(),
+            Scope([8; 16]),
+        )
+        .with_loads(&Arc::new(entry(-3_150)));
+        let guard = e.slot_points();
+        let at = |points: &sim::setdown::SlotPoints| points(&tree, stage, 1).map(|g| g.at.x);
+        assert_eq!(at(&*guard), Some(-3_150_000), "where the entry puts it");
+        // Re-placed, as a creator's definition does: the guard's handle reads the new place at once.
+        let moved = Arc::new(entry(-2_150));
+        e.update_loads(&moved, Stated::for_tree(&moved, &tree));
+        assert_eq!(
+            at(&*guard),
+            Some(-2_150_000),
+            "the new place, with no restart"
+        );
+        // Restarted: the activities a give reads still have it.
+        e.restore(&tree, &mut Controller::new(), &mut Slots::new())
+            .expect("restored");
+        let give = e
+            .activities
+            .slot_points
+            .clone()
+            .expect("a restart's activities read the entries");
+        assert_eq!(at(&*give), Some(-2_150_000), "a give after a restart");
     }
 
     /// #8998: the points aside a held crew is told are only those whose carriers' way passes clear of every other body:

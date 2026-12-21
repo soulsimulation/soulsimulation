@@ -12422,6 +12422,9 @@ pub fn start<S: Storage + 'static>(
                 match made {
                     Ok(mut b) => {
                         b.closed = Arc::clone(&c.closed);
+                        // #8844: a body seated in a place its thing lists no point for is where the engine's entries
+                        // put it, as they are at each tick: a kind a creator re-places is read at once.
+                        b.runner.slot_points = c.engine.as_ref().map(Engine::slot_points);
                         let at = body_start;
                         b.begin(at);
                         // A free-running clock waits at most a tenth of a tick for each planner batch (K18b); a
@@ -18643,6 +18646,7 @@ mod commit_verdict_tests {
             at: who[0].pose.position,
             thing: None,
             slot: None,
+            place_unknown: false,
         }];
         assert!(
             !set_down_on_the_clock(&in_the_way),

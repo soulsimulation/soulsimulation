@@ -1112,6 +1112,10 @@ pub struct Given {
 /// 13), which a thing whose slots hold only bodies may not (#8827), and for where one gets off.
 pub type Points<'a> = dyn Fn(Id, u64) -> Option<Given> + 'a;
 
+/// #8844: [`Points`] for any tree, as the world's entries give them (worldd's `edit_places::point_of`), held by what
+/// outlives one tree: the walkers' host reads a seated body's place by it ([`body_on`]).
+pub type SlotPoints = dyn Fn(&Tree, Id, u64) -> Option<Given> + Send + Sync;
+
 /// The course of `frame`'s own slot, for a seat that moves about its thing (a carousel's, N14); None for any other.
 pub fn slot_course(tree: &Tree, frame: Frame) -> Option<Value> {
     let n = tree.node(tree.handle(frame.node)?)?;
