@@ -4092,6 +4092,8 @@ mod arrival_point;
 mod asked_places;
 #[path = "edit_served/body_family.rs"]
 mod body_family;
+#[path = "edit_served/closed_followed.rs"]
+mod closed_followed;
 #[path = "edit_served/closed_public.rs"]
 mod closed_public;
 #[path = "edit_served/creator_timed.rs"]
@@ -4161,6 +4163,8 @@ mod member_shade;
 mod member_steps;
 #[path = "edit_served/member_unloaded.rs"]
 mod member_unloaded;
+#[path = "edit_served/member_variants.rs"]
+mod member_variants;
 #[path = "edit_served/member_wait.rs"]
 mod member_wait;
 #[path = "edit_served/put_off_surface.rs"]
@@ -10262,9 +10266,18 @@ fn a_frame_carried_from_the_pile_is_turned_set_down_at_its_slot_and_raised_into_
     }
     println!("turned {} degrees: {got:?}", (turn.to_degrees()).round());
     assert_eq!(got.kind, 1, "the turn: {got:?}");
-    std::thread::sleep(Duration::from_secs(5));
-    let (_, rot) = pose_of(frame);
-    let len = rot.rotate(Vec3::new(0, M, 0)).unwrap();
+    // Until the turn has ended (its length outward, and at rest there), however slowly the world runs here.
+    let from = std::time::Instant::now();
+    let mut last = None;
+    let len = loop {
+        std::thread::sleep(Duration::from_millis(250));
+        let (_, rot) = pose_of(frame);
+        let len = rot.rotate(Vec3::new(0, M, 0)).unwrap();
+        if (len.z < -990_000 && last == Some(len)) || from.elapsed() > Duration::from_secs(20) {
+            break len;
+        }
+        last = Some(len);
+    };
     let (n1, _) = pose_of(crew);
     println!("turned: its length {len:?}, the crew's node from {n0:?} to {n1:?}");
     assert!(len.z < -990_000, "its length outward, along -z: {len:?}");
