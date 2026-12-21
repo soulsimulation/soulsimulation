@@ -296,7 +296,10 @@ async fn i8784_a_crew_offered_on_the_hall_floor_lifts_walks_and_sets_down_there(
     let Err((name, words, _)) = put else {
         panic!("a put its carriers do not reach is refused");
     };
-    assert!(name.contains("reach"), "{name}: {words}");
+    // By this name only: the carriers' own reach of their grips (with no carrier counted as holding, as it was, the put
+    // is refused by another check, or not at all).
+    assert_eq!(name, "part.grip-out-of-reach", "{words}");
+    assert!(words.contains("from its grip"), "{words}");
     b.act("carry:set-down", again, BTreeMap::new())
         .await
         .expect("set down");
