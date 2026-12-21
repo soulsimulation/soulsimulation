@@ -2564,13 +2564,6 @@ pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(V
             let k = |v: i64| (side * i128::from(v) * i128::from(d) / l) as i64;
             let p = Vec3::new(to.0.x + k(u.x), y, to.0.z + k(u.z));
             let via = (Vec3::new(p.x, to.0.y, p.z), to.1);
-            // TEMPORARY (#9202): what stops each place, twice a run.
-            static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-            if SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 400 {
-                let legs = [(feed.clear)(t, (p, to.1), via), (feed.clear)(t, via, to)]
-                    .map(|r| r.err().map(|r| r.detail));
-                eprintln!("worldd: TEMP feed place {side} d={d} at {p:?} to {to:?}: {legs:?}");
-            }
             if (feed.clear)(t, (p, to.1), via).is_ok() && (feed.clear)(t, via, to).is_ok() {
                 // The node's +x runs from the crew's back to its front: on the + side the back is toward the slot.
                 return Some((p, side < 0));

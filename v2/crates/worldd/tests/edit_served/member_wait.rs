@@ -1512,8 +1512,8 @@ fn building(
 
 /// #9202, on a build that is no rack: a rail lies 4 m from its place with a row of posts between, too close for the
 /// rail and wide enough for its carriers, so each time it is taken up the world soon sets it down. From the second
-/// time on the build says why within ten seconds, naming a post, and goes on with its other rail. Once the posts are
-/// gone it is finished with the joins it had.
+/// time on the build says why within ten seconds, naming a post, with its other rail in. Once the posts are gone it is
+/// finished with the joins it had.
 #[test]
 fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
     let file = "carpentry/shade_site.json";
@@ -1580,7 +1580,6 @@ fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
     let posts = posts.into_inner();
     assert_eq!(posts.len(), 13, "SETUP: the row stands");
     let (w, parent) = (&b.w, b.parent);
-    let rail = number(slots, "rail_l");
     let filled = |k: u64| in_slot(served_copy(w).0.tree(), b.site, k).is_some();
     let all = 1..=slots.len() as u64;
     // Each time the world itself set a part down on its way.
@@ -1623,14 +1622,13 @@ fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
     );
     assert_eq!(why.tested, Some(0), "{why:?}");
     assert!(why.thing.is_some_and(|t| posts.contains(&t)), "{why:?}");
+    // Either rail fits either place: the one within the posts goes in, and its place is not the one named.
     until("the other places that can be filled are", 300, &|| {
-        all.clone()
-            .filter(|k| *k != rail)
-            .filter(|k| filled(*k))
-            .count()
-            == slots.len() - 2
+        all.clone().filter(|k| filled(*k)).count() == slots.len() - 2
     });
-    assert!(!filled(rail), "SETUP: no way in past the posts");
+    let short: Vec<u64> = all.clone().filter(|k| !filled(*k)).collect();
+    let named = format!("place {} is passed over until ", short[0]);
+    assert!(why.words.starts_with(&named), "{short:?} for {why:?}");
     let gone: Vec<Op> = posts
         .iter()
         .map(|p| Op::Remove {

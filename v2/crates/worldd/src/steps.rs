@@ -1240,6 +1240,13 @@ impl Engine {
             let off = self.stations_off.get(&activity)?;
             off.iter().find(|s| s.said == r)?.kept.tested()
         });
+        // One of its crews stands and has said this itself (#9202).
+        let tested = tested.or_else(|| {
+            let mut waits = self.build_waits.iter();
+            let (_, wait) = waits
+                .find(|(a, w)| member_parent(tree, **a) == Some(activity) && w.said().0 == r)?;
+            wait.said().1
+        });
         BuildWait::Refused(r, tested)
     }
 
@@ -4100,23 +4107,26 @@ impl Engine {
             (at, face)
         };
         match self.build_waits.get(&crew) {
-            // #9185: tried again once what stood in the way has moved, and a minute on while it has not.
-            Some(BuildWait::Off {
-                join,
-                node,
-                at,
-                kept,
-                ..
-            }) if (*join, *node, *at) == (m.intent, ground, point)
+            // #9185: tried again once what stood in the way has moved, and a minute on while it has not. Until then the
+            // build says why its crew stands (#9202): the crew's own node alone said it, and the build nothing.
+            Some(
+                wait @ BuildWait::Off {
+                    join,
+                    node,
+                    at,
+                    kept,
+                    ..
+                },
+            ) if (*join, *node, *at) == (m.intent, ground, point)
                 && !(kept.changed(
                     || leads_to(b, m.body, ground, point),
                     |id| stands_at(tree, &self.entries, &b.runner.controller, id, now),
                 ) || kept.due(now)) =>
             {
-                return Ok(None);
+                return Err(wait.said().0);
             }
-            Some(BuildWait::Held(join, at, _)) if (*join, *at) == (m.intent, point) => {
-                return Ok(None);
+            Some(wait @ BuildWait::Held(join, at, _)) if (*join, *at) == (m.intent, point) => {
+                return Err(wait.said().0);
             }
             _ => {}
         }

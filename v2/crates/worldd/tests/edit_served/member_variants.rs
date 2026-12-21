@@ -551,7 +551,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut crews: BTreeMap<Id, String> = BTreeMap::new();
     let mut busy = true;
     let began = Instant::now();
-    while !(placed.len() == n && !busy) {
+    while placed.len() != n || busy {
         let mut tail = Vec::new();
         log.read_to_end(&mut tail).unwrap();
         let chunk = sim::log::recover_from(&base, &tail, cursor)
@@ -591,11 +591,11 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                         feet[k] = p.position;
                         moved = true;
                         // The one who proposes and a bystander do none of the work.
-                        if k < 4 || (k == 5 && leaver.is_some()) {
-                            if flat(feet[k], anchors[k]) >= 100_000 {
-                                anchors[k] = feet[k];
-                                got_on = tick;
-                            }
+                        if (k < 4 || (k == 5 && leaver.is_some()))
+                            && flat(feet[k], anchors[k]) >= 100_000
+                        {
+                            anchors[k] = feet[k];
+                            got_on = tick;
                         }
                     }
                 }
@@ -677,26 +677,6 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             };
             if now != reason {
                 eprintln!("{name}: tick {} waits {now:?}", tick - row.from);
-                // Who holds a part that stands in the plan at that moment: a holder's crew hangs on its part.
-                let t = copy.tree();
-                for (id, n) in &t.to_state().nodes {
-                    let on = n.parent.filter(|p| {
-                        let part = t.handle(*p).and_then(|h| t.node(h));
-                        part.is_some_and(|p| p.parent() == Some(site))
-                    });
-                    if let (Some(part), Some(h)) = (on, worldd::engine::holds_on(t, *id)) {
-                        let who: Vec<_> = h
-                            .holds
-                            .iter()
-                            .map(|h| bodies.iter().position(|b| *b == h.body))
-                            .collect();
-                        eprintln!(
-                            "{name}: tick {} {part:?} held by {who:?}, {}",
-                            tick - row.from,
-                            h.phase
-                        );
-                    }
-                }
                 got_on = tick;
                 said_since = (!now.is_empty()).then_some(tick);
                 reason = now;
