@@ -1024,7 +1024,7 @@ fn i9251_a_walk_to_a_full_place_beyond_the_stair_ends() {
         s.walker(1, f0, v(-6_000_000, 2_000_000), f1, goal);
         assert!(s.refused.is_empty(), "planned: {:?}", s.refused);
         let (ends, last) = run(&mut s, true);
-        let b = body_of(&s, id(1)).clone();
+        let b = *body_of(&s, id(1));
         let p = b.pose.position;
         let shuts = s.t.view().in_passage(sim::walk::node_of(&b), p);
         println!(
