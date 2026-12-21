@@ -393,7 +393,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     };
     if v.stock == Stock::Off {
         for (k, r) in rows.iter_mut().enumerate() {
-            let (dx, dz) = [(300, 0), (0, 300), (-300, 0), (0, -300)][k % 4];
+            let (dx, dz) = [(300, 0), (0, 300), (-300, 0), (0, -300)][(k + std::env::var("OFF_SHIFT").map_or(0, |v| v.parse::<usize>().unwrap())) % 4];
             (r.1, r.2) = (r.1 + dx, r.2 + dz);
         }
     }
