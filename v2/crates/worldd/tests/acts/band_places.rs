@@ -1,0 +1,96 @@
+//! #8139: content's band (`table_leave.rs`) on a served world (lockstep, 50 ms a tick): its two standing players are
+//! each given a place of their own, and a player away from its place, or never given one, is a player still.
+//! `cargo test -p worldd --test acts band_places -- --nocapture`.
+use super::act_while_walked::{args, linked};
+use super::table_leave::{Game, band, band_at, member, seated, table_at, wheel_seat};
+use super::*;
+
+/// The band's place `body` stands in, by its slot's number.
+fn place_of(r: &Replica, body: Id) -> Option<u64> {
+    let t = r.tree();
+    let n = t.handle(body).and_then(|h| t.node(h)).expect("the body");
+    (n.parent() == Some(band())).then(|| n.slot()).flatten()
+}
+
+fn on(k: usize, verb: &'static str) -> (usize, &'static str, Option<Id>, BTreeMap<u64, Value>) {
+    (k, verb, Some(band()), BTreeMap::new())
+}
+
+/// Two walk up from the same side and join as players in one tick: each has a place of its own, and a third is refused.
+#[test]
+fn i8139_two_players_from_one_door_stand_at_two_places() {
+    let b = band_at();
+    let from = |x: i64| Vec3::new(b.x + x, 0, b.z + 6_000_000);
+    let mut g = Game::band(vec![from(0), from(1_000_000), from(2_000_000)]);
+    let a = g.all(
+        vec![on(0, "test:join_player"), on(1, "test:join_player")],
+        400,
+    );
+    assert!(a.iter().all(Result::is_ok), "both join: {a:?}");
+    let r = g.now();
+    let mut places = [place_of(&r, member(0)), place_of(&r, member(1))];
+    places.sort();
+    println!("#8139 two players: {places:?}");
+    assert_eq!(places, [Some(1), Some(2)], "each in a place of its own");
+    let a = g.all(vec![on(2, "test:join_player")], 400);
+    println!("#8139 a third: {a:?}");
+    assert!(a[0].is_err(), "no third place to stand");
+    assert_eq!(linked(&g.now(), band(), ":player", 3), 2);
+    g.world.stop();
+}
+
+/// One joins as a player, stands at its place, then sits at another thing near (a piano's part is played by the card
+/// table's seat, 6 m off); one sits there first and joins from its seat. Both are players in the first tune and in the
+/// next. Each leaves the band and keeps its seat.
+#[test]
+fn i8139_a_player_who_sits_down_at_an_instrument_is_a_player_in_the_next_tune() {
+    let (b, t) = (band_at(), table_at());
+    let mut g = Game::band(vec![
+        Vec3::new(b.x, 0, b.z - 3_000_000),
+        Vec3::new(b.x + 1_000_000, 0, b.z + 4_000_000),
+        Vec3::new(t.x + 2_500_000, 0, t.z),
+    ]);
+    let ok = |g: &mut Game, sent, ticks| {
+        let a = g.all(vec![sent], ticks);
+        assert!(a[0].is_ok(), "{a:?}");
+    };
+    ok(&mut g, on(0, "test:join_leader"), 200);
+    ok(&mut g, on(1, "test:join_player"), 300);
+    assert!(place_of(&g.now(), member(1)).is_some(), "at its place");
+    g.ok(2, "test:sit_in", 200);
+    let seat = wheel_seat(&g.now(), member(2));
+    ok(&mut g, on(2, "test:join_seated_player"), 100);
+    assert_eq!(
+        wheel_seat(&g.now(), member(2)),
+        seat,
+        "joined from its seat"
+    );
+    let tune = |g: &mut Game, name: &str| {
+        let call = (0, "test:call_tune", Some(band()), args(&[("tune", name)]));
+        ok(g, call, 20);
+        ok(g, on(0, "test:count_in"), 40);
+        let r = g.now();
+        assert_eq!(linked(&r, band(), ":player", 3), 1, "{name}: a player");
+        assert_eq!(
+            linked(&r, band(), ":seated_player", 3),
+            1,
+            "{name}: a seated player"
+        );
+    };
+    tune(&mut g, "waltz");
+    // It leaves its place for the seat while the tune plays.
+    g.ok(1, "test:sit_in", 300);
+    assert!(seated(&g.now(), member(1)), "seated at the other thing");
+    ok(&mut g, on(0, "test:end_tune"), 20);
+    tune(&mut g, "low_tide");
+    assert!(seated(&g.now(), member(1)) && seated(&g.now(), member(2)));
+    ok(&mut g, on(1, "test:leave_player"), 40);
+    ok(&mut g, on(2, "test:leave_seated_player"), 40);
+    let r = g.now();
+    assert_eq!(linked(&r, band(), "player", 3), 0, "neither plays on");
+    assert!(
+        seated(&r, member(1)) && seated(&r, member(2)),
+        "each keeps its seat"
+    );
+    g.world.stop();
+}

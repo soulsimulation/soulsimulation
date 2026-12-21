@@ -65,6 +65,13 @@ pub(super) fn seated(r: &Replica, body: Id) -> bool {
         == Some(wheel())
 }
 
+/// The table's seat `body` sits in, by its slot's number.
+pub(super) fn wheel_seat(r: &Replica, body: Id) -> Option<u64> {
+    let t = r.tree();
+    let n = t.handle(body).and_then(|h| t.node(h)).expect("the body");
+    (n.parent() == Some(wheel())).then(|| n.slot()).flatten()
+}
+
 /// Who holds the table's link `ty`, of the first three players.
 pub(super) fn holders(r: &Replica, ty: &str) -> Vec<usize> {
     (0..3)
@@ -99,8 +106,8 @@ enum More {
     Band,
 }
 
-/// #9214: content's band (`content/kinds/music/band.json`, read as written, as `test:circle`), its leader's place slot 1;
-/// the table's seats are its listeners'. It stands off the table's middle, so no two seats are as near it.
+/// #9214: content's band (`content/kinds/music/band.json`, read as written, as `test:circle`), its players' two
+/// places slots 1 and 2, its leader's slot 3; the table's seats are its listeners'. It stands off the table's middle, so no two seats are as near it.
 pub(super) fn band() -> Id {
     id(770)
 }
@@ -297,19 +304,25 @@ fn opened(
         }
         if more == More::Band {
             let at = band_at();
-            b.add_place(sim::slots::PlaceAt {
-                thing: band(),
-                place: replica::moves::Place {
-                    slot: 1,
-                    height: 0,
-                    stand: [0, 0],
-                },
-                point: Vec3::new(at.x, 0, at.z - 500_000),
-                facing: Quat::IDENTITY,
-                floor: ground,
-                more: Vec::new(),
-                turns: Vec::new(),
-            })?;
+            for (slot, dx, dz) in [
+                (1, -150_000, 750_000),
+                (2, -600_000, -1_500_000),
+                (3, 0, -500_000),
+            ] {
+                b.add_place(sim::slots::PlaceAt {
+                    thing: band(),
+                    place: replica::moves::Place {
+                        slot,
+                        height: 0,
+                        stand: [0, 0],
+                    },
+                    point: Vec3::new(at.x + dx, 0, at.z + dz),
+                    facing: Quat::IDENTITY,
+                    floor: ground,
+                    more: Vec::new(),
+                    turns: Vec::new(),
+                })?;
+            }
         }
         // The sofa's two places, 4 m south of the table, for a bare sit (#8853).
         for p in sofa_places(ground) {
