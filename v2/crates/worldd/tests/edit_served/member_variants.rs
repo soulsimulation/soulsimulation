@@ -954,6 +954,13 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 .map(|k| flat(feet[k], feet[5]))
                 .fold(nearest, i64::min);
         }
+        for (c, crew) in &carriers {
+            if t.handle(*c).is_some() {
+                let m = |p: Vec3| ((p.x / 1000 - x), (p.z / 1000 - z));
+                let at: Vec<_> = crew.iter().filter_map(|b| bodies.iter().position(|x| x == b)).map(|k| (k, m(feet[k]))).collect();
+                println!("PROBE {name}: {} {} {:?} {at:?} other {:?} waits {reason:?}", now - row.from, crews.get(c).map_or("", String::as_str), phases.get(c), m(feet[5]));
+            }
+        }
         if let Some((part, (dx, dz))) = walks_in
             && let Some((crew, _)) = phases
                 .iter()
