@@ -10,7 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: ten, ref: 4c544a5c93391aa66654493cbdd230434c4425b1, what: ten }
+          - { name: feeds-quick, ref: f4aac16fdba9b94d2ef79ecb58ab28057a85f5f9, what: feeds }
+          - { name: feeds-served, ref: f4aac16fdba9b94d2ef79ecb58ab28057a85f5f9, what: served }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -67,3 +68,14 @@ jobs:
         working-directory: v2
         run: |
           timeout 2400 cargo test --release -p worldd --locked --test edit_served -- --ignored ten_crews_that --nocapture 2>&1 | grep -A5 "^error\|^ten-\|^alone\|^among\|panicked\|^test " | cut -c1-1500 || true
+      - if: matrix.what == 'feeds'
+        working-directory: v2
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --all --check
+          cargo clippy -p worldd --all-targets --locked -- -D warnings
+          cargo test -p worldd --locked --lib --bins 2>&1 | grep "^test result\|FAILED\|panicked"
+      - if: matrix.what == 'served'
+        working-directory: v2
+        run: |
+          cargo test -p worldd --locked --test edit_served -- member_bay:: feed fed out_ teardown member_shade:: explicit_put 2>&1 | grep "^test \|panicked\|^error"
