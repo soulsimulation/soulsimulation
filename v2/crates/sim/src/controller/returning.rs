@@ -70,17 +70,6 @@ impl Slot {
         }
     }
 
-    /// Sends a crossing held partway back the way it came (#9112). Whether it now goes back.
-    pub(super) fn turn_back(&mut self) -> bool {
-        let Some(trip) = self.trip.as_mut().filter(|t| !t.returning) else {
-            return false;
-        };
-        trip.guarded = true;
-        self.return_along_link();
-        self.beside = 0;
-        true
-    }
-
     fn return_along_link(&mut self) {
         let (Some(trip), Some(track)) = (&mut self.trip, &mut self.track) else {
             return;
@@ -186,10 +175,6 @@ impl Controller {
             let stood = [a.moved; 2];
             for other in self.ids().filter(|&who| who != id) {
                 let Some(b) = self.get(other) else { continue };
-                // One that stays by its own order was passed on the way out, and is on the way back: it shuts no link.
-                if a.returning() && self.staying.contains(&other) {
-                    continue;
-                }
                 if let Some(&step) = paths.get(&other)
                     && b.glide.is_none()
                     && step[0].pose != step[1].pose

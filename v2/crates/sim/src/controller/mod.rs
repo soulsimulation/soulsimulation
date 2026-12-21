@@ -1547,7 +1547,6 @@ impl Controller {
     /// within [`LANDING_ROOM`] of the point it began at, it is carried back along its line the other way, to the node
     /// it began on, held at that end as the carry was, for at most [`HOLD_MAX`] (a carry back, true). Else its hold
     /// runs out now: it lands on its track's end at the next step and is stepped out of any body's room (false).
-    /// One held partway by a body beside its line goes back the way it came (true, #9112): never on past that body.
     /// Never set down mid-link; never moved but by the carry. `crossing-not-under-way` when not carried.
     pub fn set_down(&mut self, body: Id) -> R<bool> {
         let free = |node: Id, at: Vec3| {
@@ -1557,11 +1556,6 @@ impl Controller {
                 .iter()
                 .any(|&(o, _)| o != body)
         };
-        if let Some(s) = self.bodies.get_mut(&body).filter(|s| s.beside > 0)
-            && s.turn_back()
-        {
-            return Ok(true);
-        }
         let back = self.get(body).and_then(|s| s.back.clone());
         let back = back.filter(|(node, line)| line.last().is_some_and(|&p| free(*node, p)));
         let s = self.slot(body)?;
@@ -1863,10 +1857,10 @@ impl Controller {
     /// Whether a body, not carried, is beside the line of the crossing under way of `body` (#9112): level with it, within
     /// [`LANDING_ROOM`] of where its next step ends, on the floor its line is drawn in or the one it lands on. None when
     /// there is none; else whether the step waits, as it would bring the crossing nearer. A crossing is carried, so no
-    /// walk's guard keeps that room for it. One held [`SQUEEZE_AFTER`] ticks passes as near as a shoulder turn does
-    /// ([`SQUEEZE`]). One that stays by its own order is never waited for: nobody moves it, and it shuts no link. Its last
-    /// step is the landing's to judge, and so, for a crossing with other spots along its link's end to land on, is a body
-    /// within that room of its line's end.
+    /// walk's guard keeps that room for it. It waits [`BESIDE_WAIT`] at most, then goes on as its line lies: a body nobody
+    /// can move aside shuts no link, and none is left on one. One that stays by its own order is not waited for at all. Its
+    /// last step is the landing's to judge, and so, for a crossing with other spots along its link's end to land on, is a
+    /// body within that room of its line's end.
     fn beside_line(
         &self,
         body: Id,
@@ -1882,11 +1876,6 @@ impl Controller {
         if t.line.is_empty() {
             return None;
         }
-        let room = if s.beside >= SQUEEZE_AFTER {
-            SQUEEZE
-        } else {
-            LANDING_ROOM
-        };
         let here = crate::walk::node_of(&s.moved);
         let on_to = *t.line.first()?;
         let mut on = vec![(here, now.position, next, on_to, end)];
@@ -1915,7 +1904,7 @@ impl Controller {
                     continue;
                 }
                 let was = i128::from(a.x - q.x).pow(2) + i128::from(a.z - q.z).pow(2);
-                let nearer = d < room && i128::from(d).pow(2) < was;
+                let nearer = s.beside < BESIDE_WAIT && i128::from(d).pow(2) < was;
                 waits = Some(waits.unwrap_or(false) || nearer);
             }
         }
@@ -2282,7 +2271,7 @@ impl Controller {
         // whatever its order, it lands on its track's end and is stepped out of any body's room (`landed_by_bound`).
         // Before any of that, a crossing waits where it is on its line while the next of it would bring it into the
         // room of a body beside the line, on the floor it leaves or the one it goes to (#9112). That body is asked to
-        // step aside as one at a landing is; after HOLD_MAX ticks held the crossing goes back the way it came.
+        // step aside as one at a landing is; after BESIDE_WAIT ticks held the crossing goes on.
         let mut hold: BTreeSet<Id> = BTreeSet::new();
         let beside: BTreeMap<Id, bool> = {
             let places = returning::Places::new(tree, self.slot_points.as_deref(), at);
@@ -2400,7 +2389,7 @@ impl Controller {
             }
         }
         for (id, s) in self.bodies.iter_mut() {
-            // It counts on while a body is still beside the line, so one squeezing by is not held again each step.
+            // It counts on while a body is still beside the line, so one going by after its wait is not held again each step.
             let waits = beside.get(id).copied();
             s.beside = waits.map_or(0, |w| s.beside + u32::from(w));
             s.held = waits == Some(true) || s.along.is_some() && hold.contains(id);
@@ -2413,12 +2402,11 @@ impl Controller {
                 s.back = None;
             }
         }
-        for (id, _) in beside.into_iter().filter(|&(_, waits)| waits) {
-            hold.insert(id);
-            if let Some(s) = self.bodies.get_mut(&id).filter(|s| s.beside >= HOLD_MAX) {
-                s.turn_back();
-            }
-        }
+        hold.extend(
+            beside
+                .into_iter()
+                .filter_map(|(id, waits)| waits.then_some(id)),
+        );
         let hold = &hold;
         // One body's step of this tick, into what it gives: the same for a crew's copy and for every other body.
         let step_body = |id: Id, s: &mut Slot, o: &mut Gave| {
@@ -2642,11 +2630,9 @@ pub const LANDING_ROOM: i64 = 315_000;
 /// How near in height to the line a body stands for a crossing to meet it beside that line, µm (#9112): more than a
 /// step, less than one standing under a flight is below it.
 const LEVEL: i64 = 300_000;
-/// How long a crossing held by a body beside its line keeps [`LANDING_ROOM`] from it, ticks (#9112): the ladder's
-/// shoulder turn (9 s), by when it has asked that body to step aside.
-const SQUEEZE_AFTER: u32 = 180;
-/// What it keeps from then on, µm: one radius and slack, as the shoulder turn does past a still body.
-const SQUEEZE: i64 = skills::route::ROOM + skills::route::SLACK;
+/// The most ticks a crossing waits for a body beside its line (#9112): the ladder's shoulder turn (9 s), by when it has
+/// asked that body to step aside.
+const BESIDE_WAIT: u32 = 180;
 /// The most ticks a carry waits at its track's end for a body standing where it lands (2 s at 20 ticks a second).
 pub const LANDING_WAIT: u32 = 40;
 /// The most ticks a carry taken in turns is held at its track's end (#6263), whatever its order: 16 s at 20 ticks a
@@ -3756,40 +3742,28 @@ mod class_tests {
         }
     }
 
-    /// One nobody moves aside never shuts the link: held as long as the ladder's shoulder turn, the crossing passes as
-    /// near as that turn does. Where even that has no room it goes back where it began, never on past the body.
+    /// One nobody moves aside never shuts the link, however near the line it stands: the crossing waits as long as the
+    /// ladder's shoulder turn, then goes on as its line lies. It is never sent back, so nobody at its start holds it.
     #[test]
-    fn i9112_a_crossing_held_by_a_body_that_stays_squeezes_by_or_goes_back() {
-        let (id, other, mut c, floors) = crossing_beside(Size::Standard, 250_000);
-        let (p, least) = cross_ticks((id, other), &mut c, &floors, (0, 300));
-        assert!(least >= SQUEEZE, "{least} µm");
-        assert_eq!(p.z, 3_000_000, "across");
-
-        let (id, other, mut c, floors) = crossing_beside(Size::Standard, 50_000);
-        let (p, least) = cross_ticks((id, other), &mut c, &floors, (0, 300));
-        assert!(least >= SQUEEZE && p.z < 1_500_000, "{least} µm, {p:?}");
-        assert!(c.held(id));
-        assert_eq!(c.set_down(id), Ok(true), "carried back");
-        let (p, least) = cross_ticks((id, other), &mut c, &floors, (300, 60));
-        assert!(least >= SQUEEZE, "{least} µm");
-        assert_eq!(p, Vec3::ZERO, "back where it began");
-        assert!(!c.carried(id));
+    fn i9112_a_crossing_goes_on_after_its_wait_past_a_body_nobody_moves() {
+        for off in [50_000, 250_000] {
+            let (id, other, mut c, floors) = crossing_beside(Size::Standard, off);
+            let wait = i64::from(BESIDE_WAIT);
+            let (p, least) = cross_ticks((id, other), &mut c, &floors, (0, wait));
+            assert!(least >= LANDING_ROOM && c.held(id), "{off}: {least} µm");
+            assert!(p.z < 1_500_000, "{off}: {p:?}");
+            let (p, _) = cross_ticks((id, other), &mut c, &floors, (wait, 80));
+            assert_eq!((p.z, c.carried(id)), (3_000_000, false), "{off}: across");
+        }
     }
 
-    /// One that stays by its own order is not waited for: the crossing goes by as its line lies, and back past it too.
+    /// One that stays by its own order is not waited for: the crossing goes by as its line lies.
     #[test]
     fn i9112_one_that_stays_by_its_own_order_never_shuts_the_link() {
         let (id, other, mut c, floors) = crossing_beside(Size::Standard, 50_000);
         c.staying.insert(other);
         let (p, _) = cross_ticks((id, other), &mut c, &floors, (0, 60));
         assert_eq!(p.z, 3_000_000, "across, never held");
-
-        let (id, other, mut c, floors) = crossing_beside(Size::Standard, 50_000);
-        c.staying.insert(other);
-        cross_ticks((id, other), &mut c, &floors, (0, 25));
-        assert!(c.bodies.get_mut(&id).unwrap().turn_back());
-        let (p, _) = cross_ticks((id, other), &mut c, &floors, (25, 60));
-        assert_eq!((p, c.carried(id)), (Vec3::ZERO, false), "back past it");
     }
 
     /// The line's height where it passes a body tells one beside it from one under it.
