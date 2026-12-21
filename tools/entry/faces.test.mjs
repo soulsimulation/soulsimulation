@@ -19,7 +19,7 @@ test('#9130: a face that follows a link of most 1 to a thing, for everyone, and 
   for (const name of ['signage/wall_display', 'signage/lit_sign', 'signage/projector_screen', 'music/television', 'hall/screen_lecture', 'hall/board'])
     assert.deepEqual(F.validateEntry(kind(name)), [], name);
   assert.deepEqual(face(display()).shows, {link: 'follows', field: 'slide', else: 'words'});
-  assert.equal(face(kind('hall/screen_lecture')).shows, 'slide');
+  assert.equal(face(kind('hall/board')).shows, 'page');
   const bare = display(); delete face(bare).shows.else;
   assert.deepEqual(F.validateEntry(bare), [], 'a display with no words of its own');
   // the gallery's def keeps a following face's words under <link>.<field>, the page's key (creator-kinds.ts)
