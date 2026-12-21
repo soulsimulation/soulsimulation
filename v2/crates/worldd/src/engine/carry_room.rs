@@ -514,15 +514,26 @@ pub(super) struct Pass {
     pub walk: Id,
     other: Id,
     at: Vec3,
+    /// The carry's ground: the frame its corners are in.
+    ground: Id,
     corners: Vec<Vec3>,
     until: i64,
 }
 
 impl Pass {
-    pub fn new(c: &Controller, carry: &Carry, led: super::Led, back: Id, now: i64) -> Option<Self> {
+    /// #9122: every body is read in the carry's ground's frame, whatever node it stands on ([`super::placed_on`]): a
+    /// bystander just inside a doorway is passed round as one on the carry's own ground is.
+    pub fn new(
+        tree: &Tree,
+        c: &Controller,
+        carry: &Carry,
+        led: super::Led,
+        back: Id,
+        now: i64,
+    ) -> Option<Self> {
         let goal = led.goal?;
-        let f = c.body(led.front)?.pose.position;
-        let k = c.body(back)?.pose.position;
+        let f = super::placed_on(tree, carry.ground, c.body(led.front)?)?;
+        let k = super::placed_on(tree, carry.ground, c.body(back)?)?;
         let mid = Vec3::new((f.x + k.x) / 2, f.y, (f.z + k.z) / 2);
         let delta = goal.minus(f).ok()?;
         let [go, cross] = Carry::place_of(f, k, mid.plus(delta).ok()?);
@@ -535,10 +546,11 @@ impl Pass {
                 continue;
             }
             let m = c.body(other)?;
-            let p = m.pose.position;
+            let Some(p) = super::placed_on(tree, carry.ground, m) else {
+                continue;
+            };
             let build = c.build(other)?;
-            if m.pose.frame.node != carry.ground
-                || m.pose.frame.slot.is_some()
+            if m.pose.frame.slot.is_some()
                 || m.linear != Vec3::ZERO
                 || i128::from(p.y) >= i128::from(f.y) + i128::from(band[1])
                 || i128::from(p.y) + i128::from(build.height_mm) * 1000
@@ -582,7 +594,9 @@ impl Pass {
             return Some(Self {
                 walk: led.walk,
                 other,
-                at: p,
+                // As it is written: [`Pass::velocity`] asks only whether it has moved.
+                at: m.pose.position,
+                ground: carry.ground,
                 corners: vec![corner(side + n)?, corner(side - n)?],
                 until: now.saturating_add(8_000_000),
             });
@@ -597,7 +611,12 @@ impl Pass {
         {
             self.corners.clear();
         }
-        let f = c.body(who)?.pose.position;
+        // The corners and the velocity are in the carry's ground's frame: a leader on another node walks straight.
+        let who = c.body(who)?;
+        if who.pose.frame.node != self.ground {
+            return None;
+        }
+        let f = who.pose.position;
         let pace = super::apart(input, Vec3::ZERO);
         while let Some(p) = self.corners.last() {
             if super::apart(f, *p) > 100_000 {

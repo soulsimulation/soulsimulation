@@ -510,7 +510,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 continue;
             }
             if !e.passes.contains_key(key)
-                && let Some(pass) = carry_room::Pass::new(c, carry, *led, b.body, at)
+                && let Some(pass) = carry_room::Pass::new(self.live, c, carry, *led, b.body, at)
             {
                 e.passes.insert(*key, pass);
             }
@@ -2243,8 +2243,18 @@ impl Onto {
 
 /// [`feet_on`] in `on`'s ground, its move to the root built once for every body read through the same `on`.
 fn feet_in(tree: &Tree, on: &Onto, m: &sim::mover::Body) -> Option<Vec3> {
+    point_in(tree, on, m, feet(m)?)
+}
+
+/// Where body `m`'s pose has it, said in `ground`'s frame, whatever node it stands on ([`feet_on`], for a reader
+/// that compares poses as they are written, a floating root's height included).
+fn placed_on(tree: &Tree, ground: Id, m: &sim::mover::Body) -> Option<Vec3> {
+    point_in(tree, &Onto::of(ground), m, m.pose.position)
+}
+
+/// Point `p` of the frame body `m` is written in, said in `on`'s ground ([`feet_on`]).
+fn point_in(tree: &Tree, on: &Onto, m: &sim::mover::Body, p: Vec3) -> Option<Vec3> {
     let ground = on.ground;
-    let p = feet(m)?;
     if sim::index::place_of(m).0 == ground {
         return Some(p);
     }
@@ -5472,6 +5482,10 @@ impl Engine {
     /// its set-down and its break-off are that floor's. A carry kept from a break-off or on its way down stays.
     /// Whether any was handed over.
     fn hand_over(&mut self, tree: &mut Tree, c: &Controller, now: Micros) -> bool {
+        // Off: no carry is ever handed over, and nothing here runs.
+        if !self.through {
+            return false;
+        }
         let mut any = false;
         let ids: Vec<Id> = self.carries.keys().copied().collect();
         for a in ids {
@@ -5506,6 +5520,9 @@ impl Engine {
             }
             any = true;
             self.crossing.remove(&a);
+            // What was kept for it in the old floor's frame: a pass round a body, why a tick held it.
+            self.passes.remove(&a);
+            self.joint_held.remove(&a);
             if let Some(led) = self.led.get_mut(&a) {
                 let onto = |p: Vec3| crate::swing::into_frame(tree, from, p, to);
                 led.goal = led.goal.and_then(onto);
@@ -5810,10 +5827,6 @@ impl Engine {
         }
         if !self.carries.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
-            if self.hand_over(tr, c, now) {
-                // The new floors' fixed geometry, before any step is judged on them.
-                self.read_fixed(tr, versions);
-            }
             let mut gone = Vec::new();
             let mut apart = Vec::new();
             let mut offs = BTreeMap::new();
@@ -6328,6 +6341,12 @@ impl Engine {
                         }
                     }
                 }
+            }
+            // #9123: handed over last, after this tick's steps are written: a crew that walks on has a step staged at
+            // every tick's start, and a handover takes a carry with none unwritten. Then the new floors' fixed
+            // geometry, before the next step is judged on them (one that does not read is read again by the next tick).
+            if self.hand_over(tr, c, now) {
+                self.read_fixed(tr, versions);
             }
         }
         // #5067 item 3: a carrier held to its reach who moves out of it stops its crew's set-in by name: the put is refused
@@ -12715,7 +12734,15 @@ mod hand_over_tests {
             None,
             "a step unwritten"
         );
-        carry.staged = None;
+        // The tick writes the step its crew took, then hands the carry over: with the step written (here to a tree
+        // that has no node for it; the step is taken off the carry either way) it is handed over in that tick.
+        let mut written = tree.frozen();
+        let _ = carry.write_staged(&mut written, 1_000);
+        assert_eq!(
+            handed_to(tree, &both, &carry, &crew),
+            Some(floor),
+            "the step written"
+        );
         carry.move_onto(tree, floor).expect("handed over");
         assert_eq!(carry.ground, floor);
         assert_eq!(
@@ -12740,7 +12767,8 @@ mod hand_over_tests {
         let was = body(front, ground, Vec3::new(f.x + 300_000, f.y, f.z));
         let level = Some([was, body(front, floor, inside)]);
         assert!(may_cross(tree, &carry, carry.activity, level, floor));
-        let up = Some([was, body(front, upper, inside)]);
+        // A floor's node is at its building's origin: a body upstairs has its storey's height in its own y.
+        let up = Some([was, body(front, upper, Vec3::new(inside.x, 3 * M, inside.z))]);
         assert!(!may_cross(tree, &carry, carry.activity, up, upper));
         assert!(!may_cross(tree, &carry, carry.activity, None, floor));
     }
