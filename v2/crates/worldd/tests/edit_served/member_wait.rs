@@ -951,7 +951,19 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 // and hemmed the body in.
                 stranger_hand.walk_to(w.ground, point(-10_000_000, -2_000_000));
                 let got = socket_end(&mut stranger_hand.s);
-                eprintln!("{tag}: the body on the carrier's place walks off: {got:?}");
+                let mut track: Vec<(i64, i64)> = Vec::new();
+                for part in &logged_all(&w)[cursor..] {
+                    if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                        for (id, p, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                            if id == stranger {
+                                track.push((p.position.x / 1000, p.position.z / 1000));
+                            }
+                        }
+                    }
+                }
+                eprintln!(
+                    "{tag}: the body on the carrier's place walks off by {track:?} mm: {got:?}"
+                );
                 assert_eq!(got.kind, 1, "{tag}: the body walks off: {got:?}");
                 away = true;
             }

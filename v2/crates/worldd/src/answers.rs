@@ -1691,7 +1691,8 @@ fn test_step() -> Micros {
 }
 
 /// A carrier's follow order in its crew (`souls:follow`, by intent), the front's walk it was made for, whether it
-/// turns, and its place from the front (`Keeps::place`), and on the plan where it ends (#8776: at the end of its turn, if it turns).
+/// turns, its place from the front (`Keeps::place`), and that place on the plan where the follow ends (#8776: with a
+/// turn, at the turn's end).
 type CarryFollow = (Id, engine::Led, bool, [i64; 2], [i64; 2]);
 
 /// #8776: a carrier whose follow ended `souls:no-way`, its crew's front (`front`) standing: it stands and holds.
