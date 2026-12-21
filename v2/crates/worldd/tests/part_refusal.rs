@@ -17,6 +17,7 @@ fn crew_guard_retains_every_exact_unsafe_finding() {
             at: Vec3::new(n as i64, 0, 17),
             thing: None,
             slot: None,
+            place_unknown: false,
         })
         .collect();
     let error = part_verdict(&findings).unwrap_err();

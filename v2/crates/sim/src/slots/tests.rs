@@ -779,6 +779,253 @@ fn a_far_stand_point_is_stepped_off_at_walking_pace() {
     assert_eq!(super::step_off_time(3_500_000), 3_750_000);
 }
 
+/// #9035: a restart's glide back to a seat's place is timed by its straight line, as a step off is: from a point off
+/// the place on a diagonal, 990 mm away though 700 mm on either axis, it takes a walk's time over 990 mm and 1.5 times
+/// it ([`super::step_off_time`]), so at its fastest it moves at a walk. Timed by the larger axis gap, it took 750 ms
+/// and peaked near 99 mm a tick.
+#[test]
+fn i9035_a_glide_back_on_a_diagonal_is_timed_by_its_straight_line() {
+    let mut w = world(chair());
+    let b = w.bodies[0];
+    let mid = Vec3::new(700_000, 0, 700_000);
+    let len = (2 * 700_000i128 * 700_000).isqrt() as i64;
+    let at = 3_000_000;
+    let why = w
+        .slots
+        .restore(
+            &mut w.c,
+            b,
+            (w.chair, Some(1)),
+            Some(mid),
+            None,
+            Stance::Sit,
+            at,
+        )
+        .expect("restored");
+    assert_eq!(why, None);
+    assert_eq!(
+        w.c.body(b).expect("a body").pose.position,
+        mid,
+        "where the log had it"
+    );
+    let took = super::step_off_time(len);
+    let (dt, mut t, mut last) = (50_000, at, mid);
+    let most = crate::gaits::WALK.speed * dt / 1_000_000 + 1_000;
+    while t < at + took {
+        assert_ne!(last, Vec3::ZERO, "back before {len} µm's time, at {t}");
+        t += dt;
+        assert!(w.c.step(&w.floors, dt, t).refused.is_empty());
+        let p = w.c.body(b).expect("a body").pose.position;
+        let step =
+            (i128::from(p.x - last.x).pow(2) + i128::from(p.z - last.z).pow(2)).isqrt() as i64;
+        assert!(
+            step <= most,
+            "{step} µm in one tick at {t}, a walk is {most}"
+        );
+        last = p;
+    }
+    assert_eq!(last, Vec3::ZERO, "back at its place");
+}
+
+/// #9035: a move over cut before its contact glides back to the place it left timed by the straight line, as a step
+/// off is: from part-way along a diagonal to a place 1.2 m west and 1.2 m south, it takes a walk's time over the line
+/// and 1.5 times it ([`super::step_off_time`]), never the time over the larger axis gap, and no tick moves it faster
+/// than a walk.
+#[test]
+fn i9035_a_move_over_cut_on_a_diagonal_glides_back_timed_by_its_straight_line() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let places = {
+        let mut second = chair();
+        second.slot = 2;
+        let at = |place: Place, x: i64, z: i64| PlaceAt {
+            thing: w.chair,
+            point: Vec3::new(x, place.height, z),
+            place,
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more: Vec::new(),
+            turns: Vec::new(),
+        };
+        vec![at(chair(), 0, 0), at(second, -1_200_000, -1_200_000)]
+    };
+    w.slots.replace(w.chair, places).expect("the places");
+    let b = w.bodies[0];
+    w.sit(&[0], &sit)[0].1.clone().expect("sat");
+    w.run(i64::MAX);
+    let geo = w.geo();
+    let over = Request {
+        body: b,
+        thing: w.chair,
+        slot: Some(2),
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    let n = *w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[over],
+        2_000_000,
+    )[0]
+    .1
+    .as_ref()
+    .expect("moves over");
+    let mut t = 2_000_000;
+    while w.c.body(b).expect("a body").pose.position.x > -600_000 {
+        t += 50_000;
+        assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+    }
+    assert!(
+        w.moves.record(n).is_some_and(|r| t < r.contact_at()),
+        "before its contact"
+    );
+    let cut = w.c.body(b).expect("a body").pose.position;
+    w.slots.cancel(
+        &mut w.c,
+        &mut w.due,
+        &mut w.moves,
+        &w.floors,
+        b,
+        n,
+        t,
+        Name::new("test:cut").expect("a name"),
+    );
+    assert_eq!(w.slots.spot_of(b), Some((w.chair, 1, 0)), "back in place 0");
+    let len = (i128::from(cut.x).pow(2) + i128::from(cut.z).pow(2)).isqrt() as i64;
+    let axis = cut.x.abs().max(cut.z.abs());
+    assert!(
+        super::step_off_time(axis) < super::step_off_time(len),
+        "a diagonal: {cut:?}"
+    );
+    let (dt, end, mut last) = (50_000, t + super::step_off_time(len), cut);
+    let most = crate::gaits::WALK.speed * dt / 1_000_000 + 1_000;
+    while t < end {
+        assert_ne!(
+            (last.x, last.z),
+            (0, 0),
+            "back before {len} µm's time, at {t}"
+        );
+        t += dt;
+        assert!(w.c.step(&w.floors, dt, t).refused.is_empty());
+        let p = w.c.body(b).expect("a body").pose.position;
+        let step =
+            (i128::from(p.x - last.x).pow(2) + i128::from(p.z - last.z).pow(2)).isqrt() as i64;
+        assert!(
+            step <= most,
+            "{step} µm in one tick at {t}, a walk is {most}"
+        );
+        last = p;
+    }
+    assert_eq!((last.x, last.z), (0, 0), "back at its place");
+}
+
+/// #9035: a sit glides onto its place over its start-up ([`super::Slots::glide_on`]), and a served sit is reached from
+/// the seat's stand point, so that glide is the stand point's 300 mm and the reach beyond it. From 806 mm away the
+/// start-up lasts a walk's time over the glide and 1.5 times it, in whole ticks, as a step off does, never the move's
+/// 600 ms (2 m/s at its fastest), and no tick moves the body faster than a walk.
+#[test]
+fn i9035_a_sit_from_beyond_its_stand_point_glides_on_at_a_walk_at_its_fastest() {
+    let place = chair();
+    let point = Vec3::new(0, place.height, 0);
+    let mut w = world_with(place, point, -5_000, 800_000);
+    (w.flat, w.served) = (true, true);
+    let b = w.bodies[0];
+    let from = w.c.body(b).expect("a body").pose.position;
+    let n = w.sit(&[0], &mv("souls:sit"))[0].1.clone().expect("sits");
+    let len = (i128::from(from.x).pow(2) + i128::from(from.z).pow(2)).isqrt() as i64;
+    let took = (super::walk_glide_time(len) + super::TICK - 1) / super::TICK * super::TICK;
+    assert!(
+        took > super::STEP_OFF,
+        "{len} µm, longer than a step off's least"
+    );
+    assert_eq!(
+        w.moves.record(n).expect("in progress").contact_at(),
+        took,
+        "its start-up paced to {len} µm"
+    );
+    assert_eq!(
+        w.c.glide_ends(b),
+        Some(took),
+        "its glide on ends at contact"
+    );
+    let (dt, mut t, mut last) = (50_000, 0, from);
+    let most = crate::gaits::WALK.speed * dt / 1_000_000 + 1_000;
+    while t < took {
+        t += dt;
+        assert!(w.c.step(&w.floors, dt, t).refused.is_empty());
+        let p = w.c.body(b).expect("a body").pose.position;
+        let step =
+            (i128::from(p.x - last.x).pow(2) + i128::from(p.z - last.z).pow(2)).isqrt() as i64;
+        assert!(
+            step <= most,
+            "{step} µm in one tick at {t}, a walk is {most}"
+        );
+        last = p;
+    }
+    assert_eq!((last.x, last.z), (0, 0), "at its place");
+}
+
+/// #9035: a move over to a place 1.7 m off takes a walk's time over the step and 1.5 times it, in whole ticks, so its
+/// contact is a tick's: before, 1.82 s, between ticks.
+#[test]
+fn i9035_a_long_move_over_lasts_whole_ticks() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let places = {
+        let mut second = chair();
+        second.slot = 2;
+        let at = |place: Place, x: i64, z: i64| PlaceAt {
+            thing: w.chair,
+            point: Vec3::new(x, place.height, z),
+            place,
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more: Vec::new(),
+            turns: Vec::new(),
+        };
+        vec![at(chair(), 0, 0), at(second, -1_200_000, -1_200_000)]
+    };
+    w.slots.replace(w.chair, places).expect("the places");
+    let b = w.bodies[0];
+    w.sit(&[0], &sit)[0].1.clone().expect("sat");
+    w.run(i64::MAX);
+    let geo = w.geo();
+    let over = Request {
+        body: b,
+        thing: w.chair,
+        slot: Some(2),
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    let at = 2_000_000;
+    let n = *w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[over],
+        at,
+    )[0]
+    .1
+    .as_ref()
+    .expect("moves over");
+    let far = (2 * 1_200_000i128 * 1_200_000).isqrt() as i64;
+    let took = super::step_off_time(far);
+    assert_ne!(took % super::TICK, 0, "a step that is not whole ticks");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    assert_eq!(
+        contact,
+        at + (took + super::TICK - 1) / super::TICK * super::TICK,
+        "its contact on a tick after {took} µs"
+    );
+}
+
 fn steps_off(mut w: World) {
     let (sit, rise) = (mv("souls:sit"), mv("souls:rise"));
     let b = *w.bodies.iter().min().expect("bodies");
@@ -2314,6 +2561,56 @@ fn n14_a_seat_that_moves_with_its_cabin_is_boarded_and_left_only_at_a_stop() {
         (stand.x, stand.z + 3_000_000 + 560_000)
     );
     assert_eq!(w.slots.holder(w.chair), None);
+}
+
+/// #9016: where a seat that moves with its cabin stands is judged where the world's clock has it. A restarted world runs
+/// the ticks it owes, each at its own past start: at a tick that starts while the cabin stands at its own stop, with the
+/// clock already on the way to the far stop, its rider's rise is refused as away and it stays carried in its seat, and
+/// the seat is not boarded; the clock's time read is kept for the tick's `Late` input. With the clock no further than
+/// the tick, the same rise is made there.
+#[test]
+fn i9016_a_moving_seat_is_judged_where_the_clock_has_it() {
+    let mut w = world(chair());
+    let table = cabin(&mut w);
+    let b = w.bodies[0];
+    let name = |r: Result<u64, replica::effects::Refusal>| r.map(|_| ()).map_err(|e| e.name);
+    let n = sit_at(&mut w, 0, 0).expect("boarded at its stop");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    let now = 5_000_000;
+    assert!(contact < now, "seated by then");
+    w.run(now);
+    assert!(
+        matches!(table.stopped(now), Ok(Some(s)) if s.station == 0 && s.left >= crate::links::boarding::CROSSING),
+        "the tick starts with the cabin at its own stop"
+    );
+    let clock = 11_500_000;
+    assert!(
+        matches!(table.stopped(clock), Ok(None)),
+        "by the clock it is between stops"
+    );
+    assert_eq!(w.slots.counted_late(), None);
+    w.slots.set_clock(Some(clock));
+    assert_eq!(name(rise_at(&mut w, b, now)), Err("boarding-frame-away"));
+    assert_eq!(
+        w.slots.counted_late(),
+        Some(clock),
+        "the clock's time, read"
+    );
+    assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
+    assert_eq!(w.slots.held_by(b), Some(w.chair), "still held in its place");
+    let slot = w.slots.place(w.chair).expect("the chair").place.slot;
+    assert!(!w.slots.at_own_stop(w.chair, slot, now), "not boarded");
+    let r = w
+        .slots
+        .boardable_seat(w.chair, now)
+        .expect_err("its cabin is away");
+    assert_eq!(r.name, "boarding-frame-away");
+    // The clock no further than the tick: judged at the tick's start, nothing read past it.
+    w.slots.set_clock(Some(now));
+    let _ = w.slots.counted_late();
+    assert!(w.slots.boardable_seat(w.chair, now).is_ok());
+    rise_at(&mut w, b, now).expect("rises at its own stop");
+    assert_eq!(w.slots.counted_late(), None);
 }
 
 #[test]
@@ -5915,4 +6212,61 @@ mod leaves_clear {
             "{cost} ground tests, over {was} and {RISE_LINES} lines of 26"
         );
     }
+}
+
+/// #9082: a sit cut before contact glides back to where its glide on began paced by the straight line it has left to go
+/// back, as a step off is: a walk's time over it and 1.5 times, in whole ticks, so no tick moves the body faster than a
+/// walk. From 806 mm away, cut three quarters of the way through its start-up, the eased glide on has gone most of the
+/// way; timed only by how long it had glided, the way back peaked near 79 mm a tick, over a walk's 70.
+#[test]
+fn i9082_a_sit_cut_at_three_quarters_glides_back_no_faster_than_a_walk() {
+    let place = chair();
+    let point = Vec3::new(0, place.height, 0);
+    let mut w = world_with(place, point, -5_000, 800_000);
+    (w.flat, w.served) = (true, true);
+    let b = w.bodies[0];
+    let from = w.c.body(b).expect("a body").pose.position;
+    let n = w.sit(&[0], &mv("souls:sit"))[0].1.clone().expect("sits");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    let cut_at = contact * 3 / 4 / super::TICK * super::TICK;
+    let (dt, mut t) = (super::TICK, 0);
+    while t < cut_at {
+        t += dt;
+        assert!(w.c.step(&w.floors, dt, t).refused.is_empty());
+    }
+    let cut = w.c.body(b).expect("a body").pose.position;
+    w.slots.cancel(
+        &mut w.c,
+        &mut w.due,
+        &mut w.moves,
+        &w.floors,
+        b,
+        n,
+        t,
+        Name::new("test:cut").expect("a name"),
+    );
+    assert_eq!(w.slots.spot_of(b), None, "not seated");
+    let len =
+        (i128::from(cut.x - from.x).pow(2) + i128::from(cut.z - from.z).pow(2)).isqrt() as i64;
+    assert!(len > 500_000, "most of the way on: {len} µm back");
+    let end = t + super::step_off_time(len) + 10 * dt;
+    let most = crate::gaits::WALK.speed * dt / 1_000_000 + 1_000;
+    let mut last = cut;
+    while t < end {
+        t += dt;
+        assert!(w.c.step(&w.floors, dt, t).refused.is_empty());
+        let p = w.c.body(b).expect("a body").pose.position;
+        let step =
+            (i128::from(p.x - last.x).pow(2) + i128::from(p.z - last.z).pow(2)).isqrt() as i64;
+        assert!(
+            step <= most,
+            "{step} µm in one tick at {t}, a walk is {most}"
+        );
+        last = p;
+    }
+    assert_eq!(
+        (last.x, last.z),
+        (from.x, from.z),
+        "back where its glide on began"
+    );
 }

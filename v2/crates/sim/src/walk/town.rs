@@ -1184,6 +1184,54 @@ impl Town {
         f(tree, &mut g)
     }
 
+    /// [`Town::with_ground`] with the ground of body class `size` beside it, when the town prepared that class (#8843):
+    /// where a set-down sends a body of that class out of reach to stand. None for the standard class, whose ground is
+    /// the first, or a class not prepared.
+    pub fn with_grounds<T>(
+        &mut self,
+        size: Size,
+        f: impl FnOnce(&Tree, &mut dyn Ground, Option<&dyn Ground>) -> T,
+    ) -> T {
+        let Town {
+            map,
+            tree,
+            buildings,
+            ground,
+            surfaces,
+            passages,
+            water,
+            classes,
+            ..
+        } = self;
+        let tree: &Tree = tree;
+        let mut g = Grounds {
+            tree,
+            map: MapRef::Own(map),
+            surfaces,
+            buildings,
+            ground: *ground,
+            passages,
+            door: None,
+            mouths: true,
+            water: Some(&*water),
+        };
+        let sized = classes
+            .get_mut(&size)
+            .filter(|_| size != Size::Standard)
+            .map(|c| Grounds {
+                tree,
+                map: MapRef::Own(&mut c.map),
+                surfaces: &c.surfaces,
+                buildings: &c.buildings,
+                ground: *ground,
+                passages: &c.passages,
+                door: None,
+                mouths: true,
+                water: None,
+            });
+        f(tree, &mut g, sized.as_ref().map(|s| s as &dyn Ground))
+    }
+
     /// What [`Town::rebuild`] reads besides the tree, as the ground stands now.
     pub fn basis(&self) -> Basis {
         let mut basis = self.basis.clone();
@@ -1284,10 +1332,16 @@ impl Town {
         memberships: &BTreeMap<Id, BTreeSet<Id>>,
         controls: &mut [(Id, crate::controller::Driver, ControllerInput)],
         tick: Micros,
+        places: (Option<&crate::setdown::SlotPoints>, Micros),
     ) -> Vec<(Id, Refusal)> {
-        self.guard_followers_by(controller, followers, controls, tick, &|id, other| {
-            Self::follow_room(memberships, id, other)
-        })
+        self.guard_followers_by(
+            controller,
+            followers,
+            controls,
+            tick,
+            places,
+            &|id, other| Self::follow_room(memberships, id, other),
+        )
     }
 
     pub(crate) fn follow_room(
@@ -1302,20 +1356,56 @@ impl Town {
         (!members).then_some(FOLLOW_ROOM)
     }
 
+    /// #8844: where each body of `controller` is on the root's frame, for the follower guard: a body on the ground at
+    /// its pose, a seated one where [`crate::setdown::body_on`] has it (its slot's point from the thing or, where the
+    /// thing lists none, from the world's entries `points`), never its thing's origin. One whose place is not known (a
+    /// thing it is on away on its own course, a balloon aloft; no point anywhere) is left out: it stops no follower,
+    /// and it is never taken to be where it is not. Once per guard call, not per follower: each seated body's point is
+    /// read once.
+    fn bodies_at(
+        &self,
+        controller: &Controller,
+        (points, now): (Option<&crate::setdown::SlotPoints>, Micros),
+    ) -> BTreeMap<Id, Vec3> {
+        let given = |thing: Id, slot: u64| points.and_then(|f| f(&self.tree, thing, slot));
+        controller
+            .ids()
+            .filter_map(|id| {
+                let b = controller.body(id)?;
+                let frame = b.pose.frame;
+                if crate::setdown::carried_away(&self.tree, frame, now) {
+                    return None;
+                }
+                let local =
+                    crate::setdown::body_on(&self.tree, frame, b.pose.position, &given, now)
+                        .ok()?;
+                let from = self.tree.handle(frame.node)?;
+                let root = xform_to(&self.tree, from, self.tree.root())
+                    .and_then(|x| x.point(local))
+                    .ok()?;
+                Some((id, root))
+            })
+            .collect()
+    }
+
     pub(crate) fn guard_followers_by(
         &mut self,
         controller: &Controller,
         followers: &BTreeSet<Id>,
         controls: &mut [(Id, crate::controller::Driver, ControllerInput)],
         tick: Micros,
+        places: (Option<&crate::setdown::SlotPoints>, Micros),
         room: &dyn Fn(Id, Id) -> Option<i64>,
     ) -> Vec<(Id, Refusal)> {
         let mut refused = Vec::new();
+        // #8844: where each body is, on the root's frame, worked out once for every follower of this call.
+        let mut at = None;
         for (id, _, input) in controls {
             if !followers.contains(id) || input.velocity == Vec3::ZERO {
                 continue;
             }
-            match self.follower_input(controller, *id, input.velocity, room, tick) {
+            let at = at.get_or_insert_with(|| self.bodies_at(controller, places));
+            match self.follower_input(controller, *id, input.velocity, room, tick, at) {
                 Ok(v) => input.velocity = v,
                 Err(r) => {
                     input.velocity = Vec3::ZERO;
@@ -1333,8 +1423,8 @@ impl Town {
         want: Vec3,
         room: &dyn Fn(Id, Id) -> Option<i64>,
         tick: Micros,
+        at: &BTreeMap<Id, Vec3>,
     ) -> Result<Vec3, Refusal> {
-        use crate::ground::scene;
         let bad = |s: String| refusal("follow.body-check", s);
         let body = controller
             .body(id)
@@ -1355,26 +1445,10 @@ impl Town {
             let Some(gap) = room(id, other) else {
                 continue;
             };
-            let b = controller
-                .body(other)
-                .ok_or_else(|| bad("no nearby body".into()))?;
-            let from = self
-                .tree
-                .handle(b.pose.frame.node)
-                .ok_or_else(|| bad("no nearby frame".into()))?;
-            let slot = match b.pose.frame.slot {
-                Some(slot) => scene::slot_point(&self.tree, from, slot)
-                    .ok_or_else(|| bad("no nearby slot".into()))?,
-                None => Vec3::ZERO,
+            // #8844: a body whose place is not known ([`Town::bodies_at`]) is in no follower's way here.
+            let Some(&root) = at.get(&other) else {
+                continue;
             };
-            let position = b
-                .pose
-                .position
-                .plus(slot)
-                .map_err(|e| bad(format!("{e:?}")))?;
-            let root = xform_to(&self.tree, from, self.tree.root())
-                .and_then(|x| x.point(position))
-                .map_err(&bad)?;
             let relative = Vec3::new(
                 root.x - to_root.pos.x,
                 root.y - to_root.pos.y,
@@ -4117,14 +4191,14 @@ impl ClassGround for ClassGrounds<'_> {
 }
 
 impl Grounds<'_> {
-    /// Whether a body of class `size` standing at `p` (µm, `node`'s frame) would be in a doorway or on a stair: within
-    /// [`CLEAR`] of a link's end or of its width along its line, as a walker is kept (A3: no standing place narrows a
-    /// doorway or a stair for others; #5254).
     /// `body`'s abilities, as its own walk has them ([`View`]'s `wet`): a walker's where the town keeps none.
     fn has(&self, body: Id) -> Mask {
         self.water.map_or(super::water::WALKER, |w| w.has(body))
     }
 
+    /// Whether a body of class `size` standing at `p` (µm, `node`'s frame) would be in a doorway or on a stair: within
+    /// [`CLEAR`] of a link's end or of its width along its line, as a walker is kept (A3: no standing place narrows a
+    /// doorway or a stair for others; #5254).
     fn passage_within(&self, node: Id, p: Vec3, _size: Size) -> bool {
         passage_named(
             self.buildings,

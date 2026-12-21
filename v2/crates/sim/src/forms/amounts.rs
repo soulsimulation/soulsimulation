@@ -43,7 +43,7 @@
 //! - **Make here** (#6520) writes the place the world planned off the clock for each piece ([`Cx::made_here`]).
 //!
 //! Not here: a source whose amount changes with time (a timed field is only ever a transfer's target), a thing set down
-//! where there is no slot (E4), the second hand a two-handed thing fills (B4's `free_hands` reads the zone's rules).
+//! where there is no slot (E4).
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -475,7 +475,8 @@ pub(crate) struct Cx<'a> {
     pub body: Id,
     /// The actor's Soul (the body, when the actor is not a Soul): a link `from: soul` ends at it (F15).
     pub soul: Id,
-    pub hands: &'a [u64],
+    /// The body's hands, its family's ([`crate::slots::hands::hands`]).
+    pub hands: &'a [crate::slots::hands::Hand],
     /// The bodies and their families: a thing in another body's hand is not taken (#5275).
     pub controller: &'a crate::controller::Controller,
     pub node: Id,
@@ -830,25 +831,56 @@ impl Cx<'_> {
         })
     }
 
-    /// The first of the body's hands whose slot is free: `take-needs-hands` with none, `hands-full` with none free.
-    fn free_hand(&self) -> R<Frame> {
+    /// The first of the body's free hands, when it has the `need` free that a thing going into a hand takes:
+    /// `take-needs-hands` with none, `hands-full` with too few free. Free by the one rule
+    /// ([`crate::slots::hands::free_hands`], #8899): a two-handed thing held takes the other hand too, and a crew's load
+    /// or a part held up the hands its grip takes; what a hand holds is read with this tick's entries.
+    fn free_hand(&self, need: u8) -> R<Frame> {
+        use crate::slots::hands::{free_of, hands_on_load, on_load};
         if self.hands.is_empty() {
             return refuse(
                 "take-needs-hands",
                 format!("{} has no hands", show(self.body)),
             );
         }
-        self.hands
-            .iter()
-            .find(|s| self.view.occupant(self.body, **s).is_none())
-            .map(|s| Frame {
+        let tree = self.view.tree;
+        // A thing made earlier in this run is not in the tick's tree: its kind is read from the entries written since.
+        let fills = |t: Id| {
+            let n = self.rules.hands_of(tree, t).or_else(|| {
+                self.view
+                    .kind(t)
+                    .and_then(|k| crate::slots::hands::occupies(self.rules, k.as_str()))
+            });
+            usize::from(n.unwrap_or(1).max(1))
+        };
+        let load = on_load(tree, self.body);
+        let free = free_of(
+            self.hands,
+            |slot| self.view.occupant(self.body, slot),
+            fills,
+            load.map_or(0, |on| on.hands),
+        );
+        match free.first() {
+            Some(h) if free.len() >= usize::from(need.max(1)) => Ok(Frame {
                 node: self.body,
-                slot: Some(*s),
-            })
-            .ok_or_else(|| Refusal {
-                name: "hands-full",
-                detail: format!("{} has no free hand", show(self.body)),
-            })
+                slot: Some(h.slot),
+            }),
+            _ => match load {
+                Some(on) => Err(hands_on_load(self.body, on)),
+                None if free.is_empty() => refuse(
+                    "hands-full",
+                    format!("{} has no free hand", show(self.body)),
+                ),
+                None => refuse(
+                    "hands-full",
+                    format!(
+                        "{} has {} free of {need} needed",
+                        show(self.body),
+                        free.len()
+                    ),
+                ),
+            },
+        }
     }
 
     /// Slot `slot` of `node` (the form's node, or another thing a slot argument names, E14), refused `slot-occupied`
@@ -1098,7 +1130,10 @@ impl Cx<'_> {
                 // #7898: made into a slot, it goes where a put would put it (`slot_place`): a place of a slot that
                 // names places, else the slot's point.
                 let (frame, spot) = match into {
-                    Place::Hand => (self.free_hand()?, None),
+                    Place::Hand => {
+                        let need = crate::slots::hands::occupies(self.rules, kind.as_str());
+                        (self.free_hand(need.unwrap_or(1))?, None)
+                    }
                     Place::Slot(s) => {
                         // #8809: made into a slot that does not take its kind, nothing is made.
                         if let Some(of) = self.view.kind(self.node) {
@@ -1274,7 +1309,8 @@ impl Cx<'_> {
                     thing,
                 )?;
                 self.not_in_use(thing)?;
-                let to = self.free_hand()?;
+                let need = self.rules.hands_of(self.view.tree, thing).unwrap_or(1);
+                let to = self.free_hand(need)?;
                 self.transfer(m, thing, to)
             }
             Bound::Put { what, slot, on } => {
@@ -1511,6 +1547,7 @@ pub(crate) static NO_RULES: replica::tree::Rules = replica::tree::Rules {
     souls: std::collections::BTreeSet::new(),
     audiences: BTreeMap::new(),
     plain: BTreeMap::new(),
+    lends: BTreeMap::new(),
 };
 
 /// [`takes_there`] on `tree` as it stands, for an act before anybody walks (`worldd`'s acts): `None` when the place
