@@ -557,7 +557,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         (Some(Blocker::Approach), _) => point(1_020_000, -850_000),
         // Its feet 150 mm off the part's long axis.
         (Some(Blocker::Pickup), _) => point(*dx * 1000, 1_328_000),
-        (Some(Blocker::Lift), _) => over_part(850_000),
+        (Some(Blocker::Lift), _) => over_part(if shade { 2_450_000 } else { 1_150_000 }),
         // Clear of the crew's way, and near enough to come under the held part before the ten seconds are up.
         _ if refused && shade => point(5_500_000, 0),
         _ if refused => point(2_400_000, 2_600_000),
@@ -647,13 +647,27 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         let goes_by = tag.ends_with("-goes-by");
         let begun = logged_all(&w).len();
         let from = world_tick(&w);
+        let ms: u64 = std::env::var("HELD_MS").map_or(4_300, |v| v.parse().unwrap());
+        let mut sent = false;
         while worked_on(&w, site).is_empty() {
             assert!(world_since(&w, from) < Duration::from_secs(60), "{tag}");
+            if !sent && world_since(&w, from) >= Duration::from_millis(ms) {
+                stranger_hand.walk_to(w.ground, over_part(150_000));
+                sent = true;
+                eprintln!(
+                    "{tag}: {ms} sent, crew {:?}",
+                    bodies.map(|b| body_at(&w, b))
+                );
+            }
             pass(&w, Duration::from_millis(50));
         }
+        eprintln!(
+            "{tag}: {ms} crew {:?} stranger {:?}",
+            bodies.map(|b| body_at(&w, b)),
+            body_at(&w, stranger)
+        );
         let first = worked_on(&w, site)[0];
         eprintln!("{tag}: place {first} at {:?}", world_since(&w, from));
-        stranger_hand.walk_to(w.ground, over_part(150_000));
         // Each word of a track on its way: its part, and whom it names.
         let said = |phase: &str| {
             let mut out: Vec<(i64, Id, Option<Id>)> = Vec::new();
@@ -680,7 +694,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 said("souls:lift").len(),
                 said_on(&w, parent)
             );
-            assert!(world_since(&w, from) < Duration::from_secs(60), "{tag}");
+            assert!(world_since(&w, from) < Duration::from_secs(12), "{tag}");
             pass(&w, Duration::from_millis(50));
         }
         let (held_at, part, by) = said("souls:lift-waiting")[0];
