@@ -55,6 +55,8 @@ pub(super) struct Reads<'a> {
     pub seed: u64,
     pub planned: Option<&'a Planned>,
     pub carried: &'a [super::Carried],
+    /// The pairs of bodies that hold each other now, lower id first ([`super::Runner::holding_each_other`]).
+    pub held_pairs: &'a BTreeSet<(Id, Id)>,
 }
 
 /// A chunk's runs: index in the sorted runs, body, driver and skill.
@@ -342,6 +344,7 @@ fn run<S: Skill + ?Sized>(
                 place_partner: reads.place_partners.get(body).copied(),
                 walk: unit.as_str() == "souls:walk",
                 carried: reads.carried,
+                held_pairs: reads.held_pairs,
                 kind: kind.clone(),
                 planned: reads.planned.map(|p| (p, RefCell::new(Vec::new()))),
             };

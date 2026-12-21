@@ -1,28 +1,16 @@
-//! #6185: a walker that slides along a solid face is meant to keep its own space (#4215) as any other walker does, and
-//! does not yet. On N2's test world a walker stands against the ring's west face (a solid block round (75, 0) m) and
-//! walks north along it, its way pressing it into the face, past a body standing just off the face.
+//! #6185: a walker that slides along a solid face keeps its own space (#4215) as any other walker does. On N2's test
+//! world a walker stands against the ring's west face (a solid block round (75, 0) m) and walks north along it, its way
+//! pressing it into the face, past a body standing just off the face.
 //!
-//! The cause: the walk skill's guard (`skills::route`) cuts the part of a step toward the body and keeps the side
+//! The cause was: the walk skill's guard (`skills::route`) cuts the part of a step toward the body and keeps the side
 //! step, which presses into the face; the mover slides that along the face, toward the body again. The guard bounds
-//! the slid part only while it remembers the edge ([`SLID`] ticks after a slide it saw). Held at two radii and slack,
-//! the walker does not move, forgets the face after ten ticks, and its next step slides along it unguarded: 13 to
-//! 53 mm nearer each eleven ticks, down to 155 mm here and 153 mm in the crowds of #5605.
+//! the slid part only while it remembers the edge ([`SLID`] ticks after a slide it saw), so a walker held at the face
+//! forgot it and crept 13 to 53 mm nearer each eleven ticks, down to 155 mm here.
 //!
-//! The test is ignored, not fixed, because the creep is what frees a walker held between an edge and a body today.
-//! With the edge kept while the walker is held there (the fix tried on #6185), this walker stays at 315 mm, and:
-//! the walker waits for the world's ladder, whose shoulder turn takes it to 165 mm of a body standing on its own
-//! spot beside the face, where its order ends and it rests (crowd `ring_face-n80` seed 1: two bodies at rest 165 mm
-//! apart, 153 mm walking before); `unstick`'s stair onto a narrow door ends three of four walks `goal-unreachable`
-//! at 38.1 s (four arrived at 23.45 s); and the stair swap of `turns` (A5) stops at 35 of 100 arrived (100 before,
-//! the nearest two bodies standing on one floor 154 mm apart). The guard's fix lands with an answer for a walker
-//! held so.
-//!
-//! Measured again on 10 Dec 2026 with #7050's fix (the edge kept while held, a gap ahead between two standing bodies,
-//! a step back the way it came, a stalled way round given up) on main after #7131: this test passes (315 mm), but
-//! `turns` A5 is 97 of 100 (100 on main), `unstick` A1 fails its bounds (passes on main), `ring_face-n80` seed 1
-//! rests two bodies 508 mm apart (passes on main), and the crowd gate's bar 4 (pairs at rest under 540 mm, three seeds)
-//! is 2 on event-60 (0 on main) and 7 on indoors-12 (2 on main), most at 307 to 315 mm: walkers the guard now holds
-//! stop as near as the crowd allows. So it stays ignored.
+//! Since #9192 the step the ground turns is judged again as the mover would take it, before it is taken, and a walker
+//! refused so for half a second looks for a way round the body or settles who gives way: the creep that freed a
+//! walker held between an edge and a body is no longer what frees it. (#7050's fix of the guard alone held 315 mm here
+//! but left such walkers standing; see #6185.)
 //!
 //! [`SLID`]: skills::route::SLID
 
@@ -39,7 +27,6 @@ const TICK: Micros = 50_000;
 /// No tick ends with the walker nearer the standing body than two radii and slack, or than it was a tick before when
 /// that is less: the guard's rule, over a walk that slides along the face.
 #[test]
-#[ignore = "#6185, not fixed: held at the face the walker closes to 155 mm of the body (nine steps inside 315 mm); the fix tried (#7050) holds 315 mm but rests crowd pairs at 307 to 315 mm (gate bar 4: event-60 0 to 2, indoors-12 2 to 7) and drops turns A5 to 97 of 100"]
 fn c6185_a_step_slid_along_a_face_never_closes_on_a_body() {
     let (mut t, nodes) = common::town(b"souls/walk-face-slide/1");
     let ground = nodes["ground"];

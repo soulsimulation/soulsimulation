@@ -61,6 +61,16 @@ pub struct Near {
     pub velocity: Vec3,
 }
 
+/// The bodies a body moves as one with now (#9192, [`Host::party`]): those that share a hold with it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Party {
+    /// The other bodies of the party, in id order: the one it walks hand in hand with, or the other carriers of the
+    /// load it carries. Empty for a body on its own.
+    pub with: Vec<Id>,
+    /// The party carries a load together.
+    pub load: bool,
+}
+
 /// A field the world shows on a body it is carrying across a link (rule 7, `Host::cross`): the link's id.
 pub const F_CROSSING: u64 = 40;
 /// A field a walker sets on its own body while it waits for a link taken in turns (N8): `[link id, distance µm]`.
@@ -234,6 +244,13 @@ pub trait Host {
     /// current touch partner, whose spacing their roles set (#8383).
     fn apart(&self, _other: Id) -> Option<i64> {
         None
+    }
+    /// The party of `node` now (#9192): the bodies that hold each other with it or carry one load with it, and whether
+    /// they carry a load; for a load being carried, its carriers. Only what a look at them shows, as of the world's last
+    /// reading. A walk asks it when it is left with no step, to settle who gives way, never each tick. A body on its
+    /// own, and a world that does not say, answer the empty party.
+    fn party(&self, _node: Id) -> Party {
+        Party::default()
     }
     /// Position after one step on the body's current surface, without moving it or planning a path.
     /// None if the world cannot preview that step.
