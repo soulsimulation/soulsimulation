@@ -83,11 +83,17 @@
 //!   on the carry ([`Carry::way`]) and said to its audience at the lift (`souls:carry-way`, worldd's engine): its
 //!   carriers walk it pose by pose, each tick checked as above.
 //!
+//! - **On a building's floor (#8784).** A crew's node is always a child of the open ground, whose frame holds every
+//!   building, and never changes parent. The carry works in the frame of the floor its carriers stand on at the lift
+//!   ([`Carry::ground`]): its track, its fixed geometry ([`Fixed::of`], from that floor's own surface) and its set-down
+//!   are said there, and only the node's own samples are written in the open ground's frame ([`node_frame`],
+//!   [`onto`]). A member's step onto another node (a doorway, a stair's top step) is not taken: worldd's engine holds
+//!   the crew and stops its walk, told why.
+//!
 //! Not here, proposed as tasks: carriers that swing about their grips (a corner between 1.2 m corridors); stairs;
 //! turning with three carriers or more; a sweep that counts the sides' bodies; a blocked
-//! set-down; walking on after a restart; the gathering walk to the ends (the carriers start at their places); moving
-//! the group's node to the floor's frame as one transfer when it crosses the door (E23 rule 9: it stays a child of the
-//! open ground, whose frame holds the building).
+//! set-down; walking on after a restart; the gathering walk to the ends (the carriers start at their places); a crew
+//! carried from one floor onto another (through a doorway, up a stair).
 
 pub mod grips;
 pub mod raise;
@@ -108,7 +114,7 @@ use replica::time::Micros;
 use replica::tree::{Handle, Tree};
 use replica::world_model::{Audience, plain};
 
-use crate::ground::scene::{FLOOR, GROUND, Scene, Terrain, Xz, carried, xform_to};
+use crate::ground::scene::{FLOOR, GROUND, Scene, Terrain, Xform, Xz, carried, xform_to};
 use crate::ground::{BODY_HIGH, BODY_LOW};
 use crate::slots::hands::{Entry, Log};
 
@@ -175,6 +181,13 @@ pub const F_HELD: u64 = 163;
 /// crew holds anything again. A walk that still names the crew is refused with it, never walked as its Soul's own. Only
 /// on the node, so it survives another restart and goes with its crew. 151: 150 is `structure::F_BRACED`.
 pub const F_SET_DOWN: u64 = 151;
+/// The floor a crew's carry works on (#8784), a field of its activity node: `[floor id]` while that floor is another
+/// node than the one the crew's node is in (a building's floor, the node on the open ground), `[]` once a carry of it
+/// works on the node's own ground again. Written by the carry itself with whatever it writes first ([`Carry::write`]),
+/// however it began (a lift, a take, a raise, a part come back), so it is never left from an earlier carry. A restart,
+/// which keeps no carry, sets a load still held down on that floor. Only on the node, so it survives a restart. 164:
+/// the next free after [`F_HELD`] (163).
+pub const F_FLOOR: u64 = 164;
 /// A part's origin (#5453, task 1 of the take-down), a field of the part's own node: `[pose]`, where it lay or stood
 /// before a crew first took it up from rest (its support and the slot of it it was in, if any, its position and turn
 /// there), as [`Pose::to_value`] writes a pose; `[]` once it is laid back there. Written in the same part as the take
@@ -2205,6 +2218,8 @@ pub fn node_way(
     from: (Vec3, Quat),
     to: (Vec3, Quat),
 ) -> R<()> {
+    // #8784: read from its carriers' height, as a step and a set-down read it.
+    let fixed = &*fixed.seen_from(floor);
     let d = |a: i64, b: i64| i128::from(a - b).pow(2);
     let far = (d(from.0.x, to.0.x) + d(from.0.y, to.0.y) + d(from.0.z, to.0.z)).isqrt();
     // A turn moves its ends: counted as a quarter circle of its half length at most.
@@ -2533,6 +2548,55 @@ pub struct Staged {
 /// who stops (or whose connection is gone) while the other walks on.
 pub const STRETCH: i64 = 1_000_000;
 
+/// #8784: where crew `activity`'s node is, when that is not `floor`, the floor its carriers work on: the node it is in
+/// (the open ground that holds `floor`) and the move from `floor`'s frame to that node's. None when the node is on
+/// `floor` itself, or when `floor` is not inside the node it is in (a crew's node held in a part's place).
+pub fn node_frame(tree: &Tree, activity: Id, floor: Id) -> Option<(Id, Xform)> {
+    let parent = tree.node(tree.handle(activity)?)?.parent()?;
+    if parent == floor {
+        return None;
+    }
+    let mut up = tree.node(tree.handle(floor)?)?.parent();
+    while up? != parent {
+        up = tree.node(tree.handle(up?)?)?.parent();
+    }
+    let x = xform_to(tree, tree.handle(floor)?, tree.handle(parent)?).ok()?;
+    Some((parent, x))
+}
+
+/// `pose`, said in a floor's frame, in the frame of `node` that holds it, `x` the move between (#8784). A surface it
+/// is supported by is named as the frame is, as every sample of a crew's node names it ([`sample`]: its frame's node,
+/// height 0), and its height over it is kept: the move is rigid, and a pose's surface is never another node than its
+/// frame's (`frame-mismatch`).
+pub fn onto(x: &Xform, node: Id, pose: Pose) -> R<Pose> {
+    let frame = Frame { node, slot: None };
+    Ok(Pose {
+        frame,
+        position: x.point(pose.position).map_err(|e| Refusal {
+            name: "carry-pose",
+            detail: e,
+        })?,
+        orientation: x.rot.then(pose.orientation).map_err(pose_refusal)?,
+        support: match pose.support {
+            Support::Surface { height, .. } => Support::Surface {
+                surface: node,
+                height,
+            },
+            s => s,
+        },
+    })
+}
+
+/// The point `p`, said in the frame of the node `x` moves a floor into, in that floor's frame (#8784).
+pub fn back_onto(x: &Xform, p: Vec3, q: Quat) -> R<(Vec3, Quat)> {
+    let inv = inverse(x.rot)?;
+    let d = p.minus(x.pos).map_err(pose_refusal)?;
+    Ok((
+        inv.rotate(d).map_err(pose_refusal)?,
+        inv.then(q).map_err(pose_refusal)?,
+    ))
+}
+
 fn sample(node: Id, at: Micros, frame: Id, position: Vec3, orientation: Quat) -> Change {
     Change::Motion(HandOff {
         node,
@@ -2806,7 +2870,8 @@ impl Carry {
         self.write(tree, at, entries)
     }
 
-    /// Starts a set-down's track (#5067) at `at` from the node's pose `from` (the open ground's frame), `height` above
+    /// Starts a set-down's track (#5067) at `at` from the node's pose `from` (the carry's ground's frame: its carriers'
+    /// floor, #8784), `height` above
     /// its carriers' floor: the node keeps its turn and goes straight down until the held load is where it rests on
     /// `node`, its middle over `rest`'s point on the floor turned `rest`'s turn (in `node`'s frame, [`Carry::rests_on`],
     /// [`Load::resting`]). Returns the track's times.
@@ -2903,17 +2968,77 @@ impl Carry {
         Ok(done)
     }
 
-    fn write(&mut self, tree: &mut Tree, at: Micros, entries: Vec<Entry>) -> R<()> {
+    fn write(&mut self, tree: &mut Tree, at: Micros, mut entries: Vec<Entry>) -> R<()> {
+        // #8784: the carry works in its carriers' floor's frame; its node's own samples go in the frame its node is in.
+        if let Some((parent, x)) = node_frame(tree, self.activity, self.ground) {
+            for (_, _, body) in &mut entries {
+                let EffectBody::Changes(cs) = body else {
+                    continue;
+                };
+                for c in cs {
+                    if let Change::Motion(h) = &mut c.change
+                        && h.node == self.activity
+                        && h.pose.frame.node == self.ground
+                    {
+                        h.pose = onto(&x, parent, h.pose)?;
+                    }
+                }
+            }
+        }
+        entries.extend(self.floor_entry(tree));
         self.log.next = tree.next();
         self.log.write(tree, at, entries)
     }
 
-    /// The frame's pose for carriers at `front` and `back` (µm, the open ground's frame), at [`HEIGHT`].
+    /// The entry that sets [`F_FLOOR`] on the crew's node to the floor this carry works on, when the node does not say
+    /// it already: `[ground]` where the carry's ground is another node inside the one the crew's node is in
+    /// ([`node_frame`]), `[]` otherwise (said only over one kept from another carry).
+    fn floor_entry(&self, tree: &Tree) -> Option<Entry> {
+        let n = tree.node(tree.handle(self.activity)?)?;
+        let want = match node_frame(tree, self.activity, self.ground) {
+            Some(_) => vec![self.ground.to_value()],
+            None => Vec::new(),
+        };
+        let have = match n.fields().get(&F_FLOOR) {
+            Some(replica::encode::Value::Array(v)) => v.as_slice(),
+            _ => &[],
+        };
+        if have == want.as_slice() {
+            return None;
+        }
+        let set = Change::Set {
+            node: self.activity,
+            field: F_FLOOR,
+            to: replica::encode::Value::Array(want),
+            by: None,
+        };
+        Some((
+            self.activity,
+            n.audience(),
+            EffectBody::Changes(vec![ChangeRec {
+                change: set,
+                rest: Rest::new(),
+            }]),
+        ))
+    }
+
+    /// Keeps the floor this carry works on on its node now ([`F_FLOOR`]), for a carry that begins with nothing else
+    /// to write (a take with no track of its own): every other carry says it with its first write.
+    pub fn keep_floor(&mut self, tree: &mut Tree, at: Micros) -> R<()> {
+        let Some(entry) = self.floor_entry(tree) else {
+            return Ok(());
+        };
+        self.log.next = tree.next();
+        self.log.write(tree, at, vec![entry])
+    }
+
+    /// The frame's pose for carriers at `front` and `back` (µm, the frame of the floor they stand on), at [`HEIGHT`].
     pub fn pose(front: Vec3, back: Vec3) -> R<(Vec3, Quat)> {
         Carry::pose_at(front, back, HEIGHT)
     }
 
-    /// The frame's pose for carriers at `front` and `back` (µm, the open ground's frame), `height` above their feet
+    /// The frame's pose for carriers at `front` and `back` (µm, the frame of the floor they stand on), `height` above
+    /// their feet
     /// (#5067: a carry's own, [`Load::carried`]).
     pub fn pose_at(front: Vec3, back: Vec3, height: i64) -> R<(Vec3, Quat)> {
         let c = Vec3::new(
@@ -2924,7 +3049,8 @@ impl Carry {
         Ok((c, yaw_toward([front.x - back.x, front.z - back.z])?))
     }
 
-    /// The node's pose with its carriers at `front` and `back` (µm, the open ground's frame, #6152): their pose at its
+    /// The node's pose with its carriers at `front` and `back` (µm, the frame of the floor they stand on, #6152): their
+    /// pose at its
     /// carrying height ([`Carry::pose_at`]) and the offset it is held at ([`Carry::held`]).
     pub fn node_at(&self, front: Vec3, back: Vec3) -> R<(Vec3, Quat)> {
         self.held_off(Carry::pose_at(front, back, self.load.carried)?)
