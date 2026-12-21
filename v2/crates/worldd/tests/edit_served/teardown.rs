@@ -656,7 +656,17 @@ impl Bay {
                 &[(a, Bay::at(LOWER_SIDE, z)), (b, Bay::at(-LOWER_SIDE, z))],
                 "a frame's lifter and footer beside its base",
             );
-            let got = self.act(a, "part:lower", c, self.frames[f]);
+            // Laid away from the bay (parameter 3, a direction on the plan): toward the bay its top would come down
+            // across the frame still standing (`raise.way-blocked`).
+            let out = if f == 0 { -1_000_000 } else { 1_000_000 };
+            let got = self.hands[a].act(
+                "part:lower",
+                c,
+                BTreeMap::from([
+                    (1, self.frames[f].to_value()),
+                    (3, Value::Array(vec![int(0), int(0), int(out)])),
+                ]),
+            );
             self.ok(got, &format!("frame {} lowered", f + 1));
             // The lowering is a track; the part lies at its end and its crew can let go.
             pass(&self.w, Duration::from_secs(8));
@@ -893,12 +903,9 @@ fn teardown_5_the_low_beams_come_out_while_the_frames_are_held() {
     k.beams_off(false);
 }
 
-/// Gap: `part lower` is refused for the deck frame, so no frame comes out of its slot and down:
-/// `raise.no-foot`: "10:55 names no foot to turn about" (`test_deck_frame` has no `foot` point, which
-/// `sim::activity::carry::raise::Spec::of` needs). The text is from frame 1's lowering under a Soul on its standing
-/// place, where it is refused before anything else is judged.
+/// Stage 6: each frame lowered by its holders and laid on the ground. It was a gap: `part lower` was refused
+/// `raise.no-foot` for the deck frame, whose fixture named no `foot` (#9133: a kind held standing names one).
 #[test]
-#[ignore = "gap: part lower is refused raise.no-foot for the deck frame"]
 fn gap_6_part_lower_is_refused_the_deck_frame_names_no_foot() {
     let (mut k, crews) = Bay::down_to("td6", 6);
     k.frames_down(crews.unwrap());
@@ -906,9 +913,8 @@ fn gap_6_part_lower_is_refused_the_deck_frame_names_no_foot() {
 
 /// Stage 7: everything lies on its pile: each part on the ground within 1 m of where it lay or stood before the build
 /// (a frame by its foot, where it stood).
-/// Gap: waits on gap 6 (no frame can be lowered and laid down).
+/// It waited on gap 6 (no frame could be lowered and laid down; #9133).
 #[test]
-#[ignore = "gap: waits on gap 6, the frames cannot be lowered"]
 fn gap_7_everything_back_at_its_pile_waits_on_the_frames_being_laid_down() {
     let (k, _) = Bay::down_to("td7", 7);
     let piles: Vec<(Id, [i64; 2])> = [
