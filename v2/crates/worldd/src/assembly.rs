@@ -2422,6 +2422,7 @@ pub struct Feed<'a, T> {
 impl<'a> Feed<'a, Tree> {
     /// A seated part's feed the other way, out of its place (#9169), which only slides: it has no straight or planned
     /// way of its own, names nothing it met, and searches for no place, so it reads nothing for a search.
+    #[allow(clippy::type_complexity)]
     pub fn out(
         load: &sim::activity::carry::Load,
         clear: &'a dyn Fn(&Tree, (Vec3, Quat), (Vec3, Quat)) -> R<()>,
