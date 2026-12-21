@@ -775,6 +775,84 @@ fn i9110_a_hold_crew_offered_on_a_standing_frame_says_its_holds() {
     k.beams_off(true);
 }
 
+/// #9110: at an accept every member out of reach is told, each of itself alone. Soul 5 offers frame 2's hold crew
+/// from 2 m beyond where a holder stands; Soul 6 accepts standing in reach. Soul 6 holds; Soul 5, a member whose
+/// hands are on nothing, is told once with its point (`souls:hold-out-of-reach`), and Soul 6 is not told. Soul 5
+/// walks there and holds, and nothing more is said.
+#[test]
+fn i9110_the_one_who_offered_from_afar_is_told_at_the_accept_and_the_acceptor_in_reach_is_not() {
+    use sim::activity::carry::grips::{GRIPS, Holds};
+    let (mut k, _) = Bay::down_to("i9110-offerer-afar", 4);
+    let _first = k.holders(0, (2, 3));
+    let z = outside(FRAME_Z[1]);
+    k.walk(
+        &[(4, Bay::at(-BESIDE - 2_000, z)), (5, Bay::at(BESIDE, z))],
+        "Soul 5 two metres out from frame 2, Soul 6 beside it",
+    );
+    let (far, near) = (body_of(&k.w, k.w.souls[4]), body_of(&k.w, k.w.souls[5]));
+    let got = k.hands[4].act(
+        "activity:offer",
+        k.frames[1],
+        BTreeMap::from([
+            (1, pinned_activity(&k.w, "mars:carry_activity")),
+            (2, Value::Text(Name::new("mars:front").unwrap())),
+            (3, Value::Array(vec![near.to_value()])),
+        ]),
+    );
+    let entries = got.entries.clone();
+    k.ok(got, "a holder's crew offered from afar");
+    let crew = created_by(&k.w, &entries, "mars:carry_activity@");
+    let got = k.hands[5].act("activity:accept", crew, BTreeMap::new());
+    k.ok(got, "Soul 6 accepts in reach");
+    let holders = |k: &Bay| -> Vec<Id> {
+        logged(&k.w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&crew.to_value()))
+            .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
+            .next_back()
+            .expect("the crew says its holds")
+            .holds
+            .iter()
+            .map(|x| x.body)
+            .collect()
+    };
+    let told = |k: &Bay| -> Vec<(Id, Vec3)> {
+        logged(&k.w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:hold-out-of-reach"
+                    && ev.fields.get(&1) == Some(&crew.to_value())
+            })
+            .map(|ev| {
+                let Some(Value::Array(p)) = ev.fields.get(&5) else {
+                    panic!("its point: {ev:?}")
+                };
+                let n = |v: &Value| match v {
+                    Value::Uint(i) => i64::try_from(*i).unwrap(),
+                    Value::Nint(i) => -i64::try_from(*i).unwrap() - 1,
+                    _ => panic!("a point's number: {v:?}"),
+                };
+                (
+                    replica::effects::read_id(&ev.fields[&3]).unwrap(),
+                    v3(n(&p[0]), n(&p[1]), n(&p[2])),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(holders(&k), vec![near], "only the one in reach holds");
+    let said = told(&k);
+    println!("#9110 told at the accept: {said:?}");
+    assert_eq!(said.len(), 1, "the offerer alone, once: {said:?}");
+    assert_eq!(said[0].0, far);
+    k.walk(&[(4, said[0].1)], "Soul 5 to the point the world named");
+    assert_eq!(holders(&k), vec![near, far], "in reach at its walk's end");
+    assert_eq!(told(&k).len(), 1, "nothing more is said once it holds");
+}
+
 /// #9110: a member that accepts from afar holds nothing until its own walk ends within reach. Soul 6 accepts frame
 /// 2's hold crew from 2 m beyond where a holder stands: it is a member, no hold names it, and the world says so on
 /// the crew with the point to stand at (`souls:hold-out-of-reach`). It walks to that point: at its walk's end its

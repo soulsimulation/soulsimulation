@@ -4524,6 +4524,7 @@ impl Engine {
                 c,
                 t,
                 Some(a.body),
+                a.verb == Verb::Accept,
                 (now, Actor::Soul(a.soul), Cause::Intent(a.id)),
             )?;
         }
@@ -7628,6 +7629,7 @@ impl Engine {
         c: &Controller,
         activity: Id,
         asker: Option<Id>,
+        all: bool,
         by: (Micros, Actor, Cause),
     ) -> R<()> {
         if !self.activities.started(activity) {
@@ -7671,7 +7673,7 @@ impl Engine {
             .map(|m| m.body)
             .collect();
         let before = h.holds.len();
-        let mut stand_at = None;
+        let mut stand_at = Vec::new();
         for b in members {
             if h.holds.iter().any(|x| x.body == b)
                 || hands_free(c, tree, &self.rules, part, std::iter::once((b, 2))).is_err()
@@ -7701,17 +7703,20 @@ impl Engine {
                 continue;
             };
             if !reaches {
-                // Out of reach: where it stands to hold its end, for the member this act or walk's end is of.
-                if asker == Some(b) {
+                // Out of reach: where it stands to hold its end, for the member this act or walk's end is of; at an
+                // accept, for every member, each told of itself alone, once for that accept.
+                if all || asker == Some(b) {
                     let hold = grips::Hold {
                         body: b,
                         grip: String::new(),
                         at: hands[0],
                         hands,
                     };
-                    stand_at = grips::stance_for(&hold, body_class(c, b))
-                        .and_then(|(at, _)| x.point(at).ok())
-                        .map(|p| (b, ground, p));
+                    stand_at.extend(
+                        grips::stance_for(&hold, body_class(c, b))
+                            .and_then(|(at, _)| x.point(at).ok())
+                            .map(|p| (b, ground, p)),
+                    );
                 }
                 continue;
             }
@@ -7727,7 +7732,7 @@ impl Engine {
                 hands,
             });
         }
-        if let Some((body, ground, at)) = stand_at {
+        for (body, ground, at) in stand_at {
             self.activities.next = tree.next();
             self.activities
                 .hold_out_of_reach(tree, activity, part, body, (ground, at), by)?;
@@ -7765,7 +7770,7 @@ impl Engine {
         for (activity, soul, intent) in crews {
             let mut tree = live.frozen();
             let by = (now, Actor::Soul(soul), Cause::Intent(intent));
-            match self.hold_on_part(&mut tree, c, activity, Some(body), by) {
+            match self.hold_on_part(&mut tree, c, activity, Some(body), false, by) {
                 Ok(()) => self.collect(Some((intent, soul))),
                 Err(e) => eprintln!(
                     "worldd: {}'s hold at its walk's end was not said: {e}",
