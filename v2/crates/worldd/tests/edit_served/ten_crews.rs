@@ -268,18 +268,30 @@ fn int_of(v: &J) -> Option<i64> {
     }
 }
 
+/// Median, 99th of a hundred and longest of a histogram in `health.json`, ms.
+fn spread(health: &J, of: &str) -> [f64; 3] {
+    let h = health.get(of).expect("a histogram");
+    ["p50_us", "p99_us", "max_us"].map(|k| int_of(h.get(k).unwrap()).unwrap() as f64 / 1e3)
+}
+
 #[test]
 #[ignore = "nightly: ten crews that wait at once (#9234)"]
 fn ten_crews_that_wait_and_one_build_that_goes_on() {
     let alone = world("ten-alone", 0);
+    let single = world("ten-single", 1);
     let among = world("ten-crews", CREWS);
-    for (what, f) in [("alone", &alone), ("among ten", &among)] {
+    for (what, f) in [
+        ("alone", &alone),
+        ("beside one", &single),
+        ("among ten", &among),
+    ] {
         eprintln!(
-            "{what}: {} places in {} ticks, waits {:?}, health {}",
+            "{what}: {} places in {} ticks, waits {:?}, builds {:?} ms, ticks {:?} ms",
             f.places,
             f.build,
             f.waits,
-            f.health.to_json()
+            spread(&f.health, "builds"),
+            spread(&f.health, "ticks")
         );
     }
 }
