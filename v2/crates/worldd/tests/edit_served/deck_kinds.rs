@@ -1648,9 +1648,10 @@ fn i8774_a_soul_under_a_held_load_walks_off_and_does_not_come_back_under_it() {
     }
 }
 
-/// #9252: two Souls hold a frame up, each at one end, close to its post; a low wall shuts the way through the frame. A
-/// third walks from one side to the other, both ways: the shortest way leads between a post and the one who holds it,
-/// where there is no room, and a holder is never moved. It goes round the holder, within 4 s of the plain walk.
+/// #9252: two Souls hold a frame up, each beside a post, and a house stands behind it with its corner at one of them. A
+/// third walks from along the house's one wall to behind the frame, and back. The shortest way leads round the corner and
+/// between the post and the one who holds it, where there is no room, and a holder is never moved. It goes round the
+/// holder and loses under 4 s by it.
 #[test]
 fn i9252_a_walker_goes_round_the_one_who_holds_a_frame() {
     let mut y = Yard::serve_edited("round-holder", 3, |_, facts| {
@@ -1669,13 +1670,14 @@ fn i9252_a_walker_goes_round_the_one_who_holds_a_frame() {
                     .iter()
                     .any(|&prefix| id.starts_with(prefix))
         });
-        let wall = format!(
-            r#"{{"id":"low-wall","def":"testworld-box@1","ref":"testworld-box@1","parent":null,"pose":[{},0,{},0],
-                "scale_ppm":1000000,"solids":[[0,0,500,20,0,0,1980,1,0]]}}"#,
-            testworld::SITE_X,
-            testworld::YARD_Z - 1_600
+        // 4 m square, its corner 600 mm from the holder, slantwise.
+        let house = format!(
+            r#"{{"id":"house","def":"testworld-box@1","ref":"testworld-box@1","parent":null,"pose":[{},0,{},0],
+                "scale_ppm":1000000,"solids":[[0,0,2000,2000,0,0,1980,1,0]]}}"#,
+            testworld::SITE_X + 636 - 2_000,
+            testworld::YARD_Z - 1_872 - 2_000
         );
-        things.push(json::parse(&wall).unwrap());
+        things.push(json::parse(&house).unwrap());
         facts.to_json()
     });
     let held = [(1, (1_060, -1_448)), (2, (-1_060, -1_448))];
@@ -1685,7 +1687,7 @@ fn i9252_a_walker_goes_round_the_one_who_holds_a_frame() {
     y.ok(1, "part:take", hold, Yard::part(frame), "the frame taken");
     let p = y.slot_in("upright_a", &[]);
     y.ok(1, "part:put", hold, p, "the frame stood in its place");
-    let (one, other) = ((500, -2_800), (500, -200));
+    let (one, other) = ((1_000, -4_500), (-2_500, -400));
     for (from, to) in [(one, other), (other, one)] {
         y.walk(&[(0, from)], "to the start");
         let t = world_tick(&y.w);
@@ -1705,7 +1707,7 @@ fn i9252_a_walker_goes_round_the_one_who_holds_a_frame() {
                 feet(k)
             );
         }
-        // Round the post it is 3.4 m, 49 ticks.
-        assert!(took <= 129, "{from:?} to {to:?}: {took} ticks");
+        // 6.7 m past the corner, 96 ticks, and 80 more.
+        assert!(took <= 176, "{from:?} to {to:?}: {took} ticks");
     }
 }
