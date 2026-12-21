@@ -12470,8 +12470,7 @@ impl Engine {
             }
         }
         let carries = &self.carries;
-        self.held_by
-            .retain(|a, _| carries.contains_key(a) && !going.contains(a));
+        steps::keep_held_by(&mut self.held_by, |a| carries.contains_key(&a), &going);
         self.held_over.retain(|a| carries.contains_key(a));
         out
     }

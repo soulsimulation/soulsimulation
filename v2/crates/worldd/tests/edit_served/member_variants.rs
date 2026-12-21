@@ -71,6 +71,9 @@ struct Variant {
     /// The one that holds the first standing part alone asks to leave while the others work, and a fifth Soul joins
     /// (#9230).
     holder_leaves: bool,
+    /// With `holder_leaves`: only three have joined, so nobody is free to take the hold. The world says so on the build
+    /// within 10 s, naming the holder; told for 5 s, a fourth Soul joins (#9230).
+    nobody_free: bool,
     /// A Soul that never joins stands at this point (mm from the plan) from the start, beside a part's way, and moves
     /// off once the world has said for this many seconds why it waits (#9201).
     stranger: Option<(i64, i64, i64)>,
@@ -87,6 +90,7 @@ const PLAIN: Variant = Variant {
     change: false,
     own_order: false,
     holder_leaves: false,
+    nobody_free: false,
     stranger: None,
     bystander: false,
 };
@@ -197,6 +201,23 @@ fn variant_9_a_lone_holder_leaves_and_a_free_member_takes_its_hold() {
         "v9",
         Variant {
             holder_leaves,
+            ..PLAIN
+        },
+    );
+}
+
+/// #9230: the same with three joined, so that nobody is free while two carry the second frame. The build says within
+/// 10 s that a member is wanted for the hold and names who holds; told for 5 s, another Soul joins and the hold goes on.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_9_a_lone_holder_leaves_and_nobody_is_free() {
+    let (holder_leaves, nobody_free) = (true, true);
+    run(
+        "a holder leaves, nobody free",
+        "v9n",
+        Variant {
+            holder_leaves,
+            nobody_free,
             ..PLAIN
         },
     );
@@ -662,7 +683,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         break;
     };
     let mut to_join = v.order.to_vec();
-    let mut fourth = (!v.fourth_after.is_zero()).then(|| to_join.pop().unwrap());
+    let mut fourth = (!v.fourth_after.is_zero() || v.nobody_free).then(|| to_join.pop().unwrap());
     for k in to_join {
         join(&mut hands[k]);
     }
@@ -699,6 +720,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut wants_holder = v.holder_leaves;
     let mut handed: Option<(usize, i64)> = None;
     let mut held_crew: Option<(Id, Id)> = None;
+    let mut unsaid: Option<(Id, i64)> = None;
     let mut own_goal: Option<Vec3> = None;
     let mut sixth = false;
     let mut stranger = v.stranger;
@@ -903,6 +925,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         }
         // What this variant changes on the way.
         if let Some(k) = fourth
+            && !v.nobody_free
             && world_since(&w, third_at) >= v.fourth_after
         {
             fourth = None;
@@ -949,13 +972,34 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                     .position(|b| *b == body)
                     .expect("one of the four");
                 eprintln!(
-                    "{name}: tick {} Soul {k}, alone holding a standing part, asks to leave; a fifth joins",
+                    "{name}: tick {} Soul {k}, alone holding a standing part, asks to leave",
                     now - row.from
                 );
                 hands[k].send("activity:leave", parent, BTreeMap::new());
                 leaver = Some(k);
-                handed = Some((k, world_tick(&w)));
-                join(&mut hands[5]);
+                if v.nobody_free {
+                    unsaid = Some((body, world_tick(&w)));
+                } else {
+                    handed = Some((k, world_tick(&w)));
+                    join(&mut hands[5]);
+                }
+            }
+        }
+        // Nobody free: the build says so within 10 s and names the holder, and then another Soul joins.
+        if let Some((body, since)) = unsaid {
+            let wanted = reason.starts_with("member.holder-wanted")
+                && reason.contains(&replica::world_model::show(body));
+            if wanted && said_since.is_some_and(|t| now - t >= 5_000_000 / TICK_US) {
+                unsaid = None;
+                eprintln!("{name}: told {reason:?} for 5 s: a fourth Soul joins");
+                let k = fourth.take().expect("the fourth has not joined");
+                join(&mut hands[k]);
+                handed = leaver.map(|k| (k, world_tick(&w)));
+            } else if !wanted && now - since > 10_000_000 / TICK_US {
+                unsaid = None;
+                row.faults.push(format!(
+                    "10 s after the lone holder asked to leave with nobody free, the build says {reason:?}"
+                ));
             }
         }
         if v.own_order
@@ -1050,7 +1094,11 @@ fn run(name: &'static str, tag: &str, v: Variant) {
 
     // Everybody still in leaves; the one who left on the way was answered by now.
     let last_in: Vec<usize> = (0..6)
-        .filter(|k| (*k != 4 || sixth) && Some(*k) != leaver && (*k < 4 || leaver.is_some()))
+        .filter(|k| {
+            (*k != 4 || sixth)
+                && Some(*k) != leaver
+                && (*k < 4 || leaver.is_some() && !v.nobody_free)
+        })
         .filter(|k| Some(*k) != fourth)
         .collect();
     for k in &last_in {

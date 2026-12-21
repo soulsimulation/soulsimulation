@@ -348,9 +348,72 @@ pub(super) fn led_stalled(since: Micros, now: Micros) -> Stalled {
     }
 }
 
+/// #9230: whether the mark of a crew whose held-up walk is to be given up ([`Engine::held_over`]) still stands: only
+/// while the crew waits, held up, on a walk of `join`. Any other wait, or none, ends it, so that a later walk held up
+/// is asked again before it is given up.
+fn mark_stands(wait: Option<&BuildWait>, join: Id) -> bool {
+    matches!(wait, Some(BuildWait::Held(j, ..)) if *j == join)
+}
+
+/// #9230: who held up each led carry, kept from one tick to the next: the entry of a carry that is over
+/// (not `carried`) goes, and that of a crew whose leader walks again and is not held (`going`). Another crew's stays,
+/// and so does the entry of one that stands still, which counts its [`LED_SAID`].
+pub(super) fn keep_held_by(
+    held_by: &mut BTreeMap<Id, (Id, Option<Micros>)>,
+    carried: impl Fn(Id) -> bool,
+    going: &[Id],
+) {
+    held_by.retain(|a, _| carried(*a) && !going.contains(a));
+}
+
 #[cfg(test)]
 mod led_tests {
     use super::*;
+
+    fn id(n: u64) -> Id {
+        Id::new(replica::ids::Scope([7; 16]), n).unwrap()
+    }
+
+    #[test]
+    fn i9230_the_mark_of_a_held_up_walk_ends_with_that_wait() {
+        let (join, other, at) = (id(1), id(2), Vec3::ZERO);
+        let why = || refusal("souls:carriers-apart", "held".to_owned());
+        assert!(mark_stands(Some(&BuildWait::Held(join, at, why())), join));
+        let off = BuildWait::Off {
+            join,
+            body: id(3),
+            node: id(4),
+            at,
+        };
+        for (said, wait) in [
+            (
+                "another join's walk",
+                Some(BuildWait::Held(other, at, why())),
+            ),
+            ("a place not reached", Some(off)),
+            ("a refused put", Some(BuildWait::Refused(why(), None))),
+            ("no wait", None),
+        ] {
+            assert!(!mark_stands(wait.as_ref(), join), "{said} ends the mark");
+        }
+    }
+
+    #[test]
+    fn i9230_who_held_a_crew_is_forgotten_when_it_walks_again_and_kept_while_it_stands() {
+        let (walks, stands, over, body) = (id(1), id(2), id(3), id(9));
+        let since = Some(4_000_000);
+        let mut held = BTreeMap::from([
+            (walks, (body, since)),
+            (stands, (body, since)),
+            (over, (body, since)),
+        ]);
+        keep_held_by(&mut held, |a| a != over, &[walks]);
+        assert_eq!(
+            held,
+            BTreeMap::from([(stands, (body, since))]),
+            "one crew that walks on does not start another's count anew"
+        );
+    }
 
     /// #9201: a leader that shuffles within 100 mm for half a minute is said at 10 s and given up at 30 s; one that
     /// comes 100 mm nearer, or is sent to another goal, starts the count again.
@@ -4668,7 +4731,11 @@ impl Engine {
                     self.led_stalls.remove(&crew);
                 }
             }
-            match self.build_waits.get(&crew) {
+            let wait = self.build_waits.get(&crew);
+            if !mark_stands(wait, m.intent) {
+                self.held_over.remove(&crew);
+            }
+            match wait {
                 Some(BuildWait::Held(join, at, r)) if *join == m.intent => {
                     // Held up by a body that is not of the crew, the crew holds: such a body may go by. The way clear
                     // of it, the walk is asked again; after [`LED_SAID`] it is given up as any other. Held up by what
@@ -4706,13 +4773,9 @@ impl Engine {
                     node,
                     at,
                 }) if *join == m.intent => {
-                    self.held_over.remove(&crew);
                     given_up = Some((*at, off_place(*body, *node, *at)));
                 }
-                _ => {
-                    // #9230: the wait is no longer a held-up walk of this join: its mark does not outlive it.
-                    self.held_over.remove(&crew);
-                }
+                _ => {}
             }
             if given_up.is_none()
                 && let Some(&(goal, _, since)) = self.led_stalls.get(&crew)
