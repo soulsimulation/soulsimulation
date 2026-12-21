@@ -463,7 +463,8 @@ impl Engine {
                         let next = match next {
                             Ok(next) => next,
                             Err(r) => {
-                                let off = self.member_in_way_clearance(&tree, b, a, r, &mut free)?;
+                                let off =
+                                    self.member_in_way_clearance(&tree, b, a, r, &mut free)?;
                                 return Ok((None, off));
                             }
                         };
