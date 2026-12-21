@@ -1325,10 +1325,7 @@ impl Engine {
             });
         let next =
             self.joined_clearance_place(tree, b, parent, path, free, walks, now, &mut clearance);
-        if clearance.walk.is_some()
-            || !clearance.rejected.is_empty()
-            || clearance.boxed.is_some()
-        {
+        if clearance.walk.is_some() || !clearance.rejected.is_empty() || clearance.boxed.is_some() {
             self.joined_clearances.insert(parent, clearance);
         }
         next
