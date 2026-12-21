@@ -602,8 +602,8 @@ A body inside a closed container is never named: the outermost such container is
 The world waits 10 s for a thing that cannot be carried away and 60 s for anything else, counted from the first refusal
 for that cause, and at most 60 s over all causes. Both start again when the crew brings the part nearer. A put that is
 let begin and then turned back counts the same, and once the time is up it is asked one last time. Then the world sets
-the part down and the words begin "place N is passed over until": the thing is moved or the body has moved, or a minute
-has passed when the reason names neither or names one of the crew's own carriers. A member who joins also has the place
+the part down and the words begin "place N is passed over until": the thing is moved, or the body has moved, or a minute
+has passed when the reason names no thing. A member who joins also has the place
 tried again.
 
 - **A place's `joins`**: `[{"to": <place>, "own": <join point>, "its": <join point>}]`, the joins its part makes: `to` is

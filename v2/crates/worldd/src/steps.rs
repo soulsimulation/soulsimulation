@@ -9,6 +9,13 @@ const SETTLING_SAID: Micros = 5_000_000;
 /// µs of world time (#9185): only while its build has nothing else to do.
 const STATION_AGAIN: Micros = 60_000_000;
 
+/// Where `body` stands over the ground now, µm: one in a seat at that seat's point where the seat is, so a chair carried
+/// off with its sitter takes the sitter along (#9185).
+fn stands_at(tree: &Tree, entries: &Json, c: &Controller, body: Id, now: Micros) -> Option<Vec3> {
+    let (_, [x, z]) = feet_of(tree, entries, &c.body(body)?.pose, now);
+    Some(Vec3::new(x, 0, z))
+}
+
 /// What kept a member off its working place once the walk to it was given up (#9185).
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum KeptOff {
@@ -25,7 +32,7 @@ pub(super) enum KeptOff {
 impl KeptOff {
     /// Whether the body it names has moved off, or is gone: the rule a passed-over place is tried again by
     /// ([`crate::assembly::moved_off`]).
-    fn moved(&self, c: &Controller) -> bool {
+    fn moved(&self, body_at: impl Fn(Id) -> Option<Vec3>) -> bool {
         let KeptOff::Way {
             by: Some((body, was)),
             ..
@@ -33,7 +40,7 @@ impl KeptOff {
         else {
             return false;
         };
-        crate::assembly::moved_off(*was, c.body(*body).map(|m| m.pose.position))
+        crate::assembly::moved_off(*was, body_at(*body))
     }
 
     /// Whether its time is up.
@@ -533,12 +540,15 @@ impl Engine {
             // or a minute on where its reason names nothing.
             if let Some(asm) = self.asm.as_mut() {
                 let joins = members.iter().map(|m| m.intent).collect();
-                let body_at = |id| c.body(id).map(|m| m.pose.position);
+                let body_at = |id| stands_at(&tree, &self.entries, c, id, now);
                 asm.retry_skipped(&tree, plan, &joins, &body_at, now);
             }
             // #9185: a working place a body stood in the way of is free again once that body has moved.
             if let Some(off) = self.stations_off.get_mut(&activity) {
-                off.retain(|s| !s.kept.moved(c));
+                off.retain(|s| {
+                    !s.kept
+                        .moved(|id| stands_at(&tree, &self.entries, c, id, now))
+                });
             }
             let work = match child {
                 Some(a) => self
@@ -622,7 +632,7 @@ impl Engine {
                 kept,
                 ..
             }) = self.build_waits.get(&activity)
-                && !(kept.moved(c) || kept.due(now))
+                && !(kept.moved(|id| stands_at(&tree, &self.entries, c, id, now)) || kept.due(now))
                 && free
                     .iter()
                     .zip(&places)
@@ -1203,7 +1213,7 @@ impl Engine {
         id: Id,
         r: &Refusal,
         now: Micros,
-        body_at: &dyn Fn(Id) -> Option<Vec3>,
+        c: Option<&Controller>,
     ) {
         let Ok(mut tree) = self.member_tree(live) else {
             return;
@@ -1221,7 +1231,8 @@ impl Engine {
             if let Some(asm) = self.asm.as_mut()
                 && asm.held.contains_key(&crew)
             {
-                asm.turned_back(crew, now, r.clone(), body_at);
+                let at = |body| stands_at(&tree, &self.entries, c?, body, now);
+                asm.turned_back(crew, now, r.clone(), &at);
             }
             let wait = self.refused_wait(&tree, parent, r.clone());
             self.build_wait(&mut tree, parent, Some(wait), now);
@@ -2053,7 +2064,10 @@ mod station_tests {
                 .find(|&(slot, part)| !avoid.contains(&(slot, id(part))))
                 .map(|(slot, part)| {
                     let at = i64::try_from(part).unwrap();
-                    (Some((id(part), slot)), vec![(ground, v(at), Quat::IDENTITY)])
+                    (
+                        Some((id(part), slot)),
+                        vec![(ground, v(at), Quat::IDENTITY)],
+                    )
                 })
                 .ok_or_else(|| refusal("member.part-missing", ""))
         };
@@ -2063,7 +2077,10 @@ mod station_tests {
         assert_eq!(job(&[off(11, 60)], 60).unwrap(), Some((id(12), 1)));
         let both = [off(11, 60), off(12, 90)];
         let said = job(&both, 59).unwrap_err();
-        assert_eq!((said.name, said.detail.as_str()), ("member.place-unreachable", "11"));
+        assert_eq!(
+            (said.name, said.detail.as_str()),
+            ("member.place-unreachable", "11")
+        );
         assert_eq!(job(&both, 60).unwrap(), Some((id(11), 1)));
     }
 
@@ -3863,29 +3880,32 @@ impl Engine {
             };
             let cause = crate::assembly::Stall::of(tested);
             if given_up.is_some() || asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
-                act(self, Verb::SetDown, BTreeMap::new())?;
+                // Refused where it is, the crew holds on: a put given up may have its way clear by now, so it is asked
+                // again. Not while its landing is still being judged, which is no refusal.
+                if let Err(why) = act(self, Verb::SetDown, BTreeMap::new()) {
+                    if let Some(asm) = self.asm.as_mut() {
+                        asm.ask_again(crew);
+                    }
+                    return Err(why);
+                }
                 // Taken is not yet going down: where the part would rest is judged off the clock first, and a member's
                 // join is no open request, so nothing runs that set-down again but this pass, which asks it again.
                 if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
                     return Err(r);
                 }
-                let joins = self
-                    .activities
-                    .members(parent)
-                    .map(|ms| ms.iter().map(|m| m.intent).collect())
-                    .unwrap_or_default();
-                let own: Vec<Id> = self
-                    .activities
-                    .members(crew)
-                    .map(|ms| ms.iter().map(|m| m.body).collect())
-                    .unwrap_or_default();
+                let members = self.activities.members(parent).unwrap_or_default();
+                let joins = members.iter().map(|m| m.intent).collect();
                 // Where the body in the way stood at that refusal, when the reason names one (#8717 part 2). One of the
-                // crew's own is not waited for: nothing sends it anywhere.
+                // build's own members, in this crew or not, is not waited for: nothing sends it anywhere.
                 let stood = match (tested, given_up) {
-                    (Some(sim::activity::Tested::Body(body)), _) if own.contains(&body) => None,
+                    (Some(sim::activity::Tested::Body(body)), _)
+                        if members.iter().any(|m| m.body == body) =>
+                    {
+                        None
+                    }
                     (_, Some((_, stood))) => stood,
                     (Some(sim::activity::Tested::Body(body)), None) => {
-                        b.runner.controller.body(body).map(|m| m.pose.position)
+                        stands_at(tree, &self.entries, &b.runner.controller, body, now)
                     }
                     _ => None,
                 };
@@ -3927,7 +3947,9 @@ impl Engine {
                 kept,
                 ..
             }) if (*join, *node, *at) == (m.intent, ground, point)
-                && !(kept.moved(&b.runner.controller) || kept.due(now)) =>
+                && !(kept
+                    .moved(|id| stands_at(tree, &self.entries, &b.runner.controller, id, now))
+                    || kept.due(now)) =>
             {
                 return Ok(None);
             }
