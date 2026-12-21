@@ -1073,7 +1073,9 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
 
     // A separate walker reserves the first point at lift time. The place
     // planner offers the idle member a nearby spot short of the request.
-    let outside = point(1_020_000, -7_150_000);
+    // It starts 8 m off, so it is still on its way when the world picks that point, some seconds after the lift
+    // begins (#9186: the crew's first put may take a while to answer): a body that stood there would have it pick another.
+    let outside = point(-6_000_000, -7_150_000);
     let contested = point(1_020_000, -2_950_000);
     if reserved {
         opener.walk_to(w.ground, outside);
