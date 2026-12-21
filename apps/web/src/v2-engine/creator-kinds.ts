@@ -29,6 +29,7 @@ import { kindState, type Fields } from './source/kinds-state.ts';
 import { setHeldKindResolver } from './held-kind.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { boardOf, boardWords } from './board-words.ts';
+import { nameOf } from './doing.ts';
 /** A link's Soul end as the stream writes it (`<scope>.<n>`), as a body names its Soul (`soul-<scope>-<n>`). */
 const soulKey = (end: string) => `soul-${end.replace('.', '-')}`;
 import { followedText, type Follow, type FollowKind } from './followed-text.ts';
@@ -444,11 +445,11 @@ export class CreatorKinds {
     // them, whichever of the two the layer draws; one lookup a thing a pass, one redraw a face whose words changed
     // #8654: and a board draws what the stream holds of its own thing: its links' holders by their bodies' names
     let names: Map<string, string> | null = null;
-    const nameOf = (end: string) => { if (!names) { names = new Map(); for (const b of this.nodes.values()) if (b.soul && b.name && !b.gone) names.set(b.soul, b.name); } return names.get(soulKey(end)) ?? names.get(this.nodes.get(end)?.soul ?? '') ?? null; };
+    const holder = (end: string) => { if (!names) { names = new Map(); for (const b of this.nodes.values()) if (b.soul && !b.gone) names.set(b.soul, nameOf(b.id, b)); } return names.get(soulKey(end)) ?? names.get(this.nodes.get(end)?.soul ?? '') ?? null; };
     for (const id of this.followers ??= new Set([...this.nodes].flatMap(([i, n]) => { const k = this.followOf(n.kind); return k?.follows || k?.board ? [i] : []; }))) {
       const n = this.nodes.get(id), kind = !n || n.gone ? undefined : this.followOf(n.kind);
-      if (n && kind?.follows) for (const f of kind.follows) this.onWords(this.entityOf(id), f.key, followedText(n, f, (o) => this.nodes.get(o), (k) => this.followOf(k), nameOf).words);
-      if (n && kind?.board) this.onWords(this.entityOf(id), 'board', boardWords(n, kind.board, nameOf));
+      if (n && kind?.follows) for (const f of kind.follows) this.onWords(this.entityOf(id), f.key, followedText(n, f, (o) => this.nodes.get(o), (k) => this.followOf(k), holder).words);
+      if (n && kind?.board) this.onWords(this.entityOf(id), 'board', boardWords(n, kind.board, holder));
     }
     const live = new Set<string>();
     for (const [id, n] of this.nodes) {

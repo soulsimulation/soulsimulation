@@ -709,8 +709,11 @@ A board is seen by everyone who sees its face, so every field and link it names 
 even from an entry that was never checked. Further refusals by name: `kind.board-no-link`, `kind.board-no-field`,
 `kind.board-turn-many`, `kind.board-turn-not-links`, `kind.board-turn-no-name`, `kind.board-row-not-number`,
 `kind.board-no-words`, `kind.board-empty`, `kind.board-differs` (an entry has one board; a second face, its other
-side, shows the same one) and `kind.board-field-name`. A name is the public name of the holder's body as the reader's
-stream gives it; a holder the reader cannot see is not named. The page keeps the board's words under the key `board`
+side, shows the same one) and `kind.board-field-name`. A name is the holder's body's as the page names it
+(its public name, or the page's own "Soul <n>" until that arrives), put in as plain words; a holder whose body the
+reader's stream does not hold is not named, and then the turn's line is left out: the idle words are drawn only when
+nobody has the turn. A board hung over a table declares `geometry.solids_mm`, or the world takes the whole footprint
+as solid up to the board's top. The page keeps the board's words under the key `board`
 and draws them as any slide (`apps/web/src/v2-engine/board-words.ts`); a display that follows (`"field": "board"`)
 shows the board of the thing it is linked to. The world does nothing for a board: it is drawn from fields and links
 already published. The card table and the chess table carry the first two.

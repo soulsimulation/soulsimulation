@@ -46,12 +46,14 @@ export function boardOf(entry: Json): Board | null {
 }
 
 type NodeLike = { kind: string; links?: [string, string][]; fields?: Record<number, unknown> };
-/** A name as it is drawn in a line: no line break, no `|` (which ends a slide's line), at most 40 characters. */
-const drawn = (name: string) => name.replace(/[\r\n|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+/** A name as it is drawn in a line: no line break, no `|` (which ends a slide's line), no `▸` (the board's own mark
+ *  of the turn), at most 40 whole characters, cut with an ellipsis. */
+const drawn = (name: string) => { const c = [...name.replace(/[\r\n|▸]+/g, ' ').replace(/\s+/g, ' ').trim()]; return c.length > 40 ? `${c.slice(0, 39).join('').trimEnd()}…` : c.join(''); };
 
 /** The words a board draws for thing `n` now: a title (whose turn, or the idle words) and its lines; undefined when
- *  there is nothing to draw (the face is off). `nameOf`: the public name of the holder at a link's other end, as
- *  the stream gives its body's (null: not known to this viewer; such a holder is not named). */
+ *  there is nothing to draw (the face is off). `nameOf`: the name of the holder at a link's other end, as the page
+ *  names its body (null: this viewer's stream holds no body of it; such a holder is not named). The idle words are
+ *  drawn only when nobody has the turn: a turn whose holder cannot be named draws the rows with no title. */
 export function boardWords(n: NodeLike, b: Board, nameOf: (end: string) => string | null): string | undefined {
   const type = (link: string) => `${n.kind.split('@')[0].split(':')[0]}:${link}`;
   const holders = (link: string) => (n.links ?? []).filter(([t]) => t.split('@')[0] === type(link)).map(([, o]) => o);
@@ -60,13 +62,16 @@ export function boardWords(n: NodeLike, b: Board, nameOf: (end: string) => strin
   let title = b.idle ?? '', turn: string | undefined;
   if (b.turn && (!b.turn.when || value(b.turn.when.field, b.turn.when.dflt) === b.turn.when.is)) {
     const link = b.turn.link ?? value(b.turn.field!, b.turn.dflt!), at = holders(link);
-    if (at.length === 1) { turn = at[0]; const name = named(link)[0]; if (name) title = b.turn.says.replace('{name}', name); }
+    // the name is put in as it is: a `$&` in it is no command to `replace`
+    if (at.length === 1) { turn = at[0]; const name = named(link)[0]; title = name ? b.turn.says.replace('{name}', () => name) : ''; }
+    else if (at.length) title = '';
   }
   const lines = b.rows.map((r) => { const v = n.fields?.[r.field]; return `${r.label}: ${typeof v === 'number' || typeof v === 'bigint' ? v : r.dflt}`; });
   if (b.list) {
     const names = holders(b.list.link).map((o) => { const name = nameOf(o); return name ? `${o === turn ? '▸ ' : ''}${drawn(name)}` : null; }).filter(Boolean);
     if (names.length) lines.push(`${b.list.label}: ${names.join(', ')}`);
   }
-  if (!title) return lines.length ? [lines[0], ...lines.slice(1)].join('\n') : undefined;
+  // no title: the rows alone (a slide's first line is drawn at its head, slide.ts `slideOf`); nothing at all: off
+  if (!title) return lines.length ? lines.join('\n') : undefined;
   return [title, ...lines].join('\n');
 }

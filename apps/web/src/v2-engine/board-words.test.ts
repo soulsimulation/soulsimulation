@@ -27,7 +27,7 @@ function played() {
   const pass = (rows: Row[]) => { k.apply([...(seq === 1 ? defs : []), ...rows.map(node)] as Parameters<typeof k.apply>[0], []); k.next(layer, seq++); };
   const at = (label: string) => { const s = steps.find((x) => x.label === label); assert.ok(s, label); pass(s.rows); };
   const table = (kind: string) => steps[0].rows.find((r) => r.kind === kind)!.id;
-  return { at, cards: () => heard.get(`${entityId(table('eden:card_table'))} board`), chess: () => heard.get(`${entityId(table('eden:chess_table'))} board`) };
+  return { at, feed: pass, cards: () => heard.get(`${entityId(table('eden:card_table'))} board`), chess: () => heard.get(`${entityId(table('eden:chess_table'))} board`) };
 }
 
 test('#8654: the card table draws whose turn it is from the recorded stream, and the name changes on the next play', () => {
@@ -42,6 +42,13 @@ test('#8654: the card table draws whose turn it is from the recorded stream, and
   assert.equal(p.cards()!.split('\n')[0], 'Ada\'s turn');
   p.at('cards left');
   assert.equal(p.cards(), 'No round on\nPile: 2\nPack: 50', 'nobody holds the turn: no name is drawn');
+});
+
+test('#8654: a body whose name has not arrived is named as the page names it, never by the idle words', () => {
+  const p = played();
+  const unnamed = (label: string) => steps.find((s) => s.label === label)!.rows.map((r) => (r.name === 'Ada' ? (({ name: _n, ...rest }) => rest)(r) : r));
+  p.feed(unnamed('start')); p.feed(unnamed('cards dealt'));
+  assert.equal(p.cards(), 'Soul 0\'s turn\nPile: 0\nPack: 42\nPlayers: ▸ Soul 0, Basil');
 });
 
 test('#8654: the chess table draws the side to move by its holder\'s name, only while a game is played', () => {
@@ -69,10 +76,18 @@ test('#8654: a board reads nothing that is not for everyone, names nobody it can
   const dealt = steps.find((s) => s.label === 'cards dealt')!.rows, table = dealt.find((r) => r.kind === 'eden:card_table')!;
   const names = new Map(steps[0].rows.filter((r) => r.soul).map((r) => [r.soul!, r.name!]));
   const nameOf = (end: string) => names.get(`soul-${end.replace('.', '-')}`) ?? null;
-  // a holder whose body this viewer's stream does not hold is not named, and the turn falls back to the idle words
-  assert.equal(boardWords(table, b, () => null), 'No round on\nPile: 0\nPack: 42');
-  // a name is drawn as one piece of a line: no line break, no bar
-  assert.equal(boardWords(table, b, (e) => (nameOf(e) === 'Ada' ? 'A|da\nB' : nameOf(e)))!.split('\n')[0], 'A da B\'s turn');
+  // a holder whose body this viewer's stream does not hold is not named; the round is on, so the idle words are not
+  // drawn either: the rows alone
+  assert.equal(boardWords(table, b, () => null), 'Pile: 0\nPack: 42');
+  // a name is drawn as one piece of a line: no line break, no bar, no turn mark of its own, and it is no command to
+  // `replace` ($& would repeat the match, $' the rest)
+  const as = (name: string) => boardWords(table, b, (e) => (nameOf(e) === 'Ada' ? name : nameOf(e)))!.split('\n');
+  assert.equal(as('A|da\nB')[0], 'A da B\'s turn');
+  assert.equal(as('$& $\' $$ $1')[0], '$& $\' $$ $1\'s turn');
+  assert.equal(as('▸ Ada')[3], 'Players: ▸ Ada, Basil', 'one mark, the board\'s');
+  assert.equal(boardWords(table, b, (e) => (nameOf(e) === 'Basil' ? '▸ Basil' : nameOf(e)))!.split('\n')[3], 'Players: ▸ Ada, Basil', 'a name cannot mark itself');
+  const long = as('👩‍🚀'.repeat(30))[0];
+  assert.ok(long.endsWith('…\'s turn') && !/[\ud800-\udbff](?![\udc00-\udfff])/.test(long), 'cut at a whole character, with an ellipsis');
   // #9130: a display linked to the table shows field `board` of it
   const follow = { key: 'follows.board', link: 'follows', field: 'board' };
   const display = { id: 'w.9', kind: 'eden:wall_display@1', links: [['eden:follows', table.id]] as [string, string][] };
