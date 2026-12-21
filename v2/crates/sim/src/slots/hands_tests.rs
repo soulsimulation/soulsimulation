@@ -649,7 +649,7 @@ fn i5275_a_thing_in_another_bodys_hand_is_refused_held_by_another_naming_the_hol
     assert_eq!(w.log.parts.len(), parts, "nothing written");
     assert_eq!(w.parent(mug), (Some(holder), slot), "the mug stays");
     // The forms' take effect, at its contact.
-    let slots: Vec<u64> = hands(&w.family).iter().map(|h| h.slot).collect();
+    let slots = hands(&w.family);
     let limits = crate::forms::amounts::Limits::default();
     let stocks = crate::forms::Stocks::new();
     let effect = |body: Id| {

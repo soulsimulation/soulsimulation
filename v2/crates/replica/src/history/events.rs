@@ -18,6 +18,7 @@
 //!    days). `{1: format, 2: span (1 a day, 2 a year), 3: day or year, 4: [kind, ...], 5: [[slot, kind number,
 //!    count], ...]}`, rows in order of slot, then kind number. A day's timeline is drawn from its counts alone.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -199,14 +200,22 @@ impl Unseen {
                 .collect();
             let events = e.events.as_deref().unwrap_or_default();
             let at = !events.is_empty() && places.withheld(e.envelope.node);
+            // An event of changes names the nodes of those it explains, looked up by number: a part of many changes and
+            // many events costs what it holds, not its square (#8870). Any other names every node the entry touches.
             let unsaid = |ev: &Event| {
-                let named = touched
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| {
-                        !matches!(e.body, Body::Changes(_)) || ev.changes.contains(&(*i as u64))
-                    })
-                    .filter_map(|(_, n)| *n);
+                let named: Box<dyn Iterator<Item = &Option<Id>>> = match e.body {
+                    Body::Changes(_) => Box::new(
+                        ev.changes
+                            .iter()
+                            .filter_map(|i| touched.get(usize::try_from(*i).ok()?)),
+                    ),
+                    _ => Box::new(touched.iter()),
+                };
+                let named = named.filter_map(|n| {
+                    #[cfg(test)]
+                    LOOKS.with(|l| l.set(l.get() + 1));
+                    *n
+                });
                 silent(at, named.map(|n| nodes.contains(&n)))
             };
             let events = (0..events.len()).filter(|i| unsaid(&events[*i])).collect();
@@ -214,6 +223,12 @@ impl Unseen {
         };
         Unseen(effects.iter().map(kept).collect())
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// #8870: how many places [`Unseen::of`] has looked up and touched nodes it has looked at: the work a part costs.
+    static LOOKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether an event is not told: the node it is `at` is withheld, or it names nodes and each of them is.
@@ -237,6 +252,11 @@ pub(super) struct Places<'a> {
     moved: BTreeMap<Id, Place>,
     /// Each transfer the part began: the node it moves, and where that was.
     flights: BTreeMap<Id, (Id, Option<Place>)>,
+    /// One answer per container for the entry being judged, forgotten when the next is followed (#8870): whether it,
+    /// or a thing it is in, is not everyone's or closes ([`Places::withheld`]), and whether it or a thing it is in
+    /// closes ([`Places::inside`]). So many things in one container ask its way up once.
+    hidden: RefCell<BTreeMap<Id, bool>>,
+    shut: RefCell<BTreeMap<Id, bool>>,
 }
 
 impl<'a> Places<'a> {
@@ -246,6 +266,8 @@ impl<'a> Places<'a> {
             closed,
             moved: BTreeMap::new(),
             flights: BTreeMap::new(),
+            hidden: RefCell::default(),
+            shut: RefCell::default(),
         }
     }
 
@@ -258,12 +280,16 @@ impl<'a> Places<'a> {
     }
 
     fn at(&self, node: Id) -> Option<Place> {
+        #[cfg(test)]
+        LOOKS.with(|l| l.set(l.get() + 1));
         let before = || self.before.nodes.get(&node).map(|n| self.place(n));
         self.moved.get(&node).copied().or_else(before)
     }
 
     /// Follows what an entry makes or moves. What it removes stays where it was, for that entry to be judged.
     pub(super) fn follow(&mut self, body: &Body) {
+        self.hidden.get_mut().clear();
+        self.shut.get_mut().clear();
         match body {
             Body::Changes(changes) => changes.iter().for_each(|c| self.make(&c.change)),
             Body::Transfer(TransferRec::Leave {
@@ -364,18 +390,46 @@ impl<'a> Places<'a> {
     /// inside a closed container. A walk up that comes back to a node it passed (a damaged record, as two things each
     /// made inside the other) is in no place the public knows of: withheld (#8907).
     fn withheld(&self, node: Id) -> bool {
-        let mut seen = BTreeSet::new();
-        let mut at = Some(node);
-        while let Some(id) = at {
+        let Some(p) = self.at(node) else {
+            return true;
+        };
+        !p.public
+            || p.parent
+                .is_some_and(|c| self.up(c, &self.hidden, true, |p| !p.public || p.closes))
+    }
+
+    /// Whether `from` or a thing it is in `stops` the walk up, by the answers `memo` keeps of each container and
+    /// keeping one for each it passes: a node not in the world answers `missing`, and a walk that comes back to a node
+    /// it passed (a damaged record) answers that it stops (#8907).
+    fn up(
+        &self,
+        from: Id,
+        memo: &RefCell<BTreeMap<Id, bool>>,
+        missing: bool,
+        stops: fn(&Place) -> bool,
+    ) -> bool {
+        let mut memo = memo.borrow_mut();
+        let (mut passed, mut path) = (BTreeSet::new(), Vec::new());
+        let mut at = Some(from);
+        let answer = loop {
+            let Some(id) = at else { break false };
+            if let Some(a) = memo.get(&id) {
+                break *a;
+            }
+            if !passed.insert(id) {
+                break true;
+            }
+            path.push(id);
             let Some(p) = self.at(id) else {
-                return true;
+                break missing;
             };
-            if !seen.insert(id) || !p.public || (id != node && p.closes) {
-                return true;
+            if stops(&p) {
+                break true;
             }
             at = p.parent;
-        }
-        false
+        };
+        memo.extend(path.into_iter().map(|id| (id, answer)));
+        answer
     }
 
     /// Whether `to` is `node` or a node under it. A walk up ends at a node it passed (#8907).
@@ -402,18 +456,8 @@ impl<'a> Places<'a> {
     /// The half of [`Places::withheld`] that asks of closed containers alone: whether `node` is inside one. A walk up
     /// that comes back to a node it passed answers that it is, as [`Places::withheld`] does (#8907).
     pub(super) fn inside(&self, node: Id) -> bool {
-        let mut seen = BTreeSet::from([node]);
-        let mut at = self.at(node).and_then(|p| p.parent);
-        while let Some(id) = at {
-            let Some(p) = self.at(id) else {
-                return false;
-            };
-            if !seen.insert(id) || p.closes {
-                return true;
-            }
-            at = p.parent;
-        }
-        false
+        let parent = self.at(node).and_then(|p| p.parent);
+        parent.is_some_and(|c| self.up(c, &self.shut, false, |p| p.closes))
     }
 
     /// Whether what is put into `node` is inside a closed container.
@@ -1071,5 +1115,58 @@ mod tests {
         let answer = kept(vec![leave(&h, id(51), sofa, crate_)], before);
         println!("#8907: a leave into a crate: {answer:?}");
         assert_eq!(answer, Some(vec![BTreeSet::from([sofa])]), "into a crate");
+    }
+
+    /// #8870 (3): what [`Unseen::of`] does for a part grows with the part, not with its square: 20,000 things made
+    /// in a chest in one entry, with one event a thing or one event for all, cost at most 4.5 times what 5,000 do (4
+    /// is linear). Counted in places looked up and touched nodes looked at, not timed. On main the event a thing cost
+    /// about 16 times as much, as each event looked at every thing the entry touched.
+    #[test]
+    fn a_part_costs_what_it_holds_not_its_square() {
+        let (h, mut before, _, _) = world();
+        let crate_ = id(3);
+        let mut made = entry(
+            h.zone,
+            Body::Changes(vec![create(&h, crate_, "souls:crate", h.zone)]),
+        );
+        made.envelope.sequence = before.next;
+        before.apply_entry(&h, &made).unwrap();
+        let closed = BTreeSet::from(["souls:crate".to_owned()]);
+        let made = Name::new("souls:made").unwrap();
+        let event = |changes: Vec<u64>| Event {
+            name: made.clone(),
+            fields: BTreeMap::new(),
+            changes,
+            rest: Rest::new(),
+        };
+        let cost = |n: u64, one_for_all: bool| {
+            let things: Vec<ChangeRec> = (0..n)
+                .map(|i| create(&h, id(100 + i), "souls:key", crate_))
+                .collect();
+            let mut e = entry(crate_, Body::Changes(things));
+            e.events = Some(if one_for_all {
+                vec![event((0..n).collect())]
+            } else {
+                (0..n).map(|i| event(vec![i])).collect()
+            });
+            LOOKS.with(|l| l.set(0));
+            let unseen = Unseen::of(&[e], &before, &closed);
+            assert_eq!(
+                unseen.0[0].nodes.len() as u64,
+                n,
+                "each thing in the chest is kept"
+            );
+            LOOKS.with(|l| l.get())
+        };
+        for one_for_all in [false, true] {
+            let (small, large) = (cost(5_000, one_for_all), cost(20_000, one_for_all));
+            println!(
+                "#8870: one event for all {one_for_all}: 5,000 things {small}, 20,000 {large}"
+            );
+            assert!(
+                large * 2 <= small * 9,
+                "one event for all {one_for_all}: 5,000 things {small}, 20,000 {large}"
+            );
+        }
     }
 }

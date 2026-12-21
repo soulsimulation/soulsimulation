@@ -76,13 +76,9 @@ pub const PATH: &str = "/v2/ws";
 /// tungstenite's read buffer per socket. Its default is 128 KiB; one benchmark's peak went from 106 to 908 MB between
 /// two releases (tungstenite-rs#480), so it is set small and measured (the idle-socket memory in I1's table).
 const READ_BUFFER: usize = 4096;
-/// The largest message a client may send but a sign-in: an intent's frame limit, from the limits file (I2, #2689).
+/// The largest message a client may send: an intent's frame limit, from the limits file (I2, #2689). A sign-in is far
+/// smaller. tungstenite refuses a longer frame from its header's length, before reading or reserving its payload.
 const MESSAGE_MOST: usize = LIMITS.frame_bytes as usize;
-/// #9071: the largest sign-in, and the socket's limit for any message. A view token names every grant its account
-/// holds (about 44 bytes each), so a sign-in is sized for one, not for an intent: at 4 KiB, an account of about 90
-/// grants had its view sign-in closed 1009 and its pages said the world was unavailable. Every other message is still
-/// held to [`MESSAGE_MOST`], closed 1009 by name once read ([`too_big`]); one over this is refused from its length.
-const SIGN_IN_MOST: usize = 32 << 10;
 /// The largest message the gateway may send: a frame from the world (a sync answer: one room's record lists each
 /// child's hash, 36 bytes each), with the client's own request number in place of the gateway's and the WebSocket
 /// header. tungstenite refuses to send a message over its write buffer's limit and the socket ends (1006 at the
@@ -91,8 +87,8 @@ const SIGN_IN_MOST: usize = 32 << 10;
 const SEND_MOST: usize = FRAME_MOST + 64;
 /// How long a socket has to send its first frame and to sign in.
 const SIGN_IN_WITHIN: Duration = Duration::from_secs(10);
-/// The close of a socket that sent a message over [`MESSAGE_MOST`] (O8, #2805): 1009, Message Too Big. One over
-/// [`SIGN_IN_MOST`] is refused from its header's length, unread; one between the two, once read (#9071).
+/// The close of a socket that sent a message over [`MESSAGE_MOST`] (O8, #2805): 1009, Message Too Big, refused from
+/// its header's length, unread.
 pub const TOO_BIG: u16 = 1009;
 pub const MESSAGE_TOO_BIG: &str = "message.too-big";
 /// The close of a socket that sent a frame the WebSocket protocol cannot read (O8): 1002, Protocol Error.
@@ -168,8 +164,8 @@ async fn upgrade(
         .read_buffer_size(READ_BUFFER)
         .write_buffer_size(0)
         .max_write_buffer_size(SEND_MOST)
-        .max_message_size(SIGN_IN_MOST)
-        .max_frame_size(SIGN_IN_MOST)
+        .max_message_size(MESSAGE_MOST)
+        .max_frame_size(MESSAGE_MOST)
         .on_upgrade(move |socket| async move {
             serve(
                 gw,
@@ -260,17 +256,15 @@ fn refuse(
 }
 
 /// The next binary message, or `None` if the socket ends or sends anything else first.
-async fn next_binary(socket: &mut WebSocket, most: usize) -> Option<Vec<u8>> {
+async fn next_binary(socket: &mut WebSocket) -> Option<Vec<u8>> {
     loop {
         match socket.recv().await? {
-            Ok(Message::Binary(b)) if b.len() > most => {
-                too_big(socket).await;
-                return None;
-            }
             Ok(Message::Binary(b)) => return Some(b.to_vec()),
             Ok(Message::Ping(_) | Message::Pong(_)) => {}
             Err(e) => {
-                unreadable(socket, &e).await;
+                if unreadable(socket, &e).await {
+                    held_for_close(socket).await;
+                }
                 return None;
             }
             _ => return None,
@@ -280,8 +274,9 @@ async fn next_binary(socket: &mut WebSocket, most: usize) -> Option<Vec<u8>> {
 
 /// A socket sent what could not be read (O8, #2805): it is closed with the reason, [`MESSAGE_TOO_BIG`] for a message
 /// over [`MESSAGE_MOST`], else [`FRAME_UNREADABLE`], if it can still take a frame. One already gone takes nothing; the
-/// send is bounded either way.
-async fn unreadable(socket: &mut WebSocket, e: &axum::Error) {
+/// send is bounded either way. Whether it was told: #9081, such a socket is then held ([`held_for_close`]) once its
+/// place is given up, so its client reads the close.
+async fn unreadable(socket: &mut WebSocket, e: &axum::Error) -> bool {
     // tungstenite's `Error::Capacity` (axum's error shows its inner one): the message's length was over the limit.
     let (code, reason) = if e.to_string().starts_with("Space limit exceeded") {
         (TOO_BIG, MESSAGE_TOO_BIG)
@@ -292,30 +287,27 @@ async fn unreadable(socket: &mut WebSocket, e: &axum::Error) {
         code,
         reason: reason.into(),
     };
-    let _ = tokio::time::timeout(VIEW_BEHIND_GRACE, socket.send(Message::Close(Some(close)))).await;
+    let told =
+        tokio::time::timeout(VIEW_BEHIND_GRACE, socket.send(Message::Close(Some(close)))).await;
+    matches!(told, Ok(Ok(())))
 }
 
-/// #9071: whether a sign-in holds only a sign-in's keys (1 the token, 2 the cursor, 3 how many it has seen).
-fn sign_in_only(bytes: &[u8]) -> bool {
-    matches!(decode(bytes).map(|d| d.value), Ok(Value::Map(m)) if m.keys().all(|k| (1..=3).contains(k)))
-}
-
-/// #9071: whether a received message is over its limit: `binary` for a binary one, `text` for a text one.
-fn over(incoming: &Option<Result<Message, axum::Error>>, binary: usize, text: usize) -> bool {
-    match incoming {
-        Some(Ok(Message::Binary(b))) => b.len() > binary,
-        Some(Ok(Message::Text(t))) => t.len() > text,
-        _ => false,
-    }
-}
-
-/// #9071: a message over its limit that the socket's own limit ([`SIGN_IN_MOST`]) let through: closed as one over it is.
-async fn too_big(socket: &mut WebSocket) {
-    let close = CloseFrame {
-        code: TOO_BIG,
-        reason: MESSAGE_TOO_BIG.into(),
-    };
-    let _ = tokio::time::timeout(VIEW_BEHIND_GRACE, socket.send(Message::Close(Some(close)))).await;
+/// #9081: a socket told it sent what could not be read is held up to [`CLOSE_LINGER`] while its client reads the close
+/// and answers: the message's rest is never read, so the drop is a reset, which took the close with it (a page's view
+/// socket sent 5 KB was told nothing, 3 runs of 3). Nothing past the unread message can be read, its client's own close
+/// neither (the stream has ended), so it is held for the linger unless a close does come. Called after the socket gave
+/// up its place (an agent's Soul, a page's watch), so nothing waits on it meanwhile.
+async fn held_for_close(socket: &mut WebSocket) {
+    let _ = tokio::time::timeout(CLOSE_LINGER, async {
+        loop {
+            match socket.recv().await {
+                Some(Ok(Message::Close(_))) => break,
+                Some(Ok(_)) => {}
+                Some(Err(_)) | None => std::future::pending::<()>().await,
+            }
+        }
+    })
+    .await;
 }
 
 async fn send(socket: &mut WebSocket, frame: Vec<u8>) -> bool {
@@ -426,8 +418,7 @@ async fn serve(
     too_old: bool,
 ) {
     // 1. The first frame each way (T10 rule 12): the client's, then the gateway's for its world.
-    let Ok(Some(first)) =
-        tokio::time::timeout(SIGN_IN_WITHIN, next_binary(&mut socket, MESSAGE_MOST)).await
+    let Ok(Some(first)) = tokio::time::timeout(SIGN_IN_WITHIN, next_binary(&mut socket)).await
     else {
         return;
     };
@@ -463,19 +454,7 @@ async fn serve(
     // 2. Sign-in, after the first frame, never in it.
     let (token, (cursor, seen)) = match header_token {
         Some(t) => (Some(t), header_from),
-        None => match tokio::time::timeout(SIGN_IN_WITHIN, next_binary(&mut socket, SIGN_IN_MOST))
-            .await
-        {
-            // #9071: a sign-in over an intent's frame is a page's view token alone, sized for its grants; any other is
-            // closed as too big
-            Ok(Some(bytes))
-                if bytes.len() > MESSAGE_MOST
-                    && !(sign_in_only(&bytes)
-                        && matches!(read_sign_in(&bytes).0, Some(Presented::View(_)))) =>
-            {
-                too_big(&mut socket).await;
-                return;
-            }
+        None => match tokio::time::timeout(SIGN_IN_WITHIN, next_binary(&mut socket)).await {
             Ok(Some(bytes)) => read_sign_in(&bytes),
             _ => return,
         },
@@ -560,6 +539,8 @@ async fn serve(
     // #6901: what it is told once another sign-in takes the grant (the newest intent read, then the close by name),
     // sent after the loop, once it has left the hub.
     let mut replaced_close = None;
+    // #9081: told it sent what could not be read: held for its close once the Soul is let go
+    let mut told_unreadable = false;
     // #6585: this socket's calls to the directory, bounded where they start.
     let mut slots = crate::mailbox::Slots::default();
     while ok {
@@ -575,10 +556,6 @@ async fn serve(
             }
             incoming = socket.recv() => {
                 let received = times::stamp();
-                if over(&incoming, MESSAGE_MOST, MESSAGE_MOST) {
-                    too_big(&mut socket).await;
-                    break;
-                }
                 let bytes = match incoming {
                     Some(Ok(Message::Binary(b))) => b.to_vec(),
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
@@ -604,7 +581,7 @@ async fn serve(
                         continue;
                     }
                     Some(Err(e)) => {
-                        unreadable(&mut socket, &e).await;
+                        told_unreadable = unreadable(&mut socket, &e).await;
                         break;
                     }
                     _ => break,
@@ -692,6 +669,9 @@ async fn serve(
     }
     // O8: its sync requests no longer hold the agent's place in the world's sync line.
     gw.link.sync_ended(&grant.key(), attached.session);
+    if told_unreadable {
+        held_for_close(&mut socket).await;
+    }
     // #4979: its reason and close frame, if it can still take them; either way the socket is dropped. A client that
     // fell behind on a slow link may take them only once its backlog is read: it learns by its own bound then. One
     // replaced meanwhile by a newer sign-in is told that instead, so it does not take the Soul back at once.
@@ -802,15 +782,12 @@ async fn serve_view(gw: Arc<Gateway>, mut socket: WebSocket, presented: ViewToke
     let refuse = binary(control(token::REFUSED));
     // #6585: this socket's calls to the directory, bounded where they start.
     let mut slots = crate::mailbox::Slots::default();
+    // #9081: told it sent what could not be read: held for its close once its watch is ended
+    let mut told_unreadable = false;
     while ok {
         let left = Duration::from_millis((view.expires * 1000).saturating_sub(crate::unix_ms()));
         tokio::select! {
             incoming = socket.recv() => {
-                // #9071: a renewal is a sign-in, sized for its token; anything else is held to an intent's frame.
-                if over(&incoming, SIGN_IN_MOST, MESSAGE_MOST) {
-                    too_big(&mut socket).await;
-                    break;
-                }
                 let bytes = match incoming {
                     Some(Ok(Message::Binary(b))) => b.to_vec(),
                     Some(Ok(Message::Pong(p))) => {
@@ -826,20 +803,13 @@ async fn serve_view(gw: Arc<Gateway>, mut socket: WebSocket, presented: ViewToke
                         continue;
                     }
                     Some(Err(e)) => {
-                        unreadable(&mut socket, &e).await;
+                        told_unreadable = unreadable(&mut socket, &e).await;
                         break;
                     }
                     _ => break,
                 };
-                // #9071: a message over an intent's frame is a renewal or nothing: one that is not a view token this
-                // gateway accepts, or carries anything but a sign-in's keys, is closed as too big, never read further
-                let big = bytes.len() > MESSAGE_MOST;
-                if big && !(sign_in_only(&bytes) && matches!(read_sign_in(&bytes).0, Some(Presented::View(t)) if check(&t).and_then(&local).is_some())) {
-                    too_big(&mut socket).await;
-                    break;
-                }
                 if !allowed(&view,&authority) { send_view(&mut socket,&probe,&mut behind,refuse.clone()).await;break; }
-                if !big && let Some(request) = views::request(&bytes) {
+                if let Some(request) = views::request(&bytes) {
                     if let Some((n, _)) = sub.take() {
                         gw.views.end(n);
                     }
@@ -909,6 +879,9 @@ async fn serve_view(gw: Arc<Gateway>, mut socket: WebSocket, presented: ViewToke
         gw.views.end(n);
     }
     gw.unwatch(watching);
+    if told_unreadable {
+        held_for_close(&mut socket).await;
+    }
     if behind {
         (gw.log)(&format!(
             "a view socket fell more than {} s behind its stream ({VIEW_BEHIND}); it was let go",
