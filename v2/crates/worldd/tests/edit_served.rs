@@ -1037,6 +1037,7 @@ async fn g1f_a2_doorway_commits_owned_metadata_and_removal_guards_the_last_way_o
         has: sim::routes::HANDS | sim::routes::CLIMB,
         crossing: None,
         rise: None,
+        held_at: None,
     };
     let before = open.version();
     let refusal = sim::edit::commit(

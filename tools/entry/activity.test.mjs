@@ -14,8 +14,8 @@ const party = () => JSON.parse(readFileSync(join(ACTIVITIES_DIR, 'party.json'), 
 test('A1: each short file expands to its hand-written entry, apart from form names and key order', () => {
   const rows = check();
   // The shared meal's entry is written from its short file since #8131 (a cook serves, diners eat).
-  const mine = rows.filter((r) => ['party', 'card_game', 'hall_lecture'].some((n) => r.file === `content/activities/${n}.json`));
-  assert.equal(mine.length, 3);
+  const mine = rows.filter((r) => ['party', 'hall_lecture'].some((n) => r.file === `content/activities/${n}.json`));
+  assert.equal(mine.length, 2);
   for (const r of mine) {
     assert.equal(r.mode, 'hand-written', r.file);
     assert.deepEqual(r.differences, [], r.file);
@@ -74,7 +74,7 @@ test('the "from" key: accepted, checked, and in no hash', () => {
 });
 
 test('A2: the cases written for each of the four pass the rules', () => {
-  const entries = ['party', 'shared_meal', 'card_game', 'hall_lecture'].map((n) => expandFile(join(ACTIVITIES_DIR, `${n}.json`)).entry);
+  const entries = ['party', 'shared_meal', 'raise_a_toast', 'hall_lecture'].map((n) => expandFile(join(ACTIVITIES_DIR, `${n}.json`)).entry);
   const dir = mkdtempSync(join(tmpdir(), 'activity-cases-'));
   mkdirSync(join(dir, 'effects'));
   for (const e of entries) {
