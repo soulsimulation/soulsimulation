@@ -3710,6 +3710,10 @@ impl Engine {
                         None => None,
                         _ => return Err(refusal("part-joins", "parameter 4: ids")),
                     };
+                    // #9186: one crew's put is worked on in a tick, each in turn.
+                    if !asm.turn(activity, now) {
+                        return Err(refusal(crate::assembly::SEARCHING, show(activity)));
+                    }
                     let reach = slots.shared_reach(&[front, back]);
                     // #5067: a carrier may walk beside the part where every step of the straight way is ground its
                     // body stands on, and the world is not carrying it already.
