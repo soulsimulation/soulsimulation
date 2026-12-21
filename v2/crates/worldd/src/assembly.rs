@@ -1885,6 +1885,10 @@ fn admitted_at(
 /// How many places the search for a set-in tries in one tick, in the whole world (#9186): counted, never timed, so a
 /// replay tries the same.
 pub(crate) const TRIES: usize = 24;
+
+/// How many of them in the tick a search begins in (#9239): listing the places and reading what stands about them costs
+/// as much as the other half.
+const TRIES_BEGUN: usize = TRIES / 2;
 /// A put whose search goes on next tick: no answer, never told to a Soul and never a build's wait. The caller asks the
 /// same put again at the next tick.
 pub(crate) const SEARCHING: &str = "part.search-goes-on";
@@ -5723,12 +5727,17 @@ impl Assembly {
         let s = searches.get_mut(&activity)?;
         // The crew may have walked since, its places by the part the same.
         s.sought.stood = stood;
+        let most = if same { TRIES } else { TRIES_BEGUN };
         while s.found.is_none() {
             let Some(&p) = s.spots.get(s.next) else {
                 s.found = Some(None);
                 break;
             };
-            if !turns.take(activity, now) || turns.left == 0 {
+            if !turns.take(activity, now) {
+                return None;
+            }
+            turns.left = turns.left.min(most);
+            if turns.left == 0 {
                 return None;
             }
             turns.left -= 1;
@@ -10032,7 +10041,7 @@ mod tests {
                     }
                 };
                 if restart {
-                    assert_eq!(run(&mut asm, 1, 2), (None, 2 * TRIES));
+                    assert_eq!(run(&mut asm, 1, 2), (None, TRIES_BEGUN + TRIES));
                     asm = PutWorld::new().asm;
                 }
                 assert_eq!(run(&mut asm, 1, 1_000), (Some(whole), most));
