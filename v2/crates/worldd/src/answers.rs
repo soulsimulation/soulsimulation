@@ -9814,7 +9814,9 @@ impl Clock {
         // #5441: a crew held up (a carrier half a metre off its place and further off than as the walk began) stops
         // its leader's walk, refused `souls:crew-held-up`, and its carriers' orders, before the carry would break off;
         // the crew keeps holding its load.
-        let held = e.held_up(&b.runner.controller, self.replica.tree(), |x| b.moving(x));
+        let held = e.held_up(&b.runner.controller, self.replica.tree(), now, |x| {
+            b.moving(x)
+        });
         let mut cancel: Vec<sim::orders::Order> = Vec::new();
         let mut held_walks = Vec::new();
         for (a, walk, said) in held {
