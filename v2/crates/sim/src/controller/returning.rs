@@ -70,6 +70,17 @@ impl Slot {
         }
     }
 
+    /// Sends a crossing held partway back the way it came (#9112). Whether it now goes back.
+    pub(super) fn turn_back(&mut self) -> bool {
+        let Some(trip) = self.trip.as_mut().filter(|t| !t.returning) else {
+            return false;
+        };
+        trip.guarded = true;
+        self.return_along_link();
+        self.beside = 0;
+        true
+    }
+
     fn return_along_link(&mut self) {
         let (Some(trip), Some(track)) = (&mut self.trip, &mut self.track) else {
             return;
@@ -251,7 +262,7 @@ impl<'a> Places<'a> {
 
 /// Where a body at `pose` is in `node`'s frame: in a place, where [`Places`] has it, never its thing's origin; None
 /// when that is not known.
-fn point(tree: Option<&Tree>, node: Id, pose: Pose, places: &Places<'_>) -> Option<Vec3> {
+pub(super) fn point(tree: Option<&Tree>, node: Id, pose: Pose, places: &Places<'_>) -> Option<Vec3> {
     use crate::ground::scene::xform_to;
     let Frame { node: from, slot } = pose.frame;
     let mut at = pose.position;

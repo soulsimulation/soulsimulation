@@ -569,13 +569,16 @@ struct Slot {
     track_len: i64,
     /// Ticks its carry has stood at the last point of its track, held while another body stands where it lands (#4215).
     landing: u32,
+    /// Ticks a crossing has stood on its line, held for a body beside the next of it; none once no body is (#9112).
+    beside: u32,
     /// A carry taken in turns (#6263): held at its end while its landing is taken, for at most [`HOLD_MAX`]; the
     /// other spots along the link's end it may land on instead ([`Controller::hold_along`]).
     along: Option<Vec<EndSpot>>,
     /// A crossing of an ordinary link (#7549): the spots along its link's end it lands on instead, the first free, when
     /// a body stands where it lands ([`Controller::land_along`]).
     ends: Vec<EndSpot>,
-    /// Held at its track's end in the last step, a carry taken in turns whose landing is taken ([`Controller::held`]).
+    /// Held in the last step, by a body beside its line or, a carry taken in turns, at its track's end with its landing
+    /// taken ([`Controller::held`]).
     held: bool,
     /// A carry taken in turns: the node it began on and its way back there, the line's points the other way and the
     /// point it began at ([`Controller::set_down`]).
@@ -941,6 +944,7 @@ impl Controller {
                 track_started: false,
                 trip: None,
                 landing: 0,
+                beside: 0,
                 along: None,
                 ends: Vec::new(),
                 held: false,
@@ -1513,8 +1517,9 @@ impl Controller {
         Ok(())
     }
 
-    /// Whether the carry of `body`, taken in turns, was held at its track's end in the last step, its landing taken
-    /// ([`Controller::hold_along`]): the ladder's to climb as any walker held (#6263).
+    /// Whether the carry of `body` was held in the last step: a body stands beside the next of its line (#9112), or,
+    /// taken in turns, it is at its track's end with its landing taken ([`Controller::hold_along`]). The ladder's to
+    /// climb as any walker held (#6263).
     pub fn held(&self, body: Id) -> bool {
         self.bodies.get(&body).is_some_and(|s| s.held)
     }
@@ -1539,6 +1544,7 @@ impl Controller {
     /// within [`LANDING_ROOM`] of the point it began at, it is carried back along its line the other way, to the node
     /// it began on, held at that end as the carry was, for at most [`HOLD_MAX`] (a carry back, true). Else its hold
     /// runs out now: it lands on its track's end at the next step and is stepped out of any body's room (false).
+    /// One held partway by a body beside its line goes back the way it came (true, #9112): never on past that body.
     /// Never set down mid-link; never moved but by the carry. `crossing-not-under-way` when not carried.
     pub fn set_down(&mut self, body: Id) -> R<bool> {
         let free = |node: Id, at: Vec3| {
@@ -1548,6 +1554,11 @@ impl Controller {
                 .iter()
                 .any(|&(o, _)| o != body)
         };
+        if let Some(s) = self.bodies.get_mut(&body).filter(|s| s.beside > 0)
+            && s.turn_back()
+        {
+            return Ok(true);
+        }
         let back = self.get(body).and_then(|s| s.back.clone());
         let back = back.filter(|(node, line)| line.last().is_some_and(|&p| free(*node, p)));
         let s = self.slot(body)?;
@@ -1844,6 +1855,55 @@ impl Controller {
                             })
                 })
             })
+    }
+
+    /// Whether a body, not carried, is beside the line of the crossing under way of `body` (#9112): level with it, within
+    /// [`LANDING_ROOM`] of where its next step ends, on the floor its line is drawn in or the one it lands on. None when
+    /// there is none; else whether the step waits, as it would bring the crossing nearer. A crossing is carried, so no
+    /// walk's guard keeps that room for it. One held [`SQUEEZE_AFTER`] ticks passes as near as a shoulder turn does
+    /// ([`SQUEEZE`]): a body nobody can move aside does not shut the link. Its last step is the landing's to judge.
+    fn beside_line(
+        &self,
+        body: Id,
+        dt: Micros,
+        tree: Option<&replica::tree::Tree>,
+        places: &returning::Places<'_>,
+    ) -> Option<bool> {
+        let s = self.get(body).filter(|s| !s.returning())?;
+        let mut t = s.track.clone().filter(|t| t.link.is_some())?;
+        let now = s.moved.pose;
+        let next = t.step_line(now.position, dt, false).ok()?;
+        if t.line.is_empty() {
+            return None;
+        }
+        let room = if s.beside >= SQUEEZE_AFTER {
+            SQUEEZE
+        } else {
+            LANDING_ROOM
+        };
+        let here = crate::walk::node_of(&s.moved);
+        let mut on = vec![(here, now.position, next)];
+        if t.to != here {
+            let there = |position| returning::point(tree, t.to, Pose { position, ..now }, places);
+            if let (Some(a), Some(b)) = (there(now.position), there(next)) {
+                on.push((t.to, a, b));
+            }
+        }
+        let mut waits = None;
+        for (node, a, b) in on {
+            for (o, d) in self.near.bodies_within(node, [b.x, b.z], LANDING_ROOM) {
+                // A body in a place is where its entry puts it; one not known is in nobody's way (#9097).
+                let at = (self.body(o).filter(|_| o != body))
+                    .and_then(|m| returning::point(tree, node, m.pose, places));
+                let Some(q) = at.filter(|q| (q.y - b.y).abs() < LEVEL) else {
+                    continue;
+                };
+                let was = i128::from(a.x - q.x).pow(2) + i128::from(a.z - q.z).pow(2);
+                let nearer = d < room && i128::from(d).pow(2) < was;
+                waits = Some(waits.unwrap_or(false) || nearer);
+            }
+        }
+        waits
     }
 
     /// Whether a body other than `body` and those in `leaving`, not carried, stands within `room` (x and z) of where
@@ -2204,7 +2264,16 @@ impl Controller {
         // A carry taken in turns (`along`, #6263) is held instead while a body stands or another carry lands within
         // LANDING_ROOM; at its end it lands on a free spot along the link's end if any. After HOLD_MAX ticks held,
         // whatever its order, it lands on its track's end and is stepped out of any body's room (`landed_by_bound`).
+        // Before any of that, a crossing waits where it is on its line while the next of it would bring it into the
+        // room of a body beside the line, on the floor it leaves or the one it goes to (#9112). That body is asked to
+        // step aside as one at a landing is; after HOLD_MAX ticks held the crossing goes back the way it came.
         let mut hold: BTreeSet<Id> = BTreeSet::new();
+        let beside: BTreeMap<Id, bool> = {
+            let places = returning::Places::new(tree, self.slot_points.as_deref(), at);
+            (self.crossing.iter())
+                .filter_map(|&id| Some((id, self.beside_line(id, dt, tree, &places)?)))
+                .collect()
+        };
         let mut bound: Vec<(Id, i64)> = Vec::new();
         let mut landings: Vec<(Id, Id, Vec3)> = self
             .bodies
@@ -2219,6 +2288,9 @@ impl Controller {
             let Some(t) = s.track.as_ref().filter(|t| t.hold) else {
                 continue;
             };
+            if beside.get(id) == Some(&true) {
+                continue;
+            }
             // An ordinary link's crossing (#7549) waits LANDING_WAIT at most, then lands.
             let last = s.along.is_none() && s.landing >= LANDING_WAIT;
             if s.landing >= HOLD_MAX {
@@ -2312,7 +2384,10 @@ impl Controller {
             }
         }
         for (id, s) in self.bodies.iter_mut() {
-            s.held = s.along.is_some() && hold.contains(id);
+            // It counts on while a body is still beside the line, so one squeezing by is not held again each step.
+            let waits = beside.get(id).copied();
+            s.beside = waits.map_or(0, |w| s.beside + u32::from(w));
+            s.held = waits == Some(true) || s.along.is_some() && hold.contains(id);
             if hold.contains(id) {
                 s.landing += 1;
             } else if s.track.is_none() {
@@ -2320,6 +2395,12 @@ impl Controller {
                 s.along = None;
                 s.ends = Vec::new();
                 s.back = None;
+            }
+        }
+        for (id, _) in beside.into_iter().filter(|&(_, waits)| waits) {
+            hold.insert(id);
+            if let Some(s) = self.bodies.get_mut(&id).filter(|s| s.beside >= HOLD_MAX) {
+                s.turn_back();
             }
         }
         let hold = &hold;
@@ -2330,7 +2411,7 @@ impl Controller {
                     s.stand_held(id, at, o);
                 }
                 Some(_) if hold.contains(&id) => {
-                    // Held at its track's end: it stands there, still carried, out of "who is near".
+                    // Held at its track's end or on its line: it stands there, still carried, out of "who is near".
                     s.stand_held(id, at, o);
                 }
                 Some(on) => {
@@ -2532,6 +2613,14 @@ pub(crate) fn gait_cut(v: Vec3, ground: Ground) -> Vec3 {
 /// A carry waits at its track's end while another body stands within this of where it lands, µm: two personal radii
 /// and slack, as the walk skill keeps them apart (`skills::route`, `ROOM` and `SLACK`, #4215).
 pub const LANDING_ROOM: i64 = 315_000;
+/// How near in height a body is for a crossing to meet it beside its line, µm (#9112): less than a storey, more than a
+/// step.
+const LEVEL: i64 = 1_000_000;
+/// How long a crossing held by a body beside its line keeps [`LANDING_ROOM`] from it, ticks (#9112): the ladder's
+/// shoulder turn (9 s), by when it has asked that body to step aside.
+const SQUEEZE_AFTER: u32 = 180;
+/// What it keeps from then on, µm: one radius and slack, as the shoulder turn does past a still body.
+const SQUEEZE: i64 = skills::route::ROOM + skills::route::SLACK;
 /// The most ticks a carry waits at its track's end for a body standing where it lands (2 s at 20 ticks a second).
 pub const LANDING_WAIT: u32 = 40;
 /// The most ticks a carry taken in turns is held at its track's end (#6263), whatever its order: 16 s at 20 ticks a
@@ -3558,6 +3647,99 @@ mod class_tests {
             was = *p;
         }
         assert_eq!(back.last().unwrap().1, Vec3::ZERO);
+        assert!(!c.carried(id));
+    }
+
+    /// #9112: a body of `size` crossing a link along 3 m of level ground, and one that stands `off` µm beside the
+    /// middle of its line.
+    fn crossing_beside(size: Size, off: i64) -> (Id, Id, Controller, BTreeMap<Id, Surface>) {
+        let (id, family, surface) = fixture();
+        let other = Id::new(Scope([0x65; 16]), 2).unwrap();
+        let build = Build {
+            size,
+            ..Build::STANDARD
+        };
+        let mut c = Controller::new();
+        for (who, at, build) in [
+            (id, Vec3::ZERO, build),
+            (other, Vec3::new(off, 0, 1_500_000), Build::STANDARD),
+        ] {
+            let frame = Frame {
+                node: id,
+                slot: None,
+            };
+            let body = (surface.place_built(who, frame, at, Quat::IDENTITY, build)).unwrap();
+            c.add_built(family.clone(), body, build).unwrap();
+        }
+        let track = Track {
+            link: Some(Id::new(Scope([0x65; 16]), 3).unwrap()),
+            line: vec![Vec3::new(0, 0, 3_000_000)],
+            speed: 1_400_000,
+            to: id,
+            arrive: None,
+            hold: true,
+        };
+        c.carry(id, track).unwrap();
+        (id, other, c, BTreeMap::from([(id, surface)]))
+    }
+
+    /// The crosser's place after each of `ticks` steps, and the least distance to the other body in them.
+    fn cross_ticks(
+        (id, other): (Id, Id),
+        c: &mut Controller,
+        floors: &BTreeMap<Id, Surface>,
+        (from, ticks): (i64, i64),
+    ) -> (Vec3, i64) {
+        let mut least = i64::MAX;
+        for k in from..from + ticks {
+            let out = c.step_on_selected(|_, _, _| Some(floors), 50_000, (k + 1) * 50_000, 1);
+            assert!(out.refused.is_empty(), "{:?}", out.refused);
+            let [p, q] = [id, other].map(|b| c.body(b).unwrap().pose.position);
+            least = least.min(dist2(Vec3 { y: q.y, ..p }, q).isqrt() as i64);
+        }
+        (c.body(id).unwrap().pose.position, least)
+    }
+
+    /// A crossing keeps its room from a body standing beside its line, whatever its size: it waits on its line, held,
+    /// and goes on once that body has stepped aside. Before #9112 only where it lands was read, and it passed by.
+    #[test]
+    fn i9112_a_crossing_waits_for_a_body_beside_its_line_and_goes_on_when_it_steps_aside() {
+        for size in Size::ALL {
+            let (id, other, mut c, floors) = crossing_beside(size, 250_000);
+            let (p, least) = cross_ticks((id, other), &mut c, &floors, (0, 100));
+            assert!(least >= LANDING_ROOM, "{size:?}: {least} µm");
+            assert!(p.z > 1_000_000 && p.z < 1_500_000, "{size:?}: {p:?}");
+            assert!(c.carried(id) && c.held(id), "{size:?}: held on its line");
+            let aside = Track {
+                link: None,
+                line: vec![Vec3::new(1_000_000, 0, 1_500_000)],
+                ..owned_track(id)
+            };
+            c.carry(other, Track { speed: 1_400_000, ..aside }).unwrap();
+            let (p, least) = cross_ticks((id, other), &mut c, &floors, (100, 60));
+            assert!(least >= LANDING_ROOM, "{size:?}: {least} µm");
+            assert_eq!(p.z, 3_000_000, "{size:?}: across");
+            assert!(!c.carried(id), "{size:?}");
+        }
+    }
+
+    /// One nobody moves aside never shuts the link: held as long as the ladder's shoulder turn, the crossing passes as
+    /// near as that turn does. Where even that has no room it goes back where it began, never on past the body.
+    #[test]
+    fn i9112_a_crossing_held_by_a_body_that_stays_squeezes_by_or_goes_back() {
+        let (id, other, mut c, floors) = crossing_beside(Size::Standard, 250_000);
+        let (p, least) = cross_ticks((id, other), &mut c, &floors, (0, 300));
+        assert!(least >= SQUEEZE, "{least} µm");
+        assert_eq!(p.z, 3_000_000, "across");
+
+        let (id, other, mut c, floors) = crossing_beside(Size::Standard, 50_000);
+        let (p, least) = cross_ticks((id, other), &mut c, &floors, (0, 300));
+        assert!(least >= SQUEEZE && p.z < 1_500_000, "{least} µm, {p:?}");
+        assert!(c.held(id));
+        assert_eq!(c.set_down(id), Ok(true), "carried back");
+        let (p, least) = cross_ticks((id, other), &mut c, &floors, (300, 60));
+        assert!(least >= SQUEEZE, "{least} µm");
+        assert_eq!(p, Vec3::ZERO, "back where it began");
         assert!(!c.carried(id));
     }
 
