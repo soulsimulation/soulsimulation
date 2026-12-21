@@ -9,6 +9,7 @@ import { capture } from '../../launch-video/capture.mjs';
 import { cameraShot } from '../../launch-video/scene.mjs';
 import * as S from './site.mjs';
 import { setupParts } from './build-setup.mjs';
+import { readPlan } from './v1-build-plan.mjs';
 
 const out = resolve(process.argv[2]);
 await mkdir(out, { recursive: true });
@@ -17,7 +18,7 @@ const say = (...a) => { const l = [((Date.now() - t00) / 1000).toFixed(1), ...a.
 const cid = id => String(id).replace(/\.(\d+)$/, '-$1');
 const must = (a, what) => { if (a?.ok !== true) throw Error(`${what}: ${JSON.stringify(a).slice(0, 900)}`); return a; };
 const at = { x: 4, z: 8.5 }, plan = 'mars:deck_single', list = setupParts(plan);
-const JOIST = process.env.FILM_JOIST ?? 'joist_2';
+const JOIST = process.env.FILM_JOIST ?? 'joist_1_2';
 const dir = await S.scratchDir();
 const harness = await S.simulatedHarness(dir);
 let takes = [], end;
@@ -49,7 +50,8 @@ try {
   }
   for (const s of seats.slice(1)) say('leave', (await s.cli('leave', act)).ok);
   await sleep(3000);
-  const n = await nodes(), j = site.stock[JOIST], [jx, jy, jz] = n.get(j).at;
+  const n = await nodes(), j = site.stock[JOIST], [sx, sy, sz] = readPlan(plan).slots[JOIST].at_mm, jx = at.x + sx / 1000, jy = sy / 1000, jz = at.z + sz / 1000;
+  say('the joist', jx, jy, jz);
   for (const [k, id] of Object.entries(site.stock)) say('at', k, n.get(id).at, n.get(id).yaw ?? null, n.get(id).slot ?? null);
   for (const s of seats) say('body', n.get(cid(s.body))?.at);
   // the foreman and two of the builders stand off, out of the picture; the other two are free
@@ -79,7 +81,7 @@ try {
   }
   say('unseat', got);
   must(got, 'unseat');
-  for (let i = 0; i < 50; i++) { const m = await nodes(); say('track', m.get(j).at, cid(m.get(j).parent) === crew, m.get(cid(a.body)).at, m.get(cid(b.body)).at); await sleep(400); }
+  for (let i = 0; i < 50; i++) { const m = await nodes(); say('track', m.get(cid(crew))?.at, cid(m.get(j).parent) === cid(crew), m.get(cid(a.body)).at, m.get(cid(b.body)).at); await sleep(400); }
   say('set down', (await a.cli('carry', 'set-down', crew)).ok);
   await sleep(4000);
 } catch (e) { say('STOPPED', String(e.stack ?? e)); process.exitCode = 1; } finally {
