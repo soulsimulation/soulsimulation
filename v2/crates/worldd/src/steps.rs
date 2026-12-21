@@ -21,6 +21,40 @@ fn off_place(body: Id, node: Id, at: Vec3) -> Refusal {
     )
 }
 
+/// The nearest place on `ground` beside body `id` that it may walk to and that `cut` does not take, no other body within
+/// its room there, and the way it faces as it goes (#9197). None where there is none within the rings searched.
+fn clear_place(
+    b: &crate::bodies::Bodies,
+    ground: Id,
+    id: Id,
+    cut: impl Fn(Vec3) -> R<bool>,
+) -> R<Option<(Id, Vec3, Quat)>> {
+    let c = &b.runner.controller;
+    let Some(body) = c.body(id).filter(|m| m.pose.frame.node == ground) else {
+        return Ok(None);
+    };
+    let (at, radius) = (body.pose.position, class_radius(c, id));
+    let vacant = |p| {
+        c.bodies().all(|other| {
+            other.id == id
+                || other.pose.frame.node != ground
+                || apart(other.pose.position, p) > (radius + class_radius(c, other.id)) * 1000
+        })
+    };
+    for d in (1..=sim::spots::RINGS).map(|k| k * sim::spots::PITCH) {
+        for (dx, dz) in [(d, 0), (-d, 0), (0, d), (0, -d)] {
+            let p = at
+                .plus(Vec3::new(dx, 0, dz))
+                .map_err(|_| invalid_station())?;
+            if check_delta(at, p).is_ok() && !cut(p)? && vacant(p) && b.town.may_walk_to(body, p) {
+                let face = sim::controller::facing_toward(at, p).unwrap_or(Quat::IDENTITY);
+                return Ok(Some((ground, p, face)));
+            }
+        }
+    }
+    Ok(None)
+}
+
 impl Engine {
     /// Read this tick's already written effects as well as the committed world, without a second world state.
     pub(crate) fn member_tree(&self, live: &Tree) -> R<Tree> {
@@ -426,7 +460,14 @@ impl Engine {
                         }
                         let next = self.member_part(&tree, b, a, now, &busy, walking);
                         tree = self.member_tree(live)?;
-                        if let Some(next) = next? {
+                        let next = match next {
+                            Ok(next) => next,
+                            Err(r) => {
+                                let off = self.member_in_way_clearance(&tree, b, a, r, &mut free)?;
+                                return Ok((None, off));
+                            }
+                        };
+                        if let Some(next) = next {
                             let path = match &next {
                                 ApproachWalk::Lead(m, ground, at, _) => {
                                     ClearancePath::Travel(m.body, *ground, *at)
@@ -447,7 +488,11 @@ impl Engine {
                             }
                             let (m, ground, at, face) = match next {
                                 ApproachWalk::Lead(m, g, p, q) => (m, g, p, q),
-                                ApproachWalk::Passage(_, r) => return Err(r),
+                                ApproachWalk::Passage(_, r) => {
+                                    let off =
+                                        self.member_in_way_clearance(&tree, b, a, r, &mut free)?;
+                                    return Ok((None, off));
+                                }
                             };
                             todo.push((a, m.body, m.soul, ground, at, face));
                             joins.insert((a, m.body), m.intent);
@@ -584,24 +629,9 @@ impl Engine {
             if !inside(at)? {
                 continue;
             }
-            let vacant = |p| {
-                c.bodies().all(|other| {
-                    other.id == id
-                        || other.pose.frame.node != ground
-                        || apart(other.pose.position, p)
-                            > (radius + class_radius(c, other.id)) * 1000
-                })
-            };
-            for d in (1..=sim::spots::RINGS).map(|k| k * sim::spots::PITCH) {
-                for (dx, dz) in [(d, 0), (-d, 0), (0, d), (0, -d)] {
-                    let p = at.plus(Vec3::new(dx, 0, dz)).map_err(|_| invalid())?;
-                    check_delta(at, p)?;
-                    if !inside(p)? && vacant(p) && b.town.may_walk_to(body, p) {
-                        free.swap(i, 0);
-                        let face = sim::controller::facing_toward(at, p).unwrap_or(Quat::IDENTITY);
-                        return Ok(vec![(ground, p, face)]);
-                    }
-                }
+            if let Some(place) = clear_place(b, ground, id, inside)? {
+                free.swap(i, 0);
+                return Ok(vec![place]);
             }
             return Err(refusal("member.clearance-waiting", show(id)));
         }
@@ -662,30 +692,8 @@ impl Engine {
             if !stood_on(&floors, at, room) || !upright {
                 continue;
             }
-            let vacant = |p| {
-                c.bodies().all(|other| {
-                    other.id == id
-                        || other.pose.frame.node != ground
-                        || apart(other.pose.position, p)
-                            > (radius + class_radius(c, other.id)) * 1000
-                })
-            };
-            'rings: for d in (1..=sim::spots::RINGS).map(|k| k * sim::spots::PITCH) {
-                for (dx, dz) in [(d, 0), (-d, 0), (0, d), (0, -d)] {
-                    let p = at
-                        .plus(Vec3::new(dx, 0, dz))
-                        .map_err(|_| invalid_station())?;
-                    if check_delta(at, p).is_ok()
-                        && !stood_on(&floors, p, radius * 1000)
-                        && vacant(p)
-                        && b.town.may_walk_to(body, p)
-                    {
-                        let face = sim::controller::facing_toward(at, p).unwrap_or(Quat::IDENTITY);
-                        clear = Some((i, id, (ground, p, face)));
-                        break 'rings;
-                    }
-                }
-            }
+            let on = |p| Ok(stood_on(&floors, p, radius * 1000));
+            clear = clear_place(b, ground, id, on)?.map(|place| (i, id, place));
             if clear.is_some() {
                 break;
             }
@@ -744,6 +752,99 @@ impl Engine {
         let asm = self.asm.as_mut().ok_or_else(invalid_station)?;
         asm.unstalled(crew);
         Err(asm.skip(tree, (plan, slot), reason, joins, stood, now))
+    }
+
+    /// #9197: crew `crew` was refused `why`, its put for a body in the way of the part or of a carrier, or its set-down
+    /// for one the part would come down on. A member of the build who stands there idle joined once and was told to
+    /// decide nothing, so nothing else sends it off: it is given the nearest clear place to walk to, and what was
+    /// refused is asked again on the next pass. For anybody else in the way, a member at other work, asleep or holding
+    /// something among them, or with no clear place, `why` stands.
+    fn member_in_way_clearance(
+        &self,
+        tree: &Tree,
+        b: &crate::bodies::Bodies,
+        crew: Id,
+        why: Refusal,
+        free: &mut [&Member],
+    ) -> R<Stations> {
+        use sim::activity::{Tested, carry};
+        let c = &b.runner.controller;
+        let hands = self.activities.members(crew).unwrap_or_default();
+        let (Some(k), [f, h, ..], Some((plan, slot))) =
+            (self.carries.get(&crew), hands, goal_of(tree, crew))
+        else {
+            return Err(why);
+        };
+        let (board, ground) = (k.board, k.ground);
+        let (front, back) = (stands(c, f.body)?.1, stands(c, h.body)?.1);
+        let outline = k.landing(front, back)?;
+        let holders: Vec<Id> = hands.iter().map(|m| m.body).collect();
+        let tested = self.asm.as_ref().and_then(|a| a.tested(crew, &why));
+        // Who is in the way, and how far the part and its carriers go: nowhere, for a part that comes straight down.
+        let (in_way, way) = if why.name == replica::edit::BURIES {
+            (under(c, ground, &outline, &holders), Vec3::ZERO)
+        } else if let Some(Tested::Body(body)) = tested {
+            let seat = tree
+                .handle(plan)
+                .zip(tree.handle(ground))
+                .and_then(|(plan, on)| sim::ground::scene::slot_points(tree, plan, on).ok())
+                .and_then(|v| v.into_iter().find(|(n, _)| *n == slot));
+            let (centre, turn) = k.node_at(front, back)?;
+            let way = seat.and_then(|(_, seat)| {
+                let held = turn.then(k.load.turn).ok()?;
+                let at = centre.minus(held.rotate(k.load.middle).ok()?).ok()?;
+                Some(Vec3::new(seat.x - at.x, 0, seat.z - at.z))
+            });
+            let Some(way) = way else {
+                return Err(why);
+            };
+            (BTreeSet::from([body]), way)
+        } else {
+            return Err(why);
+        };
+        // The part's outline all along its way, less than half a body's width apart.
+        let steps = apart(Vec3::ZERO, way) / 200_000 + 1;
+        for i in 0..free.len() {
+            let m = free[i];
+            let idle = in_way.contains(&m.body)
+                && !private(tree, plan, board, m.soul)
+                && c.input(m.body)
+                    .is_some_and(|v| v.stance == sim::controller::Stance::Stand)
+                && c.claims(m.body)
+                    .is_some_and(|held| clearance_hands_free(tree, &self.rules, m.body, held));
+            if !idle {
+                continue;
+            }
+            let radius = class_radius(c, m.body);
+            let cut = |p: Vec3| -> R<bool> {
+                let r = radius * 1000;
+                let feet = [[-r, -r], [r, -r], [r, r], [-r, r]].map(|[x, z]| [p.x + x, p.z + z]);
+                let met = (0..=steps).any(|n| {
+                    let on = outline.map(|[x, z]| [x + way.x * n / steps, z + way.z * n / steps]);
+                    carry::overlap(&on, &feet)
+                });
+                if met || way == Vec3::ZERO {
+                    return Ok(met);
+                }
+                // Nor where a carrier walks, or takes its hold again at the end.
+                for id in &holders {
+                    let (_, from) = stands(c, *id)?;
+                    let to = from.plus(way).map_err(|_| invalid_station())?;
+                    let room = crate::assembly::passing_room(class_radius(c, *id), radius);
+                    if !crate::assembly::pass_clear(from, to, p, room)
+                        || apart(to, p) < crate::assembly::PUT_REACH + room * 1000
+                    {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            };
+            if let Some(place) = clear_place(b, ground, m.body, cut)? {
+                free.swap(i, 0);
+                return Ok(vec![place]);
+            }
+        }
+        Err(why)
     }
 
     /// Let a joined idle member clear a suspended part's translation before it walks.
