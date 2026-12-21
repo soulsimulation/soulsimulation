@@ -1835,8 +1835,19 @@ pub struct Reads {
     pub carriers: Vec<(replica::kinds::sizes::Size, bool)>,
 }
 
+/// How far a crew may shift, µm on each axis, and still stand where it was (#9186): a carrier that has arrived is still
+/// brought to its place by a few micrometres at a time. Far less than [`ADMIT_MARGIN`], which a place found allows for.
+const SHIFTED: i64 = 1_000;
+
+/// Whether `b` is where `a` was, to [`SHIFTED`].
+fn unshifted(a: Vec3, b: Vec3) -> bool {
+    [(a.x, b.x), (a.y, b.y), (a.z, b.z)]
+        .iter()
+        .all(|(a, b)| (a - b).abs() <= SHIFTED)
+}
+
 /// What a search is for: another crew's place, pose or carriers is another search.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 struct Sought {
     part: Id,
     goal: (Id, Option<u64>),
@@ -1844,6 +1855,22 @@ struct Sought {
     end: (Vec3, Quat),
     ends: [Id; 2],
     carriers: Vec<Carrier>,
+}
+
+impl Sought {
+    /// Whether `o` is for the same place with the crew where it was. How the part is turned follows from where its
+    /// carriers stand.
+    fn same(&self, o: &Sought) -> bool {
+        (self.part, self.goal, self.ends) == (o.part, o.goal, o.ends)
+            && unshifted(self.from.0, o.from.0)
+            && unshifted(self.end.0, o.end.0)
+            && self.carriers.len() == o.carriers.len()
+            && self
+                .carriers
+                .iter()
+                .zip(&o.carriers)
+                .all(|(a, b)| Carrier { feet: b.feet, ..*a } == *b && unshifted(a.feet, b.feet))
+    }
 }
 
 /// A put's search, carried over ticks (#9186). In memory alone: after a restart it begins again and ends the same.
@@ -1919,12 +1946,24 @@ struct Kept {
 
 /// What a build asks a put with: the part and its place, where the part is held, and each member of the crew with its
 /// join and where it stands.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct Asked {
     pub part: Id,
     pub goal: (Id, u64),
-    pub held: Option<(Vec3, Quat)>,
+    pub held: Vec3,
     pub crew: Vec<(Id, Id, Option<Vec3>)>,
+}
+
+impl Asked {
+    /// Whether `o` asks the same with the crew where it was ([`unshifted`]).
+    fn same(&self, o: &Asked) -> bool {
+        (self.part, self.goal) == (o.part, o.goal)
+            && unshifted(self.held, o.held)
+            && self.crew.len() == o.crew.len()
+            && self.crew.iter().zip(&o.crew).all(|(a, b)| {
+                (a.0, a.1) == (b.0, b.1) && a.2.zip(b.2).is_some_and(|(a, b)| unshifted(a, b))
+            })
+    }
 }
 
 /// A take, written (#5067): the crew's node's pose where the part was taken (`from`: the part did not move), its pose
@@ -5197,7 +5236,7 @@ impl Assembly {
     ) -> Option<Option<Vec3>> {
         let same = searches
             .get(&activity)
-            .is_some_and(|s| s.sought == sought && (s.found.is_none() || s.reads == reads()));
+            .is_some_and(|s| s.sought.same(&sought) && (s.found.is_none() || s.reads == reads()));
         if !same {
             let spots = admission_spots(&sought.carriers, sought.from, sought.end.0);
             let search = Search {
@@ -5237,7 +5276,7 @@ impl Assembly {
         let k = self
             .kept
             .get(&activity)
-            .filter(|k| &k.asked == asked && (late || now < k.until))?;
+            .filter(|k| k.asked.same(asked) && (late || now < k.until))?;
         if let Some(a) = &k.approach {
             self.approaches.insert(activity, a.clone());
         }
@@ -9488,6 +9527,13 @@ mod tests {
                 assert_eq!(run(&mut asm, 2, 1_000), (Some(whole), most));
                 assert_eq!(run(&mut asm, 2, 1), (Some(whole), 0));
                 assert_eq!(ticks, 1);
+                // A carrier brought 38 µm nearer its place has not moved.
+                let mut nudged = Hunt::new(shut);
+                nudged.carriers[1].feet.z += 38;
+                nudged.from.0.z += 19;
+                let was = tried.get();
+                let found = nudged.tick(&mut asm, crew, 1_000_000_000, 2, &tried);
+                assert_eq!((found, tried.get() - was), (Some(whole), 0));
             }
         }
     }
@@ -9551,7 +9597,7 @@ mod tests {
         let asked = |x| Asked {
             part: w.crew,
             goal: (w.ground, 1),
-            held: None,
+            held: Vec3::ZERO,
             crew: vec![(w.bodies[0], w.crew, Some(Vec3::new(x, 0, 0)))],
         };
         let (crew, now) = (w.crew, w.now);
@@ -9566,7 +9612,13 @@ mod tests {
             kept(&mut w.asm, 0, now + ASKED_AGAIN, true),
             Some(r.clone())
         );
-        assert_eq!(kept(&mut w.asm, 1, now, true), None, "its crew has moved");
+        // A carrier brought to its place by micrometres has not moved.
+        assert_eq!(kept(&mut w.asm, SHIFTED, now, false), Some(r.clone()));
+        assert_eq!(
+            kept(&mut w.asm, SHIFTED + 1, now, true),
+            None,
+            "its crew has moved"
+        );
         // One that searched nothing is asked again at the next tick, and stands until that is answered.
         w.asm.searched = None;
         w.asm.keep_put(crew, asked(0), &r, now);
