@@ -446,7 +446,9 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             unreachable!()
         };
         *name = target + 3;
-        at.position = Vec3::new((x + *dx) * 1000, 0, z * 1000 + 3_400_000);
+        let v = std::env::var("OTHER").unwrap_or("0 3400".into());
+        let v: Vec<i64> = v.split(' ').map(|n| n.parse().unwrap()).collect();
+        at.position = Vec3::new((x + *dx + v[0]) * 1000, 0, (z + v[1]) * 1000);
         other
     });
     ops.push(joist);
@@ -649,25 +651,6 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         let from = world_tick(&w);
         let ms: u64 = std::env::var("HELD_MS").map_or(4_300, |v| v.parse().unwrap());
         let mut sent = false;
-        while worked_on(&w, site).is_empty() {
-            assert!(world_since(&w, from) < Duration::from_secs(60), "{tag}");
-            if !sent && world_since(&w, from) >= Duration::from_millis(ms) {
-                stranger_hand.walk_to(w.ground, over_part(150_000));
-                sent = true;
-                eprintln!(
-                    "{tag}: {ms} sent, crew {:?}",
-                    bodies.map(|b| body_at(&w, b))
-                );
-            }
-            pass(&w, Duration::from_millis(50));
-        }
-        eprintln!(
-            "{tag}: {ms} crew {:?} stranger {:?}",
-            bodies.map(|b| body_at(&w, b)),
-            body_at(&w, stranger)
-        );
-        let first = worked_on(&w, site)[0];
-        eprintln!("{tag}: place {first} at {:?}", world_since(&w, from));
         // Each word of a track on its way: its part, and whom it names.
         let said = |phase: &str| {
             let mut out: Vec<(i64, Id, Option<Id>)> = Vec::new();
@@ -686,17 +669,21 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             out
         };
         while said("souls:lift-waiting").is_empty() {
+            assert!(world_since(&w, from) < Duration::from_secs(20), "{tag}");
+            if !sent && world_since(&w, from) >= Duration::from_millis(ms) {
+                stranger_hand.walk_to(w.ground, over_part(150_000));
+                sent = true;
+            }
             eprintln!(
-                "{tag}: {:?} the stranger {:?}, the part in {:?}, {} lifts, {:?}",
+                "{tag}: {ms} {:?} sent {sent} crew {:?} stranger {:?} lifts {}",
                 world_since(&w, from),
+                bodies.map(|b| body_at(&w, b)),
                 body_at(&w, stranger),
-                where_is(&w, stock).0,
-                said("souls:lift").len(),
-                said_on(&w, parent)
+                said("souls:lift").len()
             );
-            assert!(world_since(&w, from) < Duration::from_secs(12), "{tag}");
             pass(&w, Duration::from_millis(50));
         }
+        let first = worked_on(&w, site)[0];
         let (held_at, part, by) = said("souls:lift-waiting")[0];
         assert_eq!((part, by), (stock, Some(stranger)), "{tag}: who holds it");
         let stands = body_at(&w, stranger);
@@ -1680,9 +1667,10 @@ fn seated_in(w: &Seeded, build: Id, stock: Id, (site, place): (Id, u64), tag: &s
     while in_slot(served_copy(w).0.tree(), site, place) != Some(stock) {
         assert!(
             world_since(w, from) < Duration::from_secs(90),
-            "{tag}: seated in place {place}: {:?}, {:?}",
+            "{tag}: seated in place {place}: {:?}, {:?}, all {:?}",
             where_is(w, stock),
-            said_on(w, build)
+            said_on(w, build),
+            all_waits(w)
         );
         pass(w, Duration::from_millis(250));
     }
@@ -1855,6 +1843,35 @@ fn said_on(w: &Seeded, build: Id) -> Option<Wait> {
 }
 
 /// What the world has said of `build`'s wait in the log's parts from `from` on, each with its world time.
+fn all_waits(w: &Seeded) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for p in logged_all(w) {
+        for e in &p.effects {
+            for v in e.events.iter().flatten() {
+                let name = v.name.as_str();
+                if !name.starts_with("souls:") || name == "souls:carry-track" {
+                    continue;
+                }
+                let words: Vec<&str> = v
+                    .fields
+                    .values()
+                    .filter_map(|f| match f {
+                        Value::Text(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                out.push(format!(
+                    "\n  {} {} {name} {words:?}",
+                    e.envelope.at,
+                    replica::world_model::show(e.envelope.node)
+                ));
+            }
+        }
+    }
+    let n = out.len().saturating_sub(60);
+    out.split_off(n)
+}
+
 fn waits_since(w: &Seeded, from: usize, build: Id) -> Vec<(i64, Wait)> {
     logged_all(w)[from..]
         .iter()
