@@ -178,19 +178,24 @@ tests_worldd_nightly() { # TRIAL BRANCH ONLY: never merged
   echo "== fmt"; cargo fmt --all -- --check || true
   echo "== clippy"; cargo clippy -p worldd --all-targets --locked -- -D warnings 2>&1 | grep -aE "^error|^warning" -A12 || true
   rows() { cargo test -p worldd --locked --test edit_served -- --ignored variant_1_ variant_shade_a_plan --nocapture 2>&1 | grep -aE "^L9|^join order|^the shade|^\\| |test result|^error" -A1 | cut -c1-420 || true; }
-  echo "== with it"; one i9257; one i9197; one i8774_an_idle i8774_a_stranger i8774_a_member i8143 a_part_a
+  echo "== with it"; one i9257; one i9197; one i8774_an_idle i8774_a_stranger i8774_a_member i8143 a_part_a; one i8500 i9144 member_part::
   echo "== rows with it"; rows
+  cp crates/worldd/src/steps.rs /tmp/steps.rs
   python3 - <<'P'
 p='crates/worldd/src/steps.rs'; s=open(p).read()
-a="                || (sent || m.linear == Vec3::ZERO) && met(id, None)\n"
+a="stuck.get_or_insert((m.body, None));"
 assert s.count(a)==1
-b="idle.any(|m| m.body == *id && self.may_send(tree, c, (plan, part), m))"
-assert s.count(b)==1
-s=s.replace(b,"false && "+b)
-open(p,'w').write(s.replace(a,"                || false && (sent || m.linear == Vec3::ZERO) && met(id, None)\n"))
+open(p,'w').write(s.replace(a,"let _: &mut Option<(Id, Option<Spot>)> = &mut stuck;"))
 P
-  echo "== without it"; one i9257
-  echo "== rows without it"; rows
+  echo "== without: one with nowhere to go"; one i9257
+  cp /tmp/steps.rs crates/worldd/src/steps.rs; touch crates/worldd/src/steps.rs
+  python3 - <<'P'
+p='crates/worldd/src/steps.rs'; s=open(p).read()
+a=" && !self.raising.contains_key(&crew))\n        else {\n            return Ok(vec![]);\n        };\n        let floors"
+assert s.count(a)==1
+open(p,'w').write(s.replace(a,")\n        else {\n            return Ok(vec![]);\n        };\n        let floors"))
+P
+  echo "== without: a raise left alone"; one i8500 i9144 member_part::
 }
 # The tests named in the arguments. One that measures writes its row to the log as it ends, passed or not
 # (`nightly row: `, member_variants.rs, #6503), under the heading said first here, and nightly-report.mjs puts the rows in
