@@ -164,6 +164,19 @@ fn seed_with_presets(
     souls: u64,
     configure: impl FnOnce(&Path),
 ) -> (PathBuf, Vec<Id>, Served) {
+    seed_with_env(d, facts, at, socket, souls, configure, &[])
+}
+
+/// [`seed_with_presets`], the served world started with `env` set (a debug build's test switches).
+fn seed_with_env(
+    d: &Path,
+    facts: &str,
+    at: (i64, i64),
+    socket: &Path,
+    souls: u64,
+    configure: impl FnOnce(&Path),
+    env: &[(&str, &str)],
+) -> (PathBuf, Vec<Id>, Served) {
     let path = d.join("facts.json");
     std::fs::write(&path, facts).unwrap();
     let dir = d.join("w");
@@ -202,6 +215,7 @@ fn seed_with_presets(
         .env_remove("DIRECTORY_STORE_URL")
         .env_remove("SOULS_BACKUP_URL")
         .env_remove("SOULS_BACKUP_KEY_FILE")
+        .envs(env.iter().copied())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn_world()
@@ -2460,5 +2474,7 @@ mod side_holds;
 #[path = "carry_served/standing.rs"]
 mod standing;
 
+#[path = "carry_served/floors.rs"]
+mod floors;
 #[path = "carry_served/place_taken.rs"]
 mod place_taken;
