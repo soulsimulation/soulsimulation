@@ -724,6 +724,42 @@ fn teardown_4_holders_take_each_frame_then_the_high_beams_come_out() {
     k.beams_off(true);
 }
 
+/// #9110: a hold crew made by an offer on a standing frame says whose hands are on it as it starts: its holds,
+/// `souls:held` on the frame, name both its holders, so the page draws their hands and B18 counts them. On main the
+/// crew said no holds at all, and B18 counted its members as holders by membership alone.
+#[test]
+fn i9110_a_hold_crew_offered_on_a_standing_frame_says_its_holds() {
+    use sim::activity::carry::grips::{GRIPS, HELD, Holds};
+    use std::collections::BTreeSet;
+    let (mut k, _) = Bay::down_to("i9110", 4);
+    let crews = k.hold_frames();
+    for (f, (crew, (a, b))) in crews.into_iter().zip([(2, 3), (4, 5)]).enumerate() {
+        let held = logged(&k.w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&crew.to_value()))
+            .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
+            .next_back()
+            .expect("the crew says its holds");
+        let named: BTreeSet<Id> = held.holds.iter().map(|h| h.body).collect();
+        println!(
+            "#9110 frame {f}'s holders: {} on {} by {named:?}",
+            held.phase,
+            show(held.load)
+        );
+        assert_eq!(held.load, k.frames[f], "on the frame");
+        assert_eq!(held.phase, HELD);
+        assert_eq!(
+            named,
+            BTreeSet::from([body_of(&k.w, k.w.souls[a]), body_of(&k.w, k.w.souls[b])]),
+            "both holders named"
+        );
+    }
+    // Held by its two, the frames stand while the high beams come out, as before.
+    k.beams_off(true);
+}
+
 #[test]
 fn teardown_5_the_low_beams_come_out_while_the_frames_are_held() {
     let (mut k, _) = Bay::down_to("td5", 5);

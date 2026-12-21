@@ -1024,3 +1024,37 @@ pub(super) fn held(part: Id, bodies: &[Id]) -> crate::activity::carry::grips::Ho
             .collect(),
     }
 }
+
+/// #9110: a hold crew that says no holds holds nothing. Bent a raised with a started crew of two on it whose node says
+/// no holds is refused `support.none` ("held by nobody"); with holds naming both, as a world writes them when the crew
+/// starts, it stands. On main the two members counted as holders by membership alone.
+#[test]
+fn i9110_a_hold_crew_that_says_no_holds_holds_nothing() {
+    let mut w = World::new();
+    let bent = w.bents[0];
+    let mut changes = vec![Change::Create {
+        node: bent,
+        kind: n(&w.s.full["mars:timber_bent"]),
+        pose: pose(w.site, Some(w.s.slots["bent_a"])),
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    }];
+    let act = w.id();
+    let mut said = w.hold_changes(bent, act, 2);
+    let holds = said.pop().expect("its holds");
+    assert!(
+        matches!(&holds, Change::Set { field, .. } if *field == crate::activity::carry::grips::F_GRIPS)
+    );
+    changes.extend(said);
+    refused(
+        w.write(w.site, changes.clone()),
+        "support.none",
+        "held by nobody",
+        "a crew of two that says no holds",
+    );
+    changes.push(holds);
+    accepted(
+        w.write(w.site, changes),
+        "the same crew, its holds naming both",
+    );
+}
