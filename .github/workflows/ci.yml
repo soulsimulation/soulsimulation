@@ -6,12 +6,26 @@ permissions:
   contents: read
 jobs:
   trial:
+    strategy:
+      fail-fast: false
+      matrix: { rule: [with, without] }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
-      - name: Strewn yards, slopes and bodies among stock, on the new head
+      - name: Without the change, main as this head has it
+        if: matrix.rule == 'without'
+        run: |
+          git fetch -q --depth=1 origin 7658e5aa5b0efbab792c3a0164e8870eab62ea18
+          git checkout -q FETCH_HEAD -- v2 content packages
+      - name: The three tests that are red on the pull request, three times
         run: |
           cd v2
-          timeout 2400 cargo test -q -p sim --release --test walkable_tops --locked -- --nocapture --test-threads=1 2>&1 | grep -E '#R2|panicked|test result|^error|^ *-->' | cut -c1-1500 | head -120
+          cargo test -q -p worldd --test edit_served --locked --no-run
+          for i in 1 2 3; do
+            for t in a_soul_walks_between_the_posts_of_a_live_placed_frame a_late_stranger_reverses_the_fit_before_a_retry idle_parent_member_steps_clear_before_child_beam_lands; do
+              echo "== run $i $t"
+              timeout 600 cargo test -q -p worldd --test edit_served --locked -- --nocapture --test-threads=1 "$t" 2>&1 | cut -c1-400 | grep -E "crosses the frame|panicked|assert|unreachable|mm from the middle|test result" || true
+            done
+          done
