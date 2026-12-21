@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { FULL_EVENTS, JOBS, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredOnly, deferredReceipt, greenAtHead, greenCommand, lightOnly, jobsFor, runnerFor, smokeFor, bundleFor, windowFor, windowed } from './ci-scope.mjs';
@@ -953,4 +953,28 @@ test('the release bundle check runs on what the release bundle reads or installs
   assert.equal(bundleFor([]), true);
   assert.deepEqual(unscopedFiles(['v2/tools/ops/release/prepare.sh', 'v2/tools/ops/release/bundle-check.sh'], 'pull_request'), [],
     'the bundle check counts as checking the release scripts');
+});
+
+test('#6503: the nightly worldd leg ends as cargo did, and gives the rows its tests wrote either way', () => {
+  const v2 = fileURLToPath(new URL('../../v2', import.meta.url)), dir = mkdtempSync(join(tmpdir(), 'nightly-leg-'));
+  const pick = ['step', 'tests_worldd_nightly', 'nightly_tests', 'gap_rows'].map(f => `/^${f}()/,/^}/p`).join(';');
+  const run = code => spawnSync('bash', ['-c', `set -euo pipefail; eval "$(sed -n '${pick}' tools/ci.sh)"
+    cargo() { echo '| b | row |' >> "$NIGHTLY_ROWS"; echo '| a | row |' >> "$NIGHTLY_ROWS"; echo CARGO; return ${code}; }
+    tests_worldd_nightly`], { cwd: v2, encoding: 'utf8', env: { PATH: process.env.PATH, TMPDIR: dir, GITHUB_STEP_SUMMARY: join(dir, `summary-${code}`) } });
+  const served = join(v2, 'crates/worldd/tests/edit_served');
+  const gaps = [join(v2, 'crates/worldd/tests/edit_served.rs'), ...readdirSync(served).filter(f => f.endsWith('.rs')).map(f => join(served, f))]
+    .flatMap(f => [...readFileSync(f, 'utf8').matchAll(/#\[ignore = "gap: (#\d+)"\]\n(?:#\[.*\n)*fn (\w+)/g)].map(([, issue, name]) => ({ issue, name: name.replaceAll('_', ' ') })));
+  try {
+    for (const code of [0, 101]) {
+      const r = run(code);
+      assert.equal(r.status, code, r.stderr);
+      assert.match(r.stdout, /^nightly row: \| build \|.*\nnightly row: \|(---\|){9}\n(nightly row: \| .*NOT PROVED.* \|\n)*CARGO$/m, 'the heading comes before the tests, which write their rows as they end');
+      const summary = readFileSync(join(dir, `summary-${code}`), 'utf8');
+      assert.match(summary, /^\| build \|.*\n\|(---\|){9}\n\| a \| row \|\n\| b \| row \|\n/);
+      for (const text of [r.stdout, summary]) {
+        assert.equal(text.match(/NOT PROVED/g)?.length ?? 0, gaps.length, 'a test marked gap is a row, never silence');
+        for (const g of gaps) assert.ok(text.includes(`| ${g.name} | - | - | - | - | - | - | not run | **NOT PROVED**, fails for ${g.issue} |`), g.name);
+      }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
