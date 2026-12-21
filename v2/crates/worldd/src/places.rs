@@ -1304,7 +1304,7 @@ mod tests {
         let block = |lo: [i64; 2], hi: [i64; 2]| Solid {
             ring: [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]].map(|c| c.map(|v| v * 1_000)),
             y0: 0,
-            y1: M,
+            y1: 1_000_000,
             loose: false,
         };
         let at = |x: i64, z: i64| Vec3::new(x * 1_000, 0, z * 1_000);
