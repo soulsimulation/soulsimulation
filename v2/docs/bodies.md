@@ -331,7 +331,12 @@ hold as the feet reach it, never a grip; a hand on the highest free hold or grip
 point (scaled the same way), two hands sharing a grip when no free point is in
 reach; a hand whose point leaves the band moves to one in it, and lets go when none is in it, so near the top of a
 line with no grips the hands are free; `[at, limb]` lets go),
-so the page puts hands and feet where the world says. Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is
+so the page puts hands and feet where the world says. A ladder link is climbed the same way (#5563, `links::climb`,
+`worldd::climbs`): the tick a body steps onto it, the record `souls:climb` is written with the ladder's rungs as the
+line (its entry's `holds_mm`; else 250 mm up it and then each 350 mm), the foot of the ladder first and the landing last,
+and the contacts for the whole way, since the world carries the body at one speed. It is written again only when that
+turns out otherwise: held up (every limb stays on its rung), going on, or off the ladder before it lands (the same
+start, cut short, every limb let go). Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is
 refused `thing-occupied`, a god edit refused). A restart that finds a body on a line of holds, part-way up or down
 it (`Slots::line_at`), carries it down each hold below it to the foot (`Slots::resume_on_holds`, from `Bodies::begin`),
 never straight down through the thing; its `souls:restarted` entry, `resume-holds`, carries the line and the contacts
