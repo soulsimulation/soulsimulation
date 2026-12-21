@@ -4174,7 +4174,14 @@ impl Assembly {
                                 || carriers_at(&judged, from, at)
                                     .is_ok_and(|crew| fed(&*tree, &crew, at, end, feed).is_ok())
                         };
-                        let whence = match fed_from(&*tree, end, from.0.y, feed, &feeds) {
+                        let began = std::time::Instant::now();
+                        let found = fed_from(&*tree, end, from.0.y, feed, &feeds);
+                        eprintln!(
+                            "FEEDCOST {} us, checked {brought}, found {}",
+                            began.elapsed().as_micros(),
+                            found.is_some()
+                        );
+                        let whence = match found {
                             Some((p, front)) => {
                                 if let (Some(slot), Some(members)) = (slot, acts.members(activity))
                                     && crate::engine::steps::member_parent(tree, activity).is_some()
