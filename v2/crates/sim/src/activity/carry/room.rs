@@ -24,8 +24,8 @@ use replica::pose::{Quat, Vec3};
 
 use super::turn::{Ends, GREED, Lattice, MARGIN, ROOM, STEP, State, off_segment, turn_from};
 use super::{
-    Fixed, Load, Quad, R, SWEEP_STEP, depth_in, len, outline, outline_at, refuse, scale, way,
-    yaw_toward,
+    Fixed, Load, Quad, R, SWEEP_STEP, bounds, depth_in, len, outline, outline_at, refuse, scale,
+    way, yaw_toward,
 };
 use crate::ground::scene::Xz;
 use crate::ground::{BODY_HIGH, BODY_LOW, CUT_ROOM};
@@ -68,6 +68,8 @@ pub struct Ask {
     pub standing: Vec<Standing>,
     /// The boxes of the parts seated on the ground that a body would walk into: its walk stops short of them (#5571).
     pub seated: Vec<Quad>,
+    /// How far ahead of each carrier its walk looks for one of those, µm.
+    pub ahead: i64,
 }
 
 /// What keeps a crew from where it is sent ([`stopped_by`]).
@@ -121,9 +123,9 @@ pub fn walk_clear(ask: &Ask, fixed: &Fixed) -> bool {
 pub fn stopped_by(ask: &Ask, fixed: &Fixed) -> Option<Stop> {
     let room = Room::new(ask, fixed, 0).ok()?;
     room.stop(ask.from, ask.to, ask.to).or_else(|| {
-        led(ask.from, ask.to, 100)?
-            .windows(2)
-            .find_map(|w| room.stop(w[0], w[0], w[1]))
+        let poses = led(ask.from, ask.to, 100)?;
+        let on = poses.windows(2).find_map(|w| room.stop(w[0], w[0], w[1]));
+        on.or_else(|| room.ahead(&poses).map(|(k, f)| Stop::Carrier(k, f)))
     })
 }
 
@@ -185,6 +187,8 @@ struct Room<'a> {
     /// The node off its carriers' middle, `[along, across]`, and its own line in their frame.
     off: [i64; 2],
     line: [i64; 2],
+    /// The seated parts within reach of any way: the rest of a full ground is not asked again at every pose.
+    seated: Vec<Quad>,
     /// What the load is in where it stands now, and how deep.
     began: Vec<(Quad, i64)>,
     /// What the grown load is in where it stands now: for these the load itself is asked for.
@@ -219,10 +223,27 @@ impl<'a> Room<'a> {
             walk: ask.radius + margin / 2,
             off,
             line,
+            seated: Vec::new(),
             began: Vec::new(),
             near: Vec::new(),
             close: Vec::new(),
         };
+        // A way strays at most [`ROOM`] and a pose from the straight line between its ends, the crew about it.
+        let far = 2 * ROOM + 2 * ask.span + room.body + ask.ahead;
+        let on = |i: usize| {
+            let ends = [ask.from.0[i], ask.from.1[i], ask.to.0[i], ask.to.1[i]];
+            let (lo, hi) = (ends.iter().min(), ends.iter().max());
+            [
+                lo.copied().unwrap_or(0) - far,
+                hi.copied().unwrap_or(0) + far,
+            ]
+        };
+        let (x, z) = (on(0), on(1));
+        let reached = |q: &&Quad| {
+            let b = bounds(q);
+            b[0] <= x[1] && b[2] >= x[0] && b[1] <= z[1] && b[3] >= z[0]
+        };
+        room.seated = ask.seated.iter().filter(reached).copied().collect();
         let (plan, band) = fat.as_held()?;
         let node = room.node(ask.from);
         let q = outline(node.0, node.1, &plan);
@@ -302,9 +323,9 @@ impl<'a> Room<'a> {
             let boxes = near.into_iter().filter_map(|n| {
                 let ([lo, hi], f) = (self.fixed.heights[n], &self.fixed.quads[n]);
                 let met = lo < BODY_HIGH * 1000 && hi > BODY_LOW * 1000;
-                (met && !self.ask.seated.contains(f)).then_some((f, r))
+                (met && !self.seated.contains(f)).then_some((f, r))
             });
-            let seated = self.ask.seated.iter().map(|f| (f, self.walk));
+            let seated = self.seated.iter().map(|f| (f, self.walk));
             // Where it is sent to stand nearer a box than the ground is cut round it, that is how near it may come.
             let meets = |(f, r): &(&Quad, i64)| {
                 walks_into(f, p, q, *r) && {
@@ -385,6 +406,31 @@ impl<'a> Room<'a> {
             && self.kept(a, b).is_ok_and(|stop| stop.is_none())
     }
 
+    /// The seated part one walk through `poses` would be stopped at, and by which carrier, as the walk's own guard looks
+    /// for it (#5571): from rest straight toward that carrier's place at the end, then on along its way, always
+    /// [`Ask::ahead`] far and no further than that place.
+    fn ahead(&self, poses: &[Ends]) -> Option<(usize, Quad)> {
+        let (first, last) = (*poses.first()?, *poses.last()?);
+        if self.seated.is_empty() {
+            return None;
+        }
+        let steps = std::iter::once((first, last)).chain(poses.windows(2).map(|w| (w[0], w[1])));
+        for (a, b) in steps {
+            for (k, ((p, q), end)) in
+                (self.bodies(a).zip(self.bodies(b)).zip(self.bodies(last))).enumerate()
+            {
+                let d = [q[0] - p[0], q[1] - p[1]];
+                let far = self.ask.ahead.min(len([end[0] - p[0], end[1] - p[1]]));
+                let d = scale(d, far, len(d).max(1));
+                let to = [p[0] + d[0], p[1] + d[1]];
+                if let Some(f) = self.seated.iter().find(|f| walks_into(f, p, to, self.walk)) {
+                    return Some((k, *f));
+                }
+            }
+        }
+        None
+    }
+
     /// Whether one walk takes the crew from `a` to `b`.
     fn walks(&self, a: Ends, b: Ends) -> bool {
         let turned = [
@@ -392,8 +438,9 @@ impl<'a> Room<'a> {
             (b.0[1] - b.1[1]) - (a.0[1] - a.1[1]),
         ];
         let far = len([b.0[0] - a.0[0], b.0[1] - a.0[1]]) + len(turned);
-        led(a, b, far / PIECE + 1)
-            .is_some_and(|poses| poses.windows(2).all(|w| self.goes(w[0], w[1])))
+        led(a, b, far / PIECE + 1).is_some_and(|poses| {
+            self.ahead(&poses).is_none() && poses.windows(2).all(|w| self.goes(w[0], w[1]))
+        })
     }
 
     /// What the load meets where it is sent, or on its one walk there.

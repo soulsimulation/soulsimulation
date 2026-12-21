@@ -35,6 +35,7 @@ fn ask(load: Load, (from, to): (Ends, Ends)) -> Ask {
         began: None,
         standing: Vec::new(),
         seated: Vec::new(),
+        ahead: 140 * MM,
     }
 }
 
@@ -250,6 +251,26 @@ fn a_carrier_keeps_off_a_seated_part_as_its_walk_does() {
     assert_eq!(why.name, "carry-load-blocked", "{}", why.detail);
     assert_eq!(stopped_by(&near, &fixed), Some(Stop::Carrier(0, beam)));
     assert!(walk_clear(&asked(to(2_800), from), &fixed));
+
+    // From rest a carrier is looked for a step ahead straight toward its own place, not along the curve the pair turns
+    // on: here its front stands and its back goes round by 80 degrees, past a beam that only the straight line nears.
+    let beam = rect(-2_715, -50, -2_600, 50);
+    let fixed = Fixed::with_heights(vec![beam], vec![[500 * MM, 602 * MM]]);
+    let from = ends([0, 0], [-3_000, 0]);
+    let turned = |ahead| Ask {
+        seated: vec![beam],
+        ahead,
+        ..ask(
+            load("two_by_four.json"),
+            (from, ends([0, 0], [-521, -2_954])),
+        )
+    };
+    assert!(walk_clear(&turned(0), &fixed), "its way is clear");
+    assert!(!walk_clear(&turned(140 * MM), &fixed));
+    assert_eq!(
+        stopped_by(&turned(140 * MM), &fixed),
+        Some(Stop::Carrier(1, beam))
+    );
 }
 
 /// A post keeps a carrier as far off as the walkers' ground is cut round it, for no walk of its own takes it nearer;

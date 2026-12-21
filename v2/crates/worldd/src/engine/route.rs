@@ -281,6 +281,7 @@ impl Engine {
                 })
                 .map(|(q, _)| *q)
                 .collect(),
+            ahead: super::CREW_PACE * super::SEATED_AHEAD / 1_000_000,
         };
         // Read from its carriers' height, as its steps read it (#8784).
         let fixed = fixed.seen_from((from.0.y + from.1.y) / 2).into_owned();
