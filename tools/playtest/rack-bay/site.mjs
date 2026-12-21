@@ -278,8 +278,9 @@ function onePart(plan, place) {
 
 /** Rehearse through the normal Souls and creator commands: each builder sends `look`, one `join`, waits, and one
  *  `leave`. `seconds` run from the first of them to the last leave's answer. Every refusal and client error the run met
- *  is counted by code, passed or not. The harness owns all resources it makes. */
-export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS, onReady }) {
+ *  is counted by code, passed or not. The harness owns all resources it makes. `onError` hears the error itself, which the
+ *  report never carries: its words may hold a path. */
+export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS, onReady, onError }) {
   let step = 'start', place, placed = new Map(), started, activity;
   const acts = [], refusals = {}, clientErrors = {};
   const count = (into, code) => { into[code] = (into[code] ?? 0) + 1; };
@@ -395,6 +396,7 @@ export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS, o
     }
     report = { ok: true, plan, activity, placed: placed.size, joints, acts: acts.length, left, seconds: (Date.now() - started) / 1000 };
   } catch (error) {
+    onError?.(error);
     const failedPlace = error.place ?? place;
     report = { ok: false, plan, placed: placed.size, acts: acts.length,
       ...(started === undefined ? {} : { seconds: (Date.now() - started) / 1000 }),
@@ -474,11 +476,11 @@ async function stopHome(home) {
 
 /** One rehearsal of `plan` on a local world of its own with the released client and fake minds, its scratch under
  *  .local and removed after (kept when something of it could not be stopped). */
-export async function rehearseLocal({ plan, list = setupParts(plan), signal, buildMs, onReady }) {
+export async function rehearseLocal({ plan, list = setupParts(plan), signal, buildMs, onReady, onError }) {
   const dir = await scratchDir();
   let result;
   try {
-    result = await rehearse({ plan, list, dir, buildMs, onReady, harness: await simulatedHarness(dir, signal) });
+    result = await rehearse({ plan, list, dir, buildMs, onReady, onError, harness: await simulatedHarness(dir, signal) });
   } finally {
     if (!result?.cleanup) await rm(dir, { recursive: true, force: true });
   }

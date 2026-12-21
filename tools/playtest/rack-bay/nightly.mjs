@@ -92,8 +92,10 @@ if (isMain(import.meta.url)) {
   for (const s of ['SIGINT', 'SIGTERM']) process.once(s, () => controller.abort());
   const { plans, runs, film } = input(process.argv.slice(2));
   const camera = film && await filming(film);
+  // The words of a failure go to the log beside its row, for whoever reads a red night.
+  const onError = error => console.error(`${error.step ?? 'start'}: ${error.stack ?? error}`);
   const failed = await nights({ plans, runs, signal: controller.signal, onReady: camera?.onReady,
-    rehearse: async o => { const r = await rehearseLocal(o); if (o.onReady) console.error(JSON.stringify(await camera.stop())); return r; } });
+    rehearse: async o => { const r = await rehearseLocal({ ...o, onError }); if (o.onReady) console.error(JSON.stringify(await camera.stop())); return r; } });
   console.log(`${failed} of ${plans.length * runs} runs failed`);
   process.exitCode = failed ? 1 : 0;
 }
