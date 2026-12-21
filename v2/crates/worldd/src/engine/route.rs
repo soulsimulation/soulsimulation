@@ -24,6 +24,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use sim::activity::Tested;
 use sim::activity::carry::room::{self, Ask, Standing, Stop};
+use sim::activity::carry::trail::trailing;
 use sim::activity::carry::turn::Ends;
 use sim::activity::carry::{Carry, Fixed, Quad};
 use sim::controller::Controller;
@@ -491,8 +492,8 @@ impl Engine {
     }
 }
 
-/// The longest piece a leg is cut in to be judged for a member who stands on it, µm.
-const LEG_PIECE: i64 = 400_000;
+/// How many ticks of a crew's walk are one piece of it for the members about it: 0.2 m of its front's way.
+const LEG_TICKS: usize = 3;
 
 /// One walk of a crew's way ([`Next::Go`]) in straight pieces: `crew` from where each stands, its front and back first,
 /// to its front at `goal`, the carry headed `face`. None where that is no walk ([`room::led`]).
@@ -509,8 +510,12 @@ pub(super) fn pieces(
     let span = super::apart(front, back);
     let axis = face.rotate(Vec3::new(span, 0, 0)).ok()?;
     let to: Ends = ([goal.x, goal.z], [goal.x - axis.x, goal.z - axis.z]);
-    let far = sim::reach::flat(from.0, to.0) + sim::reach::flat(from.1, to.1);
-    let poses = room::led(from, to, far / LEG_PIECE + 1)?;
+    // Where its back really is on the way, as the walk is judged before it sets off ([`room::walk_clear`]).
+    let walked = trailing(from, to, super::CREW_PACE);
+    let poses: Vec<Ends> = std::iter::once(from)
+        .chain(walked.into_iter().step_by(LEG_TICKS))
+        .chain([to])
+        .collect();
     let turned = |e: &Ends| {
         let y = front.y;
         let (f, b) = (Vec3::new(e.0[0], y, e.0[1]), Vec3::new(e.1[0], y, e.1[1]));
