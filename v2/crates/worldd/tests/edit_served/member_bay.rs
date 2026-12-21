@@ -913,8 +913,16 @@ fn joist_idle_clearance_allows_leave_while_exits_are_occupied() {
     joist_idle_clearance(ClearanceTrial::BoxedLeave);
 }
 
+/// #9239: a crew far off goes by the place its joist is fed from before it is known that the place stays free.
+/// Another Soul walks onto the lead's place there while the crew is on its way.
+#[test]
+fn joist_way_taken_by_another_on_the_way_is_never_gone_through() {
+    joist_idle_clearance(ClearanceTrial::Taken);
+}
+
 #[derive(PartialEq, Eq)]
 enum ClearanceTrial {
+    Taken,
     Joined,
     Departed,
     Occupied,
@@ -931,7 +939,9 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
     let small = trial == ClearanceTrial::Small;
     let boxed = matches!(trial, ClearanceTrial::Boxed | ClearanceTrial::BoxedLeave);
     let reserved = trial == ClearanceTrial::Reserved;
+    let taken = trial == ClearanceTrial::Taken;
     let d = scratch(match trial {
+        ClearanceTrial::Taken => "joist-way-taken",
         ClearanceTrial::BoxedLeave => "joist-idle-boxed-leave",
         ClearanceTrial::Boxed => "joist-idle-boxed",
         ClearanceTrial::Reserved => "joist-idle-reserved",
@@ -1211,6 +1221,9 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
                         assert!(parking.is_none());
                         waiting = true;
                     }
+                    if taken && event.name.as_str().starts_with("souls:member-") {
+                        eprintln!("T {} {} {f:?}", e.envelope.at, event.name.as_str());
+                    }
                     match event.name.as_str() {
                         "souls:member-step" if read_id(&f[&2]).unwrap() == idle.body => {
                             assert!(!controlled, "the ineligible worker received a member order");
@@ -1265,6 +1278,7 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
                             }
                             assert!(!boxed || opened, "lead before exit opened");
                             approaches += 1;
+                            eprintln!("LEAD {} {:?} at {:?} opener {:?} crew {feet:?}", e.envelope.at, f[&5], point(0, 0), body_at(&w, body_of(&w, opener.soul)));
                             if !controlled {
                                 let at = parking
                                     .expect("the joined worker clears before the loaded lead");
