@@ -1663,3 +1663,130 @@ fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
         "two reaching the stair's two ends at once came within two radii: {nearest:?}"
     );
 }
+
+/// TRIAL (a reader's, never merged): over every crossing of the test building, one who stands beside its line and whom
+/// the world never moves aside (a place it holds), alone or with another who comes to stand where the crossing began.
+#[test]
+fn r2_9182_who_is_let_go() {
+    let (t0, _) = town();
+    let mut seen = 0;
+    for b in &t0.buildings {
+        for l in &b.links {
+            if l.line.len() < 2 || !l.nodes.iter().all(|n| t0.surfaces.contains_key(n)) {
+                continue;
+            }
+            let (s, e) = (l.line[0], *l.line.last().unwrap());
+            let long: i64 = l.line.windows(2).map(|w| dist(w[0], w[1])).sum();
+            let place = |node: Id, p: Vec3| {
+                let frame = Frame { node, slot: None };
+                [0, p.y]
+                    .into_iter()
+                    .find_map(|y| t0.surfaces[&node].place(id(0), frame, Vec3::new(p.x, y, p.z), Quat::IDENTITY).ok())
+                    .map(|b| b.pose.position)
+            };
+            let past = |a: Vec3, b: Vec3, by: i64| {
+                let n = dist(Vec3::new(a.x, 0, a.z), Vec3::new(b.x, 0, b.z)).max(1);
+                Vec3::new(b.x + (b.x - a.x) * by / n, b.y, b.z + (b.z - a.z) * by / n)
+            };
+            let find = |node: Id, a: Vec3, b: Vec3| [900_000, 700_000, 500_000, 300_000].iter().find_map(|&by| place(node, past(a, b, by)));
+            let (Some(from), Some(goal)) = (find(l.nodes[0], l.line[1], s), find(l.nodes[1], l.line[l.line.len() - 2], e)) else {
+                println!("#R2 {:?} of {} mm: no ground past an end", l.kind, long / 1000);
+                continue;
+            };
+            // Beside the line: 100 mm off it, 330 mm or more from both ends, nearest its middle.
+            let flat = |a: Vec3, b: Vec3| dist(Vec3::new(a.x, 0, a.z), Vec3::new(b.x, 0, b.z));
+            let mut at: Vec<(i64, Id, Vec3)> = Vec::new();
+            for w in l.line.windows(2) {
+                let n = dist(w[0], w[1]).max(1);
+                for k in 0..=n / 50_000 {
+                    let d = k * 50_000;
+                    let p = Vec3::new(w[0].x + (w[1].x - w[0].x) * d / n, w[0].y + (w[1].y - w[0].y) * d / n, w[0].z + (w[1].z - w[0].z) * d / n);
+                    let h = flat(w[0], w[1]).max(1);
+                    let (ux, uz) = ((w[1].x - w[0].x) * 100 / h, (w[1].z - w[0].z) * 100 / h);
+                    for side in [1_000, -1_000] {
+                        let q = Vec3::new(p.x - uz * side, p.y, p.z + ux * side);
+                        for node in l.nodes {
+                            if let Some(got) = place(node, q)
+                                && flat(got, s) >= 330_000
+                                && flat(got, e) >= 330_000
+                                && flat(got, from) >= 600_000
+                            {
+                                at.push(((flat(got, s) - flat(got, e)).abs(), node, got));
+                            }
+                        }
+                    }
+                }
+            }
+            at.sort_by_key(|a| (a.0, a.1));
+            let Some(&(_, node, stands)) = at.first() else {
+                println!("#R2 {:?} of {} mm: nowhere to stand beside it", l.kind, long / 1000);
+                continue;
+            };
+            seen += 1;
+            println!("#R2 {:?} of {} mm, {} to {}: beside at {stands:?}", l.kind, long / 1000, show(l.nodes[0]), show(l.nodes[1]));
+            for case in ["alone, may be moved", "alone, holds its place", "holds its place, one stands at the start", "holds its place, one follows"] {
+                let (mut t, _) = town();
+                let mut c = Runner::new(TICK);
+                let mut ladder = Ladder::new();
+                let (walker, beside, third) = (id(1), id(2), id(3));
+                c.add_body(humanoid(), stand(&t, beside, node, stands)).unwrap();
+                let w = stand(&t, walker, l.nodes[0], from);
+                let Ok(legs) = walk(&mut c, &mut t, w, SPEED, l.nodes[1], goal) else {
+                    println!("#R2   {case}: no plan");
+                    continue;
+                };
+                ladder.add(walker, walker, SPEED, l.nodes[1], goal, legs);
+                let (mut began, mut came, mut nearest, mut last, mut on, mut moved) = (None, false, i64::MAX, 0, 0u32, 0u32);
+                let mut was = from;
+                for k in 0..3_000u32 {
+                    if case != "alone, may be moved" {
+                        c.in_place = [beside].into();
+                    }
+                    ladder.step(&mut c, &mut t).expect("a step");
+                    let b = *c.controller.body(walker).unwrap();
+                    let p = b.pose.position;
+                    let carried = c.controller.carrying(walker) == Some(l.id);
+                    if carried {
+                        on += 1;
+                        last = k;
+                        if began.is_none() {
+                            began = Some((k, was));
+                        }
+                    }
+                    if p != was {
+                        moved = k;
+                    }
+                    was = p;
+                    let q = c.controller.body(beside).unwrap().pose.position;
+                    if sim::walk::node_of(&b) == node {
+                        nearest = nearest.min(flat(p, q));
+                    }
+                    if let Some((_, start)) = began
+                        && !came
+                        && carried
+                        && flat(p, start) > 450_000
+                    {
+                        came = true;
+                        if case.ends_with("at the start") {
+                            c.add_body(humanoid(), stand(&t, third, l.nodes[0], start)).unwrap();
+                        } else if case.ends_with("follows") {
+                            let w = stand(&t, third, l.nodes[0], from);
+                            if let Ok(legs) = walk(&mut c, &mut t, w, SPEED, l.nodes[1], goal) {
+                                ladder.add(third, third, SPEED, l.nodes[1], goal, legs);
+                            }
+                        }
+                    }
+                }
+                println!(
+                    "#R2   {case}: crossing began {:?}, on it {on} ticks, last on it at {last} of 3000, last moved at {moved}; nearest {} mm; came {came}; ended {:?}; the third ended {:?}; rungs {:?}",
+                    began.map(|b| b.0),
+                    nearest / 1000,
+                    c.ended.get(&walker),
+                    c.ended.get(&third),
+                    ladder.log.iter().filter(|r| r.who == walker).map(|r| (r.at / 1_000_000, format!("{:?}", r.rung).chars().take(24).collect::<String>())).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+    println!("#R2 {seen} crossings tried");
+}
