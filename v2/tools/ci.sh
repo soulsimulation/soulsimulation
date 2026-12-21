@@ -150,17 +150,21 @@ tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --tes
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
 # or a facts file CI lacks.
-tests_worldd_nightly() {
-  local attrs names
-  # None marked is nothing to run (#7578 removed the last one); marked tests whose names are not read is a fault.
-  attrs=$(cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | grep -c '#\[ignore = "nightly' || true)
-  [[ $attrs -gt 0 ]] || { echo "v2: no edit_served test is marked nightly; nothing to run"; return 0; }
-  names=$(grep -h -A3 '#\[ignore = "nightly' crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs |
-    sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
-  [[ $(printf '%s\n' "$names" | grep -c .) == "$attrs" ]] ||
-    { echo "v2: $attrs edit_served tests marked nightly, but their names were not all read" >&2; return 1; }
-  # shellcheck disable=SC2086 # one filter per name
-  step tests-worldd-nightly nightly_tests $names
+tests_worldd_nightly() { # TRIAL BRANCH ONLY: never merged
+  local F="#9257|nightly row|test result|panicked|^error|FAILED|^test .*(ok|FAILED)"
+  one() { cargo test -p worldd --locked --test edit_served -- "$@" --nocapture 2>&1 | grep -aE "$F" -A3 | grep -av ' track at ' | cut -c1-900 || true; }
+  echo "== fmt"; cargo fmt --all -- --check || true
+  echo "== clippy"; cargo clippy -p worldd --all-targets --locked -- -D warnings 2>&1 | grep -aE "^error|^warning" -A12 || true
+  echo "== with it"; one i9257; one i9197; one i8774_an_idle i8774_a_stranger i8774_a_member i8143 a_part_a_body
+  echo "== rows with it"; one --ignored variant_1_ variant_shade_a_plan
+  python3 - <<'P'
+p='crates/worldd/src/steps.rs'; s=open(p).read()
+a="                || (sent || m.linear == Vec3::ZERO) && met(id, None)\n"
+assert s.count(a)==1
+open(p,'w').write(s.replace(a,"                || false && (sent || m.linear == Vec3::ZERO) && met(id, None)\n"))
+P
+  echo "== without the change"; one i9257
+  echo "== rows without it"; one --ignored variant_1_ variant_shade_a_plan
 }
 # The tests named in the arguments. One that measures writes its row to the log as it ends, passed or not
 # (`nightly row: `, member_variants.rs, #6503), under the heading said first here, and nightly-report.mjs puts the rows in
