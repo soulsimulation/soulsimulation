@@ -853,19 +853,6 @@ impl Skill for Route {
             _ => Vec::new(),
         };
         let apart = |n: &Near| aparts.get(&n.id).copied();
-        // One that waits its turn at a link stands in a queue, closer together than walkers pass: the one let in goes
-        // through it, and the others make way in it, at the least passing distance ([`narrower`]).
-        let queued: Vec<Id> = (near.iter().filter(|n| mark_of(host, n.id).is_some()))
-            .map(|n| n.id)
-            .collect();
-        let least = |n: &Near| narrower(apart(n), NARROWER.len() - 1);
-        let space = |n: &Near| match !approach && queued.contains(&n.id) {
-            true => least(n),
-            false => space_of(apart(n)),
-        };
-        // How wide of a body it leans, and how near its goal one takes it: a place in a shape is granted clear of the
-        // places round it, so a walk to one leans no wider than it did (#8383).
-        let lane = |n: &Near| if approach { room } else { space(n) };
         // A wide link whose mouth is crowded is taken in turns too (A2-4): the walker marks itself waiting for it, and
         // from the next tick its owner keeps its turns.
         let crowded = leg.link.is_some()
@@ -880,6 +867,27 @@ impl Skill for Route {
             Some(l) if (narrow || crowded) && gap <= MARK => Some((l, gap)),
             _ => None,
         };
+        // At a link's end everybody passes at the least distance ([`narrower`], #9191), whoever comes to it and whoever
+        // came off it: those who wait stand there, and one standing near the end leaves less than the passing distance.
+        let at_link = !approach
+            && (mark.is_some()
+                || (self.landed).is_some_and(|l| len([p.x - l.x, p.z - l.z]) < MOUTH));
+        // In a crowd too: as many near as crowd a link's mouth ([`CROWD`] within [`CROWD_AT`]) leave no more.
+        let at_link =
+            at_link || !approach && near.iter().filter(|n| dist(n) <= CROWD_AT).count() >= CROWD;
+        // One that waits its turn at a link stands in a queue, closer together than walkers pass: the one let in goes
+        // through it, and the others make way in it, at the least passing distance ([`narrower`]).
+        let queued: Vec<Id> = (near.iter().filter(|n| mark_of(host, n.id).is_some()))
+            .map(|n| n.id)
+            .collect();
+        let least = |n: &Near| narrower(apart(n), NARROWER.len() - 1);
+        let space = |n: &Near| match at_link || !approach && queued.contains(&n.id) {
+            true => least(n),
+            false => space_of(apart(n)),
+        };
+        // How wide of a body it leans, and how near its goal one takes it: a place in a shape is granted clear of the
+        // places round it, so a walk to one leans no wider than it did (#8383).
+        let lane = |n: &Near| if approach { room } else { space(n) };
         // #7557: each body at rest near that keeps a room at rest from this one (`Route::room_at_rest`), and that
         // room, µm. A body that held it inside its room and has moved since is no longer kept off. The rule binds where
         // the walk may end (its last leg, within where the crowd may end it short): on the way, passing keeps the

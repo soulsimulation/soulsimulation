@@ -467,6 +467,18 @@ fn a5_a_body_staying_on_the_stair_is_left_out_and_passed() {
     assert_eq!(w.pose.position, at, "it stays");
 }
 
+/// A5 over ten seeds.
+#[test]
+#[ignore = "ten runs of A5"]
+fn t9191_a5_over_ten_seeds() {
+    for seed in 1..=10 {
+        println!(
+            "{}",
+            swap(seed, true, true, false).line(&format!("TEN a5, seed {seed}"))
+        );
+    }
+}
+
 /// #6263 A1 and A2: a crossing of a link taken in turns lands only on a free spot. A body stands still by its own order
 /// where the stair lands a walker, and the stair's end has no other spot: the walker is not let in (the owner counts the
 /// body in the end's room, review of #6263) and waits at the stair's foot, never carried; once that body walks off, the
