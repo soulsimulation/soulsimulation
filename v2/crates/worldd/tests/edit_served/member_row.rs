@@ -1,7 +1,9 @@
 //! #7767: six Souls each send one join and the world builds the two-bay row (`construction/deck_row_2`, 26 places, its
 //! middle frame shared) from loose parts beside it. No one sends anything after its join: no creator's edit, no step of
-//! a Soul's own. Nothing stands still for over 10 s without the world saying why (`souls:member-waiting`).
+//! a Soul's own. Nothing stands still for over 10 s without the world saying why (`souls:member-waiting`): a body on its
+//! way moves, and so does a part on a track of the world's (a lift, a raise, a set-in, a set-down) until the track ends.
 use super::member_bay::{field, number, place, slot_kind};
+use super::member_unloaded::flat;
 use super::*;
 use replica::effects::{Cause, Part, read_id};
 use replica::rules::json::Value as J;
@@ -12,6 +14,9 @@ use worldd::assembly::in_slot;
 /// The longest the build may stand still with no reason published, and with one.
 const SILENT: Duration = Duration::from_secs(10);
 const STUCK: Duration = Duration::from_secs(120);
+/// The longest one track may take, and how far a body goes to count as on its way, µm.
+const TRACK: Duration = Duration::from_secs(40);
+const STEP: i64 = 10_000;
 
 #[test]
 #[ignore = "nightly: a whole two-bay build, 26 parts one after another"]
@@ -105,6 +110,8 @@ fn i7767_six_joins_build_two_bays() {
     let mut waits: BTreeMap<String, (i64, i64)> = BTreeMap::new();
     let (mut why, mut last) = (String::new(), String::new());
     let (mut waited, mut moved, mut progress) = (0, world_tick(&w), world_tick(&w));
+    let mut feet: BTreeMap<Id, Vec3> = BTreeMap::new();
+    let mut track = None;
     let told = |v: &Value| match v {
         Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
         v => format!("{v:?}"),
@@ -129,6 +136,15 @@ fn i7767_six_joins_build_two_bays() {
                 continue;
             }
             let part = Part::read(&bytes).unwrap();
+            if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    let at = feet.entry(body).or_insert(pose.position);
+                    if flat(*at, pose.position) > STEP {
+                        *at = pose.position;
+                        moved = now;
+                    }
+                }
+            }
             if part.effects.is_empty() {
                 continue;
             }
@@ -159,7 +175,12 @@ fn i7767_six_joins_build_two_bays() {
                         }
                         "souls:carry-track" => {
                             let load = read_id(&f[&2]).unwrap();
-                            last = format!("{} of {load:?}", told(&f[&3]));
+                            let Value::Text(phase) = &f[&3] else {
+                                panic!("a phase")
+                            };
+                            let runs = ["souls:lift", "souls:raise", "souls:fit", "souls:set-down"];
+                            track = runs.contains(&phase.as_str()).then_some(now);
+                            last = format!("{} of {}", phase.as_str(), load.counter());
                             eprintln!("{} {last}", env.at);
                             moved = now;
                         }
@@ -212,8 +233,9 @@ fn i7767_six_joins_build_two_bays() {
                 placed.len()
             )
         };
+        let on_track = track.is_some_and(|from| world_since(&w, from) <= TRACK);
         assert!(
-            !why.is_empty() || world_since(&w, moved) <= SILENT,
+            !why.is_empty() || on_track || world_since(&w, moved) <= SILENT,
             "nothing moves and no reason is published: {}",
             state()
         );
