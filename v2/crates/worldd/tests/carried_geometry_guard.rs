@@ -607,6 +607,7 @@ fn creator_edit(w: &Commands, ops: Vec<replica::edit::Op>) -> Result<(), replica
                 has: sim::routes::ALL,
                 crossing: None,
                 rise: None,
+                held_at: None,
             }
         })
         .collect();
