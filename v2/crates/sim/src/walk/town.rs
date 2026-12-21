@@ -3818,6 +3818,9 @@ pub fn ground_boxes(buildings: &[Building], ground: Id) -> Vec<Option<[i64; 4]>>
 /// [`CLEAR`], and past them within half [`CLEAR`], so a market pavilion's open side 11.6 m wide is no doorway 6 m deep
 /// into the pavilion (#5003's Eden audit). A flight's width lies across its line, so a flight's line counts to its
 /// sides.
+///
+/// A ladder's end on another thing's floor is the one spot where its climb steps off, kept a body's width round
+/// ([`BESIDE_A_CLIMB`], #9262).
 pub fn in_passage(
     buildings: &[Building],
     boxes: &[Option<[i64; 4]>],
@@ -3921,6 +3924,10 @@ fn passage_indexed(
 /// [`CLEAR`] past its width along its line.
 const CLEARS: (i64, i64) = (CLEAR, CLEAR / 2);
 
+/// How far from where a climb steps off onto another thing's floor a body stands beside it, µm (#9262): two bodies'
+/// width, so one who comes up and one who stands there do not touch.
+const BESIDE_A_CLIMB: i64 = 2 * HUMAN_RADIUS * 1000;
+
 /// The first link of `buildings` with an end on `node` whose passage `p` lies in, read with a walker's clearance
 /// ([`CLEARS`]: [`CLEAR`] round its ends, half [`CLEAR`] past its width along its line, #5254; A3): the thing it
 /// belongs to and the link's kind. It is the passage [`in_passage_indexed`] finds.
@@ -3991,10 +3998,18 @@ fn link_passage(
     }
     let doorway = l.kind == Kind::Doorway;
     let ends = l.ends.iter().flatten().filter(|e| e.floor == node);
+    // A ladder's end on another thing's floor is where its climb steps off, one spot, not a landing as wide as the
+    // ladder that a crowd passes over: only that spot is kept, a body's width round it (#9262: a sheet laid beside the
+    // ladder that is no deeper than the clearance is a place to work from).
+    let climb = l.kind == Kind::Ladder && node != ground;
     let (mut on, mut at_end) = (false, false);
     for e in ends {
         on = true;
-        if to_segment(p, e.a, e.b) < end {
+        let (a, c, within) = match climb {
+            true => (e.middle(), e.middle(), end - CLEAR + BESIDE_A_CLIMB),
+            false => (e.a, e.b, end),
+        };
+        if to_segment(p, a, c) < within {
             if !(mouths && doorway) {
                 return Lies::In;
             }
@@ -6361,6 +6376,45 @@ mod passage_tests {
             !at(f0, v(0, 0, 3_600_000)),
             "the floor under the flight's top"
         );
+    }
+
+    /// #9262: a ladder up the face of a water tank onto a stage beside it, another thing's floor 2 m up. Where the climb
+    /// steps off, and a body's width round it, nobody stops; beside it one may, on either hand and behind, so a stage
+    /// 0.9 m deep has room for two at work. On the open ground the ladder's foot keeps its whole clearance. Before, all
+    /// of that stage lay in the clearance of the ladder's top, 0.7 m round a landing as wide as the ladder.
+    #[test]
+    fn beside_the_spot_where_a_climb_steps_off_onto_another_things_floor_one_may_stand() {
+        let (ground, stage) = (id(2), id(3));
+        let ladder = link(
+            5,
+            Kind::Ladder,
+            [ground, stage],
+            900_000,
+            [
+                end(ground, -165_000, 165_000, 0, -600_000),
+                end(stage, -165_000, 165_000, 0, 0),
+            ],
+            vec![
+                v(0, 0, -600_000),
+                v(0, 2_000_000, -600_000),
+                v(0, 2_000_000, 0),
+            ],
+        );
+        let b = [building(&[], vec![ladder])];
+        let at = |node, x, z| in_passage(&b, &[], ground, node, v(x, 0, z));
+        assert!(at(stage, 0, 0), "where the climb steps off");
+        assert!(at(stage, 550_000, 0), "touching one who stands there");
+        assert!(at(stage, 390_000, 390_000), "the same, off to a side");
+        for (x, z) in [
+            (570_000, 0),
+            (-570_000, 0),
+            (480_000, 430_000),
+            (-480_000, 430_000),
+        ] {
+            assert!(!at(stage, x, z), "a place beside it at {x}, {z}");
+        }
+        assert!(at(ground, 0, -1_200_000), "the ladder's foot, 0.6 m off it");
+        assert!(at(ground, 800_000, -600_000), "and to its side");
     }
 
     /// #4072 (the old-town arcade shops' bookshelves): a porch front 9 m wide steps down from the floor to the ground
