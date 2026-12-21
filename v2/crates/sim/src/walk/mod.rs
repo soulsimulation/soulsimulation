@@ -21,7 +21,8 @@
 //! - **A form's walk that stalls** (C21, #3484, [`stall`]): one that gains less than a quarter metre toward its goal
 //!   over 3 s ends `walk.blocked`, naming what blocks it.
 //! - **Round what lies on the ground** (#8555, `lying`). A line that runs along a loose thing low enough to step over
-//!   goes round it where the ground allows, and over it where it does not.
+//!   goes round it where the ground allows, and over it where it does not. Only out in the open: near
+//!   anything that stands a body still walks over loose things, on purpose.
 //! - **Through water** (#3225, [`water`]): a body that may wade or swim walks a route across shore links, its ground
 //!   and gait changing at each shore.
 //! - **Integers.** Positions in µm, time in µs.
