@@ -1573,8 +1573,8 @@ fn off_one_line(legs: &[([Xz; 4], i64, i64)]) -> bool {
 const OFF_LINE: i64 = 100_000;
 
 /// Whether floor `floor` is ground now: every floor is, but one marked [`F_WHILE_JOINED`] only while a part seated in
-/// the same assembly as its thing lies under its middle, that part's top at the floor's height ([`borne`]: nobody
-/// stands on air, #9140), and while nothing else in that parent lies over it within a standing body's height
+/// the same assembly as its thing lies under its middle, that part's top at the floor's height ([`borne`],
+/// #9140), and while nothing else in that parent lies over it within a standing body's height
 /// ([`BODY_HIGH`]): a box of another part, or another part's floor (a sheet's top).
 pub fn braced(tree: &Tree, floor: Handle) -> bool {
     let marked = tree

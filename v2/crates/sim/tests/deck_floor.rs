@@ -405,7 +405,7 @@ const POSTS: &str = r#"{
   "byRef": {"core-site@1": 2, "core-post@1": 1, "core-plank@1": 1, "core-sheet@1": 1}
 }"#;
 
-/// #9140: nobody stands on air. A standing place (`while_joined`) is ground only while a part seated in the same
+/// #9140: a standing place (`while_joined`) is ground only while a part seated in the same
 /// assembly lies under its middle, that part's top at the place's height. The plank is joined to the post throughout.
 /// Each step seats one part as a Soul's put does and reads both of the post's places, the +z one the plank is seated
 /// under and the -z one that never has anything under it.
@@ -431,6 +431,11 @@ fn a_standing_place_is_ground_only_with_a_part_under_it() {
     let part = change(&t, plank, joint);
     commit(&mut t, &part, "the plank joined to the post");
     let read = |t: &Town| places.map(|f| t.surfaces.contains_key(&f));
+    // The world is known to hold a standing place, so the parts beside one are looked for; one with none skips that.
+    let marked = sim::ground::scene::F_WHILE_JOINED;
+    assert!(t.tree.ever_held(marked) && t.tree.frozen().ever_held(marked));
+    let (none, _) = common::town_of(import_eden::load(YARD).expect("loads"), b"souls/yard/1");
+    assert!(!none.tree.ever_held(marked));
     let mut wrong = Vec::new();
     let steps = [
         (post, 1, [false; 2], "the post alone"),

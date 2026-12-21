@@ -1434,8 +1434,12 @@ pub fn terrain_only(part: &Part, ground: Id) -> bool {
     tiles
 }
 
-/// The things in `parent` that hold a standing place ([`scene::F_WHILE_JOINED`]).
+/// The things in `parent` that hold a standing place ([`scene::F_WHILE_JOINED`]). In a world that never held one its
+/// children are not read.
 fn standing_in(tree: &Tree, parent: Id) -> Vec<Id> {
+    if !tree.ever_held(scene::F_WHILE_JOINED) {
+        return Vec::new();
+    }
     let things = tree.handle(parent).and_then(|h| tree.children(h));
     let mut out = Vec::new();
     for &c in things.unwrap_or(&[]) {
