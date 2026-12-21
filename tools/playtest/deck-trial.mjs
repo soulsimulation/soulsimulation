@@ -21,11 +21,12 @@ try {
   const deck = async (...more) => cli('act', `prepare_deck:${id}`, ...more, '--wait');
   const state = async (when) => show(`the lecture ${when}`, (await cli('inspect', id)));
   const wrong = show('a wrong count', await deck('deck=Tides | --- | Springs | --- | Neaps', 'slides=5'));
-  assert.deepEqual([wrong.code, wrong.sent], ['deck.count-differs', false]);
+  assert.equal(wrong.code, 'deck.count-differs');
   const unknown = show('an unknown picture', await deck('deck=Tides | --- | Springs | picture: sunrise'));
-  assert.deepEqual([unknown.code, unknown.sent], ['deck.picture-unknown', false]);
+  assert.equal(unknown.code, 'deck.picture-unknown');
   assert.match(unknown.detail, /colour_study/);
   await state('after two refused decks');
+  assert.equal((await cli('act', `next_slide:${id}`, '--wait')).ok, false, 'no refused deck reached the world');
   const good = show('a deck with no count', await deck('deck=Tides | Twice a day | --- | Springs | picture: colour_study | --- | Neaps'));
   assert.equal(good.ok, true);
   await state('after the good deck');
