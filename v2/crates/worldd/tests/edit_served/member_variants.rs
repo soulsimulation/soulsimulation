@@ -255,9 +255,24 @@ fn boxes(entry: &J) -> Vec<[[i64; 2]; 3]> {
     vec![[[-w / 2, w / 2], [0, h], [-d / 2, d / 2]]]
 }
 
-/// The hands crew `crew`'s holds say on its load that their body's arm does not reach (#9225): the phase, which of
-/// `bodies`, and where, `feet` being where each stands. Hands let go are said no more.
-fn out_of_arm(t: &Tree, crew: Id, bodies: &[Id], feet: &[Vec3]) -> Vec<(String, usize, String)> {
+/// A hand said past its arm: the phase, which body, how far past (µm), and where.
+type Short = (String, usize, i64, String);
+
+/// How far past its arm a hand on `part` may be said while a crew only carries it, µm (#9225). A wide part is taken up
+/// to its place over the crew's heads from where its grips have them stand, and at the end no point of it is within
+/// their arms: a sheet's edge by 21 mm at the most, for 5 s; the cloth's by 101 mm, for a third of a second. The world
+/// then says the points nearest them. Every other part's hands are within the arm at every tick.
+fn short_of(part: &str) -> i64 {
+    match part {
+        p if p.starts_with("sheet_") => 25_000,
+        p if p.starts_with("cloth") => 110_000,
+        _ => 0,
+    }
+}
+
+/// The hands crew `crew`'s holds say on its load that their body's arm does not reach (#9225), `feet` being where each
+/// of `bodies` stands. Hands let go are said no more.
+fn out_of_arm(t: &Tree, crew: Id, bodies: &[Id], feet: &[Vec3]) -> Vec<Short> {
     use sim::activity::carry::arms;
     let holds = t
         .handle(crew)
@@ -296,6 +311,7 @@ fn out_of_arm(t: &Tree, crew: Id, bodies: &[Id], feet: &[Vec3]) -> Vec<(String, 
             out.push((
                 h.phase.clone(),
                 k,
+                past,
                 format!("{} mm past its arm, {off:?} mm from its feet", past / 1000),
             ));
         }
@@ -599,7 +615,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut crews: BTreeMap<Id, String> = BTreeMap::new();
     let mut busy = true;
     // #9225: how often a hand said on a carried part was farther from its body than its arm reaches, and the first.
-    let mut beyond = BTreeMap::<String, (usize, String)>::new();
+    let (mut beyond, mut short) = (BTreeMap::<String, (usize, String)>::new(), 0);
     let mut read_at = third_at;
     let began = Instant::now();
     while placed.len() != n || busy {
@@ -626,9 +642,13 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             if tick != read_at {
                 // The tick before this one is whole: its bodies, its loads and the hands said on them.
                 for c in carriers.keys() {
-                    for (phase, k, said) in out_of_arm(copy.tree(), *c, &bodies, &feet) {
+                    for (phase, k, past, said) in out_of_arm(copy.tree(), *c, &bodies, &feet) {
+                        let of = crews.get(c).map_or("a carry", String::as_str);
+                        if phase == grips::CARRY && past <= short_of(of) {
+                            short = short.max(past / 1000);
+                            continue;
+                        }
                         let at = beyond.entry(phase).or_insert_with(|| {
-                            let of = crews.get(c).map_or("a carry", String::as_str);
                             (
                                 0,
                                 format!("Soul {k} at tick {}, {of}: {said}", read_at - row.from),
@@ -912,6 +932,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         ));
     }
     // #9225: a part carried, fed in or on its way back. One raised, and a standing one held, are not carried.
+    eprintln!("{name}: the farthest hand on a wide part carried to its place was {short} mm past its arm");
     for (phase, (n, first)) in &beyond {
         eprintln!("{name}: hands beyond an arm in {phase}: {n}, first {first}");
         if ![grips::HELD, "souls:raise"].contains(&phase.as_str()) {

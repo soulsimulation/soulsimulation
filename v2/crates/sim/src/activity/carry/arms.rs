@@ -382,7 +382,7 @@ mod tests {
         // it faces its grip, so its far shoulder is too far from the beam, and one hand holds.
         let h = bodies()[1];
         let place = |p: Vec3| Some(Vec3::new(450_000, 1_870_000, p.x));
-        let on = |p: Vec3| p.x.abs() <= 1_800_000;
+        let on = |p: Vec3| p.x.abs() <= 1_800_000 && p.z.abs() <= 20_000;
         let at = |x: i64| Vec3::new(x, 0, 0);
         let usual = [at(100_000), at(300_000)];
         let said = within(h, usual, usual, &place, &on).expect("in reach");
@@ -402,7 +402,7 @@ mod tests {
         // A 60 mm long piece overhead: one hand.
         let at = |x: i64| Vec3::new(x, 0, 0);
         let usual = [at(0), at(200_000)];
-        let on = |p: Vec3| (0..=200_000).contains(&p.x);
+        let on = |p: Vec3| (0..=200_000).contains(&p.x) && p.z.abs() <= 20_000;
         let say = |near: i64| {
             let place = |p: Vec3| Some(Vec3::new(near + p.x, 1_950_000, 0));
             within(h, usual, usual, &place, &on)
