@@ -2109,7 +2109,22 @@ impl Engine {
         by: Option<(Id, Id)>,
         more: BTreeMap<u64, Value>,
     ) -> R<()> {
+        // #9202: read before the break-off, which may end the crew's goal. Only a way that ended by itself: nobody asked
+        // for this set-down, nobody left, and the world was not started again meanwhile.
+        let short = matches!(why, "souls:carry-blocked" | "souls:carriers-apart")
+            .then(|| {
+                let place = goal_of(tree, carry.activity)?;
+                let parent = steps::member_parent(tree, carry.activity)?;
+                let met = more.get(&6).and_then(|v| read_id(v).ok());
+                (by.is_none() && here.is_none()).then_some((place, parent, met))
+            })
+            .flatten();
         break_off(carry, &mut self.activities, tree, now, here, why, by, more)?;
+        if let (Some((place, parent, met)), Some(asm)) = (short, self.asm.as_mut()) {
+            let members = self.activities.members(parent).unwrap_or_default();
+            let joins = members.iter().map(|m| m.intent).collect();
+            asm.fell_short(tree, place, carry.board, (why, met), joins, now);
+        }
         self.set_down_why.insert(carry.activity, (why, now));
         self.waiting_said.remove(&carry.activity);
         self.kept.remove(&carry.activity);
