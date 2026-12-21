@@ -562,6 +562,59 @@ fn a_giant_beside_its_leader_is_within_reach_at_its_own_place() {
     }
 }
 
+/// #9121: a follower held back is not let go of while it catches up. The leader stands just inside the hall's door;
+/// its partner is 9 m behind on the open ground, the door between them shut. The leader walks 25 m on down the hall
+/// without stopping. Its partner is walked after it, each walk ending nearer than the last, and when the leader has
+/// arrived it is beside it again, the follow open all the way. (A count of every walk that ended out of reach let go
+/// of it at the third: `souls:follow-lost-place`, while it was closing.)
+#[test]
+fn a_follower_held_back_catches_up_a_leader_that_walks_25_m_on() {
+    let (mut b, _, hall) = world(
+        (true, Vec3::new(2 * M, 0, -18 * M)),
+        (false, Vec3::new(2 * M, 0, 33 * M)),
+        Size::Standard,
+    );
+    let mut walks = Walks::default();
+    let (mut now, mut next) = (0, 1_000);
+    let beside = BTreeMap::from([(3, Value::Uint(800_000))]);
+    worldd::orders::accept(&mut b, &follow(beside), id(2), id(100), now).unwrap();
+    let from = at(&b, id(1)).1;
+    walk(&mut b, 11, hall, Vec3::new(2 * M, 0, 7 * M));
+    let (mut sent, mut paused, mut worst, mut landed) = (0, false, 0, None);
+    while now < 120_000_000 {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+        assert_eq!(ended(&b), None, "the follow goes on at {} ms", now / 1000);
+        let (l, f) = (at(&b, id(1)), at(&b, id(2)));
+        if f.0 == hall {
+            landed.get_or_insert(now);
+            worst = worst.max(apart(l.1, f.1));
+        }
+        sent += u32::from(b.orders.paused(id(2)) && !paused);
+        paused = b.orders.paused(id(2));
+        if b.moving(id(1)).is_none() && b.moving(id(2)).is_none() && !paused && f.0 == hall {
+            break;
+        }
+    }
+    for _ in 0..40 {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+    }
+    let (l, f) = (at(&b, id(1)), at(&b, id(2)));
+    println!(
+        "the leader walked {} mm; its partner came into the hall at {:?} ms, at most {} mm behind it there; paused \
+         for the world's walks {sent} time(s); by {} ms it is {} mm from its leader",
+        apart(from, l.1) / 1000,
+        landed.map(|t| t / 1000),
+        worst / 1000,
+        now / 1000,
+        apart(l.1, f.1) / 1000
+    );
+    assert_eq!(ended(&b), None, "the follow goes on");
+    assert!(apart(from, l.1) >= 24 * M, "the leader walked 25 m on");
+    assert!(worst >= 4_800_000, "held back: {worst} µm behind");
+    assert!(apart(l.1, f.1) <= 1_500_000, "beside its leader again");
+    assert!(!b.orders.paused(id(2)), "the follow is its own again");
+}
+
 #[test]
 fn a_follower_beside_a_leader_that_walks_far_on_past_a_doorway_comes_to_it() {
     let (inside, gap) = stops_inside(Vec3::new(13 * M, 0, -2 * M));
