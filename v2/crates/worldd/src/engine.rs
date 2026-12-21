@@ -9851,7 +9851,7 @@ impl Engine {
                 self.waiting_said.remove(&a);
             }
             let turn = self.turn_of(a, body, goal, heading);
-            let from = self.off(&*c, a, Some(body)).map_or(0, |o| o.over);
+            let from = self.off(&*c, live, a, Some(body)).map_or(0, |o| o.over);
             self.led.insert(
                 a,
                 Led {
