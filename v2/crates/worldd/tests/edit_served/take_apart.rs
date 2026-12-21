@@ -66,12 +66,18 @@ fn open(w: &Seeded, hands: &mut [Hand], site: Id, kind: &str) -> Id {
     made
 }
 
+enum BeforeJoining {
+    Clear,
+    CoveredPile,
+    PrivateFrames,
+}
+
 impl Yard {
     fn built(tag: &str) -> Yard {
-        Self::prepare(tag, false)
+        Self::prepare(tag, BeforeJoining::Clear)
     }
 
-    fn prepare(tag: &str, cover: bool) -> Yard {
+    fn prepare(tag: &str, before: BeforeJoining) -> Yard {
         let d = scratch(tag);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let kinds = root.join("content/kinds");
@@ -177,7 +183,18 @@ impl Yard {
         let bodies = w.souls.iter().map(|s| body_of(&w, *s)).collect();
         // Stage the obstruction while the four stand still. An edit checked before a body moves and
         // committed after it moves must be refused, and would test the edit guard instead of the pile.
-        let obstruction = cover.then(|| {
+        if matches!(before, BeforeJoining::PrivateFrames) {
+            let marks: Vec<_> = frames
+                .iter()
+                .map(|(_, frame, _)| Op::Set {
+                    node: Ref::Node(*frame),
+                    field: replica::who_may::F_ACCESS,
+                    to: Value::Uint(2),
+                })
+                .collect();
+            edit_from(&w, &socket, author, 100, &marks, false);
+        }
+        let obstruction = matches!(before, BeforeJoining::CoveredPile).then(|| {
             let (_, beam, lay) = beams.iter().find(|b| b.0 == "beam_1_high_r").unwrap();
             // A flat sheet is below the overlap rule's 50 mm threshold. A second beam laid
             // across the pile is solid and reaches beyond both outermost landing points.
@@ -443,7 +460,7 @@ fn i7793_two_who_carry_a_beam_out_leave_and_one_who_holds_is_told_its_leave_goes
 /// block gone, the beam comes down there with nobody asking. With the block left in place, the crew can leave.
 #[test]
 fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_can_leave() {
-    let mut y = Yard::prepare("take-apart-taken", true);
+    let mut y = Yard::prepare("take-apart-taken", BeforeJoining::CoveredPile);
     let (beam, crew, _) = y.in_hands(0);
     let block = y.covered(beam, crew);
     y.edit(Op::Remove {
@@ -474,7 +491,7 @@ fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_c
     );
     drop(y);
 
-    let mut y = Yard::prepare("take-apart-still-taken", true);
+    let mut y = Yard::prepare("take-apart-still-taken", BeforeJoining::CoveredPile);
     let (beam, crew, ks) = y.in_hands(0);
     let block = y.covered(beam, crew);
     y.leave(&ks);
@@ -486,4 +503,25 @@ fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_c
         Some(y.w.ground),
         "the block was never moved"
     );
+}
+
+/// A standing frame cannot be assigned to holders or named in a shared wait if it is private.
+#[test]
+fn i7793_private_frames_are_neither_named_nor_assigned_to_holders() {
+    let y = Yard::prepare("take-apart-private", BeforeJoining::PrivateFrames);
+    pass(&y.w, Duration::from_secs(12));
+    assert_eq!(
+        super::teardown::build_says(&y.w, y.apart).as_deref(),
+        Some("object.private: "),
+    );
+    let (copy, _) = served_copy(&y.w);
+    let t = copy.tree();
+    for a in nodes(t, y.w.ground) {
+        let n = t.node(t.handle(a).unwrap()).unwrap();
+        assert_ne!(
+            n.fields().get(&worldd::engine::steps::F_MEMBER_ACTIVITY),
+            Some(&y.apart.to_value()),
+            "no crew formed on a private frame",
+        );
+    }
 }
