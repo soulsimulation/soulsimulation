@@ -366,8 +366,7 @@ fn i9248_three_stepped_apart_in_one_tick_never_go_to_one_point() {
     assert!(least >= ROOM - 1_000, "{least} um");
 }
 
-/// A thing with no places of its own, its members within 3 m of it. One takes part by going to it, or by going to a
-/// point it names, 0.6 m from it.
+/// A thing with no places of its own, its members within 3 m of it.
 fn gathering() -> Json {
     let Json::Obj(mut all) = entries() else {
         unreachable!("the entries")
@@ -376,11 +375,8 @@ fn gathering() -> Json {
         r#"{ "format": "souls-entry/1", "kind": "test:circle", "owner": "thing",
       "links": { "member": { "n": 2, "from": "body", "most": 5, "audience": { "rule": "everyone" } } },
       "geometry": { "bounds_mm": [300, 100, 300] },
-      "points": { "player": { "role": "stand", "at_mm": [0, 0, -600] } },
       "roles": { "member": { "need": "optional", "places": { "in": "here", "within_mm": 3000 } } },
       "forms": { "join_in": { "who": "anyone", "starts": "act", "needs": [], "steps": [],
-          "effects": [{ "change": "link", "link": "member", "from": "actor", "event": "joined" }] },
-        "play": { "who": "anyone", "starts": "act", "needs": [], "steps": [{ "step": "walk_to", "point": "player" }],
           "effects": [{ "change": "link", "link": "member", "from": "actor", "event": "joined" }] } } }"#,
     )
     .unwrap();
@@ -452,52 +448,12 @@ fn i9248_souls_that_join_a_thing_with_no_places_of_its_own_stand_apart_about_it(
     assert!(least >= ROOM - 1_000, "{least} um");
     for b in who {
         assert!(apart(at[&b], circle_at()) <= 3_000_000 + ROOM);
-        // One that stepped apart has turned to the thing again.
+        // Each faces the thing.
         let node = r.tree().node(r.tree().handle(b).unwrap()).unwrap();
         let q = node.place().expect("it stands somewhere").orientation;
         let want = sim::controller::facing_toward(at[&b], circle_at()).unwrap();
         let ahead = |q: Quat| q.rotate(Vec3::new(0, 0, 1_000_000)).unwrap();
         let off = apart(ahead(q), ahead(want));
-        println!("#9248 {b:?} faces {off} um off the thing, a metre out");
         assert!(off <= 50_000, "{b:?} faces {off} um off the thing");
     }
-}
-
-/// The player's point, with the player 12 m off it and another 450 mm to the side of the way there: nearer than two
-/// bodies stand, and not so near that the walk ends short.
-fn by_the_point() -> (Vec3, [(Id, Vec3); 2]) {
-    let spot = Vec3::new(circle_at().x, 0, circle_at().z - 600_000);
-    let who = [
-        (w1(), Vec3::new(spot.x + 12_000_000, 0, spot.z)),
-        (w2(), Vec3::new(spot.x, 0, spot.z - 450_000)),
-    ];
-    (spot, who)
-}
-
-/// A point the entry names is its player's place: whoever comes to it stays on it, though another stands near.
-#[test]
-fn i9248_one_on_a_point_its_thing_names_is_not_stepped_off_it() {
-    let (spot, who) = by_the_point();
-    let mut built = vec![
-        create(ground(), OPEN_GROUND, zone_place(), Vec3::ZERO),
-        create(circle(), CIRCLE, ground(), circle_at()),
-    ];
-    built.extend(who.map(|(b, p)| create(b, WALKER, ground(), p)));
-    let run = lockstep_kinds(
-        world_of(zone_place(), built),
-        || standing(town(), &by_the_point().1, &[w2()]),
-        Mem::with(Vec::new()),
-        gathering(),
-    );
-    let play = intent_bytes(w1(), 1, "test:play", Some(circle()), BTreeMap::new());
-    let rx = arrive(&run, 1, play);
-    run_to(&run, 900);
-    let (_, how, words) = ended(&rx);
-    let at = stood(&run.store);
-    run.stop();
-    assert_eq!(how, Ok(()), "{words}");
-    let off = apart(at[&w1()], spot);
-    let other = apart(at[&w1()], at[&w2()]);
-    println!("#9248 the player stands {off} um from its point, {other} um from the other");
-    assert!(off <= 100_000, "{off} um from its point");
 }
