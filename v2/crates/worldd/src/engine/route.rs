@@ -310,6 +310,7 @@ impl Engine {
         crew: Id,
         errand: Errand,
         at: (Vec3, Vec3),
+        now: Micros,
     ) -> Next {
         let Some(r) = self.routes.get_mut(&crew) else {
             return Next::Free;
@@ -361,12 +362,16 @@ impl Engine {
                 }
             }
         };
-        // A walk of the way that was held up (`souls:crew-held-up`) is not sent again: its way is searched from here.
+        // A walk of the way that was held up (`souls:crew-held-up`) is not sent again: its way is searched from here, or,
+        // where a body that may go by held it up, the crew holds and gives up as on a straight walk (#9201).
         let held = matches!(self.build_waits.get(&crew), Some(super::steps::BuildWait::Held(_, p, _)) if [p.x, p.z] == to.0);
-        let clear = !held
-            && self
-                .crew_ask(tree, c, crew, at, to)
-                .is_some_and(|(ask, fixed, _)| room::walk_clear(&ask, &fixed));
+        let clear = self
+            .crew_ask(tree, c, crew, at, to)
+            .is_some_and(|(ask, fixed, _)| room::walk_clear(&ask, &fixed));
+        if held && clear && self.held_by.contains_key(&crew) {
+            self.held_again(crew, now);
+            return Next::Wait;
+        }
         let h = [to.0[0] - to.1[0], to.0[1] - to.1[1]];
         let Ok(face) = sim::activity::carry::yaw_toward(h) else {
             self.route_over(crew);
@@ -374,7 +379,7 @@ impl Engine {
         };
         let go = Next::Go(Vec3::new(to.0[0], at.0.y, to.0[1]), face);
         let done = match self.routes.get_mut(&crew).map(|r| &mut r.state) {
-            Some(State::Walking(.., done)) if clear => done,
+            Some(State::Walking(.., done)) if clear && !held => done,
             _ => {
                 self.route_over(crew);
                 return Next::Free;
@@ -630,7 +635,7 @@ mod tests {
         assert_eq!(asked.len(), 1);
         for _ in 0..200 {
             assert!(matches!(
-                e.on_route(&tree, &c, crew, errand, AT),
+                e.on_route(&tree, &c, crew, errand, AT, 0),
                 Next::Wait
             ));
         }
@@ -641,7 +646,7 @@ mod tests {
         e.route_back(&tree, &asked[0], way);
         let mut at = AT;
         for pose in &poses[1..] {
-            let Next::Go(p, face) = e.on_route(&tree, &c, crew, errand, at) else {
+            let Next::Go(p, face) = e.on_route(&tree, &c, crew, errand, at, 0) else {
                 panic!("one walk to {pose:?}");
             };
             assert_eq!([p.x, p.z], pose.0);
@@ -655,15 +660,46 @@ mod tests {
         }
         // At the last it goes onto the very point, once.
         let end = poses[poses.len() - 1].0;
-        let Next::Go(p, _) = e.on_route(&tree, &c, crew, errand, at) else {
+        let Next::Go(p, _) = e.on_route(&tree, &c, crew, errand, at, 0) else {
             panic!("30 mm short");
         };
         assert_eq!([p.x, p.z], end);
         assert!(matches!(
-            e.on_route(&tree, &c, crew, errand, at),
+            e.on_route(&tree, &c, crew, errand, at, 0),
             Next::Free
         ));
         assert!(e.routes_asked().is_empty());
+    }
+
+    /// #9201: a walk of the way that a body holds up is neither sent again nor searched again: the crew holds, and the
+    /// walk is given up once it has held for as long as on a straight walk. The body gone by, it is sent again.
+    #[test]
+    fn a_way_held_up_by_a_body_is_held_and_then_given_up() {
+        let (mut e, tree, c, crew, errand) = crew(&[[600_000, 2_500_000]]);
+        let _ = sent(&mut e, &tree, &c, crew, errand);
+        let mut asked = e.routes_asked();
+        let way = found(&mut asked[0]);
+        e.route_back(&tree, &asked[0], way);
+        let Next::Go(p, _) = e.on_route(&tree, &c, crew, errand, AT, 0) else {
+            panic!("sent on its way");
+        };
+        let why = super::super::refusal("souls:crew-held-up", "a body");
+        let held = super::super::steps::BuildWait::Held(errand.part, p, why);
+        e.build_waits.insert(crew, held);
+        e.held_by.insert(crew, (errand.part, None));
+        let at = |e: &mut Engine, now| e.on_route(&tree, &c, crew, errand, AT, now);
+        for now in [M, 5 * M, super::super::steps::LED_SAID] {
+            assert!(matches!(at(&mut e, now), Next::Wait));
+            assert!(!e.held_over.contains(&crew), "held on at {now}");
+        }
+        assert!(matches!(
+            at(&mut e, M + super::super::steps::LED_SAID),
+            Next::Wait
+        ));
+        assert!(e.held_over.contains(&crew), "given up on the next pass");
+        assert!(e.routes_asked().is_empty(), "searched once");
+        e.build_waits.remove(&crew);
+        assert!(matches!(at(&mut e, 12 * M), Next::Go(q, _) if q == p));
     }
 
     /// A crew that stands at the last pose askew turns there once and goes onto the point its turn left, before its part
@@ -681,16 +717,16 @@ mod tests {
                 Vec3::new(end.1[0], 0, end.1[1] + back),
             )
         };
-        let Next::Turn(h) = e.on_route(&tree, &c, crew, errand, at(0, 80_000)) else {
+        let Next::Turn(h) = e.on_route(&tree, &c, crew, errand, at(0, 80_000), 0) else {
             panic!("askew");
         };
         assert_eq!(h, [end.0[0] - end.1[0], end.0[1] - end.1[1]]);
-        let Next::Go(p, _) = e.on_route(&tree, &c, crew, errand, at(20_000, 40_000)) else {
+        let Next::Go(p, _) = e.on_route(&tree, &c, crew, errand, at(20_000, 40_000), 0) else {
             panic!("beside its point");
         };
         assert_eq!([p.x, p.z], end.0);
         assert!(matches!(
-            e.on_route(&tree, &c, crew, errand, at(0, 20_000)),
+            e.on_route(&tree, &c, crew, errand, at(0, 20_000), 0),
             Next::Free
         ));
     }
@@ -713,14 +749,14 @@ mod tests {
             };
             e.route_back(&tree, &stale, blocked("carry-load-blocked"));
             assert!(matches!(
-                e.on_route(&tree, &c, crew, errand, AT),
+                e.on_route(&tree, &c, crew, errand, AT, 0),
                 Next::Wait
             ));
             // The way found goes through the post, as if it had been put there since.
             let there: Ends = ([1_500_000, 5 * M], [-1_500_000, 5 * M]);
             e.route_back(&tree, &asked[0], Ok(vec![asked[0].ask.from, there]));
             assert!(matches!(
-                e.on_route(&tree, &c, crew, errand, AT),
+                e.on_route(&tree, &c, crew, errand, AT, 0),
                 Next::Free
             ));
         }
@@ -780,14 +816,14 @@ mod tests {
         let mut asked = e.routes_asked();
         let way = found(&mut asked[0]);
         e.route_back(&tree, &asked[0], way);
-        let Next::Go(p, _) = e.on_route(&tree, &c, crew, errand, AT) else {
+        let Next::Go(p, _) = e.on_route(&tree, &c, crew, errand, AT, 0) else {
             panic!("on its way");
         };
         let why = super::super::refusal("souls:crew-held-up", "held");
         let held = super::super::steps::BuildWait::Held(errand.part, p, why);
         e.build_waits.insert(crew, held);
         assert!(matches!(
-            e.on_route(&tree, &c, crew, errand, AT),
+            e.on_route(&tree, &c, crew, errand, AT, 0),
             Next::Free
         ));
         assert!(matches!(sent(&mut e, &tree, &c, crew, errand), Next::Wait));
@@ -805,7 +841,7 @@ mod tests {
         assert_eq!(way.as_ref().unwrap_err().0.name, "carry-load-blocked");
         e.route_back(&tree, &asked[0], way);
         for _ in 0..3 {
-            let Next::Blocked(why, _) = e.on_route(&tree, &c, crew, errand, AT) else {
+            let Next::Blocked(why, _) = e.on_route(&tree, &c, crew, errand, AT, 0) else {
                 panic!("no way");
             };
             let said = &why.refusal.detail;
@@ -815,7 +851,7 @@ mod tests {
             f.1.push((errand.part, 1));
         }
         assert!(matches!(
-            e.on_route(&tree, &c, crew, errand, AT),
+            e.on_route(&tree, &c, crew, errand, AT, 0),
             Next::Free
         ));
     }
@@ -829,7 +865,7 @@ mod tests {
         let asked = e.routes_asked();
         e.route_back(&tree, &asked[0], blocked("carry-unproven"));
         for _ in 0..3 {
-            let Next::Blocked(why, _) = e.on_route(&tree, &c, crew, errand, AT) else {
+            let Next::Blocked(why, _) = e.on_route(&tree, &c, crew, errand, AT, 0) else {
                 panic!("not sent");
             };
             assert_eq!(why.refusal.name, "carry-unproven");
@@ -839,7 +875,10 @@ mod tests {
             lifted: 9,
             ..errand
         };
-        assert!(matches!(e.on_route(&tree, &c, crew, other, AT), Next::Free));
+        assert!(matches!(
+            e.on_route(&tree, &c, crew, other, AT, 0),
+            Next::Free
+        ));
         assert!(matches!(sent(&mut e, &tree, &c, crew, other), Next::Wait));
     }
 
@@ -850,7 +889,7 @@ mod tests {
         let _ = sent(&mut e, &tree, &c, crew, errand);
         e.routes_off();
         assert!(matches!(
-            e.on_route(&tree, &c, crew, errand, AT),
+            e.on_route(&tree, &c, crew, errand, AT, 0),
             Next::Free
         ));
         assert!(matches!(
