@@ -45,6 +45,21 @@ recovery through supported actions after prerequisites are restored. Distinguish
 proposed approach, a missing supported method, and missing materials, members or site prerequisites. Prepared
 authored staging is legitimate. Arbitrary immediate departure and guaranteed automatic recovery remain V2.
 
+A put the world refuses while its crew holds the part is a wait with an end. The build's own node says why, and what is
+in the way, as long as it lasts (field 162, `souls:member-waiting`; the record is in
+[entry-format.md](../soul-actions/entry-format.md), "What a member reads while a build waits"). After 10 s of world time
+for a thing nobody can carry away, or 60 s for a body, a loose thing or a reason that names neither, the world sets the
+part down by the ordinary lowering, says which place it passed over, and goes on to its next ready place. A lowering
+that is refused keeps the part held and is the wait until it is safe. A put that is let begin and turned back is
+counted with the others. Another cause starts its own time again, but all of them together last at most 60 s from when
+the part last came nearer its place. A put whose time is up is asked once more before the place is passed over. One wait
+has no such end: a member who has not yet come to its place.
+
+A member kept off its working place by a body standing there or in the way is such a wait too, and nobody joins again
+for it (#9185). The build names that body, does what needs another working place, and tries this one again once the body
+has moved, or a minute on when it has nothing else to do. Where the ground itself leads nowhere, it is said once and not
+tried again.
+
 Check which turn paths ordinary commands and construction can reach. The turn guards in #7881
 and the joint crew and load step in #7886 cover specific failures from #5851 and #6300. Keep the
 request service during overdue ticks (#6018) and verify support on the actual controller steps
