@@ -185,7 +185,7 @@ use sim::recorder::{self, Input};
 use sim::speech;
 use sim::text::Store;
 use sim::timers::{DueList, Timer};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -8625,7 +8625,7 @@ impl Clock {
             if self
                 .ways
                 .as_ref()
-                .is_some_and(|tx| tx.send(engine::Search::Lift(ask)).is_ok())
+                .is_some_and(|tx| tx.send(engine::Search::Lift(Box::new(ask))).is_ok())
             {
                 self.outstanding += 1;
                 self.ways_out += 1;
@@ -8649,7 +8649,7 @@ impl Clock {
             if self
                 .ways
                 .as_ref()
-                .is_some_and(|tx| tx.send(engine::Search::Crew(ask)).is_ok())
+                .is_some_and(|tx| tx.send(engine::Search::Crew(Box::new(ask))).is_ok())
             {
                 self.outstanding += 1;
                 self.ways_out += 1;
@@ -13128,7 +13128,19 @@ fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::Search>
         .name("carry-way".into())
         .spawn(move || {
             let _gone = Gone(events.clone());
-            for ask in rx {
+            // A crew's search goes on a slice at a time, in turn with what else is asked, so none waits for a long one.
+            let mut waiting: VecDeque<engine::Search> = VecDeque::new();
+            loop {
+                if waiting.is_empty() {
+                    match rx.recv() {
+                        Ok(ask) => waiting.push_back(ask),
+                        Err(_) => break,
+                    }
+                }
+                waiting.extend(rx.try_iter());
+                let Some(ask) = waiting.pop_front() else {
+                    continue;
+                };
                 // A panic in one search refuses that lift, or leaves that crew to go as before; the thread goes on.
                 fn caught<T>(search: impl FnOnce() -> R<T>) -> R<T> {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(search)).unwrap_or_else(
@@ -13143,11 +13155,16 @@ fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::Search>
                 let back = match ask {
                     engine::Search::Lift(ask) => {
                         let way = caught(|| ask.search());
-                        Event::Way(Box::new((ask, way)))
+                        Event::Way(Box::new((*ask, way)))
                     }
-                    engine::Search::Crew(ask) => {
-                        let way = caught(|| Ok(ask.search())).unwrap_or_else(|r| Err((r, None)));
-                        Event::CrewWay(Box::new((ask, way)))
+                    engine::Search::Crew(mut ask) => {
+                        let way =
+                            caught(|| Ok(ask.go_on())).unwrap_or_else(|r| Some(Err((r, None))));
+                        let Some(way) = way else {
+                            waiting.push_back(engine::Search::Crew(ask));
+                            continue;
+                        };
+                        Event::CrewWay(Box::new((*ask, way)))
                     }
                 };
                 if events.send(back).is_err() {

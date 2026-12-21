@@ -22,10 +22,9 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 
-use replica::effects::Refusal;
 use replica::pose::{Quat, Vec3};
 
-use super::turn::{Ends, GREED, Lattice, MARGIN, ROOM, STEP, State, off_segment, turn_from};
+use super::turn::{Ends, GREED, Lattice, MARGIN, STEP, State, off_segment, turn_from};
 use super::{
     Fixed, Load, Quad, R, SWEEP_STEP, bounds, depth_in, len, outline, outline_at, refuse, scale,
     way, yaw_toward,
@@ -33,8 +32,17 @@ use super::{
 use crate::ground::scene::Xz;
 use crate::ground::{BODY_HIGH, BODY_LOW, CUT_ROOM};
 
-/// How many poses are tried at each margin before the search gives up.
-pub const BUDGET: usize = 1_000;
+/// How far beyond half the span the middle may stray from the straight way, µm: round the end of a row of bays.
+const AROUND: i64 = 6_000_000;
+/// How near a box the estimate lets the middle come, µm: more than half a step across the lattice, or it would leak through a
+/// wall between two of its points.
+const CLOSE: i64 = STEP * 3 / 4;
+/// How many poses are tried before the search gives up, and says so.
+pub const BUDGET: usize = 10_000;
+/// The most of them tried with room to spare round the load.
+const SPARE: usize = 2_000;
+/// How many are tried in one go of a search that shares its thread ([`Search::go`]).
+pub const SLICE: usize = 200;
 /// The longest piece of a walk checked at once, µm: of the front's way and the back's turn together. The load is swept
 /// within it as finely as a step sweeps it, the carriers' bodies are checked at its end.
 const PIECE: i64 = 2 * SWEEP_STEP;
@@ -107,13 +115,83 @@ pub fn walks_into(q: &Quad, from: Xz, to: Xz, r: i64) -> bool {
     }
 }
 
+/// A search for a crew's way, gone on with a slice at a time, so that a long one keeps no other crew waiting.
+pub struct Search {
+    margin: i64,
+    budget: usize,
+    seek: Option<Seek>,
+    /// The poses tried at the margin before.
+    before: usize,
+}
+
+/// Where a search at one margin has got to.
+struct Seek {
+    lattice: Lattice,
+    band: i64,
+    left: BTreeMap<(i64, i64), i64>,
+    best: BTreeMap<State, (i64, Option<State>)>,
+    open: BinaryHeap<Reverse<(i64, i64, State)>>,
+    tried: usize,
+    cut: bool,
+}
+
+impl Search {
+    pub fn new(budget: usize) -> Search {
+        Search {
+            margin: MARGIN,
+            budget,
+            seek: None,
+            before: 0,
+        }
+    }
+
+    /// At most `slice` more poses of the way for `ask` on `fixed`, the same two each time. The answer, once there is one.
+    pub fn go(&mut self, ask: &Ask, fixed: &Fixed, slice: usize) -> Option<R<Vec<Ends>>> {
+        crate::commit::off_clock();
+        let room = match Room::new(ask, fixed, self.margin) {
+            Ok(room) => room,
+            Err(why) => return Some(Err(why)),
+        };
+        let spare = self.margin > 0;
+        let budget = if spare {
+            self.budget.min(SPARE)
+        } else {
+            self.budget
+        };
+        let said = match &mut self.seek {
+            Some(seek) => room.seek(seek, slice, budget),
+            None => match room.begin() {
+                Ok(Ok(way)) => Some(Ok(way)),
+                Ok(Err(seek)) => {
+                    self.seek = Some(seek);
+                    None
+                }
+                Err(why) => Some(Err(why)),
+            },
+        };
+        if spare && matches!(said, Some(Err(_))) {
+            self.before = self.tried();
+            (self.margin, self.seek) = (0, None);
+            return None;
+        }
+        said
+    }
+
+    /// How many poses it has tried.
+    pub fn tried(&self) -> usize {
+        self.before + self.seek.as_ref().map_or(0, |s| s.tried)
+    }
+}
+
 /// The crew's way: the poses of its end carriers it walks through, [`Ask::from`] first and [`Ask::to`] last, each reached
 /// from the last by one walk ([`led`]).
 pub fn room_way(ask: &Ask, fixed: &Fixed, budget: usize) -> R<Vec<Ends>> {
-    crate::commit::off_clock();
-    Room::new(ask, fixed, MARGIN)?
-        .search(budget)
-        .or_else(|_| Room::new(ask, fixed, 0)?.search(budget))
+    let mut search = Search::new(budget);
+    loop {
+        if let Some(said) = search.go(ask, fixed, SLICE) {
+            return said;
+        }
+    }
 }
 
 /// Whether the crew's one walk from where it stands to `to` is clear, as [`room_way`] judges one with no room to spare.
@@ -231,8 +309,8 @@ impl<'a> Room<'a> {
             near: Vec::new(),
             close: Vec::new(),
         };
-        // A way strays at most [`ROOM`] and a pose from the straight line between its ends, the crew about it.
-        let far = 2 * ROOM + 2 * ask.span + room.body + ask.ahead;
+        // A way strays at most [`AROUND`] and a pose from the straight line between its ends, the crew about it.
+        let far = 2 * AROUND + 2 * ask.span + room.body + ask.ahead;
         let on = |i: usize| {
             let ends = [ask.from.0[i], ask.from.1[i], ask.to.0[i], ask.to.1[i]];
             let (lo, hi) = (ends.iter().min(), ends.iter().max());
@@ -454,7 +532,9 @@ impl<'a> Room<'a> {
             .try_for_each(|w| self.load_goes(w[0], w[1]))
     }
 
-    fn search(&self, budget: usize) -> R<Vec<Ends>> {
+    /// The way where one walk is it, or else a search that has tried nothing yet. Refused where the crew cannot stand
+    /// where it is sent.
+    fn begin(&self) -> R<Result<Vec<Ends>, Seek>> {
         let (from, to) = (self.ask.from, self.ask.to);
         self.met(to, to)?;
         // A carrier that comes to stand nearer a thing than it may, from further off, cannot by any way.
@@ -466,11 +546,35 @@ impl<'a> Room<'a> {
             );
         }
         if self.walks(from, to) {
-            return Ok(vec![from, to]);
+            return Ok(Ok(vec![from, to]));
         }
         let lattice = Lattice::new(from)?;
-        let band = lattice.half + ROOM;
-        let left = self.left(&lattice, band)?;
+        let band = lattice.half + AROUND;
+        let start: State = (0, 0, 0);
+        Ok(Err(Seek {
+            left: self.left(&lattice, band)?,
+            lattice,
+            band,
+            best: BTreeMap::from([(start, (0, None))]),
+            open: BinaryHeap::from([Reverse((0, 0, start))]),
+            tried: 0,
+            cut: false,
+        }))
+    }
+
+    /// `seek` gone on with: at most `slice` poses more, `budget` in all.
+    fn seek(&self, seek: &mut Seek, slice: usize, budget: usize) -> Option<R<Vec<Ends>>> {
+        let (from, to) = (self.ask.from, self.ask.to);
+        let Seek {
+            lattice,
+            band,
+            left,
+            best,
+            open,
+            tried,
+            cut,
+        } = seek;
+        let band = *band;
         let ahead = [to.0[0] - to.1[0], to.0[1] - to.1[1]];
         let guess = |s: State, e: Ends| {
             // Where the flood did not come, further than anywhere it did.
@@ -481,12 +585,18 @@ impl<'a> Room<'a> {
             GREED * far.max(turn)
         };
         let start: State = (0, 0, 0);
-        let mut best: BTreeMap<State, (i64, Option<State>)> = BTreeMap::from([(start, (0, None))]);
-        let mut open = BinaryHeap::from([Reverse((guess(start, from), 0i64, start))]);
-        let (mut tried, mut cut) = (0usize, false);
-        while let Some(Reverse((_, g, s))) = open.pop() {
+        let until = *tried + slice;
+        while let Some(Reverse((f, g, s))) = open.pop() {
             if best.get(&s).is_some_and(|b| b.0 < g) {
                 continue;
+            }
+            if *tried >= budget {
+                *cut = true;
+                break;
+            }
+            if *tried >= until {
+                open.push(Reverse((f, g, s)));
+                return None;
             }
             let here = match s == start {
                 true => from,
@@ -494,19 +604,15 @@ impl<'a> Room<'a> {
             };
             let near = len([here.0[0] - to.0[0], here.0[1] - to.0[1]]) <= 2 * STEP;
             if near && self.walks(here, to) {
-                let mut poses: Vec<Ends> = turn_from(&best, s)
+                let mut poses: Vec<Ends> = turn_from(best, s)
                     .into_iter()
                     .map(|s| lattice.ends(s))
                     .collect();
                 poses[0] = from;
                 poses.push(to);
-                return Ok(self.shortened(&poses));
+                return Some(Ok(self.shortened(&poses)));
             }
-            tried += 1;
-            if tried > budget {
-                cut = true;
-                break;
-            }
+            *tried += 1;
             for (n, cost) in lattice.next(s) {
                 let ng = g + cost;
                 if best.get(&n).is_some_and(|b| b.0 <= ng) {
@@ -518,7 +624,7 @@ impl<'a> Room<'a> {
                 }
                 let c = lattice.middle_of(n);
                 if off_segment(c, from.1, from.0).min(off_segment(c, from.0, to.0)) > band {
-                    cut = true;
+                    *cut = true;
                     continue;
                 }
                 best.insert(n, (ng, Some(s)));
@@ -530,38 +636,37 @@ impl<'a> Room<'a> {
             .met(from, to)
             .err()
             .map_or(String::new(), |r| format!("; straight on, {}", r.detail));
-        Err(Refusal {
-            name: match cut {
+        let [x, z] = to.0.map(|v| v / 1000);
+        Some(refuse(
+            match *cut {
                 true => "carry-unproven",
                 false => "carry-load-blocked",
             },
-            detail: format!(
-                "no way with room for the load to ({}, {}) mm{}, {tried} poses tried{straight}",
-                to.0[0] / 1000,
-                to.0[1] / 1000,
-                if cut { " found" } else { "" },
+            format!(
+                "no way with room for the load to ({x}, {z}) mm{}, {tried} poses tried{straight}",
+                if *cut { " found" } else { "" },
             ),
-        })
+        ))
     }
 
-    /// How far each step of the lattice's middle is from where the crew is sent, µm, going round the boxes its load meets:
-    /// the middle comes no nearer one than half the load's thin side. An estimate only: nothing is proven by it.
+    /// How far each step of the lattice's middle is from where the crew is sent, µm, going round the boxes its load meets
+    /// ([`CLOSE`]), but for those the middle is as near where it stands or is sent. An estimate: nothing is proven by it.
     fn left(&self, lattice: &Lattice, band: i64) -> R<BTreeMap<(i64, i64), i64>> {
         const DIAG: i64 = STEP * 1_414_214 / 1_000_000;
         let (from, to) = (self.ask.from, self.ask.to);
         let (_, high) = self.ask.load.as_held()?;
-        let half = self.ask.load.half;
-        // Held off its carriers' middle, the load's own middle is that far from the lattice's.
-        let thin = (half.x.min(half.y).min(half.z) - len(self.off)).max(0);
+        let middle = |e: Ends| [(e.0[0] + e.1[0]) / 2, (e.0[1] + e.1[1]) / 2];
+        let ends = [middle(from), middle(to)];
         let shut = |c: Xz| {
-            let near = (self.fixed).near([c[0] - thin, c[1] - thin, c[0] + thin, c[1] + thin]);
+            let near = (self.fixed).near([c[0] - CLOSE, c[1] - CLOSE, c[0] + CLOSE, c[1] + CLOSE]);
             near.into_iter().any(|n| {
                 let ([lo, hi], f) = (self.fixed.heights[n], &self.fixed.quads[n]);
-                let met = lo < high[1] && hi > high[0] && !self.near.contains(f);
-                met && quad_distance(f, c) < thin.max(1)
+                let met = lo < high[1] && hi > high[0];
+                let closes = |p: Xz| quad_distance(f, p) < CLOSE;
+                met && closes(c) && !ends.into_iter().any(closes)
             })
         };
-        let end = lattice.nearest([(to.0[0] + to.1[0]) / 2, (to.0[1] + to.1[1]) / 2]);
+        let end = lattice.nearest(ends[1]);
         let mut best = BTreeMap::from([(end, 0i64)]);
         let mut open = BinaryHeap::from([Reverse((0i64, end))]);
         while let Some(Reverse((d, (i, j)))) = open.pop() {
