@@ -34,8 +34,9 @@ fn a_rail_turned_back_each_time_is_set_down_and_its_place_tried_again_a_minute_l
     );
 }
 
-/// #9185, on an assembly that is not a rack: a Soul on a carrier's station of one rail. While it stays the two bents
-/// and the other rail go up, and the cloth, which rests on both rails, waits.
+/// #9185, on an assembly that is not a rack: a Soul at the end of one rail, where a carrier of the second bent must
+/// stand too. While it stays the first bent alone is up, as all the others rest on the second, and the build tries that
+/// place again about once a minute; once it leaves, the shade is finished.
 #[test]
 fn a_shade_waits_for_a_bystander_on_a_rails_station_and_finishes_when_it_leaves() {
     let shade = (
@@ -43,5 +44,5 @@ fn a_shade_waits_for_a_bystander_on_a_rails_station_and_finishes_when_it_leaves(
         "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
     );
     super::member_wait::station_kept("shade-station-goes", shade, "rail_l", true, 0);
-    super::member_wait::station_kept("shade-station-stays", shade, "rail_l", false, 2);
+    super::member_wait::station_kept("shade-station-stays", shade, "rail_l", false, 4);
 }

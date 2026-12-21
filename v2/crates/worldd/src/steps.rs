@@ -175,8 +175,10 @@ impl Engine {
             .map(|m| m.pose.position);
         let size = body_class(c, body);
         let members = self.activities.members(build).unwrap_or_default();
+        // One in a seat too, which [`Controller::bodies`] leaves out.
         let over: Vec<(Id, Vec3, i64)> = c
-            .bodies()
+            .ids()
+            .filter_map(|id| c.body(id))
             .filter(|o| o.id != body && (from.is_some() || o.pose.frame.slot.is_some()))
             .filter_map(|o| {
                 let (floor, [x, z]) = feet_of(tree, &self.entries, &o.pose, now);
