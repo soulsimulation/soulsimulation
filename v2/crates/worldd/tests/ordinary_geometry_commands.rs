@@ -70,13 +70,15 @@ const REMAINING: [Entry; 3] = [
     Entry {
         label: "rack_upright_12ft",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_12ft.json"),
-        sha: "6abf0341093fd4e2594513e1708f5a8dcd45fd2537584da9e2b60dc836ddce5b",
+        sha: "1ca0b8db1470c4b475b192ff935f6ad1029bd773dfa61d57771475cc60b07db7",
         // Main trace with the 29 Nov entry: 73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249
         // #7765 adds member_stand_mm. Only the entry digest changed (was 4141ae8c, trace 74221b4a).
         // #8141 adds member_raise_foot_mm (was 586208b1, trace 5bf3de84).
         // #6496 changes hold_crew and the card. Only the 32-byte entry digest differs from trace 6d488374.
         // #9070 retires member_stand_mm for its `crew` section, its places on its own y (entry was d27e85c2).
-        expected_trace_sha: "45f6d21db09e39dbd7a4009c1ab1c61fa46e0fa8eb5bad23bfb01af2decf1bbc",
+        // #5563 adds the thin bars and `holds_mm`. Only the 32-byte entry digest differs (entry was 6abf0341, trace
+        // 45f6d21d).
+        expected_trace_sha: "c2007f7152fc62d37bb8a16f5aa2359029c3090631970e967ca30f8295368305",
     },
     Entry {
         label: "rack_upright_6m",
