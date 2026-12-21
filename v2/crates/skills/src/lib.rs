@@ -14,6 +14,8 @@ pub mod orders;
 pub mod right_of_way;
 /// Once round a held point: the legs of a move that goes round its contact (#7374).
 pub mod round;
+/// How near two bodies pass, by their sizes (#9191).
+pub mod passing;
 /// N7's walk through the host (T9b #3120).
 pub mod route;
 pub mod scan;
