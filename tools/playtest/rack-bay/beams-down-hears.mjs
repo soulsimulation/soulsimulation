@@ -79,8 +79,20 @@ try {
     }
   });
   const t0 = Date.now(), down = new Set(), beams = Object.entries(site.stock).filter(([k]) => k.startsWith('beam'));
+  // Where the four stand, what each crew is, and where the beams are: every 2 s, only what has changed
+  const was = new Map(), r2 = v => v?.map(x => Math.round(x * 100) / 100);
+  const seen2 = (k, v) => { const j = flat(v); if (was.get(k) !== j) { was.set(k, j); say('WHERE', at_s(), k, j.slice(0, 900)); } };
+  let next = 0;
   while (down.size < beams.length && Date.now() - t0 < 200_000) {
     const m = await nodes();
+    if (Date.now() >= next) {
+      next = Date.now() + 2000;
+      seats.slice(1).forEach((x, i) => { const b = m.get(cid(x.body)); seen2(names[i], { at: r2(b?.at), rot: r2(b?.rot), parent: b?.parent, slot: b?.slot }); });
+      for (const [k, id] of beams) { const b = m.get(id); seen2(k, { at: r2(b?.at), parent: b?.parent, slot: b?.slot }); }
+      const crews = [...m.values()].filter(x => /^mars:(carry|take_apart|hold)\w*activity/.test(String(x.kind)));
+      for (const c of crews) { const { at: _a, rot: _r, ...rest } = c; seen2(`crew ${cid(c.id).slice(-6)}`, rest); }
+      for (const k of was.keys()) if (k.startsWith('crew ') && !crews.some(c => k === `crew ${cid(c.id).slice(-6)}`) && was.get(k) !== 'gone') { was.set(k, 'gone'); say('WHERE', at_s(), k, 'gone'); }
+    }
     for (const [k, id] of beams) {
       const b = m.get(id);
       if (down.has(k) || cid(b.parent) === cid(site.planId) || b.slot != null || lay.get(id)[1].some((v, i) => i !== 1 && Math.abs(v - b.at[i]) > 0.3)) continue;
