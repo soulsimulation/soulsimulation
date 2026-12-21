@@ -1,8 +1,8 @@
 //! A set-in, slide, step aside and reversal are the same operation as far as room is concerned.
 //! The controller checks its actual proposed body motions together before keeping any of them.
 use super::carry_room::{PlacesAt, Sweep, apart, body_path, place_unknown};
-use super::{R, refusal, walk_track};
-use crate::assembly::{Setting, Walk};
+use super::walk_track;
+use crate::assembly::{OCCUPIED, Setting, Stated, WAY_BLOCKED, Walk, in_the_way, way_blocked};
 use replica::ids::Id;
 use replica::pose::{Quat, Vec3};
 use replica::time::Micros;
@@ -11,6 +11,7 @@ use replica::world_model::show;
 use sim::activity::carry::Load;
 use sim::controller::Controller;
 use sim::mover::Body;
+use std::collections::BTreeSet;
 
 type Motion = (Vec3, Quat);
 type Step<'a> = (&'a mut Setting, Motion, bool);
@@ -31,11 +32,11 @@ pub(super) fn sweep(
 }
 
 /// Why a body outside the crew holds a fit up: where it is cannot be read (named), it stands in a crew member's way
-/// (the member named), or the part's sweep meets it (named).
+/// (the member, then the body, #8717), or the part's sweep meets it (named).
 #[derive(Debug, PartialEq, Eq)]
 enum InWay {
     Unread(Id),
-    Crew(Id),
+    Crew(Id, Id),
     Part(Id),
 }
 
@@ -56,7 +57,7 @@ fn others(
         }
         let other = body(id).ok_or(InWay::Unread(id))?;
         if let Some(&(walker, _)) = crew.iter().find(|(_, p)| !apart(*p, other)) {
-            return Err(InWay::Crew(walker));
+            return Err(InWay::Crew(walker, id));
         }
         if !sweep.clear(other) {
             return Err(InWay::Part(id));
@@ -72,6 +73,8 @@ pub(super) struct Fit<'a> {
     load: &'a Load,
     /// #9097: where each body in a place is ([`PlacesAt`]): read once per tick.
     places_at: &'a PlacesAt,
+    /// #8717: the kinds of closed container: a body in one is never named.
+    closed: &'a BTreeSet<String>,
 }
 
 impl<'a> Fit<'a> {
@@ -81,6 +84,7 @@ impl<'a> Fit<'a> {
         key: Id,
         load: &'a Load,
         places_at: &'a PlacesAt,
+        closed: &'a BTreeSet<String>,
     ) -> Self {
         Self {
             tree,
@@ -88,6 +92,7 @@ impl<'a> Fit<'a> {
             key,
             load,
             places_at,
+            closed,
         }
     }
 
@@ -123,20 +128,17 @@ impl<'a> Fit<'a> {
         s: &Setting,
         samples: [Motion; 2],
         back: bool,
-    ) -> R<Sweep> {
+    ) -> Result<Sweep, Stated> {
         let Self {
             tree,
             c,
             key,
             load,
             places_at,
+            closed,
         } = *self;
-        let blocked = |id| {
-            refusal(
-                "part.way-blocked",
-                format!("{} needs room to pass", show(id)),
-            )
-        };
+        // Where the way of the part, or of one of its own crew, could not be read: no fact is stated.
+        let blocked = |id| way_blocked(None, format!("{} needs room to pass", show(id)));
         let body = |id| body_path(tree, s.ground, c, path, id, Some(places_at));
         let sweep = sweep(tree, key, s, load, samples).ok_or_else(|| blocked(s.part))?;
         let ids = s.workers();
@@ -151,7 +153,7 @@ impl<'a> Fit<'a> {
                 && self.turn_clear(s, samples, member) != Some(true)
             {
                 // #8998: a carrier stands in the part's way as it is put, and the step a crew can take: set it down.
-                return Err(crate::assembly::way_blocked(
+                return Err(way_blocked(
                     Some(sim::activity::Tested::Body(id)),
                     format!(
                         "{} stands in the way of {} as it is put; next: carry set-down {}",
@@ -159,24 +161,32 @@ impl<'a> Fit<'a> {
                         show(s.part),
                         show(key)
                     ),
-                )
-                .refusal);
+                ));
             }
             crew.push((id, member));
         }
         match others(&body, c, &ids, &crew, &sweep, places_at) {
             Ok(()) => Ok(sweep),
-            Err(InWay::Unread(id) | InWay::Crew(id)) => Err(blocked(id)),
-            Err(InWay::Part(id)) => Err(refusal(
-                "site.occupied",
-                format!("{} is in the way of {}", show(id), show(s.part)),
-            )),
+            // Where that body is was not read, so nothing says that it is in the way.
+            Err(InWay::Unread(id)) => Err(Stated {
+                tested: None,
+                ..in_the_way(WAY_BLOCKED, tree, closed, id, |it| {
+                    format!("where {it} is could not be read")
+                })
+            }),
+            // #8717: the body in the way is the one that holds the crew up, never the member that would have moved.
+            Err(InWay::Crew(walker, id)) => Err(in_the_way(WAY_BLOCKED, tree, closed, id, |it| {
+                format!("{} needs room to pass {it}", show(walker))
+            })),
+            Err(InWay::Part(id)) => Err(in_the_way(OCCUPIED, tree, closed, id, |it| {
+                format!("{it} is in the way of {}", show(s.part))
+            })),
         }
     }
 
     /// The actual body roots and the whole proposed path of the held material, including
     /// the rise of a feed and every short sideways step. Bodies outside the crew stand as observed.
-    pub(super) fn preview(&self, s: &Setting) -> R<()> {
+    pub(super) fn preview(&self, s: &Setting) -> Result<(), Stated> {
         let c = self.c;
         let path = |id| {
             let a = *c.body(id)?;
@@ -207,7 +217,7 @@ impl<'a> Fit<'a> {
             return None;
         }
         let result = if !clear {
-            Err(refusal("part.way-blocked", "the crew needs room to pass"))
+            Err(way_blocked(None, "the crew needs room to pass"))
         } else {
             self.room(path, s, [s.checked.1, node], back)
         };
@@ -318,7 +328,25 @@ mod tests {
             resources: vec![leg("souls:leg-left"), leg("souls:leg-right")],
         };
         let mut c = Controller::new();
-        c.add_built(family, seated, Build::STANDARD).unwrap();
+        c.add_built(family.clone(), seated, Build::STANDARD)
+            .unwrap();
+        let mut with_walker = Controller::new();
+        with_walker
+            .add_built(family.clone(), seated, Build::STANDARD)
+            .unwrap();
+        let walker = Id::new(replica::ids::Scope([0x97; 16]), 2).unwrap();
+        let standing = floor
+            .place_built(
+                walker,
+                on_ground,
+                Vec3::ZERO,
+                Quat::IDENTITY,
+                Build::STANDARD,
+            )
+            .unwrap();
+        with_walker
+            .add_built(family, standing, Build::STANDARD)
+            .unwrap();
         let lying = load.lying((Vec3::ZERO, Quat::IDENTITY)).unwrap();
         let sweep = Sweep::new(&load, load.held().unwrap(), [lying, lying]).unwrap();
         let fit = |places_at: &PlacesAt| {
@@ -331,6 +359,22 @@ mod tests {
             fit(&Default::default()),
             Err(InWay::Unread(sitter)),
             "read as before: held up wherever it sits"
+        );
+        // #8717: one of the crew walks up to it as well: it is named as in the way of that member, who is not to blame.
+        let here = at(Some(Vec3::ZERO));
+        let path = |id| {
+            let to = *with_walker.body(id)?;
+            let mut from = to;
+            if id == walker {
+                from.pose.position.x += 3_000_000;
+            }
+            Some([from, to])
+        };
+        let body = |id| body_path(tree, ground, &with_walker, &path, id, Some(&here));
+        let crew = [(walker, body(walker).unwrap())];
+        assert_eq!(
+            others(&body, &with_walker, &[walker], &crew, &sweep, &here),
+            Err(InWay::Crew(walker, sitter))
         );
         assert_eq!(
             fit(&at(Some(Vec3::ZERO))),
