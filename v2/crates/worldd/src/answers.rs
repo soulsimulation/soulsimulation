@@ -1691,29 +1691,16 @@ fn test_step() -> Micros {
 }
 
 /// A carrier's follow order in its crew (`souls:follow`, by intent), the front's walk it was made for, whether it
-/// turns, and its place from the front (`Keeps::place`).
-type CarryFollow = (Id, engine::Led, bool, [i64; 2]);
+/// turns, and its place from the front (`Keeps::place`), and on the plan where it ends (#8776: at the end of its turn, if it turns).
+type CarryFollow = (Id, engine::Led, bool, [i64; 2], [i64; 2]);
 
-/// #8776: whether the place `k`'s carrier keeps from its front, as it stands now, is free: no body but the crew's
-/// (`crew`) stands on the front's floor nearer it than a follower may come to a body not in its activity (the town's
-/// follow room, two bodies' room and the slack). A carrier whose place was taken stands until it is.
-fn place_free(b: &Bodies, crew: &BTreeSet<Id>, k: &engine::Keeps) -> bool {
-    let Some((on, here)) = b.pose(k.front) else {
-        return false;
-    };
-    let at = engine::on_plan(k.place, k.heading);
-    let (x, z) = (here.x.saturating_add(at[0]), here.z.saturating_add(at[1]));
-    let room = i128::from(2 * skills::route::ROOM + skills::route::SLACK);
-    b.runner
-        .controller
-        .ids()
-        .filter(|o| !crew.contains(o))
-        .all(|o| {
-            b.pose(o).is_none_or(|(node, p)| {
-                let (dx, dz) = (i128::from(p.x - x), i128::from(p.z - z));
-                node != on || dx * dx + dz * dz >= room * room
-            })
-        })
+/// #8776: a carrier whose follow ended `souls:no-way`, its crew's front (`front`) standing: it stands and holds.
+/// `place`: the place that follow led to, from the front on the plan. `held`: a body has stood in its way there since.
+/// Once none does it is given that place again, once; it waits again if that follow ends the same way.
+struct CarryWait {
+    front: Id,
+    place: [i64; 2],
+    held: bool,
 }
 
 /// One join can lead several walks. Reuse its Follow only on the same leg.
@@ -2011,10 +1998,9 @@ struct Clock {
     /// `souls:follow` order kept for it, by intent, the front's walk it was made for, whether it turns, and the place
     /// from the front it keeps (`Keeps::place`).
     carry_follows: BTreeMap<(Id, Id), CarryFollow>,
-    /// #8776: each carrier, by (carry, carrier), whose follow ended `souls:no-way` (its place could not be reached with
-    /// its crew's front standing): it stands and holds. Whether another body has stood on its place since: once one has
-    /// and none does, it is given its place again. The front's next walk gives it its place as any carrier's.
-    carry_waits: BTreeMap<(Id, Id), bool>,
+    /// #8776: each carrier, by (carry, carrier), that waits for its place. The front's next walk gives it its place as
+    /// any carrier's.
+    carry_waits: BTreeMap<(Id, Id), CarryWait>,
     /// Each follower the world walks after a leader on another node (#7183).
     follow_walks: crate::follow_walks::Walks,
     /// Each walk taken since the last tick that names a carry's heading at its goal (its parameter 3, moving-group
@@ -9655,13 +9641,20 @@ impl Clock {
         // An order ended by itself (the carrier's own act took its legs, or it could not keep its place) is forgotten;
         // its carrier is still in the carry. #8776: one that ended because its place could not be reached is waited on.
         let waits = &mut self.carry_waits;
-        self.carry_follows.retain(|&(a, f), (order, ..)| {
-            let open = b.orders.open(f).is_some_and(|o| o.intent == *order);
-            if !open && b.orders.ended(f) == Some((*order, skills::close::NO_WAY)) {
-                waits.insert((a, f), false);
-            }
-            open
-        });
+        self.carry_follows
+            .retain(|&(a, f), (order, led, .., place)| {
+                let open = b.orders.open(f).is_some_and(|o| o.intent == *order);
+                if !open && b.orders.ended(f) == Some((*order, skills::close::NO_WAY)) {
+                    let (front, place) = (led.front, *place);
+                    let wait = CarryWait {
+                        front,
+                        place,
+                        held: false,
+                    };
+                    waits.insert((a, f), wait);
+                }
+                open
+            });
         self.carry_waits.retain(|k, _| keep.contains(k));
         let basis = Version {
             lineage: self.lineage,
@@ -9674,14 +9667,6 @@ impl Clock {
             Ok(u) => Value::Uint(u),
             Err(_) => Value::Nint(n.unsigned_abs() - 1),
         };
-        // Each carry's members as the follows have them: its front and each carrier keeping a place.
-        let mut crews: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
-        for k in &running {
-            crews
-                .entry(k.activity)
-                .or_default()
-                .extend([k.front, k.walker]);
-        }
         for k in running {
             let (a, walker, walk) = (k.activity, k.walker, k.led.walk);
             let going = b.moving(k.front) == Some(walk);
@@ -9697,13 +9682,14 @@ impl Clock {
                 b.orders.follow_arrival(walker),
                 skills::close::FollowArrival::Exact { .. }
             );
+            let mut again = None;
             let (replaces, finish) = match self.carry_follows.get(&(a, walker)).copied() {
                 Some(_) if exact != was_exact => (true, !going),
-                Some((_, prior, turned, _)) if keep_leg(prior, k.led, turned, going) => continue,
+                Some((_, prior, turned, ..)) if keep_leg(prior, k.led, turned, going) => continue,
                 Some((_, prior, ..)) if prior.walk == walk => (true, !going),
                 // The front's new walk: a turn either way takes the places again; a straight one keeps them, unless
                 // its place from the front is another (#7181: an end stands beyond its place on this walk).
-                Some((order, _, turned, kept)) => {
+                Some((order, _, turned, kept, end)) => {
                     // #5373: an order that follows another member (the crew's last leader) is taken again from this
                     // walk's leader.
                     let same = b.orders.open(walker).is_some_and(|o| {
@@ -9713,27 +9699,35 @@ impl Clock {
                     if same && (!going || straight) {
                         if going {
                             self.carry_follows
-                                .insert((a, walker), (order, k.led, false, kept));
+                                .insert((a, walker), (order, k.led, false, kept, end));
                         }
                         continue;
                     }
                     (true, false)
                 }
                 // #8776: its place could not be reached. With the front standing, it stands where it stopped, holding
-                // its end, until a body that stood on its place has gone; then it is given its place again. (A place it
-                // could not reach with nothing on it is not asked again until the front walks: no order every 3 s.)
-                None if !going && self.carry_waits.contains_key(&(a, walker)) => {
-                    let free = place_free(b, &crews[&a], &k);
-                    let taken = self.carry_waits.entry((a, walker)).or_default();
-                    if !free {
-                        *taken = true;
+                // its end, until a body that stood on its place or in its way there has gone; then it is given the same
+                // place again. (One it could not reach with nobody in its way is not asked again until the front
+                // walks: no order every 3 s.)
+                None => match self.carry_waits.get_mut(&(a, walker)) {
+                    Some(w) if !going && w.front == k.front => {
+                        let Some((_, here)) = b.pose(k.front) else {
+                            continue;
+                        };
+                        let to = here.plus(Vec3::new(w.place[0], 0, w.place[1]));
+                        // Where a body is could not be read: it waits, and is asked again next tick.
+                        let held = to
+                            .ok()
+                            .and_then(|to| b.runner.follow_way_held(&b.town, walker, to).ok());
+                        w.held |= held == Some(true);
+                        if !w.held || held != Some(false) {
+                            continue;
+                        }
+                        again = Some(w.place);
+                        (false, true)
                     }
-                    if !(free && *taken) {
-                        continue;
-                    }
-                    (false, true)
-                }
-                None => (false, exact),
+                    _ => (false, exact),
+                },
             };
             if (!going && !finish)
                 || b.moving(walker).is_some()
@@ -9753,7 +9747,7 @@ impl Clock {
             self.next_intent += 1;
             // Finished where the front stands: from the load's heading now to the turned one, the front at its goal.
             let turn = match (finish, k.led.turn) {
-                _ if exact => None,
+                _ if exact || again.is_some() => None,
                 (true, Some((_, h))) => Some(([here.x, here.z], h)),
                 (_, turn) => turn,
             };
@@ -9764,10 +9758,12 @@ impl Clock {
                 (None, Some(g)) if !finish && k.start != k.place => (k.start, Some([g.x, g.z])),
                 _ => (k.place, None),
             };
-            let at = engine::on_plan(from, k.heading);
+            let at = again.unwrap_or_else(|| engine::on_plan(from, k.heading));
+            let mut ends = at;
             let mut parameters = BTreeMap::from([(4, Value::Array(vec![int(at[0]), int(at[1])]))]);
             if let Some(goal) = beyond {
                 let end = engine::on_plan(k.place, k.heading);
+                ends = end;
                 parameters.insert(
                     5,
                     Value::Array(vec![int(goal[0]), int(goal[1]), int(end[0]), int(end[1])]),
@@ -9775,6 +9771,7 @@ impl Clock {
             }
             if let Some((goal, h)) = turn {
                 let end = engine::on_plan(k.place, h);
+                ends = end;
                 parameters.insert(
                     5,
                     Value::Array(vec![int(goal[0]), int(goal[1]), int(end[0]), int(end[1])]),
@@ -9805,6 +9802,7 @@ impl Clock {
                             k.led,
                             (turn.is_some() || beyond.is_some()) && !finish,
                             k.place,
+                            ends,
                         ),
                     );
                 }

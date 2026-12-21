@@ -39,7 +39,19 @@ fn gap(a: Vec3, b: Vec3) -> i64 {
 /// command, the back carrier takes its place; the crew held the beam all along, and sets it down.
 #[tokio::test(flavor = "multi_thread")]
 async fn i8776_a_carrier_whose_place_is_taken_ends_its_follow_and_takes_the_place_when_free() {
-    let d = scratch("c8776");
+    taken_place("c8776", 0).await;
+}
+
+/// The same with the third Soul 450 mm to the side of the back carrier's place: near enough that the carrier, who
+/// keeps two bodies' width from a stranger, cannot stand there. The place is free only once that Soul is further off.
+#[tokio::test(flavor = "multi_thread")]
+async fn i8776_a_body_beside_a_carriers_place_keeps_it_taken_until_it_goes() {
+    taken_place("c8776b", 450_000).await;
+}
+
+/// The third Soul stands `beside` µm south of the back carrier's place.
+async fn taken_place(tag: &str, beside: i64) {
+    let d = scratch(tag);
     let facts = world(&d);
     let socket = d.join("s");
     let (dir, souls, served) = seed_and_serve(&d, &facts, (44, -18), &socket, 3);
@@ -60,7 +72,8 @@ async fn i8776_a_carrier_whose_place_is_taken_ends_its_follow_and_takes_the_plac
         .expect("lifted");
     let at = Vec3::new(beam_at().x + 6 * M, 0, beam_at().z);
     let taken = spot(at, back, true);
-    c.act("eden:walk", ground, point(taken))
+    let stand = Vec3::new(taken.x, 0, taken.z - beside);
+    c.act("eden:walk", ground, point(stand))
         .await
         .expect("the third Soul stands in the back carrier's place");
     let (fb, bb, cb) = (

@@ -97,8 +97,9 @@ fn a_put_stopped_by_a_body_says_that_body_and_the_wait_ends_when_it_goes() {
 }
 
 /// A body that is no member stands where a carrier of the lifted part would come to stand as its crew brings the part
-/// to where it goes in from. That carrier never gets to its place and the put is never asked; the build says so within
-/// 30 s of world time of the lift, on its own node as any other wait, the reason alone, and the carrier goes on.
+/// to where it goes in from. That carrier cannot get to its place: its follow ends (#8776), it stands holding the part,
+/// and the build says within 30 s of world time of the lift, on its own node as any other wait, that the part's way is
+/// blocked and by which body.
 #[test]
 fn a_build_stopped_on_its_approach_says_why() {
     let nowhere = Way {
@@ -538,6 +539,19 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         }
         // While it waits, the build's node says why, as the event did.
         let live = served_copy(&w).0;
+        // The build's node names the body in the way, by its own words and as a fact, and never a carrier.
+        let names_the_stranger = |wait: &Wait| {
+            assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
+            assert_eq!(wait.name, "part.way-blocked", "{wait:?}");
+            assert_eq!(wait.tested, Some(1), "tested against a body: {wait:?}");
+            assert_eq!(wait.body, Some(stranger), "the body in the way: {wait:?}");
+            assert_eq!(wait.thing, None, "{wait:?}");
+            let it = replica::world_model::show(stranger);
+            assert!(
+                wait.words.ends_with(&format!("needs room to pass {it}")),
+                "{wait:?}"
+            );
+        };
         match blocker {
             Blocker::Thing => {
                 assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
@@ -586,20 +600,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 left = true;
             }
             Blocker::Body => {
-                assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
-                assert_eq!(wait.name, "part.way-blocked", "{wait:?}");
-                assert_eq!(wait.tested, Some(1), "tested against a body: {wait:?}");
-                assert_eq!(wait.body, Some(stranger), "the body in the way: {wait:?}");
-                assert_eq!(wait.thing, None, "{wait:?}");
-                assert!(
-                    !bodies[..2].contains(&wait.body.unwrap()),
-                    "never the carrier who would have walked"
-                );
-                let it = replica::world_model::show(stranger);
-                assert!(
-                    wait.words.ends_with(&format!("needs room to pass {it}")),
-                    "{wait:?}"
-                );
+                names_the_stranger(wait);
                 // Leave is accepted during this wait too: the third member, who holds nothing, is out at once.
                 let got = crew[2].act("activity:leave", parent, BTreeMap::new());
                 assert_eq!(got.kind, 1, "{got:?}");
@@ -918,8 +919,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 away = true;
             }
             Blocker::Taken => {
-                assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
-                assert_eq!(wait.name, "member.crew-settling", "{wait:?}");
+                names_the_stranger(wait);
                 // Nothing moved it while it stood there.
                 assert_eq!(body_at(&w, stranger), stood);
                 let ends: Vec<String> = logged_all(&w)
@@ -956,26 +956,18 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 away = true;
             }
             Blocker::Approach => {
-                assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
-                assert_eq!(wait.name, "member.crew-settling", "{wait:?}");
-                // The reason alone: what keeps the carrier from its place is not tested, so no fact and no body.
-                assert_eq!(wait.tested, None, "{wait:?}");
-                assert_eq!((wait.body, wait.thing), (None, None), "{wait:?}");
-                assert!(!wait.words.contains(&replica::world_model::show(stranger)));
-                // The crew still holds its part. This body's own walk off is refused `goal-unreachable` from where it
-                // stands by the carrier (seen on #8717), so how the wait ends is not shown here.
+                names_the_stranger(wait);
+                // The crew still holds its part, and nothing moved the body.
+                assert_ne!(where_is(&w, stock).0, Some(w.ground), "the crew holds it");
                 assert_eq!(body_at(&w, stranger), stood);
                 // A carrier asks to leave: nothing more is asked of its crew, and the build stops saying that the
-                // crew is settling.
+                // part's way is blocked.
                 crew[1].send("activity:leave", parent, BTreeMap::new());
                 let from = world_tick(&w);
                 loop {
                     pass(&w, Duration::from_millis(250));
                     let now = looked(served_copy(&w).0.tree());
-                    if now
-                        .as_ref()
-                        .is_none_or(|w| w.name != "member.crew-settling")
-                    {
+                    if now.as_ref().is_none_or(|w| w.name != "part.way-blocked") {
                         eprintln!("{tag}: after a carrier asked to leave: {now:?}");
                         break;
                     }
@@ -1112,7 +1104,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         Blocker::Approach => {
             assert!(!fitted);
             assert!(
-                looked(live.tree()).is_none_or(|w| w.name != "member.crew-settling"),
+                looked(live.tree()).is_none_or(|w| w.name != "part.way-blocked"),
                 "{blocked:?}"
             );
         }
