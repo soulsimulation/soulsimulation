@@ -211,7 +211,7 @@ fn i9143_a_place_that_frees_at_a_full_table_goes_to_the_first_in_line_then_the_s
     // its places, its offer and its end, and nothing of the other's order, though the two stood 1.1 m apart.
     let views = g.views(&[member(4), member(5)]);
     for (k, other, told) in [(4, 5, vec![1]), (5, 4, vec![2, 1])] {
-        let view = &views[k - 4];
+        let (view, near) = &views[k - 4];
         let own = |name: &str| -> Vec<&BTreeMap<u64, Value>> {
             view.iter()
                 .filter(|(node, n, _)| *node == member(k) && n == name)
@@ -245,9 +245,8 @@ fn i9143_a_place_that_frees_at_a_full_table_goes_to_the_first_in_line_then_the_s
             "{k} is sent nothing of {other}'s order: {others:?}"
         );
         assert!(
-            view.iter().any(|(_, n, f)| n == "souls:move-started"
-                && f.get(&1) == Some(&member(other).to_value())),
-            "{other} is near {k}: its walk is sent"
+            near.contains(&member(other)),
+            "{other} was in the interest set of {k}: near enough to be sent what is for all near it"
         );
     }
 

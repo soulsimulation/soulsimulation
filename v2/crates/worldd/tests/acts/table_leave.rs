@@ -84,8 +84,9 @@ pub(super) fn holders(r: &Replica, ty: &str) -> Vec<usize> {
 /// An act: who, what, at what, with what.
 pub(super) type Sent<'a> = (usize, &'a str, Option<Id>, BTreeMap<u64, Value>);
 
-/// The events a subscriber was sent, each with the node its entry is written on ([`Game::views`]).
-pub(super) type Seen = Vec<(Id, String, BTreeMap<u64, Value>)>;
+/// The events a subscriber was sent, each with the node its entry is written on, and every body that was in its
+/// interest set at some tick ([`Game::views`]).
+pub(super) type Seen = (Vec<(Id, String, BTreeMap<u64, Value>)>, BTreeSet<Id>);
 
 /// The table's world, its three players seated.
 pub(super) struct Game {
@@ -860,7 +861,7 @@ impl Game {
                 .expect("subscribed")
             })
             .collect();
-        let mut out = vec![Vec::new(); bodies.len()];
+        let mut out: Vec<Seen> = vec![(Vec::new(), BTreeSet::new()); bodies.len()];
         for rec in recover(&self.store.0.lock().unwrap().bytes)
             .unwrap()
             .records
@@ -870,6 +871,7 @@ impl Game {
             }
             hub.tick(&Part::read(&rec).unwrap()).expect("a part");
             for (k, sub) in subs.iter().enumerate() {
+                out[k].1.extend(hub.interest(*sub).into_iter().flatten().copied());
                 for o in hub.drain(*sub) {
                     let Value::Map(mut item) = decode(&o.bytes).unwrap().value else {
                         continue;
@@ -881,7 +883,7 @@ impl Game {
                     let p = part_of(vec![item.remove(&2).expect("its entry")]);
                     for e in &p.effects {
                         for ev in e.events.iter().flatten() {
-                            out[k].push((
+                            out[k].0.push((
                                 e.envelope.node,
                                 ev.name.as_str().to_owned(),
                                 ev.fields.clone(),
