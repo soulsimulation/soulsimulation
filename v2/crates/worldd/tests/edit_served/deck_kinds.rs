@@ -188,6 +188,7 @@ impl Yard {
             ((x - 4_000) / 1000, (z - 5_000) / 1000),
             Some(&d.join("entries")),
         );
+        trial_bodies(&w.dir);
         let socket = d.join("s");
         let s = serve_clocked(&w, &socket);
         s.line("listening ", 120);
@@ -748,6 +749,10 @@ fn deck_a_crew_seats_a_plywood_sheet_on_two_joists_and_a_joist_under_it_stays() 
 #[test]
 fn deck_five_joists_seated_across_the_high_beams_from_where_their_put_is_admitted() {
     let mut y = Yard::serve("deckjoists", 6);
+    if std::env::var("TRIAL_JOISTS").is_ok() {
+        wear_preset(&mut y.hands[0], SMALL);
+        wear_preset(&mut y.hands[5], LARGE);
+    }
     y.frame();
     // The frames' holders step 1 m back out of the bay once they let go: the end joists' ends are 0.28 m from where
     // they stood, and a Soul sent there would stand inside one (#5605).
@@ -1645,5 +1650,49 @@ fn i8774_a_soul_under_a_held_load_walks_off_and_does_not_come_back_under_it() {
         y.ok(0, "part:put", pair, down, "put down");
         y.leave(0, pair);
         y.leave(1, pair);
+    }
+}
+
+pub(super) fn trial_bodies(dir: &Path) {
+    let tall = std::env::var("TRIAL_TALL").unwrap_or("1100,2300".into());
+    let tall: Vec<&str> = tall.split(',').collect();
+    let body = |name: &str, hash: &str, size: &str, height: &str| {
+        let hash = hash.repeat(32);
+        format!(r#"{{"preset":"{name}","hash":"{hash}","size":"{size}","height":{height},"hover":0}}"#)
+    };
+    let bodies = [body(SMALL, "53", "small", tall[0]), body("medium", "55", "medium", "2000"), body(LARGE, "54", "large", tall[1])].join(",");
+    std::fs::write(dir.join("bodies.json"), format!(r#"{{"format":"souls/bodies/1","bodies":[{bodies}]}}"#)).unwrap();
+}
+
+#[test]
+fn trial_shipped_parts_put_down_by_a_small_and_a_large_body() {
+    let mut y = Yard::serve("trial-sizes", 2);
+    let pairs = [
+        [None, None],
+        [None, Some("medium")],
+        [Some(SMALL), Some(LARGE)],
+    ];
+    for pair in pairs {
+        for (k, p) in pair.into_iter().enumerate() {
+            if let Some(p) = p {
+                wear_preset(&mut y.hands[k], p);
+            }
+        }
+        for (name, at, off) in [("plywood-sheet", (5_000, 0), (1_264, 0)), ("deck-beam-low-l", (-1_072, 0), (450, 850))] {
+            let part = y.id(name);
+            y.walk(&[(0, (at.0 - off.0, at.1 + off.1)), (1, (at.0 + off.0, at.1 - off.1))], "at its ends");
+            let c = y.crew(0, &[1]);
+            let got = y.act(0, "part:take", c, Yard::part(part), "take");
+            let down = y.ground_at(at.0, at.1);
+            let put = y.act(0, "part:put", c, down, "put");
+            println!("SIZES {pair:?} {name}: take {} {} put {} {} {}", got.kind, got.reason, put.kind, put.reason, put.detail);
+            if put.kind != 1 {
+                let set = y.act(0, "carry:set-down", c, BTreeMap::new(), "set-down");
+                println!("SIZES {pair:?} {name}: set-down {} {} {}", set.kind, set.reason, set.detail);
+            }
+            println!("SIZES {pair:?} {name}: lies {:?}", where_is(&y.w, part));
+            y.leave(0, c);
+            y.leave(1, c);
+        }
     }
 }

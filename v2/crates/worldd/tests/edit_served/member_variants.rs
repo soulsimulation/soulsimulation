@@ -377,6 +377,19 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),
     );
+    if let Ok(roster) = std::env::var("TRIAL_SIZES") {
+        super::deck_kinds::trial_bodies(&w.dir);
+        let path = w.dir.join("world.json");
+        let mut world = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut rows = world.get("souls").unwrap().arr().unwrap().to_vec();
+        for (row, preset) in rows.iter_mut().zip(roster.split(',')) {
+            let J::Arr(row) = row else { panic!("Soul row") };
+            assert_eq!(row.len(), 3);
+            row.push(J::s(preset));
+        }
+        super::member_steps::set(&mut world, "souls", J::Arr(rows));
+        std::fs::write(path, world.to_json()).unwrap();
+    }
     let content = J::Obj(seeded_entries(&w));
     let structure = sim::structure::Structure::from_entries(&content);
     let author = creator(0xe3);
