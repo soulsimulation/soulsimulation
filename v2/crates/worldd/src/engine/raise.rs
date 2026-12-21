@@ -18,11 +18,6 @@
 //! - **Words.** `souls:carry-track` with `souls:raise` or `souls:lower` at the start (a raise turned back says
 //!   `souls:lower` with why), `souls:raised` or `souls:lowered` at the end; `souls:carry-grips` in the phase
 //!   `souls:raise` or `souls:lower`, then `souls:held` or `souls:released`.
-//! - **A body in its arc** (#8500): before each sample the space the part turns through is judged by the sweep every
-//!   held motion is judged by ([`carry_room::Sweep`]), against every body, its own crew's too. While one is in it the
-//!   part does not move and its lifter stands with it. It is said ([`RAISE_WAITS`] why [`ARC_BLOCKED`], naming the body),
-//!   and said again as it goes on. Still blocked after [`WAIT`] ticks, a raise turns back; a lowering stops held where
-//!   it is, as a part given up over a body does (below), its next `part:lower` its crew's to ask.
 //! - **A raise given up** ([`RAISE_GIVEN_UP`], #9144): its ticks failed [`WAIT`] times in a row. It is said, and the
 //!   part is lowered from where it is, as a restart lowers it: by itself, toward where it lay, said `souls:lower` why
 //!   the raise was given up, then `souls:lowered` and let go. Where a body (not of its crew) stands on the ground it
@@ -53,8 +48,8 @@ use sim::ground::scene::xform_to;
 use sim::slots::Slots;
 
 use super::{
-    Act, Engine, R, Verb, apart, carry_room, class_radius, face_holds, hands_free, param_id,
-    param_point, refusal, regrip, stands, way_is_ground,
+    Act, Engine, R, Verb, apart, class_radius, face_holds, hands_free, param_id, param_point,
+    refusal, regrip, stands, way_is_ground,
 };
 use crate::assembly::{Carrier, Ready, Step, out_of_reach};
 
@@ -94,16 +89,6 @@ pub const LOWER_BLOCKED: &str = "souls:lower-blocked";
 pub const LOWER_BLOCKED_REFUSAL: &str = "raise.lower-blocked";
 pub const GIVEN_UP_REFUSAL: &str = "raise.given-up";
 const BUSY_WORD: &str = "souls:map-busy";
-/// #8500: a part that waits on its way for a body in its arc (`souls:carry-track` in this phase, why [`ARC_BLOCKED`],
-/// the body in field 7). As it goes on, its own phase is said again, why [`ARC_CLEAR`].
-pub const RAISE_WAITS: &str = "souls:raise-waits";
-pub const ARC_BLOCKED: &str = "souls:arc-blocked";
-const ARC_CLEAR: &str = "souls:arc-clear";
-/// #8500: what a crew that asks again, and a build, are told while its part waits.
-pub const ARC_BLOCKED_REFUSAL: &str = "raise.arc-blocked";
-/// How many ticks a body is in the arc before it is said: one that only passes, or a carrier the world is walking to
-/// its place, is waited for without a word.
-const SAID_AFTER: u32 = 20;
 /// How near its end the lifter's walk has to come for the part to finish its turn, µm.
 const NEAR: i64 = 60_000;
 /// How many ticks a part may stay still on its way before it goes on without its lifter, for good.
@@ -346,39 +331,8 @@ pub struct Raising {
     slide: Option<((Vec3, Quat), (Vec3, Quat), Micros, Micros)>,
     /// Stopped held, its end not committed in the world's seat wait (FOR-FABLE 15): it waits for its crew to ask again.
     parked: bool,
-    /// #9144: given up (its ticks failed), or stopped on its way down by a body (#8500): it is only laid down from here,
-    /// never raised.
+    /// #9144: given up (its ticks failed): it is only laid down from here, never raised.
     given_up: bool,
-    /// #8500: the body in its arc, while it waits for it.
-    blocked: Option<Blocked>,
-}
-
-/// #8500: the body a part waits for, for how many ticks in a row it has waited, and whether that body has been said.
-#[derive(Clone, Copy)]
-struct Blocked {
-    body: Id,
-    ticks: u32,
-    said: bool,
-}
-
-/// #8500: the first body the material of `load`, a part riding its crew's node unturned at its foot, would meet as that
-/// node goes from `from` to `to` on `ground`, each body where it stands now: the sweep a carry's every step is judged
-/// by. A body whose place cannot be read on `ground` is taken to be in the way, as a step takes it.
-fn body_in_arc(
-    tree: &Tree,
-    c: &Controller,
-    ground: Id,
-    load: &sim::activity::carry::Load,
-    [from, to]: [(Vec3, Quat); 2],
-    places_at: Option<&carry_room::PlacesAt>,
-) -> R<Option<Id>> {
-    let sweep = carry_room::Sweep::new(load, (Vec3::ZERO, Quat::IDENTITY), [from, to])
-        .ok_or_else(|| refusal("carry-pose", "the part's turn cannot be read"))?;
-    let still = |b: Id| Some([*c.body(b)?; 2]);
-    Ok(c.ids().find(|&id| {
-        !carry_room::body_path(tree, ground, c, &still, id, places_at)
-            .is_some_and(|path| sweep.clear(path))
-    }))
 }
 
 /// A raise into a slot turned back after (or on) its slide (review of #5268): its geometry taken again from where the
@@ -431,13 +385,13 @@ fn in_the_way(c: &Controller, ra: &Raising) -> Option<Id> {
         })
 }
 
-/// #9144: the refusal of a lowering asked of a part stopped held that `body` still stands under.
+/// #9144: the refusal of a lowering asked of part given up that `body` still stands under.
 fn lower_blocked(ra: &Raising, activity: Id, body: Id) -> Refusal {
     refusal(
         LOWER_BLOCKED_REFUSAL,
         format!(
-            "{} stands held where it leans: laid down, it would lie where {} stands; next: {} moves clear, then part \
-             lower {} {}",
+            "{} stands held where it leans: its raise was given up, and laid down it would lie where {} stands; \
+             next: {} moves clear, then part lower {} {}",
             show(ra.part),
             show(body),
             show(body),
@@ -505,10 +459,6 @@ impl Engine {
             .ok_or_else(|| refusal("part-needs-a-crew", "a target node"))?;
         if self.raising.get(&activity).is_some_and(|ra| ra.parked) {
             return self.raise_again(tree, c, a, activity, up, now);
-        }
-        // #8500: it waits for a body: its crew is told which.
-        if let Some(r) = self.raise_waits_for(activity) {
-            return Err(r);
         }
         if self.carries.contains_key(&activity) || self.raising.contains_key(&activity) {
             return Err(refusal("part.held", show(activity)));
@@ -688,7 +638,6 @@ impl Engine {
             slide: None,
             parked: false,
             given_up: false,
-            blocked: None,
         };
         // Each reaches its hold from where it stands, or is named.
         out_of_reach(&ra.carriers(lf, ff)?, ra.geo.node(ra.r)?)?;
@@ -1028,7 +977,6 @@ impl Engine {
             slide: None,
             parked: false,
             given_up: false,
-            blocked: None,
         };
         // #9144: never laid down onto a body. One standing where it would lie (a part stopped held over it before
         // the restart, or one that walked there since) keeps it held where it leans, its lowering its crew's to ask.
@@ -1105,7 +1053,7 @@ impl Engine {
                 return Err(refusal(
                     GIVEN_UP_REFUSAL,
                     format!(
-                        "{} stopped held on its way and is only laid down now; next: part lower {} {}",
+                        "{}'s raise was given up; it is only laid down now; next: part lower {} {}",
                         show(ra.part),
                         show(activity),
                         show(ra.part)
@@ -1241,123 +1189,6 @@ impl Engine {
             .get(&activity)
             .filter(|ra| ra.parked && ra.given_up)
             .map(|ra| ra.part)
-    }
-
-    /// Why crew `activity`'s part waits on its way (#8500): a refusal naming the body in its arc, once it is said.
-    pub(super) fn raise_waits_for(&self, activity: Id) -> Option<Refusal> {
-        let ra = self.raising.get(&activity)?;
-        let body = ra.blocked.filter(|b| b.said)?.body;
-        Some(refusal(
-            ARC_BLOCKED_REFUSAL,
-            format!(
-                "{} waits on its way {}: {} is where it turns through; next: {} moves clear, and it goes on by itself",
-                show(ra.part),
-                if ra.up { "up" } else { "down" },
-                show(body),
-                show(body)
-            ),
-        ))
-    }
-
-    /// Whether the part of crew `activity` waits for a body in its arc this tick (#8500, the module's notes), said once
-    /// a body has been in it for [`SAID_AFTER`] ticks. Its wait over, a raise is turned back and a lowering stopped held.
-    fn arc_waits(
-        &mut self,
-        tree: &mut Tree,
-        c: &mut Controller,
-        activity: Id,
-        ra: &mut Raising,
-        now: Micros,
-    ) -> R<bool> {
-        let found = match &ra.carry {
-            Some(carry) if ra.r != ra.goal() => {
-                let next = ra.geo.spec.toward(ra.r, ra.goal());
-                let samples = [ra.geo.node(ra.r)?, ra.geo.node(next)?];
-                let places = carry_room::places_at(tree, c, Some(&*self.slot_points()), now);
-                body_in_arc(tree, c, ra.ground, &carry.load, samples, Some(&places))?
-            }
-            _ => None,
-        };
-        let Some(body) = found else {
-            if ra.blocked.take().is_some_and(|b| b.said) {
-                let phase = if ra.up { RAISE } else { LOWER };
-                self.say_arc(tree, activity, ra, (phase, ARC_CLEAR, None), now);
-            }
-            return Ok(false);
-        };
-        let was = ra.blocked;
-        let ticks = was.map_or(1, |b| b.ticks.saturating_add(1));
-        let mut said = was.is_some_and(|b| b.said && b.body == body);
-        if ticks >= SAID_AFTER && !said {
-            said = true;
-            let word = (RAISE_WAITS, ARC_BLOCKED, Some(body));
-            self.say_arc(tree, activity, ra, word, now);
-        }
-        ra.blocked = Some(Blocked { body, ticks, said });
-        // Its crew stands with it, or its lifter would walk out of reach of its hold. A carrier in the arc itself is
-        // walked on: the world's walk is what takes it to its place beside the part. A part nobody walks has none.
-        let crew = [ra.lifter, ra.footer];
-        let over = ticks > WAIT;
-        if over || (ra.walking && !ra.driven && !crew.contains(&body)) {
-            for carrier in crew {
-                if !c.carried(carrier) {
-                    continue;
-                }
-                let (_, at) = stands(c, carrier)?;
-                let track = Track {
-                    link: None,
-                    line: vec![super::root_at(c, carrier, at)?],
-                    speed: PACE,
-                    to: ra.ground,
-                    arrive: None,
-                    hold: false,
-                };
-                c.carry_on(carrier, track)?;
-            }
-            ra.walking = ra.driven;
-        }
-        if over {
-            ra.blocked = None;
-            ra.still = 0;
-            if ra.up {
-                ra.up = false;
-                ra.walking = false;
-                self.turned_back(tree, activity, ra, ARC_BLOCKED, now);
-            } else {
-                ra.given_up = true;
-                ra.parked = true;
-                self.held_over(tree, activity, ra, body, now);
-            }
-        }
-        Ok(true)
-    }
-
-    /// The world's word of a part that waits for a body in its arc, or goes on (#8500).
-    fn say_arc(
-        &mut self,
-        tree: &mut Tree,
-        activity: Id,
-        ra: &Raising,
-        (phase, why, body): (&'static str, &'static str, Option<Id>),
-        now: Micros,
-    ) {
-        let until = match body {
-            Some(_) => now,
-            None => now + ra.geo.time(),
-        };
-        let word = self.member_recovery_word(tree, activity, ra.lifter, now);
-        self.activities.next = tree.next();
-        if let Err(e) = self.activities.carry_track_naming(
-            tree,
-            activity,
-            ra.part,
-            phase,
-            (ra.since, until),
-            (Some(why), body),
-            word,
-        ) {
-            eprintln!("worldd: a part's wait for a body was not said: {e}");
-        }
     }
 
     /// Whether crew `activity`'s raise stopped held (FOR-FABLE 15): it stands, and waits for its crew to ask again.
@@ -1793,32 +1624,17 @@ impl Engine {
             ra.still = 0;
             self.turned_back(tree, activity, ra, "souls:carrier-out-of-reach", now);
         }
-        // #8500: nothing turns through a body. The part waits, and goes on from here once its arc is clear.
-        let waits = self.arc_waits(tree, c, activity, ra, now)?;
-        if ra.parked {
-            return Ok(false);
-        }
-        let size = super::body_class(c, ra.lifter);
-        let end = ra.geo.lifter_for(ra.goal(), size);
-        // A lifter that stands in the arc is walked straight out to its line beside the part first, then along it.
-        let own = |b: Blocked| b.body == ra.lifter || b.body == ra.footer;
-        let out = lf
-            .filter(|_| ra.blocked.is_some_and(|b| b.body == ra.lifter))
-            .map(|l| ra.geo.lifter_for(ra.geo.r_of(l), size));
+        let end = ra
+            .geo
+            .lifter_for(ra.goal(), super::body_class(c, ra.lifter));
         // The world walks the lifter beside the part, from where it is, over ground it stands on.
         if !ra.walking
-            && ra.blocked.is_none_or(own)
             && let Some(l) = lf
-            && out.is_none_or(|o| way_is_ground(c, town, ra.ground, ra.lifter, l, o))
-            && way_is_ground(c, town, ra.ground, ra.lifter, out.unwrap_or(l), end)
+            && way_is_ground(c, town, ra.ground, ra.lifter, l, end)
         {
-            let mut line = Vec::new();
-            for at in out.into_iter().chain([end]) {
-                line.push(super::root_at(c, ra.lifter, at)?);
-            }
             let track = Track {
                 link: None,
-                line,
+                line: vec![super::root_at(c, ra.lifter, end)?],
                 speed: PACE,
                 to: ra.ground,
                 arrive: None,
@@ -1853,12 +1669,6 @@ impl Engine {
                     );
                 }
             }
-        }
-        if waits {
-            if let (Some(l), Some(f)) = (lf, ff) {
-                face_holds(c, &ra.carriers(l, f)?, ra.geo.node(ra.r)?);
-            }
-            return Ok(false);
         }
         // The part follows its lifter, only ever the way it is going, a step a tick at most. With no lifter on its
         // ground it goes on by itself: never left part way.
@@ -2143,125 +1953,6 @@ mod not_at_slot_tests {
 
     /// #9085: with six-digit ids, a negative turn and a five-digit distance, `raise.not-at-slot`'s words are over the
     /// 240 bytes an answer carries; the answer keeps the step, with the turn to lay the part at, whole.
-    /// #8500: a plain post (no rack's part) tilts about its foot past bodies on open ground. Raised and lowered with its
-    /// two carriers at their places it meets nobody. A third body 1.5 m out along it is met before the post comes down to
-    /// its head, and is named; one 1 m off its side is not met; a carrier that stands in its line is named too.
-    #[test]
-    fn i8500_a_post_is_stopped_above_a_body_in_its_arc() {
-        use replica::bodies::{Class, Family, Resource};
-        use replica::encode::Name;
-        use replica::kinds::sizes::{Build, Size};
-        use replica::pose::{Frame, Pose, Support};
-        use sim::activity::carry::Load;
-
-        let generated = testworld::generate(1, 0).expect("the synthetic world");
-        let imported = import_eden::load(&generated.text).expect("the imported world");
-        let (tree, ground) = (&imported.tree, imported.nodes["ground"]);
-        let entry = replica::rules::json::parse(
-            r#"{"geometry":{"bounds_mm":[100,3000,100]},"points":{"foot":{"role":"contact","at_mm":[0,0,0]},
-                "low":{"role":"grip","at_mm":[0,600,0]},"high":{"role":"grip","at_mm":[0,2400,0]}}}"#,
-        )
-        .unwrap();
-        let (load, spec) = (Load::of(&entry).unwrap(), Spec::of(&entry).unwrap());
-        let square = vec![
-            [-20_000, 0, -20_000],
-            [20_000, 0, -20_000],
-            [20_000, 0, 20_000],
-            [-20_000, 0, 20_000],
-        ];
-        let floor = sim::mover::Surface::new(
-            ground,
-            vec![sim::ground::Piece {
-                outline: vec![square.clone()],
-                vertices: square,
-                triangles: vec![[0, 2, 1], [0, 3, 2]],
-                ground: sim::gaits::Ground::Dry,
-            }],
-        );
-        let id = |n| Id::new(replica::ids::Scope([0x85; 16]), n).unwrap();
-        // Standing at the origin, laid toward +z (its own front).
-        let geo = Raise::down(spec, Vec3::ZERO, Quat::IDENTITY, None, Vec3::new(M, 0, 0)).unwrap();
-        let bodies = |feet: &[Vec3]| {
-            let mut c = Controller::new();
-            for (k, at) in feet.iter().enumerate() {
-                let pose = Pose {
-                    frame: Frame {
-                        node: ground,
-                        slot: None,
-                    },
-                    position: *at,
-                    orientation: Quat::IDENTITY,
-                    support: Support::Surface {
-                        surface: ground,
-                        height: 0,
-                    },
-                };
-                let placed = floor
-                    .place_built(
-                        id(k as u64 + 1),
-                        pose.frame,
-                        *at,
-                        Quat::IDENTITY,
-                        Build::STANDARD,
-                    )
-                    .unwrap();
-                let leg = |s: &str| Resource {
-                    name: Name::new(s).unwrap(),
-                    class: Class::Locomotion,
-                    slot: None,
-                };
-                let family = Family {
-                    name: Name::new("souls:humanoid").unwrap(),
-                    resources: vec![leg("souls:leg-left"), leg("souls:leg-right")],
-                };
-                c.add_built(family, placed, Build::STANDARD).unwrap();
-            }
-            c
-        };
-        // The part's way from `r` to `goal`, a sample at a time: how far it comes, and who stops it.
-        let way = |feet: &[Vec3], mut r: i64, goal: i64| {
-            let c = bodies(feet);
-            while r != goal {
-                let next = spec.toward(r, goal);
-                let samples = [geo.node(r).unwrap(), geo.node(next).unwrap()];
-                if let Some(b) = body_in_arc(tree, &c, ground, &load, samples, None).unwrap() {
-                    return (r, Some(b));
-                }
-                r = next;
-            }
-            (r, None)
-        };
-        let (h, crew) = (
-            spec.height,
-            [geo.lifter_at(0), geo.footer_for(Size::Standard)],
-        );
-        assert_eq!(way(&crew, 0, h), (h, None), "its carriers beside its foot");
-        assert_eq!(
-            way(&[geo.lifter_at(h), crew[1]], h, 0),
-            (0, None),
-            "and on its way up"
-        );
-        let aside = Vec3::new(M, 0, 1_500_000);
-        assert_eq!(
-            way(&[crew[0], crew[1], aside], 0, h),
-            (h, None),
-            "a body off its side"
-        );
-        let ahead = Vec3::new(0, 0, 1_500_000);
-        let (r, met) = way(&[crew[0], crew[1], ahead], 0, h);
-        assert_eq!(met, Some(id(3)), "the body it would come down on");
-        // The post's under side over the edge of that body nearest its foot, µm above the ground.
-        let near = ahead.z - Build::STANDARD.size.radius_mm() * 1000;
-        let [lean, rise] = spec.tilt(r).map(i128::from);
-        let over = (i128::from(near) * rise - i128::from(spec.half_thick * M)) / lean.max(1);
-        assert!(
-            r > 0 && over >= i128::from(Build::STANDARD.height_mm * 1000),
-            "it leans, stopped above that body's head: {over} µm at r {r}"
-        );
-        let (_, met) = way(&[Vec3::new(0, 0, 600_000), crew[1]], h, 0);
-        assert_eq!(met, Some(id(1)), "a carrier in its line");
-    }
-
     #[test]
     fn i9085_a_long_not_at_slot_keeps_its_turn() {
         let id = |n| Id::new(Scope([0xab; 16]), n).unwrap();
