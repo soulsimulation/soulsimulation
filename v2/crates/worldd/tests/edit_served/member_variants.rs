@@ -169,8 +169,8 @@ fn variant_10_every_piece_lies_off_the_opposite_way() {
 #[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_11_the_bay_lies_at_an_odd_angle() {
     run(
-        "turned by 37 degrees",
-        "v11",
+        "bay turned by 37 degrees",
+        "v-angle-37",
         Variant {
             turned: 37_000,
             ..PLAIN
@@ -183,7 +183,7 @@ fn variant_11_the_bay_lies_at_an_odd_angle() {
 fn variant_shade_lies_at_an_odd_angle() {
     run(
         "shade turned by 37 degrees",
-        "vs37",
+        "vs-angle-37",
         Variant {
             plan: SHADE,
             turned: 37_000,

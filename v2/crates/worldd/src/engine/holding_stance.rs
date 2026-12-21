@@ -34,6 +34,12 @@ fn apart_on_edge(q: &sim::activity::carry::Quad, a: Vec3, b: Vec3, radius: i64) 
     (0..4).any(|i| {
         let ([x, z], [u, v]) = (q[i], q[(i + 1) % 4]);
         let (nx, nz) = (i128::from(v) - i128::from(z), i128::from(x) - i128::from(u));
+        // With components at most 2^60 the squared length is at most 2^121,
+        // and even a full-range i64 point projects to at most 2^124 in magnitude.
+        // The largest body's radius is under 2^21 µm. Ignore an unusable axis.
+        if nx.abs().max(nz.abs()) > 1 << 60 {
+            return false;
+        }
         let pad = i128::from(radius) * ((nx * nx + nz * nz).isqrt() + 1);
         let project = |x: i64, z: i64| nx * i128::from(x) + nz * i128::from(z);
         let (p, t) = (project(a.x, a.z), project(b.x, b.z));
@@ -54,6 +60,9 @@ fn clear(fixed: &Fixed, build: Build, a: Vec3, b: Vec3) -> bool {
         (build.hover_mm + build.height_mm) * 1000,
     ];
     let bounds = [[l, n], [h, n], [h, f], [l, f]];
+    // Keep the spatial index and height band. Each successful separation
+    // excludes one distinct outline from the next query, even if several
+    // solids share it. With no hit the first query ends the check.
     let mut apart = Vec::new();
     while let Some(q) = fixed.hit_but(&bounds, band, &apart) {
         if !apart_on_edge(q, a, b, r) {
@@ -764,6 +773,17 @@ mod tests {
                 assert!(side.inset(hand, inner, Build::STANDARD).is_none());
             }
         }
+    }
+
+    #[test]
+    fn i9304_an_unusable_axis_cannot_grant_clearance() {
+        let large = [
+            [i64::MIN, i64::MIN],
+            [i64::MAX, i64::MIN],
+            [i64::MAX, i64::MAX],
+            [i64::MIN, i64::MAX],
+        ];
+        assert!(!apart_on_edge(&large, Vec3::ZERO, Vec3::ZERO, 280_000));
     }
 
     /// A holder rounds a partition 350 mm from its end. At 37 degrees a
