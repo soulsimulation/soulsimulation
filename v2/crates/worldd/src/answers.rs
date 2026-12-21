@@ -4094,7 +4094,14 @@ impl Clock {
         {
             if let Some((_, r)) = crate::orders::line_refuses(b, self.replica.tree(), body, *t) {
                 let answer = self.refused(actor, sequence, &r);
-                return self.answered(key, sequence, None, Some(value), &answer, (vec![reply], stamps));
+                return self.answered(
+                    key,
+                    sequence,
+                    None,
+                    Some(value),
+                    &answer,
+                    (vec![reply], stamps),
+                );
             }
             if let Some(b) = self.bodies.as_mut() {
                 crate::orders::took(b, body, *t, now);
@@ -10903,6 +10910,10 @@ impl Clock {
                 .life
                 .as_ref()
                 .map_or(Some(soul), |l| l.life.body_of(soul));
+            // #9143: one who has gone holds no place in a line for a role: those behind it move up.
+            if let Some(body) = body {
+                crate::orders::gone(b, body, now);
+            }
             if let Some(body) = body
                 && self
                     .forms

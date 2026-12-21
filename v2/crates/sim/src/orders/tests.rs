@@ -1743,7 +1743,11 @@ fn i9143_the_head_of_a_line_for_a_role_is_offered_its_act_and_lapses_if_it_sends
     for _ in 0..4 {
         assert!(w.tick().is_empty());
     }
-    assert_eq!(told(&w, TAKE, orders[2]).len(), 1, "then the last is offered");
+    assert_eq!(
+        told(&w, TAKE, orders[2]).len(),
+        1,
+        "then the last is offered"
+    );
     // The role is taken again before it answers: its offer is withdrawn, and made anew when there is room.
     let world = W {
         floor: w.floor,
@@ -1756,7 +1760,10 @@ fn i9143_the_head_of_a_line_for_a_role_is_offered_its_act_and_lapses_if_it_sends
     while w.now < end {
         assert!(w.tick().is_empty());
     }
-    assert!(w.orders.open(bodies[2]).is_some(), "it does not lapse while there is no room");
+    assert!(
+        w.orders.open(bodies[2]).is_some(),
+        "it does not lapse while there is no room"
+    );
     free(&mut w);
     for _ in 0..4 {
         assert!(w.tick().is_empty());

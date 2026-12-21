@@ -151,7 +151,8 @@ fn opened(
     second: bool,
     stand: bool,
 ) -> answers::World {
-    const STAND: &str = include_str!("../../../../../content/kinds/conference/conference_question.json");
+    const STAND: &str =
+        include_str!("../../../../../content/kinds/conference/conference_question.json");
     const TABLE: &str = include_str!("../../../../../content/kinds/games/card_table.json");
     const HAND: &str = include_str!("../../../../../content/kinds/games/table_hand.json");
     let at = table_at();
@@ -275,6 +276,11 @@ fn opened(
         Ok(b)
     }));
     cfg.engine = Some((tree_rules(), Vec::new()));
+    // #9143: the stand's world takes a Soul whose client is away 1 s as gone, once a test tells it who is here (a world
+    // nobody tells takes nobody out).
+    if stand {
+        cfg.gone_after = 1_000_000;
+    }
     answers::start(
         initial.frozen(),
         Rules {

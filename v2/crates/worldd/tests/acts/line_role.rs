@@ -8,7 +8,8 @@
 //! - A place that frees is offered to the head (`souls:order-take`, with the act and the time it stands until) and
 //!   refused to anyone else (`place-line-waits`), in the line or not, until the head has it.
 //! - A head that does not take it within 20 s is ended `souls:order-offer-lapsed` and the next is offered.
-//! - One that walks off is out of the line at once, and those behind it move up.
+//! - One that walks off is out of the line at once, and those behind it move up; so is one whose client has been away
+//!   too long.
 //!
 //! `cargo test -p worldd --test acts line_role -- --nocapture`.
 use super::table_leave::{Game, member, question_stand, seated, stand_at, table_at};
@@ -120,12 +121,18 @@ fn leaves(g: &mut Game, k: usize) {
     g.ok(k, "test:leave", 40);
     let back = by_the_table()[k];
     let walked = g.each_at(vec![(0, (k, "eden:walk", Some(ground()), point(back)))], 20);
-    assert!(walked.iter().all(|(_, r)| r.is_ok()), "walked off: {walked:?}");
+    assert!(
+        walked.iter().all(|(_, r)| r.is_ok()),
+        "walked off: {walked:?}"
+    );
 }
 
 /// The head `k` sends its `sit_in`: seated within `ticks`, or what the world wrote about its way.
 fn head_sits(g: &mut Game, k: usize, ticks: i64) {
-    let sent = g.each_at(vec![(0, (k, "test:sit_in", Some(wheel()), BTreeMap::new()))], ticks);
+    let sent = g.each_at(
+        vec![(0, (k, "test:sit_in", Some(wheel()), BTreeMap::new()))],
+        ticks,
+    );
     if !seated(&g.now(), member(k)) {
         let waits = g.events("souls:place-way-waits");
         let told = g.events("souls:make-way");
@@ -240,7 +247,11 @@ fn i9143_a_head_that_does_not_take_its_place_lapses_and_one_that_walks_off_close
         offers(&g, 6),
         places(&g, 6)
     );
-    assert_eq!(ends(&g, 4), [sim::orders::LAPSED], "told why it lost its turn");
+    assert_eq!(
+        ends(&g, 4),
+        [sim::orders::LAPSED],
+        "told why it lost its turn"
+    );
     let next = offers(&g, 6);
     assert_eq!(next.len(), 1, "the next is offered");
     assert!(
@@ -321,7 +332,14 @@ fn i9143_three_wait_in_line_at_the_question_stand_and_each_asks_in_turn() {
     g.all(Vec::new(), 20);
     post(&mut g, 3, 9, 60).expect("a question is up");
     for k in 0..3 {
-        let q = g.queue_for(k, question_stand(), "test:post_question", Some(ASKER), 300, 40);
+        let q = g.queue_for(
+            k,
+            question_stand(),
+            "test:post_question",
+            Some(ASKER),
+            300,
+            40,
+        );
         assert!(matches!(q.as_slice(), [Ok(_)]), "{k} waits in line: {q:?}");
     }
     println!(
@@ -375,5 +393,44 @@ fn i9143_three_wait_in_line_at_the_question_stand_and_each_asks_in_turn() {
     takes_down(&mut g, asker);
     post(&mut g, 3, 7, 60).expect("no line, no refusal");
     assert_eq!(holding(&g, question_stand(), ":asker", 4), [3]);
+    g.world.stop();
+}
+
+/// One whose Soul's client has been away too long (here 1 s) holds no place in the line: it is out, by name, wherever
+/// it stood, and those behind it move up. The others stay.
+#[test]
+fn i9143_one_whose_client_is_away_too_long_is_out_of_the_line() {
+    let mut g = Game::with_stand(by_the_stand());
+    g.all(Vec::new(), 20);
+    tell(&g.world, (0..4).map(|k| (member(k), true)).collect(), true);
+    post(&mut g, 3, 9, 60).expect("a question is up");
+    for k in 0..3 {
+        let q = g.queue_for(
+            k,
+            question_stand(),
+            "test:post_question",
+            Some(ASKER),
+            300,
+            40,
+        );
+        assert!(matches!(q.as_slice(), [Ok(_)]), "{k} waits in line: {q:?}");
+    }
+    // The second's client drops for half the time and comes back: it keeps its place.
+    tell(&g.world, vec![(member(1), false)], false);
+    g.all(Vec::new(), 10);
+    tell(&g.world, vec![(member(1), true)], false);
+    g.all(Vec::new(), 40);
+    assert!(ends(&g, 1).is_empty(), "back in time");
+    // It goes for good.
+    tell(&g.world, vec![(member(1), false)], false);
+    g.all(Vec::new(), 60);
+    println!(
+        "#9143 away: 1 ended {:?}; 2 told {:?}",
+        ends(&g, 1),
+        places(&g, 2)
+    );
+    assert_eq!(ends(&g, 1), [sim::orders::AWAY]);
+    assert_eq!(places(&g, 2), [3, 2], "the one behind it moved up");
+    assert!(ends(&g, 0).is_empty() && ends(&g, 2).is_empty());
     g.world.stop();
 }

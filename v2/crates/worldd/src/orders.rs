@@ -147,6 +147,18 @@ pub fn took(b: &mut Bodies, body: Id, thing: Id, now: Micros) -> bool {
     })
 }
 
+/// #9143: the Soul of `body` has been away too long (`crate::away::GONE_AFTER`): its place in a line for a role ends
+/// [`sim::orders::AWAY`], and those behind it move up. Any other order of its body is as it was.
+pub fn gone(b: &mut Bodies, body: Id, now: Micros) {
+    let waits = b
+        .orders
+        .open(body)
+        .is_some_and(|o| matches!(o.what, sim::orders::What::Queue { role: Some(_), .. }));
+    if waits {
+        end(b, body, sim::orders::AWAY, now);
+    }
+}
+
 /// #9143: the link of the role waited for at `thing`, if there is a line for a role there or one is taking it.
 pub fn role_at(b: &Bodies, thing: Id) -> Option<replica::encode::Name> {
     b.orders.role_at(thing).map(|(link, _)| link)
@@ -517,7 +529,8 @@ pub fn resume(b: &mut Bodies, parts: &[Part], now: Micros) -> R<()> {
             })
             .collect();
         for slot in slots {
-            if !b.orders.role_lines().iter().any(|(t, ..)| *t == slot) && available(&b.slots, slot) {
+            if !b.orders.role_lines().iter().any(|(t, ..)| *t == slot) && available(&b.slots, slot)
+            {
                 b.orders.freed(&w, slot);
             }
         }

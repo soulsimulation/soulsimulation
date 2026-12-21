@@ -106,6 +106,8 @@ pub const DONE: &str = "souls:done";
 pub const OFFER: Micros = 20_000_000;
 /// #9143: the head of a line for a role did not take the role while it was offered: its order's end, by name.
 pub const LAPSED: &str = "souls:order-offer-lapsed";
+/// #9143: the Soul of a body in a line for a role has been away too long: its order's end, by name.
+pub const AWAY: &str = "souls:order-away";
 /// #9143: a body's place in a line for a role, written when it joins and when it changes: `{1: intent, 2: place}`,
 /// 1 the head.
 pub const PLACE: &str = "souls:order-place";
@@ -831,10 +833,9 @@ impl Orders {
             // #9143: one thing has one line for one role.
             What::Queue { slot, role, .. }
                 if self.lines.get(slot).is_some_and(|l| {
-                    l.bodies
-                        .first()
-                        .and_then(|b| self.open.get(b))
-                        .is_some_and(|o| !matches!(&o.order.what, What::Queue { role: r, .. } if r == role))
+                    l.bodies.first().and_then(|b| self.open.get(b)).is_some_and(
+                        |o| !matches!(&o.order.what, What::Queue { role: r, .. } if r == role),
+                    )
                 }) =>
             {
                 refuse(

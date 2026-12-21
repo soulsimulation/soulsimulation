@@ -415,7 +415,8 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   `place-line-waits` to any body that is not the offered head or the one the role is kept for, in the line or not,
   unless the role has more room than those waiting; nothing is said of who waits at a thing kept from the asker.
   Leaving the line is as for any order: a cancel, a walk or any act that takes the legs ends it at once, and those
-  behind move up and are told. One thing has one line, for one role or for its seat: another is refused
+  behind move up and are told. A body whose Soul's client has been away `GONE_AFTER` is taken out too
+  (`souls:order-away`), wherever it stands in the line. One thing has one line, for one role or for its seat: another is refused
   `order-line-role`. A restart reads the orders back and offers anew; a role being kept at that moment is not
   (the entry's own `most` still holds). Tests: `sim::orders::tests::i9143_*`, `worldd/tests/acts/line_role.rs`.
 - **A seat above standing reach is refused** `place-out-of-reach`. Its height alone is compared with the body's
