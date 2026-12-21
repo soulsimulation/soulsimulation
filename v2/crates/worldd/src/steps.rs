@@ -1097,7 +1097,35 @@ impl Engine {
             .filter(|&a| member_parent(tree, a).is_some())
             .filter_map(|a| named_load(tree, a))
             .collect();
-        Self::select_candidate(&ready, |slot| {
+        // #9202: the places in the order they are asked.
+        let mut points =
+            sim::ground::scene::slot_points(tree, tree.handle(plan).ok_or_else(missing)?, gh)
+                .unwrap_or_default();
+        points.retain(|(slot, _)| ready.get(slot).is_some_and(Vec::is_empty));
+        let slots = self.rules.kinds.get(parent.kind().as_str());
+        let mut fits: BTreeMap<u64, Vec<Vec3>> = BTreeMap::new();
+        for n in tree
+            .children(gh)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|h| tree.node(*h))
+        {
+            let k = plain(n.kind().as_str());
+            let Some(place) = n.place().filter(|_| {
+                n.slot().is_none() && self.loads.contains_key(k) && !claims.contains(&n.id())
+            }) else {
+                continue;
+            };
+            for (slot, _) in &points {
+                if slots
+                    .and_then(|r| r.slots.get(slot))
+                    .is_some_and(|a| a.contains(k))
+                {
+                    fits.entry(*slot).or_default().push(place.position);
+                }
+            }
+        }
+        Self::select_candidate(farthest_first(&ready, &points, &fits), |slot| {
             // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
             if let Some(said) = asm.skipped(plan, slot) {
                 return Err(said.refusal.clone());
@@ -1286,12 +1314,13 @@ impl Engine {
     }
 
     /// A rejected candidate does not hide a later supported placement. Keep the first refusal if none work.
-    fn select_candidate(
-        ready: &BTreeMap<u64, Vec<u64>>,
+    fn select_candidate<'a>(
+        ready: impl IntoIterator<Item = (&'a u64, &'a Vec<u64>)>,
         mut consider: impl FnMut(u64) -> R<Work>,
     ) -> R<Work> {
+        let ready: Vec<_> = ready.into_iter().collect();
         let mut waiting = None;
-        for (&slot, needs) in ready {
+        for &(&slot, needs) in &ready {
             if needs.is_empty() {
                 match consider(slot) {
                     Ok(job) => return Ok(job),
@@ -1303,7 +1332,7 @@ impl Engine {
         }
         match waiting {
             Some(r) => Err(r),
-            None => match ready.first_key_value() {
+            None => match ready.first() {
                 Some((slot, needs)) => Err(refusal(
                     "member.support-missing",
                     format!("place {slot} waits for {needs:?}"),
@@ -1312,6 +1341,73 @@ impl Engine {
             },
         }
     }
+}
+
+/// The places of `ready` in the order a build asks them (#9202): of those that wait for no other, the one farthest from
+/// the middle of the loose parts that fit it first (`points`: where each is on the ground, `fits`: where those lie), so
+/// that nothing built stands between the crew and what is left. Then those with no such part, and those that wait.
+/// Equal ones keep the plan's order. The middle and not one part: which part is taken is chosen after the place.
+fn farthest_first<'a>(
+    ready: &'a BTreeMap<u64, Vec<u64>>,
+    points: &[(u64, Vec3)],
+    fits: &BTreeMap<u64, Vec<Vec3>>,
+) -> Vec<(&'a u64, &'a Vec<u64>)> {
+    let far = |slot: &u64| -> Option<i128> {
+        let (_, at) = points.iter().find(|(k, _)| k == slot)?;
+        let lie = fits.get(slot).filter(|l| !l.is_empty())?;
+        let n = lie.len() as i128;
+        let off = |to: i64, of: fn(&Vec3) -> i64| {
+            i128::from(to) - lie.iter().map(|p| i128::from(of(p))).sum::<i128>() / n
+        };
+        Some(off(at.x, |p| p.x).pow(2) + off(at.z, |p| p.z).pow(2))
+    };
+    let mut out: Vec<_> = ready.iter().collect();
+    // Stable: the plan's order stays between equals.
+    out.sort_by_cached_key(|(slot, needs)| {
+        std::cmp::Reverse((needs.is_empty(), far(slot).filter(|_| needs.is_empty())))
+    });
+    out
+}
+
+/// #9202: two beams a side, high before low in the plan, their stock lying to the east: both of the west side come
+/// first, in the plan's order between them, whichever of the pieces is gone, and what waits for another stays last.
+#[test]
+fn places_are_asked_farthest_from_the_loose_parts_that_fit_them_first() {
+    let at = |x: i64, z: i64| Vec3::new(x * 1000, 0, z * 1000);
+    let ready = BTreeMap::from([
+        (3, vec![]),
+        (4, vec![]),
+        (5, vec![]),
+        (6, vec![]),
+        (7, vec![4, 6]),
+        (8, vec![]),
+    ]);
+    let points = [
+        (3, at(572, 0)),
+        (4, at(-572, 0)),
+        (5, at(572, 0)),
+        (6, at(-572, 0)),
+        (7, at(-9_000, 0)),
+        (8, at(-9_000, 0)),
+    ];
+    let order = |loose: &[Vec3]| -> Vec<u64> {
+        let fits = (3..=7).map(|k| (k, loose.to_vec())).collect();
+        farthest_first(&ready, &points, &fits)
+            .into_iter()
+            .map(|(k, _)| *k)
+            .collect()
+    };
+    let beams = [at(100, 0), at(600, 0), at(2_400, 300), at(3_000, -300)];
+    assert_eq!(order(&beams), [4, 6, 3, 5, 8, 7]);
+    // One taken at a time, whichever: the order holds.
+    for k in 0..beams.len() {
+        let mut left = beams.to_vec();
+        left.remove(k);
+        assert_eq!(order(&left), [4, 6, 3, 5, 8, 7], "without {k}");
+    }
+    // Stock on the other side: the other way about. None at all: the plan's order.
+    assert_eq!(order(&[at(-3_000, 0)]), [3, 5, 4, 6, 8, 7]);
+    assert_eq!(order(&[]), [3, 4, 5, 6, 8, 7]);
 }
 
 #[test]
