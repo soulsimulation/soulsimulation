@@ -18,7 +18,8 @@ use sim::controller::{Controller, Driver, Part};
 use sim::ground::{HUMAN_RADIUS, OpenGround, Piece, Scene};
 use sim::mover::Surface;
 use skills::close::{
-    Circle, FELL_BACK, Follow, LOST_PLACE, Near, SPEED, Side, Step, THERE, Target, WALLED, swung,
+    Circle, FELL_BACK, Follow, LOST_PLACE, NO_WAY, Near, SPEED, STALL_END, Side, Step, THERE,
+    Target, WALLED, swung,
 };
 
 const TICK: Micros = 50_000;
@@ -909,4 +910,69 @@ fn a_carrier_turns_with_its_front_a_quarter_turn_keeping_its_distance() {
     );
     assert!(most <= 200_000, "walked: {most} µm in a tick");
     assert!(apart(h.me, end) <= 50_000, "stands at its turned place");
+}
+
+/// #8776: a carrier whose way to its place is held (the fake's gap, as a body standing on its place holds it), its
+/// front standing, ends by name ([`NO_WAY`]) a walk's stall watch after it stops making way, and asks for no move after
+/// it is held: it never creeps on toward its place. Its place is 1.2 m off, nearer than a place not kept, so on main it
+/// never ended.
+#[test]
+fn i8776_a_carrier_held_short_of_its_place_ends_by_name_with_its_front_standing() {
+    let off = [-2_000_000, 0];
+    let front = Vec3::new(1_200_000 - off[0], 0, 500_000);
+    let mut f = Follow::at(id(2), off, None);
+    let mut h = fake(Vec3::ZERO, front);
+    let (mut ended, mut held_at) = (None, None);
+    for n in 0..400u32 {
+        let was = h.me;
+        match f.step(&mut h) {
+            Progress::Going => {}
+            other => {
+                ended = Some((n, other, apart(was, h.me)));
+                break;
+            }
+        }
+        if h.held && held_at.is_none() {
+            held_at = Some(n);
+        }
+        h.now += TICK;
+    }
+    println!(
+        "#8776: held from tick {held_at:?} at {:?} mm, its place at {:?} mm: {ended:?}",
+        mm(h.me),
+        mm(Vec3::new(front.x + off[0], 0, front.z + off[1]))
+    );
+    let (n, how, _) = ended.expect("it ended");
+    let held_at = held_at.expect("it was held");
+    assert_eq!(how, Progress::Failed(name(NO_WAY)));
+    assert!(
+        n <= held_at + STALL_END + 2,
+        "a stall watch after it was held: tick {n}, held at {held_at}"
+    );
+}
+
+/// #8776: a carrier after a front that walks slowly (0.2 m/s, a seventh of walking pace) for 10 s, then stands, never
+/// ends: it makes the way it asks for. It stands within 50 mm of its place two seconds after the front stops.
+#[test]
+fn i8776_a_carrier_after_a_slow_front_keeps_its_place_and_never_ends() {
+    let off = [-2_700_000, 0];
+    let start = Vec3::new(0, 0, 10_000_000);
+    let mut f = Follow::at(id(2), off, None);
+    let mut h = fake(Vec3::new(start.x + off[0], 0, start.z + off[1]), start);
+    for n in 0..400u32 {
+        let t = i64::from(n) * TICK;
+        h.leader = Vec3::new(
+            start.x + 200_000 * t.min(10_000_000) / 1_000_000,
+            0,
+            start.z,
+        );
+        assert_eq!(f.step(&mut h), Progress::Going, "tick {n}");
+        h.now += TICK;
+    }
+    let place = Vec3::new(h.leader.x + off[0], 0, h.leader.z + off[1]);
+    println!(
+        "#8776: after a slow front, {} mm from its place",
+        apart(h.me, place) / 1000
+    );
+    assert!(apart(h.me, place) <= 50_000, "stands at its place");
 }
