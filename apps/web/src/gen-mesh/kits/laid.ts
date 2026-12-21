@@ -76,6 +76,12 @@ export const laidHeld = (entity: string): readonly LaidRow[] => (held.get(entity
 export function laidGroup(entity: string, l: Laid, ctx: Pick<MeshCtx, 'materials' | 'tint'>, live = true): THREE.Group {
   const root = new THREE.Group(), made = new Map<string, THREE.Object3D | null>(), drawn = new Map<Piece, THREE.Object3D>();
   root.name = 'laid';
+  if (live && typeof window !== 'undefined') (window as any).__boardView = () => ({
+    identity: entity,
+    indicators: ['flip','lid'].map(x=>root.parent?.getObjectByName('role:'+x)?.rotation.toArray()),
+    live: !!root.parent, moving: !!root.userData.renderDynamic,
+    rows: root.children.map((o)=>[o.userData.cell,o.userData.value,...o.position.toArray()])
+  });
   const model = (value: number): THREE.Object3D | null => {
     const key = String(value);
     if (!made.has(key)) {
