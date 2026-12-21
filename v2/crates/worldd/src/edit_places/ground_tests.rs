@@ -561,6 +561,32 @@ fn i8852_a_wall_built_later_leaves_no_seat_taken_from_beyond_it() {
     }
 }
 
+/// #8852: a wall built over the ground a place is taken from, that leaves other clear ground close beside the place: the
+/// place stays offered, and is taken from there and not from the wall's far side. Somebody can stand at it throughout,
+/// so nothing but the step across the wall says that its thing's places must be read again.
+#[test]
+fn i8852_a_wall_built_later_moves_a_place_to_the_clear_ground_beside_it() {
+    let carpet = Thing("it", "floors/round_carpet", [0, 0], 0, String::new());
+    let thin = Thing(
+        "thin",
+        "wall",
+        [-9_000, 0],
+        0,
+        "[0,0,50,4000,0,0,2000]".into(),
+    );
+    let mut w = World::new(&[carpet, thin]);
+    let stand = |w: &World| {
+        let mut places = w.slots.places_of(w.id("it"));
+        places.find(|p| p.place.slot == 1).unwrap().stand().unwrap()
+    };
+    assert!(w.offered().starts_with(&[1, 2]));
+    assert!(stand(&w).x < -1_700_000, "past where the wall goes");
+    w.put("thin", [-1_700, 0]);
+    assert!(w.offered().starts_with(&[1, 2]), "{:?}", w.offered());
+    assert!(stand(&w).x > -1_700_000, "beyond the wall: {:?}", stand(&w));
+    as_a_start_reads(&w);
+}
+
 /// #8852: a body that sits in a place when it stops being offered still gets up: a pew with the next row pushed up
 /// behind and before it has no clear step within reach, and its stand point stays where a rise finds it.
 #[test]
