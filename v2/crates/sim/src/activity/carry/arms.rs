@@ -305,7 +305,10 @@ mod tests {
             };
             let high = scaled(h.build, SHOULDER_HIGH);
             let near = [high - 2_000, high - 1_000, high, high + 1_000].map(far);
-            assert!(near.windows(2).all(|w| (w[0] - w[1]).abs() <= 3_000), "{near:?}");
+            assert!(
+                near.windows(2).all(|w| (w[0] - w[1]).abs() <= 3_000),
+                "{near:?}"
+            );
         }
     }
 
