@@ -292,6 +292,20 @@ tests_facts() {
   [[ $ran == "$n" ]] || { echo "v2: facts-$crate: $n tests chosen, $ran ran" >&2; return 1; }
 }
 
+# A hundred walkers change places over one stair, a hundred seeds (#9251), on the worldd-nightly leg (about 5 minutes;
+# the crowd gate's leg has no room for it): one line of totals in the run's summary. The leg fails for it only after
+# its other tests have run.
+stair_seeds() {
+  local log rc=0
+  log=$(mktemp)
+  step stair-seeds bash -c 'set -o pipefail
+    cargo test -p sim --release --locked --test turns -- --ignored --exact i9251_a_hundred_seeds_of_the_stair --nocapture 2>&1 | tee "$1"' _ "$log" || rc=1
+  grep -q "^test result: ok\. 1 passed; 0 failed;" "$log" || rc=1
+  if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then grep -a "^stair, a hundred seeds:" "$log" >>"$GITHUB_STEP_SUMMARY" || rc=1; fi
+  rm -f "$log"
+  return $rc
+}
+
 # The crowd gate (#8114; docs/testing.md#crowd-gate), daily and manual full runs only, on a leg of its own: with one
 # more thing to do, two of the facts legs were cut off at 45 minutes on 20 Dec. The table goes to the run's summary and
 # the report is kept (ci.yml). Its bars are not all met on main yet, so run.sh's own verdict fails nothing here; the leg
@@ -681,7 +695,9 @@ if on worldd; then tests_worldd; tests_worldd_disk; fi
 if on worldd-long; then tests_worldd_long; fi
 if on worldd-slow; then tests_worldd_slow; fi
 for k in 0 1; do if on "worldd-edit-$k"; then tests_worldd_edit "$k"; fi; done
+if on worldd-nightly && [[ -n $full ]]; then stair_seeds || stair_failed=1; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
+[[ -z ${stair_failed:-} ]] || { echo "ci.sh: the stair's hundred seeds are under their bar (#9251)" >&2; exit 1; }
 if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
 for k in 0 1; do if on "facts-sim-$k" && [[ -n $full ]]; then tests_facts sim "$k/2" --release; fi; done
