@@ -4166,13 +4166,29 @@ impl Assembly {
                             );
                             return Err(r);
                         }
+                        // #8717: the feed's walk beside the part, and the part's own way, were judged against the
+                        // ground and what rests on it, never a body: what of that at rest stops it, by name.
+                        let met = |why| {
+                            met_at_rest(tree, ground, &|fixed| match why {
+                                Unfed::Walk(body, a, b) => {
+                                    let room = (feed.radius)(body) + sim::ground::CUT_ROOM;
+                                    !walk_clear(fixed, a, b, room)
+                                }
+                                Unfed::Load([a, b]) => (feed.meets)(fixed, a, b),
+                            })
+                        };
                         // A crew the world itself brings there (#6034) is sent only where its feed would be admitted,
-                        // its carriers standing about the part as they do now.
+                        // its carriers standing about the part as they do now. A place where only a thing by itself is
+                        // in the way still counts: the refusal there names it, and the place is tried again once it is
+                        // moved.
                         let brought = crate::engine::steps::member_parent(tree, activity).is_some();
                         let feeds = |at: (Vec3, Quat)| {
+                            let mut stops = None;
                             !brought
-                                || carriers_at(&judged, from, at)
-                                    .is_ok_and(|crew| fed(&*tree, &crew, at, end, feed).is_ok())
+                                || carriers_at(&judged, from, at).is_ok_and(|crew| {
+                                    fed_stating(tree, &crew, at, end, feed, &mut stops).is_ok()
+                                        || stops.and_then(met).is_some()
+                                })
                         };
                         let began = std::time::Instant::now();
                         let found = fed_from(&*tree, end, from.0.y, feed, &feeds);
@@ -4216,17 +4232,9 @@ impl Assembly {
                                 why.name, why.detail, r.detail
                             ),
                         };
-                        // #8717: the feed's walk beside the part, and the part's own way, were judged against the
-                        // ground and what rests on it, never a body. The fact is kept with this refusal as it is
-                        // returned; its name and words stay.
+                        // The fact is kept with this refusal as it is returned; its name and words stay.
                         let tested = unfed.map(|why| {
-                            let met = met_at_rest(tree, ground, &|fixed| match why {
-                                Unfed::Walk(body, a, b) => {
-                                    let room = (feed.radius)(body) + sim::ground::CUT_ROOM;
-                                    !walk_clear(fixed, a, b, room)
-                                }
-                                Unfed::Load([a, b]) => (feed.meets)(fixed, a, b),
-                            });
+                            let met = met(why);
                             Tested::AtRest {
                                 thing: met.map(|m| m.0),
                                 loose: met.is_some_and(|m| m.1),

@@ -282,6 +282,8 @@ struct Room<'a> {
     /// How far the load and the nearest carrier are from each standing body now: nearer than its room, they may only
     /// move off.
     close: Vec<(i64, i64)>,
+    /// No corner of the load is further from its node than this, however the crew is turned.
+    round: i64,
 }
 
 impl<'a> Room<'a> {
@@ -313,6 +315,7 @@ impl<'a> Room<'a> {
             began: Vec::new(),
             near: Vec::new(),
             close: Vec::new(),
+            round: 0,
         };
         // A way strays at most [`AROUND`] and a pose from the straight line between its ends, the crew about it.
         let far = 2 * AROUND + 2 * ask.span + room.body + ask.ahead;
@@ -346,6 +349,10 @@ impl<'a> Room<'a> {
             .into_iter()
             .map(|f| Ok((f, depth_in(fixed, &ask.load, at, &f)?)))
             .collect::<R<_>>()?;
+        let (corners, _) = outline_at(&ask.load, at, 0)?;
+        let off = corners.iter().map(|c| len([c[0] - at.0.x, c[1] - at.0.z]));
+        // A turn rounds a corner by a few micrometres.
+        room.round = off.max().unwrap_or(0) + 1_000;
         room.close = ask
             .standing
             .iter()
@@ -428,7 +435,15 @@ impl<'a> Room<'a> {
 
     /// The first of the bodies that stand still which the crew at `e` is too near.
     fn by_standing(&self, e: Ends) -> R<Option<usize>> {
+        let n = self.node(e);
+        let node = [(n.0[0] + n.1[0]) / 2, (n.0[1] + n.1[1]) / 2];
+        let far = |p: Xz, s: &Standing| len([p[0] - s.at[0], p[1] - s.at[1]]);
         for (k, (s, was)) in self.ask.standing.iter().zip(&self.close).enumerate() {
+            // Too far off for any turn of the load to matter: its own outline is not worked out.
+            if far(node, s) >= self.round + s.load && self.bodies(e).all(|p| far(p, s) >= s.carrier)
+            {
+                continue;
+            }
             let now = self.off_body(e, s)?;
             if now.0 < s.load.min(was.0) || now.1 < s.carrier.min(was.1) {
                 return Ok(Some(k));
