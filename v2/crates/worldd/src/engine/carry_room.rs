@@ -65,7 +65,7 @@ pub(super) fn place_now(
 
 /// What tells where a body in a place is (#9224): the points the things' entries give, and the world's time.
 #[derive(Clone, Copy)]
-pub(super) struct Seats<'a> {
+pub(super) struct PlacesNow<'a> {
     pub points: &'a EntryPoints<'a>,
     pub now: i64,
 }
