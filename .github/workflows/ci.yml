@@ -10,7 +10,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: spans, ref: b39206f4496ed13312b19d37ee9cd94ecfc4f966, what: spans }
+          - { name: spans, ref: f4788cfbf0b82664b49f277bd0363f01b17b0b81, what: spans }
+          - { name: rows, ref: agent/9239-once-a-search, what: rows }
+          - { name: rows-before, ref: 44eda958f12d90f48e751ff3b55d972519ffdec3, what: rows }
+          - { name: unit, ref: agent/9239-once-a-search, what: unit }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -83,6 +86,8 @@ jobs:
                   if w[0]=='TICK': rows.append((int(w[1]),len(rows),['cpu '+w[2]]+acc)); acc=[]
                   else: acc.append(' '.join(w[1:]) if w[0]=='SPAN' else 'fed_from:'+w[1]+'/'+w[2])
               for us,n,x in sorted(rows,reverse=True)[:8]: print('ROW',sys.argv[1],'tick',n,us,'us:','; '.join(x))
+              c=sorted((int(x[0][4:]) for _,_,x in rows),reverse=True)
+              print('ROW',sys.argv[1],'tick cpu, the longest five:',c[:5],'p99',c[len(c)//100],'p50',c[len(c)//2],'of',len(c))
               print('ROW',sys.argv[1],'fed_from none',sum(1 for _,_,x in rows for y in x if y.startswith('fed_from') and y.endswith('/0')))
           PY
           cargo test --release -p worldd --locked --test edit_served --no-run 2>&1 | grep "^error" -A7 || true
