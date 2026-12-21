@@ -146,11 +146,14 @@ tests_worldd_files() {
 tests_worldd_long() { tests_worldd_files WORLDD_LONG tests-worldd-long; }
 tests_worldd_slow() { tests_worldd_files WORLDD_SLOW tests-worldd-slow; }
 tests_worldd_edit() {
-  local bad=0 at
-  for at in -2400,700 -2400,0 -2400,1100 -2400,-500 -2000,700 -1900,300 -2700,400; do
-    SPARE=$at SERVED_ECHO=1 step "rail-$at" cargo test -p worldd --release --locked --test edit_served -- --nocapture --exact deck_kinds::member_beam::a_rail_is_carried_round_a_bent_on_its_first_lift || bad=1
-    SPARE=$at SERVED_ECHO=1 step "restart-$at" cargo test -p worldd --release --locked --test edit_served -- --nocapture --exact deck_kinds::member_beam::a_rail_on_its_way_round_a_bent_is_seated_after_a_restart || bad=1
-  done
+  local bad=0
+  step turns-unit cargo test -p worldd --release --locked --lib -- assembly engine::route || bad=1
+  SERVED_ECHO=1 step turns-variants cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --test-threads=1 variant_1_ variant_4_ variant_shade_ || bad=1
+  TURN=1 SERVED_ECHO=1 step turns-turned-1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture variant_4_the_stock || bad=1
+  TURN=3 SERVED_ECHO=1 step turns-turned-3 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture variant_4_the_stock || bad=1
+  SERVED_ECHO=1 step turns-two-bays cargo test -p worldd --release --locked --test edit_served -- --include-ignored --nocapture --test-threads=1 a1_v1_thirteen six_souls_build_two_bays trellis_after_four || bad=1
+  step turns-member cargo test -p worldd --release --locked --test edit_served -- member deck shade || bad=1
+  step turns-carry cargo test -p worldd --release --locked --test carry_served || bad=1
   return $bad
 }
 # The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
