@@ -13,7 +13,7 @@ use worldd::assembly::in_slot;
 const CREWS: usize = 10;
 /// The answer each of them gets: its put's own, once its search found no other place. A crew that has not come so far
 /// says another reason (it settles, it is held up on its way), which is no answer.
-const ANSWER: &str = "part.way-blocked";
+const ANSWER: &str = "part.out-of-reach";
 
 /// What one run of the world came to.
 struct Figures {
@@ -27,8 +27,8 @@ struct Figures {
     health: J,
 }
 
-/// A served world with one shade that four Souls join, and `crews` more whose joist has a post through its
-/// place, each joined by two.
+/// A served world with one shade that four Souls join, and `crews` more whose joist nobody can stand to put, each
+/// joined by two.
 fn world(tag: &str, crews: usize) -> Figures {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -48,7 +48,7 @@ fn world(tag: &str, crews: usize) -> Figures {
             }
         }
     }
-    std::fs::write(entries.join("yard_post.json"), super::member_wait::POST).unwrap();
+    std::fs::write(entries.join("yard_block.json"), super::member_wait::BLOCK).unwrap();
     std::fs::copy(
         kinds.join("body/humanoid.json"),
         entries.join("humanoid.json"),
@@ -66,9 +66,7 @@ fn world(tag: &str, crews: usize) -> Figures {
     let author = creator(0xe9);
     static_creator(&w, author.0);
     let socket = d.join("s");
-    // The world refuses a part with no clear way (#8511). With this off, as it is by default, it sets the part in
-    // straight through the post once the search has found no other place, and no crew waits.
-    let server = serve_clocked_env(&w, &socket, &[("WORLDD_WAY_REFUSES", "1")]);
+    let server = serve_clocked(&w, &socket);
     server.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let at = |dx: i64, dz: i64| Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000);
@@ -90,8 +88,10 @@ fn world(tag: &str, crews: usize) -> Figures {
         ops.push(op);
     }
     let ids = place(&w, &socket, author, &ops);
-    // The others, two rows of them 14 m off and more: a deck each, its first joist's place open with a post through it
-    // and every place that joist rests on or could go to instead filled. The joist lies 7 m to the side.
+    // The others, two rows of them 14 m off and more: a deck each, its first joist's place open with a block at each
+    // end of it, where its carriers would stand, and every place that joist rests on or could go to instead filled. The
+    // joist lies 7 m to the side. Something in the joist's own place would not do: as the world is served it sets the
+    // part in straight through that (`way_refuses`, off), and no crew waits.
     let deck = pinned(
         &kinds.join("construction/deck_single.json"),
         "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
@@ -127,7 +127,8 @@ fn world(tag: &str, crews: usize) -> Figures {
         let joist = ops.len() as u64 + 1;
         for (kind, x, z) in [
             (slot_kind(open), dx + jx - 7_000, dz + jz),
-            ("yard:post", dx + jx, dz + jz),
+            ("yard:block", dx + jx - 1_250, dz + jz),
+            ("yard:block", dx + jx + 1_250, dz + jz),
         ] {
             let mut op = ground(kind, x, z);
             let Op::Place { name, .. } = &mut op else {
