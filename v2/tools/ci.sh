@@ -146,7 +146,10 @@ tests_worldd_files() {
 tests_worldd_long() { tests_worldd_files WORLDD_LONG tests-worldd-long; }
 tests_worldd_slow() { tests_worldd_files WORLDD_SLOW tests-worldd-slow; }
 tests_worldd_edit() {
-  SERVED_ECHO=1 step control-shade cargo test -p worldd --release --locked --test edit_served -- --test-threads=1 --nocapture shade_stopped
+  local bad=0
+  step compare-variants cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --test-threads=1 variant_1_ variant_4_ variant_shade_ || bad=1
+  step compare-bays cargo test -p worldd --release --locked --test edit_served -- --test-threads=1 --nocapture a1_v1_thirteen six_souls_build_two_bays || bad=1
+  return $bad
 }
 # The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
