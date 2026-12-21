@@ -117,14 +117,34 @@ fn leads_to(b: &crate::bodies::Bodies, body: Id, node: Id, at: Vec3) -> bool {
         .is_none_or(|m| m.pose.frame.node == node && b.town.may_walk_to(m, at))
 }
 
-fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
-    let place = format!(
+/// Which working place `body` could not reach.
+fn place_words(body: Id, node: Id, at: Vec3) -> String {
+    format!(
         "{} could not reach the working place at ({}, {}) mm on {}",
         show(body),
         at.x / 1000,
         at.z / 1000,
         show(node)
-    );
+    )
+}
+
+/// [`off_place`] for a crew whose walk with its part is given up (#9201): what kept its leader off, and the body that
+/// names, with where it stood, as the fact stated beside it: both say the same one. A member of the build is named in
+/// the words alone, for nobody is asked to move it. When the place is tried again is said by what passes it over
+/// ([`crate::assembly::Assembly::skip`]).
+fn off_given_up(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> (Refusal, Option<(Id, Vec3)>) {
+    let place = place_words(body, node, at);
+    let detail = match (kept.by, kept.until) {
+        (Some(w), _) => format!("{place}: {} is in the way", show(w.body)),
+        (None, Until::Ground) => format!("{place}: no ground leads there for it"),
+        (None, Until::At(_)) => format!("{place}, though the ground leads there"),
+    };
+    let named = kept.by.filter(|w| !w.member).map(|w| (w.body, w.stood));
+    (refusal("member.place-unreachable", detail), named)
+}
+
+fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
+    let place = place_words(body, node, at);
     const WAIT: &str = "The builders have nothing to do for this: the place is tried again";
     let detail = match (kept.by, kept.until) {
         (Some(w), until) => {
@@ -2934,6 +2954,46 @@ mod station_tests {
         }
     }
 
+    /// #9202: a crew's walk given up for a body names it in its words and as its fact, one and the same; a member, whom
+    /// nobody is asked to move, and the ground are in the words alone. When it is tried again is not said here.
+    #[test]
+    fn a_walk_given_up_names_one_body_in_its_words_and_its_fact() {
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let at = Vec3::new(67_000_000, 0, -26_081_000);
+        let stood = Vec3::new(67_100_000, 0, -26_081_000);
+        let there = |member| {
+            Some(InTheWay {
+                body: id(9),
+                stood,
+                member,
+            })
+        };
+        let place = "07:6 could not reach the working place at (67000, -26081) mm on 07:1";
+        for (by, until, said, named) in [
+            (
+                there(false),
+                Until::Ground,
+                ": 07:9 is in the way",
+                Some((id(9), stood)),
+            ),
+            (
+                there(false),
+                Until::At(0),
+                ": 07:9 is in the way",
+                Some((id(9), stood)),
+            ),
+            (there(true), Until::At(0), ": 07:9 is in the way", None),
+            (None, Until::Ground, ": no ground leads there for it", None),
+            (None, Until::At(0), ", though the ground leads there", None),
+        ] {
+            let (r, fact) = off_given_up(id(6), id(1), at, &KeptOff { by, until });
+            assert_eq!(
+                (r.name, r.detail, fact),
+                ("member.place-unreachable", format!("{place}{said}"), named)
+            );
+        }
+    }
+
     /// #9185: a place nothing leads to is tried again once the ground leads there, never by the clock; one a body is in
     /// the way of once that body is [`crate::assembly::moved_off`] or gone, and at its time.
     #[test]
@@ -4751,7 +4811,10 @@ impl Engine {
                     at,
                     kept,
                 }) if *join == m.intent => {
-                    given_up = Some((*at, off_place(*body, *node, *at, kept)));
+                    // The body the walk was given up for, not one that stands nearer the part's way.
+                    let (why, named) = off_given_up(*body, *node, *at, kept);
+                    self.led_near.insert(crew, named);
+                    given_up = Some((*at, why));
                 }
                 _ => {}
             }
@@ -5068,24 +5131,6 @@ impl Engine {
             (at, face)
         };
         match self.build_waits.get(&crew) {
-            // #9185: tried again once what stood in the way has moved, and a minute on while it has not. Until then the
-            // build says why its crew stands (#9202): the crew's own node alone said it, and the build nothing.
-            Some(
-                wait @ BuildWait::Off {
-                    join,
-                    node,
-                    at,
-                    kept,
-                    ..
-                },
-            ) if (*join, *node, *at) == (m.intent, ground, point)
-                && !(kept.changed(
-                    || leads_to(b, m.body, ground, point),
-                    |id| stands_at(tree, &self.entries, &b.runner.controller, id, now),
-                ) || kept.due(now)) =>
-            {
-                return Err(wait.said().0);
-            }
             Some(wait @ BuildWait::Held(join, at, _)) if (*join, *at) == (m.intent, point) => {
                 let said = wait.said().0;
                 // #9201: the same walk again would be held up again. For a body that may go by the crew holds up to
