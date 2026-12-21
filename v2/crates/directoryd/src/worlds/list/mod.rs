@@ -458,6 +458,19 @@ impl<S: Store> Worlds<S> {
     where
         S: Sync,
     {
+        self.created_by_each_in(creators, None)
+    }
+
+    /// [`Worlds::created_by_each`], with `world` among the worlds named that alone (#9081: a page's view token holds
+    /// its own world's grants), so only that world's name record is read.
+    pub fn created_by_each_in(
+        &self,
+        creators: &[Id],
+        world: Option<&str>,
+    ) -> R<BTreeMap<Id, R<Vec<String>>>>
+    where
+        S: Sync,
+    {
         let (_, rows) = read_rows(&self.reads)?;
         let mut out: BTreeMap<Id, R<Vec<String>>> =
             creators.iter().map(|c| (*c, Ok(Vec::new()))).collect();
@@ -467,6 +480,7 @@ impl<S: Store> Worlds<S> {
         let theirs: Vec<(Id, &Json)> = rows
             .iter()
             .filter(|r| r.get(handoff::PENDING).is_none())
+            .filter(|r| world.is_none_or(|w| r.get("name").and_then(Json::as_str) == Some(w)))
             .filter_map(|r| {
                 let creator = row_creator(r).and_then(crate::accounts::principal_from_text)?;
                 out.contains_key(&creator).then_some((creator, r))

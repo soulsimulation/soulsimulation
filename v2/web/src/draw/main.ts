@@ -184,10 +184,11 @@ else if (address && !addressError) {
   const ownerIntent = q.has('follow') || (localTestSignIn(location.href) && (q.has('as') || q.has('directory')));
   if (directory && gateway && ownerIntent) signIn().then(async (session) => {
     if (!session) return;
-    const g = await exchange(directory, session);
+    const named = installed?.world ?? worldName, renew = () => exchange(directory, session, undefined, named);
+    const g = await renew();
     const follow = chooseFollow(g.owned, q.get('follow'));
     if (!follow) return void (error = 'no view: the account has no Soul to follow');
-    near = new SocketSource({ url: gateway, token: g.token, expires: g.expires, follow, renew: () => exchange(directory, session) });
+    near = new SocketSource({ url: gateway, token: g.token, expires: g.expires, follow, renew });
     near.start({ pointer: () => {}, part: (p) => world.apply([], [], p.samples), error: (m) => (error = m) });
     (globalThis as any).v2.near = near;
     // W10: the owner writes to the followed Soul's agent from its page.
