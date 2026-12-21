@@ -172,17 +172,17 @@ tests_worldd_edit() {
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
 # or a facts file CI lacks.
-tests_worldd_nightly() {
-  local attrs names
-  # None marked is nothing to run (#7578 removed the last one); marked tests whose names are not read is a fault.
-  attrs=$(cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | grep -c '#\[ignore = "nightly' || true)
-  [[ $attrs -gt 0 ]] || { echo "v2: no edit_served test is marked nightly; nothing to run"; return 0; }
-  names=$(grep -h -A3 '#\[ignore = "nightly' crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs |
-    sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
-  [[ $(printf '%s\n' "$names" | grep -c .) == "$attrs" ]] ||
-    { echo "v2: $attrs edit_served tests marked nightly, but their names were not all read" >&2; return 1; }
-  # shellcheck disable=SC2086 # one filter per name
-  step tests-worldd-nightly nightly_tests $names
+tests_worldd_nightly() { # TRIAL BRANCH ONLY: never merged
+  local rc=0 k
+  cargo test -p worldd --locked --test edit_served --no-run
+  for k in 1 2 3; do
+    echo "v2: lone holder, run $k"
+    cargo test -p worldd --locked --test edit_served -- --ignored --nocapture --exact member_variants::variant_9_a_lone_holder_leaves_and_a_free_member_takes_its_hold 2>&1 | tee run.log | grep -aE "^\| |^test |panicked|asks to leave|answered|waits|test result" || true
+    [[ ${PIPESTATUS[0]} == 0 ]] || rc=1
+  done
+  echo "v2: the other holder rows"
+  cargo test -p worldd --locked --test edit_served -- --ignored --nocapture nobody_is_free variant_shade_a_lone variant_shade_the_one variant_6 2>&1 | grep -aE "^\| |^test |panicked|asks to leave|answered|told|test result" || rc=1
+  return "$rc"
 }
 # The tests named in the arguments. One that measures writes its row to the log as it ends, passed or not
 # (`nightly row: `, member_variants.rs, #6503), under the heading said first here, and nightly-report.mjs puts the rows in
