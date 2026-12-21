@@ -10,10 +10,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: chg, ref: 37cbae65b342d8e987ef2ac147d3ed88a05c93b8, what: trace }
-          - { name: chg-long, ref: ecbb6e342dcaa22a6bc67087146a9e05af2ade86, what: trace }
-          - { name: main, ref: 0bb56592b010daadccb4f272fa8b29c14aef16c1, what: trace }
-          - { name: main-short, ref: c98f19e07eba54c66c0f6f38000e24ba5b95bc63, what: trace }
+          - { name: change, ref: 2f59bd40f76a66bc11e38d908bb392683c30e692, what: loop }
+          - { name: main, ref: 8b4b746b2972a617617728939e231f8de1af54fb, what: loop }
+          - { name: ahead-loop, ref: cfe1c53284037727cb066e2d6b59270ce1fa6198, what: loop }
+          - { name: ahead-rows, ref: cfe1c53284037727cb066e2d6b59270ce1fa6198, what: rows }
+          - { name: ahead-all, ref: cfe1c53284037727cb066e2d6b59270ce1fa6198, what: all }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -32,7 +33,9 @@ jobs:
         working-directory: v2
         run: |
           cargo test -p worldd --locked --test edit_served --no-run; for i in $(seq 1 10); do echo "RUN alone $i"; cargo test -q -p worldd --locked --test edit_served -- joist_idle_clearance_recovers_from_a_displaced_grant_on_the_same_join 2>&1 | grep "panicked\|left:\|right:\|test result\|gap" || true; done; for i in $(seq 1 5); do echo "RUN with others $i"; cargo test -q -p worldd --locked --test edit_served -- member_bay:: 2>&1 | grep "panicked\|left:\|right:\|test result\|gap" || true; done
-      - if: matrix.what == 'trace'
+      - if: matrix.what == 'rows'
         working-directory: v2
-        run: |
-          cargo test -p worldd --locked --test edit_served -- joist_idle_clearance_recovers_from_a_displaced_grant_on_the_same_join --nocapture 2>&1 | grep "PICK\|PHASE\|SENT\|panicked\|left:\|right:\|test result\|^error" || true
+        run: cargo test -p worldd --locked --test edit_served -- --ignored variant_1 variant_2 variant_3 variant_shade_a_plan --nocapture
+      - if: matrix.what == 'all'
+        working-directory: v2
+        run: cargo test -p worldd --locked --test edit_served
