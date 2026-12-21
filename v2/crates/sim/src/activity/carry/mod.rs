@@ -3882,6 +3882,12 @@ impl Carry {
         Ok(found)
     }
 
+    /// The load's outline on the plan where it rests with the crew's node at `node`, on its carriers' ground (#9261:
+    /// what a put at a point must find clear of its own carriers, as [`Carry::landing`] is for a set-down).
+    pub fn outline_at(&self, node: (Vec3, Quat)) -> R<Quad> {
+        self.outline(node)
+    }
+
     /// The outline on the plan of the load resting under its node held at `(c, q)` ([`Carry::landing`]).
     fn outline(&self, (c, q): (Vec3, Quat)) -> R<Quad> {
         let o = q.then(self.load.turn).map_err(pose_refusal)?;

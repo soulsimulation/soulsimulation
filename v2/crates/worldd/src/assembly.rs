@@ -276,6 +276,9 @@ pub struct Setting {
     asides: Vec<Aside>,
     /// A blocked return preserves the slide time and both interrupted walks.
     paused: Option<(Micros, Vec<Walk>)>,
+    /// #9261: its crew steps back ([`Setting::asides`]) while the part is brought over its place at the height it is
+    /// carried (`via`), and it comes down from there ([`Assembly::step_back`]).
+    pub(crate) stepped: bool,
     /// Its carriers where its track started, every one within reach of its hold there (#5067): they stay within reach.
     /// Not those walked to their places (#5528): the world carries each there, into reach, along its walk.
     pub holding: Vec<Id>,
@@ -2160,6 +2163,12 @@ impl Crew<'_> {
 impl Setting {
     pub(crate) fn to_surface(&self) -> bool {
         self.target.to.slot.is_none()
+    }
+
+    /// Whether the part is brought over its place at the height it is carried, its crew stepping back (#9261), at both
+    /// of `nodes`, two poses of its crew's node: its carriers stand by it there as they did on their carry.
+    pub(crate) fn brought_over(&self, nodes: [(Vec3, Quat); 2]) -> bool {
+        self.stepped && nodes.iter().all(|n| n.0.y == self.start.0.y)
     }
 
     pub(crate) fn paths(&self) -> impl Iterator<Item = Walk> + '_ {
@@ -4907,6 +4916,7 @@ impl Assembly {
                 walked,
                 asides,
                 paused: None,
+                stepped: false,
             },
         );
         Ok((effects, now_walks))
@@ -5130,9 +5140,49 @@ impl Assembly {
         out
     }
 
+    /// The part, the walks and the crew's node at each end of a put just admitted that lays crew `activity`'s part down
+    /// loose, straight and as level as it is held (#9261); None for any other.
+    pub(crate) fn laid_loose(&self, activity: Id) -> Option<(Id, Vec<Walk>, [(Vec3, Quat); 2])> {
+        let s = self.setting.get(&activity)?;
+        let up = |q: Quat| q.rotate(Vec3::new(0, 1_000_000, 0)).ok();
+        let (a, b) = (up(s.start.1)?, up(s.end.1)?);
+        // A thousandth: what rounding leaves of a turn about the upright.
+        let level = dist(a, b) <= 1_000;
+        (s.to_surface() && s.via.is_none() && s.asides.is_empty() && level)
+            .then(|| (s.part, s.walks.clone(), [s.start, s.end]))
+    }
+
+    /// #9261: crew `activity`'s put, just admitted, first takes `walks` in `span` µs from `now`, its carriers' steps back
+    /// and their walks to their places, the part brought over its place at the height it is carried; then the part comes
+    /// down. Each walk is started when it is due ([`Assembly::asides`]), and taken back, should the put be refused on its
+    /// way, once the part is up again.
+    pub(crate) fn step_back(&mut self, activity: Id, now: Micros, walks: &[Walk], span: Micros) {
+        let Some(s) = self.setting.get_mut(&activity) else {
+            return;
+        };
+        let over = (Vec3::new(s.end.0.x, s.start.0.y, s.end.0.z), s.end.1);
+        s.via = Some((over, now + span));
+        s.due = now + span + set_in_time(dist(over.0, s.end.0));
+        s.walks = Vec::new();
+        s.asides = walks
+            .iter()
+            .map(|w| {
+                let takes = i128::from(dist(w.from, w.to)) * 1_000_000 / i128::from(w.speed.max(1));
+                Aside {
+                    walk: *w,
+                    at: now,
+                    there: now + Micros::try_from(takes).unwrap_or(span),
+                    out: false,
+                    back: false,
+                }
+            })
+            .collect();
+        s.stepped = true;
+    }
+
     /// Whether crew `activity`'s part is being fed in, or is on its way back from a feed.
     pub fn feeding(&self, activity: Id) -> bool {
-        let fed = |s: &Setting| s.via.is_some();
+        let fed = |s: &Setting| s.via.is_some() && !s.stepped;
         self.setting.get(&activity).is_some_and(fed)
             || self.committing.get(&activity).is_some_and(fed)
             || self.returning.get(&activity).is_some_and(|r| fed(&r.0))
@@ -5557,6 +5607,7 @@ impl Assembly {
                 walked: true,
                 asides,
                 paused: None,
+                stepped: false,
                 holding: w
                     .holding
                     .iter()
@@ -5608,6 +5659,7 @@ impl Assembly {
             walked: true,
             asides: Vec::new(),
             paused: None,
+            stepped: false,
             holding: w.holding,
             walks: Vec::new(),
         };

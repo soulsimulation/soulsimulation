@@ -68,6 +68,7 @@ mod holding_stance;
 mod lift_room;
 mod named;
 mod raise;
+mod step_back;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
 #[path = "steps.rs"]
 pub mod steps;
@@ -4976,6 +4977,52 @@ impl Engine {
                         }),
                         now,
                     );
+                    // #9261: a part laid down loose lands on no carrier's feet: those it would steps back first.
+                    let mut walks = walks;
+                    if let Some((part, to_places, [start, end])) = asm.laid_loose(activity) {
+                        let over = (Vec3::new(end.0.x, start.0.y, end.0.z), end.1);
+                        let stands: Vec<_> = carriers
+                            .iter()
+                            .map(|c| {
+                                let w = to_places.iter().find(|w| w.body == c.body);
+                                (*c, w.map_or(c.feet, |w| w.to))
+                            })
+                            .collect();
+                        let yard = step_back::Yard {
+                            tree: &tree,
+                            c: bodies,
+                            town,
+                            ground,
+                            places_at: &places_at,
+                            closed: &self.closed,
+                        };
+                        let outline = carry.outline_at(end)?;
+                        match step_back::steps_back(
+                            &yard,
+                            (activity, part),
+                            &stands,
+                            &[over, end],
+                            &outline,
+                        ) {
+                            Err(why) => asm.check_fit(activity, |_, _| Err(why))?,
+                            Ok(steps) if steps.is_empty() => {}
+                            Ok(mut steps) => {
+                                // Brought over its place at the height it is carried, past what stands there.
+                                if let Err(why) = clear(&tree, start, over) {
+                                    asm.check_fit(activity, |_, _| Err(why.into()))?;
+                                }
+                                let stepping = |w: &crate::assembly::Walk| {
+                                    steps.iter().any(|s| s.body == w.body)
+                                };
+                                let others: Vec<_> =
+                                    to_places.into_iter().filter(|w| !stepping(w)).collect();
+                                steps.extend(others);
+                                let span = step_back::time_for(&mut steps, apart(start.0, over.0));
+                                asm.step_back(activity, now, &steps, span);
+                                walks.clear();
+                            }
+                        }
+                    }
                     asm.check_fit(activity, |s, closed| {
                         fit_room::Fit::new(&tree, bodies, activity, &load, &places_at, closed)
                             .preview(s)
@@ -5826,6 +5873,11 @@ impl Engine {
                 } else {
                     let waits = self.waits_for_break_off(activity);
                     let points = self.slot_points();
+                    let stands: Vec<_> = self
+                        .reaches(&tree, c, slots, activity)
+                        .into_iter()
+                        .map(|c| (c, c.feet))
+                        .collect();
                     let Some(carry) = self.carries.get_mut(&activity) else {
                         // #5373: a load the crew has set down already (asked again, or set down as its carry broke
                         // off), out of its hands and lying on the ground its carriers stand on, is already done.
@@ -5879,6 +5931,32 @@ impl Engine {
                             ),
                         ));
                     }
+                    // #9261: nor on the feet of its own carriers: those it would land on step back first, or it is
+                    // refused with what is behind them, by the rule a put at a point has.
+                    let mut steps = {
+                        let mut down = carry.planning_copy();
+                        down.set_down(&tree, now, ground, f, k, None, transfer)?;
+                        let nodes: Vec<_> =
+                            down.hoist.iter().flat_map(|h| [h.from, h.to]).collect();
+                        let places_at = carry_room::places_at(&tree, c, Some(&*points), now);
+                        let yard = step_back::Yard {
+                            tree: &tree,
+                            c,
+                            town,
+                            ground,
+                            places_at: &places_at,
+                            closed: &self.closed,
+                        };
+                        let outline = carry.landing(f, k)?;
+                        step_back::steps_back(
+                            &yard,
+                            (activity, carry.board),
+                            &stands,
+                            &nodes,
+                            &outline,
+                        )
+                        .map_err(|why| why.refusal)?
+                    };
                     let by = (a.id, a.soul);
                     // #7353: never where its landing would be refused (a Soul it would cut off): judged off the clock
                     // before the load goes down, the crew holding it meanwhile, and refused by the guard's rule if so.
@@ -5911,8 +5989,20 @@ impl Engine {
                     let Some(carry) = self.carries.get_mut(&activity) else {
                         return Err(refusal("not-carried", show(activity)));
                     };
-                    // A set-down's track straight down to rest, said at once; the load leaves the slot at its end.
-                    let times = carry.set_down(&tree, now, ground, f, k, Some(by), transfer)?;
+                    // A set-down's track straight down to rest, said at once; the load leaves the slot at its end. #9261:
+                    // it starts once the carriers it would land on have stepped back.
+                    let from = now + step_back::time_for(&mut steps, 0);
+                    let times = carry.set_down(&tree, from, ground, f, k, Some(by), transfer)?;
+                    for w in &steps {
+                        if let Err(r) =
+                            walk_track(c, ground, w).and_then(|track| c.carry(w.body, track))
+                        {
+                            eprintln!(
+                                "worldd: {} did not step back from its load: {r}",
+                                show(w.body)
+                            );
+                        }
+                    }
                     let board = carry.board;
                     // Answered when the load rests.
                     self.answering.insert(activity, a.id);
