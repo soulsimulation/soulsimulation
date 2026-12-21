@@ -33,7 +33,9 @@
 //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
 //!   anyone waits for it or is inside it (0.133 A2-4, #6719).
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
-//!   done short of it and says so: [`F_SHORT`] on its body, which the world names in the walk's `done` (A2-4). A walk
+//!   done short of it and says so: [`F_SHORT`] on its body, which the world names in the walk's `done` (A2-4). On the
+//!   ground where a link's queue stands ([`QUEUE_GROUND`] beyond its passage) only beside its goal, and never in the
+//!   passage itself: one that stopped there would shut in whoever is let in next (#9251). A walk
 //!   to its own granted spot (N9) ends short only when a body at rest stands on that spot (within two radii of it), or
 //!   once held so [`CROWD_TICKS`] ticks in all: a way round and the world's ladder have had their turn first. So
 //!   does a form's walk before a step that needs its place within reach, held farther off than it may end short at
@@ -126,9 +128,11 @@ pub const CROWDED: i64 = 3_000_000;
 /// rooms and slack off that body, and a room more for the tick it is held in. A walk may always end short this near
 /// ([`Route::short_within`] is never less), or one whose goal is taken could never end (#7261).
 pub const BESIDE: i64 = 3 * ROOM + SLACK;
-/// How much farther than its passage (`Host::in_passage`) the ground of a link reaches from its ends, µm: where those
-/// stand who wait for it. The crowd ends a walk short there only within [`BESIDE`] of its goal (#9251).
-pub const QUEUE_GROUND: i64 = 2_300_000;
+/// How much farther than its passage (`Host::in_passage`) the ground of a link's queue reaches from its ends, µm: about
+/// where those stand who wait for it. The crowd ends a walk short there only beside its goal (#9251). Measured over 100
+/// seeds of a hundred walkers changing places over a stair, and 200 with none staying on it: 1.3 m brings 9836 of 10 000
+/// across, this 9883, 2 m 9874 (and the second crowd loses there); with none 9204.
+pub const QUEUE_GROUND: i64 = 1_600_000;
 /// How far apart the points a walk looks at for room to stand are, µm, out to [`RANGE`] (#7557): the nearest point
 /// outside every room at rest, sixteen ways round, one ring at a time.
 pub const OUT_STEP: i64 = 25_000;

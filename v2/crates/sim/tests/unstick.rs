@@ -999,8 +999,7 @@ fn s7557_stepping_back_ends_a_walk_only_near_its_goal() {
 /// #9251: the place beyond the stair is full: one stands at the walker's goal upstairs, by the stair's head, and six
 /// round them, all by their own order. The walk never counts as arrived where it shuts the stair, and it does not go on
 /// for good either: its order ends, as near as the crowd allows or by a name that says why, and the walker is off the
-/// stair. (An order the ladder ends by name ends where its walker stands, which may be in the way: then nobody holds it
-/// there, and the ladder steps it aside for the next.)
+/// stair. (An order the ladder ends by name ends where its walker stands, which may be in the way: #9193.)
 #[test]
 fn i9251_a_walk_to_a_full_place_beyond_the_stair_ends() {
     for far in [1_600_000, 1_800_000, 2_000_000, 2_300_000] {
