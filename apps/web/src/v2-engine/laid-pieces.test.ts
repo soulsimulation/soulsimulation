@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { CreatorKinds, entityId, kindDef, laidOf } from './creator-kinds.ts';
 import { laidAfter, laidGroup, laidHeld, pieceAt, SLIDE_MS, showLaid, forgetLaid, type LaidRow } from '../gen-mesh/kits/laid.ts';
+import { wordsOf } from '../gen-mesh/kits/slide.ts';
 import { meshFor, type MeshCtx } from '../gen-mesh/registry.ts';
 
 // the sign mesh reads the page's address as it loads
@@ -24,16 +25,19 @@ const move = (pieces: readonly [number, number][], from: number, to: number) => 
 const ctx = { materials: { get: () => new THREE.MeshStandardMaterial(), colorOf: () => '#ffffff' }, tint: (_k: string | undefined, d: string) => d } as unknown as MeshCtx;
 
 /** The page's kinds, given the entry as the build's looks file has it, and one table (`origin`: the town's own). */
-function page(origin?: string) {
+function page(origin?: string, build = chess) {
   const k = new CreatorKinds();
-  k.addFollows({ 'eden:chess_table': chess });
+  k.addFollows({ 'eden:chess_table': build });
   const entities = new Map<string, Json>(origin ? [[origin, { id: origin, def: 'core-chess-table@1', p: [3, 0, 4], yaw: 1 }]] : []), defs = new Map<string, unknown>();
   const layer = { seq: 1, model: { entities, defs } };
   let seq = 1;
   const id = 'table', eid = origin ?? entityId(id);
-  return { entities, eid, forget: () => k.apply([], [id]), feed(pieces: readonly [number, number][]) {
+  return { entities, eid, bind(entry: Json) {
+    const kind = 'eden:chess_table@1220bb';
+    k.appearances([{ kind, entry, sourceEntry: { kind, sha256: 'a'.repeat(64) }, entrySHA256: 'b'.repeat(64) }]);
+  }, forget: () => k.apply([], [id]), feed(pieces: readonly [number, number][], winner = 'none', gone = false) {
     k.apply([{ id: 'root', kind: 'souls:world', parent: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], slot: null },
-      { id, kind: 'eden:chess_table@1220bb', parent: 'root', pos: [3000, 0, 4000], rot: [Q, 0, 0, 0], slot: null, ...(origin ? { origin } : {}), fields: { 31: list(pieces) } }] as unknown as Parameters<typeof k.apply>[0], []);
+      { id, kind: 'eden:chess_table@1220bb', parent: 'root', pos: [3000, 0, 4000], rot: [Q, 0, 0, 0], slot: null, ...(origin ? { origin } : {}), gone, fields: { 30: 'eden:' + winner, 31: list(pieces) }, texts: { 44: winner } }] as unknown as Parameters<typeof k.apply>[0], []);
     const d = k.next(layer as never, seq++)?.diff as { defs: { ref: string }[]; upserts: Json[] } | undefined;
     for (const x of d?.defs ?? []) defs.set(x.ref, x);
     for (const x of d?.upserts ?? []) entities.set(x.id as string, x);
@@ -113,4 +117,42 @@ test('#9293: a board built again (its thing changed) shows what is held, and one
   const hidden = structuredClone(chess) as { state: { pieces: { audience: Json } } } & Json;
   hidden.state.pieces.audience = { rule: 'linked', link: 'white' };
   assert.equal(laidOf(hidden), null);
+});
+
+test('#9293: the bound board controls the pieces, winner and text of an existing town table', () => {
+  const old = structuredClone(chess) as Json & { looks: { shape: { laid?: unknown } } };
+  delete old.looks.shape.laid;
+  const first = page('e_01234567');
+  first.bind(old);
+  first.feed(OPENING);
+  assert.equal(first.entities.get(first.eid)!.def, 'core-chess-table@1', 'a new build cannot add a list to an old revision');
+  assert.deepEqual(laidHeld(first.eid), []);
+  first.forget();
+
+  const current = structuredClone(chess) as Json & { looks: { shape: { faces: Json[] } }; state: Json };
+  current.state.caption = { n: 44, type: 'text', audience: { rule: 'everyone' } };
+  current.looks.shape.faces.push({ shows: 'caption', at: [0, 500, 0], width: 300, height: 100 });
+  const p = page('e_76543210', old);
+  p.bind(current);
+  p.feed(OPENING);
+  assert.equal(laidHeld(p.eid).length, 32, 'the world can supply a board missing in the build');
+  const entity = () => p.entities.get(p.eid)!;
+  assert.notEqual(entity().def, 'core-chess-table@1');
+  for (const winner of ['black', 'white']) {
+    p.feed(OPENING, winner);
+    assert.equal((entity().state as Json).winner, winner);
+    assert.equal(wordsOf(p.eid, 'caption'), winner);
+    assert.deepEqual(entity().p, [3, 0, 4]);
+  }
+  p.feed(OPENING, 'white', true);
+  assert.deepEqual(laidHeld(p.eid), [], 'gone without a remove');
+  p.feed(OPENING);
+  assert.equal(laidHeld(p.eid).length, 32);
+  const hidden = structuredClone(chess) as Json & { state: { pieces: { audience: Json } } };
+  hidden.state.pieces.audience = { rule: 'linked', link: 'black' };
+  p.bind(hidden);
+  p.feed(OPENING);
+  assert.deepEqual(laidHeld(p.eid), [], 'a private replacement leaves no public pieces');
+  assert.equal(entity().def, 'core-chess-table@1');
+  p.forget();
 });

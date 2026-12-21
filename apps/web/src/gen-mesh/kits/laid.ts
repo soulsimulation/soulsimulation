@@ -31,7 +31,7 @@ export const cellAt = (l: Pick<Laid, 'columns' | 'first' | 'column' | 'row'>, ce
  *  one went there; one whose cell another took stays until that one is there. `was` null: seen for the first time. */
 export function laidAfter(was: readonly Piece[] | null, rows: readonly LaidRow[], now: number): Piece[] {
   const plain = rows.map((r) => ({ ...r, at: 0 }));
-  if (!was) return plain;
+  if (!was || !rows.length) return plain;
   const live = was.filter((p) => p.gone === undefined), stays = (p: Piece) => rows.some((r) => r.cell === p.cell && r.value === p.value);
   const left = live.filter((p) => !stays(p)), come = rows.filter((r) => !live.some((p) => p.cell === r.cell && p.value === r.value));
   if (come.length > MOVES) return plain;
@@ -107,6 +107,7 @@ export function laidGroup(entity: string, l: Laid, ctx: Pick<MeshCtx, 'materials
     views.set(entity, { redraw: () => { if (!frame) draw(); }, dispose: () => {
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
+      root.clear();
       for (const m of made.values()) m?.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); // every piece of a value shares its geometry
     } });
   }

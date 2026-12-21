@@ -792,9 +792,8 @@ to the next, in mm. A look is one to eight shapes as in `shapes`, from the middl
 (millidegrees). A record whose number is not listed is not drawn. The world's list is the only source: a record that
 leaves one cell and stands in another slides there, one whose cell was taken goes when the other arrives, and a page that opens in
 the middle of a game draws the list as it is. The field must be for everyone (`kind.laid-not-public`); further refusals
-by name: `kind.laid-no-list`, `kind.laid-no-number`, `kind.laid-no-look`, `kind.laid-no-tint`. An entry with a `laid` or a face that
-shows its own words is always drawn by its own shape, never by an older model of the same name, which could not show
-them. The chess table is the first.
+by name: `kind.laid-no-list`, `kind.laid-no-number`, `kind.laid-no-look`, `kind.laid-no-tint`. A public `laid` list uses its entry’s own shape, even when a library model has the same name.
+The world’s bound revision decides which field the page reads and how to draw it. The chess table is the first.
 
 **The code hatch** (SA-F9, [#2850](https://github.com/soulsimulation/soulsimulation/issues/2850); Engine v2 F8
 [#2823](https://github.com/soulsimulation/soulsimulation/issues/2823), T9 [#2663](https://github.com/soulsimulation/soulsimulation/issues/2663)).

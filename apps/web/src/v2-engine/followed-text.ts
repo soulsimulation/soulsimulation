@@ -8,6 +8,7 @@
 // `kind.face-own-while-linked`), and one without draws the words of the one linked thing that has some. So one hop only:
 // a display that follows a following display finds no words there, and a loop finds none anywhere.
 
+import type { StateDef } from './source/kinds-state.ts';
 import { deckSlide } from '../gen-mesh/kits/slide.ts';
 import { boardWords, type Board } from './board-words.ts';
 
@@ -19,7 +20,7 @@ export type Follow = { key: string; link: string; field: string; else?: number }
  *  slide is shown: a face that follows the field draws that slide, as the source's own face does. */
 export type FollowKind = { textFields?: Record<string, number>; follows?: Follow[]; decks?: Record<number, number>; board?: Board;
   /** #9293: the list field its shape lays out: the field, and which of a record's values is its cell and which its look. */
-  laid?: { field: { n: number; type: string; of: Record<string, unknown> }; cell: string; look: string } };
+  laid?: { field: StateDef; cell: string; look: string } };
 type NodeLike = { id: string; kind: string; links?: [string, string][]; texts?: Record<number, string | null>; fields?: Record<number, unknown>; gone?: true };
 
 /** Why a following face is off, or what it shows: `shown` (a linked thing's words), `display.own` (its own, with a link
