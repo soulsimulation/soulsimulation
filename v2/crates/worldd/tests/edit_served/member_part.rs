@@ -33,6 +33,8 @@ enum Layout {
     Current,
     TwoPosts,
     Neighbour,
+    /// The other upright stands in its place already: the loose one has one place to go, and no other.
+    OtherStands,
 }
 
 fn prepare_in(
@@ -127,6 +129,7 @@ fn prepare_in(
     let mut ops = Vec::new();
     let mark = || BTreeMap::from([(replica::who_may::F_ACCESS, Value::Uint(2))]);
     let (count, expected): (usize, &[&str]) = match target {
+        "upright_a" if layout == Layout::OtherStands => (2, &[]),
         "upright_a" => (1, &[]),
         "j1" => (11, &["beam_high_l", "beam_high_r"]),
         "s1" => (13, &["j1", "j2", "j3"]),
@@ -193,7 +196,10 @@ fn prepare_in(
         else {
             panic!()
         };
-        *name = slots["upright_b"];
+        *name = match layout {
+            Layout::OtherStands => 900,
+            _ => slots["upright_b"],
+        };
         at.position.x = (x - 7000) * 1000;
         *fields = mark();
         ops.push(rival);
@@ -943,8 +949,15 @@ fn a_frame_raised_while_the_world_catches_up_10_min_is_raised_once() {
 /// passed over and for whom. The body gone, the frame is raised and seated.
 #[test]
 fn i8500_a_build_does_not_raise_again_under_a_body_that_stays() {
-    let (mut y, site, stock, _) =
-        prepared("i8500-stays", "upright_a", -3_200, -1_508, 2, None, false);
+    let (mut y, site, stock, _) = prepare_in(
+        "i8500-stays",
+        "upright_a",
+        (-3_200, -1_508),
+        2,
+        None,
+        false,
+        Layout::OtherStands,
+    );
     let build = join(&mut y, site, &[0, 1], 2);
     until(&y.w, || phase(&y.w, stock, "souls:set-down"));
     let (stranger, ground) = (body_of(&y.w, y.hands[2].soul), y.w.ground);
