@@ -1073,13 +1073,13 @@ impl Engine {
             {
                 return None;
             }
-            let kind_of = |id: Id| tree.handle(id).and_then(|h| tree.node(h)).map(|n| n.kind());
             let kept = kept_parts(points.iter().map(|(slot, at)| {
                 let fits = loose
                     .iter()
                     .filter(|(id, _)| {
-                        let k = kind_of(*id).map(|k| plain(k.as_str()));
-                        k.zip(slots.get(slot)).is_some_and(|(k, s)| s.contains(k))
+                        let part = tree.handle(*id).and_then(|h| tree.node(h));
+                        part.zip(slots.get(slot))
+                            .is_some_and(|(n, s)| s.contains(plain(n.kind().as_str())))
                     })
                     .map(|(id, p)| (gap(*at, *p), *id))
                     .collect();
