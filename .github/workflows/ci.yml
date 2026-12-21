@@ -18,7 +18,8 @@
 # its own group, `ci-daily`, and is never cancelled (docs/testing.md#ci-window). GitHub creates scheduled runs hours
 # late under load, and may drop one (#6736: none on 9 Dec, 8 Dec's at 18:47 UTC), so the schedule has two later times
 # as backups; a scheduled run stands down (cancels itself, which tells the merge train nothing) when a full-scope run
-# on main started in the 20 hours before it, so the battery still runs about once a day.
+# on main started in the 20 hours before it, so the battery still runs about once a day. After a red one, one more goes
+# ahead if main has moved, so a fix is proven the same day (#5540).
 name: ci
 on:
   pull_request:
@@ -77,18 +78,19 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 22 }
       # #6736: the schedule's later times are backups. A scheduled run stands down when an earlier full-scope run on
-      # main (scheduled, or by hand with no PR) started in the last 20 hours and was not cancelled: it cancels itself.
-      # Only earlier runs count, so two backups GitHub creates together never both stand down.
+      # main (scheduled, or by hand with no PR) started in the last 20 hours and is green or still going: it cancels
+      # itself. After a red one it runs if main has moved since, once (#5540; release-nightly.mjs standDown).
       - name: One full run a day
         if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          since=$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-          earlier=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&created=>=$since&per_page=100" \
-            --jq "[.workflow_runs[] | select(.id < $GITHUB_RUN_ID and (.event == \"schedule\" or .event == \"workflow_dispatch\") and .conclusion != \"cancelled\") | .id] | first // empty")
-          if [ -n "$earlier" ]; then
-            echo "run $earlier on main is today's full run; this scheduled run stands down"
+          set -o pipefail
+          why=$(for event in schedule workflow_dispatch; do
+            gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --event "$event" --branch main --limit 30 --json databaseId,event,status,conclusion,createdAt,updatedAt,headSha,url || exit 1
+          done | jq -s add | node .github/scripts/release-nightly.mjs stand-down)
+          if [ -n "$why" ]; then
+            echo "$why; this scheduled run stands down"
             gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
             sleep 120
             echo "::error::the cancel did not take"; exit 1
@@ -218,9 +220,6 @@ jobs:
     # 21 Nov, job wall time in minutes, p95/max): v2 10.0/29.6 (a cold cargo build) -> 45;
     # packages 9.2/9.3 and web 8.0/8.1 -> 20; types-web, client-cli
     # and soul-tools all under 2.3 -> 15, room for a cold install. Re-measure before tightening.
-    # A `report` leg (ci-scope.mjs: v2-worldd-rack, #6397) only reports: its failure does not fail qualify, so ci-ok,
-    # which reads qualify's result, does not count it.
-    continue-on-error: ${{ matrix.report || false }}
     timeout-minutes: ${{ matrix.kind == 'launcher' && 40 || matrix.kind == 'v2' && 45 || matrix.kind == 'decoder' && 30 || matrix.kind == 'mars-engine' && 30 || matrix.kind == 'packages' && 20 || matrix.kind == 'web' && 20 || 15 }}
     strategy:
       fail-fast: false
@@ -295,7 +294,7 @@ jobs:
       # them 3 to 7 minutes to restore for nothing (#7648).
       - name: Restore cargo cache
         id: cargo-cache
-        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
+        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools' && matrix.leg != 'crowd-gate') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -572,6 +571,18 @@ jobs:
             ~/.cargo/git/db
             v2/target
           key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+      # #8114: the night's crowd figures (every bar of four scenes) and the gate's log, kept for the next comparison.
+      - name: Keep the crowd gate's table
+        if: always() && matrix.leg == 'crowd-gate'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crowd-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .local/crowd-gate/crowd-gate.json
+            .local/crowd-gate/crowd-gate.log
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 90
       - name: Retain synthetic join failure diagnostics
         if: failure() && matrix.kind == 'v2'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -716,6 +727,83 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # A bay and the shade built through real clients (#9120): four released Soul clients with fake minds on a local world
+  # each send `look`, one `join`, wait, and one `leave`; the bay five times, the shade once. A run that fails, that is
+  # over six minutes or that met a client error fails the job; each writes a row to the summary, and a red run's rows go
+  # to the "Nightly battery" issue (nightly-report). Daily and manual full runs only: about 8 minutes of builds, then
+  # the runs one after another (32 minutes in all on 21 Dec). Release programs, as on soul.game: a debug world does not keep real time (old-page.mjs).
+  client-builds:
+    needs: scope
+    if: needs.scope.outputs.any == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    # The pinned `soul` client's download, as smoke's (#7312).
+    env:
+      GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Same dest, store path and key as the qualify legs, so this job reads main's pnpm store entry (restore only).
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: Locate the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Restore pnpm store
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      # Restore only: this job pulls only web,runtime, and a save under the shared key would leave out the test set.
+      - name: Restore media cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - name: Pull media (web, runtime)
+        timeout-minutes: 15
+        run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - run: pnpm --filter web build
+      - name: The people's character set, which the page's start asks for
+        run: pnpm build:viewer
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+      # No cargo cache: it holds debug builds only (the facts-worldd legs' finding, #7648).
+      - name: Build the engine's programs, release, and replica's WASM package
+        timeout-minutes: 30
+        working-directory: v2
+        run: |
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      # run.sh's own page, which the local world's front door serves the client files beside
+      - name: Build the engine's page
+        run: |
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
+      - name: Install caddy
+        run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Five bays, then the shade
+        env:
+          BRAIN_MODE: fake
+        run: |
+          rc=0
+          node tools/playtest/rack-bay/nightly.mjs --plan mars:deck_single --runs 5 || rc=1
+          node tools/playtest/rack-bay/nightly.mjs --plan mars:shade_site --runs 1 || rc=1
+          exit "$rc"
+
   # The release bundle (#6367): release-v2.yml's own install (v2/tools/ops/release/prepare.sh, the same file the release
   # runs) and its bundle step (release.sh bundle: the served client, the connector's mcp.tar, the manifest), without
   # cargo: the programs and the page's WASM are empty stand-ins (bundle-check.sh). A change that breaks the bundle, such
@@ -799,8 +887,8 @@ jobs:
           echo "install and tsc: $(( $(date +%s) - start )) s"
 
   # A red full run (the daily run on main, a manual run with no `pr`) posts one comment on the "Nightly battery" issue,
-  # naming each failed job and the tests that failed in it (.github/scripts/nightly-report.mjs, #5536). Green or
-  # cancelled, nothing is posted. It stays above ci-ok: ci-scope.test.mjs reads ci-ok's script to the end of the file.
+  # naming each failed or cut-off job and the tests that failed in it (.github/scripts/nightly-report.mjs, #5536). A
+  # green run, and one that stood down, post nothing. It stays above ci-ok: ci-scope.test.mjs reads ci-ok's script to the end of the file.
   nightly-report:
     needs: [ci-ok]
     if: always() && needs.ci-ok.result == 'failure' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
@@ -826,7 +914,7 @@ jobs:
   # head, and the group's combined code must compile (B1-8).
   ci-ok:
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
-    needs: [scope, repo, client-moved, qualify, smoke, release-bundle, group-check]
+    needs: [scope, repo, client-moved, qualify, smoke, client-builds, release-bundle, group-check]
     if: always()
     timeout-minutes: 5
     steps:
@@ -845,6 +933,7 @@ jobs:
           UNSCOPED: ${{ needs.scope.outputs.unscoped }}
           SMOKE: ${{ needs.smoke.result }}
           SMOKE_SELECTED: ${{ needs.scope.outputs.smoke }}
+          CLIENT_BUILDS: ${{ needs.client-builds.result }}
           GREEN: ${{ needs.scope.outputs.green }}
           EVENT: ${{ github.event_name }}
           GROUP: ${{ needs.group-check.result }}
@@ -864,5 +953,6 @@ jobs:
           if [ "$GREEN" = true ]; then test "$REPO" = skipped; else test "$REPO" = success; fi
           if [ "$ANY" = true ]; then test "$QUALIFY" = success; else test "$QUALIFY" = skipped; fi
           if [ "$SMOKE_SELECTED" = true ]; then test "$SMOKE" = success; else test "$SMOKE" = skipped; fi
+          case "${CLIENT_BUILDS:-}" in failure|cancelled) echo "client-builds: $CLIENT_BUILDS (#9120)"; exit 1;; esac
           echo "release_bundle=$BUNDLE bundle_selected=$BUNDLE_SELECTED (#6367)"
           if [ "$BUNDLE_SELECTED" = true ]; then test "$BUNDLE" = success; else test "$BUNDLE" = skipped; fi

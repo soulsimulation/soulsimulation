@@ -399,6 +399,28 @@ impl Basis {
         self.open.tops.clone()
     }
 
+    /// The open ground's square `sq` as it is cut for the class `size`, with its meets: no pieces where nothing is cut.
+    pub fn open_patch(&self, size: Size, sq: (i32, i32)) -> Result<crate::ground::Patch, Refusal> {
+        let open = if size == self.size {
+            &self.open
+        } else {
+            let kept = self.classes.get(&size);
+            &kept
+                .ok_or_else(|| refusal("body-class-unprepared", "missing prepared class"))?
+                .open
+        };
+        let of = open.meets.iter().filter(|(s, _)| *s == sq);
+        Ok(crate::ground::Patch {
+            radius: size.radius_mm(),
+            pieces: open
+                .squares
+                .get(&sq)
+                .map(|p| p.as_ref().clone())
+                .unwrap_or_default(),
+            meets: of.map(|(_, m)| m.clone()).collect(),
+        })
+    }
+
     /// The open ground's square `sq` as last cut: its dry pieces.
     pub fn square(&self, sq: (i32, i32)) -> Option<&[Piece]> {
         self.open.squares.get(&sq).map(|p| p.as_slice())
@@ -807,7 +829,7 @@ impl RebindSurfaces {
         for before in bases {
             let key = (before.build.size, before.moved.pose.frame.node);
             let Some((surface, offset)) = self.0.get(&key) else {
-                return Err(refusal("edit.body-stale", "prepared body changed"));
+                return Err(refusal("edit.body-stale", crate::controller::BODY_MOVED));
             };
             // #8572, #8584: a body the world moves to land on this node (a step off a seat, a step down from a place it
             // stood in, a climb out) is placed where it lands, never at its point under way, which starts inside the
@@ -1320,6 +1342,25 @@ impl Town {
             return false;
         };
         map.may_reach(a.piece, b.piece)
+    }
+
+    /// Where a walk of `body` to the point `to` of floor `node` (µm, its frame) ends (#9184): dry ground there for its
+    /// size, on the part of the map it stands on (a walk joins them, [`Map::may_reach`]; not asked of a body off the map,
+    /// one in a seat) and clear of every doorway and stair, at the ground's own height. None otherwise. Lookups alone,
+    /// no route search.
+    pub fn walk_spot(&self, body: &Body, node: Id, to: Vec3) -> Option<Vec3> {
+        let size = self.size_of(body.id);
+        let (map, _, buildings, _) = self.geometry(size).ok()?;
+        let passages = match size {
+            Size::Standard => &self.passages,
+            _ => &self.classes.get(&size)?.passages,
+        };
+        let start = map.spot_near(node_of(body), body.pose.position, AT_EDGE);
+        let end = map.spot(node, to)?;
+        let p = Vec3::new(end.at[0] * 1000, end.at[1] * 1000, end.at[2] * 1000);
+        (start.is_none_or(|s| map.may_reach(s.piece, end.piece))
+            && !in_passage_indexed(buildings, passages, self.ground, node, p, None))
+        .then_some(p)
     }
 
     /// Keep active followers the same distance from strangers as walkers. Memberships come from the live

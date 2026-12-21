@@ -19,12 +19,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use replica::effects::{Part, Refusal, read_id};
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::Id;
 
+use super::placed::PlacesAt;
 use super::subscription::{Hub, Request};
 
 type R<T> = Result<T, Refusal>;
@@ -33,7 +35,7 @@ type R<T> = Result<T, Refusal>;
 const FRAME_MOST: usize = 64 * 1024;
 
 enum Cmd {
-    Record(Vec<u8>),
+    Record(Vec<u8>, Option<Arc<PlacesAt>>),
     Subscribe {
         conn: u64,
         n: u64,
@@ -60,7 +62,13 @@ pub struct Feed {
 impl Feed {
     /// One tick's record (a T6 part), once it is on the disk. Never waits.
     pub fn record(&self, bytes: Vec<u8>) {
-        let _ = self.tx.send(Cmd::Record(bytes));
+        self.record_with(bytes, None);
+    }
+
+    /// One tick's record, with where the places bodies are held in are when it measures from them (#9150,
+    /// [`super::placed`]). Never waits.
+    pub fn record_with(&self, bytes: Vec<u8>, placed: Option<Arc<PlacesAt>>) {
+        let _ = self.tx.send(Cmd::Record(bytes, placed));
     }
 }
 
@@ -99,7 +107,10 @@ fn run(mut hub: Hub, rx: &Receiver<Cmd>) {
     let mut subs: BTreeMap<(u64, u64), Held> = BTreeMap::new();
     while let Ok(cmd) = rx.recv() {
         match cmd {
-            Cmd::Record(bytes) => {
+            Cmd::Record(bytes, placed) => {
+                if let Some(at) = placed {
+                    hub.placed(at);
+                }
                 let read = Part::read(&bytes).and_then(|p| hub.tick(&p));
                 if let Err(e) = read {
                     eprintln!("worldd: view tier: a record was not read: {e}");
@@ -248,7 +259,6 @@ mod tests {
     use replica::intents::{Intent, Target};
     use sim::log::Mem;
     use std::collections::BTreeMap;
-    use std::sync::Arc;
     use std::time::Duration;
 
     const LINEAGE: Scope = Scope([9; 16]);

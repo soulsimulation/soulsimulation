@@ -244,8 +244,7 @@ struct Assembly {
     /// activity → (the part it holds, started, membership link → its member's body)
     acts: BTreeMap<Id, (Id, bool, BTreeMap<Id, Id>)>,
     /// activity → the bodies its holds name on the part it holds ([`F_GRIPS`], not released; #9084): only those of its
-    /// members hold the part; released or on another load, none (#9096). An activity that has said no holds counts
-    /// every member.
+    /// members hold the part; released or on another load, none (#9096); none said, none (#9110).
     hands: BTreeMap<Id, BTreeSet<Id>>,
     /// activity → the holders its kept hold stands for ([`F_KEPT`]).
     kept: BTreeMap<Id, u64>,
@@ -1252,17 +1251,16 @@ impl Assembly {
     }
 
     /// #9084: who holds `part`: each started activity on it counts its members whose hands are on it (its holds name
-    /// them; every member while it has none), and the holders its kept hold stands for. A member whose hands are
+    /// them; none while it says no holds, #9110), and the holders its kept hold stands for. A member whose hands are
     /// elsewhere, a helper that joined holding a joist, holds nothing: no remaining holder is invented.
     fn holders(&self, part: Id) -> usize {
         self.acts
             .iter()
             .filter(|(_, a)| a.0 == part && a.1)
             .map(|(id, a)| {
-                let on = match self.hands.get(id) {
-                    Some(hands) => a.2.values().filter(|b| hands.contains(b)).count(),
-                    None => a.2.len(),
-                };
+                let on = self.hands.get(id).map_or(0, |hands| {
+                    a.2.values().filter(|b| hands.contains(b)).count()
+                });
                 on + self.kept.get(id).copied().unwrap_or(0) as usize
             })
             .sum()
@@ -1270,15 +1268,13 @@ impl Assembly {
 
     /// #9084, #9096: activity `act`'s holds, its field [`F_GRIPS`] `grips`, read by
     /// [`crate::activity::carry::grips::holders_of`]: the bodies they name while on the part it holds and not released;
-    /// released or on another load, nobody; none said, every member counts.
+    /// released or on another load, nobody; none said, nobody (#9110).
     fn hands_of(&mut self, act: Id, grips: Option<&Value>) {
         let on = self.acts.get(&act).and_then(|a| {
             crate::activity::carry::grips::holders_of(grips.and_then(Holds::read).as_ref(), a.0)
         });
-        match on {
-            Some(on) => self.hands.insert(act, on),
-            None => self.hands.remove(&act),
-        };
+        // #9110: none said, nobody.
+        self.hands.insert(act, on.unwrap_or_default());
     }
 
     /// The parts a part is joined down to: a bearing part's standing parts, a resting part's parts under it.

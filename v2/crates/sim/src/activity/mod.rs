@@ -17,7 +17,7 @@
 //!   while it has a free place: proposed and not past its expiry (its kind's `proposal_lasts`, unchanged; a lapsed one
 //!   is proposed again), or started, when the joiner's role claims are taken at once, as a group offer's later accept's
 //!   are ([`Activities::claim_joiner`]). worldd refuses a joiner farther than its role's distance from the opener
-//!   ([`Activities::join_reach`]).
+//!   ([`Activities::join_reach`]) and, where the activity works on an assembly, from that assembly's places too (#9184).
 //! - **Only the activity aims a move at its members.** [`Activities::aim`] starts a B2 move by one member at
 //!   another's body only when both are members of the same started activity; anything else is refused
 //!   (`target-outside-activity`) and changes nothing. A move whose claims meet the activity's own claim on the actor
@@ -1380,7 +1380,8 @@ impl Activities {
         )
     }
 
-    /// Who a join naming `place` in `activity` must stand near, and how near, µm (#5372, the kind's distance): its
+    /// Who a join naming `place` in `activity` must stand near, and how near, µm (#5372, the kind's distance; as near to
+    /// the assembly it works on does as well, worldd's `WorkSite`, #9184): its
     /// opener (the first member) and twice the `within` of the role it would take (the largest of its kind's roles'
     /// when that role states none: a lecture's speaker), as a dance's accept is checked. None when it has no member
     /// yet, its kind states no `within`, or the join is refused anyway (a proposal past its expiry at `now` too).
@@ -2042,6 +2043,56 @@ impl Activities {
         self.emit(tree, node, audience, by, event, fields, Vec::new())
     }
 
+    /// The world's word that member `body` of crew `activity` holds nothing of `part` yet (#9110): it stands out of a
+    /// grip's reach of its end. `souls:hold-out-of-reach`, `{1: activity, 2: part, 3: body, 4: ground, 5: [x, y, z]}`:
+    /// the point on `ground` (µm) where it stands to hold its end; its hold is taken when its walk ends within reach.
+    /// `full`: its hands are full too (`6: souls:hands-full`), so it frees them first: a hold is taken with both hands.
+    /// Said at the crew's node to its audience.
+    pub fn hold_out_of_reach(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        part: Id,
+        body: Id,
+        (ground, at, full): (Id, Vec3, bool),
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        let audience = self
+            .live
+            .get(&activity)
+            .map_or(Audience::Everyone, |l| l.audience);
+        let mut fields = BTreeMap::from([
+            (1, activity.to_value()),
+            (2, part.to_value()),
+            (3, body.to_value()),
+            (4, ground.to_value()),
+            (
+                5,
+                Value::Array(
+                    [at.x, at.y, at.z]
+                        .into_iter()
+                        .map(|v| {
+                            u64::try_from(v)
+                                .map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+                        })
+                        .collect(),
+                ),
+            ),
+        ]);
+        if full {
+            fields.insert(6, Value::Text(name("souls:hands-full")));
+        }
+        self.emit(
+            tree,
+            activity,
+            audience,
+            by,
+            "souls:hold-out-of-reach",
+            fields,
+            Vec::new(),
+        )
+    }
+
     /// The world's word that crew `activity` keeps holding `load` (#7250, #7259): breaking its carry off (`why`, its
     /// break-off's name; by member `leaver`'s leave, when one) would set the load down where the bodies `in_way` stand,
     /// none of them holding it. `souls:set-down-waiting`, `{1: activity, 2: load, 3: edit.would-bury, 4: why, 5:
@@ -2131,6 +2182,22 @@ impl Activities {
         why: Option<&'static str>,
         by: (Micros, Actor, Cause),
     ) -> R<()> {
+        self.carry_track_naming(tree, activity, load, phase, (t0, t1), (why, None), by)
+    }
+
+    /// [`Activities::carry_track`], naming in field 7 what is in its way when there is something (#9144: the body a
+    /// part given up would be laid down onto).
+    #[allow(clippy::too_many_arguments)]
+    pub fn carry_track_naming(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        load: Id,
+        phase: &'static str,
+        (t0, t1): (Micros, Micros),
+        (why, in_way): (Option<&'static str>, Option<Id>),
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
         let audience = self
             .live
             .get(&activity)
@@ -2145,6 +2212,9 @@ impl Activities {
         ]);
         if let Some(why) = why {
             fields.insert(6, Value::Text(name(why)));
+        }
+        if let Some(in_way) = in_way {
+            fields.insert(7, in_way.to_value());
         }
         let node = if tree.handle(activity).is_some() {
             activity

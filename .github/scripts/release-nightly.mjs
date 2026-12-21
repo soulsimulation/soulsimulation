@@ -8,17 +8,41 @@
 // the first line of the job's summary. A dry run prints the same line and what a real run would do, and goes on.
 //   gh run list ... | DRY_RUN=true|false NIGHTLY_RED_REASON=<why> node .github/scripts/release-nightly.mjs
 // Reads NOW (ISO, for tests) and appends to GITHUB_STEP_SUMMARY when set. Exits 1 only when a real run stops.
+// With the argument `stand-down` it is ci.yml's "One full run a day" instead (#5540): from the same JSON it prints why
+// the scheduled run GITHUB_RUN_ID at GITHUB_SHA stands down, or nothing when it is to run.
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export const MAX_AGE_HOURS = 36;
-/** ci.yml's own window: a scheduled run stands down when a full run on main started this many hours before it. */
+/** ci.yml's own window: a scheduled run looks for full runs on main that started this many hours before it. */
 export const STAND_DOWN_HOURS = 20;
+/** The most full runs in that window: the day's, and one more after a red one. */
+export const FULL_RUNS = 2;
+/** A cancelled run that lasted this long was a full run whose leg met its time limit (GitHub calls both cancelled): red.
+ *  One that stood down, or was stopped by hand early, is shorter. */
+export const CUT_OFF_MINUTES = 40;
+
+/** Why the scheduled run `id` at `sha` stands down at `now`, or '' when it runs. It stands down for an earlier full run
+ *  that is green or still going, for a red one of the same commit, and once FULL_RUNS have started; after a red run it
+ *  runs again if main has moved (#5540). A run cut off at a time limit left legs unread, so its commit may run again,
+ *  as before. Only earlier runs count, so two made together never both stand down. */
+export function standDown(runs, { id, sha, now = new Date() }) {
+  const since = now.getTime() - STAND_DOWN_HOURS * 3_600_000;
+  const cutOff = (r) => Date.parse(r.updatedAt) - Date.parse(r.createdAt) >= CUT_OFF_MINUTES * 60_000;
+  const full = runs.filter((r) => r.databaseId < id && Date.parse(r.createdAt) >= since && (r.conclusion !== 'cancelled' || cutOff(r)))
+    .sort((a, b) => b.databaseId - a.databaseId);
+  const day = full.find((r) => r.status !== 'completed' || r.conclusion === 'success');
+  if (day) return `run ${day.databaseId} on main is today's full run (${day.conclusion || 'still going'})`;
+  if (full.length >= FULL_RUNS) return `main had ${full.length} full runs in ${STAND_DOWN_HOURS} hours, all red`;
+  const same = full.find((r) => r.headSha === sha && r.conclusion !== 'cancelled');
+  return same ? `run ${same.databaseId} was red at this same commit` : '';
+}
 /** What `gh run list --json` must give for each run. */
 export const FIELDS = 'databaseId,event,status,conclusion,createdAt,updatedAt,headSha,url';
 
-/** Whether `run` is a scheduled run that stood down, by ci.yml's rule over `runs`: it ended cancelled, and an earlier
- *  full run on main that was not cancelled started within STAND_DOWN_HOURS. The hours count back from the run's end, not
+/** Whether `run` is a scheduled run that stood down, read from `runs`: it ended cancelled, and an earlier full run on
+ *  main that was not cancelled started within STAND_DOWN_HOURS. After a red run this also skips a second one that was cut
+ *  off ([standDown] let it run): the red one is then judged, so the answer is not green either way. The hours count back from the run's end, not
  *  its start: ci.yml's step ran before that end, so it saw every run counted here and could only stand down. */
 export function stoodDown(run, runs) {
   if (run.event !== 'schedule' || run.conclusion !== 'cancelled') return false;
@@ -64,4 +88,9 @@ function main() {
   process.exitCode = v.stop ? 1 : 0;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || '').href) main();
+if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
+  if (process.argv[2] === 'stand-down') {
+    const why = standDown(JSON.parse(readFileSync(0, 'utf8') || '[]'), { id: Number(process.env.GITHUB_RUN_ID), sha: process.env.GITHUB_SHA });
+    if (why) console.log(why);
+  } else main();
+}

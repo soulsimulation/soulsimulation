@@ -115,6 +115,20 @@ rule is the carry's: a side's leave with the load's crew left closes up, its ord
 (`souls:partner-left`, `souls:carriers-apart`, `souls:carry-blocked`) stops the front's walk with that reason and
 cancels the walkers' orders, so the whole group stops with one reason. A restart sets the load down (C3) and cancels the
 orders.
+**On a building's floor (#8784).** A crew's node is a child of the open ground and never changes parent; a carry
+offered at a floor is opened there. The carry works in the frame of the floor its carriers stand on (its sweep, its
+steps, the boxes it meets read from that floor's own surface, its set-down onto that floor); its node's samples are
+written in the open ground's frame. A member's step onto another node (a doorway, a stair's top step) is not taken:
+the crew stands, nothing is set down, and the front's walk is refused `souls:crew-held-up` naming the member and both
+nodes, with the next step. A lift is made with every member on one floor (`carry-floors-apart` otherwise) and never
+on a floor that keeps a course or stands on a node that does (`carry-floor-moves`). The floor of a lift is kept on the
+crew's node, so a restart sets a load held on a floor down on that floor. Carrying a load from one floor onto another
+is not done yet, nor is a crew taking a part out of its place on a floor (`crew-on-floor`).
+
+**One frame (#9122).** A carry reads every body in its own frame (the floor it was lifted on): each member where its
+step would stand it, whatever node it stands on, and the bodies round it, those on its floor and those on another
+node within 1.5 m of its carriers' level (just inside a doorway), each carried into that frame. Positions written on
+two nodes are never compared as they are written.
 A load a restart set down (#5665) leaves no walk running: the front's walk, sent again by its gateway after the
 restart, is refused (`in-a-crew` while the load goes down, `crew.load-set-down` once it is down), each saying the load
 was set down by the world, with `try: activity:leave <crew>`; the crew's own next lift, take, put or set-down ends that.
