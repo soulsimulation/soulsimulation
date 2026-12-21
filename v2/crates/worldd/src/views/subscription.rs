@@ -1437,7 +1437,8 @@ impl Hub {
     /// [`Hub::bodies_of`] (#9143): that body, who reads it (the body and its one Soul, of those `readers` lets read
     /// it), and the entry as that Soul is told it, without the things hidden from it that it names (`named`, #9226): a
     /// thing in a closed container that shows it to this Soul stays named (#9271). `None` for any other entry, which
-    /// stays nobody's, and when nothing of it is left.
+    /// stays nobody's, and when nothing of it is left. Every event of the entry must be one of those words: an order's
+    /// entry is written with one event, and one given a second, unlisted event would go to nobody, unsaid.
     fn own_alone(&self, e: &Effect, readers: &Readers, named: &BTreeSet<Id>) -> R<Option<Told>> {
         let body = e.envelope.node;
         let told = |name: &str| sim::orders::TO_ITS_SOUL.contains(&name);
