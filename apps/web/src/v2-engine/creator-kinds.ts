@@ -281,9 +281,10 @@ export class CreatorKinds {
       const o = this.nodes.get(id)?.origin;
       if (o && !o.includes('/')) this.gone.add(o);
       if (this.nodes.has(id)) forgetText(entityId(id)); // #5766: its slide's words and faces go with it
-      this.nodes.delete(id);
+      this.nodes.delete(id); this.followers?.delete(id);
       const full = this.definers.get(id);
       if (full === undefined) continue;
+      this.followers = null;
       this.definers.delete(id);
       this.read.delete(id);
       const shape = id.startsWith('entry:'), into = shape ? this.shapes : this.defs;
@@ -294,6 +295,7 @@ export class CreatorKinds {
     for (const n of nodes) {
       sourcesChanged ||= this.nodes.get(n.id)?.defBodies !== n.defBodies;
       this.nodes.set(n.id, n);
+      if (this.followers) { if (this.followOf(n.kind)?.follows) this.followers.add(n.id); else this.followers.delete(n.id); }
       if (n.kind.split('@')[0] !== DEFINITION || !n.defines || !n.entry || (this.definers.get(n.id) === n.defines && same(this.read.get(n.id), n.entry))) continue;
       // #7092: a revision the world's appearance binds keeps the world's own entry; the page's build look of that name
       // (take-parts.ts: its bounds, or its looks file without points) never replaces it
@@ -302,6 +304,7 @@ export class CreatorKinds {
       if (!d) continue;
       this.definers.set(n.id, n.defines);
       this.read.set(n.id, n.entry);
+      this.followers = null;
       // a thing names its kind by the full name, or (as the creator places it) by the plain one: the newest definition.
       // W2: a content kind's own shape (take-parts.ts, `entry:` definers) is kept apart: it draws only what nothing else does
       const into = n.id.startsWith('entry:') ? this.shapes : this.defs;
@@ -375,7 +378,11 @@ export class CreatorKinds {
   /** #9130: the same of the content kinds the world's own scene draws (no definition of theirs reaches `apply`), from
    *  the build's looks file: whole entries by kind name. */
   private readonly looked = new Map<string, FollowKind>();
+  /** The nodes whose kind has a face that follows, so a pass reads them alone and never walks the world; null: to be
+   *  found again (a kind's entry came or went). */
+  private followers: Set<string> | null = null;
   addFollows(entries: Record<string, unknown>): void {
+    this.followers = null;
     for (const [kind, e] of Object.entries(entries)) { const f = e && typeof e === 'object' ? followKind(e as Record<string, unknown>) : undefined; if (f) this.looked.set(kind, f); }
   }
   private entityOf(id: string): string { const n = this.nodes.get(id); return n?.origin && layerDraws(n) ? n.origin : entityId(id); }
@@ -422,9 +429,9 @@ export class CreatorKinds {
     }
     // #9130: a face that follows another thing (a foyer screen, a talk) draws that thing's words as this stream holds
     // them, whichever of the two the layer draws; one lookup a thing a pass, one redraw a face whose words changed
-    for (const [id, n] of this.nodes) {
-      const follows = n.gone ? undefined : this.followOf(n.kind)?.follows;
-      if (follows) for (const f of follows) this.onWords(this.entityOf(id), f.key, followedText(n, f, (o) => this.nodes.get(o), (k) => this.followOf(k)).words);
+    for (const id of this.followers ??= new Set([...this.nodes].flatMap(([i, n]) => (this.followOf(n.kind)?.follows ? [i] : [])))) {
+      const n = this.nodes.get(id), follows = !n || n.gone ? undefined : this.followOf(n.kind)?.follows;
+      if (n && follows) for (const f of follows) this.onWords(this.entityOf(id), f.key, followedText(n, f, (o) => this.nodes.get(o), (k) => this.followOf(k)).words);
     }
     const live = new Set<string>();
     for (const [id, n] of this.nodes) {

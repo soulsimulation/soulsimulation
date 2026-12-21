@@ -648,7 +648,14 @@ and whoever ties the link clears them first. A source that is moved keeps its fo
 is removed takes its links with it. The stream lists a link at both its ends without a direction, so the page reads none
 (`apps/web/src/v2-engine/followed-text.ts`): a display with words of its own draws those, and one without draws the
 words of the one linked thing that has some. That is one hop only: a display that follows a following display finds
-no words there (`display.source-follows`), and a loop finds none anywhere. The check refuses by name a link the entry does not have (`kind.face-no-link`), one of
+no words there (`display.source-follows`), and a loop finds none anywhere. Two arrangements show the wrong
+thing, both only when a creator ties a display that still holds words of its own (the tie does not clear them): that
+display goes on drawing its own old words and not its source's; and a source of a kind that can itself follow, while
+it is empty, draws those old words of its follower. Clear a display before tying it. A `field` the source's kind does
+not have, or has but not for everyone, is found only on the page (`display.no-such-field`, the face off): the entry
+check cannot know what kind a link will name. Because the world counts a link at both its ends, the `unlinked` need
+also refuses a followed display its own words: two displays of one kind cannot mirror each other until the tie is
+cleared. The stream's link row carrying its owner, and a need that reads one end, would lift all three (#9211). The check refuses by name a link the entry does not have (`kind.face-no-link`), one of
 `most` above 1 (`kind.face-link-many`), one not from a thing or not for everyone (`kind.face-link-not-thing`,
 `kind.face-link-not-public`), and an own field that is missing or not text (`kind.face-no-field`,
 `kind.face-field-not-text`). The television and the projector screen follow by `follows` and show a source's `slide`;
