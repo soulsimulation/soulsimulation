@@ -208,7 +208,11 @@ impl Activities {
         }
         // #6373: the first accept takes the role one more member would, with the asker in its own.
         let Some(other) = k
-            .next_role(|r| usize::from(r == role))
+            .next_role(|r| match self.apart.contains(r) {
+                // #5434: a role apart from the crew is taken by name only, never by an accept.
+                true => usize::MAX,
+                false => usize::from(r == role),
+            })
             .map(|r| r.name.clone())
         else {
             return refuse("activity-full", kind.as_str());
@@ -618,8 +622,8 @@ impl Activities {
         }
         let link = minted(mint)?;
         // #6373: each later accept takes the role one more member would.
-        let held = |r: &Name| l.node.members.iter().filter(|m| m.role == *r).count();
-        let Some(role) = k.next_role(held).map(|r| r.name.clone()) else {
+        let next = super::next_in_crew(k, &self.apart, &l.node.members);
+        let Some(role) = next.map(|r| r.name.clone()) else {
             return refuse(
                 "activity-full",
                 format!("{}: {} members", show(offer), l.node.members.len()),
