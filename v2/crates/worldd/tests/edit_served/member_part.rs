@@ -667,6 +667,33 @@ fn passed_over(w: &Seeded, name: &str) -> Option<String> {
         .rfind(|words| words.contains("is passed over"))
 }
 
+/// #9201: a body that is not of the crew stands beside where the crew's walk ends, so that the leader comes no nearer.
+/// The crew says so after 10 s with its sheet held; after 30 s the world sets the sheet down once and passes its place
+/// over until the body named has moved, which nobody makes it do. (That the sheet is seated afterwards is not asserted.)
+#[test]
+fn i9201_a_body_by_the_end_of_a_crews_walk_is_named_and_its_place_passed_over() {
+    let (mut y, site, stock, _) = prepared("i9201-end", "s1", 4_700, S1_Z, 2, None, false);
+    y.walk(&[(2, (2_369, -1_112))], "Soul 3 beside where the walk ends");
+    let three = body_of(&y.w, y.w.souls[2]);
+    let stood = body_at(&y.w, three);
+    join(&mut y, site, &[0, 1], 2);
+    until(&y.w, || reason(&y.w, "member.crew-held-up").is_some());
+    let (_, said) = reason(&y.w, "member.crew-held-up").unwrap();
+    assert!(said.contains("has come no nearer for 10 s"), "{said}");
+    assert!(!phase(&y.w, stock, "souls:set-down"), "still held");
+    until(&y.w, || passed_over(&y.w, "member.crew-held-up").is_some());
+    let words = passed_over(&y.w, "member.crew-held-up").unwrap();
+    let who = replica::world_model::show(three);
+    assert!(
+        words.contains(&format!("is passed over until {who} has moved")),
+        "{words}"
+    );
+    assert!(words.contains("has come no nearer for 30 s"), "{words}");
+    assert!(phase(&y.w, stock, "souls:set-down"));
+    until(&y.w, || where_is(&y.w, stock).0 == Some(y.w.ground));
+    assert_eq!(body_at(&y.w, three), stood, "nobody moves it");
+}
+
 /// #8774: a joined member who idles on the loose sheet its build is about to take is walked off it, with no command of
 /// its own, and the build takes the sheet and seats it. The take alone is refused `part.stood-on`: the build would
 /// wait for one who was told to decide nothing.
