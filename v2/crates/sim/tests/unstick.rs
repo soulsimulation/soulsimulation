@@ -704,7 +704,9 @@ fn i8774_a_walker_under_a_held_board_walks_out_and_one_beside_it_is_held_off() {
         let p = body_of(&s, id(1)).pose.position;
         println!("#8774: from {from} um it ends at {p:?}, {closest} um at the closest");
         if out {
-            assert!((p.x - 3_400_000).abs() < 100_000, "it walks out: {p:?}");
+            // A walk is there within that much of its goal.
+            let there = skills::route::AT_GOAL;
+            assert!((p.x - 3_400_000).abs() <= there, "it walks out: {p:?}");
         } else {
             let room = 2 * skills::route::ROOM + skills::route::SLACK;
             assert!(closest >= room - 5_000, "{closest} um, room {room}");
