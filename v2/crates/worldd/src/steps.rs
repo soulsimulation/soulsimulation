@@ -1121,16 +1121,10 @@ impl Engine {
                 .ok()?
         };
         let mut over: BTreeMap<Id, (Option<Id>, bool)> = BTreeMap::new();
-        Self::select_candidate(&ready, |slot| {
-            // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
-            if let Some(said) = asm.skipped(plan, slot) {
-                return Err(said.refusal.clone());
-            }
-            let allowed = self
-                .rules
-                .kinds
-                .get(parent.kind().as_str())
-                .and_then(|k| k.slots.get(&slot))
+        // The loose part for one place: the order above, whatever order the places are asked in.
+        let mut part_for = |slot: u64| {
+            let allowed = slots
+                .and_then(|r| r.slots.get(&slot))
                 .ok_or_else(|| refusal("slot.unknown", slot.to_string()))?;
             let mut absent = refusal("member.part-missing", format!("place {slot}"));
             let mut stock: Vec<_> = tree
@@ -1202,6 +1196,14 @@ impl Engine {
                 }
             }
             let (_, part, h, load) = picked.or(later).ok_or(blocked.unwrap_or(absent))?;
+            Ok::<_, Refusal>((part, h, load))
+        };
+        Self::select_candidate(&ready, |slot| {
+            // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
+            if let Some(said) = asm.skipped(plan, slot) {
+                return Err(said.refusal.clone());
+            }
+            let (part, h, load) = part_for(slot)?;
             let hands = free.get(..load.crew as usize).ok_or_else(missing)?;
             asm.goal_admits(tree, &self.rules, plan, slot, Some(part))?;
             let n = tree
