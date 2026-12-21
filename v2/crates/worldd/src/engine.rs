@@ -758,6 +758,9 @@ pub struct Engine {
     /// once its build has seen it, since when ([`Engine::held_up`]). Such a body may go by: the crew holds for it up
     /// to [`steps::LED_SAID`] before its part is set down. Held up by anything else, a carry is not here.
     held_by: BTreeMap<Id, (Id, Option<Micros>)>,
+    /// #9201: the led carries whose held-up walk, asked again from where the crew stands, is the same walk: given up
+    /// on the build's next pass.
+    held_over: BTreeSet<Id>,
     /// #7136: the kinds whose entry states a load, grips or a raise that does not read, each its `entry.unread`.
     unread: BTreeMap<String, Refusal>,
     /// #8935: the kinds [`held_in_hands`] filled, of the engine's rules and of its activities' rules in that order:
@@ -3451,6 +3454,7 @@ impl Engine {
             closed: BTreeSet::new(),
             aside_told: BTreeMap::new(),
             held_by: BTreeMap::new(),
+            held_over: BTreeSet::new(),
             unread: BTreeMap::new(),
             held_filled: Default::default(),
             grips: BTreeMap::new(),
