@@ -668,7 +668,11 @@ mod tests {
             } else {
                 rows(&many)
             };
-            assert_eq!(of(201), Some(ids), "the rows but those that name one inside");
+            assert_eq!(
+                of(201),
+                Some(ids),
+                "the rows but those that name one inside"
+            );
             let first = seen(named.clone()).unwrap_or(Value::Uint(0));
             assert_eq!(of(202), Some(pairs(first)), "a free place in the pair");
             let alone = seen(named.clone()).into_iter().collect();
@@ -730,7 +734,10 @@ mod tests {
         let mut hide = carried(6, building).to_vec();
         hide.push(changes(open, vec![link(7, open, other, End::First)]));
         // A field written in the same part, naming both again: the index of what fields name follows it.
-        hide.push(changes(other, vec![set(203, Value::Array(vec![token.to_value()]))]));
+        hide.push(changes(
+            other,
+            vec![set(203, Value::Array(vec![token.to_value()]))],
+        ));
         let part = apply(&mut im.tree, &mut kept, hide);
         w.applied(&im.tree, &part);
         // The first goes on before the Soul's redaction is made again: the record it asks for is one of its current

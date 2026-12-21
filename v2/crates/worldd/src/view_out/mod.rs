@@ -1356,11 +1356,7 @@ use crate::closed::{Closed, Inside};
 /// The public projection of `tree` (#3948): with `closed`, what a closed container holds is left out, its links and
 /// its timers with it, as a Soul's copy leaves it out (#3915; `closed`), and with its `true` also what names it in a
 /// field of a node in the open (#9226: an activity's member, a crew's load). Without, the projection as before.
-fn shown(
-    header: &Header,
-    closed: Option<(&Closed, bool)>,
-    tree: &replica::tree::Tree,
-) -> R<Value> {
+fn shown(header: &Header, closed: Option<(&Closed, bool)>, tree: &replica::tree::Tree) -> R<Value> {
     let mut state = tree.to_state();
     let hidden = closed.map(|(c, _)| c.hidden(tree)).unwrap_or_default();
     leave_out(&mut state, &hidden);
@@ -3371,7 +3367,10 @@ impl<S: ObjectStore> PublicWriter<S> {
     ///
     /// With them, each other entry whose values or events name what one holds, as the public is told it (#9226): the
     /// entry without it, or left out as well when nothing of it is left.
-    fn kept_out(&mut self, part: &Part) -> (std::collections::BTreeSet<u64>, BTreeMap<u64, Effect>) {
+    fn kept_out(
+        &mut self,
+        part: &Part,
+    ) -> (std::collections::BTreeSet<u64>, BTreeMap<u64, Effect>) {
         let (mut out, mut told) = (std::collections::BTreeSet::new(), BTreeMap::new());
         for e in &part.effects {
             let kept = self.inside.apply(e);
@@ -4353,7 +4352,12 @@ impl<S: ObjectStore> PublicWriter<S> {
                 let mut view = self.view.clone();
                 for effect in &part.effects {
                     let before = Before::of(self.canonical.tree(), effect);
-                    view.step(&before, told.get(&effect.envelope.sequence).unwrap_or(effect), &before, &Redactions::default())?;
+                    view.step(
+                        &before,
+                        told.get(&effect.envelope.sequence).unwrap_or(effect),
+                        &before,
+                        &Redactions::default(),
+                    )?;
                 }
                 self.canonical.apply(&part)?;
                 self.view = view;
@@ -4463,7 +4467,12 @@ impl<S: ObjectStore> PublicWriter<S> {
                     if self.migration_cut == Some(checked.version()) {
                         migration_state = Some(self.shown(checked.tree())?);
                     }
-                    view.step(&before, told.get(&effect.envelope.sequence).unwrap_or(effect), checked.tree(), &Redactions::default())?;
+                    view.step(
+                        &before,
+                        told.get(&effect.envelope.sequence).unwrap_or(effect),
+                        checked.tree(),
+                        &Redactions::default(),
+                    )?;
                 }
                 self.view = view;
                 self.duplicates.extend(duplicates);

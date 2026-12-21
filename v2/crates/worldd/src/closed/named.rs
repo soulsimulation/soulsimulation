@@ -45,7 +45,11 @@ impl Named {
     }
 
     fn set(&mut self, holder: Id, ids: BTreeSet<Id>) {
-        if self.of.get(&holder).map_or(ids.is_empty(), |was| *was == ids) {
+        if self
+            .of
+            .get(&holder)
+            .map_or(ids.is_empty(), |was| *was == ids)
+        {
             return;
         }
         for id in self.of.remove(&holder).into_iter().flatten() {
@@ -109,7 +113,10 @@ impl Named {
     #[cfg(test)]
     pub(super) fn as_read(&self, tree: &Tree) -> bool {
         let fresh = Named::new(tree);
-        fresh.of.iter().all(|(id, ids)| self.of.get(id) == Some(ids))
+        fresh
+            .of
+            .iter()
+            .all(|(id, ids)| self.of.get(id) == Some(ids))
             && self
                 .of
                 .keys()

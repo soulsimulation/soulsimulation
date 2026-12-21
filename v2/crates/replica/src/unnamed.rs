@@ -75,7 +75,9 @@ pub fn without(v: &Value, hidden: &impl Fn(Id) -> bool) -> Option<Value> {
         Value::Map(m) => {
             let named = m.values().any(|i| id_of(i).is_some_and(hidden));
             (!named).then(|| {
-                let kept = m.iter().filter_map(|(k, i)| Some((*k, without(i, hidden)?)));
+                let kept = m
+                    .iter()
+                    .filter_map(|(k, i)| Some((*k, without(i, hidden)?)));
                 Value::Map(kept.collect())
             })
         }
@@ -115,9 +117,9 @@ fn record(items: &[Value], hidden: &impl Fn(Id) -> bool) -> Option<Vec<Value>> {
     items
         .iter()
         .map(|i| match i {
-            Value::Array(rows) if id_of(i).is_none() && listed(rows) => {
-                Some(Value::Array(rows.iter().filter_map(|r| row(r, hidden)).collect()))
-            }
+            Value::Array(rows) if id_of(i).is_none() && listed(rows) => Some(Value::Array(
+                rows.iter().filter_map(|r| row(r, hidden)).collect(),
+            )),
             _ => (!names(i, hidden)).then(|| i.clone()),
         })
         .collect()
@@ -260,7 +262,11 @@ mod tests {
         let map = |k, v: Value| Value::Map([(k, v), (9, n.clone())].into());
         let cases = [
             ("it alone", gone.clone(), None),
-            ("a thing with a number", list(&[gone.clone(), n.clone()]), None),
+            (
+                "a thing with a number",
+                list(&[gone.clone(), n.clone()]),
+                None,
+            ),
             ("one thing or none", list(&[gone.clone()]), empty()),
             (
                 "a list of ids",
@@ -285,7 +291,10 @@ mod tests {
             ),
             (
                 "a version and its rows",
-                list(&[n.clone(), list(&[list(&[member(&gone), n.clone()]), member(&seen)])]),
+                list(&[
+                    n.clone(),
+                    list(&[list(&[member(&gone), n.clone()]), member(&seen)]),
+                ]),
                 Some(list(&[n.clone(), list(&[member(&seen)])])),
             ),
             (
@@ -347,7 +356,11 @@ mod tests {
             vec![(1, gone.clone()), (2, list(&[gone.clone(), seen.clone()]))],
             vec![
                 event("eden:began", vec![(1, seen.clone())], vec![0, 1]),
-                event("eden:left", vec![(1, seen.clone()), (2, gone.clone())], vec![]),
+                event(
+                    "eden:left",
+                    vec![(1, seen.clone()), (2, gone.clone())],
+                    vec![],
+                ),
             ],
         );
         let left = told(
@@ -356,7 +369,10 @@ mod tests {
         );
         assert_eq!(entry(&e, &hidden), Some(left));
         let about = event("eden:left", vec![(1, gone.clone())], vec![]);
-        assert_eq!(entry(&told(vec![(1, gone.clone())], vec![about]), &hidden), None);
+        assert_eq!(
+            entry(&told(vec![(1, gone.clone())], vec![about]), &hidden),
+            None
+        );
 
         let line = |heard: Vec<Value>| {
             let to = (crate::speech::TO, gone.clone());
@@ -367,14 +383,26 @@ mod tests {
         };
         let both = line(vec![gone.clone(), seen.clone()]);
         assert_eq!(entry(&both, &hidden), Some(line(vec![seen.clone()])));
-        assert_eq!(entry(&line(vec![gone.clone()]), &hidden), Some(line(vec![])));
-        let lapse = |f| told(vec![], vec![event(crate::activity::OFFER_LAPSED, f, vec![])]);
+        assert_eq!(
+            entry(&line(vec![gone.clone()]), &hidden),
+            Some(line(vec![]))
+        );
+        let lapse = |f| {
+            told(
+                vec![],
+                vec![event(crate::activity::OFFER_LAPSED, f, vec![])],
+            )
+        };
         let asked = (3, list(&[seen.clone()]));
         assert_eq!(
             entry(&lapse(vec![(1, seen), (2, gone), asked.clone()]), &hidden),
             Some(lapse(vec![(1, id(2).to_value()), asked]))
         );
         let nothing = told(vec![], vec![]);
-        assert_eq!(entry(&nothing, &hidden), Some(nothing), "one that says nothing");
+        assert_eq!(
+            entry(&nothing, &hidden),
+            Some(nothing),
+            "one that says nothing"
+        );
     }
 }

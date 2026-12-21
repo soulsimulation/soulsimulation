@@ -116,7 +116,7 @@ fn told(
         // The world goes on between two syncs (a body breathes, a clock turns): both are of one version, or again.
         let mut fresh = Client::new(socket, actor);
         let (a, b) = (long.sync(), fresh.sync());
-        if a == b && a >= newest {
+        if a == b && a > newest {
             break fresh;
         }
         std::thread::sleep(Duration::from_millis(50));

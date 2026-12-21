@@ -1116,7 +1116,9 @@ impl Hub {
                 }
             }
             // #9226: what its values and events name in a closed container is told to nobody it is hidden from.
-            let named = self.inside.named(e, kept_inside.as_deref().unwrap_or_default());
+            let named = self
+                .inside
+                .named(e, kept_inside.as_deref().unwrap_or_default());
             let copies = |wrap: &dyn Fn(&Effect) -> Value| self.copies(e, &named, wrap);
             if !bodies.is_empty() {
                 let bytes = copies(&|e| map(vec![(1, Value::Uint(1)), (2, e.to_value())]))?;

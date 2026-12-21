@@ -4176,11 +4176,21 @@ fn i9226_a_field_that_names_a_hidden_thing_is_public_without_it() {
         (bytes, i3948_holds(&viewer, hidden))
     };
     // Written again while the thing is inside, and beside it a field that is its id alone: one entry each.
-    let (p, held) = part(0, vec![name(4, 41, both(1)), name(5, 42, hidden.to_value())]);
+    let (p, held) = part(
+        0,
+        vec![name(4, 41, both(1)), name(5, 42, hidden.to_value())],
+    );
     assert!(!held && !i3948_names(&p, hidden));
     let entries = Part::read(&StreamPart::read(&p).unwrap().part).unwrap();
-    assert_eq!(entries.effects.len(), 1, "the entry that says nothing else is left out");
-    assert!(i3948_names(&p, crate_), "the other things it names are told");
+    assert_eq!(
+        entries.effects.len(),
+        1,
+        "the entry that says nothing else is left out"
+    );
+    assert!(
+        i3948_names(&p, crate_),
+        "the other things it names are told"
+    );
     let transfer = |n| Id::new(Scope([0x93; 16]), n).unwrap();
     let (_, held) = part(1, i3948_move(&h, 6, hidden, h.zone, transfer(1)));
     assert!(held, "taken out");

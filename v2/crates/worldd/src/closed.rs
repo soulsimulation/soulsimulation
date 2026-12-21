@@ -2023,10 +2023,8 @@ mod tests {
             format!("{hex}:{}", i.counter())
         };
         let said = |a: String, b: String| {
-            format!("role:one by {a}; {a}, {b}; {} at 12:30 (x{a})", show(other)).replace(
-                &format!("x{a}"),
-                &format!("x{}", show(hider)),
-            )
+            format!("role:one by {a}; {a}, {b}; {} at 12:30 (x{a})", show(other))
+                .replace(&format!("x{a}"), &format!("x{}", show(hider)))
         };
         let words = said(show(hider), whole(hider));
         let read = |s: Id| {

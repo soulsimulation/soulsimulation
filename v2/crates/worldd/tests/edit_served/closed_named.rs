@@ -1,7 +1,7 @@
 //! #9226, served: a Soul in an activity's one place hides in a wardrobe that closes. It stays a member, and the world's
 //! node names it; no other Soul is told so. Another Soul's copy has the activity without it, the refusal of its place
 //! says it is taken by something that cannot be seen, and what a third Soul's join writes (the members, the hidden one
-//! among them) reaches a Soul standing by, and the public stream, without it. Its own Soul's copy names it throughout,
+//! among them) reaches that Soul, and the public stream, without it. Its own Soul's copy names it throughout,
 //! and all is as before once it steps out.
 use super::closed_links::{Client, has};
 use super::closed_public::{entries, entry_of, stream_past, watch};
@@ -15,10 +15,7 @@ async fn i9226_a_member_that_hides_is_named_in_no_other_souls_copy_refusal_or_ev
     let facts = testworld::generate(1, 0).unwrap().text;
     let shipped = entries(&d);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
-    for file in [
-        "storage/wardrobe.json",
-        "applause/round_of_applause.json",
-    ] {
+    for file in ["storage/wardrobe.json", "applause/round_of_applause.json"] {
         let to = shipped.join(Path::new(file).file_name().unwrap());
         std::fs::copy(root.join(file), to).unwrap();
     }
@@ -66,7 +63,10 @@ async fn i9226_a_member_that_hides_is_named_in_no_other_souls_copy_refusal_or_ev
     }
     let body = body_of(&w, w.souls[0]);
     let done = |got: Got, what: &str| assert_eq!(got.kind, 1, "{what}: {got:?}");
-    done(hider.act("eden:open", wardrobe, BTreeMap::new()), "opens it");
+    done(
+        hider.act("eden:open", wardrobe, BTreeMap::new()),
+        "opens it",
+    );
     let applause = pinned("eden:round_of_applause_activity");
     let kind = BTreeMap::from([(1, Value::Text(applause.clone()))]);
     done(hider.act("activity:propose", w.ground, kind), "proposes");
@@ -82,12 +82,22 @@ async fn i9226_a_member_that_hides_is_named_in_no_other_souls_copy_refusal_or_ev
     let records = others.records();
     let activity = records.values().flatten().find_map(of_kind).expect("it");
     let role = |r: &str| BTreeMap::from([(1, Value::Text(Name::new(r).unwrap()))]);
-    done(hider.act("activity:join", activity, role("eden:one")), "joins");
+    done(
+        hider.act("activity:join", activity, role("eden:one")),
+        "joins",
+    );
 
     // The members of the activity as `c`'s copy has them, once it is synced: how many, and whether the hider is one;
     // and whether any record of the copy names its body.
     let look = |c: &mut Client| {
-        c.sync();
+        // The copy as the log has the world now, its newest entry read: the version is the next one.
+        let parts = logged(&w);
+        let newest = parts.iter().flat_map(|p| &p.effects).last().unwrap();
+        let end = Instant::now() + Duration::from_secs(60);
+        while c.sync() <= newest.envelope.sequence {
+            assert!(Instant::now() < end, "the copy follows the log");
+            std::thread::sleep(Duration::from_millis(50));
+        }
         let mut members = None;
         let mut named = false;
         for r in c.records().values().flatten() {
@@ -109,29 +119,37 @@ async fn i9226_a_member_that_hides_is_named_in_no_other_souls_copy_refusal_or_ev
     assert_eq!(taken.reason, "role-taken", "{taken:?}");
     assert!(taken.detail.contains(&short), "in the open: {taken:?}");
 
-    let seen = watch(&socket, w.souls[1], body_of(&w, w.souls[1]));
-    done(hider.act("eden:hide_in", wardrobe, BTreeMap::new()), "hides");
+    let seen = watch(&socket, w.souls[2], body_of(&w, w.souls[2]));
+    done(
+        hider.act("eden:hide_in", wardrobe, BTreeMap::new()),
+        "hides",
+    );
     assert_eq!(look(&mut others), ((0, false), false), "hidden");
     assert_eq!(look(&mut hiders), ((1, true), true), "its own Soul's copy");
     let taken = by.act("activity:join", activity, role("eden:one"));
     assert_eq!(taken.reason, "role-taken", "the refusal stands: {taken:?}");
     assert!(!taken.detail.contains(&short), "{taken:?}");
     assert!(
-        taken.detail.starts_with("eden:one by something you cannot see"),
+        taken
+            .detail
+            .starts_with("eden:one by something you cannot see"),
         "{taken:?}"
     );
 
-    // A third Soul joins: its entry writes every member. The one who stands by is told of it without the hidden one.
+    // A third Soul joins: its entry writes every member. It is told of it, as each member is, without the hidden one.
     let from = seen.lock().unwrap().len();
-    done(third.act("activity:join", activity, role("eden:other")), "the third joins");
+    done(
+        third.act("activity:join", activity, role("eden:other")),
+        "the third joins",
+    );
     assert_eq!(look(&mut others), ((1, false), false), "the third alone");
     assert_eq!(look(&mut hiders), ((2, true), true));
     let joined = |b: &[u8]| {
         let e = entry_of(&decode(b).unwrap().value)?;
         let writes = |c: &replica::effects::ChangeRec| match &c.change {
-            Change::Set { node, field, to, .. } => {
-                (*node == activity && *field == F_MEMBERS).then(|| to.clone())
-            }
+            Change::Set {
+                node, field, to, ..
+            } => (*node == activity && *field == F_MEMBERS).then(|| to.clone()),
             _ => None,
         };
         match &e.body {
@@ -141,10 +159,12 @@ async fn i9226_a_member_that_hides_is_named_in_no_other_souls_copy_refusal_or_ev
     };
     let end = Instant::now() + Duration::from_secs(30);
     let (at, rows) = loop {
-        let got = seen.lock().unwrap()[from..].iter().find_map(|(_, b)| joined(b));
+        let got = seen.lock().unwrap()[from..]
+            .iter()
+            .find_map(|(_, b)| joined(b));
         match got {
             Some(got) => break got,
-            None => assert!(Instant::now() < end, "the join is told to one near it"),
+            None => assert!(Instant::now() < end, "the join is told to its members"),
         }
         std::thread::sleep(Duration::from_millis(50));
     };
@@ -174,8 +194,15 @@ async fn i9226_a_member_that_hides_is_named_in_no_other_souls_copy_refusal_or_ev
     let naming = seen.lock().unwrap()[from..].iter().filter(hid).count();
     assert_eq!(naming, 0, "nothing told since it hid names it");
 
-    done(hider.act("eden:step_out", wardrobe, BTreeMap::new()), "steps out");
-    assert_eq!(look(&mut others), ((2, true), true), "out again, a member still");
+    done(
+        hider.act("eden:step_out", wardrobe, BTreeMap::new()),
+        "steps out",
+    );
+    assert_eq!(
+        look(&mut others),
+        ((2, true), true),
+        "out again, a member still"
+    );
     let taken = by.act("activity:join", activity, role("eden:one"));
     assert!(taken.detail.contains(&short), "out again: {taken:?}");
 }
