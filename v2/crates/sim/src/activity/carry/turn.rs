@@ -148,6 +148,31 @@ pub struct Want {
     pub standing: Vec<Xz>,
     /// How much the load is grown each way, um.
     pub margin: i64,
+    /// The load's own material as it is turned in its crew's hands, not its bounds along their line.
+    pub own: bool,
+}
+
+/// [`way`] with the load's own outline ([`super::outline_at`]) in place of its bounds along the carriers' line.
+pub fn way_own(fixed: &Fixed, load: &Load, a: Ends, b: Ends, but: &[Quad]) -> R<()> {
+    let moved = |p: Xz, q: Xz| len([q[0] - p[0], q[1] - p[1]]);
+    let n = moved(a.0, b.0).max(moved(a.1, b.1)).div_euclid(SWEEP_STEP) + 1;
+    let between = |p: Xz, q: Xz, k: i64| {
+        let d = scale([q[0] - p[0], q[1] - p[1]], k, n);
+        [p[0] + d[0], p[1] + d[1]]
+    };
+    for k in 1..=n {
+        let (f, r) = (between(a.0, b.0, k), between(a.1, b.1, k));
+        let c = Vec3::new((f[0] + r[0]) / 2, load.carried, (f[1] + r[1]) / 2);
+        let q = super::yaw_toward([f[0] - r[0], f[1] - r[1]])?;
+        let (q, band) = super::outline_at(load, (c, q), 0)?;
+        if let Some((f, span)) = fixed.hit_span(&q, band, but) {
+            return refuse(
+                "carry-load-blocked",
+                super::met_words("load", &q, band, f, span),
+            );
+        }
+    }
+    Ok(())
 }
 
 impl Default for Want {
@@ -157,6 +182,7 @@ impl Default for Want {
             but: Vec::new(),
             standing: Vec::new(),
             margin: MARGIN,
+            own: false,
         }
     }
 }
@@ -220,6 +246,10 @@ fn search_counted(
         half: Vec3::new(h.x + margin, h.y + margin, h.z + margin),
         ..*load
     };
+    let clear = |a: Ends, b: Ends| match want.own {
+        true => way_own(fixed, &fat, a, b, but).is_ok(),
+        false => way(fixed, &fat, a, b, but).is_ok(),
+    };
     let c0 = [(front[0] + back[0]) / 2, (front[1] + back[1]) / 2];
     let h0 = Vec3::new(front[0] - c0[0], 0, front[1] - c0[1]);
     let mut halves = Vec::new();
@@ -240,9 +270,7 @@ fn search_counted(
         off_segment(c, back, front).min(off_segment(c, front, to)) <= band
     };
     let fits = |e: Ends| {
-        way(fixed, &fat, e, e, but).is_ok()
-            && bodies_clear(fixed, e, e)
-            && standing_clear(load, &want.standing, e, e)
+        clear(e, e) && bodies_clear(fixed, e, e) && standing_clear(load, &want.standing, e, e)
     };
     // Within half a lattice turn: cos(7.5 degrees), millionths.
     let faces = |e: Ends| {
@@ -328,7 +356,7 @@ fn search_counted(
             let there = ends(n);
             let ok = *fit.entry(n).or_insert_with(|| fits(there));
             if !ok
-                || way(fixed, &fat, here, there, but).is_err()
+                || !clear(here, there)
                 || !bodies_clear(fixed, here, there)
                 || !standing_clear(load, &want.standing, here, there)
             {

@@ -3735,18 +3735,46 @@ impl Engine {
             })
             .collect();
         eprintln!("T6034 fixed near {near:?}");
+        let there = (to, back);
+        eprintln!(
+            "T6034 the goal itself: bounds {:?}; own material {:?}; straight way in its own material {:?}",
+            sim::activity::carry::way(fixed, &load, there, there, &[]).map_err(|r| r.detail),
+            sim::activity::carry::turn::way_own(fixed, &load, there, there, &[])
+                .map_err(|r| r.detail),
+            sim::activity::carry::turn::way_own(fixed, &load, ends, there, &[])
+                .map_err(|r| r.detail),
+        );
         let fixed = fixed.clone();
         let standing: Vec<[i64; 2]> = around.iter().map(|(_, p)| *p).collect();
         let _ = std::thread::spawn(move || {
-            for (name, margin, facing, bodies) in [
-                ("as the lift asks it", 100_000, false, false),
-                ("facing the place", 100_000, true, false),
-                ("facing, bodies still", 100_000, true, true),
-                ("facing, bodies still, own outline", 0, true, true),
+            for (name, margin, facing, bodies, own) in [
+                ("as the lift asks it", 100_000, false, false, false),
+                ("facing the place", 100_000, true, false, false),
+                ("facing, bodies still", 100_000, true, true, false),
+                ("facing, bodies still, own outline", 0, true, true, false),
+                ("own material, 0 mm", 0, true, true, true),
+                ("own material, 50 mm", 50_000, true, true, true),
+                ("own material, 100 mm", 100_000, true, true, true),
             ] {
                 let mut fat = load;
                 fat.half = Vec3::new(load.half.x + margin, load.half.y + margin, load.half.z + margin);
-                let but = match fat.as_held() {
+                let but = if own {
+                    let mut but: Vec<sim::activity::carry::Quad> = Vec::new();
+                    let c = Vec3::new((ends.0[0] + ends.1[0]) / 2, fat.carried, (ends.0[1] + ends.1[1]) / 2);
+                    let node = Quat::from_yaw_mdeg(0).ok().and_then(|_| {
+                        sim::activity::carry::Carry::pose_at(
+                            Vec3::new(ends.0[0], 0, ends.0[1]),
+                            Vec3::new(ends.1[0], 0, ends.1[1]),
+                            fat.carried,
+                        ).ok()
+                    }).map_or((c, Quat::IDENTITY), |n| n);
+                    if let Ok((q, band)) = sim::activity::carry::outline_at(&fat, node, 0) {
+                        while let Some(f) = fixed.hit_but(&q, band, &but) {
+                            but.push(*f);
+                        }
+                    }
+                    but
+                } else { match fat.as_held() {
                     Ok((held, band)) => {
                         let q = sim::activity::carry::outline(ends.0, ends.1, &held);
                         let mut but: Vec<sim::activity::carry::Quad> = Vec::new();
@@ -3756,12 +3784,13 @@ impl Engine {
                         but
                     }
                     Err(_) => Vec::new(),
-                };
+                } };
                 let want = Want {
                     facing: facing.then_some(h),
                     but: but.clone(),
                     standing: if bodies { standing.clone() } else { Vec::new() },
                     margin,
+                    own,
                 };
                 for budget in [200, 20_000] {
                     let t = std::time::Instant::now();
