@@ -514,6 +514,7 @@ impl Engine {
         self.build_waits.retain(|a, _| active(a));
         self.joined_clearances.retain(|a, _| active(a));
         self.stations_off.retain(|a, _| active(a));
+        self.routes_kept();
         if candidates.is_empty() {
             return;
         }
@@ -639,6 +640,9 @@ impl Engine {
                                     ClearancePath::Travel(m.body, *ground, *at)
                                 }
                                 ApproachWalk::Passage(w, _) => ClearancePath::Passage(*w),
+                                ApproachWalk::Leg(m, ground, at, q) => {
+                                    ClearancePath::Leg(m.body, *ground, *at, *q)
+                                }
                             };
                             let request = self.joined_approach_clearance(
                                 &tree,
@@ -654,6 +658,7 @@ impl Engine {
                             }
                             let (m, ground, at, face) = match next {
                                 ApproachWalk::Lead(m, g, p, q) => (m, g, p, q),
+                                ApproachWalk::Leg(m, g, p, q) => (m, g, p, q),
                                 ApproachWalk::Passage(_, r) => return Err(r),
                             };
                             todo.push((a, m.body, m.soul, ground, at, face));
@@ -886,7 +891,7 @@ impl Engine {
         };
         let (ground, passage) = match path {
             ClearancePath::Continue => (carry.ground, None),
-            ClearancePath::Travel(_, g, _) => (g, None),
+            ClearancePath::Travel(_, g, _) | ClearancePath::Leg(_, g, ..) => (g, None),
             ClearancePath::Passage(w) => (carry.ground, Some(w)),
         };
         let eligible = |m: &Member| {
@@ -952,7 +957,7 @@ impl Engine {
         if !carry.way.is_empty()
             || carry.ground != ground
             || hands.len() < 2
-            || matches!(path,ClearancePath::Travel(leader,_,_) if hands[0].body != leader)
+            || matches!(path, ClearancePath::Travel(leader, ..) | ClearancePath::Leg(leader, ..) if hands[0].body != leader)
         {
             return Ok(None);
         }
@@ -969,26 +974,47 @@ impl Engine {
         };
         let front = crew[0].1;
         let back = crew[1].1;
-        let delta = match path {
+        // The crew's walk in straight pieces, one where its heading stays.
+        let pieces = match path {
             ClearancePath::Travel(_, _, goal) => {
-                goal.minus(front).map_err(|_| invalid_station())?
+                let delta = goal.minus(front).map_err(|_| invalid_station())?;
+                if delta.y != 0 || delta == Vec3::ZERO {
+                    return Ok(None);
+                }
+                let (centre, face) = carry.node_at(front, back)?;
+                let goal_centre = centre.plus(delta).map_err(|_| invalid_station())?;
+                let samples = carry.step_samples(now, (goal_centre, face))?;
+                let moved = |&(id, at): &(Id, Vec3)| Some((id, [at, at.plus(delta).ok()?]));
+                let crew = crew.iter().map(moved).collect::<Option<Vec<_>>>();
+                vec![(crew.ok_or_else(invalid_station)?, samples)]
             }
-            ClearancePath::Passage(w) if crew.contains(&(w.body, w.from)) => Vec3::ZERO,
+            ClearancePath::Leg(_, _, goal, face) => {
+                super::route::pieces(carry, &crew, goal, face).ok_or_else(invalid_station)?
+            }
+            ClearancePath::Passage(w) if crew.contains(&(w.body, w.from)) => {
+                let samples = carry.step_samples(now, carry.node_at(front, back)?)?;
+                vec![(
+                    crew.iter().map(|&(id, at)| (id, [at; 2])).collect(),
+                    samples,
+                )]
+            }
             ClearancePath::Passage(_) | ClearancePath::Continue => return Ok(None),
         };
-        if delta.y != 0 || (passage.is_none() && delta == Vec3::ZERO) {
+        let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else {
             return Ok(None);
-        }
-        let (centre, face) = carry.node_at(front, back)?;
-        let goal_centre = centre.plus(delta).map_err(|_| invalid_station())?;
-        let samples = carry.step_samples(now, (goal_centre, face))?;
-        let from = samples[0];
-        let translated = |id, feet| {
-            carry_room::walk_clearance(tree, c, carry, samples, &crew, delta, (id, feet))
         };
-        let current = |id, feet| {
-            carry_room::walk_clearance(tree, c, carry, [from; 2], &crew, Vec3::ZERO, (id, feet))
+        let still: carry_room::Piece = (
+            crew.iter().map(|&(id, at)| (id, [at; 2])).collect(),
+            [first.1[0]; 2],
+        );
+        // Whether every piece leaves the worker room; not known where one is not.
+        let passed = |id, feet| {
+            pieces.iter().try_fold(true, |clear, piece| {
+                let this = carry_room::walk_clearance(tree, c, carry, piece, (id, feet))?;
+                Some(clear && this)
+            })
         };
+        let current = |id, feet| carry_room::walk_clearance(tree, c, carry, &still, (id, feet));
         let mut waiting = None;
         for i in 0..free.len() {
             let m = free[i];
@@ -1012,13 +1038,10 @@ impl Engine {
             // A worker waiting through the ensuing Put also leaves room for the
             // crew to approach its holds and retreat after release.
             let room_to_fit = |point| {
-                crew.iter().all(|&(id, feet)| {
-                    feet.plus(delta).is_ok_and(|end| {
-                        c.build(id).is_some_and(|carrier| {
-                            apart(end, point)
-                                >= crate::assembly::PUT_REACH
-                                    + build.size.apart_mm(carrier.size) * 1000
-                        })
+                last.0.iter().all(|&(id, [_, end])| {
+                    c.build(id).is_some_and(|carrier| {
+                        apart(end, point)
+                            >= crate::assembly::PUT_REACH + build.size.apart_mm(carrier.size) * 1000
                     })
                 })
             };
@@ -1041,7 +1064,7 @@ impl Engine {
                 if clears_passage(at) {
                     continue;
                 }
-            } else if translated(m.body, [at; 2]) != Some(false) && (!rejected || room_to_fit(at)) {
+            } else if passed(m.body, [at; 2]) != Some(false) && (!rejected || room_to_fit(at)) {
                 continue;
             }
             // The very first search can already be boxed in.
@@ -1072,7 +1095,7 @@ impl Engine {
                 }
                 if !clears_passage(point)
                     || !room_to_fit(point)
-                    || translated(m.body, [point; 2]) != Some(true)
+                    || passed(m.body, [point; 2]) != Some(true)
                     || current(m.body, [at, point]) != Some(true)
                     || surface.check_level_chord(body, point).is_err()
                     || body_blocks(m.body, at, point)
@@ -3557,16 +3580,21 @@ mod kept_leave_tests {
     }
 }
 
+use super::route::{Errand, Next};
 use sim::activity::carry::raise::{Raise, Spec};
 
 enum ApproachWalk {
     Lead(Member, Id, Vec3, Quat),
+    /// One walk of a crew's way with room for its part ([`super::route`]): it turns the crew, or goes round something.
+    Leg(Member, Id, Vec3, Quat),
     Passage(crate::assembly::Walk, Refusal),
 }
 
 enum ClearancePath {
     Continue,
     Travel(Id, Id, Vec3),
+    /// One walk of a crew's way ([`ApproachWalk::Leg`]): its leader to the point, the carry headed so there.
+    Leg(Id, Id, Vec3, Quat),
     Passage(crate::assembly::Walk),
 }
 
@@ -3972,6 +4000,45 @@ impl Engine {
             act(self, verb, params)?;
             return Ok(None);
         };
+        let errand = Errand {
+            part: stock,
+            goal: (plan, slot),
+            lifted: carry.track.first().map_or(0, |s| s.0),
+        };
+        match self.on_route(tree, &b.runner.controller, crew, errand, (front, back)) {
+            Next::Free => {}
+            Next::Wait => return Ok(None),
+            Next::Go(point, face) => return Ok(Some(ApproachWalk::Leg(m, ground, point, face))),
+            Next::Turn(h) => {
+                let v = [h[0], 0, h[1]].map(replica::sky::int).to_vec();
+                let turn = BTreeMap::from([(3, Value::Array(v))]);
+                let a = at_member(&m, crew, Verb::Turn, turn);
+                let c = &mut b.runner.controller;
+                let turned = self.act(tree, c, &mut b.slots, &b.town, &a, now);
+                if turned.is_err() || !self.turning_crew(&b.runner.controller, crew) {
+                    self.route_over(crew);
+                }
+                return Ok(None);
+            }
+            Next::Blocked(reason, stood) => {
+                return Err(self.pass_over(
+                    tree,
+                    b,
+                    (parent, crew),
+                    &m,
+                    (plan, slot),
+                    reason,
+                    stood,
+                    now,
+                )?);
+            }
+        }
+        let c = &mut b.runner.controller;
+        let mut act = |e: &mut Self, verb, params| {
+            let a = at_member(&m, crew, verb, params);
+            e.act(tree, c, &mut b.slots, &b.town, &a, now)
+        };
+        let carry = self.carries.get(&crew).ok_or_else(stale)?;
         let (center, turn) = carry.node_at(front, back)?;
         let load = &carry.load;
         let orientation = turn.then(load.turn).map_err(|_| invalid_station())?;
@@ -4167,6 +4234,66 @@ impl Engine {
         if let Some(r) = self.bound(tree, m.body, "carry:walk", Some(ground), &params) {
             return Err(r);
         }
-        Ok(Some(ApproachWalk::Lead(m, ground, point, face)))
+        match self.way_there(
+            tree,
+            &b.runner.controller,
+            crew,
+            errand,
+            (front, back),
+            (point, face),
+        ) {
+            Next::Blocked(reason, stood) => Err(self.pass_over(
+                tree,
+                b,
+                (parent, crew),
+                &m,
+                (plan, slot),
+                reason,
+                stood,
+                now,
+            )?),
+            Next::Wait => {
+                // What keeps it standing is no longer what refused its put.
+                if let Some(asm) = self.asm.as_mut() {
+                    asm.unstalled(crew);
+                }
+                Ok(None)
+            }
+            _ => Ok(Some(ApproachWalk::Lead(m, ground, point, face))),
+        }
+    }
+
+    /// The world sets `crew`'s part down and passes its place over, there being no way to it (#6034): what the build says
+    /// of it from now on. The `reason` itself while the set-down is asked and not yet begun: where the part would rest is
+    /// judged off the clock first, and a member's join is no open request, so nothing runs that set-down again but the
+    /// next pass.
+    #[allow(clippy::too_many_arguments)]
+    fn pass_over(
+        &mut self,
+        tree: &Tree,
+        b: &mut crate::bodies::Bodies,
+        (parent, crew): (Id, Id),
+        m: &Member,
+        place: (Id, u64),
+        reason: crate::assembly::Stated,
+        stood: Option<Vec3>,
+        now: Micros,
+    ) -> R<Refusal> {
+        let a = at_member(m, crew, Verb::SetDown, BTreeMap::new());
+        let c = &mut b.runner.controller;
+        self.act(tree, c, &mut b.slots, &b.town, &a, now)?;
+        if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
+            return Ok(reason.refusal);
+        }
+        let joins = self
+            .activities
+            .members(parent)
+            .map(|ms| ms.iter().map(|m| m.intent).collect())
+            .unwrap_or_default();
+        let asm = self
+            .asm
+            .as_mut()
+            .ok_or_else(|| refusal("seating-off", "the world's kinds join no parts"))?;
+        Ok(asm.skip_no_way(tree, place, reason, joins, stood))
     }
 }

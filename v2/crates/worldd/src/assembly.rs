@@ -1283,6 +1283,16 @@ struct Skipped {
     stood: Option<(Id, Vec3)>,
     /// #8717: when it is tried again whatever has changed, where nothing's move is waited for.
     again: Option<Micros>,
+    /// #6034: where its crew had no way there with its part, how many parts the plan held then: it is tried again once
+    /// another place is filled or emptied, never on what its own set-down moved.
+    filled: Option<usize>,
+}
+
+/// How many of `plan`'s places hold a part.
+fn filled(tree: &Tree, plan: Id) -> usize {
+    let held = tree.handle(plan).and_then(|h| tree.children(h));
+    let placed = |c: &&replica::tree::Handle| tree.node(**c).is_some_and(|n| n.slot().is_some());
+    held.into_iter().flatten().filter(placed).count()
 }
 
 /// #8717 part 2: how far the body in the way of a passed-over place walks before the place is tried again, µm.
@@ -5640,6 +5650,7 @@ impl Assembly {
                 joins,
                 stood,
                 again,
+                filled: None,
             },
         );
         refusal
@@ -5685,6 +5696,51 @@ impl Assembly {
         eprintln!("worldd: {}: {}", said.name, said.detail);
     }
 
+    /// Place `slot` of `plan` is passed over as [`Assembly::skip`] does it, its crew having no way there with its part
+    /// (#6034), `reason` saying why. It is tried again once the thing named is moved, the body named (one that stands
+    /// holding something, at `stood`) has moved, another place of the plan is filled or emptied, or a member has joined;
+    /// never for the time that has passed, so nobody lifts the part again for a way that is as closed as it was.
+    pub(crate) fn skip_no_way(
+        &mut self,
+        tree: &Tree,
+        (plan, slot): (Id, u64),
+        reason: Stated,
+        joins: std::collections::BTreeSet<Id>,
+        stood: Option<Vec3>,
+    ) -> Refusal {
+        let (thing, stood) = match reason.tested {
+            Some(Tested::AtRest { thing, .. }) => (thing.map(|t| (t, rested(tree, t))), None),
+            Some(Tested::Body(body)) => (None, stood.map(|at| (body, at))),
+            None => (None, None),
+        };
+        let until = match (thing, stood) {
+            (Some((t, _)), _) => format!("{} is moved, another", show(t)),
+            (None, Some((body, _))) => format!("{} has moved, another", show(body)),
+            (None, None) => "another".to_owned(),
+        };
+        let refusal = Refusal {
+            name: reason.refusal.name,
+            detail: format!(
+                "place {slot} is passed over until {until} place is filled or emptied, or a member joins: {}",
+                reason.refusal.detail
+            ),
+        };
+        let said = Stated {
+            refusal: refusal.clone(),
+            tested: reason.tested,
+        };
+        let skipped = Skipped {
+            said,
+            thing,
+            joins,
+            stood,
+            again: None,
+            filled: Some(filled(tree, plan)),
+        };
+        self.skipped.insert((plan, slot), skipped);
+        refusal
+    }
+
     /// What the build says of place `slot` of `plan` while it is passed over.
     pub(crate) fn skipped(&self, plan: Id, slot: u64) -> Option<&Stated> {
         self.skipped.get(&(plan, slot)).map(|s| &s.said)
@@ -5724,13 +5780,16 @@ impl Assembly {
             }
             let moved = s.thing.is_some_and(|(t, was)| rested(tree, t) != was)
                 || s.stood.is_some_and(|(body, was)| moved_off(was, body_at(body)));
+            let refilled = s.filled.is_some_and(|was| filled(tree, plan) != was);
             let joined = !joins.is_subset(&s.joins);
             let due = s.again.is_some_and(|at| now >= at);
-            if moved || joined || due {
+            if moved || refilled || joined || due {
                 eprintln!(
                     "worldd: member.place-tried-again: place {slot} of {} is passed over no more: {}",
                     show(*p),
-                    if moved {
+                    if refilled {
+                        "another place was filled or emptied"
+                    } else if moved {
                         "what was in its way is not where it was"
                     } else if joined {
                         "a member has joined"
@@ -5739,7 +5798,7 @@ impl Assembly {
                     }
                 );
             }
-            !moved && !joined && !due
+            !moved && !refilled && !joined && !due
         });
     }
 
@@ -6237,6 +6296,37 @@ mod tests {
             0,
         );
         assert!(w.asm.skipped(plan, slot).is_none(), "it has walked off");
+    }
+
+    /// #6034: a place its crew had no way to with its part is tried again once another place of its plan is filled, and
+    /// not for the time that has passed.
+    #[test]
+    fn a_place_with_no_way_to_it_waits_for_another_to_be_filled() {
+        let at = Vec3::new(8_000_000, 0, 3_000_000);
+        let mut w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
+        let (plan, slot) = (w.ground, 7);
+        let a = w.bodies[0];
+        let reason = Stated {
+            refusal: refusal("carry-load-blocked", "no way"),
+            tested: Some(Tested::AtRest {
+                thing: None,
+                loose: false,
+            }),
+        };
+        let joins = std::collections::BTreeSet::from([a]);
+        let said = w
+            .asm
+            .skip_no_way(&w.tree, (plan, slot), reason, joins.clone(), None);
+        let until =
+            "passed over until another place is filled or emptied, or a member joins: no way";
+        assert!(said.detail.ends_with(until), "{said:?}");
+        w.asm
+            .retry_skipped(&w.tree, plan, &joins, &|_| None, 60 * TRIED_AGAIN_AFTER);
+        assert!(w.asm.skipped(plan, slot).is_some());
+        let was = w.asm.skipped.get_mut(&(plan, slot)).unwrap();
+        was.filled = was.filled.map(|n| n + 1);
+        w.asm.retry_skipped(&w.tree, plan, &joins, &|_| None, 0);
+        assert!(w.asm.skipped(plan, slot).is_none());
     }
 
     /// #8717: a place passed over for one of the build's own members, whose move is not waited for, names that member
