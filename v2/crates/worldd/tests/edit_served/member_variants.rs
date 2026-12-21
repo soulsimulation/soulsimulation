@@ -191,7 +191,7 @@ fn variant_8_a_stranger_stands_beside_a_lifted_parts_way() {
 }
 
 #[test]
-#[ignore = "gap: #9185"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_7_a_bystander_stands_where_a_carrier_must() {
     let bystander = true;
     run("bystander", "v7", Variant { bystander, ..PLAIN });

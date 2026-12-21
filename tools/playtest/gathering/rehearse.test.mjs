@@ -208,8 +208,8 @@ test('3 m between two parts is a jump, a walk is none, and after a whole copy th
 });
 
 test('the scenario is one intention, five scripted Souls and no new construction', () => {
-  assert.equal(CAST.length, 5);
-  assert.deepEqual(CAST.map((c) => c.role), ['host', 'helper who agrees', 'helper who declines', 'guest', 'late guest']);
+  assert.equal(CAST.length, 6);
+  assert.deepEqual(CAST.map((c) => c.role), ['host', 'helper who agrees', 'helper who declines', 'guest', 'late guest', 'guest who says no']);
   assert(INTENTION.length > 40 && !/\n/.test(INTENTION));
   assert.equal(STAGE.template, 'worlds/templates/eden-district.json');
   assert.deepEqual(STAGE.add.map((op) => op.def), ['core/card_table@1'], 'the setup stores one card table and builds nothing');
