@@ -792,7 +792,12 @@ fn check_handoff(
                     // The raise begins while its frame is still held above the ground: nobody climbs beside it.
                     if members.iter().any(|m| m.body == id) {
                         let stood = poses.get(&id).map_or(pose.position.y, |p: &Vec3| p.y);
-                        assert_eq!(pose.position.y, stood, "{} leaves the ground", show(id));
+                        assert_eq!(
+                            pose.position.y,
+                            stood,
+                            "{} leaves the ground",
+                            replica::world_model::show(id)
+                        );
                     }
                     poses.insert(id, pose.position);
                 }
