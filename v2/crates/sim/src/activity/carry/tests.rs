@@ -3211,9 +3211,15 @@ mod held_outline {
             let touching = quad.map(|v| [v[0] + local_shift.x, v[1] + local_shift.z]);
             let fixed = Fixed::with_heights(vec![touching], vec![band]);
             assert!(node_way(&fixed, &skew, 0, (p, crew), (p, crew)).is_ok());
-            let inward = world.rotate(Vec3::new(1, 0, 0)).unwrap();
-            let overlapping = touching.map(|v| [v[0] - inward.x, v[1] - inward.z]);
-            let fixed = Fixed::with_heights(vec![overlapping], vec![band]);
+            // #8550: as far in as a rounded corner may be, it still touches; a micrometre more, it does not.
+            let inward = |by| {
+                let v = world.rotate(Vec3::new(by, 0, 0)).unwrap();
+                let quad = touching.map(|c| [c[0] - v.x, c[1] - v.z]);
+                Fixed::with_heights(vec![quad], vec![band])
+            };
+            let fixed = inward(super::super::TOUCHES);
+            assert!(node_way(&fixed, &skew, 0, (p, crew), (p, crew)).is_ok());
+            let fixed = inward(super::super::TOUCHES + 1);
             assert_eq!(
                 node_way(&fixed, &skew, 0, (p, crew), (p, crew))
                     .unwrap_err()
@@ -3234,6 +3240,69 @@ mod held_outline {
             let fixed = Fixed::with_heights(vec![quad], vec![[band[1], band[1] + 100_000]]);
             assert!(node_way(&fixed, &skew, 0, (p, crew), (p, crew)).is_ok());
             assert!(!node_bears(&fixed, &skew, 0, (p, crew)).unwrap());
+        }
+    }
+
+    /// #8550: only what is within a rounded corner of another touches it: a corner 20 µm in both ways meets, and one
+    /// deep in along one side and 20 µm along the other does too.
+    #[test]
+    fn past_a_rounded_corner_two_outlines_meet() {
+        let square = |x: i64, z: i64| {
+            [(1, 1), (1, -1), (-1, -1), (-1, 1)].map(|(a, b)| [x + a * 38_000, z + b * 38_000])
+        };
+        let at = |x, z| super::super::overlap(&square(0, 0), &square(x, z));
+        assert!(!at(76_000, 0) && !at(75_990, 0) && !at(75_990, 75_990));
+        assert!(at(75_980, 0) && at(0, 75_980) && at(75_980, 75_980));
+        // On edge between two others: an eighth of a turn, the same depth.
+        let diamond = [[38_000, 0], [0, -38_000], [-38_000, 0], [0, 38_000]];
+        let near = |by: i64| diamond.map(|c| [c[0] + 76_000 - by, c[1]]);
+        assert!(
+            !super::super::overlap(&square(0, 0), &near(10))
+                && super::super::overlap(&square(0, 0), &near(20))
+        );
+    }
+
+    /// #8550: a part as long as the room between two others goes straight in, whichever way the ground they stand on
+    /// is turned: its corners and theirs are rounded, and that is no meeting. A tenth of a millimetre too long, it does
+    /// not go in at any turn.
+    #[test]
+    fn a_part_that_fits_exactly_goes_straight_in_at_every_turn() {
+        let load = Load {
+            half: Vec3::new(1_410_000, 51_000, 25_500),
+            half_length: 1_410_000,
+            half_width: 51_000,
+            above: 0,
+            ..load()
+        };
+        let load = Load {
+            turn: Quat::IDENTITY,
+            ..load
+        };
+        for turn in 0..720 {
+            let q = Quat::from_yaw_mdeg(turn * 500).unwrap();
+            let at = |x, z| {
+                let v = q.rotate(Vec3::new(x, 0, z)).unwrap();
+                Vec3::new(65_000_000 + v.x, 551_000, v.z - 24_000_000)
+            };
+            // Two square posts of 76 mm, `room` apart, face to face.
+            let posts = |room: i64| {
+                let post = |side: i64| {
+                    [(0, 1), (0, -1), (1, -1), (1, 1)].map(|(out, z)| {
+                        let p = at(side * (room / 2 + out * 76_000), z * 38_000 - 572_000);
+                        [p.x, p.z]
+                    })
+                };
+                Fixed::with_heights(vec![post(1), post(-1)], vec![[0, 2_000_000]; 2])
+            };
+            let (from, to) = ((at(0, -2_533_000), q), (at(0, -572_000), q));
+            assert!(
+                node_way(&posts(2_820_000), &load, 0, from, to).is_ok(),
+                "{turn}"
+            );
+            assert!(
+                node_way(&posts(2_819_900), &load, 0, from, to).is_err(),
+                "{turn}"
+            );
         }
     }
 

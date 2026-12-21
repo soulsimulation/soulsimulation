@@ -95,6 +95,7 @@
 //! set-down; walking on after a restart; the gathering walk to the ends (the carriers start at their places); a crew
 //! carried from one floor onto another (through a doorway, up a stair).
 
+pub mod clear;
 pub mod grips;
 pub mod raise;
 #[cfg(test)]
@@ -692,6 +693,14 @@ impl Load {
         let m = lay.1.rotate(self.middle).map_err(pose_refusal)?;
         let q = lay.1.then(inverse(self.turn)?).map_err(pose_refusal)?;
         Ok((Vec3::new(lay.0.x + m.x, lay.0.y + m.y, lay.0.z + m.z), q))
+    }
+
+    /// The load held in the carry's slot turned as it lies (`lay`) while the carry's node is turned to its carriers'
+    /// line (`line`), as a take holds one (#8486): so its carriers keep their places along that line, whatever the angle
+    /// between it and the load.
+    pub fn held_as_it_lies(&self, lay: Quat, line: Quat) -> R<Load> {
+        let turn = inverse(line)?.then(lay).map_err(pose_refusal)?;
+        Ok(Load { turn, ..*self })
     }
 
     /// The load an entry states, read once at a world's start (#7136): `None` for an entry that states none ([`states_load`]),
@@ -1524,7 +1533,13 @@ fn inside_by(points: &[Xz], margin: i64) -> bool {
     })
 }
 
-/// Whether two convex outlines overlap (separating axes on every edge of both); touching is not overlapping.
+/// How far one outline may be into another and still only touch it, µm (#8550): a corner is rounded to a micrometre
+/// each time it is turned, so two faces that meet exactly are a few micrometres apart or into each other wherever
+/// they do not lie along the ground's axes.
+pub const TOUCHES: i64 = 10;
+
+/// Whether two convex outlines overlap (separating axes on every edge of both); touching ([`TOUCHES`]) is not
+/// overlapping.
 pub fn overlap(a: &Quad, b: &Quad) -> bool {
     for q in [a, b] {
         for i in 0..4 {
@@ -1537,7 +1552,10 @@ pub fn overlap(a: &Quad, b: &Quad) -> bool {
                 })
             };
             let ((a0, a1), (b0, b1)) = (proj(a), proj(b));
-            if a1 <= b0 || b1 <= a0 {
+            // How far into each other along this axis, by its length: both sides squared, so no root is taken.
+            let into = (a1 - b0).min(b1 - a0).max(0);
+            let touches = i128::from(TOUCHES).pow(2) * (axis[0] * axis[0] + axis[1] * axis[1]);
+            if into * into <= touches {
                 return false;
             }
         }
@@ -3312,6 +3330,12 @@ impl Carry {
     /// carriers' line. A take's node is not, however far off that line its part lay.
     pub fn held_across(&self) -> bool {
         self.across
+    }
+
+    /// Its load, just lifted `kept` ([`Carry::lift_as`]), is held beside its carriers' line and not across it (#8486):
+    /// off their middle and along their line, as a take's is.
+    pub fn held_beside(&mut self) {
+        self.across = false;
     }
 
     /// [`Carry::lift`] with the choice of where the node goes stated (#8446): `kept` false brings it to its carriers'

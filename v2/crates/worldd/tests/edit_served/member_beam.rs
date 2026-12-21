@@ -50,6 +50,18 @@ fn supported_for(
     right: bool,
     before_frames: impl FnOnce(&mut Yard),
 ) -> (Yard, Id, Id, u64) {
+    supported_sized(tag, shade, floating, right, None, before_frames)
+}
+
+/// [`supported_for`], the world given `bodies` as its catalogue of body presets when named (#8486).
+fn supported_sized(
+    tag: &str,
+    shade: bool,
+    floating: bool,
+    right: bool,
+    bodies: Option<&str>,
+    before_frames: impl FnOnce(&mut Yard),
+) -> (Yard, Id, Id, u64) {
     let d = scratch(tag);
     let (facts, slots) = if shade {
         super::super::shade::shade_world(&d, true)
@@ -102,6 +114,9 @@ fn supported_for(
         ((x - 4_000) / 1000, (z - 5_000) / 1000),
         Some(&entries),
     );
+    if let Some(bodies) = bodies {
+        std::fs::write(w.dir.join("bodies.json"), bodies).unwrap();
+    }
     if floating {
         let hash = "31".repeat(32);
         let bodies = format!(
@@ -300,6 +315,43 @@ fn direct_fit(y: &mut Yard, child: Id, site: Id, stock: Id, slot: u64) {
     y.walk(&[(0, (-3_000, 850))], "approach the seat");
     let put = BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slot))]);
     y.hands[0].send("part:put", child, put);
+}
+/// #8550: a crew too far off is told where its part would be admitted from. It walks there by that place alone and puts
+/// its part again: the beam, which fits exactly between its two ends' supports, goes in from there.
+#[test]
+fn a_put_from_the_place_the_world_names_is_admitted() {
+    let (mut y, _, child, site, stock, slot) = one_part("ms-named", false);
+    y.ok(0, "part:take", child, Yard::part(stock), "stock taken");
+    y.walk(&[(0, (-5_450, 850))], "too far off to put it");
+    let put = BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slot))]);
+    let far = y.act(0, "part:put", child, put.clone(), "put from too far off");
+    assert_eq!(far.reason, "part.out-of-reach", "{far:?}");
+    let named: Vec<i64> = far
+        .detail
+        .split(worldd::assembly::ADMITTED_AT)
+        .nth(1)
+        .unwrap_or_else(|| panic!("the refusal names the place: {}", far.detail))
+        .split(|c: char| !(c.is_ascii_digit() || c == '-'))
+        .filter(|w| !w.is_empty())
+        .take(2)
+        .map(|w| w.parse().unwrap())
+        .collect();
+    // The one who leads goes as far as the part has to; the other walks with it.
+    let node = where_is(&y.w, child).2;
+    let feet = body_at(&y.w, body_of(&y.w, y.w.souls[0]));
+    let to = [
+        (feet.x - node.x) / 1000 + named[0] - y.x,
+        (feet.z - node.z) / 1000 + named[1] - y.z,
+    ];
+    y.walk(&[(0, (to[0], to[1]))], "to the named place");
+    let got = y.act(0, "part:put", child, put, "put from the named place");
+    eprintln!("named {named:?}, held at {node:?}, the second put {got:?}");
+    assert_eq!(got.kind, 1, "{got:?}");
+    let copy = served_copy(&y.w).0;
+    assert_eq!(
+        worldd::assembly::in_slot(copy.tree(), site, slot),
+        Some(stock)
+    );
 }
 #[test]
 fn direct_child_leave_waits_for_the_fitting_commit() {
@@ -1560,3 +1612,6 @@ fn holding_stance_blocked_fit_refuses_until_spare_releases() {
     assert_eq!(where_is(&y.w, stock).1, Some(slot));
     assert_eq!(y.joined(stock), frames(&y));
 }
+
+#[path = "clear_of_carriers.rs"]
+mod clear_of_carriers;

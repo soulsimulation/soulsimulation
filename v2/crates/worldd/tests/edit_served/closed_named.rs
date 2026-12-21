@@ -139,13 +139,28 @@ async fn i9226_a_member_that_hides_is_named_in_no_other_souls_copy_refusal_or_ev
     // Named by the asker itself, the hidden one is answered as an id that never was, each said back as given: other
     // words for it would tell that it is there.
     let never = Id::new(body.scope(), 9_999_999).unwrap();
-    let asked = [body, never].map(|t| {
-        let got = by.act("eden:open", t, BTreeMap::new());
-        let id = replica::world_model::show(t);
-        assert!(got.detail.contains(&id), "said back as given: {got:?}");
-        (got.reason, got.detail.replace(&id, "it"))
-    });
-    assert_eq!(asked[0], asked[1], "hidden, and never was");
+    // So by a form's act, by an engine's act and by a set-down next to it: each is asked by a rule of its own.
+    let by_it = |t: Id| {
+        BTreeMap::from([
+            (1, Value::Text(Name::new("place:next_to").unwrap())),
+            (2, t.to_value()),
+        ])
+    };
+    for verb in ["eden:open", "activity:join", "hands:set-down"] {
+        let asked = [body, never].map(|t| {
+            let (on, args) = match verb {
+                "eden:open" => (t, BTreeMap::new()),
+                "activity:join" => (t, role("eden:one")),
+                _ => (wardrobe, by_it(t)),
+            };
+            let got = by.act(verb, on, args);
+            let id = replica::world_model::show(t);
+            assert_eq!(got.reason, "thing-missing", "{verb}: {got:?}");
+            assert!(got.detail.contains(&id), "said back as given: {got:?}");
+            (got.reason, got.detail.replace(&id, "it"))
+        });
+        assert_eq!(asked[0], asked[1], "{verb}: hidden, and never was");
+    }
     // A guess sent along with a request tells nothing: who holds the place is not said to one who lists its body too.
     let mut guess = role("eden:one");
     guess.insert(99, Value::Array(vec![body.to_value(), never.to_value()]));

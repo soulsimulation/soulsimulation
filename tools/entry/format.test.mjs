@@ -358,7 +358,7 @@ test('souls#7921: a role may say its `turn`, a field and its value or an enum fi
 test('souls#7922: a role may say which of the kind\'s other roles it `leads`; anything else is refused by name', () => {
   const floor = load('content/kinds/together/dance_floor.json'), band = load('content/kinds/music/band.json'), lecture = load('content/kinds/hall/lecture.json');
   assert.deepEqual(floor.roles.dj.leads, ['dancer']);
-  assert.deepEqual(band.roles.leader.leads, ['player', 'listener']);
+  assert.deepEqual(band.roles.leader.leads, ['player', 'seated_player', 'listener']);
   assert.deepEqual(lecture.roles.speaker.leads, ['listener']);
   for (const e of [floor, band, lecture]) assert.deepEqual(F.validateEntry(e), [], e.kind);
 

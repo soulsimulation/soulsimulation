@@ -37,6 +37,13 @@ Leave is always accepted. Joined construction may keep departure pending until t
 release a member merely at animation end while support still depends on that member. A stalled operation needs
 explicit tested safe recovery or abort. Reuse pending leave, lowering, movement ownership and receipts; preserve
 already stronger behavior. Ordinary carry and unrelated activities and commands keep their existing semantics.
+A Soul that leaves a joined build's crew steps clear of the part it carried, of the build's places and of its loose
+parts as the last move its join causes (#9201); the answer to its leave says where to and how far, the leave never
+waits for the step, and any order of its own ends it. A crew whose
+leader cannot walk its lifted part on says so on the build within 10 s, and after 30 s the world sets the part down
+and passes its place over. A walk held up is asked again from where the crew stands; when that is the same walk, held up by what
+does not leave by itself (a seated part, another floor, one of the crew), it is given up; held up by a body that is not of the crew, the crew holds up to 10 s and walks on
+once that body has gone by.
 The exact policy boundary, affected files and estimate must amend the task before implementation; this contract
 prescribes no new policy field or API.
 
@@ -60,6 +67,19 @@ and the joint crew and load step in #7886 cover specific failures from #5851 and
 request service during overdue ticks (#6018) and verify support on the actual controller steps
 even when a step crosses an authored vertex (#5858). See `check_track_support` in
 [turning.rs](../../v2/crates/worldd/src/engine/turning.rs). Endpoint checks alone are insufficient.
+
+Looking for another place to set a part in from is bounded for the whole world (#9186). A put that goes in, or is refused
+without that search, is answered in the tick it is asked in, however many crews put. A search tries a fixed number of
+places in a tick and goes on at the next, one crew's in a tick, each crew once a round, so its answer may come some ticks
+later than its asking. A Soul's own put whose deadline passes meanwhile is told that the world is still looking; the same
+put sent again goes on with that search. A build's crew that was refused after a search is asked again once a second while
+it stands where it was, and the search itself is made again only when its place, the ground, the boxes about the place or
+its carriers changed. A restart begins the search again and ends at the same answer.
+
+Where no place has a straight way from where the crew stands, and the part cannot be fed in from either end, the crew of a
+build comes round (#9202): the same search goes over the places once more and takes the first whose last metre is clear,
+straight on toward the part's place. The crew is sent to where that metre begins, by its ordinary walk, and from there the
+place has a straight way like any other. A Soul's own put is still told only of a place with a straight way to it.
 
 ## Restart and recovery
 

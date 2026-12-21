@@ -2130,20 +2130,35 @@ fn lift_with_the_load_shut_away_at(
     Id,
     bool,
 ) {
-    let (lifted, shut, on, carry, free, _) = lift_shut_away_and_take(after, None);
+    let (lifted, shut, on, carry, free, _) = lift_shut_away_and_fill((after, false), Fill::Nothing);
     (lifted, shut, on, carry, free)
 }
 
-/// The tick the first walker's take of the vessel ended at, and its answer ([`lift_shut_away_and_take`]).
+/// The tick the act that fills the first walker's hand ended at, and its answer ([`lift_shut_away_and_fill`]).
 type Took = Option<(i64, Result<(), (String, String)>)>;
 
-/// [`lift_with_the_load_shut_away_at`], with the first walker, a carrier of the crew, asking to take the vessel at tick
-/// `take`, from tick 13 (after the crew's start): its plank takes both its hands, so once the vessel is in one of them
-/// the lift is refused `hands-full` (#8800).
+/// What puts a thing in the first walker's hand in [`lift_shut_away_and_fill`]: its plank takes both, so the lift is
+/// then refused `hands-full` (#8800).
+#[derive(Clone, Copy, Debug)]
+enum Fill {
+    Nothing,
+    /// It asks to take the vessel at this tick, from 13 (after the crew's start).
+    Take(i64),
+    /// It accepts a tag that a fourth walker beside it passes, right after the lift is asked, in the same tick: written
+    /// after the lift's check, and a tick before the lift is.
+    Pass,
+    /// Nothing; and in place of the lift the second walker proposes at a tray on the ground, which is what is shut away.
+    /// (A plank is solid: its move is written after its tick's other entries. A tray's is written with them.)
+    Propose,
+}
+
+/// [`lift_with_the_load_shut_away_at`], with the first walker, a carrier of the crew, filling a hand as `fill` says.
+/// The shutting away is asked `after` ticks after the lift; `first`, it is asked before the lift where both come in one
+/// tick, and `after` may be negative (to tick 13).
 #[allow(clippy::type_complexity)]
-fn lift_shut_away_and_take(
-    after: i64,
-    take: Option<i64>,
+fn lift_shut_away_and_fill(
+    (after, first): (i64, bool),
+    fill: Fill,
 ) -> (
     Option<(i64, Result<(), (String, String)>)>,
     Option<(i64, Result<(), (String, String)>)>,
@@ -2152,12 +2167,22 @@ fn lift_shut_away_and_take(
     bool,
     Took,
 ) {
-    let locker = id(150);
+    let (locker, giver, gift) = (id(150), id(181), id(191));
+    let beside = Vec3::new(at1().x + 700_000, 0, at1().z + 400_000);
     // 1.8 m south of the plank's middle: within the reach its shutting away is judged by, clear of its carriers.
     let third = Vec3::new(at2().x + 1_350_000, 0, at2().z - 1_800_000);
+    let by = Vec3::new(at2().x + 700_000, 0, at2().z - 1_300_000);
+    let aimed = if matches!(fill, Fill::Propose) {
+        id(192)
+    } else {
+        plank()
+    };
     let mut changes = built();
     changes.extend([
         create(w3(), WALKER, ground(), third),
+        create(giver, WALKER, ground(), beside),
+        inside(gift, TAG, giver, 1),
+        create(id(192), TRAY, ground(), by),
         create(
             locker,
             LOCKER,
@@ -2196,7 +2221,10 @@ fn lift_shut_away_and_take(
         }
     }
     let mut rules = tree_rules();
-    rules.souls.insert(w3());
+    rules.souls.extend([w3(), giver]);
+    // The tray takes an activity's node, as a place does.
+    let kind = rules.kinds.get_mut(&fullname(TRAY)).expect("the tray");
+    kind.children.insert(PAIR.to_owned());
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
@@ -2208,14 +2236,25 @@ fn lift_shut_away_and_take(
             };
             town.surfaces[&ground].place(who, frame, p, Quat::IDENTITY)
         };
-        let placed = [on(w1(), at1())?, on(w2(), at2())?, on(w3(), third)?];
+        let placed = [
+            on(w1(), at1())?,
+            on(w2(), at2())?,
+            on(w3(), third)?,
+            on(giver, beside)?,
+        ];
         let mut b = Bodies::new(town, 50_000)?;
         for p in placed {
             b.add_body(humanoid(), p)?;
         }
         Ok(b)
     }));
-    cfg.engine = Some((rules, vec![activity(CARRY, ["test:front", "test:back"])]));
+    cfg.engine = Some((
+        rules,
+        vec![
+            activity(CARRY, ["test:front", "test:back"]),
+            activity(PAIR, ["test:first", "test:second"]),
+        ],
+    ));
     let store = Mem::with(Vec::new());
     let world = answers::start(
         made.frozen(),
@@ -2278,27 +2317,54 @@ fn lift_shut_away_and_take(
         ended(j).expect("answered").0.expect("joined");
     }
     let started = send(&mut w, 13, w1(), "activity:start", carry, BTreeMap::new());
-    let taking = take.map(|t| send(&mut w, t, w1(), "test:take", vessel(), none()));
-    let mut took = None;
+    let shut_away = |w: &mut Laid| send(w, 21 + after, w3(), "test:shut_away", aimed, none());
+    let mut shut = first.then(|| shut_away(&mut w));
+    let mut filling = match fill {
+        Fill::Take(t) => Some(send(&mut w, t, w1(), "test:take", vessel(), none())),
+        _ => None,
+    };
+    let offer = p(&[
+        (1, Value::Text(name(&fullname(PAIR)))),
+        (2, Value::Text(name("test:first"))),
+        (3, Value::Array(vec![w1().to_value()])),
+        (4, gift.to_value()),
+    ]);
+    let offer = matches!(fill, Fill::Pass)
+        .then(|| send(&mut w, 13, giver, "activity:offer", ground(), offer));
+    let (mut took, mut shut_at) = (None, None);
     for tick in 13..=20 {
         run_to(&mut w, tick);
-        if took.is_none()
-            && let Some((a, words)) = taking.as_ref().and_then(&ended)
-        {
-            took = Some((tick, a.map(|_| ()).map_err(|e| (e, words))));
+        for (rx, at) in [(&filling, &mut took), (&shut, &mut shut_at)] {
+            if at.is_none()
+                && let Some((a, words)) = rx.as_ref().and_then(&ended)
+            {
+                *at = Some((tick, a.map(|_| ()).map_err(|e| (e, words))));
+            }
         }
     }
     ended(&started).expect("answered").0.expect("started");
     let load = p(&[(1, plank().to_value())]);
-    let lift = send(&mut w, 21, w1(), "carry:lift", carry, load);
-    let shut = send(&mut w, 21 + after, w3(), "test:shut_away", plank(), none());
-    let (mut lifted, mut shut_at) = (None, None);
+    let lift = if matches!(fill, Fill::Propose) {
+        let kind = p(&[(1, Value::Text(name(&fullname(PAIR))))]);
+        send(&mut w, 21, w2(), "activity:propose", aimed, kind)
+    } else {
+        send(&mut w, 21, w1(), "carry:lift", carry, load)
+    };
+    if let Some(offer) = offer {
+        let made = ended(&offer).expect("answered").0.expect("offered");
+        let offer = offered(&w.run, &made);
+        filling = Some(send(&mut w, 21, w1(), "activity:accept", offer, none()));
+    }
+    if shut.is_none() {
+        shut = Some(shut_away(&mut w));
+    }
+    let mut lifted = None;
     for tick in 21..=140 {
         run_to(&mut w, tick);
         for (rx, at) in [
             (Some(&lift), &mut lifted),
-            (Some(&shut), &mut shut_at),
-            (taking.as_ref(), &mut took),
+            (shut.as_ref(), &mut shut_at),
+            (filling.as_ref(), &mut took),
         ] {
             if at.is_none()
                 && let Some((a, words)) = rx.and_then(&ended)
@@ -2307,7 +2373,7 @@ fn lift_shut_away_and_take(
             }
         }
     }
-    let on = parent(&w.now(), plank()).0;
+    let on = parent(&w.now(), aimed).0;
     let leaves = [
         send(&mut w, 141, w1(), "activity:leave", carry, BTreeMap::new()),
         send(&mut w, 141, w2(), "activity:leave", carry, BTreeMap::new()),
@@ -2316,7 +2382,7 @@ fn lift_shut_away_and_take(
     let left: Vec<_> = leaves.iter().map(ended).collect();
     println!(
         "#8920 B shut away {after} ticks after the lift was asked: lift {lifted:?}; shut {shut_at:?}; the plank on \
-         {on:?}; leaves {left:?}; take from {take:?}: {took:?}"
+         {on:?}; leaves {left:?}; {fill:?}: {took:?}"
     );
     let free = left.iter().all(|l| matches!(l, Some((Ok(_), _))));
     w.run.stop();
@@ -2625,57 +2691,92 @@ fn i8991_an_offer_with_no_node_is_hidden_where_it_was_made() {
 }
 
 /// #8991 (from the read of #8969): the prepared lift's hiding check is asked last, so no later check's words are said
-/// of a load out of sight. The first walker, a carrier of the crew, asks to take the vessel just before the crew's lift
-/// is asked: the take is written while the lift's part is prepared, so with nothing else the lift is refused
-/// `hands-full` where it is written (#8800). With the plank also shut away in that window, the lift ends as a thing
-/// not in the world, in the intake's words, never `hands-full`. With the hiding check back before the hands check (as
-/// before #8969) those runs were answered `hands-full`, words about a load the Soul cannot see.
+/// of a load out of sight. The first walker, a carrier of the crew, accepts a tag passed to it just after the crew's
+/// lift is asked, in the same tick: the tag is written while the lift's part is prepared, so with nothing else the lift
+/// is refused `hands-full` where it is written (#8800). With the plank also shut away in that window, the lift ends as a
+/// thing not in the world, in the intake's words, never `hands-full`. With the hiding check back before the hands check
+/// (as before #8969) those runs were answered `hands-full`, words about a load the Soul cannot see.
+///
+/// (Until #9223 a take written in the lift's own tick filled the hand: the lift's check now sees that one.)
 #[test]
 fn i8991_a_prepared_lift_with_full_hands_and_a_hidden_load_answers_the_hidden_load() {
-    // The tick the take is asked at, so that it is written after the lift's intake and before its write: with no
-    // shutting away in time, the lift is refused `hands-full` at the tick the lift alone is written.
     let (alone, ..) = lift_with_the_load_shut_away_at(300);
     let (written, answer) = alone.expect("the lift is answered");
     answer.expect("lifted");
-    let take = (13..=21)
-        .find(|&t| {
-            let (lifted, .., took) = lift_shut_away_and_take(300, Some(t));
-            println!("#8991 take at {t}: lift {lifted:?}, take {took:?}");
-            matches!(lifted, Some((at, Err((ref n, _)))) if n == "hands-full" && at == written)
-                && matches!(took, Some((_, Ok(()))))
-        })
-        .expect("a take written while the lift is prepared");
+    let (lifted, .., took) = lift_shut_away_and_fill((300, false), Fill::Pass);
+    let (lift_at, lift) = lifted.expect("the lift is answered");
+    assert_eq!(lift.err().map(|e| e.0).as_deref(), Some("hands-full"));
+    assert_eq!(
+        lift_at, written,
+        "refused where it is written, not when asked"
+    );
+    assert_eq!(took.expect("answered").1, Ok(()), "the tag is in its hand");
     let mut both = 0;
     for after in 0..=(written - 21) {
-        let (lifted, shut, on, _, _, took) = lift_shut_away_and_take(after, Some(take));
+        let (lifted, shut, on, _, _, took) = lift_shut_away_and_fill((after, false), Fill::Pass);
         let (lift_at, lift) = lifted.expect("the lift is answered");
         let (shut_at, shut) = shut.expect("the shutting away is answered");
-        let (took_at, took) = took.expect("the take is answered");
+        let (took_at, took) = took.expect("the accept is answered");
         if shut.is_ok() && shut_at <= lift_at {
             assert_eq!(
                 lift.err(),
                 Some(gone(plank())),
-                "shut away at tick {shut_at}, the take answered {took:?} at {took_at}, the lift at {lift_at}"
+                "shut away at tick {shut_at}, the tag's {took:?} at {took_at}, the lift at {lift_at}"
             );
             assert_eq!(
                 on,
                 Some(id(150)),
                 "after {after}: the plank stays shut away"
             );
-            // The take lands in the same tick in every run (the probe found the lift refused `hands-full` there);
-            // its answer comes a few ticks later.
-            if took.is_ok() {
-                both += 1;
-            }
+            both += usize::from(took.is_ok());
         }
     }
-    println!(
-        "#8991 take at tick {take}, lift written at {written}: {both} runs with both in its window"
-    );
+    println!("#8991 lift written at {written}: {both} runs with both in its window");
     assert!(
         both >= 1,
-        "the take and the shutting away both landed before the lift in {both} runs"
+        "the tag and the shutting away both landed before the lift in {both} runs"
     );
+}
+
+/// #9223: the hiding rule and an engine's act read the same world, with what the act's own tick has written. A thing is
+/// shut away at each tick about the one an act aims at it in: a crew's lift of the plank, and a proposal at a tray. The act
+/// is done, or it ends as at a thing not in the world, or (with the vessel taken in that tick) the lift is refused
+/// `hands-full`. Once the thing is in the locker nothing is done at it and no other words are said of it. With the rule
+/// asked of the world before the tick, the proposal was accepted at the tray in the locker: it told that it is there.
+#[test]
+fn i9223_a_thing_shut_away_in_the_tick_an_act_aims_at_it_is_not_there() {
+    for (fill, thing) in [
+        (Fill::Nothing, plank()),
+        (Fill::Take(15), plank()),
+        (Fill::Propose, id(192)),
+    ] {
+        let (mut hidden, mut done) = (0, 0);
+        for after in -3..=2 {
+            let (acted, shut, on, ..) = lift_shut_away_and_fill((after, true), fill);
+            let (at, act) = acted.expect("the act is answered");
+            let (shut_at, shut) = shut.expect("the shutting away is answered");
+            let when = format!("{fill:?}, {after}: at {at}, shut away at {shut_at}: {shut:?}");
+            match act {
+                Ok(()) => {
+                    assert!(
+                        shut_at > at || shut.is_err(),
+                        "{when}: done at a hidden thing"
+                    );
+                    done += 1;
+                }
+                Err(e) if e == gone(thing) => {
+                    assert_eq!(on, Some(id(150)), "{when}");
+                    hidden += 1;
+                }
+                Err((why, words)) => {
+                    let full = matches!(fill, Fill::Take(_)) && why == "hands-full";
+                    assert!(full, "{when}: {why}: {words}");
+                }
+            }
+        }
+        println!("#9223 {fill:?}: {hidden} answered as not there, {done} done");
+        assert!(hidden >= 2, "{fill:?}: {hidden} at a thing shut away");
+    }
 }
 
 /// #8991 (from the read of #8969): a real carrier, a thing on a course (`replica::schedule::F_COURSE`) with a body seated
@@ -2690,12 +2791,13 @@ fn i8991_one_aboard_a_hidden_carrier_steers_it_and_one_not_aboard_is_told_it_is_
     use sim::courses::{Course, Shape, Station};
     let (locker, carrier) = (id(150), id(195));
     let locker_at = Vec3::new(at1().x - 2_000_000, 0, at1().z);
-    // Its course in the locker's frame: standing at its home, its boarding stop, for ten minutes, then a lap of a metre.
+    // Its course in the locker's frame: standing at its home, its boarding stop, for thirty days, then a lap of a metre.
+    // (A course is read at the world's time, which is the clock's: with ten minutes, a run could meet it on its lap.)
     let mut course = Course {
         stations: vec![
             Station {
                 at: Vec3::ZERO,
-                dwell: 600_000_000,
+                dwell: 30 * 86_400 * 1_000_000,
             },
             Station {
                 at: Vec3::new(1_000_000, 0, 0),

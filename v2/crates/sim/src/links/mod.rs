@@ -1284,7 +1284,7 @@ impl Building {
                         }
                         ([Some(a), Some(end(nodes[1], b, db))], None)
                     }
-                    // A ladder up to a standing place that is not there now (no beam braces it, or a deck lies over
+                    // A ladder up to a standing place that is not there now (nothing lies under it, or a deck lies over
                     // it: `scene::braced`) leads nowhere: it lands on nothing else (racks T6).
                     (Some(_), None)
                         if tree

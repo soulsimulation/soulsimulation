@@ -98,12 +98,15 @@ the floor at its top. A thing whose facts give their own `floors` or `stairs` ke
   origin when left out) at height `top_mm`. Like any floor it is cut back at each edge by a body's radius and a margin
   (341 mm for a standard body), so a place to stand needs about 0.9 m each way. Lying within a step of the ground it is ground cover; seated in a bay's slot it
   is a floor where it sits; carried it is no floor at all.
-- `"while_joined": true` makes it a standing place. It is ground only while a part joined to the thing, beside it in
-  the same parent (a beam beside a frame in its bay), sits at the floor's height in the thing's frame, within half that
-  part's own height (its walk boxes'; with none, exactly). It is also ground only while nothing else in that parent
-  lies over it within a standing body's height (1.8 m): another part's walk box, or another part's floor (a sheet's
-  top). A rack frame declares none (N14): a beam beside it is nothing to stand on, so its ladders lead onto the deck
-  built on it, or nowhere. A standing place is declared only 1.8 m or more
+- `"while_joined": true` makes it a standing place. It is ground only while a part seated beside the thing in the same
+  assembly (a slot of the same parent) lies under the place's middle, seen from above, with that part's top at the
+  place's height, within 10 mm. A part level with the place but on another side of the thing, or one whose top is higher
+  or lower, does not make it ground. Only the middle is asked: a body may still stand at the place's edge, past the
+  part, so declare a place over a narrow part no larger than the body needs. It is also ground only while nothing else
+  in that parent lies over it within a standing body's height (1.8 m): another part's walk box, or another part's floor
+  (a sheet's top). A rack frame declares none (N14,
+  [#9140](https://github.com/soulsimulation/soulsimulation/issues/9140)): between a bay's beams there is nothing under
+  the feet, so its ladders lead onto the deck built on it, or nowhere. A standing place is declared only 1.8 m or more
   above the ground or the thing's floor under it, so nobody walks under a floor they cannot fit beneath; a ladder may
   still reach a lower level (a step stood on from the ladder).
 - `stairs`: `[{"from_mm": [x, z], "to_mm": [x, z], "bottom_mm", "top_mm", "width_mm"}]`, a flight from its foot to its
@@ -225,6 +228,9 @@ whose `motion.how` is `two_souls` gives that crew a grip each, the outermost at 
 gate refuses one that does not (rule `crew`, #8802). Before the
 lift, a crew too small, a carrier more than 0.7 m from its grip, and (when the lift names where the front goes) a way
 too narrow for the load are refused by name (`carry-crew-too-small`, `carry-grip-out-of-reach`, `carry-load-blocked`).
+A load that lies is lifted through none of its own carriers (an overlap it has where it lies may stay, never grow): one they stand in
+the way of rises straight up from where it lies and is held there when every hand reaches it, else the lift is refused
+`part.through-holder` with where to stand.
 A straight way that clips is searched for one that turns the load (0.135 R2: through a door narrower than its length,
 carried in line, each move checked as a step is); no such way is `carry-load-blocked`, a search past its small budget
 (a door near the lift, a few milliseconds) `carry-unproven`. The sweep and the search run off the world's clock, so
@@ -326,7 +332,8 @@ standing reach above its feet. No carrier is exempt, at any step:
   it will rest on. The world first tries raising it straight up to the slot's height, then sliding it level to the
   slot, over the top of the near beam and onto both. An admitted feed keeps that complete plan. If either load sweep
   is blocked, it tries one first leg that also aligns the node's position and turn to the slot's lengthwise line at
-  its current longitudinal position, then slides level along that line. The first leg takes time even when it only
+  its current longitudinal position, then slides level along that line. If that is no way in either, it tries one
+  that brings the part square before the slot and slides it in sideways (a part that fits exactly between two others). The first leg takes time even when it only
   turns, and both hands of every carrier remain within reach while the carriers stand. A reach, support or
   carrier-walk refusal does not select another path. Both legs are checked against everything fixed on the ground at the part's own
   height before anyone moves (`part.way-blocked`, naming where and what; sliding on a top is not meeting it). The
@@ -748,6 +755,7 @@ deck is prepared, because it does not read the words. `node tools/entry/deck.mjs
 of sending and names what is wrong (`deck.picture-unknown`, `deck.count-differs`, `deck.too-many-slides`,
 `deck.too-long`, `deck.empty`, `deck.picture-twice`). The rule and the list are that one library file (its `deck` and its
 rows), and each world serves them to its clients after its entries (`souls-slides/1`, #9218).
+
 **A face that draws a live board** (#8654): `"shows": {"board": {...}}` draws, from what the thing publishes, who has
 the turn and how a game stands, so that someone watching can tell. The board has up to three parts and reads nothing
 else: `"turn": {"link": "<link>", "says": "<text key>"}` names the one holder of a link of `most` 1, or
@@ -1195,6 +1203,10 @@ other key is refused by name. A role has `need`, `most` (its link's most) and `p
   or `howto`, and has no case file. `{"in": "here", "within_mm"}` (no posture, no slots) is a member who stays where
   it is (a band's player at its instrument, #6484): its join is the link alone, which the world does from within
   `within_mm` of the thing, walking a body farther off there first (#7914), and its leave the unlink alone.
+  Such a role's `join` may carry `slots`, written as an activity's own are (#8139: a band's two standing players): the
+  join walks the member to a free one and stands it there, and it stays a member while it walks about within
+  `within_mm`; its leave is the unlink alone. A form that seats it elsewhere with a link of its own (a piano's `play`)
+  ends its membership, so a role for one who plays from a seat is a second one with no `slots` (`seated_player`).
 - Two forms, `join_<role>` (walk to a free own slot, or to a free seat in the place and sit; link; reparent) and
   `leave_<role>` (rise if seated; unlink; reparent into the place). Where two or more roles have places of the
   activity's own, a join's `place` lists its role's own as its choices (`of`, #7036): another role's place is refused
