@@ -817,7 +817,7 @@ impl Game {
     /// world's own log. It knows a body by its kind's name, and this world's walkers are of a test kind, so it is
     /// first told of each of `bodies` where it started, as a body; of the rest of the world it is told nothing, and
     /// needs nothing here.
-    pub(super) fn views(&self, bodies: &[Id]) -> Vec<Seen> {
+    pub(super) fn views(&self, bodies: &[Id], level: replica::views::Level) -> Vec<Seen> {
         use worldd::views::subscription::{Hub, Request, Scope as Held};
         let part_of = |effects: Vec<Value>| {
             let v = Value::Map(BTreeMap::from([
@@ -860,7 +860,7 @@ impl Game {
                 hub.subscribe_as(
                     Request {
                         scopes: vec![Held::Follow(*b)],
-                        level: replica::views::Level::Full,
+                        level,
                         budget: 100_000_000,
                     },
                     BTreeSet::from([*b]),
