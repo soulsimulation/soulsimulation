@@ -234,7 +234,8 @@ fn creator_slots(
 /// one in a doorway's clearance out of it ([`out_of_passage`]). By a doorway, one that finds no such place, or finds it
 /// in a passage or past the doorway from its slot, goes to clear ground round the slot on its own side ([`OwnSide`]);
 /// with none there, it is left as the first two gave it. Never to ground from which the step onto the slot crosses
-/// something solid but the thing's own (#8852), while there is other ground in reach; with none, it is left as before it,
+/// something solid but the thing's own (#8852), while there is other ground in reach, first with room for half a body
+/// beside the step, else by the step's own line ([`StepBoxes::board`]); with none, it is left as before it,
 /// so that a body that already sits there gets up as it did, and the place is not offered ([`ground_at`]). `boxes` keeps
 /// each building's boxes read for the next place. Whether it moved.
 pub fn stand_clear(
@@ -359,7 +360,8 @@ pub fn ground_looked(town: &mut Town, place: &PlaceAt, boxes: &mut Boxes) -> (Gr
         let reach = skills::form_runner::SIT_REACH + size.reach_more_mm() * 1000;
         // #8852: and the step from where the walk ends onto the place crosses nothing solid but its own thing, there or
         // from ground within reach that the sit would board it from: a stand point moved past a thin wall had ground
-        // within reach there, on the wall's far side. A walk carried onto another floor is judged as before.
+        // within reach there, on the wall's far side. A step with something close beside it but nothing across it will
+        // do. A walk carried onto another floor is judged as before.
         let mut stands = |(end, at): &(Vec3, Vec3)| match view.walk_end(
             place.floor,
             *end,
@@ -1468,7 +1470,7 @@ mod tests {
                 reaches_thing(at(900, 900), at(0, 0), (&own, &near), room)
             };
             assert!(from(&own), "its own legs");
-            assert!(!from(&[whole.clone()]), "another thing's post");
+            assert!(!from(std::slice::from_ref(&whole)), "another thing's post");
         }
 
         for (thick, room) in [(40, true), (200, true), (40, false), (200, false)] {

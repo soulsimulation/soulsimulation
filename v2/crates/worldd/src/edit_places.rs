@@ -293,7 +293,8 @@ fn read_where_they_rest(
 /// #8871: how many walk map lookups ([`crate::places::ground_looked`]) judging places may make in one tick, a place
 /// read again whole counting one for each of its places. A place without ground costs one for each body size the world
 /// has a walk map for, one with ground most often one. #8852: looking round a place whose step something stands across
-/// costs one more, and so does reading a building's boxes the first time since it changed. A lookup that finds no
+/// costs one more for each body size, and so does reading a building's boxes the first time since it changed, so the
+/// tick's last place may go past this by twice the sizes and one. A lookup that finds no
 /// ground is the dearest: 0.1 ms in a small test world, up to 0.25 ms in Eden 2026 (release build, a shared machine), so
 /// this keeps a tick's judging near 4 ms whatever it finds. What is left waits for the next tick, in the order it came ([`GroundDue`]).
 pub const GROUND_LOOKS: u32 = 16;
