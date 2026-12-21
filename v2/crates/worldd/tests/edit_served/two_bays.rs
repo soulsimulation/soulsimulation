@@ -919,9 +919,9 @@ fn shared_frame_holder_clears_first_low_beam() {
                 }
                 let p = m.pose.position;
                 let h = feet.expect("holder at the shared frame");
-                // deck_beam bounds are 51 by 2743 mm in plan.
+                // deck_beam bounds are 51 by 2820 mm in plan.
                 let dx = ((p.x - h.x).abs() - 25_500).max(0);
-                let dz = ((p.z - h.z).abs() - 1_371_500).max(0);
+                let dz = ((p.z - h.z).abs() - 1_410_000).max(0);
                 let gap = (dx * dx + dz * dz).isqrt();
                 assert!(gap >= radius, "Soul 2 only {gap} µm from the beam at {p:?}");
                 crossed |=

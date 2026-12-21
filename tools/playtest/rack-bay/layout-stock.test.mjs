@@ -15,7 +15,7 @@ const sites = [
 // The laid frame's whole-mm post boxes extend an extra half-mm on either side.
 const fixtures = [
   ['construction/rack_upright_12ft', [3658, 1220], [[1860, 0], [-1860, 0]]],
-  ['construction/deck_beam', [51, 2743], [[-450, 760], [450, -760]]],
+  ['construction/deck_beam', [51, 2820], [[-450, 760], [450, -760]]],
   ['construction/two_by_four', [1829, 38], [[1082, 0], [-1082, 0]]],
   ['construction/plywood_sheet', [1829, 1219], [[1264, 0], [-1264, 0]]],
   ['carpentry/timber_bent', [1800, 100], [[1250, 0], [-1250, 0]]],

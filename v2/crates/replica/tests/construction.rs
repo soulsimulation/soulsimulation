@@ -120,8 +120,8 @@ fn a1_the_four_kinds_load_with_their_connectors_and_slots() {
     assert_eq!(
         ends,
         vec![
-            ("end_l".into(), "beam_end".into(), [0, 51, -1372]),
-            ("end_r".into(), "beam_end".into(), [0, 51, 1372]),
+            ("end_l".into(), "beam_end".into(), [0, 51, -1410]),
+            ("end_r".into(), "beam_end".into(), [0, 51, 1410]),
         ]
     );
     assert!(

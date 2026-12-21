@@ -119,7 +119,7 @@ async fn creator_thin_beam_is_recorded_and_walked_round_without_restart() {
             .fields
             .get(&sim::ground::scene::F_SOLIDS),
         Some(&Value::Array(vec![Value::Array(
-            [0, 0, 25, 1371, 0, 0, 102].map(Value::Uint).to_vec()
+            [0, 0, 25, 1410, 0, 0, 102].map(Value::Uint).to_vec()
         )]))
     );
     let before = all_parts(&c.w).len();
@@ -141,7 +141,7 @@ async fn creator_thin_beam_is_recorded_and_walked_round_without_restart() {
     let radius = sim::ground::HUMAN_RADIUS * 1000;
     for row in rows {
         let dx = ((row.x + 36 * M).abs() - 25_500).max(0);
-        let dz = ((row.z - 30 * M).abs() - 1_371_500).max(0);
+        let dz = ((row.z - 30 * M).abs() - 1_410_000).max(0);
         assert!(
             i128::from(dx).pow(2) + i128::from(dz).pow(2) >= i128::from(radius).pow(2),
             "body crossed the newly placed beam: {row:?}"
@@ -188,10 +188,10 @@ impl Case {
 #[tokio::test(flavor = "multi_thread")]
 async fn startup_records_a_seated_beams_geometry_and_walkers_go_round_it() {
     let mut c = Case::seeded("cg-start-beam", true).await;
-    // The beam (51 by 2,743 mm) lies along z on the supports at (-36, 30) m.
+    // The beam (51 by 2,820 mm) lies along z on the supports at (-36, 30) m.
     c.walked_round(
         v3(-36 * M, 0, 30 * M),
-        [25_500, 1_371_500],
+        [25_500, 1_410_000],
         "the seated beam",
     );
 }
