@@ -545,7 +545,7 @@ async fn hoist_crews_of_two_four_and_six_lift_and_set_down_on_tracks() {
 }
 
 /// `worldd serve` again on the world's folder `dir` (a restart), on `socket`.
-fn serve_again(dir: &Path, socket: &Path) -> Served {
+pub(super) fn serve_again(dir: &Path, socket: &Path) -> Served {
     let mut child = Command::new(env!("CARGO_BIN_EXE_worldd"))
         .args(["serve", "--dir"])
         .arg(dir)
