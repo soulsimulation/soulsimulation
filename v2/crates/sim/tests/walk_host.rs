@@ -811,3 +811,84 @@ fn a_crowded_wide_doorway_is_taken_in_turns() {
         w.nearest
     );
 }
+
+/// TRIAL: many walks among bodies that stand still, the same with either walk: how each ends and in how many ticks.
+#[test]
+fn r2_walks_among_still_bodies() {
+    const M: i64 = 1_000_000;
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut any = |lo: i64, hi: i64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        lo + (seed % ((hi - lo) as u64)) as i64
+    };
+    for case in ["corner", "goal", "strip"] {
+        for n in 0..250 {
+            let (t, nodes) = town();
+            let ground = nodes["ground"];
+            let h = t.tree.handle(nodes["building"]).unwrap();
+            let place = t.tree.node(h).unwrap().place().unwrap();
+            let at = |x: i64, z: i64| {
+                let p = place.orientation.rotate(Vec3::new(x, 0, z)).unwrap();
+                Vec3::new(place.position.x + p.x, 0, place.position.z + p.z)
+            };
+            let open = |x: i64, z: i64| Vec3::new(-35 * M + x, 0, 30 * M + z);
+            let (from, to, count) = match case {
+                "corner" => {
+                    let (a, b) = (at(11 * M, 0), at(2 * M, 9 * M));
+                    let k = any(1, 7);
+                    if n % 2 == 0 { (a, b, k) } else { (b, a, k) }
+                }
+                "goal" => (open(-5 * M, 0), open(0, 0), any(3, 13)),
+                _ => (open(-5 * M, 0), open(5 * M, 0), any(4, 15)),
+            };
+            let mut still: Vec<Vec3> = Vec::new();
+            let mut tries = 0;
+            while (still.len() as i64) < count && tries < 400 {
+                tries += 1;
+                let p = match case {
+                    "corner" => {
+                        let (x, z) = (any(7 * M, 10 * M), any(5 * M, 8 * M));
+                        if x < 8_300_000 && z < 6_300_000 {
+                            continue;
+                        }
+                        at(x, z)
+                    }
+                    "goal" => open(any(-1_600_000, 1_600_000), any(-1_600_000, 1_600_000)),
+                    _ => open(any(-1_500_000, 1_500_000), any(-1_800_000, 1_800_000)),
+                };
+                if still.iter().all(|q| common::dist(*q, p) >= 560_000)
+                    && t.surfaces[&ground]
+                        .place(id(90), Frame { node: ground, slot: None }, p, Quat::IDENTITY)
+                        .is_ok()
+                {
+                    still.push(p);
+                }
+            }
+            let mut w = Walk::new(t);
+            for (k, p) in still.iter().enumerate() {
+                w.stand(id(2 + k as u64), ground, *p);
+            }
+            w.add(id(1), ground, from, ground, to);
+            let mut ticks = 0;
+            while !w.runner.runs.is_empty() && ticks < 700 {
+                w.tick();
+                ticks += 1;
+            }
+            let p = w.runner.controller.body(id(1)).unwrap().pose.position;
+            let how = w.ended().get(&id(1)).map_or("going".to_owned(), |e| e.1.clone());
+            let short = w
+                .runner
+                .fields
+                .get(&id(1))
+                .is_some_and(|f| f.contains_key(&replica::host::F_SHORT));
+            println!(
+                "R2 {case} {n} bodies {} {how} short {short} ticks {ticks} gap {} nearest {}",
+                still.len(),
+                common::dist(p, to) / 1000,
+                w.nearest / 1000
+            );
+        }
+    }
+}
