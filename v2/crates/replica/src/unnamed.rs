@@ -267,7 +267,11 @@ mod tests {
                 list(&[gone.clone(), n.clone()]),
                 None,
             ),
-            ("one thing or none", list(&[gone.clone()]), empty()),
+            (
+                "one thing or none",
+                list(std::slice::from_ref(&gone)),
+                empty(),
+            ),
             (
                 "a list of ids",
                 list(&[seen.clone(), gone.clone(), seen.clone()]),
@@ -364,7 +368,7 @@ mod tests {
             ],
         );
         let left = told(
-            vec![(2, list(&[seen.clone()]))],
+            vec![(2, list(std::slice::from_ref(&seen)))],
             vec![event("eden:began", vec![(1, seen.clone())], vec![0])],
         );
         assert_eq!(entry(&e, &hidden), Some(left));
@@ -393,7 +397,7 @@ mod tests {
                 vec![event(crate::activity::OFFER_LAPSED, f, vec![])],
             )
         };
-        let asked = (3, list(&[seen.clone()]));
+        let asked = (3, list(std::slice::from_ref(&seen)));
         assert_eq!(
             entry(&lapse(vec![(1, seen), (2, gone), asked.clone()]), &hidden),
             Some(lapse(vec![(1, id(2).to_value()), asked]))
