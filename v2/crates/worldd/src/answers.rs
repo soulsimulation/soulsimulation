@@ -8036,6 +8036,7 @@ impl Clock {
                 use std::io::Write;
                 thread_local!(static F: std::cell::RefCell<Option<std::fs::File>> = const { std::cell::RefCell::new(None) });
                 let us = began_9239.elapsed().as_micros();
+                crate::assembly::note_9239(&format!("TICK {us}"));
                 F.with(|f| {
                     let mut f = f.borrow_mut();
                     let f = f.get_or_insert_with(|| std::fs::File::create(format!("/tmp/t9239.{}", std::process::id())).unwrap());
