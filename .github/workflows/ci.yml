@@ -18,7 +18,8 @@
 # its own group, `ci-daily`, and is never cancelled (docs/testing.md#ci-window). GitHub creates scheduled runs hours
 # late under load, and may drop one (#6736: none on 9 Dec, 8 Dec's at 18:47 UTC), so the schedule has two later times
 # as backups; a scheduled run stands down (cancels itself, which tells the merge train nothing) when a full-scope run
-# on main started in the 20 hours before it, so the battery still runs about once a day.
+# on main started in the 20 hours before it, so the battery still runs about once a day. After a red one, one more goes
+# ahead if main has moved, so a fix is proven the same day (#5540).
 name: ci
 on:
   pull_request:
@@ -77,18 +78,19 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 22 }
       # #6736: the schedule's later times are backups. A scheduled run stands down when an earlier full-scope run on
-      # main (scheduled, or by hand with no PR) started in the last 20 hours and was not cancelled: it cancels itself.
-      # Only earlier runs count, so two backups GitHub creates together never both stand down.
+      # main (scheduled, or by hand with no PR) started in the last 20 hours and is green or still going: it cancels
+      # itself. After a red one it runs if main has moved since, once (#5540; release-nightly.mjs standDown).
       - name: One full run a day
         if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          since=$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-          earlier=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&created=>=$since&per_page=100" \
-            --jq "[.workflow_runs[] | select(.id < $GITHUB_RUN_ID and (.event == \"schedule\" or .event == \"workflow_dispatch\") and .conclusion != \"cancelled\") | .id] | first // empty")
-          if [ -n "$earlier" ]; then
-            echo "run $earlier on main is today's full run; this scheduled run stands down"
+          set -o pipefail
+          why=$(for event in schedule workflow_dispatch; do
+            gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --event "$event" --branch main --limit 30 --json databaseId,event,status,conclusion,createdAt,updatedAt,headSha,url || exit 1
+          done | jq -s add | node .github/scripts/release-nightly.mjs stand-down)
+          if [ -n "$why" ]; then
+            echo "$why; this scheduled run stands down"
             gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
             sleep 120
             echo "::error::the cancel did not take"; exit 1
