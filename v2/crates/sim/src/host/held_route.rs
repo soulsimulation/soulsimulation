@@ -383,6 +383,12 @@ mod tests {
                 way.iter().any(|&p| at(p)[0] > far[0]),
                 "round the far end: {way:?}"
             );
+            // Every later corner is covered as well: no way round is made up.
+            let covered_too = [[1_000_000, -1_800_000], [3_400_000, -1_500_000]].map(at);
+            assert_eq!(
+                past(at(from), at(covered), &covered_too, &obstacles, supported),
+                None
+            );
             // Nothing covers the corner: the walk keeps its own line.
             assert_eq!(
                 past(at(from), at(covered), &ahead.map(at), &[], supported),

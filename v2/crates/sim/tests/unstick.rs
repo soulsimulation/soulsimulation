@@ -668,6 +668,89 @@ fn e16_a_walker_never_squeezes_through_a_carried_board() {
     );
 }
 
+/// #8776: a body beside the ring's solid middle, near its corner, with a standing crew's held board across its way
+/// round that corner and a carrier in reach of the corner itself. The far side of the board is open, so its walk to
+/// the middle's other side goes round the crew and arrives. With a carrier in reach of the next corner and of the
+/// goal too, no point of its way can be stood on: it stays where it is and its order ends by name.
+#[test]
+fn e8776_a_corner_a_carrier_covers_is_gone_round_or_the_walk_ends_by_name() {
+    use testworld::{RING_MIDDLE, RING_X};
+    let corner = [(RING_X + RING_MIDDLE / 2) * 1000, -RING_MIDDLE / 2 * 1000];
+    let at = |x: i64, z: i64| v(corner[0] + x, corner[1] + z);
+    for closed in [false, true] {
+        let (mut s, n) = Scene::new("a corner a carrier covers");
+        let g = n["ground"];
+        let goal = at(-8_000_000, -1_500_000);
+        let start = at(410_000, 636_000);
+        s.walker(1, g, start, g, goal);
+        let mut crew = vec![(3, at(2_841_000, 319_000)), (4, at(727_000, 156_000))];
+        if closed {
+            crew.extend([(5, at(-100_000, -900_000)), (6, goal)]);
+        }
+        for &(k, p) in &crew {
+            let b = stand(&s.t, id(k), g, p);
+            s.c.add_body(common::humanoid(), b).expect("a carrier");
+            s.c.stay(id(k));
+        }
+        let (front, back) = (
+            [corner[0] + 2_395_000, corner[1] + 285_000],
+            [corner[0] + 571_000, corner[1] + 145_000],
+        );
+        let mut board = sim::host::Carried::new(
+            id(900),
+            g,
+            (front, back),
+            19_000,
+            0,
+            Vec3::ZERO,
+            crew.iter().map(|c| id(c.0)).collect(),
+        );
+        board.outline = Some((
+            [
+                [front[0], front[1] + 19_000],
+                [front[0], front[1] - 19_000],
+                [back[0], back[1] - 19_000],
+                [back[0], back[1] + 19_000],
+            ],
+            [900_000, 990_000],
+        ));
+        s.c.carrying(vec![board]);
+        let (mut was, mut walked, mut east) = (start, 0, i64::MIN);
+        while s.c.now < LIMIT && !s.l.done(&s.c) {
+            s.l.step(&mut s.c, &mut s.t)
+                .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+            let p = body_of(&s, id(1)).pose.position;
+            walked += dist(was, p);
+            was = p;
+            east = east.max(p.x - corner[0]);
+            for &(k, c) in &crew {
+                assert_eq!(body_of(&s, id(k)).pose.position, c, "no carrier is moved");
+            }
+        }
+        let ended = s.l.log.iter().find_map(|r| match &r.rung {
+            Rung::Ended { name, .. } if r.who == id(1) => Some((r.at, *name)),
+            _ => None,
+        });
+        let done = arrived(&s.c, id(1));
+        println!(
+            "#8776 closed {closed}: walked {walked} um, {east} um east of the corner at most, {} um from its goal; \
+             arrived {done:?}, ended {ended:?}",
+            dist(was, goal)
+        );
+        if closed {
+            assert_eq!(done, None, "never said to have arrived");
+            let (at, name) = ended.expect("its order ends by name");
+            assert_eq!(name, "goal-unreachable");
+            assert!(at <= 20_000_000, "at {at} us");
+            assert!(walked <= 1_500_000, "it does not circle: {walked} um");
+        } else {
+            assert!(done.is_some(), "it arrives: {ended:?}");
+            assert!(east > 2_841_000, "round the crew's far end: {east} um");
+            assert!(dist(was, goal) <= 50_000);
+        }
+    }
+}
+
 /// #5711's step back on N2's test world: bodies at rest (none walking), each added to a runner with no skill, on the
 /// node named `node_name`.
 fn step_back_scene(node_name: &str, still: &[(u64, Vec3)]) -> (Scene, Id) {
