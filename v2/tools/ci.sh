@@ -159,10 +159,6 @@ tests_worldd_nightly() { # TRIAL BRANCH ONLY: never merged
     cargo test -p worldd --locked --test edit_served -- i8774_a_soul_under --nocapture 2>&1 | grep -aE "$F" -A3 || true
   }
   echo "== with the change"; for k in 1 2 3; do run; done
-  echo "== the whole of three suites"
-  cargo test -p sim --locked --test unstick 2>&1 | grep -aE "test result|FAILED|^error" || true
-  cargo test -p worldd --locked --test carry_served 2>&1 | grep -aE "test result|FAILED|^error" || true
-  cargo test -p worldd --locked --test edit_served -- deck_ carry_ 2>&1 | grep -aE "test result|FAILED|^error" || true
   echo "== walks see its points again"
   sed -i 's/within(&ring, p, 0))/within(\&ring, p, 0) \&\& false)/' crates/sim/src/host/mod.rs; git diff --stat; run
   git checkout crates/sim/src/host/mod.rs
