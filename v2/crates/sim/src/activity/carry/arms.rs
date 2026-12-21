@@ -208,8 +208,11 @@ mod tests {
         for h in bodies() {
             // Where a carrier of its size stands from its grip.
             let near = 220_000 + h.build.size.reach_more_mm() * 1000;
-            // From a beam carried low to a joist fed over a bay's top.
-            for up in (500_000..=1_950_000).step_by(50_000) {
+            // The heights a bay and a shade are built at: a beam carried low and into its place, the carry's own, a
+            // 2x4 and a sheet over the top. A part above its standing reach is refused to a body, so none is asked.
+            let most = crate::slots::standing_reach(h.build);
+            let heights = [551, 1_050, 1_094, 1_152, 1_514, 1_644, 1_825, 1_946, 2_000];
+            for up in heights.map(|mm| mm * 1000).into_iter().filter(|up| *up <= most) {
                 let what = format!("{:?} at {up}", h.build.size);
                 let said = hands(h, up, near, None).unwrap_or_else(|| panic!("{what}: no hand"));
                 for p in said {

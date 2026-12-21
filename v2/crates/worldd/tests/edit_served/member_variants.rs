@@ -13,7 +13,7 @@ use super::member_unloaded::flat;
 use super::*;
 use replica::effects::Part;
 use replica::rules::json::Value as J;
-use replica::tree::Place;
+use replica::tree::{Place, Tree};
 use replica::world_model::plain;
 use sim::activity::F_MEMBER_WAIT;
 use sim::activity::carry::{F_LOAD, grips};
@@ -612,7 +612,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                     for (phase, k, said) in out_of_arm(copy.tree(), *c, &bodies, &feet) {
                         let at = beyond.entry(phase).or_insert_with(|| {
                             let of = crews.get(c).map_or("a carry", String::as_str);
-                            (0, format!("Soul {k} at tick {}, {of}: {said}", read_at - row.from))
+                            (
+                                0,
+                                format!("Soul {k} at tick {}, {of}: {said}", read_at - row.from),
+                            )
                         });
                         at.0 += 1;
                     }
@@ -895,8 +898,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     for (phase, (n, first)) in &beyond {
         eprintln!("{name}: hands beyond an arm in {phase}: {n}, first {first}");
         if ![grips::HELD, "souls:raise"].contains(&phase.as_str()) {
-            row.faults
-                .push(format!("a hand beyond its arm {n} times in {phase}, first {first}"));
+            row.faults.push(format!(
+                "a hand beyond its arm {n} times in {phase}, first {first}"
+            ));
         }
     }
     assert!(row.faults.is_empty(), "{name}: {}", row.faults.join("; "));
