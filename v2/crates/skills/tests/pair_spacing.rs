@@ -10,7 +10,9 @@ use replica::ids::{Id, Scope};
 use replica::kinds::sizes::Size;
 use replica::pose::{ControllerInput, Vec3};
 use replica::time::Micros;
-use skills::route::{AT_SPOT, DETOUR_AFTER, Leg, ON_SPOT, ROOM, Route, SLACK, STANDING};
+use skills::route::{
+    AT_SPOT, DETOUR_AFTER, Leg, ON_SPOT, QUEUE_GROUND, ROOM, Route, SLACK, STANDING,
+};
 
 const TICK: Micros = 50_000;
 const SPEED: i64 = 1_400_000;
@@ -362,36 +364,37 @@ fn i9251_the_crowd_ends_no_walk_short_where_a_links_queue_stands() {
     }
 }
 
-/// #9251: its goal taken by a body at rest, a walk ends beside it, at a link too, however large the two are.
+/// #9251: its goal taken by a body at rest, on it or 300 mm short of it on the walk's side, a walk ends beside that body
+/// where a link's queue stands too, outside its room, however large the two are.
 #[test]
 fn i9251_a_walk_whose_goal_is_taken_ends_beside_it_at_a_link_too() {
-    for (a, b) in [
-        (Size::Standard, Size::Standard),
-        (Size::Medium, Size::Medium),
-        (Size::Large, Size::Large),
-    ] {
-        let min = a.apart_mm(b) * 1000;
-        let goal = x(2_000_000);
-        for spot_within in [ON_SPOT, AT_SPOT] {
+    for size in [Size::Standard, Size::Medium, Size::Large] {
+        let min = size.apart_mm(size) * 1000;
+        let goal = x(2_600_000);
+        for (off, spot_within) in [
+            (0, ON_SPOT),
+            (0, AT_SPOT),
+            (300_000, AT_SPOT),
+            (300_000, ON_SPOT),
+        ] {
             let mut route = sent(goal);
             route.spot_within = spot_within;
-            let mut g = Ground::new(1, x(0), goal, Some(min));
-            (g.width, g.link) = (50_000, Some(x(1_500_000)));
+            let mut g = Ground::new(1, x(-1_000_000), x(goal.x - off), Some(min));
+            // The goal lies just beyond the queue's ground, the walk's end on it.
+            (g.width, g.link) = (50_000, Some(x(0)));
             let mut end = Progress::Going;
-            for _ in 0..240 {
+            for _ in 0..400 {
                 end = route.step(&mut g);
                 if end != Progress::Going {
                     break;
                 }
                 g.now += TICK;
             }
-            assert_eq!(
-                end,
-                Progress::Done,
-                "{a:?} {b:?} {spot_within}: at {:?}",
-                g.at
-            );
-            assert!(g.fields.contains_key(&F_SHORT));
+            let what = format!("{size:?}, {off} um off, {spot_within}: at {:?}", g.at);
+            assert_eq!(end, Progress::Done, "{what}");
+            assert!(g.fields.contains_key(&F_SHORT), "{what}");
+            assert!(gap(g.at, g.other.position) >= min - 20_000, "{what}");
+            assert!(g.in_passage(g.at, QUEUE_GROUND), "{what}");
         }
     }
 }

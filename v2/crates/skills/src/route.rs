@@ -34,8 +34,9 @@
 //!   anyone waits for it or is inside it (0.133 A2-4, #6719).
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
 //!   done short of it and says so: [`F_SHORT`] on its body, which the world names in the walk's `done` (A2-4). On the
-//!   ground where a link's queue stands ([`QUEUE_GROUND`] beyond its passage) only beside its goal, and never in the
-//!   passage itself: one that stopped there would shut in whoever is let in next (#9251). A walk
+//!   ground where a link's queue stands ([`QUEUE_GROUND`] beyond its passage), on its way to a goal beyond it, only
+//!   beside that goal; and never in the passage itself, unless its goal is there: one that stopped there would shut in
+//!   whoever is let in next (#9251). A walk
 //!   to its own granted spot (N9) ends short only when a body at rest stands on that spot (within two radii of it), or
 //!   once held so [`CROWD_TICKS`] ticks in all: a way round and the world's ladder have had their turn first. So
 //!   does a form's walk before a step that needs its place within reach, held farther off than it may end short at
@@ -129,7 +130,7 @@ pub const CROWDED: i64 = 3_000_000;
 /// ([`Route::short_within`] is never less), or one whose goal is taken could never end (#7261).
 pub const BESIDE: i64 = 3 * ROOM + SLACK;
 /// How much farther than its passage (`Host::in_passage`) the ground of a link's queue reaches from its ends, µm: about
-/// where those stand who wait for it. The crowd ends a walk short there only beside its goal (#9251). Measured over 100
+/// where those stand who wait for it. The crowd ends a walk to a goal beyond it short there only beside that goal (#9251). Measured over 100
 /// seeds of a hundred walkers changing places over a stair, and 200 with none staying on it: 1.3 m brings 9836 of 10 000
 /// across, this 9883, 2 m 9874 (and the second crowd loses there); with none 9204.
 pub const QUEUE_GROUND: i64 = 1_600_000;
@@ -865,17 +866,25 @@ impl Skill for Route {
         self.kept_off
             .retain(|id| rooms.iter().any(|(i, ..)| i == id));
         // #9251: how far from its goal the crowd may end it short. On the ground where those stand who wait for a link
-        // ([`QUEUE_GROUND`] farther from its ends than its passage), only beside its goal: one that stopped short there
-        // would shut in whoever is let in next. Beside is as near as a body standing on the goal lets it.
-        let queue = leg.link.is_none()
+        // ([`QUEUE_GROUND`] farther from its ends than its passage), on its way to a goal beyond that ground, only
+        // beside its goal: one that stopped short there would shut in whoever is let in next. One sent to a place on
+        // that ground is meant to stand there, and ends as anywhere else.
+        let beyond = leg.link.is_none()
             && self.leg + 1 == self.legs.len()
-            && host.in_passage(p, QUEUE_GROUND);
-        let (crowded, short_within) = if queue {
+            && gap <= CROWDED.max(self.short_within)
+            && host.in_passage(p, QUEUE_GROUND)
+            && !host.in_passage(leg.to, QUEUE_GROUND);
+        let (crowded, short_within) = if beyond {
+            // Beside a body that stands on its goal or by it: outside that body's room at rest (`Host::apart`), on
+            // whichever side of it the walk comes.
             let beside = near
                 .iter()
-                .filter(|n| n.velocity.x == 0 && n.velocity.z == 0)
-                .filter(|n| len([leg.to.x - n.position.x, leg.to.z - n.position.z]) < space(n))
-                .map(|n| space(n) + ROOM)
+                .filter(|n| n.velocity == Vec3::ZERO)
+                .filter_map(|n| {
+                    let a = space(n).max(host.apart(n.id).unwrap_or(0));
+                    let d = len([leg.to.x - n.position.x, leg.to.z - n.position.z]);
+                    (d < a).then_some(d + a + ROOM)
+                })
                 .fold(BESIDE, i64::max);
             (beside, self.short_within.min(beside))
         } else {
@@ -896,7 +905,8 @@ impl Skill for Route {
             .any(|(_, q, a)| len([p.x - q.x, p.z - q.z]) < *a);
         // #9251: where it stands in the way of a link (a doorway, a stair, a ladder), its goal clear of it: it never comes
         // to rest there, as never inside a room at rest.
-        let in_way = ending && host.in_passage(p, 0) && !host.in_passage(leg.to, 0);
+        let keep_clear = ending && !host.in_passage(leg.to, 0);
+        let in_way = keep_clear && host.in_passage(p, 0);
         let inside = ending && in_room || in_way;
         let rest_of = |id: Id| rooms.iter().find(|(i, ..)| *i == id).map(|(.., a)| *a);
         let at_goal = leg.link.is_none()
@@ -1579,7 +1589,7 @@ impl Skill for Route {
             let out = if self.out || k >= WALKS_OUT {
                 None
             } else {
-                self.room_to_stand(host, p, &near, &rooms)
+                self.room_to_stand(host, p, &near, &rooms, keep_clear)
             };
             match out {
                 Some(s) => {
@@ -1724,7 +1734,7 @@ impl Skill for Route {
                                     .is_some_and(|(_, _, k, since, _)| k > BACKS && held(since))
                             {
                                 let out = if in_room {
-                                    self.room_to_stand(host, p, &near, &rooms)
+                                    self.room_to_stand(host, p, &near, &rooms, keep_clear)
                                 } else {
                                     None
                                 };
@@ -1920,7 +1930,7 @@ impl Route {
     }
 
     /// The nearest point to `p` outside every room at rest in `rooms` (each body's position and room, with [`SLACK`]),
-    /// not in a doorway's mouth,
+    /// not in a doorway's mouth, nor with `clear` in the way of any link (#9251),
     /// that a straight walk from `p` reaches as the guard lets it, and the world answers itself (`Ask::Toward`):
     /// on the way it comes no nearer a body with a room at rest than that room, nor any other than two radii, or than
     /// the body is now when that is less (`clear_by`). Sixteen ways round, [`OUT_STEP`] apart, out to [`RANGE`]
@@ -1931,6 +1941,7 @@ impl Route {
         p: Vec3,
         near: &[Near],
         rooms: &[(Id, Vec3, i64)],
+        clear: bool,
     ) -> Option<Vec3> {
         // Sixteen ways round, thousandths: a sixteenth of a turn apart.
         const WAYS: [(i64, i64); 16] = [
@@ -1972,8 +1983,8 @@ impl Route {
                         .map_or(2 * self.room + SLACK, |(.., a)| a + SLACK)
                 };
                 if outside(s)
-                    && !host.in_passage(s, 0)
                     && clear_by(p, s, near, room)
+                    && !(clear && host.in_passage(s, 0))
                     && reaches(host, s)
                 {
                     return Some(s);

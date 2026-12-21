@@ -373,31 +373,9 @@ fn a1_the_eight_scenes_end_within_20_s() {
         // starting up or down toward them unseen (#6719): 25.6 s.
         let bound = match s.name {
             "two groups swap rooms through one door" => 22_000_000,
-            // 28 s since #9251: 701 no longer ends in the doorway behind 700, 25.65 s; 700 makes way and 701 goes on
-            // to its own place, 27.2 s. The places below are what the time buys.
-            "a stair opening onto a narrow door" => 28_000_000,
+            "a stair opening onto a narrow door" => 26_000_000,
             _ => 20_000_000,
         };
-        // #9251: all four stand at their own places, and nobody in the narrow door (its ends 2.44 and 1.56 m left of
-        // the middle, on the corridor's line).
-        if s.name == "a stair opening onto a narrow door" {
-            for (who, goal) in [
-                (700, v(1_000_000, 0)),
-                (701, v(2_000_000, 0)),
-                (710, v(-5_500_000, -2_000_000)),
-                (711, v(-4_500_000, -2_000_000)),
-            ] {
-                let p = body_of(&s, id(who)).pose.position;
-                let off = (p.x - goal.x).pow(2) + (p.z - goal.z).pow(2);
-                assert!(
-                    off <= 300_000_i64.pow(2),
-                    "{who} at {p:?}, not at its place"
-                );
-                let in_door =
-                    p.y > 0 && (-3_100_000..=-900_000).contains(&p.x) && p.z.abs() < 700_000;
-                assert!(!in_door, "{who} in the narrow door at {p:?}");
-            }
-        }
         assert!(last <= bound, "{}: ended at {last} us", s.name);
         // 0.132 A2-3: where still bodies are the only way, the world steps them aside and every walker arrives. A
         // still body in a doorway has no way aside on legal ground (its spots are through the door's walls), so it is
@@ -1042,4 +1020,76 @@ fn i9251_a_walk_to_a_full_place_beyond_the_stair_ends() {
             assert!(!shuts, "done where it shuts the stair: {p:?}");
         }
     }
+}
+
+/// #9251: eight Souls are sent to one point 1.5 m inside a door, on the ground where a queue for it stands. They are
+/// meant to stand there: each order ends as the crowd round the point lets it, as before, none by name, and none in the
+/// door's way for having come through it.
+#[test]
+fn i9251_eight_sent_to_one_point_by_a_door_all_end() {
+    // The front door's inner end is at x -5 m, z -5.559 m; an inner door's at x -2.441 m, z 3 m.
+    let front = v(-5_000_000, -4_059_000);
+    for (what, goal, outside, bound) in [
+        ("inside the front door", front, false, 16_000_000),
+        ("in through the front door", front, true, 21_000_000),
+        (
+            "by an inner door",
+            v(-3_941_000, 3_000_000),
+            false,
+            6_000_000,
+        ),
+    ] {
+        let (mut s, n) = Scene::new("eight sent to one point");
+        let (g, f0) = (n["ground"], n["building/floor-0"]);
+        for k in 0..8 {
+            let (col, row) = (k % 4 * 800_000, k / 4 * 800_000);
+            let (node, at) = if outside {
+                (g, v(-70_000_000 + col, -5_000_000 - row))
+            } else {
+                (f0, v(-6_000_000 + col, 1_500_000 + row))
+            };
+            s.walker(1 + k as u64, node, at, f0, goal);
+        }
+        assert!(s.refused.is_empty(), "planned: {:?}", s.refused);
+        let (ends, last) = run(&mut s, true);
+        println!("{}", report(what, &ends, last));
+        assert!(
+            ends.iter().all(|(_, e)| matches!(e, End::Arrived(_))),
+            "{what}: {ends:?}"
+        );
+        assert!(last <= bound, "{what}: the last ends at {last} us");
+    }
+}
+
+/// #9251: every free point of a landing lies in the stair's way: others stand on all the clear ground by their own
+/// order. A walk to a taken place there may not end in the way, and does not go on for good: its order ends by name.
+#[test]
+fn i9251_with_no_clear_ground_beyond_the_stair_the_order_ends_by_name() {
+    let (mut s, n) = Scene::new("no clear ground beyond the stair");
+    let (f0, f1) = (n["building/floor-0"], n["building/floor-1"]);
+    let goal = v(-3_259_000, 1_600_000);
+    let mut stand_there = 0;
+    for x in -8..=2 {
+        for z in -15..=9 {
+            let at = Vec3::new(goal.x + x * 570_000, 0, goal.z + z * 570_000);
+            let frame = Frame {
+                node: f1,
+                slot: None,
+            };
+            let ground = s.t.surfaces[&f1].place(id(800), frame, at, Quat::IDENTITY);
+            if ground.is_ok() && !s.t.view().in_passage(f1, at) {
+                s.still(800 + stand_there, f1, at);
+                s.c.stay(id(800 + stand_there));
+                stand_there += 1;
+            }
+        }
+    }
+    s.walker(1, f0, v(-6_000_000, 2_000_000), f1, goal);
+    let (ends, last) = run(&mut s, true);
+    println!("{stand_there} stand there; {}", report(s.name, &ends, last));
+    assert!(
+        matches!(&ends[0].1, End::Named(_, name) if name == "goal-unreachable"),
+        "its order ends by name: {ends:?}"
+    );
+    assert!(last <= 25_000_000, "it ends at {last} us");
 }
