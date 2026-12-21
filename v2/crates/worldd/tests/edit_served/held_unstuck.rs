@@ -376,10 +376,14 @@ fn refused_approach_preserves_contacts_clear_walk_and_actual_release() {
         "unheld helper reaches the other frame edge",
     );
     let helper = body_of(&b.w, b.w.souls[0]);
-    // #9110: membership alone is not a grip. Soul 5 joins the other frame's crew from where it stands, out of a
+    // #9110: membership alone is not a grip. Soul 4 joins the other frame's crew from where it stands, out of a
     // grip's reach of the frame: it is a member, and no hold names it.
-    let far = body_of(&b.w, b.w.souls[4]);
-    let joined = b.hands[4].act("activity:join", crews[1], BTreeMap::new());
+    b.walk(
+        &[(3, Bay::at(-3_000, 1_547))],
+        "Soul 4 two metres out from the other frame",
+    );
+    let far = body_of(&b.w, b.w.souls[3]);
+    let joined = b.hands[3].act("activity:join", crews[1], BTreeMap::new());
     b.ok(
         joined,
         "a Soul out of reach joins; membership alone is not a grip",
@@ -419,7 +423,14 @@ fn refused_approach_preserves_contacts_clear_walk_and_actual_release() {
     );
     {
         let rows = body_rows(&logged(&b.w));
-        let xform = carried_pose(joined.tree(), b.frames[0], b.w.ground).unwrap();
+        // The frame still stands seated: its own pose on the ground.
+        let t = joined.tree();
+        let xform = sim::ground::scene::xform_to(
+            t,
+            t.handle(b.frames[0]).unwrap(),
+            t.handle(b.w.ground).unwrap(),
+        )
+        .unwrap();
         let pose = rows[&helper];
         for hand in contacts.of(helper).unwrap().hands {
             let at = xform.pos.plus(xform.rot.rotate(hand).unwrap()).unwrap();
