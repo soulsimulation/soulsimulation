@@ -1899,7 +1899,15 @@ fn way_out(
         reach: &reach,
     };
     let blocked = match sim::assembly::out(&ask) {
-        Ok(way) => return Ok(way),
+        Ok(way) => {
+            eprintln!(
+                "worldd: TEMP way out {} legs {:?} held {}",
+                show(part),
+                way.legs,
+                way.held
+            );
+            return Ok(way);
+        }
         Err(b) => *b,
     };
     let words = match (blocked.met, blocked.reach, blocked.pose) {
@@ -9381,6 +9389,11 @@ impl Engine {
         // #8511: a part whose way out of its place has more than one leg leaves on the track a refused set-in goes
         // back on, and is handed to its crew's carry where that ends ([`Engine::came_back`]).
         let way = self.ways_out.remove(&r.activity).filter(|_| written);
+        eprintln!(
+            "worldd: TEMP part_written {} way {} written {written} part {part:?}",
+            show(r.activity),
+            way.is_some()
+        );
         if let (Some((frame, legs, reach)), Some(part)) = (way, part) {
             let holding: Vec<Id> = self
                 .activities
@@ -9411,6 +9424,10 @@ impl Engine {
             });
             match started {
                 Some((Ok(effects), until)) => {
+                    eprintln!(
+                        "worldd: TEMP withdraw started, {} effects, until {until:?}",
+                        effects.len()
+                    );
                     self.send(vec![((intent, soul), effects)]);
                     if let Some(l) = self.held_load(live, part, admitted) {
                         self.set_held.insert(r.activity, (l, None, false));
