@@ -18,7 +18,8 @@ const t00 = Date.now(), lines = [];
 const say = (...a) => { const l = [((Date.now() - t00) / 1000).toFixed(1), ...a.map(x => typeof x === 'string' ? x : JSON.stringify(x))].join(' '); lines.push(l); console.log(l); };
 const cid = id => String(id).replace(/\.(\d+)$/, '-$1');
 const must = (a, what) => { if (a?.ok !== true) throw Error(`${what}: ${JSON.stringify(a).slice(0, 900)}`); return a; };
-const at = { x: 4, z: 8.5 }, plan = 'mars:deck_single', list = setupParts(plan).filter(r => process.env.FILM_SHEETS !== '0' || !r.place.startsWith('sheet'));
+const at = { x: 4, z: 8.5 }, plan = 'mars:deck_single', list = setupParts(plan);
+if (process.env.FILM_SHEETS === '0') list.find(r => r.place === 'sheet_1_1').op.at = [at.x - 2.5, 0, at.z + 5.5]; // clear of the way out
 const JOIST = process.env.FILM_JOIST ?? 'joist_1_2';
 const dir = await S.scratchDir();
 const harness = await S.simulatedHarness(dir);
