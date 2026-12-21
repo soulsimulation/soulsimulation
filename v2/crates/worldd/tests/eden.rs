@@ -7282,11 +7282,9 @@ fn every_eden_seat_is_taken_and_left_from_outside() {
     let lineage = im.nodes["world"].scope();
     let only = std::env::var("SEATS_ONLY").ok();
     let wanted = |what: &str| only.as_deref().is_none_or(|o| what.contains(o));
-    let mut failed = Vec::new();
-    for (i, (what, at, today, on, off)) in SEATS.iter().enumerate() {
-        if !wanted(what) {
-            continue;
-        }
+    // One row's world, and what goes wrong in it.
+    let row = |i: usize| -> Option<String> {
+        let (what, at, today, on, off) = &SEATS[i];
         let thing = im.nodes[*today];
         let (served, mut soul, dir) = serve(&facts, at, &format!("seat{i}"), lineage);
         soul.0
@@ -7299,10 +7297,22 @@ fn every_eden_seat_is_taken_and_left_from_outside() {
         println!("SEAT {what} {today}: {on} {took:?} (ended at {end:?}); {off} {left:?}");
         drop(served);
         let _ = std::fs::remove_dir_all(&dir);
-        if took.is_err() || left.is_err() {
-            failed.push(format!("{what}: {on} {took:?}; {off} {left:?}"));
-        }
-    }
+        (took.is_err() || left.is_err()).then(|| format!("{what}: {on} {took:?}; {off} {left:?}"))
+    };
+    // Each row is a world of its own and mostly real time (a walk, a lie, a way off): three are run side by side.
+    let rows: Vec<usize> = (0..SEATS.len()).filter(|&i| wanted(SEATS[i].0)).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut failed: Vec<String> = std::thread::scope(|s| {
+        let run = || {
+            let mut failed = Vec::new();
+            while let Some(&i) = rows.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                failed.extend(row(i));
+            }
+            failed
+        };
+        let runs = [(); 3].map(|()| s.spawn(run));
+        (runs.into_iter()).flat_map(|r| r.join().unwrap()).collect()
+    });
     // The swing is sent and not waited for: `after` s on, its get_off follows on the same socket; then both answers.
     // Born 4 m off, 12 s on it swings; born 10 m off, 2 s on it is still walking there.
     for (what, at, after) in [

@@ -65,6 +65,7 @@ relax budgets, samples or gap checks to make a sweep pass.
 | `switchable-lamps-20261117.json` | `core-house@4` and `core-church@4` (#2953): their @3 with the floor lamps they furnish on `core/floor-lamp@2`; re-pins the house's triangle overruns |
 | `spiral-landings-20261219.json` | `core-tower@4` and `core-lighthouse@4` (#8772): their @3 with a gap between spiral flights; re-pins the lighthouse's two findings |
 | `kit-state-defaults-20261210.json` | kit parts gated on a state field now drawn by the def's default (#7680): construction-view draw overruns one higher |
+| `standing-parts-raise-20261220.json` | `mars:rack_upright_6m` (#9133): it names its foot and how many raise it (four); no finding changes |
 
 Known findings are documented, not fixed: published revisions are immutable so existing worlds keep their geometry.
 Repair a range or budget in a new revision and pin what remains.
