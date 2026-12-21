@@ -859,6 +859,9 @@ fn check_handoff(
             let part = Part::read(&bytes).unwrap();
             if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
                 for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if id == members[0].body && (pose.position.y != 1_450_000 || poses.get(&id).is_none_or(|p: &Vec3| p.y != 1_450_000)) {
+                        eprintln!("TRIAL height tick {} {:?}", world_tick(w), pose.position);
+                    }
                     poses.insert(id, pose.position);
                 }
             }
