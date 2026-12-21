@@ -319,11 +319,15 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
             only(
                 o,
                 &[
-                    "need", "least", "turns", "places", "move", "on_beat", "follows", "open",
-                    "part", "turn", "leads",
+                    "need", "least", "turns", "crew", "places", "move", "on_beat", "follows",
+                    "open", "part", "turn", "leads",
                 ],
                 &p,
             )?;
+            // #5434: a role whose members are apart from the activity's crew says `crew: false`.
+            if v.get("crew").is_some_and(|c| *c != Json::Bool(false)) {
+                return at(format!("{p}.crew"), "false, or left out");
+            }
             if let Some(l) = v.get("least") {
                 let most = match link.and_then(|l| l.get("most")) {
                     Some(Json::Int(n)) => *n,
