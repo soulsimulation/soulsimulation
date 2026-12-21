@@ -2350,7 +2350,7 @@ mod not_at_slot_tests {
             // A place its ground's entry gives a point for, 5 m off, 0.45 m up; and one nothing gives a point for.
             let on = tree.node(tree.handle(ground).unwrap()).unwrap();
             let entry = format!(
-                r#"{{"{}":{{"points":{{"by":{{"at_mm":[5000,0,600]}}}},"slots":{{"seat":{{"admits":"body",
+                r#"{{"{}":{{"points":{{"by":{{"at_mm":[5000,0,600]}}}},"slots":{{"by":{{"admits":"body",
                     "at_mm":[5000,450,0],"stand":"by"}}}}}}}}"#,
                 plain(on.kind().as_str())
             );
@@ -2360,7 +2360,7 @@ mod not_at_slot_tests {
             let slot = if known {
                 (0..4)
                     .find(|n| (e.slot_points())(&tree, ground, *n).is_some())
-                    .expect("its entry's seat")
+                    .expect("its entry gives the point")
             } else {
                 999
             };
