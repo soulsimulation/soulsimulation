@@ -2038,6 +2038,8 @@ fn i4575_two_souls_asking_for_a_place_at_once_are_given_different_places() {
 mod arm_reach;
 #[path = "acts/attend.rs"]
 mod attend;
+#[path = "acts/blocked_by_whom.rs"]
+mod blocked_by_whom;
 #[path = "acts/borrowed.rs"]
 mod borrowed;
 #[path = "acts/crank_lamp.rs"]

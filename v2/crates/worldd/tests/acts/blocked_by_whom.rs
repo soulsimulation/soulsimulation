@@ -1,0 +1,394 @@
+//! #9248: a walk that ends says who closed its way, and leaves no body inside another's room.
+//!
+//! A pen stands round the sofa, its one gap 1.2 m wide in the east wall, and two Souls stand side by side in the gap.
+//! Before, a Soul refused there was told of the nearest furniture and of no Soul; and one that had come round a corner
+//! had no straight way out of another's room, so it stood 239 mm from it for minutes.
+use super::listed::{arrive, ended, run_to};
+use super::*;
+use sim::unstick::Rest;
+
+/// Two standing bodies' room, µm.
+const ROOM: i64 = 2 * replica::kinds::sizes::Size::Standard.radius_mm() * 1000;
+
+/// The Souls standing in the gap, 560 mm apart.
+fn in_gap() -> [(Id, Vec3); 2] {
+    let x = sofa_at().x + 2_500_000;
+    [
+        (w2(), Vec3::new(x, 0, sofa_at().z - 280_000)),
+        (id(60), Vec3::new(x, 0, sofa_at().z + 280_000)),
+    ]
+}
+
+/// The Souls that ask, 2.5 m east of the gap.
+fn askers() -> [(Id, Vec3); 3] {
+    let p = at1();
+    [
+        (w1(), p),
+        (id(61), Vec3::new(p.x, 0, p.z - 1_000_000)),
+        (id(62), Vec3::new(p.x, 0, p.z + 1_000_000)),
+    ]
+}
+
+/// The test world's town with walls 2.4 m high about `at` on its open ground: each a box, its middle's x and z from
+/// `at` and its half sizes, mm.
+fn town_walled(at: Vec3, walls: &[[i64; 4]]) -> (Town, Id) {
+    let mut facts = parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let Json::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    let at = format!("[{}, 0, {}, 0]", at.x / 1000, at.z / 1000);
+    let kind = format!(
+        r#"{{"ref": "core-wall@1", "hash": "{}", "name": "core:wall", "form": "point", "layer": "solid",
+            "door": false, "mesh": false, "slots": 0}}"#,
+        "cd".repeat(32)
+    );
+    let solids: Vec<String> = walls
+        .iter()
+        .map(|[x, z, hx, hz]| format!("[{x}, {z}, {hx}, {hz}, 0, 0, 2400, 0, 0]"))
+        .collect();
+    let thing = format!(
+        r#"{{"id": "wall", "def": "core-wall@1", "ref": "core-wall@1", "parent": null, "pose": {at}, "world": {at},
+            "scale_ppm": 1000000, "name": "wall", "solids": [{}]}}"#,
+        solids.join(", ")
+    );
+    for (k, v) in top.iter_mut() {
+        match (k.as_str(), v) {
+            ("kinds", Json::Arr(a)) => a.push(parse(&kind).unwrap()),
+            ("things", Json::Arr(a)) => a.push(parse(&thing).unwrap()),
+            _ => {}
+        }
+    }
+    let (town, nodes) = town_from(&facts.to_json());
+    (town, nodes["ground"])
+}
+
+/// `who` standing on `town`'s ground, those of `staying` by their own orders to stay.
+fn standing(
+    (town, ground): (Town, Id),
+    who: &[(Id, Vec3)],
+    staying: &[Id],
+) -> Result<Bodies, replica::effects::Refusal> {
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let placed: Vec<_> = who
+        .iter()
+        .map(|&(b, p)| town.surfaces[&ground].place(b, frame, p, Quat::IDENTITY))
+        .collect::<Result<_, _>>()?;
+    let mut b = Bodies::new(town, 50_000)?;
+    for p in placed {
+        b.add_body(humanoid(), p)?;
+    }
+    b.runner.staying.extend(staying);
+    Ok(b)
+}
+
+fn pen() -> Result<Bodies, replica::effects::Refusal> {
+    let walls = [
+        [-2_500, 0, 50, 2_550],
+        [0, -2_500, 2_550, 50],
+        [0, 2_500, 2_550, 50],
+        [2_500, -1_575, 50, 975],
+        [2_500, 1_575, 50, 975],
+    ];
+    let (town, ground) = town_walled(sofa_at(), &walls);
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let more: Vec<_> = askers()
+        .into_iter()
+        .chain(in_gap())
+        .filter(|(b, _)| *b != w1() && *b != w2())
+        .map(|(b, p)| town.surfaces[&ground].place(b, frame, p, Quat::IDENTITY))
+        .collect::<Result<_, _>>()?;
+    let first = [(ground, askers()[0].1), (ground, in_gap()[0].1)];
+    let mut b = bodies_on(town, ground, first)?;
+    for p in more {
+        b.add_body(humanoid(), p)?;
+    }
+    b.runner.staying.extend(in_gap().map(|(b, _)| b));
+    Ok(b)
+}
+
+/// A rack in the pen, for the third asker to walk to.
+fn pen_rack() -> Id {
+    id(73)
+}
+
+fn pen_world() -> Replica {
+    let mut changes = built();
+    for (b, p) in askers().into_iter().chain(in_gap()) {
+        if b != w1() && b != w2() {
+            changes.push(create(b, WALKER, ground(), p));
+        }
+    }
+    let at = Vec3::new(sofa_at().x + 500_000, 0, sofa_at().z - 1_000_000);
+    changes.push(create(pen_rack(), RACK, ground(), at));
+    world_of(zone_place(), changes)
+}
+
+/// Where each body last stood by the log's rows.
+fn stood(store: &Mem) -> BTreeMap<Id, Vec3> {
+    let log = store.0.lock().unwrap().bytes.clone();
+    let mut at = BTreeMap::new();
+    for rec in recover(&log).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        if let Some(Value::Array(rows)) = Part::read(&rec).unwrap().rest.get(&answers::BODIES) {
+            for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                at.insert(body, pose.position);
+            }
+        }
+    }
+    at
+}
+
+fn apart(p: Vec3, q: Vec3) -> i64 {
+    (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt() as i64
+}
+
+/// The nearest two of `at` with one of `of` among them.
+fn nearest(at: &BTreeMap<Id, Vec3>, of: &[Id]) -> i64 {
+    of.iter()
+        .flat_map(|a| {
+            at.iter()
+                .filter(move |(b, _)| *b != a)
+                .map(|(_, q)| apart(at[a], *q))
+        })
+        .min()
+        .unwrap()
+}
+
+#[test]
+fn i9248_a_walk_blocked_by_souls_names_them_and_the_same_walk_arrives_once_they_go() {
+    let run = lockstep_on(pen_world(), pen);
+    let sit = |sequence| {
+        intent_bytes(
+            w1(),
+            sequence,
+            "test:sit_first",
+            Some(sofa()),
+            BTreeMap::new(),
+        )
+    };
+    let rx = arrive(&run, 1, sit(1));
+    run_to(&run, 400);
+    let (_, how, words) = ended(&rx);
+    println!("#9248 refused: {how:?}: {words}");
+    assert_eq!(how, Err(worldd::acts::BLOCKED.to_owned()));
+    for (b, _) in in_gap() {
+        assert!(words.contains(&replica::world_model::show(b)), "{words}");
+    }
+    assert!(
+        words.ends_with("next: ask them to step aside, then send this again"),
+        "{words}"
+    );
+    // They walk off, out of the gap to either side.
+    let gone: Vec<_> = in_gap()
+        .into_iter()
+        .zip([-4_000_000, 4_000_000])
+        .map(|((b, _), dz)| {
+            let to = Vec3::new(at1().x, 0, at1().z + dz);
+            let walk = intent_bytes(b, 1, "test:walk", Some(ground()), point(to));
+            arrive(&run, 401, walk)
+        })
+        .collect();
+    run_to(&run, 700);
+    for rx in &gone {
+        assert_eq!(ended(rx).1, Ok(()), "walked off");
+    }
+    let rx = arrive(&run, 701, sit(2));
+    run_to(&run, 1_400);
+    let (_, how, words) = ended(&rx);
+    let r = run.replay_on(pen_world());
+    run.stop();
+    assert_eq!(how, Ok(()), "{words}");
+    assert_eq!(parent(&r, w1()), (Some(sofa()), Some(1)), "in its seat");
+}
+
+#[test]
+fn i9248_three_walks_blocked_at_one_gap_leave_nobody_inside_anothers_room() {
+    let run = lockstep_on(pen_world(), pen);
+    let asks = [
+        ("test:sit_first", sofa()),
+        ("test:sit", sofa()),
+        ("test:ring_by_hand", pen_rack()),
+    ];
+    let answers: Vec<_> = askers()
+        .into_iter()
+        .zip(asks)
+        .map(|((b, _), (verb, thing))| {
+            let act = intent_bytes(b, 1, verb, Some(thing), BTreeMap::new());
+            arrive(&run, 1, act)
+        })
+        .collect();
+    run_to(&run, 1_000);
+    let how: Vec<_> = answers.iter().map(ended).collect();
+    println!("#9248 three at the gap: {how:?}");
+    for (_, how, _) in &how {
+        assert_eq!(*how, Err(worldd::acts::BLOCKED.to_owned()));
+    }
+    // 5 s on.
+    run_to(&run, 1_100);
+    let mut at: BTreeMap<Id, Vec3> = askers().into_iter().chain(in_gap()).collect();
+    at.extend(stood(&run.store));
+    run.stop();
+    let least = nearest(&at, &askers().map(|(b, _)| b));
+    println!("#9248 they stand at {at:?}: the nearest two {least} um");
+    assert!(least >= ROOM - 1_000, "{least} um");
+}
+
+/// The places measured in the rehearsal, about its floor's origin put on open ground: the listener refused, 239 mm from
+/// one player and 286 mm from the other, a wall behind it and one to its east, and the way it had come.
+fn corner() -> Vec3 {
+    Vec3::new(-54_000_000, 0, 40_000_000)
+}
+fn off(x: i64, z: i64) -> Vec3 {
+    Vec3::new(corner().x + x * 1000, 0, corner().z + z * 1000)
+}
+fn cornered() -> Bodies {
+    // Their faces 285 mm behind the line it stands on, and 285 mm beyond 450 mm east.
+    let walls = [[0, 776, 3_000, 50], [785, 1_800, 50, 1_000]];
+    let who = [
+        (w1(), off(24, 1_111)),
+        (w2(), off(78, 1_344)),
+        (id(60), off(-194, 1_296)),
+    ];
+    standing(town_walled(corner(), &walls), &who, &[w2(), id(60)]).expect("they stand")
+}
+fn place(b: &Bodies, who: Id) -> Vec3 {
+    b.runner.controller.body(who).expect("a body").pose.position
+}
+fn walk_out(b: &mut Bodies) {
+    for _ in 0..100 {
+        let now = b.runner.now + b.runner.tick;
+        b.step(now);
+    }
+    assert!(!b.runner.controller.carried(w1()), "it stands");
+}
+
+#[test]
+fn i9248_a_walk_ended_round_a_corner_goes_back_the_way_it_came() {
+    let mut b = cornered();
+    let goal = off(-1_500, 1_111);
+    // As before: no straight way out has both bodies' room at its end.
+    assert_eq!(b.step_out_blocked(w1(), goal, &[]), None);
+    let way = [off(414, 1_805), off(256, 1_111), off(93, 1_111)];
+    let (_, to) = b.step_out_blocked(w1(), goal, &way).expect("a way back");
+    assert_eq!(to, way[0], "the last point of its way with room");
+    walk_out(&mut b);
+    let at: BTreeMap<_, _> = [w1(), w2(), id(60)].map(|w| (w, place(&b, w))).into();
+    let least = nearest(&at, &[w1()]);
+    println!("#9248 back at {:?}, {least} um from the nearest", at[&w1()]);
+    assert!(least >= ROOM - 1_000, "{least} um");
+}
+
+#[test]
+fn i9248_a_walk_that_arrived_steps_apart_and_where_no_place_is_free_says_who_is_there() {
+    // In the open, by one other: apart, and still within its role's reach of the thing.
+    let near = [(w1(), off(0, 0)), (w2(), off(276, 0))];
+    let mut b = standing(town(), &near, &[]).expect("they stand");
+    let about = Some((off(0, 500), 3_000_000));
+    assert_eq!(b.stand_apart(w1(), about), Rest::Stepping);
+    walk_out(&mut b);
+    let (p, q) = (place(&b, w1()), place(&b, w2()));
+    println!("#9248 stands {} um from the other", apart(p, q));
+    assert!(apart(p, q) >= ROOM - 1_000);
+    assert!(apart(p, off(0, 500)) <= 3_000_000);
+    assert_eq!(b.stand_apart(w1(), about), Rest::Room, "and stays");
+    // In the corner, with no more than 0.6 m allowed: nowhere, and it is told by whom.
+    let mut b = cornered();
+    let about = Some((off(24, 1_111), 600_000));
+    assert_eq!(
+        b.stand_apart(w1(), about),
+        Rest::Crowded(vec![w2(), id(60)])
+    );
+}
+
+/// A thing with no places of its own, its members within 3 m of it.
+fn gathering() -> Json {
+    let Json::Obj(mut all) = entries() else {
+        unreachable!("the entries")
+    };
+    let entry = parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:circle", "owner": "thing",
+      "links": { "member": { "n": 2, "from": "body", "most": 5, "audience": { "rule": "everyone" } } },
+      "geometry": { "bounds_mm": [300, 100, 300] },
+      "roles": { "member": { "need": "optional", "places": { "in": "here", "within_mm": 3000 } } },
+      "forms": { "join_in": { "who": "anyone", "starts": "act", "needs": [], "steps": [],
+          "effects": [{ "change": "link", "link": "member", "from": "actor", "event": "joined" }] } } }"#,
+    )
+    .unwrap();
+    for (kind, e) in &mut all {
+        if kind == CIRCLE {
+            *e = entry.clone();
+        }
+    }
+    Json::Obj(all)
+}
+
+/// Four Souls 12 m east of the thing, a metre apart.
+fn guests() -> [(Id, Vec3); 4] {
+    let p = circle_at();
+    [w1(), w2(), id(60), id(61)]
+        .into_iter()
+        .enumerate()
+        .map(|(k, b)| {
+            let dz = 1_000_000 * k as i64 - 1_500_000;
+            (b, Vec3::new(p.x + 12_000_000, 0, p.z + dz))
+        })
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap()
+}
+
+#[test]
+fn i9248_souls_that_join_a_thing_with_no_places_of_its_own_stand_apart_about_it() {
+    let mut built = vec![
+        create(ground(), OPEN_GROUND, zone_place(), Vec3::ZERO),
+        create(circle(), CIRCLE, ground(), circle_at()),
+    ];
+    for (b, p) in guests() {
+        built.push(create(b, WALKER, ground(), p));
+    }
+    let initial = world_of(zone_place(), built);
+    let run = lockstep_kinds(
+        initial.frozen(),
+        || standing(town(), &guests(), &[]),
+        Mem::with(Vec::new()),
+        gathering(),
+    );
+    let answers: Vec<_> = guests()
+        .into_iter()
+        .map(|(b, _)| {
+            let join = intent_bytes(b, 1, "test:join_in", Some(circle()), BTreeMap::new());
+            arrive(&run, 1, join)
+        })
+        .collect();
+    run_to(&run, 900);
+    let how: Vec<_> = answers.iter().map(ended).collect();
+    let at = stood(&run.store);
+    let r = run.replay_on(initial);
+    run.stop();
+    println!("#9248 joined: {how:?}; they stand at {at:?}");
+    for (_, how, words) in &how {
+        assert_eq!(*how, Ok(()), "{words}");
+    }
+    let who = guests().map(|(b, _)| b);
+    let members = r
+        .tree()
+        .links_at(circle())
+        .iter()
+        .filter(|e| r.tree().ty(e).as_str().ends_with("member"))
+        .count();
+    assert_eq!(members, 4, "each is a member");
+    let least = nearest(&at, &who);
+    println!("#9248 the nearest two {least} um");
+    assert!(least >= ROOM - 1_000, "{least} um");
+    for b in who {
+        assert!(apart(at[&b], circle_at()) <= 3_000_000 + ROOM);
+    }
+}

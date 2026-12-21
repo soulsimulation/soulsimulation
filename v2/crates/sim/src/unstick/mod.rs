@@ -636,6 +636,17 @@ pub const NO_ROOM: &str = "no-room";
 /// the search is not run each tick.
 pub const OUT_AGAIN: Micros = 1_000_000;
 
+/// How a walk that got where it was going comes to rest among the bodies there ([`Ladder::stand_apart`], #9248).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Rest {
+    /// It stands with both bodies' room from every other.
+    Room,
+    /// It is stepped to the nearest place that has that room.
+    Stepping,
+    /// No such place is near: the bodies whose room it stands in, nearest first.
+    Crowded(Vec<Id>),
+}
+
 /// What the ladder reads of the world beyond walking's.
 pub trait Unstick: World {
     /// When the owner of link `link` last let someone in or turned it, µs, if it takes it in turns.
@@ -1114,8 +1125,17 @@ impl Ladder {
         if runner.in_crew(who) {
             return None;
         }
-        let body = *runner.controller.body(who)?;
-        let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
+        let taken = self.rooms_about(runner, who, thing);
+        self.step_out(runner, town, (who, order, speed), goal, &taken, |_| true)
+    }
+
+    /// The places whose room `who` keeps out of when it is stepped out of a crowd ([`Ladder::step_back`] says which),
+    /// each with its body's class: those a step of [`BACK_MAX`] can come near.
+    fn rooms_about(&self, runner: &Runner, who: Id, thing: Option<Id>) -> Vec<(Vec3, Size)> {
+        let Some(body) = runner.controller.body(who) else {
+            return Vec::new();
+        };
+        let (node, at, size) = (node_of(body), body.pose.position, size_of(runner, who));
         let keeps = |id: Id| {
             id != who && !runner.in_crew(id) && (thing.is_none() || runner.thing_of(id) != thing)
         };
@@ -1146,17 +1166,138 @@ impl Ladder {
             .iter()
             .filter(|&&(n, _, _)| n == node)
             .map(|&(_, p, s)| (p, s));
-        let taken: Vec<(Vec3, Size)> = bodies
+        bodies
             .chain(granted)
             .chain(aside)
             .filter(|&(p, s)| len(p, at) <= BACK_MAX + size.apart_mm(s) * 1000)
-            .collect();
-        let to = back_out(town, node, (at, size), goal, &taken, |to| {
-            town.may_walk_to(&body, to) && town.walks_straight(&body, to)
+            .collect()
+    }
+
+    /// Steps `who` straight out of the rooms in `taken` by [`back_out`], away from `goal` first, to a point `may` allows.
+    fn step_out(
+        &mut self,
+        runner: &mut Runner,
+        town: &Town,
+        (who, order, speed): (Id, Id, i64),
+        goal: Vec3,
+        taken: &[(Vec3, Size)],
+        may: impl Fn(Vec3) -> bool,
+    ) -> Option<Vec3> {
+        let body = *runner.controller.body(who)?;
+        let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
+        let to = back_out(town, node, (at, size), goal, taken, |to| {
+            may(to) && town.may_walk_to(&body, to) && town.walks_straight(&body, to)
         })?;
+        self.carry_out(runner, (who, order, speed), vec![to])
+    }
+
+    /// `who`, whose walk ended inside another body's room with no straight way out ([`Ladder::step_back`]), goes back
+    /// the way it came (#9248): along `way`, the points it walked through in its node's frame, oldest first, to the
+    /// last of them that has both bodies' room from every other, at most [`BACK_MAX`] back. A body that walked round a
+    /// corner to where it was stopped has no straight way out and this one. Each stretch is judged now, as a step back
+    /// is: on its own walkable surface, and no nearer another than it is, or than [`BACK_SQUEEZE`]. Returns where it is
+    /// carried to, if anywhere.
+    pub fn step_back_along(
+        &mut self,
+        runner: &mut Runner,
+        town: &Town,
+        (who, order, speed): (Id, Id, i64),
+        way: &[Vec3],
+    ) -> Option<Vec3> {
+        if runner.in_crew(who) {
+            return None;
+        }
+        let mut body = *runner.controller.body(who)?;
+        let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
+        let taken = self.rooms_about(runner, who, None);
+        let room = |p: Vec3| {
+            taken
+                .iter()
+                .all(|&(t, s)| len(t, p) >= size.apart_mm(s) * 1000)
+        };
+        if room(at) {
+            return None;
+        }
+        let (mut line, mut walked) = (Vec::new(), 0);
+        for &p in way.iter().rev() {
+            let from = body.pose.position;
+            let step = len(from, p);
+            if step == 0 {
+                continue;
+            }
+            walked += step;
+            let clear = taken
+                .iter()
+                .all(|&(t, _)| to_segment(from, p, t) >= len(t, at).min(BACK_SQUEEZE));
+            if walked > BACK_MAX
+                || !clear
+                || !town.may_walk_to(&body, p)
+                || !town.walks_straight(&body, p)
+            {
+                return None;
+            }
+            line.push(p);
+            if room(p) && Unstick::legal(town, node, p) {
+                return self.carry_out(runner, (who, order, speed), line);
+            }
+            body.pose.position = p;
+        }
+        None
+    }
+
+    /// `who`, whose walk arrived, stands with both bodies' room from every other (#9248), or is stepped to the nearest
+    /// place that has it, up to [`BACK_MAX`] away, by a step back's own rule ([`back_out`]). With `about` (a point in its
+    /// node's frame and a distance) it stays that near the point, or as near as it is if that is farther.
+    pub fn stand_apart(
+        &mut self,
+        runner: &mut Runner,
+        town: &Town,
+        (who, order, speed): (Id, Id, i64),
+        about: Option<(Vec3, i64)>,
+    ) -> Rest {
+        let Some(body) = runner.controller.body(who).copied() else {
+            return Rest::Room;
+        };
+        let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
+        let taken = self.rooms_about(runner, who, None);
+        if taken
+            .iter()
+            .all(|&(t, s)| len(t, at) >= size.apart_mm(s) * 1000)
+        {
+            return Rest::Room;
+        }
+        let near = |p: Vec3| about.is_none_or(|(c, most)| len(c, p) <= most.max(len(c, at)));
+        let goal = about.map_or(at, |(c, _)| c);
+        if self
+            .step_out(runner, town, (who, order, speed), goal, &taken, near)
+            .is_some()
+        {
+            return Rest::Stepping;
+        }
+        let mut by: Vec<(i64, Id)> = runner
+            .controller
+            .bodies()
+            .filter(|b| b.id != who && node_of(b) == node)
+            .map(|b| (len(b.pose.position, at), b.id))
+            .filter(|&(d, id)| d < size.apart_mm(size_of(runner, id)) * 1000)
+            .collect();
+        by.sort_unstable();
+        Rest::Crowded(by.into_iter().map(|(_, id)| id).collect())
+    }
+
+    /// Carries `who` along `line` on its own node at `speed`, recorded as a step aside of its own.
+    fn carry_out(
+        &mut self,
+        runner: &mut Runner,
+        (who, order, speed): (Id, Id, i64),
+        line: Vec<Vec3>,
+    ) -> Option<Vec3> {
+        let body = *runner.controller.body(who)?;
+        let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
+        let to = *line.last()?;
         let track = Track {
             link: None,
-            line: vec![to],
+            line,
             speed,
             to: node,
             arrive: None,
