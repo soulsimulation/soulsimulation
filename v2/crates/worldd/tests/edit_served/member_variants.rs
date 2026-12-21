@@ -44,8 +44,8 @@ const LEAVE_MOST: i64 = 60_000_000 / TICK_US;
 enum Stock {
     /// Where the plan's fixture lists it.
     Listed,
-    /// Every piece 0.3 m off its listed point, each the next way round.
-    Off,
+    /// Every piece this many mm off its listed point, each the next way round, the first so many quarter turns on.
+    Off(i64, usize),
     /// Laid out from the plan by `tools/playtest/rack-bay/layout-stock.mjs`.
     FromPlan,
 }
@@ -110,10 +110,19 @@ fn variant_4_the_stock_is_laid_out_from_the_plan() {
 }
 
 #[test]
-#[ignore = "gap: #9202"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_5_every_piece_lies_off_its_listed_point() {
-    let stock = Stock::Off;
+    let stock = Stock::Off(300, 0);
     run("stock 0.3 m off", "v5", Variant { stock, ..PLAIN });
+}
+
+/// #9202: a beam that goes on the far side of the deck is carried round to it.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_9_every_piece_lies_off_the_opposite_way() {
+    let stock = Stock::Off(300, 2);
+    let name = "stock 0.3 m off, the opposite way";
+    run(name, "v9", Variant { stock, ..PLAIN });
 }
 
 #[test]
@@ -391,9 +400,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         Stock::FromPlan => from_plan(&root, &plan_file, &people),
         _ => staging(slots, &root, n == 13),
     };
-    if v.stock == Stock::Off {
+    if let Stock::Off(mm, turn) = v.stock {
         for (k, r) in rows.iter_mut().enumerate() {
-            let (dx, dz) = [(300, 0), (0, 300), (-300, 0), (0, -300)][k % 4];
+            let (dx, dz) = [(mm, 0), (0, mm), (-mm, 0), (0, -mm)][(k + turn) % 4];
             (r.1, r.2) = (r.1 + dx, r.2 + dz);
         }
     }
