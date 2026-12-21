@@ -4092,20 +4092,23 @@ impl Engine {
                 }
                 // The fifth order: a holder's kept leave waits while its crew's part is on its way, or its own safe step
                 // waits for its commit; it is asked again each tick ([`Engine::holder_leave_step`]).
-                if self.kept_leaves.contains(&a.id) && self.crew_busy(activity) {
+                // Its part stopped for a body in its arc (#8500) is asked down below instead, so the reason is said.
+                let stopped = self.raise_waits_for(&tree, activity).is_some();
+                if self.kept_leaves.contains(&a.id) && self.crew_busy(activity) && !stopped {
                     self.keep_parked_leave(&mut tree, request, a, now)?;
                     self.leave_waits.insert(a.id, request);
                     return Ok(());
                 }
                 // A member's leave while its crew's part turns is kept, and taken once it stands or lies, or (stopped
-                // held) once the leave's own lowering has laid it down.
+                // held) once the leave's own lowering has laid it down. While it waits for a body in its arc (#8500) that
+                // lowering is refused, naming the body: that is why the leave waits, said on the crew.
                 if self.raising.contains_key(&activity)
                     && self
                         .activities
                         .everyone(activity)
                         .is_some_and(|m| m.iter().any(|m| m.body == a.body))
                 {
-                    let step = self.raise_parked(activity).then_some(Verb::Lower);
+                    let step = (self.raise_parked(activity) || stopped).then_some(Verb::Lower);
                     return self.holder_leave_step(live, c, slots, town, activity, a, step, now);
                 }
                 // A return can wait for another worker to move. Keep a member's leave
@@ -5786,8 +5789,7 @@ impl Engine {
             return Err(refusal(
                 "raise.under-way",
                 format!(
-                    "{} holds its part where it leans: its raise was given up; next: part lower {} to lay it down, \
-                     then leave",
+                    "{} holds its part where it leans; next: part lower {} to lay it down, then leave",
                     show(activity),
                     show(activity)
                 ),

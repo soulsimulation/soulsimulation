@@ -411,6 +411,14 @@ impl Engine {
                 member_parent(&tree, child) == Some(activity)
                     && (goal_of(&tree, child).is_some() || self.carries.contains_key(&child))
             });
+            // #8500: a part that waits on its way for a body in its arc is still its crew's work, and the build's wait
+            // while it lasts, naming the body.
+            let arc = child.and_then(|a| self.raise_waits_for(&tree, a));
+            if arc.is_some() || self.waits_for_arc(activity) {
+                let wait = arc.map(|s| BuildWait::Refused(s.refusal, s.tested));
+                self.build_wait(&mut tree, activity, wait, now);
+            }
+            let c = &b.runner.controller;
             if child.is_some_and(|a| self.working(c, a, now)) {
                 continue;
             }
@@ -1189,6 +1197,14 @@ impl Engine {
                 .or_else(|| asm.skipped_fact(&r))
         });
         BuildWait::Refused(r, tested)
+    }
+
+    /// Whether what build `activity` says it waits for is a body in the arc of its part on its way (#8500). A place
+    /// passed over for such a body has the same reason, and that one stands: only its own pass takes it back.
+    fn waits_for_arc(&self, activity: Id) -> bool {
+        matches!(self.build_waits.get(&activity),
+            Some(BuildWait::Refused(r, _)) if r.name == super::raise::ARC_BLOCKED_REFUSAL
+                && self.asm.as_ref().is_none_or(|asm| asm.skipped_fact(r).is_none()))
     }
 
     fn build_wait(&mut self, tree: &mut Tree, activity: Id, next: Option<BuildWait>, now: Micros) {

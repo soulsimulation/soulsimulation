@@ -189,7 +189,16 @@ tried again once a tick while the walkers' maps go stale (bodies moving near it)
 never turned back for it; past that the raise stops held where it stands: `souls:carry-track` `souls:raise-held` why
 `souls:map-busy`, then `souls:carry-grips` `souls:held`, the ask refused `raise.map-busy` if still open. Asked again
 (`part raise` by a member of the crew), it is seated as its end would have been; `part lower` lays it down from there
-(`souls:lower` why `souls:lower-asked`). A raise whose ticks fail in a row is given up: `souls:carry-track`
+(`souls:lower` why `souls:lower-asked`). A part on its way up or down never turns through a body: while one is where its
+next step would pass, its own crew included, it stands still, says `souls:carry-track` `souls:raise-waits` why
+`souls:arc-blocked` naming that body (field 7) once a second has passed, and goes on by itself when the body has moved
+clear (its phase again, why `souls:arc-clear`); a crew that asks meanwhile is refused `raise.arc-blocked`, and a build
+gives the same as its wait. After 10 s a raise turns back (`souls:lower` why `souls:arc-blocked`) and a lowering stops
+held where it leans (`souls:raise-held` why `souls:lower-blocked`, naming the body) until its crew asks `part lower`
+again, refused `raise.lower-blocked` while the body is still there, or `part raise`, which stands it up again
+(`souls:raise` why `souls:raise-asked`). A member's leave asked while it waits is kept, its crew's
+`souls:member-waiting` saying `raise.arc-blocked` and the body, and is answered once the part lies.
+A raise whose ticks fail in a row is given up: `souls:carry-track`
 `souls:raise-given-up` why `souls:raise-ticks-failed`, then `souls:carry-grips` `souls:released`, the part where its
 last sample had it. Another slot named is refused `raise.not-at-slot`, a holder out of reach
 `part.grip-out-of-reach`; a leave is refused `raise.under-way` until it is seated or laid down; a world started again
