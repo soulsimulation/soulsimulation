@@ -8,15 +8,15 @@ use super::*;
 use replica::sync::{self, Copy, wire};
 
 /// One Soul's copy of the served world, held from its first sync to its last.
-struct Client {
+pub(super) struct Client {
     s: UnixStream,
     actor: Value,
-    copy: Copy,
+    pub(super) copy: Copy,
     asked: u64,
 }
 
 impl Client {
-    fn new(socket: &Path, actor: Actor) -> Client {
+    pub(super) fn new(socket: &Path, actor: Actor) -> Client {
         let (n, id) = match actor {
             Actor::Soul(id) => (1, id),
             Actor::Creator(id) => (2, id),
@@ -53,7 +53,7 @@ impl Client {
     }
 
     /// The copy synced from the top, and the last entry of the log the world answered it from.
-    fn sync(&mut self) -> u64 {
+    pub(super) fn sync(&mut self) -> u64 {
         let a = self.ask(BTreeMap::from([(wire::IDS, Value::Array(vec![]))]));
         let Some(Value::Array(version)) = a.get(&1) else {
             panic!("a version")
@@ -79,7 +79,7 @@ impl Client {
     }
 
     /// Every record the copy holds, by its hash; none for one withheld.
-    fn records(&self) -> BTreeMap<Vec<u8>, Option<Vec<u8>>> {
+    pub(super) fn records(&self) -> BTreeMap<Vec<u8>, Option<Vec<u8>>> {
         let held = self.copy.reach().expect("the copy's records");
         held.iter()
             .map(|h| (h.clone(), self.copy.record(h).map(<[u8]>::to_vec)))
@@ -87,7 +87,7 @@ impl Client {
     }
 }
 
-fn has(bytes: &[u8], id: Id) -> bool {
+pub(super) fn has(bytes: &[u8], id: Id) -> bool {
     let id = encode(&id.to_value()).unwrap();
     bytes.windows(id.len()).any(|w| w == id)
 }

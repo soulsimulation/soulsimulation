@@ -3299,10 +3299,61 @@ impl Clock {
     }
 
     fn frame(&self, answer: &Answer) -> Vec<u8> {
+        let unsaid = self.unsaid(answer);
+        let answer = unsaid.as_ref().unwrap_or(answer);
         encode(&Value::Map(
             [(1, self.version()), (2, answer.to_value())].into(),
         ))
         .unwrap_or_default()
+    }
+
+    /// #9226: a refusal as its Soul may be told it, where its words or its list of changed nodes name a thing or a body
+    /// kept from that Soul in a closed container: the refusal stands, and says "something you cannot see" for it. None
+    /// when it names none. The world's own rules read every link and every member; what a Soul is told goes by what its
+    /// copy has. Every answer is written here, so no refusal's maker has to ask.
+    fn unsaid(&self, answer: &Answer) -> Option<Answer> {
+        let Answer::Refused {
+            actor: Actor::Soul(soul),
+            reason,
+            detail,
+            changed,
+            ..
+        } = answer
+        else {
+            return None;
+        };
+        if self.closed.is_empty() || (detail.is_none() && changed.is_empty()) {
+            return None;
+        }
+        let tree = self.replica.tree();
+        let hidden = |id: Id| self.closed.hidden_from_soul(tree, id, *soul);
+        let words = detail
+            .as_deref()
+            .and_then(|d| crate::closed::unsaid(tree, d, &hidden))
+            .and_then(|w| said(reason.as_str(), &w));
+        if words.is_none() && !changed.iter().any(|id| hidden(*id)) {
+            return None;
+        }
+        let mut out = answer.clone();
+        if let Answer::Refused {
+            detail, changed, ..
+        } = &mut out
+        {
+            if words.is_some() {
+                *detail = words;
+            }
+            changed.retain(|id| !hidden(*id));
+        }
+        Some(out)
+    }
+
+    /// `words` as everyone may read them, for an entry of the log: a thing in a closed container is not named (#9226).
+    fn unsaid_to_all(&self, words: &str) -> Option<String> {
+        if self.closed.is_empty() {
+            return None;
+        }
+        let tree = self.replica.tree();
+        crate::closed::unsaid(tree, words, &|id| self.closed.hides(tree, id))
     }
 
     fn refusal(&self, actor: Actor, sequence: u64, reason: &str) -> Answer {
@@ -7065,7 +7116,8 @@ impl Clock {
             }
         }
         if let Some(h) = how {
-            fields.insert(2, Value::Bytes(h.as_bytes().to_vec()));
+            let h = self.unsaid_to_all(h).unwrap_or_else(|| h.to_owned());
+            fields.insert(2, Value::Bytes(h.into_bytes()));
         }
         if let Some(d) = due.and_then(|d| u64::try_from(d).ok()) {
             fields.insert(5, Value::Uint(d));
@@ -7074,6 +7126,7 @@ impl Clock {
             fields.insert(7, Value::Uint(mm));
         }
         if let Some(w) = self.words_next.take() {
+            let w = self.unsaid_to_all(&w).unwrap_or(w);
             fields.insert(8, Value::Bytes(w.into_bytes()));
         }
         if let Some(by) = self.held_next.take() {

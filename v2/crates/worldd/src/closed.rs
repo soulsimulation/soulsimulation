@@ -10,6 +10,10 @@
 //!   holds it.
 //! - **A link to a thing inside** (#9213) is left out of the record of the thing in the open that lists it, for the same
 //!   askers: that thing's own record would name the hidden one. It is listed again once the thing is taken out.
+//! - **A field that names a thing inside** (#9226: an activity's members, a crew's load) is given to the same askers
+//!   without it, as `replica::unnamed` has it by the value's shape; so are an entry's values and events
+//!   ([`Inside::told`]), and a refusal's words and ids ([`unsaid`]). The world's own node keeps it: a member that
+//!   hides stays a member.
 //! - **A body hidden inside** (#7375): a body in a place of a closed thing (a standing slot inside its bounds, entered
 //!   by the kind's own form) is its child, so it is kept from everyone else as a thing is. Its own Soul always sees
 //!   it and what it holds, and is sent its entries: the hand-off into the place is the world's entry, not the Soul's.
@@ -25,6 +29,8 @@
 //! ([`Closed::hidden`], [`Closed::hides`]) and its entries ([`Inside`]) until it is taken out (`view_out`).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+mod named;
 
 use replica::effects::{Actor, Body, Change, Part, TransferRec, read_id};
 use replica::encode::{Value, decode, encode};
@@ -207,6 +213,15 @@ impl Closed {
         !self.kinds.is_empty() && hides_from(&Seen(self, tree), id, body)
     }
 
+    /// [`Closed::hides_from`] asked for a Soul by its own id: what its own body holds, and that body itself, is never
+    /// hidden from it, wherever it hides (as `acts::hidden_from` has it for a body).
+    pub(crate) fn hidden_from_soul(&self, tree: &Tree, id: Id, soul: Id) -> bool {
+        self.hides_from(tree, id, soul) && {
+            let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
+            !std::iter::successors(Some(id), up).any(|n| soul_of(tree, n) == soul)
+        }
+    }
+
     /// Every node of `tree` in a closed container, at any depth: those [`Closed::hides`].
     pub fn hidden(&self, tree: &Tree) -> BTreeSet<Id> {
         let mut out = BTreeSet::new();
@@ -226,6 +241,61 @@ impl Closed {
         }
         out
     }
+}
+
+/// What words say in place of a thing or a body their reader is not told of (#9226).
+pub(crate) const UNSEEN: &str = "something you cannot see";
+
+/// The ids in `words`, `<scope>:<number>`, each with where it stands: its scope's bytes in hex, the first alone
+/// (`world_model::show`) or all sixteen.
+fn ids_said(words: &str) -> Vec<(std::ops::Range<usize>, Vec<u8>, u64)> {
+    let hex = |b: &&u8| b.is_ascii_digit() || (b'a'..=b'f').contains(*b);
+    let bytes = words.as_bytes();
+    let apart = |b: Option<&u8>| b.is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b':');
+    let mut out = Vec::new();
+    for (colon, _) in words.match_indices(':') {
+        let digits = bytes[colon + 1..].iter();
+        let end = colon + 1 + digits.take_while(|b| b.is_ascii_digit()).count();
+        let from = colon - bytes[..colon].iter().rev().take_while(hex).count();
+        let before = from.checked_sub(1).map(|i| &bytes[i]);
+        if !matches!(colon - from, 2 | 32) || !apart(before) || !apart(bytes.get(end)) {
+            continue;
+        }
+        let scope: Result<Vec<u8>, _> = (from..colon)
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&words[i..i + 2], 16))
+            .collect();
+        if let (Ok(scope), Ok(n)) = (scope, words[colon + 1..end].parse()) {
+            out.push((from..end, scope, n));
+        }
+    }
+    out
+}
+
+/// `words` with each id in them that is of a node `hidden` says is replaced by [`UNSEEN`]; none when they name none.
+/// Said by its scope's first byte an id can be more than one node's: hidden when one of them is (closed, never open, on
+/// a doubt). The tree is walked only for words that say an id.
+pub(crate) fn unsaid(tree: &Tree, words: &str, hidden: &impl Fn(Id) -> bool) -> Option<String> {
+    let said = ids_said(words);
+    if said.is_empty() {
+        return None;
+    }
+    let mut unseen = vec![false; said.len()];
+    let mut todo = vec![tree.root()];
+    while let Some(h) = todo.pop() {
+        todo.extend(tree.children(h).unwrap_or_default());
+        let Some(id) = tree.node(h).map(|n| n.id()) else {
+            continue;
+        };
+        for (gone, (_, scope, n)) in unseen.iter_mut().zip(&said) {
+            *gone |= id.counter() == *n && id.scope().0.starts_with(scope) && hidden(id);
+        }
+    }
+    let mut out = words.to_owned();
+    for ((at, ..), _) in said.iter().zip(&unseen).rev().filter(|(_, gone)| **gone) {
+        out.replace_range(at.clone(), UNSEEN);
+    }
+    unseen.contains(&true).then_some(out)
 }
 
 /// A body's Soul by its `souls:body-of` link; any other id (a Soul, which is no node of the tree) is its own.
@@ -265,6 +335,8 @@ pub(crate) struct Withhold {
     put_by: BTreeMap<Id, Id>,
     /// The closed containers of the tree at a version.
     containers: Option<(u64, Vec<Id>)>,
+    /// The nodes whose fields name another, read from the tree when first asked for and followed from then (#9226).
+    named: Option<named::Named>,
     /// Each Soul's redaction at a version.
     redactions: BTreeMap<Id, (u64, Redaction)>,
     /// Rewritten records by their hash, as made for any asker (a record with less in it shows no one more), and the
@@ -285,6 +357,9 @@ impl Withhold {
     pub(crate) fn applied(&mut self, tree: &Tree, part: &Part) {
         if self.closed.is_empty() {
             return;
+        }
+        if let Some(named) = &mut self.named {
+            named.applied(tree, part);
         }
         for e in &part.effects {
             let Actor::Soul(soul) = e.envelope.actor else {
@@ -346,11 +421,18 @@ impl Withhold {
             return false;
         }
         let (id, chunk, ties) = match decode(record).map(|d| d.value) {
-            Ok(Value::Map(m)) => (
-                m.get(&1).and_then(|v| read_id(v).ok()),
-                !m.contains_key(&1) && m.contains_key(&10),
-                m.get(&9).map(ends_of).unwrap_or_default(),
-            ),
+            Ok(Value::Map(m)) => {
+                // What its links end at, and what its fields name.
+                let mut ties = m.get(&9).map(ends_of).unwrap_or_default();
+                if let Some(fields) = m.get(&6) {
+                    replica::unnamed::ids(fields, &mut |id| ties.push(id));
+                }
+                (
+                    m.get(&1).and_then(|v| read_id(v).ok()),
+                    !m.contains_key(&1) && m.contains_key(&10),
+                    ties,
+                )
+            }
             _ => (None, false, Vec::new()),
         };
         match id {
@@ -359,7 +441,8 @@ impl Withhold {
             // (`rewritten`), the real ones never served to it.
             None => !chunk,
             Some(id) if tree.handle(id).is_none() => true,
-            // One made before a thing it lists a link to was hidden, asked for since by its hash (#9213).
+            // One made before a thing it lists a link to was hidden, asked for since by its hash (#9213), or before
+            // one a field of it names was (#9226).
             Some(id) => {
                 self.withheld(tree, asker, id)
                     || ties.into_iter().any(|e| self.withheld(tree, asker, e))
@@ -457,9 +540,20 @@ impl Withhold {
                 rewrites(tree, c, &mut changed);
             }
         }
-        let untied = untied(tree, hidden);
+        let (within, untied) = untied(tree, hidden);
         for owner in untied.values() {
             rewrites(tree, *owner, &mut changed);
+        }
+        // #9226: the nodes in the open one of whose fields names one of them.
+        let holders = match within.is_empty() {
+            true => BTreeSet::new(),
+            false => self
+                .named
+                .get_or_insert_with(|| named::Named::new(tree))
+                .holders(tree, &within),
+        };
+        for holder in &holders {
+            rewrites(tree, *holder, &mut changed);
         }
         let mut order: Vec<(u32, Id)> = changed.into_iter().map(|(id, d)| (d, id)).collect();
         order.sort_by(|a, b| b.cmp(a));
@@ -484,17 +578,12 @@ impl Withhold {
             if let Some(Value::Array(links)) = m.get_mut(&9) {
                 links.retain(|l| !link_id(l).is_some_and(|l| untied.contains_key(&l)));
             }
-            let public =
-                matches!(m.get(&5), Some(Value::Map(a)) if a.get(&1) == Some(&Value::Uint(1)));
-            let Ok(bytes) = encode(&Value::Map(m)) else {
+            if holders.contains(&id) {
+                unnamed(&mut m, &within, records, &mut out);
+            }
+            let Some((h, bytes)) = hashed(m) else {
                 continue;
             };
-            let purpose = if public {
-                Purpose::StatePublic
-            } else {
-                Purpose::StatePrivate
-            };
-            let h = Hash::of(purpose, &bytes);
             let hb = h.to_bytes();
             out.records.insert(hb.clone(), bytes);
             new_of.insert(old.clone(), hb);
@@ -560,8 +649,8 @@ fn rewrites(tree: &Tree, id: Id, changed: &mut BTreeMap<Id, u32>) {
 
 /// #9213: each link with one end in `hidden` (nodes an asker is not told of, with all they hold) and the node at its
 /// other end that lists it, itself not among them: that node's record would name the hidden end. Read from the hidden
-/// nodes' own links, so what it costs goes by those, not by the world.
-fn untied(tree: &Tree, hidden: Vec<Handle>) -> BTreeMap<Id, Id> {
+/// nodes' own links, so what it costs goes by those, not by the world. With them, the ids of all those nodes.
+fn untied(tree: &Tree, hidden: Vec<Handle>) -> (BTreeSet<Id>, BTreeMap<Id, Id>) {
     let (mut within, mut ties) = (BTreeSet::new(), Vec::new());
     let mut todo = hidden;
     while let Some(h) = todo.pop() {
@@ -572,13 +661,81 @@ fn untied(tree: &Tree, hidden: Vec<Handle>) -> BTreeMap<Id, Id> {
         todo.extend(tree.children(h).unwrap_or_default());
         ties.extend(tree.links_of(h).unwrap_or_default().iter().map(|e| e.link));
     }
-    ties.into_iter()
+    let untied = ties
+        .into_iter()
         .filter_map(|l| {
             let (_, ends, owner, _) = tree.link(l)?;
             Some((l, ends[usize::from(owner == End::Second)]))
         })
         .filter(|(_, owner)| !within.contains(owner))
-        .collect()
+        .collect();
+    (within, untied)
+}
+
+/// #9226: a record's fields (6) without what is `within`, and each field it holds as a record of its own (0: `[[field,
+/// hash], ...]`, `tree::BIG_FIELD`) whose value names one the same, its new record kept with the redaction's.
+fn unnamed(
+    m: &mut BTreeMap<u64, Value>,
+    within: &BTreeSet<Id>,
+    records: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
+    out: &mut Redaction,
+) {
+    let hidden = |id: Id| within.contains(&id);
+    if let Some(Value::Map(fields)) = m.get_mut(&6) {
+        *fields = replica::unnamed::fields(fields, &hidden);
+    }
+    let Some(Value::Array(apart)) = m.remove(&0) else {
+        return;
+    };
+    let mut kept = Vec::with_capacity(apart.len());
+    for item in apart {
+        let held = match &item {
+            Value::Array(pair) => match pair.as_slice() {
+                [n, Value::Bytes(h)] => Some((n.clone(), h.clone())),
+                _ => None,
+            },
+            _ => None,
+        };
+        let read = held.and_then(|(n, h)| match decode(&records(&h)?).ok()?.value {
+            Value::Map(r) => Some((n, h, r)),
+            _ => None,
+        });
+        // One that does not read is left out: closed, never open, on a doubt.
+        let Some((n, old, mut r)) = read else {
+            continue;
+        };
+        let Some(Value::Map(fields)) = r.get_mut(&6) else {
+            continue;
+        };
+        if !fields.values().any(|v| replica::unnamed::names(v, &hidden)) {
+            kept.push(item);
+            continue;
+        }
+        *fields = replica::unnamed::fields(fields, &hidden);
+        out.replaced.insert(old);
+        if fields.is_empty() {
+            continue;
+        }
+        if let Some((h, bytes)) = hashed(r) {
+            out.records.insert(h.to_bytes(), bytes);
+            kept.push(Value::Array(vec![n, Value::Bytes(h.to_bytes())]));
+        }
+    }
+    if !kept.is_empty() {
+        m.insert(0, Value::Array(kept));
+    }
+}
+
+/// A rewritten record's bytes and its hash, under its own audience's purpose (its field 5).
+fn hashed(m: BTreeMap<u64, Value>) -> Option<(Hash, Vec<u8>)> {
+    let public = matches!(m.get(&5), Some(Value::Map(a)) if a.get(&1) == Some(&Value::Uint(1)));
+    let bytes = encode(&Value::Map(m)).ok()?;
+    let purpose = if public {
+        Purpose::StatePublic
+    } else {
+        Purpose::StatePrivate
+    };
+    Some((Hash::of(purpose, &bytes), bytes))
 }
 
 /// The ends of every link in a record's list of links (field 9: `[link, {2: [end, end], ..}]` each).
@@ -657,17 +814,11 @@ fn rewritten(
             continue;
         }
         m.insert(10, Value::Array(inner_new));
-        let public = matches!(m.get(&5), Some(Value::Map(a)) if a.get(&1) == Some(&Value::Uint(1)));
-        let Ok(bytes) = encode(&Value::Map(m)) else {
+        let Some((h, bytes)) = hashed(m) else {
             kept.push(k.clone());
             continue;
         };
-        let purpose = if public {
-            Purpose::StatePublic
-        } else {
-            Purpose::StatePrivate
-        };
-        let hb = Hash::of(purpose, &bytes).to_bytes();
+        let hb = h.to_bytes();
         out.records.insert(hb.clone(), bytes);
         out.replaced.insert(b.clone());
         kept.push(Value::Bytes(hb));
@@ -1018,6 +1169,39 @@ impl Inside {
             hit = self.under(e.envelope.node, &mut about);
         }
         hit.then_some(about)
+    }
+
+    /// The nodes in a closed container that the values and events of `e`, an entry just followed, name, those it is
+    /// `about` ([`Inside::apply_about`]) left out: who is not told of one is sent the entry without it (#9226,
+    /// [`Inside::told`]).
+    pub fn named(&self, e: &replica::effects::Effect, about: &[Id]) -> BTreeSet<Id> {
+        let mut out = BTreeSet::new();
+        if !self.containers.is_empty() {
+            replica::unnamed::entry_ids(e, &mut |id| {
+                if !about.contains(&id) && self.hides(id) {
+                    out.insert(id);
+                }
+            });
+        }
+        out
+    }
+
+    /// Entry `e`, which names `named` ([`Inside::named`]), as `soul` is told it, or with none as everyone else is:
+    /// without those kept from it. None when nothing of it is left. A Soul is told of its own body and what that holds,
+    /// and of what every closed container above shows it ([`Inside::shows_to`]).
+    pub fn told(
+        &self,
+        e: &replica::effects::Effect,
+        named: &BTreeSet<Id>,
+        soul: Option<Id>,
+    ) -> Option<replica::effects::Effect> {
+        let own = |id: Id, soul: Id| {
+            std::iter::successors(Some(id), |id| self.parent.get(id).copied())
+                .take(MOST_ABOVE)
+                .any(|n| self.soul_of(n) == soul)
+        };
+        let shown = |id: Id| soul.is_some_and(|s| own(id, s) || self.shows_to(id, s));
+        replica::unnamed::entry(e, &|id| named.contains(&id) && !shown(id))
     }
 
     /// Follows one change: whether it touches a node in a closed container, whose chain it adds to `about`.
@@ -1505,12 +1689,13 @@ mod tests {
         }
 
         /// One part of `effects`, to the tree and, entry by entry, to the log's reader.
-        fn apply(&mut self, effects: Vec<Effect>) {
+        fn apply(&mut self, effects: Vec<Effect>) -> Part {
             let p = part(&self.h, self.tree.next(), effects);
             for e in &p.effects {
                 self.inside.apply(e);
             }
             self.tree.apply(&self.h, &p).unwrap();
+            p
         }
 
         /// The tree's answer and the log reader's to [`Closed::hides_from`] are the same for every pair of `ids`, and
@@ -1772,5 +1957,90 @@ mod tests {
         assert!(!inside.shows_to(key, one) && !inside.shows_to(key, two));
         inside.apply(&changes(room, vec![Change::Unlink { link: id(11) }]));
         assert!(inside.shows_to(key, two) && !inside.shows_to(key, one));
+    }
+
+    #[test]
+    /// #9226: an activity in the open with a member that hides in a crate the looker does not see into, and one it
+    /// does. Its fields name the member still; what everyone is told of an entry that writes them does not, and the
+    /// hider is told of its own body. The index of what fields name follows the log, and a refusal's words name only
+    /// what their reader sees.
+    fn a_member_that_hides_is_named_to_nobody_it_is_hidden_from() {
+        let mut b = Both::new();
+        let zone = b.h.zone;
+        let id = |n: u64| Id::new(zone.scope(), 9_226_000 + n).unwrap();
+        let soul = |n: u64| Id::new(Scope([9; 16]), n).unwrap();
+        let (crate_, hider, other, looker, ring) = (id(1), id(2), id(3), id(4), id(5));
+        let set = |field, to| Change::Set {
+            node: ring,
+            field,
+            to,
+            by: None,
+        };
+        let members = |of: &[(u64, Id)]| {
+            let row = |(n, body): &(u64, Id)| {
+                Value::Array(vec![Value::Uint(1), body.to_value(), soul(*n).to_value()])
+            };
+            Value::Array(of.iter().map(row).collect())
+        };
+        let mut index = named::Named::new(&b.tree);
+        let first = vec![
+            make(crate_, BOX, pose(zone, None)),
+            make(hider, BODY, pose(zone, None)),
+            make(other, BODY, pose(zone, None)),
+            make(looker, BODY, pose(zone, None)),
+            make(ring, THING, pose(zone, None)),
+            link(id(11), BODY_OF, [hider, soul(1)]),
+            link(id(12), BODY_OF, [other, soul(2)]),
+            link(id(13), BODY_OF, [looker, soul(3)]),
+            link(id(14), "souls:opener", [crate_, looker]),
+        ];
+        let wrote = changes(ring, vec![set(204, members(&[(1, hider), (2, other)]))]);
+        let part = b.apply(vec![changes(zone, first), wrote]);
+        index.applied(&b.tree, &part);
+        let hiding = BTreeSet::from([hider]);
+        assert_eq!(index.holders(&b.tree, &hiding), BTreeSet::from([ring]));
+        assert!(index.as_read(&b.tree));
+
+        let both = changes(ring, vec![set(204, members(&[(1, hider), (2, other)]))]);
+        assert!(b.inside.named(&both, &[]).is_empty(), "in the open");
+        let part = b.apply(hand(&b.h, id(20), hider, pose(crate_, Some(1))));
+        index.applied(&b.tree, &part);
+        let named = b.inside.named(&both, &[]);
+        assert_eq!(named, hiding);
+        assert!(b.inside.named(&both, &[hider]).is_empty(), "it is about it");
+        let without = changes(ring, vec![set(204, members(&[(2, other)]))]);
+        let told = |soul| b.inside.told(&both, &named, soul);
+        assert_eq!(told(None), Some(without.clone()), "everyone");
+        assert_eq!(told(Some(soul(2))), Some(without), "the other member");
+        assert_eq!(told(Some(soul(1))), Some(both.clone()), "its own Soul");
+        assert_eq!(told(Some(soul(3))), Some(both.clone()), "one who sees in");
+        let alone = changes(ring, vec![set(205, hider.to_value())]);
+        assert_eq!(b.inside.told(&alone, &named, None), None, "nothing is left");
+
+        // The words of a refusal: the hider's id by its scope's first byte, twice, and whole; the other member's.
+        let whole = |i: Id| {
+            let hex = replica::encode::to_hex(&i.scope().0);
+            format!("{hex}:{}", i.counter())
+        };
+        let said = |a: String, b: String| {
+            format!("role:one by {a}; {a}, {b}; {} at 12:30 (x{a})", show(other)).replace(
+                &format!("x{a}"),
+                &format!("x{}", show(hider)),
+            )
+        };
+        let words = said(show(hider), whole(hider));
+        let read = |s: Id| {
+            let hidden = |i: Id| b.closed.hidden_from_soul(&b.tree, i, s);
+            unsaid(&b.tree, &words, &hidden)
+        };
+        let unseen = said(UNSEEN.to_owned(), UNSEEN.to_owned());
+        assert_eq!(read(soul(2)), Some(unseen));
+        assert_eq!(read(soul(1)), None, "its own body");
+        assert_eq!(read(soul(3)), None, "seen into");
+
+        // The activity's node removed: the index lets go of it.
+        let part = b.apply(vec![changes(ring, vec![Change::Remove { node: ring }])]);
+        index.applied(&b.tree, &part);
+        assert!(index.holders(&b.tree, &hiding).is_empty() && index.as_read(&b.tree));
     }
 }

@@ -4119,6 +4119,91 @@ fn i3948_a_closed_containers_contents_stay_out_of_the_public_stream_until_taken_
 }
 
 #[test]
+/// #9226: a node in the open whose fields name a thing in the closed crate is public without it, in the baseline, in
+/// the state after each part and in every entry: named when the thing is hidden, written again while it is, and whole
+/// once it is out. A reader plays each part, so its state is the one whose digest the part gives.
+fn i9226_a_field_that_names_a_hidden_thing_is_public_without_it() {
+    let h = header();
+    let d = scratch("i9226-named");
+    let views = d.join("views");
+    let store = directoryd::directory::store::Memory::default();
+    let id = |n| Id::new(Scope([0x92; 16]), n).unwrap();
+    let (crate_, hidden, beside) = (id(1), id(2), id(3));
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let name = |seq, field, to| {
+        let change = ChangeRec {
+            change: set(beside, field, to),
+            rest: Rest::new(),
+        };
+        w3e_effect(seq, beside, Audience::Everyone, Body::Changes(vec![change]))
+    };
+    let both = |n| Value::Array(vec![crate_.to_value(), hidden.to_value(), id(n).to_value()]);
+    let built = w3e_packet(
+        &h,
+        vec![
+            i3948_create(&h, 0, crate_, h.zone, 5),
+            i3948_create(&h, 1, hidden, crate_, 3),
+            i3948_create(&h, 2, beside, h.zone, 3),
+            name(3, 41, both(3)),
+        ],
+    );
+    actual.apply_bytes(&built).unwrap();
+    let start = PublicStart {
+        root: &views,
+        header: &h,
+        key: key(&h),
+        initial: actual.frozen(),
+        record: 0,
+        checkpoint: None,
+        text: None,
+        names: None,
+        clock_seed: None,
+        history: None,
+    };
+    let mut out = PublicWriter::open_hiding(start, &store, i3948_closed(&h)).unwrap();
+    let baseline = out.baseline.clone();
+    assert!(!i3948_names(&baseline, hidden) && i3948_names(&baseline, crate_));
+    let header_bytes = fs::read(views.join(stream::header_path(&h))).unwrap();
+    let mut viewer = PublicPlayer::start(&header_bytes, &baseline).unwrap();
+    let folder = out.generation_dir();
+    let mut part = |record: u64, effects: Vec<Effect>| {
+        let p = w3e_packet(&h, effects);
+        actual.apply_bytes(&p).unwrap();
+        out.push(record, &p).unwrap();
+        out.flush().unwrap();
+        let bytes = fs::read(folder.join(record.to_string())).unwrap();
+        viewer.play(&bytes).unwrap();
+        (bytes, i3948_holds(&viewer, hidden))
+    };
+    // Written again while the thing is inside, and beside it a field that is its id alone: one entry each.
+    let (p, held) = part(0, vec![name(4, 41, both(1)), name(5, 42, hidden.to_value())]);
+    assert!(!held && !i3948_names(&p, hidden));
+    let entries = Part::read(&StreamPart::read(&p).unwrap().part).unwrap();
+    assert_eq!(entries.effects.len(), 1, "the entry that says nothing else is left out");
+    assert!(i3948_names(&p, crate_), "the other things it names are told");
+    let transfer = |n| Id::new(Scope([0x93; 16]), n).unwrap();
+    let (_, held) = part(1, i3948_move(&h, 6, hidden, h.zone, transfer(1)));
+    assert!(held, "taken out");
+    let (p, held) = part(2, vec![name(8, 41, both(3))]);
+    assert!(held && i3948_names(&StreamPart::read(&p).unwrap().part, hidden));
+    let (p, held) = part(3, i3948_move(&h, 9, hidden, crate_, transfer(2)));
+    assert!(!held && !i3948_names(&StreamPart::read(&p).unwrap().part, hidden));
+    let (p, held) = part(4, vec![name(11, 43, Value::Array(vec![both(3), both(1)]))]);
+    assert!(!held && !i3948_names(&p, hidden));
+    // A generation begun before the rule keeps naming it, and the next one starts without, with no hand-off.
+    let old = out.generation_dir();
+    (out.unnames, out.generation_parts) = (false, 6);
+    let p = w3e_packet(&h, vec![name(12, 41, both(3))]);
+    out.push(5, &p).unwrap();
+    out.flush().unwrap();
+    assert!(i3948_names(&fs::read(old.join("5")).unwrap(), hidden));
+    assert_ne!(out.generation_dir(), old, "rolled over");
+    assert!(out.unnames && out.handoff.is_none());
+    let next = fs::read(out.generation_dir().join("baseline")).unwrap();
+    assert!(!i3948_names(&next, hidden) && i3948_names(&next, crate_));
+}
+
+#[test]
 /// #7471: what a thing in a closed container holds is kept out with it. A holder with a thing in hand goes into the
 /// crate: an entry about the held thing is not published, as the holder's is not. Taken out again, with what it holds,
 /// entries about the held thing are published as usual.
@@ -4275,7 +4360,7 @@ fn i3948_a_hide_beside_a_public_change_still_leaves_the_public_state() {
         assert_eq!(i3948_holds(&out.player, thing), held);
         assert_eq!(
             out.player.state(),
-            &shown(&h, Some(&i3948_closed(&h)), actual.tree()).unwrap()
+            &shown(&h, Some((&i3948_closed(&h), true)), actual.tree()).unwrap()
         );
     }
 }
