@@ -644,9 +644,6 @@ mod tests {
         let mut hide = carried(6, building).to_vec();
         hide.push(changes(open, vec![link(7, open, other, End::First)]));
         apply(&mut im.tree, &mut kept, hide);
-        sync(&im.tree, &kept, &mut w, 2, soul, &mut before);
-        sync(&im.tree, &kept, &mut w, 2, creator, &mut full);
-        look(&im.tree, &before, &full, false);
         {
             let mut src = Withheld {
                 served: Served {
@@ -671,6 +668,9 @@ mod tests {
             }
             cut.finish(half).unwrap();
         }
+        sync(&im.tree, &kept, &mut w, 2, soul, &mut before);
+        sync(&im.tree, &kept, &mut w, 2, creator, &mut full);
+        look(&im.tree, &before, &full, false);
         let mut after = sync::Copy::default();
         sync(&im.tree, &kept, &mut w, 2, soul, &mut cut);
         sync(&im.tree, &kept, &mut w, 2, soul, &mut after);
