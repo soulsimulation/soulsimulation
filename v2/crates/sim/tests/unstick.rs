@@ -668,6 +668,50 @@ fn e16_a_walker_never_squeezes_through_a_carried_board() {
     );
 }
 
+/// #8774: a board 2 m by 1.2 m held still across the same corridor. A walker already under it walks out to its goal,
+/// though the points that stand for the board lie on every side of it; one beside it is held off as before and never
+/// comes under it.
+#[test]
+fn i8774_a_walker_under_a_held_board_walks_out_and_one_beside_it_is_held_off() {
+    for (from, out) in [(300_000, true), (-1_700_000, false)] {
+        let (mut s, n) = Scene::new("a board held over the 0.9 m corridor");
+        let f1 = n["building/floor-1"];
+        s.walker(1, f1, v(from, 0), f1, v(3_400_000, 0));
+        let y = body_of(&s, id(1)).pose.position.y;
+        let (long, wide) = (1_000_000, 600_000);
+        let mut board = sim::host::Carried::new(
+            id(900),
+            f1,
+            ([long, 0], [-long, 0]),
+            wide,
+            y,
+            Vec3::ZERO,
+            vec![id(3), id(4)],
+        );
+        let ring = [[long, wide], [long, -wide], [-long, -wide], [-long, wide]];
+        board.outline = Some((ring, [y + 900_000, y + 940_000]));
+        let points = board.points.clone();
+        s.c.carrying(vec![board]);
+        let mut closest = i64::MAX;
+        while s.c.now < LIMIT && !s.l.done(&s.c) {
+            s.l.step(&mut s.c, &mut s.t)
+                .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+            let p = body_of(&s, id(1)).pose.position;
+            for q in &points {
+                closest = closest.min(dist(v(p.x, p.z), v(q.x, q.z)));
+            }
+        }
+        let p = body_of(&s, id(1)).pose.position;
+        println!("#8774: from {from} um it ends at {p:?}, {closest} um at the closest");
+        if out {
+            assert!((p.x - 3_400_000).abs() < 100_000, "it walks out: {p:?}");
+        } else {
+            let room = 2 * skills::route::ROOM + skills::route::SLACK;
+            assert!(closest >= room - 5_000, "{closest} um, room {room}");
+        }
+    }
+}
+
 /// #5711's step back on N2's test world: bodies at rest (none walking), each added to a runner with no skill, on the
 /// node named `node_name`.
 fn step_back_scene(node_name: &str, still: &[(u64, Vec3)]) -> (Scene, Id) {
