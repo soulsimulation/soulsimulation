@@ -1780,6 +1780,13 @@ fn feed_out(
     let Some((middle, axis)) = pose else {
         return Ok(None);
     };
+    let Some(bay) = tree
+        .handle(part)
+        .and_then(|h| tree.node(h))
+        .and_then(|n| n.parent())
+    else {
+        return Ok(None);
+    };
     let [lo, hi] = load.places();
     let at = |along: i64, y: i64| {
         let p = Load::stand_at(middle, axis, [along, 0]);
@@ -1802,11 +1809,11 @@ fn feed_out(
             continue;
         };
         let floor = t.to.0.y - held.carried;
-        let Some((fixed, _)) = installed(tree, loads, ground, part) else {
+        // What the feed in is judged against ([`bay_fixed`]), the part itself left out: it is the one that moves.
+        let Some(fixed) = bay_fixed(tree, loads, ground, bay, part, floor) else {
             continue;
         };
-        let fixed = fixed.seen_from(floor);
-        let fx = &*fixed;
+        let fx = &fixed;
         let clear = |_: &Tree, a, b| sim::activity::carry::node_way(fx, &held, floor, a, b);
         let bears =
             |_: &Tree, at| sim::activity::carry::node_bears(fx, &held, floor, at).unwrap_or(false);
