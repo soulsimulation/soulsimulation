@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { castErrors, castNames, quietMinutes, readCast, soon } from './cast.mjs';
+import { cameraOf, castErrors, castNames, quietMinutes, readCast, soon } from './cast.mjs';
 import { runSteps } from './steps.mjs';
 import { commandsOf, seatRow, tableOf } from './table.mjs';
 import { thingsIn } from './rehearse.mjs';
@@ -45,6 +45,16 @@ test('each act a cast sends is a form its thing has, and each argument one that 
       }
     }
   }
+});
+
+test("a camera's cuts are hard, at seconds from the event's start", () => {
+  const at = (n) => ({ from: [n, 1, 0], at: [n, 1, 5], fov: 50 });
+  assert.deepEqual(Object.keys(cameraOf(at(1))), ['fixed']);
+  const { path } = cameraOf({ ...at(1), then: [{ at_s: 480, ...at(2) }] });
+  assert.deepEqual(path.map((k) => [k.at, k.position[0]]), [[0, 1], [494.98, 1], [495, 2]]);
+  const c = structuredClone(readCast('conference'));
+  c.camera.then = [{ at_s: 0, ...at(2) }];
+  assert.match(castErrors(c).join('; '), /later than the one before/);
 });
 
 test('a cast that breaks a rule is refused by name', () => {

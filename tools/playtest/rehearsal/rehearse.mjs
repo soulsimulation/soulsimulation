@@ -27,7 +27,7 @@ import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { hideSignIn, liveSession, naiveFolder, personEnv, seatSettings, walkHome } from '../../first-day/agent.mjs';
 import { sleep } from '../lib/clock.mjs';
-import { quietMinutes, readCast, soon } from './cast.mjs';
+import { cameraOf, FILM_BEFORE, quietMinutes, readCast, soon } from './cast.mjs';
 import { runSteps } from './steps.mjs';
 import { seatRow, tableOf } from './table.mjs';
 
@@ -141,8 +141,9 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
   eden.run.onStop(() => { for (const t of timers) clearInterval(t); for (const c of chats) c.close(); });
   try {
     run.client = eden.release.version ?? null;
-    const things = thingsIn((await eden.god('describe')).nodes ?? [], cast.things), first = Object.keys(cast.things)[0];
+    const nodes = (await eden.god('describe')).nodes ?? [], things = thingsIn(nodes, cast.things), first = Object.keys(cast.things)[0];
     run.things = things;
+    run.where = Object.fromEntries(Object.entries(things).map(([name, id]) => [name, nodes.find((n) => String(n.id) === id)?.at ?? null]));
     const homes = [], homeFor = {};
     for (const names of cast.homes) { const h = await homeOf({ eden, names, index: homes.length, live, log: say }); homes.push(h); for (const n of names) homeFor[n] = h; }
     const theirs = ['Looker', ...(cast.scripted ?? []).map((s) => s.soul)];   // the kit's own Souls: one that only looks
@@ -184,9 +185,8 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
     const filming = film ? (async () => {
       await sleep(Math.max(0, startAt - 90_000 - Date.now()));   // the page takes up to a minute to load
       const { capture } = await import('../../launch-video/capture.mjs'), { cameraShot } = await import('../../launch-video/scene.mjs');
-      const seconds = cast.lasts_min * 60 + 45, shot = cameraShot({ fixed: { position: cast.camera.from, target: cast.camera.at, fov: cast.camera.fov } }, seconds, 16 / 9);
-      // a DJ's track plays only with the page's music on
-      const side = await capture({ url: eden.world.page, music: cast.camera.music === true, out: join(dir, 'film.mp4'), seconds, size: '1280x720', fps: 30, mbps: 8, hour: '12:00', shot, preset: 'veryfast', onReady: () => startAt - 15_000, log: say });
+      const seconds = cast.lasts_min * 60 + 45, shot = cameraShot(cameraOf(cast.camera), seconds, 16 / 9);
+      const side = await capture({ url: eden.world.page, music: true, out: join(dir, 'film.mp4'), seconds, size: '1280x720', fps: 30, mbps: 8, hour: '12:00', shot, preset: 'veryfast', onReady: () => startAt - FILM_BEFORE * 1000, log: say });
       const { slowBySecond: _each, ...pacing } = side.pacing ?? {};
       run.film = { seconds, pacing, volume: side.volume ?? null };
     })().catch((e) => { run.film = { failed: String(e.message).split('\n')[0] }; say(`the film: ${run.film.failed}`); }) : null;

@@ -16,7 +16,7 @@
 //   "homes": [["Juno", "Pip", "Wren"], ["Ash", "Moss", "Tove"]],                // one owner's homes, three Souls each
 //   "seats": [{"soul": "Juno", "lines": [{"say": "Juno: ...", "at_min": -15?}], "stand_in": [step, ...]}],
 //   "scripted": [{"soul": "Dov", "part": "a diner", "steps": [step, ...], "after": false?}],
-//   "camera": {"from": [x, y, z], "at": [x, y, z], "fov": 55, "music": true?}   // music: the film has the page's music on (a DJ's track)
+//   "camera": {"from": [x, y, z], "at": [x, y, z], "fov": 55, "then": [{"at_s": 480, "from", "at", "fov"}, ...]?}   // then: cuts, in seconds from the event's start
 // }
 // A line's `at_min` counts from the event's start (default: as it is posted). A step is one command of the Soul's client,
 // `{"at_s": 5, "do": ["act", "serve:{meal}"]}` (seconds from the event's start, `{name}` a thing's id), again while the
@@ -74,8 +74,24 @@ export function castErrors(c) {
   for (const s of scripted) why.push(...stepErrors(s.steps, `${s.soul} steps`, things));
   why.push(...stepErrors((c.setup ?? []).map((words) => ({ at_s: 0, do: words })), 'setup', things));
   const v = (p) => Array.isArray(p) && p.length === 3 && p.every(num);
-  if (!v(c.camera?.from) || !v(c.camera?.at) || !(c.camera?.fov > 5)) why.push('camera: from, at, fov');
+  const views = [c.camera ?? {}, ...(c.camera?.then ?? [])];
+  if (!views.every((x) => v(x.from) && v(x.at) && x.fov > 5)) why.push('camera: from, at, fov');
+  if (!views.slice(1).every((x, i) => num(x.at_s) && x.at_s > (views[i].at_s ?? 0))) why.push('camera: each cut in "then" has at_s, later than the one before');
   return why;
+}
+
+/** Seconds of film before the event's start. */
+export const FILM_BEFORE = 15;
+
+/** The cast's camera as the film's: one place to stand, or a hard cut to each next one. */
+export function cameraOf({ from, at, fov, then = [] }) {
+  const pose = (x) => ({ position: x.from, target: x.at, fov: x.fov });
+  if (!then.length) return { fixed: pose({ from, at, fov }) };
+  const views = [{ from, at, fov }, ...then];
+  return { path: views.flatMap((x, i) => {
+    const t = i ? x.at_s + FILM_BEFORE : 0;
+    return i ? [{ at: t - 0.02, ...pose(views[i - 1]) }, { at: t, ...pose(x) }] : [{ at: 0, ...pose(x) }];
+  }) };
 }
 
 /** A cast by its name (one of casts/) or its file, checked. */
