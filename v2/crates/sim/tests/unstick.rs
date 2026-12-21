@@ -1057,3 +1057,123 @@ fn s7557_stepping_back_ends_a_walk_only_near_its_goal() {
         }
     }
 }
+
+/// #9251: the place beyond the stair is full: one stands at the walker's goal upstairs, by the stair's head, and six
+/// round them, all by their own order. The walk never counts as arrived where it shuts the stair, and it does not go on
+/// for good either: its order ends, as near as the crowd allows or by a name that says why, and the walker is off the
+/// stair. (An order the ladder ends by name ends where its walker stands, which may be in the way: #9193.)
+#[test]
+fn i9251_a_walk_to_a_full_place_beyond_the_stair_ends() {
+    for far in [1_600_000, 1_800_000, 2_000_000, 2_300_000] {
+        let (mut s, n) = Scene::new("a full place beyond the stair");
+        let (f0, f1) = (n["building/floor-0"], n["building/floor-1"]);
+        // The stair's head is at x -3.259 m, z 0.
+        let goal = v(-3_259_000, far);
+        let round = [
+            (0, 0),
+            (600, 0),
+            (-600, 0),
+            (300, 520),
+            (-300, 520),
+            (300, -520),
+            (-300, -520),
+        ];
+        for (k, (dx, dz)) in round.into_iter().enumerate() {
+            let at = Vec3::new(goal.x + dx * 1000, 0, goal.z + dz * 1000);
+            s.still(800 + k as u64, f1, at);
+            s.c.stay(id(800 + k as u64));
+        }
+        s.walker(1, f0, v(-6_000_000, 2_000_000), f1, goal);
+        assert!(s.refused.is_empty(), "planned: {:?}", s.refused);
+        let (ends, last) = run(&mut s, true);
+        let b = *body_of(&s, id(1));
+        let p = b.pose.position;
+        let shuts = s.t.view().in_passage(sim::walk::node_of(&b), p);
+        println!(
+            "#9251 goal {} mm from the stair: {:?}, at ({}, {}, {}) mm, in the way {shuts}",
+            far / 1000,
+            ends[0].1,
+            p.x / 1000,
+            p.y / 1000,
+            p.z / 1000
+        );
+        assert!(!matches!(ends[0].1, End::Stuck), "its order ends");
+        assert!(last <= 25_000_000, "it ends at {last} us");
+        assert!(p.y > 2_900_000, "off the stair, upstairs: {p:?}");
+        if matches!(ends[0].1, End::Arrived(_)) {
+            assert!(!shuts, "done where it shuts the stair: {p:?}");
+        }
+    }
+}
+
+/// #9251: eight Souls are sent to one point 1.5 m inside a door, on the ground where a queue for it stands. They are
+/// meant to stand there: each order ends as the crowd round the point lets it, as before, none by name, and none in the
+/// door's way for having come through it.
+#[test]
+fn i9251_eight_sent_to_one_point_by_a_door_all_end() {
+    // The front door's inner end is at x -5 m, z -5.559 m; an inner door's at x -2.441 m, z 3 m.
+    let front = v(-5_000_000, -4_059_000);
+    for (what, goal, outside, bound) in [
+        ("inside the front door", front, false, 16_000_000),
+        ("in through the front door", front, true, 21_000_000),
+        (
+            "by an inner door",
+            v(-3_941_000, 3_000_000),
+            false,
+            6_000_000,
+        ),
+    ] {
+        let (mut s, n) = Scene::new("eight sent to one point");
+        let (g, f0) = (n["ground"], n["building/floor-0"]);
+        for k in 0..8 {
+            let (col, row) = (k % 4 * 800_000, k / 4 * 800_000);
+            let (node, at) = if outside {
+                (g, v(-70_000_000 + col, -5_000_000 - row))
+            } else {
+                (f0, v(-6_000_000 + col, 1_500_000 + row))
+            };
+            s.walker(1 + k as u64, node, at, f0, goal);
+        }
+        assert!(s.refused.is_empty(), "planned: {:?}", s.refused);
+        let (ends, last) = run(&mut s, true);
+        println!("{}", report(what, &ends, last));
+        assert!(
+            ends.iter().all(|(_, e)| matches!(e, End::Arrived(_))),
+            "{what}: {ends:?}"
+        );
+        assert!(last <= bound, "{what}: the last ends at {last} us");
+    }
+}
+
+/// #9251: every free point of a landing lies in the stair's way: others stand on all the clear ground by their own
+/// order. A walk to a taken place there may not end in the way, and does not go on for good: its order ends by name.
+#[test]
+fn i9251_with_no_clear_ground_beyond_the_stair_the_order_ends_by_name() {
+    let (mut s, n) = Scene::new("no clear ground beyond the stair");
+    let (f0, f1) = (n["building/floor-0"], n["building/floor-1"]);
+    let goal = v(-3_259_000, 1_600_000);
+    let mut stand_there = 0;
+    for x in -8..=2 {
+        for z in -15..=9 {
+            let at = Vec3::new(goal.x + x * 570_000, 0, goal.z + z * 570_000);
+            let frame = Frame {
+                node: f1,
+                slot: None,
+            };
+            let ground = s.t.surfaces[&f1].place(id(800), frame, at, Quat::IDENTITY);
+            if ground.is_ok() && !s.t.view().in_passage(f1, at) {
+                s.still(800 + stand_there, f1, at);
+                s.c.stay(id(800 + stand_there));
+                stand_there += 1;
+            }
+        }
+    }
+    s.walker(1, f0, v(-6_000_000, 2_000_000), f1, goal);
+    let (ends, last) = run(&mut s, true);
+    println!("{stand_there} stand there; {}", report(s.name, &ends, last));
+    assert!(
+        matches!(&ends[0].1, End::Named(_, name) if name == "goal-unreachable"),
+        "its order ends by name: {ends:?}"
+    );
+    assert!(last <= 25_000_000, "it ends at {last} us");
+}

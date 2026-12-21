@@ -156,6 +156,11 @@ pub trait Geometry {
     fn step_position(&self, _body: Id, _input: ControllerInput, _dt: Micros) -> Option<Vec3> {
         None
     }
+    /// Whether a body at `at` of the floor `body` stands on is in the way of a link ([`Host::in_passage`], #9251);
+    /// `false` by default.
+    fn in_passage(&self, _body: Id, _at: Vec3, _more: i64) -> bool {
+        false
+    }
     /// How far apart `body` and `other` keep at rest, µm ([`Host::apart`], #7359); `None` by default.
     fn apart(&self, _body: Id, _other: Id) -> Option<i64> {
         None
@@ -453,6 +458,11 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
     fn step_position(&self, input: ControllerInput, dt: Micros) -> Option<Vec3> {
         self.count();
         self.geometry.step_position(self.body, input, dt)
+    }
+
+    fn in_passage(&self, at: Vec3, more: i64) -> bool {
+        self.count();
+        self.geometry.in_passage(self.body, at, more)
     }
 
     fn apart(&self, other: Id) -> Option<i64> {
@@ -1253,6 +1263,12 @@ impl Geometry for Here<'_> {
                 .pose
                 .position,
         )
+    }
+
+    fn in_passage(&self, body: Id, at: Vec3, more: i64) -> bool {
+        self.controller
+            .body(body)
+            .is_some_and(|b| self.town.in_passage_by(crate::walk::node_of(b), at, more))
     }
 
     fn apart(&self, body: Id, other: Id) -> Option<i64> {

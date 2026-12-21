@@ -5122,13 +5122,28 @@ impl<'a> View<'a> {
     /// Whether `p` (µm, `node`'s frame) lies in a doorway's clearance or on a stair ([`in_passage`] with no boxes):
     /// only the links with an end on `node` are tested, through the town's index of them ([`Passages`]), the same
     /// answer as testing every link of every building, as a link with no end on `node` is in no passage there (#8943).
-    /// No building is skipped by its box on the open ground, as [`in_passage`] with no boxes skips none.
     pub fn in_passage(&self, node: Id, p: Vec3) -> bool {
+        self.in_passage_by(node, p, 0)
+    }
+
+    /// [`View::in_passage`], and `more` µm farther from each link's ends (#9251: the ground where those who wait for it
+    /// stand). On the open ground a building whose box ([`ground_boxes`]) ends more than `more` from `p` is skipped, the
+    /// same answer: `more` reaches round the ends alone, and the box holds each end widened by what it is tested within.
+    pub fn in_passage_by(&self, node: Id, p: Vec3, more: i64) -> bool {
+        let clears = (CLEARS.0 + more, CLEARS.1);
         let links = self.passages.on.get(&node).map_or(&[][..], |v| &v[..]);
         links.iter().any(|&(bi, li)| {
+            if node == self.ground
+                && let Some(bx) = self.passages.boxes.get(bi as usize)
+                && bx.is_none_or(|r| {
+                    p.x < r[0] - more || p.z < r[1] - more || p.x > r[2] + more || p.z > r[3] + more
+                })
+            {
+                return false;
+            }
             let b = &self.buildings[bi as usize];
             let l = &b.links[li as usize];
-            link_passage(b, l, self.ground, node, p, None, false, CLEARS) != Lies::Clear
+            link_passage(b, l, self.ground, node, p, None, false, clears) != Lies::Clear
         })
     }
 

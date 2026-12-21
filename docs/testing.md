@@ -120,6 +120,14 @@ depend on the machine, and nothing judges it.
 - A walking or crowd pull request quotes the gate's table before and after the change.
 - A walking issue is filed only for a gate FAIL, or for a Soul stuck on a real or served world.
 
+## The stair under load
+
+Every night (on `v2-worldd-nightly`) `i9251_a_hundred_seeds_of_the_stair` (`v2/crates/sim/tests/turns.rs`) has a hundred
+walkers change places over one stair while one more stands on it, a hundred times. The run's summary says how many of
+the ten thousand arrive and how many rest by the stair's ends; the leg fails under 9800. Every pull request runs ten of
+the seeds, as a guard against a collapse only (950 of a thousand): ten seeds swing by some tens with any change to the
+walk.
+
 ## Bundle gate
 
 `tools/test-harness/bundle-budget/` measures the web build's code chunks (keyed by name without the content hash, raw
