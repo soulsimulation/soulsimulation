@@ -13757,6 +13757,16 @@ fn edit_checker(
                                         })?;
                                     // The bodies in the way are kept by name: a landing waits for them (#7128).
                                     if let Err(error) = crate::setdown::part_verdict(&v) {
+                                        eprintln!(
+                                            "TRIAL unsafe {:?} {v:?} holders {holders:?}",
+                                            r.step
+                                        );
+                                        for e in &r.effects {
+                                            eprintln!("TRIAL   {:?}", e.body);
+                                        }
+                                        for w in &bodies {
+                                            eprintln!("TRIAL   body {:?} {:?}", w.body, w.pose);
+                                        }
                                         unsafe_bodies = error.unsafe_bodies;
                                         return Err(error.reason);
                                     }
