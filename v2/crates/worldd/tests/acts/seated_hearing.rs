@@ -85,7 +85,7 @@ fn seated_world(held: &Held, standing: &[(Id, i64)]) -> Replica {
         create(held.thing, held.kind, g, held.at),
     ];
     for (slot, body) in (1..).zip(sitters()) {
-        let (_, mut seated) = create(body, WALKER, held.thing, Vec3::ZERO);
+        let (_, mut seated) = create(body, BODY, held.thing, Vec3::ZERO);
         if let Change::Create { pose, .. } = &mut seated {
             pose.frame.slot = Some(slot);
             pose.support = Support::Slot;
@@ -93,7 +93,7 @@ fn seated_world(held: &Held, standing: &[(Id, i64)]) -> Replica {
         changes.push((held.thing, seated));
     }
     for &(body, x) in standing {
-        changes.push(create(body, WALKER, g, Vec3::new(x, 0, held.at.z)));
+        changes.push(create(body, BODY, g, Vec3::new(x, 0, held.at.z)));
     }
     world_of(zone_place(), changes)
 }
@@ -334,11 +334,7 @@ fn i9150_a_soul_at_the_end_of_a_long_bench_is_heard_from_there() {
     let (west, east) = (w1(), w2());
     let (near, mid, far) = (id(101), id(102), id(103));
     // 4 m, 6.5 m and 11 m west of the west end; 10 m, 12.5 m and 17 m from the east end.
-    let standing = [
-        (near, -47_000_000),
-        (mid, -49_500_000),
-        (far, -54_000_000),
-    ];
+    let standing = [(near, -47_000_000), (mid, -49_500_000), (far, -54_000_000)];
     let mut s = Served::start(&bench, &standing);
     assert_eq!(
         s.speak(west, "test:say", None),
@@ -375,7 +371,10 @@ fn i9150_a_soul_on_a_sofa_is_heard_from_its_own_seat() {
     let held = the_sofa();
     let seat = held.at.x - 500_000;
     let (hears, misses) = (id(101), id(102));
-    let mut s = Served::start(&held, &[(hears, seat - 4_900_000), (misses, seat + 5_300_000)]);
+    let mut s = Served::start(
+        &held,
+        &[(hears, seat - 4_900_000), (misses, seat + 5_300_000)],
+    );
     assert_eq!(
         s.speak(w1(), "test:say", None),
         BTreeSet::from([w1(), w2(), hears])

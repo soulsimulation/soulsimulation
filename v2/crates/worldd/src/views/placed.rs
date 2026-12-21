@@ -29,10 +29,7 @@ pub type PlacesAt = BTreeMap<(Id, u64), Option<Vec3>>;
 pub fn measured(effects: &[Effect]) -> bool {
     effects.iter().any(|e| {
         matches!(e.envelope.actor, Actor::Creator(_))
-            || e.events
-                .iter()
-                .flatten()
-                .any(|ev| ev.name.as_str() == SAID)
+            || e.events.iter().flatten().any(|ev| ev.name.as_str() == SAID)
     })
 }
 
