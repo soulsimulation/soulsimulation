@@ -3621,26 +3621,29 @@ impl Engine {
             };
             let cause = crate::assembly::Stall::of(tested);
             if given_up.is_some() || asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
-                act(self, Verb::SetDown, BTreeMap::new())?;
+                // Refused where it is, the crew holds on: a put given up may have its way clear by now, so it is asked
+                // again. Not while its landing is still being judged, which is no refusal.
+                if let Err(why) = act(self, Verb::SetDown, BTreeMap::new()) {
+                    if let Some(asm) = self.asm.as_mut() {
+                        asm.ask_again(crew);
+                    }
+                    return Err(why);
+                }
                 // Taken is not yet going down: where the part would rest is judged off the clock first, and a member's
                 // join is no open request, so nothing runs that set-down again but this pass, which asks it again.
                 if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
                     return Err(r);
                 }
-                let joins = self
-                    .activities
-                    .members(parent)
-                    .map(|ms| ms.iter().map(|m| m.intent).collect())
-                    .unwrap_or_default();
-                let own: Vec<Id> = self
-                    .activities
-                    .members(crew)
-                    .map(|ms| ms.iter().map(|m| m.body).collect())
-                    .unwrap_or_default();
+                let members = self.activities.members(parent).unwrap_or_default();
+                let joins = members.iter().map(|m| m.intent).collect();
                 // Where the body in the way stood at that refusal, when the reason names one (#8717 part 2). One of the
-                // crew's own is not waited for: nothing sends it anywhere.
+                // build's own members, in this crew or not, is not waited for: nothing sends it anywhere.
                 let stood = match (tested, given_up) {
-                    (Some(sim::activity::Tested::Body(body)), _) if own.contains(&body) => None,
+                    (Some(sim::activity::Tested::Body(body)), _)
+                        if members.iter().any(|m| m.body == body) =>
+                    {
+                        None
+                    }
                     (_, Some((_, stood))) => stood,
                     (Some(sim::activity::Tested::Body(body)), None) => {
                         b.runner.controller.body(body).map(|m| m.pose.position)
