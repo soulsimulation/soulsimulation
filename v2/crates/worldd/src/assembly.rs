@@ -1884,7 +1884,7 @@ fn admitted_at(
 
 /// How many places the search for a set-in tries in one tick, in the whole world (#9186): counted, never timed, so a
 /// replay tries the same.
-pub(crate) const TRIES: usize = 24;
+pub(crate) const TRIES: usize = 4000;
 
 /// How many of them in the tick a search begins in (#9239): listing the places and reading what stands about them costs
 /// as much as the other half.
