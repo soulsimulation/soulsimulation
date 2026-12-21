@@ -3744,7 +3744,9 @@ impl Engine {
                 let ((ground, f), (_, k)) = (stands(c, front)?, stands(c, back)?);
                 // #8784: a take or an unseat lifts its part, so as a lift is: every member on one floor, one that
                 // stays put; no position is read across frames.
-                if matches!(a.verb, Verb::Take | Verb::Unseat) && !self.carries.contains_key(&activity) {
+                if matches!(a.verb, Verb::Take | Verb::Unseat)
+                    && !self.carries.contains_key(&activity)
+                {
                     one_floor(&tree, activity, ground, one_node(c, members))?;
                 }
                 let by = (a.id, a.soul);
