@@ -9,7 +9,7 @@ fn prepare_put(tag: &str, stranger: bool) -> (Yard, Id, Id, Id, u64) {
         y.walk(&[(6, (-100, 0))], "beside the empty seat");
     }
     y.walk(
-        &[(0, (-4450, 850)), (5, (-3550, -850))],
+        &[(0, (-4000, 1885)), (5, (-4000, -1885))],
         "ordinary pickup stations",
     );
     let crew = y.crew(0, &[5]);
@@ -869,4 +869,39 @@ fn explicit_put_whose_search_outlasts_its_deadline_says_the_world_is_still_looki
     assert_eq!((got.kind, got.reason.as_str()), (2, "part.out-of-reach"));
     unseated(&y, site, stock, slot);
     assert_eq!(where_is(&y.w, stock).0, Some(crew));
+}
+
+#[test]
+fn loose_put_probe() {
+    let (mut y, crew, _, stock, _) = prepare_put("loose-put-probe", false);
+    let block = y.id("extra-beam");
+    let p = y.at(-3800, 0);
+    let to = BTreeMap::from([
+        (1, y.w.ground.to_value()),
+        (
+            3,
+            Value::Array(vec![
+                replica::sky::int(p.x),
+                replica::sky::int(0),
+                replica::sky::int(p.z),
+            ]),
+        ),
+    ]);
+    let got = y.hands[0].act("part:put", crew, to);
+    println!("direct put {got:?}");
+    let (copy, _) = served_copy(&y.w);
+    let tree = copy.tree();
+    for id in [stock, block] {
+        let n = tree.node(tree.handle(id).unwrap()).unwrap();
+        let pos = n.place().unwrap();
+        let solids = replica::kinds::solid::now(n.fields(), pos.position, pos.orientation).unwrap();
+        println!(
+            "direct {} {:?} {:?}",
+            replica::world_model::show(id),
+            pos,
+            solids
+        );
+    }
+    assert_eq!(got.reason, "edit.overlaps-thing");
+    assert_ne!(where_is(&y.w, stock), where_is(&y.w, block));
 }
