@@ -976,9 +976,20 @@ fn board_solids<'s>(
 
 /// #8852: whether a body standing at `p` reaches its thing on the straight step towards `slot` before it meets a solid
 /// of `near`, each grown by half a standard body, tried every [`BOARD_STEP`]: what lies past the thing's own boxes (a
-/// piano's keys over its bench's seat) is the thing's, and a wall between is met first.
+/// piano's keys over its bench's seat) is the thing's, and a wall between is met first. A box the slot itself lies in
+/// (a bench's seat in the box under its piano, a rug's under a table) is not between. One the slot lies nearer than
+/// half a body (a sofa's arm by a side wall) would hold the end of every step grown so, so it is in the way only where
+/// the step crosses the box itself ([`crosses`]).
 fn reaches_thing(p: Vec3, slot: Vec3, (own, near): (&[&Solid], &[&Solid])) -> bool {
     let grow = body_half();
+    let (by, near): (Vec<&Solid>, Vec<&Solid>) =
+        near.iter().partition(|s| within_solid(s, slot, grow));
+    if by
+        .iter()
+        .any(|s| !within_solid(s, slot, 0) && crosses(s, p, slot))
+    {
+        return false;
+    }
     let n = (sim::spots::flat(p, slot) / BOARD_STEP).max(1);
     for k in 0..=n {
         let at = Vec3::new(
@@ -994,6 +1005,21 @@ fn reaches_thing(p: Vec3, slot: Vec3, (own, near): (&[&Solid], &[&Solid])) -> bo
         }
     }
     true
+}
+
+/// Whether the straight line from `a` to `b`, both outside the solid `s`'s box, meets it: any of its four sides.
+fn crosses(s: &Solid, a: Vec3, b: Vec3) -> bool {
+    let (a, b) = ([a.x, a.z], [b.x, b.z]);
+    // Which side of the line from `u` to `v` the point `w` is on; 0 on it.
+    let side = |u: [i64; 2], v: [i64; 2], w: [i64; 2]| {
+        (i128::from(v[0] - u[0]) * i128::from(w[1] - u[1])
+            - i128::from(v[1] - u[1]) * i128::from(w[0] - u[0]))
+        .signum()
+    };
+    (0..4).any(|i| {
+        let (c, d) = (s.ring[i], s.ring[(i + 1) % 4]);
+        side(a, b, c) != side(a, b, d) && side(c, d, a) != side(c, d, b)
+    })
 }
 
 /// Whether the straight step from `p` onto `slot` crosses no solid of `near` but where one of `own` (the thing's own)
@@ -1267,5 +1293,58 @@ mod tests {
         assert!(reaches(&line, at(M / 2, M), M));
         assert!(!reaches(&line, at(10 * M, 0), M));
         assert!(!reaches(&point, at(5 * M, -7 * M), M));
+    }
+
+    /// #8852: what the place lies in or right beside is not between a body and it unless the step goes through it. A
+    /// piano's bench is a thing of its own with no box, its seat inside the box under the piano; a sofa's arm is a seat
+    /// 100 mm from a side wall. Both are reached from the room, and neither through what stands behind it, however thin.
+    #[test]
+    fn i8852_the_box_a_seat_is_in_and_the_wall_beside_it_are_not_between() {
+        // A box from `lo` to `hi` (mm, x and z), a body's height.
+        let block = |lo: [i64; 2], hi: [i64; 2]| Solid {
+            ring: [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]].map(|c| c.map(|v| v * 1_000)),
+            y0: 0,
+            y1: M,
+            loose: false,
+        };
+        let at = |x: i64, z: i64| Vec3::new(x * 1_000, 0, z * 1_000);
+
+        let (under, keys) = (
+            block([-710, -295], [710, 775]),
+            block([-710, -295], [710, -5]),
+        );
+        let near = [&under, &keys];
+        let seat = at(0, 650);
+        assert!(
+            reaches_thing(at(0, 1_150), seat, (&[], &near)),
+            "the bench from the room"
+        );
+        assert!(
+            reaches_thing(at(600, 1_200), seat, (&[], &near)),
+            "and from beside it"
+        );
+        assert!(
+            !reaches_thing(at(0, -650), seat, (&[], &near)),
+            "never through the piano"
+        );
+
+        for thick in [40, 200] {
+            let wall = block([-4_000, -100 - thick], [4_000, -100]);
+            let sofa = block([-900, -100], [-60, 1_800]);
+            for own in [&[][..], &[&sofa][..]] {
+                let arm = at(0, 0);
+                assert!(
+                    reaches_thing(at(500, 400), arm, (own, &[&wall])),
+                    "{thick}: the arm"
+                );
+                for x in [-600, 0, 700] {
+                    let beyond = at(x, -100 - thick - 341);
+                    assert!(
+                        !reaches_thing(beyond, arm, (own, &[&wall])),
+                        "{thick}, {x}: beyond"
+                    );
+                }
+            }
+        }
     }
 }
