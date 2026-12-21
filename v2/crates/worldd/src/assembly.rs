@@ -1885,6 +1885,10 @@ fn admitted_at(
 /// How many places the search for a set-in tries in one tick, in the whole world (#9186): counted, never timed, so a
 /// replay tries the same.
 pub(crate) const TRIES: usize = 24;
+
+/// How many of them in the tick a search begins in (#9239): listing the places and reading what stands about them costs
+/// as much as the other half.
+const TRIES_BEGUN: usize = TRIES / 2;
 /// A put whose search goes on next tick: no answer, never told to a Soul and never a build's wait. The caller asks the
 /// same put again at the next tick.
 pub(crate) const SEARCHING: &str = "part.search-goes-on";
@@ -1972,6 +1976,8 @@ struct Search {
     refused: std::cell::Cell<usize>,
     /// Its answer, once it has one.
     found: Option<Option<Vec3>>,
+    /// The part has no place to be fed from either, as it was first asked while this search went on (#9239).
+    unfed: bool,
 }
 
 /// For how many ticks a crew that asked for its turn is waited for (#9186): one that asks only every other tick keeps
@@ -2067,6 +2073,9 @@ pub struct Withdrawal {
     pub reach: i64,
     pub span: i64,
     pub holding: Vec<Id>,
+    /// #9169: the feed this way out is, run backwards ([`fed`], admitted from where the way out ends): `legs` is
+    /// then its one pose there, the crew's node over its carriers' hands.
+    pub fed: Option<Fed>,
 }
 
 /// A take, written (#5067): the crew's node's pose where the part was taken (`from`: the part did not move), its pose
@@ -2414,6 +2423,37 @@ pub struct Feed<'a, T> {
     pub radius: &'a dyn Fn(Id) -> i64,
     /// What a search for another place to set the part in from reads of the world (#9186).
     pub reads: &'a dyn Fn(&T) -> Reads,
+}
+
+impl<'a> Feed<'a, Tree> {
+    /// A seated part's feed the other way, out of its place (#9169), which only slides: it has no straight or planned
+    /// way of its own, names nothing it met, and searches for no place, so it reads nothing for a search.
+    #[allow(clippy::type_complexity)]
+    pub fn out(
+        load: &sim::activity::carry::Load,
+        clear: &'a dyn Fn(&Tree, (Vec3, Quat), (Vec3, Quat)) -> R<()>,
+        bears: &'a dyn Fn(&Tree, (Vec3, Quat)) -> bool,
+        walk: &'a dyn Fn(&Tree, Id, Vec3, Vec3) -> bool,
+        radius: &'a dyn Fn(Id) -> i64,
+    ) -> Self {
+        Feed {
+            most: 2 * load.half_length + PUT_REACH,
+            half_length: load.half_length,
+            place: load.places()[1],
+            clear,
+            straight: &|_, _, _| Ok(()),
+            planned: &|_, _, _, _| None,
+            meets: &|_, _, _| false,
+            bears,
+            walk,
+            radius,
+            reads: &|_| Reads {
+                fixed: None,
+                ground: 0,
+                carriers: Vec::new(),
+            },
+        }
+    }
 }
 
 /// [`Feed::planned`]: what it reads, the hands' pose, the place's, and the reach test of a turn.
@@ -2843,18 +2883,11 @@ fn step_asides<T>(
 /// place both legs are clear from, with its leading carrier's place clear of where the part goes. With it, whether
 /// the crew's front is toward the slot there.
 pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(Vec3, bool)> {
-    let u = to.1.rotate(Vec3::new(1 << 20, 0, 0)).ok()?;
-    let l = (i128::from(u.x).pow(2) + i128::from(u.z).pow(2))
-        .isqrt()
-        .max(1);
     let least = feed.half_length + feed.place + FEED_CLEAR;
     let mut d = least;
     while d <= feed.most {
-        for side in [1i128, -1] {
-            let k = |v: i64| (side * i128::from(v) * i128::from(d) / l) as i64;
-            let p = Vec3::new(to.0.x + k(u.x), y, to.0.z + k(u.z));
-            let via = (Vec3::new(p.x, to.0.y, p.z), to.1);
-            if (feed.clear)(t, (p, to.1), via).is_ok() && (feed.clear)(t, via, to).is_ok() {
+        for side in [1i64, -1] {
+            if let Some(p) = fed_at(t, to, y, feed, side, d) {
                 // The node's +x runs from the crew's back to its front: on the + side the back is toward the slot.
                 return Some((p, side < 0));
             }
@@ -2862,6 +2895,38 @@ pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(V
         d += ADMIT_STEP;
     }
     None
+}
+
+/// [`fed_from`] on one side of the slot only (`side` 1 or -1 along the part's length as it is seated), #9169: where
+/// a part fed out that way ends over its carriers' hands.
+pub fn fed_from_side<T>(
+    t: &T,
+    to: (Vec3, Quat),
+    y: i64,
+    feed: &Feed<T>,
+    side: i64,
+) -> Option<Vec3> {
+    let mut d = feed.half_length + feed.place + FEED_CLEAR;
+    while d <= feed.most {
+        if let Some(p) = fed_at(t, to, y, feed, side, d) {
+            return Some(p);
+        }
+        d += ADMIT_STEP;
+    }
+    None
+}
+
+/// The crew's node `d` µm from the slot on `side` of it, at height `y`, when both legs of a feed from there are
+/// clear ([`fed_from`]).
+fn fed_at<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>, side: i64, d: i64) -> Option<Vec3> {
+    let u = to.1.rotate(Vec3::new(1 << 20, 0, 0)).ok()?;
+    let l = (i128::from(u.x).pow(2) + i128::from(u.z).pow(2))
+        .isqrt()
+        .max(1);
+    let k = |v: i64| (i128::from(side) * i128::from(v) * i128::from(d) / l) as i64;
+    let p = Vec3::new(to.0.x + k(u.x), y, to.0.z + k(u.z));
+    let via = (Vec3::new(p.x, to.0.y, p.z), to.1);
+    ((feed.clear)(t, (p, to.1), via).is_ok() && (feed.clear)(t, via, to).is_ok()).then_some(p)
 }
 
 /// The conjugate of a unit quaternion: its inverse turn. A half turn (w 0) is written with its other sign, its one
@@ -4339,19 +4404,23 @@ impl Assembly {
                                     Ok(p) => p,
                                     // #9239: a build's crew too far off for any feed does not stand and wait for a
                                     // long search: with a place to feed it from it goes there, and its put is judged
-                                    // anew where it arrives. The search is needed no more.
-                                    Err(_)
-                                        if on_plan(from.0, end.0) > i128::from(feed.most)
+                                    // anew where it arrives. The search is needed no more. Asked once a search: the
+                                    // answer is as dear as some of its tries.
+                                    Err(goes_on)
+                                        if goes_on.name == SEARCHING
+                                            && on_plan(from.0, end.0) > i128::from(feed.most)
                                             && crate::engine::steps::member_parent(
                                                 tree, activity,
                                             )
-                                            .is_some()
-                                            && whence().is_some() =>
+                                            .is_some() =>
                                     {
-                                        self.searches.remove(&activity);
+                                        let fed = &|| whence().is_some();
+                                        if !Self::fed_instead(&mut self.searches, activity, fed) {
+                                            return Err(goes_on);
+                                        }
                                         None
                                     }
-                                    Err(goes_on) => return Err(goes_on),
+                                    Err(why) => return Err(why),
                                 }
                             }
                             _ => None,
@@ -4939,6 +5008,14 @@ impl Assembly {
             .collect()
     }
 
+    /// #9169: crew `activity`'s way back holds this tick where its last sample has it, for `why` (asked again each
+    /// tick it still holds): both its clocks are delayed, as for a body in its way ([`Assembly::keep_returns`]).
+    pub(crate) fn hold_return(&mut self, activity: Id, why: Refusal) {
+        if let Some((s, ..)) = self.returning.get_mut(&activity) {
+            s.blocked.get_or_insert(why.into());
+        }
+    }
+
     pub(crate) fn pause_return(&mut self, activity: Id, now: Micros, stopped: Vec<Walk>) {
         if let Some((s, ..)) = self.returning.get_mut(&activity) {
             s.paused.get_or_insert((now, Vec::new())).1.extend(stopped);
@@ -5441,6 +5518,65 @@ impl Assembly {
         let Some((&hands, turns)) = w.legs.split_last() else {
             return Err(refusal("part-pose", "a way out with no legs"));
         };
+        if let Some(f) = &w.fed {
+            // The feed in, as a put would have set it going at `now` and brought it to its end: stopped there, it
+            // goes back the way it came, its walkers beside it, those who let go back at their holds as it comes
+            // within their reach.
+            let slid = now + f.rise;
+            let due = slid + f.slide;
+            let walking: Vec<Id> = f.walks.iter().map(|w| w.body).collect();
+            let asides = f
+                .asides
+                .iter()
+                .map(|(walk, t)| {
+                    let far = i128::from(dist(walk.from, walk.to));
+                    let takes = far * 1_000_000 / i128::from(walk.speed.max(1));
+                    Aside {
+                        walk: *walk,
+                        at: slid + t,
+                        there: slid + t + Micros::try_from(takes).unwrap_or(Micros::MAX / 4),
+                        out: true,
+                        back: false,
+                    }
+                })
+                .collect();
+            let s = Setting {
+                part: w.part,
+                checked: (due, w.place),
+                blocked: None,
+                explicit: false,
+                target: Target {
+                    to: w.from,
+                    place: Vec3::ZERO,
+                    turn: Quat::IDENTITY,
+                    at: w.place.0,
+                    joins: Vec::new(),
+                    hold: false,
+                },
+                due,
+                by: w.by,
+                ground: w.ground,
+                reach: w.reach,
+                start: hands,
+                t0: now,
+                end: w.place,
+                span: w.span,
+                via: Some((f.via, slid)),
+                pre: None,
+                fed: f.lets.iter().map(|(b, t)| (*b, slid + t)).collect(),
+                walked: true,
+                asides,
+                paused: None,
+                holding: w
+                    .holding
+                    .iter()
+                    .copied()
+                    .filter(|b| !walking.contains(b))
+                    .collect(),
+                walks: f.walks.clone(),
+            };
+            return self.stop(tree, now, activity, s);
+        }
         let mut at = now;
         let mut from = hands;
         let mut stops = Vec::new();
@@ -5584,18 +5720,24 @@ impl Assembly {
                 next: 0,
                 refused: std::cell::Cell::new(0),
                 found: None,
+                unfed: false,
             };
             searches.insert(activity, search);
         }
         let s = searches.get_mut(&activity)?;
         // The crew may have walked since, its places by the part the same.
         s.sought.stood = stood;
+        let most = if same { TRIES } else { TRIES_BEGUN };
         while s.found.is_none() {
             let Some(&p) = s.spots.get(s.next) else {
                 s.found = Some(None);
                 break;
             };
-            if !turns.take(activity, now) || turns.left == 0 {
+            if !turns.take(activity, now) {
+                return None;
+            }
+            turns.left = turns.left.min(most);
+            if turns.left == 0 {
                 return None;
             }
             turns.left -= 1;
@@ -5603,6 +5745,24 @@ impl Assembly {
             s.found = try_at(p, &s.refused).map(Some);
         }
         s.found
+    }
+
+    /// Whether crew `activity`, whose search goes on, goes to a place to feed its part from instead (#9239): asked of
+    /// `place` once a search, which ends if there is one.
+    fn fed_instead(
+        searches: &mut BTreeMap<Id, Search>,
+        activity: Id,
+        place: &dyn Fn() -> bool,
+    ) -> bool {
+        let Some(s) = searches.get_mut(&activity).filter(|s| !s.unfed) else {
+            return false;
+        };
+        s.unfed = !place();
+        if s.unfed {
+            return false;
+        }
+        searches.remove(&activity);
+        true
     }
 
     /// The refusal kept for crew `activity`'s put as `asked`, with what it was tested against and the place it names,
@@ -9881,7 +10041,7 @@ mod tests {
                     }
                 };
                 if restart {
-                    assert_eq!(run(&mut asm, 1, 2), (None, 2 * TRIES));
+                    assert_eq!(run(&mut asm, 1, 2), (None, TRIES_BEGUN + TRIES));
                     asm = PutWorld::new().asm;
                 }
                 assert_eq!(run(&mut asm, 1, 1_000), (Some(whole), most));
@@ -9907,6 +10067,42 @@ mod tests {
                 assert!(tried.get() > was, "a turned place is searched for");
             }
         }
+    }
+
+    /// #9239: whether a part has a place to be fed from is asked once in a search that goes on, however many ticks it
+    /// takes, and once more in the next one; where there is a place, the search ends.
+    #[test]
+    fn a_search_asks_once_for_a_place_to_feed_from() {
+        let crew = Id::new(replica::ids::Scope([0x74; 16]), 1).unwrap();
+        let hunt = Hunt::new(i64::MAX);
+        let mut asm = PutWorld::new().asm;
+        let (tried, asked) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+        let place = |there: bool| {
+            asked.set(asked.get() + 1);
+            there
+        };
+        let mut now = 0;
+        for version in 1..=2 {
+            let mut ticks = 0;
+            loop {
+                now += 50_000;
+                if hunt.tick(&mut asm, crew, now, version, &tried).is_some() {
+                    break;
+                }
+                ticks += 1;
+                let instead = Assembly::fed_instead(&mut asm.searches, crew, &|| place(false));
+                assert!(!instead, "no place, so it searches on");
+            }
+            assert!(ticks > 3, "takes some ticks: {ticks}");
+            assert_eq!(asked.get(), version, "once a search");
+        }
+        assert_eq!(hunt.tick(&mut asm, crew, now + 50_000, 3, &tried), None);
+        assert!(Assembly::fed_instead(&mut asm.searches, crew, &|| place(
+            true
+        )));
+        assert!(!asm.searching(crew), "a search nobody needs has ended");
+        let none = Assembly::fed_instead(&mut asm.searches, crew, &|| place(true));
+        assert!(!none && asked.get() == 3, "no search, nothing asked");
     }
 
     /// #9186: ten crews that wait cost a tick no more tries than one does, each in turn, and each has its answer.
