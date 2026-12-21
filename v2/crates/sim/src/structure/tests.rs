@@ -841,11 +841,7 @@ fn hold_with(stay: bool) -> ActivityKind {
         (
             3,
             Value::Array(match stay {
-                true => vec![
-                    role("test:footer"),
-                    role("test:lifter"),
-                    role("test:stay"),
-                ],
+                true => vec![role("test:footer"), role("test:lifter"), role("test:stay")],
                 false => vec![role("test:footer"), role("test:lifter")],
             }),
         ),
