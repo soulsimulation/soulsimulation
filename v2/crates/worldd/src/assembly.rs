@@ -1832,7 +1832,7 @@ fn admitted_at(
 
 /// How many places the search for a set-in tries in one tick, in the whole world (#9186): counted, never timed, so a
 /// replay tries the same.
-pub(crate) const TRIES: usize = 32;
+pub(crate) const TRIES: usize = 24;
 /// A put whose search goes on next tick: no answer, never told to a Soul and never a build's wait. The caller asks the
 /// same put again at the next tick.
 pub(crate) const SEARCHING: &str = "part.search-goes-on";
