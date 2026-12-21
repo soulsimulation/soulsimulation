@@ -616,7 +616,8 @@ fn i8774_an_idle_member_on_the_sheet_its_build_takes_is_walked_off_it() {
     let (end, why) = (body_at(&y.w, three), reason(&y.w, "part.stood-on"));
     println!("#8774 idle member: seated {seated}, from {stood:?} to {end:?}, said {why:?}");
     assert!(seated, "the sheet is seated");
-    assert!(flat(end, stood) > 600_000, "it walked off: {end:?}");
+    let off = super::super::member_unloaded::flat(end, stood);
+    assert!(off > 600_000, "it walked off: {end:?}");
     assert_eq!(y.hands[2].sequence, asked, "with no command of its own");
     assert!(phase(&y.w, stock, "souls:lift"), "the sheet was lifted");
     assert_eq!(why, None, "the build never waited for it");
