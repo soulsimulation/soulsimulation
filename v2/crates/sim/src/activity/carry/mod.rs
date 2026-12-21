@@ -3050,14 +3050,15 @@ impl Carry {
         if tree.handle(node).is_none() {
             return refuse("carry-set-down-nowhere", replica::world_model::show(node));
         }
-        // #7270: a break-off set down aside goes down and across to it together.
+        // #7270: an offset release goes straight across, then straight down.
         let [dx, dz] = match phase {
             Phase::Release(_) => self.aside.take().unwrap_or([0, 0]),
             _ => [0, 0],
         };
         let (c, q) = rest;
         let c = Vec3::new(c.x + dx, c.y, c.z + dz);
-        let up = self.rests_on(tree, node, c, q)?;
+        let held = self.load.at_height(height, 0);
+        let up = self.rests_at_height(tree, node, c, q, &held)?;
         let (position, orientation) = self.load.resting(Vec3::new(c.x, c.y + up, c.z), q)?;
         // The node comes down until the load's middle, `above` it, is `rest` over what it rests on.
         let drop = height + self.load.above - up - self.load.rest;
@@ -3865,20 +3866,29 @@ impl Carry {
         }
     }
 
+    /// The node can be between its lift's endpoints. Its actual height
+    /// determines both the horizontal sweep and what it can lower onto.
+    fn releasing(&self, here: Option<((Vec3, Quat), Option<i64>)>, floor: i64) -> Load {
+        let at = self
+            .hoist
+            .map(|h| h.at.0)
+            .or_else(|| self.track.last().map(|p| p.1))
+            .or_else(|| here.map(|p| p.0.0));
+        at.map_or(self.load, |p| self.load.at_height(p.y, floor))
+    }
+
     /// A release straight down can balance on its highest contact. A lowering
     /// already under way and a lift that goes back along its own track have
     /// their rest already chosen. The caller judges bodies separately.
-    pub fn release_borne(&self, tree: &Tree, here: Option<((Vec3, Quat), Option<i64>)>) -> bool {
+    pub fn release_borne(&self, fixed: &Fixed, here: Option<((Vec3, Quat), Option<i64>)>) -> bool {
         let Some((under, q)) = self.release_under(here) else {
             return true;
         };
-        let Ok(fixed) = Fixed::of(tree, self.ground) else {
-            return false;
-        };
+        let load = self.releasing(here, under.y);
         let fixed = fixed.seen_from(under.y);
         let at = (under, q);
         match (
-            rest_top(&fixed, &self.load, at, &[]),
+            rest_top(&fixed, &load, at, &[]),
             resting_outline(&self.load, at),
         ) {
             (Ok(top), Ok(ring)) => borne_at_top(&fixed, top, ring),
@@ -3930,12 +3940,14 @@ impl Carry {
         // #8766: its ground's boxes as they stand over its carriers' floor, as its landing reads them.
         let fixed = fixed.seen_from(under.y);
         let fixed = &*fixed;
+        let load = self.releasing(here, under.y);
+        let material = resting_outline(&load, (under, turn))?;
         // The heights it spans resting `d` aside, as [`Carry::lower_from`] sets it there: from its carriers' floor, or
         // the top of a low box of `fixed` under it ([`rest_top`]), up its upright side. As [`Carry::rests_on`] on its
         // ground: `fixed` is that ground's, and a held load is carried, never among its boxes, so none are its own.
         let resting = |d: Xz| -> R<[i64; 2]> {
             let c = Vec3::new(under.x + d[0], under.y, under.z + d[1]);
-            let low = under.y + self.up_on(fixed, &[], c, turn)?;
+            let low = under.y + rest_top(fixed, &load, (c, turn), &[])?;
             Ok([low, low + 2 * self.load.rest])
         };
         // Sixteen ways round, ppm of a unit step (cos, sin of k * 22.5 degrees).
@@ -3961,7 +3973,7 @@ impl Carry {
         let far = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
         let mut found = Vec::new();
         let shifted = |d: [i64; 2]| landing.map(|p| [p[0] + d[0], p[1] + d[1]]);
-        let (_, band) = self.load.as_held()?;
+        let (_, band) = load.as_held()?;
         let first = bodies(&landing);
         let free = |q: &Quad| fixed.hit_but(q, band, &[]).is_none() && bodies(q).is_subset(&first);
         let mut r = RING;
@@ -3978,7 +3990,8 @@ impl Carry {
                 let target = shifted(d);
                 let below = resting(d)?;
                 let top = below[0] - under.y;
-                if !borne_at_top(fixed, top, target)
+                let contact = material.map(|p| [p[0] + d[0], p[1] + d[1]]);
+                if !borne_at_top(fixed, top, contact)
                     || fixed.hit_but(&target, [top, band[1]], &[]).is_some()
                 {
                     continue;
@@ -4044,6 +4057,10 @@ impl Carry {
     /// the step refused at this very place found ([`Carry::stopped`]); refused elsewhere or never, nothing is known but
     /// the floor its carriers stand on.
     pub fn rests_on(&self, tree: &Tree, node: Id, c: Vec3, q: Quat) -> R<i64> {
+        self.rests_at_height(tree, node, c, q, &self.load)
+    }
+
+    fn rests_at_height(&self, tree: &Tree, node: Id, c: Vec3, q: Quat, load: &Load) -> R<i64> {
         let Ok(fixed) = Fixed::of(tree, node) else {
             let here = self
                 .stopped
@@ -4057,13 +4074,7 @@ impl Carry {
                 .unwrap_or_default(),
             _ => Vec::new(),
         };
-        self.up_on(&fixed.seen_from(c.y), &own, c, q)
-    }
-
-    /// How far above the floor at `c` its load comes to rest turned `q` among `fixed`'s boxes but `own`
-    /// ([`Carry::rests_on`]): on the top of a low box under it ([`rest_top`]), else on the floor.
-    fn up_on(&self, fixed: &Fixed, own: &[Quad], c: Vec3, q: Quat) -> R<i64> {
-        rest_top(fixed, &self.load, (c, q), own)
+        rest_top(&fixed.seen_from(c.y), load, (c, q), &own)
     }
 
     /// The board's leave and its arrival at rest on `node`, at `position` turned `orientation` in its frame, under

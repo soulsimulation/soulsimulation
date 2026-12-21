@@ -1889,7 +1889,18 @@ fn i9306_a_restarted_crate_balances_or_moves_clear_before_it_comes_down() {
             "{at:?}"
         );
         c.restart();
-        let (on, slot, rest) = where_is(&c.w, load);
+        let until = Instant::now() + Duration::from_secs(10);
+        let (on, slot, rest) = loop {
+            let record = where_is(&c.w, load);
+            if record.0 != Some(crew) {
+                break record;
+            }
+            assert!(
+                Instant::now() < until,
+                "the crate is still held after the restart"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        };
         println!("{tag}: from {at:?} to {rest:?}");
         assert_eq!((on, slot), (Some(c.w.ground), None));
         if edge {

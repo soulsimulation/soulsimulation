@@ -1305,6 +1305,30 @@ fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64) {
     let _ = k._s.child.wait();
     let old = node_samples(&k.w, c);
     let stop = *old.last().unwrap();
+    // The recorded carrier is on the ground. Recover the actual floor
+    // rather than inferring one from the usual carrying height.
+    let lead = body_of(&k.w, k.w.souls[2]);
+    let parts = logged_all(&k.w);
+    let (_, pose, _) = parts
+        .iter()
+        .rev()
+        .filter_map(|p| match p.rest.get(&answers::BODIES) {
+            Some(Value::Array(rows)) => rows
+                .iter()
+                .filter_map(worldd::bodies::read_row)
+                .find(|r| r.0 == lead),
+            _ => None,
+        })
+        .next()
+        .expect("carrier before restart");
+    assert_eq!(
+        (pose.frame.node, pose.frame.slot, pose.position.y),
+        (k.w.ground, None, 0)
+    );
+    assert!(matches!(
+        pose.support,
+        replica::pose::Support::Surface { .. }
+    ));
     assert!(
         stop.x - site > 650_000 && stop.y >= 1_900_000,
         "interrupted over one support: {stop:?}"

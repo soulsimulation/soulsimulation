@@ -6326,16 +6326,17 @@ impl Engine {
         why: &'static str,
         by: (Micros, Actor, Cause),
     ) -> Option<Carry> {
-        // Waiting for a body to move cannot balance a load left half over a
-        // support. Look beside it as for a departed carrier, even on restart.
-        if !carry.release_borne(tree, here) {
-            return self.gone_down(c, tree, carry, here, why, by, true);
-        }
         let in_way = self.release_onto(c, tree, &carry, here.map(|h| h.0), by.0);
         let (activity, load) = (carry.activity, carry.board);
         // #7353, #7408: never comes down where its landing would be refused (a Soul it would cut off): judged off the
         // clock first, kept held meanwhile.
         if in_way.is_empty() {
+            // No body below. If this spot would leave the load balanced
+            // on one end, use the same geometry for a search beside it.
+            let fixed = Fixed::of(tree, carry.ground).ok();
+            if !fixed.as_ref().is_some_and(|f| carry.release_borne(f, here)) {
+                return self.down_beside(c, tree, carry, here, why, by, (fixed, false));
+            }
             let now = by.0;
             let ground = carry.ground;
             let judged = self.judge_landing(tree, &carry, now, |p, t| {
@@ -6418,11 +6419,36 @@ impl Engine {
         &mut self,
         c: &Controller,
         tree: &mut Tree,
-        mut carry: Carry,
+        carry: Carry,
         here: Option<Here>,
         why: &'static str,
         by: (Micros, Actor, Cause),
         straight: bool,
+    ) -> Option<Carry> {
+        let fixed = Fixed::of(tree, carry.ground).ok();
+        let borne = fixed.as_ref().is_some_and(|f| carry.release_borne(f, here));
+        if !straight
+            && borne
+            && self
+                .release_onto(c, tree, &carry, here.map(|h| h.0), by.0)
+                .is_empty()
+        {
+            return Some(carry);
+        }
+        self.down_beside(c, tree, carry, here, why, by, (fixed, borne))
+    }
+
+    /// Probe the unshifted landing only if it balances, then nearby alternatives.
+    #[allow(clippy::too_many_arguments)]
+    fn down_beside(
+        &mut self,
+        c: &Controller,
+        tree: &mut Tree,
+        mut carry: Carry,
+        here: Option<Here>,
+        why: &'static str,
+        by: (Micros, Actor, Cause),
+        (fixed, borne): (Option<Fixed>, bool),
     ) -> Option<Carry> {
         let from = here.map(|h| h.0);
         let in_way = self.release_onto(c, tree, &carry, from, by.0);
@@ -6447,18 +6473,11 @@ impl Engine {
         // #7353: straight down when no body outside the crew is there, then the nearest places beside: each judged in
         // turn by its landing's own guard, off the clock, before the load goes down (a Soul it would cut off too). The
         // first clear one is where it goes down; while one is out, the load is kept held.
-        // A member's leave with nobody outside the crew under the load (`straight` false: judged by #7250 before it)
-        // comes straight down at once, its landing judged by its own guard as it lands.
-        let borne = carry.release_borne(tree, here);
-        if in_way.is_empty() && borne && !straight {
-            return Some(carry);
-        }
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
         if in_way.is_empty() && borne {
             places.push(None);
         }
-        let asides = Fixed::of(t, ground)
-            .ok()
+        let asides = fixed
             .and_then(|f| {
                 carry
                     .clear_asides(here, &f, bodies, rests, PROBE_PLACES)
@@ -6658,7 +6677,7 @@ impl Engine {
             None if last && self.probe_out(activity) && !self.landing_refused(activity) => {
                 match self.carries.remove(&activity) {
                     Some(k)
-                        if k.release_borne(tree, here)
+                        if Fixed::of(tree, k.ground).is_ok_and(|f| k.release_borne(&f, here))
                             && self
                                 .release_onto(c, tree, &k, here.map(|h| h.0), w.0)
                                 .is_empty() =>

@@ -4183,6 +4183,42 @@ mod on_its_own_floor {
         );
     }
 
+    /// A low barrier can cut across the way beside when a lift is broken
+    /// off. Later on the very same lift the board passes above it.
+    #[test]
+    fn i9306_an_aside_crosses_at_the_actual_height_of_the_interrupted_lift() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let barrier = [
+            [280_000, -3 * M],
+            [300_000, -3 * M],
+            [300_000, 3 * M],
+            [280_000, 3 * M],
+        ];
+        let fixed = Fixed::with_heights(vec![barrier], vec![[0, 450_000]]);
+        let mut board = held(&im, HIGH, false, [0, UP, 0]);
+        let (_, p, q) = board.track.pop().unwrap();
+        let from = Vec3::new(0, UP, 0);
+        board.back = false;
+        board
+            .take_up(0, (from, q), (p, q), 2 * M, (board.ground, from, q), true)
+            .unwrap();
+        for (height, clear) in [(300_000, false), (600_000, true)] {
+            board.hoist.as_mut().unwrap().at.0.y = UP + height;
+            let over = board
+                .clear_aside(
+                    None,
+                    &fixed,
+                    |_| BTreeSet::new(),
+                    |q, band| {
+                        assert_eq!(band[0], UP);
+                        q.iter().all(|p| p[0] > 300_000)
+                    },
+                )
+                .unwrap();
+            assert_eq!(over.is_some(), clear, "at {height}: {over:?}");
+        }
+    }
+
     /// The place beside a carry broken off upstairs: straight across where a wall stands downstairs, and nowhere
     /// across the wall upstairs; alike whichever storey is the carry's ground. Only places 0.6 m or more toward +x are
     /// let rest, so every one lies across the wall's plan.
