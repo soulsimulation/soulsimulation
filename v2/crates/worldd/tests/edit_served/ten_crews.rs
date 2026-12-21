@@ -66,7 +66,9 @@ fn world(tag: &str, crews: usize) -> Figures {
     let author = creator(0xe9);
     static_creator(&w, author.0);
     let socket = d.join("s");
-    let server = serve_clocked(&w, &socket);
+    // The world refuses a part with no clear way (#8511). With this off, as it is by default, it sets the part in
+    // straight through the post once the search has found no other place, and no crew waits.
+    let server = serve_clocked_env(&w, &socket, &[("WORLDD_WAY_REFUSES", "1")]);
     server.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let at = |dx: i64, dz: i64| Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000);
