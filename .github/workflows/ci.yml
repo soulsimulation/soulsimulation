@@ -17,4 +17,4 @@ jobs:
           echo "== the start taken meanwhile"; (cd v2 && cargo test -q -p sim --lib --locked -- --nocapture r2_9182 2>&1 | grep -E '^#R2|panicked|^test result|error|^ *-->' | cut -c1-900) || true
           echo "== as written"; run || true
           (cd v2 && python3 r2-control.py)
-          echo "== as on main"; run || true
+          echo "== after 9 s it goes on as its line lies"; run || true

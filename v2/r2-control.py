@@ -1,6 +1,10 @@
 p='crates/sim/src/controller/mod.rs'
 s=open(p).read()
-a="        let s = self.get(body).filter(|s| !s.returning())?;\n        let mut t = s.track.clone()"
+a='''        let room = if s.beside >= SQUEEZE_AFTER {
+            SQUEEZE
+'''
 assert s.count(a)==1
-s=s.replace(a,"        if body.counter() > 0 {\n            return None;\n        }\n"+a)
+s=s.replace(a,'''        let room = if s.beside >= SQUEEZE_AFTER {
+            0
+''')
 open(p,'w').write(s)
