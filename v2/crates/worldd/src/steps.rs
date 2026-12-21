@@ -1102,7 +1102,7 @@ impl Engine {
         // Who stands where each loose part would rise from where it lies, asked once a pass for the parts that come to
         // be chosen: the check its lift is held by, over the bodies near it. Those that are to lift it leave, and one
         // walking goes by. A member with nothing in hand counts as anybody does: nothing sends it off the part.
-        let in_way = |part: Id, pose: (Vec3, Quat), load: &Load| -> Option<Id> {
+        let in_way = |pose: (Vec3, Quat), load: &Load| -> Option<Id> {
             let from = load.lying(pose).ok()?;
             let up = (
                 Vec3::new(from.0.x, origin.y + load.carried, from.0.z),
@@ -1187,7 +1187,7 @@ impl Engine {
                     .and_then(|p| {
                         *over
                             .entry(part)
-                            .or_insert_with(|| in_way(part, (p.position, p.orientation), load))
+                            .or_insert_with(|| in_way((p.position, p.orientation), load))
                     });
                 let Some(who) = who else {
                     picked = Some(one);
