@@ -295,6 +295,7 @@ fn built(rack: &Rack, build: &Build) -> (Replica, Header, Assembly, Minter) {
             fields: BTreeMap::from([(F_STATE, Value::Uint(2))]),
         });
         let mut links = Vec::new();
+        let mut bodies = Vec::new();
         for _ in 0..build.holders[k] {
             let (body, link) = (id(), id());
             changes.push(Change::Link {
@@ -305,7 +306,9 @@ fn built(rack: &Rack, build: &Build) -> (Replica, Header, Assembly, Minter) {
                 audience: Audience::Everyone,
             });
             links.push(link);
+            bodies.push(body);
         }
+        changes.push(super::shade_tests::held_by(act, *f, &bodies));
         holds[k] = Some((act, links));
     }
     let (mut beams, mut joints) = (Vec::new(), Vec::new());
@@ -944,6 +947,14 @@ fn leave_one(crew: u64) -> Result<(), (String, String, Id)> {
     }
     acts.start(&mut tree, &mut c, ask(0, 3_000), act)
         .expect("started");
+    // #9110: its holds name both, as a world writes them when a hold crew starts on a standing part.
+    acts.carry_grips(
+        &mut tree,
+        act,
+        &super::shade_tests::held(frame, &bodies[..2]),
+        (3_000, Actor::World, Cause::World),
+    )
+    .expect("held");
     acts.structure = rack.structure;
     let (mut moves, mut due) = (Moves::new(), DueList::new());
     let before = tree.to_state();
@@ -1182,6 +1193,7 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
                     audience: Audience::Everyone,
                     fields: BTreeMap::from([(F_STATE, Value::Uint(2))]),
                 });
+                let mut bodies = Vec::new();
                 for _ in 0..2 {
                     let (body, link) = (mint.mint().expect("an id"), mint.mint().expect("an id"));
                     changes.push(Change::Link {
@@ -1191,7 +1203,9 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
                         owner: End::Second,
                         audience: Audience::Everyone,
                     });
+                    bodies.push(body);
                 }
+                changes.push(super::shade_tests::held_by(act, part, &bodies));
             }
             for f in seated(pk) {
                 changes.push(Change::Link {
