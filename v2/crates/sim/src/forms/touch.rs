@@ -1,0 +1,185 @@
+//! What an act needs of the thing it is done at, and what it changes there (#9214): whether it may go ahead while
+//! another body is still on its way to a place of that thing.
+//!
+//! A body on its way holds only its place, and has done nothing at the thing yet. An act by another is refused for it
+//! only when it could make the walk end wrong: it moves, takes or removes the thing, it takes or fills that place, or
+//! it writes a field or a link the walker's act needs or writes. Any other goes ahead (a tune called while listeners
+//! walk to their seats, a card played while a guest walks up). It is read from the acts' own entries, so it is one rule
+//! for every kind. An act the forms know only by its steps (no entry was given, or a long form's stages) counts as
+//! changing everything.
+
+use std::collections::BTreeSet;
+
+use replica::encode::Name;
+use replica::ids::Id;
+use replica::rules::json::Value as Json;
+use skills::form_runner::{Arg, Args, Effect, Of, Place, Step};
+
+/// A part of a thing's state: a field by its name in the kind's entry, or a link by its type on the tree.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    Field(String),
+    Link(Name),
+}
+
+/// What one act needs and changes.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Touch {
+    /// The thing it is done at is moved, taken into a hand or removed.
+    moves: bool,
+    /// Its fields and links the act's needs read.
+    needs: BTreeSet<Part>,
+    /// Its fields and links the act writes.
+    writes: BTreeSet<Part>,
+    /// The places it takes or fills, by thing and slot.
+    places: BTreeSet<(Id, u64)>,
+    /// The other things it moves, takes or removes.
+    things: BTreeSet<Id>,
+}
+
+/// The act's form in its kind's entry, bound: what [`Touch::of`] reads.
+pub struct Act<'a> {
+    pub node: Id,
+    pub entry: &'a Json,
+    pub form: &'a str,
+    pub args: &'a Args,
+}
+
+/// The names a need gives at `keys`: each a name, a list of names, or an argument that names it. `None` when one cannot
+/// be told.
+fn named(need: &Json, keys: &[&str], args: &Args) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    for v in keys.iter().filter_map(|k| need.get(k)) {
+        let one = |v: &Json| match v.get("arg").and_then(Json::str) {
+            None => v.str().map(str::to_owned),
+            Some(a) => match args.get(a) {
+                Some(Arg::Name(n)) => Some(n.clone()),
+                _ => None,
+            },
+        };
+        match v.arr() {
+            Some(list) => {
+                for v in list {
+                    out.push(one(v)?);
+                }
+            }
+            None => out.push(one(v)?),
+        }
+    }
+    Some(out)
+}
+
+impl Touch {
+    /// What `act` with these bound `steps` and `effects` needs and changes. `None` when it cannot be told from the
+    /// entry: the act then counts as changing everything.
+    pub fn of(act: &Act<'_>, steps: &[Step], effects: &[Effect]) -> Option<Touch> {
+        let mut t = Touch::default();
+        let kind = act.entry.get("kind").and_then(Json::str)?;
+        let link = |l: &str| Name::new(&replica::audience::link_type(kind, l)).map(Part::Link);
+        let state = act.entry.get("state").and_then(Json::obj).unwrap_or(&[]);
+        let field = |n: u64| {
+            state
+                .iter()
+                .find(|(_, d)| d.get("n") == Some(&Json::Int(i128::from(n))))
+                .map(|(name, _)| Part::Field(name.clone()))
+        };
+        let form = act.entry.get("forms").and_then(|f| f.get(act.form))?;
+        for need in form.get("needs").and_then(Json::arr).unwrap_or(&[]) {
+            // A need of a thing the act names (`of`) is not one of this thing.
+            if need.get("of").is_none() {
+                let fields = named(need, &["field", "fields"], act.args)?;
+                t.needs.extend(fields.into_iter().map(Part::Field));
+            }
+            for l in named(need, &["link"], act.args)? {
+                t.needs.insert(link(&l)?);
+            }
+        }
+        for s in steps {
+            if let Step::Sit { slot, on, .. } = s {
+                t.places.insert((on.unwrap_or(act.node), *slot));
+            }
+        }
+        for e in effects {
+            t.effect(act.node, e, &field)?;
+        }
+        Some(t)
+    }
+
+    fn thing(&mut self, node: Id, what: &Of) {
+        match what {
+            Of::This => self.moves = true,
+            Of::Node(id) if *id == node => self.moves = true,
+            Of::Node(id) => {
+                self.things.insert(*id);
+            }
+        }
+    }
+
+    fn effect(&mut self, node: Id, e: &Effect, field: &dyn Fn(u64) -> Option<Part>) -> Option<()> {
+        let own = |o: &Of| matches!(o, Of::This) || *o == Of::Node(node);
+        match e {
+            Effect::Set { field: n, .. }
+            | Effect::Add { field: n, .. }
+            | Effect::Timed { field: n, .. } => {
+                self.writes.insert(field(*n)?);
+            }
+            Effect::Transfer {
+                field,
+                from,
+                into,
+                into_field,
+                ..
+            } => {
+                if own(from) || own(into) {
+                    let names = [Some(field), into_field.as_ref()];
+                    let names = names.into_iter().flatten();
+                    self.writes
+                        .extend(names.map(|f| Part::Field(f.as_str().to_owned())));
+                }
+            }
+            Effect::TransferHeld { field, .. } => {
+                self.writes.insert(Part::Field(field.as_str().to_owned()));
+            }
+            Effect::Make {
+                into: Place::Slot(slot),
+                ..
+            } => {
+                self.places.insert((node, *slot));
+            }
+            Effect::Remove { what } | Effect::Take { what } => self.thing(node, what),
+            Effect::Put { what, slot, on } => {
+                self.thing(node, what);
+                self.places.insert((on.unwrap_or(node), *slot));
+            }
+            Effect::Link { ty, .. } | Effect::Unlink { ty, .. } => {
+                self.writes.insert(Part::Link(ty.clone()));
+            }
+            // In the actor's hands, where it stands, or later: nothing of the thing now.
+            Effect::Make { .. }
+            | Effect::RemoveHeld { .. }
+            | Effect::Timer { .. }
+            | Effect::Here
+            | Effect::End { .. } => {}
+        }
+        Some(())
+    }
+
+    /// Whether the act needs anything of its thing's fields or links.
+    pub fn needs_state(&self) -> bool {
+        !self.needs.is_empty()
+    }
+
+    /// Whether this act, done at `node`, could make the end of a walk wrong: that of a body whose act is `walker`, done
+    /// at `at`, on its way to `places`.
+    pub fn spoils(&self, node: Id, walker: &Touch, at: Id, places: &[(Id, u64)]) -> bool {
+        let used = |t: Id| t == at || places.iter().any(|(p, _)| *p == t);
+        (self.moves && used(node))
+            || self.things.iter().any(|t| used(*t))
+            || places.iter().any(|p| self.places.contains(p))
+            || (at == node
+                && self
+                    .writes
+                    .iter()
+                    .any(|w| walker.needs.contains(w) || walker.writes.contains(w)))
+    }
+}

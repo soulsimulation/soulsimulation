@@ -434,6 +434,44 @@ fn made_in_hand(out: &[Effect], body: Id) -> Vec<(u64, Id, &str)> {
     made
 }
 
+/// The needs that read the thing's own fields and links, asked again as a walk to it ends ([`still`], #9214). The rest
+/// are the body's own (its hands), which a walk does not change, or the place's, which the sit itself asks.
+const OF_THE_THING: [&str; 8] = [
+    "state", "linked", "unlinked", "enough", "room", "sum", "any", "most_per",
+];
+
+/// Whether what form `form` needs of the thing's own fields and links still holds as `body` gets there (#9214): as
+/// [`check`], on the thing as it is now, the refusal's words saying it changed during the walk.
+#[allow(clippy::too_many_arguments)]
+pub fn still(
+    tree: &Tree,
+    bodies: Option<&Bodies>,
+    kinds: &Value,
+    out: &[Effect],
+    body: Id,
+    node: Id,
+    entry: &Value,
+    form: &str,
+    args: &Args,
+    now: Micros,
+) -> Result<(), Refusal> {
+    let mut e = entry.clone();
+    if let Value::Obj(o) = &mut e
+        && let Some((_, Value::Obj(fs))) = o.iter_mut().find(|(k, _)| k == "forms")
+        && let Some((_, Value::Obj(f))) = fs.iter_mut().find(|(k, _)| k == form)
+        && let Some((_, Value::Arr(needs))) = f.iter_mut().find(|(k, _)| k == "needs")
+    {
+        needs.retain(|n| {
+            let need = n.get("need").and_then(Value::str);
+            need.is_some_and(|n| OF_THE_THING.contains(&n))
+        });
+    }
+    check(tree, bodies, kinds, out, body, node, &e, form, args, now).map_err(|r| Refusal {
+        name: r.name,
+        detail: format!("it changed while you were on your way: {}", r.detail),
+    })
+}
+
 /// Whether `body` meets every need of form `form` of `entry` (the thing `node`'s kind, with the act's complete
 /// arguments `args`) as the world stands: `Ok`, or the first unmet need refused by its reason's name, with words from
 /// the need in the detail ([`words`]). A need R2 cannot decide on the world's input is not

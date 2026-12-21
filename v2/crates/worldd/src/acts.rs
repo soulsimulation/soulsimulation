@@ -6096,6 +6096,7 @@ impl Acts {
         f: impl FnOnce(&mut Forms, &mut World<'_, Sight<'_>, Sight<'_>>) -> T,
     ) -> T {
         self.forms.defer_solids = self.defer_solids && bodies.is_some();
+        self.forms.asks_arrivals = true;
         let context = self.forms.planning_context();
         let walks = self.forms.walks();
         let approaches = self.forms.approaches();
@@ -7328,7 +7329,8 @@ impl Acts {
                 // A slot of another thing is checked as `Forms::commit` checks it (E14): no body, nothing private
                 // to another, a slot its kind declares or a seat the world holds.
                 forms.other_slots(w, body, &entry, form, &all)?;
-                forms.needs_held(intent.id, &entry, form);
+                let act = sim::forms::touch::Act { node: *node, entry: &entry, form, args: &all };
+                forms.note(intent.id, &act, Some((&steps, &effects)));
                 forms.start(w, body, *node, intent, steps, effects, Limits { on_spot, ..limits() }, now)
             });
             match r {
@@ -7480,6 +7482,7 @@ impl Acts {
             }
             fired
         });
+        self.arrivals(tree, bodies.as_deref_mut(), tick, now);
         for (body, step, node, here, to) in stalled {
             self.made_way.insert((body, step));
             let aside = bodies
@@ -7546,6 +7549,45 @@ impl Acts {
             let _ =
                 sim::host::carry_past(&staged, &mut b.runner.controller, &mut b.town, now, &queued);
         }
+    }
+
+    /// Each body whose walk ended at the place its act takes (#9214): what the act needs of the thing is decided again on
+    /// the thing as it is now, before the place is taken. One that no longer holds ends the act by the need's own reason,
+    /// with what changed and what is open instead, and nothing of the act is done.
+    fn arrivals(&mut self, tree: &Tree, bodies: Option<&mut Bodies>, tick: u64, now: Micros) {
+        let arrivals = std::mem::take(&mut self.forms.arrivals);
+        if arrivals.is_empty() {
+            return;
+        }
+        let decided: Vec<_> = arrivals
+            .into_iter()
+            .map(|a| {
+                let still = tree
+                    .handle(a.node)
+                    .and_then(|h| tree.node(h))
+                    .and_then(|n| entry_in(&self.kinds, tree, &n))
+                    .map_or(Ok(()), |entry| {
+                        crate::needs::still(
+                            tree,
+                            bodies.as_deref(),
+                            &self.kinds,
+                            &self.forms.out,
+                            a.body,
+                            a.node,
+                            &entry,
+                            &a.form,
+                            &a.args,
+                            now,
+                        )
+                    });
+                (a, still)
+            })
+            .collect();
+        self.with(tree, bodies, (tick, now), |forms, w| {
+            for (a, still) in decided {
+                forms.arrived(w, a, still, now);
+            }
+        });
     }
 
     /// The forms' timers the tree holds (#3991): each pending timer whose node's entry has the form it names goes on
