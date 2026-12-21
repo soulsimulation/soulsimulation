@@ -10,8 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: final-bay, ref: 5e5fd36d1a9a96e5cba06c0e4c22888ffbedbf95, what: bay }
-          - { name: final-lint, ref: 5e5fd36d1a9a96e5cba06c0e4c22888ffbedbf95, what: lint }
+          - { name: final-bay, ref: d79100486ea822d59ba21b68f26f5e4522ab6dba, what: bay }
+          - { name: final-lint, ref: d79100486ea822d59ba21b68f26f5e4522ab6dba, what: lint }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -47,7 +47,7 @@ jobs:
         run: cargo test -p worldd --locked --test edit_served -- joist_way_taken --nocapture
       - if: matrix.what == 'bay'
         working-directory: v2
-        run: cargo test -p worldd --locked --test edit_served -- member_bay:: explicit_put
+        run: 'cargo test -p worldd --locked --test edit_served -- member_bay:: explicit_put'
       - if: matrix.what == 'lint'
         working-directory: v2
         run: cargo fmt --all -- --check && cargo clippy -p worldd -p sim --all-targets --locked -- -D warnings && cargo test -p worldd --locked --lib --bins
