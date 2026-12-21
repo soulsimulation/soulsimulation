@@ -3418,7 +3418,7 @@ impl Slots {
             true,
             holds::HandReach::of(c.build(body).unwrap_or(STANDARD_BUILD)),
             &c.limbs(body, replica::bodies::Class::Locomotion),
-            &c.limbs(body, replica::bodies::Class::Manipulator),
+            &c.climbing_hands(body),
             now,
             &when,
         );
@@ -3668,7 +3668,7 @@ impl Slots {
             k,
             holds::HandReach::of(c.build(body).unwrap_or(STANDARD_BUILD)),
             &c.limbs(body, replica::bodies::Class::Locomotion),
-            &c.limbs(body, replica::bodies::Class::Manipulator),
+            &c.climbing_hands(body),
             now,
             &when,
         );
@@ -3794,7 +3794,7 @@ impl Slots {
             r.stance == Stance::Stand,
             holds::HandReach::of(c.build(r.body).unwrap_or(STANDARD_BUILD)),
             &c.limbs(r.body, replica::bodies::Class::Locomotion),
-            &c.limbs(r.body, replica::bodies::Class::Manipulator),
+            &c.climbing_hands(r.body),
             now,
             &|d| holds::eased_time(len, now, by, d),
         );

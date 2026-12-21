@@ -46,6 +46,9 @@ use worldd::bodies::Bodies;
 use worldd::checkers::Rules;
 
 mod body_steps;
+/// #9282: a hand with a thing in it holds no rung as its body climbs.
+#[path = "setdown/full_hand.rs"]
+mod full_hand;
 /// #8886: a put in a place on a raised deck rests on the deck; reach between floors counts height.
 #[path = "setdown/put_on_a_floor.rs"]
 mod put_on_a_floor;
@@ -586,6 +589,7 @@ fn bodies_on(
         more: Vec::new(),
         turns: Vec::new(),
     })?;
+    full_hand::add_steps(&mut b, ground)?;
     Ok(b)
 }
 
