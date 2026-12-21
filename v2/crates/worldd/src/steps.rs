@@ -1028,10 +1028,8 @@ impl Engine {
         }
     }
 
-    /// Pick stock for the first ready place that can be served. Within that place prefer the loose admitted part that
-    /// lies nearest to it on the plan, whoever is to carry it (#8143: the one nearest to a worker may lie across the
-    /// site); of two as near, the one farther from every other open place it fits, then the one nearer to the first
-    /// free worker. Re-read the plan and the stock on every pass.
+    /// Pick stock for the first ready place that can be served. Within that place prefer the nearest
+    /// loose admitted part on the members' ground. Re-read the plan and the stock on every pass.
     fn build_stations(
         &self,
         tree: &Tree,
@@ -1084,20 +1082,6 @@ impl Engine {
             .filter(|&a| member_parent(tree, a).is_some())
             .filter_map(|a| named_load(tree, a))
             .collect();
-        // Each open place's own point on the ground.
-        let points: BTreeMap<u64, Vec3> = tree
-            .handle(plan)
-            .and_then(|ph| sim::ground::scene::slot_points(tree, ph, gh).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(k, _)| ready.contains_key(k))
-            .collect();
-        let slots = self.rules.kinds.get(parent.kind().as_str());
-        let admits = |slot: u64, k: &str| {
-            slots
-                .and_then(|r| r.slots.get(&slot))
-                .is_some_and(|s| s.contains(k))
-        };
         Self::select_candidate(&ready, |slot| {
             // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
             if let Some(said) = asm.skipped(plan, slot) {
@@ -1130,14 +1114,14 @@ impl Engine {
                         return None;
                     }
                     let pos = n.place()?.position;
-                    let to_place = points.get(&slot).map_or(0, |p| gap(*p, pos));
-                    let to_other = points
-                        .iter()
-                        .filter(|(o, _)| **o != slot && admits(**o, k))
-                        .map(|(_, p)| gap(*p, pos))
-                        .min()
-                        .unwrap_or(u128::MAX);
-                    let distance = (to_place, std::cmp::Reverse(to_other), gap(origin, pos));
+                    let distance = (i128::from(origin.x) - i128::from(pos.x))
+                        .unsigned_abs()
+                        .pow(2)
+                        .saturating_add(
+                            (i128::from(origin.z) - i128::from(pos.z))
+                                .unsigned_abs()
+                                .pow(2),
+                        );
                     // After a lay the carry's ordinary goal is over. Prefer stock already
                     // admitted for this raise over a second pickup.
                     let ready = self
@@ -1419,12 +1403,6 @@ fn invalid_station() -> Refusal {
         "member.stance-invalid",
         "a working place or its displacement is not representable",
     )
-}
-
-/// How far apart two points lie on the plan, squared.
-fn gap(a: Vec3, b: Vec3) -> u128 {
-    let d = |a: i64, b: i64| (i128::from(a) - i128::from(b)).unsigned_abs().pow(2);
-    d(a.x, b.x).saturating_add(d(a.z, b.z))
 }
 
 fn check_delta(from: Vec3, to: Vec3) -> R<()> {
