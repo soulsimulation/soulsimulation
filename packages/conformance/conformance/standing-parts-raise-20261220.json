@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-20 (#9133): every kind held standing says how it is raised and laid down. New revisions of two Engine v2 entries: mars:rack_upright_6m (content/kinds/construction/rack_upright_6m.json) gains a foot (a contact point at its origin) and state.raise_crew 4, as its card says four to six carry it flat; mars:timber_bent (content/kinds/carpentry/timber_bent.json) gains a foot and state.raise_crew 2, so its crew can lay it down. No finding changes; old revisions keep their bytes.",
+  "findings": []
+}

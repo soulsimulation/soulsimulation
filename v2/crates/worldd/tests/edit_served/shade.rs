@@ -1613,3 +1613,90 @@ fn shade_the_cloth_unseated_by_its_crew_at_its_own_end_places_comes_off_clear() 
         set_downs(&w)
     );
 }
+
+/// #9133: a standing timber bent is laid down by its crew's own commands. Its entry names its foot and how many raise
+/// it (two), as every kind held standing must; before, `part:lower` was refused `raise.no-foot`. Souls 1 and 2 hold
+/// bent 1 where it stands (a crew offered on it, accepted), stand beside its base 0.42 m beyond each post, and Soul 1
+/// lowers it: it lies on the ground, its foot within 1 m of where it stood, and both let go.
+#[test]
+fn i9133_two_souls_lower_a_standing_bent_and_lay_it_where_it_stood() {
+    let d = scratch("i9133bent");
+    let (facts, _) = shade_world(&d, false);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &facts,
+        2,
+        ((x - 4_000) / 1000, (z - 5_000) / 1000),
+        Some(&d.join("entries")),
+    );
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let im = import_eden::load(&facts).unwrap();
+    let bent = im.nodes["timber-bent-1"];
+    let g = w.ground;
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let at = |dx: i64, dz: i64| v3((x + dx) * 1000, 0, (z + dz) * 1000);
+    let stood = where_is(&w, bent);
+    walk_all(
+        &mut hands,
+        g,
+        &[(0, at(1_350, -1_500)), (1, at(-1_350, -1_500))],
+        "the two beside bent 1's edges",
+    );
+    let got = hands[0].act(
+        "activity:offer",
+        bent,
+        BTreeMap::from([
+            (1, pinned_activity(&w, "mars:carry_activity")),
+            (2, Value::Text(Name::new("mars:front").unwrap())),
+            (3, Value::Array(vec![body_of(&w, w.souls[1]).to_value()])),
+        ]),
+    );
+    let c = created_by(&w, &got.entries, "mars:carry_activity@");
+    done(got, "a crew offered on bent 1");
+    done(
+        hands[1].act("activity:accept", c, BTreeMap::new()),
+        "Soul 2 accepts",
+    );
+    // Beside its base: half its width (1.8 m) and 0.42 m beyond each post's outer face.
+    walk_all(
+        &mut hands,
+        g,
+        &[(0, at(1_320, -1_500)), (1, at(-1_320, -1_500))],
+        "lifter and footer beside bent 1's base",
+    );
+    done(
+        hands[0].act("part:lower", c, BTreeMap::from([(1, bent.to_value())])),
+        "Soul 1 lowers bent 1",
+    );
+    pass(&w, Duration::from_secs(10));
+    for k in [0, 1] {
+        done(
+            hands[k].act("activity:leave", c, BTreeMap::new()),
+            "a holder lets go",
+        );
+    }
+    let (parent, _, foot) = where_is(&w, bent);
+    let off =
+        (i128::from(foot.x - stood.2.x).pow(2) + i128::from(foot.z - stood.2.z).pow(2)).isqrt();
+    println!(
+        "#9133 bent 1 on {parent:?} at {foot:?}, its foot {} mm from where it stood",
+        off / 1000
+    );
+    assert_eq!(parent, Some(g), "bent 1 lies on the ground");
+    assert!(
+        off < 1_000_000,
+        "its foot within 1 m of where it stood: {} mm",
+        off / 1000
+    );
+    let (copy, _) = served_copy(&w);
+    let lying = copy
+        .tree()
+        .handle(bent)
+        .and_then(|h| copy.tree().node(h))
+        .and_then(|n| n.place())
+        .map(|p| p.orientation);
+    assert_ne!(lying, Some(Quat::IDENTITY), "it lies, not stands");
+}
