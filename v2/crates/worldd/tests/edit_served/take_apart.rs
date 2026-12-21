@@ -179,10 +179,16 @@ impl Yard {
         // committed after it moves must be refused, and would test the edit guard instead of the pile.
         let obstruction = cover.then(|| {
             let (_, beam, lay) = beams.iter().find(|b| b.0 == "beam_1_high_r").unwrap();
-            let sheet = on_ground(&w, &rules, "mars:plywood_sheet", (lay.x, lay.z));
+            // A flat sheet is below the overlap rule's 50 mm threshold. A second beam laid
+            // across the pile is solid and reaches beyond both outermost landing points.
+            let mut block = on_ground(&w, &rules, "mars:deck_beam", (lay.x, lay.z));
+            let Op::Place { at, .. } = &mut block else {
+                unreachable!()
+            };
+            at.orientation = Quat::from_yaw_mdeg(90_000).unwrap();
             (
                 *beam,
-                edit_from(&w, &socket, author, 100, &[sheet], false)[&1],
+                edit_from(&w, &socket, author, 100, &[block], false)[&1],
             )
         });
         let apart = open(&w, &mut hands, site, "mars:take_apart_activity");
@@ -261,7 +267,7 @@ impl Yard {
 
     /// Wait for the members to be told which beam cannot be laid, after all adjacent places were tried.
     fn covered(&self, beam: Id, crew: Id) -> Id {
-        let (covered, sheet) = self.obstruction.expect("a sheet on the pile");
+        let (covered, block) = self.obstruction.expect("a block on the pile");
         assert_eq!(beam, covered, "the crew took the obstructed beam");
         let from = world_tick(&self.w);
         let leader = who(&self.w, crew)[0];
@@ -308,7 +314,7 @@ impl Yard {
             world_since(&self.w, from),
             self.seen()
         );
-        sheet
+        block
     }
 
     /// The beams that lie on the ground in no crew's hands.
@@ -432,15 +438,15 @@ fn i7793_two_who_carry_a_beam_out_leave_and_one_who_holds_is_told_its_leave_goes
     }
 }
 
-/// A sheet lies where a beam lay: its crew tries beside it, says that it cannot lay the beam down, and holds it. The
-/// sheet gone, the beam comes down there with nobody asking. With the sheet left in place, the crew can leave.
+/// A block lies where a beam lay: its crew tries beside it, says that it cannot lay the beam down, and holds it. The
+/// block gone, the beam comes down there with nobody asking. With the block left in place, the crew can leave.
 #[test]
 fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_can_leave() {
     let mut y = Yard::prepare("take-apart-taken", true);
     let (beam, crew, _) = y.in_hands(0);
-    let sheet = y.covered(beam, crew);
+    let block = y.covered(beam, crew);
     y.edit(Op::Remove {
-        node: Ref::Node(sheet),
+        node: Ref::Node(block),
     });
     let cleared = world_tick(&y.w);
     while y.down().is_empty() {
@@ -469,14 +475,14 @@ fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_c
 
     let mut y = Yard::prepare("take-apart-still-taken", true);
     let (beam, crew, ks) = y.in_hands(0);
-    let sheet = y.covered(beam, crew);
+    let block = y.covered(beam, crew);
     y.leave(&ks);
     pass(&y.w, Duration::from_secs(3));
     let on = where_is(&y.w, beam).0;
     assert_eq!(on, Some(y.w.ground), "the beam is down:{}", y.seen());
     assert_eq!(
-        where_is(&y.w, sheet).0,
+        where_is(&y.w, block).0,
         Some(y.w.ground),
-        "the sheet was never moved"
+        "the block was never moved"
     );
 }
