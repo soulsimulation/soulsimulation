@@ -2073,18 +2073,33 @@ impl Runner {
             &mut staged.controls,
             self.tick,
             (self.slot_points.as_deref(), self.now),
-            &|id, other| {
-                if !self.carried.iter().any(|load| load.carriers.contains(&id)) {
-                    return Town::follow_room(&self.activity_memberships, id, other);
-                }
-                // A common build or activity gives no permission to touch another worker.
-                if self.shares_claim(id, other) {
-                    return None;
-                }
-                let a = self.controller.build(id)?.size;
-                let b = self.controller.build(other)?.size;
-                Some(a.apart_mm(b) * 1000 + skills::route::SLACK)
-            },
+            &|id, other| self.order_room(id, other),
+        )
+    }
+
+    /// How far apart a standing follow keeps `id` from `other`; none for a body it shares its load or activity with.
+    fn order_room(&self, id: Id, other: Id) -> Option<i64> {
+        if !self.carried.iter().any(|load| load.carriers.contains(&id)) {
+            return Town::follow_room(&self.activity_memberships, id, other);
+        }
+        // A common build or activity gives no permission to touch another worker.
+        if self.shares_claim(id, other) {
+            return None;
+        }
+        let a = self.controller.build(id)?.size;
+        let b = self.controller.build(other)?.size;
+        Some(a.apart_mm(b) * 1000 + skills::route::SLACK)
+    }
+
+    /// #8776: whether a body stands where [`Runner::guard_order_inputs`] would stop `id`'s follow on its straight way
+    /// to `to`, by the same room and the same reading of where each body is.
+    pub fn follow_way_held(&self, town: &Town, id: Id, to: Vec3) -> Result<bool, Refusal> {
+        town.follower_way_held(
+            &self.controller,
+            id,
+            to,
+            (self.slot_points.as_deref(), self.now),
+            &|id, other| self.order_room(id, other),
         )
     }
 
@@ -2438,7 +2453,6 @@ impl Runner {
         // Wading ground and water, the standard class's only (#3225).
         let wet = [crate::gaits::Ground::Wading, crate::gaits::Ground::Water]
             .map(|g| town.surfaces_on(replica::kinds::sizes::Size::Standard, g));
-        std::mem::swap(&mut self.controller.staying, &mut self.staying);
         let stepped = self.controller.step_in(
             move |_, size, ground| {
                 if ground != crate::gaits::Ground::Dry {
@@ -2459,7 +2473,6 @@ impl Runner {
             joint,
             Some(&town.tree),
         );
-        std::mem::swap(&mut self.controller.staying, &mut self.staying);
         refused.extend(stepped.refused);
         for (&who, &(_, order)) in &self.asks {
             if !self.granted.contains_key(&who) && self.controller.return_timed_out(who, order) {

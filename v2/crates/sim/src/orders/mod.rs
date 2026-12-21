@@ -108,6 +108,15 @@ pub const OFFER: Micros = 20_000_000;
 pub const LAPSED: &str = "souls:order-offer-lapsed";
 /// #9143: the Soul of a body in a line for a role has been away too long: its order's end, by name.
 pub const AWAY: &str = "souls:order-away";
+/// #9143: what an order tells the Soul whose order it is, and nobody else: its record, its place in a line, what it
+/// is offered and its end. Each names the order, not a body, in field 1, so a view sends it by this list
+/// (`worldd::views::subscription`). An order's other entries (its inputs, its waits) are for the log.
+pub const TO_ITS_SOUL: [&str; 4] = [
+    crate::host::restart::ORDER,
+    crate::host::restart::ORDER_ENDED,
+    PLACE,
+    TAKE,
+];
 /// #9143: a body's place in a line for a role, written when it joins and when it changes: `{1: intent, 2: place}`,
 /// 1 the head.
 pub const PLACE: &str = "souls:order-place";
@@ -481,6 +490,8 @@ pub struct Orders {
     sequence: u64,
     tree: Tree,
     minter: Minter,
+    /// Each body's last ended order: its intent and the reason it ended by (#8776). Not kept over a restart.
+    ended: BTreeMap<Id, (Id, String)>,
 }
 
 /// #9143: the head of a line for a role has sent the act that takes it: its order is done, and until the role's link
@@ -554,7 +565,13 @@ impl Orders {
             sequence: 0,
             tree: Tree::start(root, named("souls:orders")),
             minter,
+            ended: BTreeMap::new(),
         }
+    }
+
+    /// The last order that ended on `body`: its intent, and the reason it ended by.
+    pub fn ended(&self, body: Id) -> Option<(Id, &str)> {
+        self.ended.get(&body).map(|(i, r)| (*i, r.as_str()))
     }
 
     /// The open order on `body`, if any.
@@ -1098,6 +1115,7 @@ impl Orders {
         let Some(o) = self.open.remove(&body) else {
             return;
         };
+        self.ended.insert(body, (o.order.intent, reason.to_owned()));
         self.runs
             .retain(|r| !(r.body == body && r.driver == o.driver));
         let _ = c.release(body, o.driver);

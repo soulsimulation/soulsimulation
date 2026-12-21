@@ -2197,6 +2197,48 @@ impl Activities {
         )
     }
 
+    /// The world's word, in the answer to its leave, that `body` is walked clear of the work of the joined build
+    /// `activity` it has left (#9201). `souls:stepping-clear`, `{1: activity, 2: body, 3: ground, 4: [x, y, z], 5: far,
+    /// 6: souls:own-order-ends-it}`: the point on `ground` it is walked to and how far that is, µm. The walk is the last
+    /// move its join causes; any order its Soul gives its body ends it where it stands. Said at the build's node to
+    /// its audience.
+    pub fn stepping_clear(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        body: Id,
+        (ground, at, far): (Id, Vec3, i64),
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        let audience = self
+            .live
+            .get(&activity)
+            .map_or(Audience::Everyone, |l| l.audience);
+        let n = |v: i64| {
+            u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+        };
+        let fields = BTreeMap::from([
+            (1, activity.to_value()),
+            (2, body.to_value()),
+            (3, ground.to_value()),
+            (
+                4,
+                Value::Array([at.x, at.y, at.z].into_iter().map(n).collect()),
+            ),
+            (5, n(far)),
+            (6, Value::Text(name("souls:own-order-ends-it"))),
+        ]);
+        self.emit(
+            tree,
+            activity,
+            audience,
+            by,
+            "souls:stepping-clear",
+            fields,
+            Vec::new(),
+        )
+    }
+
     /// The world's word that crew `activity` keeps holding `load` (#7250, #7259): breaking its carry off (`why`, its
     /// break-off's name; by member `leaver`'s leave, when one) would set the load down where the bodies `in_way` stand,
     /// none of them holding it. `souls:set-down-waiting`, `{1: activity, 2: load, 3: edit.would-bury, 4: why, 5:
