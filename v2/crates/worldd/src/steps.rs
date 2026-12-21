@@ -3960,7 +3960,7 @@ fn guide(carry: &Carry, center: Vec3, turn: Quat) -> R<(Vec3, Quat)> {
 
 pub(super) fn trace9278(what: String) {
     use std::io::Write as _;
-    let p = std::env::temp_dir().join("l15b-trace.log");
+    let p = std::path::PathBuf::from(std::env::var_os("TRACE_DIR").unwrap()).join("events.log");
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -4435,6 +4435,7 @@ impl Engine {
         // (#8717 part 1b). A set-down refused (a body where the part would rest) leaves the crew holding: that refusal
         // is the build's wait, asked again each pass.
         if let Some((_, why)) = given_up {
+            trace9278(format!("{} DOWN walk {front:?} {back:?}", now / 1000));
             act(self, Verb::SetDown, BTreeMap::new())?;
             if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
                 return Err(why);
@@ -4505,6 +4506,7 @@ impl Engine {
                 && actual.0.y == lay.0.y
                 && admitted.is_ok()
             {
+                trace9278(format!("{} DOWN raise {front:?} {back:?}", now / 1000));
                 act(self, Verb::SetDown, BTreeMap::new())?;
                 return Ok(None);
             }
@@ -4563,6 +4565,7 @@ impl Engine {
             if given_up.is_some() || asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
                 // Refused where it is, the crew holds on: a put given up may have its way clear by now, so it is asked
                 // again. Not while its landing is still being judged, which is no refusal.
+                trace9278(format!("{} DOWN put {front:?} {back:?}", now / 1000));
                 if let Err(why) = act(self, Verb::SetDown, BTreeMap::new()) {
                     if let Some(asm) = self.asm.as_mut() {
                         asm.ask_again(crew);

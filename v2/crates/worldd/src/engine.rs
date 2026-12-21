@@ -3125,6 +3125,7 @@ impl Engine {
         more: BTreeMap<u64, Value>,
     ) -> R<()> {
         break_off(carry, &mut self.activities, tree, now, here, why, by, more)?;
+        steps::trace9278(format!("{} BREAK {why} {}", now / 1000, show(carry.board)));
         self.set_down_why.insert(carry.activity, (why, now));
         self.waiting_said.remove(&carry.activity);
         self.kept.remove(&carry.activity);
@@ -7138,6 +7139,13 @@ impl Engine {
                     let on = (carry.ground, level_of(carry, None));
                     let others = self.others_on(c, tr, on, *activity, now);
                     let thing = in_the_way(tr, carry.ground, *activity, o.at, o.place, &others);
+                    steps::trace9278(format!(
+                        "{} APART {:?} {:?} {}",
+                        now / 1000,
+                        f,
+                        k,
+                        off_words(&o, thing)
+                    ));
                     offs.insert(*activity, (o, thing));
                 } else {
                     step.push((*activity, [fb, kb], f, k));
