@@ -1802,3 +1802,103 @@ fn i9112_nobody_is_left_on_a_stair_by_one_beside_it() {
         }
     }
 }
+
+/// #9252: one held on the stair by a body beside its line (#9112) stands where it is held, and one who is asked to step
+/// aside there never comes nearer to it than two radii and slack, nor than it stood: from places all round the held
+/// one, for walkers from every side.
+#[test]
+fn i9252_a_step_aside_keeps_its_room_from_one_held_on_a_stair() {
+    let (t0, nodes) = town();
+    let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
+    let l = (t0.buildings.iter().flat_map(|b| b.links.iter()))
+        .find(|l| l.kind == Kind::Stairs)
+        .expect("the stair");
+    let (s, e) = (l.line[0], l.line[l.line.len() - 1]);
+    // `by` µm along the line's way from its start, `side` µm to one side of it. The stair's line has one z.
+    let way = (e.x - s.x).signum();
+    let along = |by: i64, side: i64| Vec3::new(s.x + way * by, s.y, s.z + way * side);
+    let open = |p: Vec3| {
+        let frame = Frame {
+            node: f0,
+            slot: None,
+        };
+        t0.surfaces[&f0]
+            .place(id(0), frame, p, Quat::IDENTITY)
+            .is_ok()
+    };
+    let from = [900_000, 700_000, 500_000, 300_000]
+        .iter()
+        .map(|&d| along(-d, 0))
+        .find(|&p| open(p))
+        .expect("ground before the stair");
+    let goal = Vec3::new(e.x + way * 500_000, e.y, e.z);
+    let (crosser, beside, still, walker) = (id(1), id(2), id(3), id(4));
+    let turned = |p: Vec3, d: i64, k: i64| {
+        let (c, sn) = [
+            (1000, 0),
+            (707, 707),
+            (0, 1000),
+            (-707, 707),
+            (-1000, 0),
+            (-707, -707),
+            (0, -1000),
+            (707, -707),
+        ][k as usize];
+        Vec3::new(p.x + d * c / 1000, p.y, p.z + d * sn / 1000)
+    };
+    let (mut stepped, mut nearest) = (0, (i64::MAX, 0, 0));
+    for at in 0..8 {
+        for side in 0..8 {
+            let (mut t, _) = town();
+            let mut c = Runner::new(TICK);
+            let mut ladder = Ladder::new();
+            c.add_body(humanoid(), stand(&t, beside, f0, along(350_000, 100_000)))
+                .expect("one beside the line");
+            let w = stand(&t, crosser, f0, from);
+            let legs = walk(&mut c, &mut t, w, SPEED, f1, goal).expect("a way up");
+            ladder.add(crosser, crosser, SPEED, f1, goal, legs);
+            // Nobody moves the one beside the line, so the crosser is held on the stair for its whole wait.
+            let mut held = 0;
+            while held < 3 && c.now < 10_000_000 {
+                c.in_place = [beside].into();
+                ladder.step(&mut c, &mut t).expect("a step");
+                let on = c.controller.carrying(crosser).is_some() && c.controller.held(crosser);
+                held += i32::from(on);
+            }
+            assert_eq!(held, 3, "the crosser is held on the stair");
+            let there = c.controller.body(crosser).unwrap().pose.position;
+            let level = Vec3::new(there.x, s.y, there.z);
+            let p = turned(level, 640_000, at);
+            let coming = turned(p, 900_000, side);
+            let clear = |q: Vec3| dist(q, along(350_000, 100_000)) >= APART;
+            if !(open(p) && open(coming) && clear(p) && dist(coming, level) >= APART) {
+                continue;
+            }
+            c.add_body(humanoid(), stand(&t, still, f0, p))
+                .expect("one near the stair");
+            c.add_body(humanoid(), stand(&t, walker, f0, coming))
+                .expect("one who comes by");
+            let past = Vec3::new(2 * p.x - coming.x, p.y, 2 * p.z - coming.z);
+            let moved = ladder.make_way_for(&mut c, &t, walker, (coming, past));
+            if moved.iter().any(|m| m.0 == still) {
+                stepped += 1;
+            }
+            for _ in 0..40 {
+                c.in_place = [beside].into();
+                ladder.step(&mut c, &mut t).expect("a step");
+                if c.controller.carrying(crosser).is_none() || !c.controller.held(crosser) {
+                    break;
+                }
+                let of = |who: Id| c.controller.body(who).unwrap().pose.position;
+                let (a, b) = (of(crosser), of(still));
+                let gap = dist(Vec3::new(a.x, b.y, a.z), b);
+                if gap < nearest.0 {
+                    nearest = (gap, at, side);
+                }
+            }
+        }
+    }
+    println!("#9252: {stepped} steps aside; the nearest to the one held: {nearest:?} um");
+    assert!(stepped >= 8, "{stepped} steps aside");
+    assert!(nearest.0 >= APART - 1_000, "{nearest:?}");
+}
