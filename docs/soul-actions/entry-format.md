@@ -1026,8 +1026,9 @@ not prove visible contact.
   ```
 
   No form links one thing to another, so the creator does, in a batch: `{"op": "link", "name": 1, "type":
-  "eden:mic", "ends": ["<the stand>", "<the microphone>"], "owner": 0, "bare": true}`. The floor is told, never
-  enforced: the world refuses nobody's words for want of it. Set down, or left behind by a holder who leaves the world
+  "eden:mic", "ends": ["<the stand>", "<the microphone>"], "owner": 0, "bare": true}`. Whoever has the thing in
+  a hand has the floor until they give it or put it down: also a Soul that has not joined the activity, and at any
+  distance from it. The floor is told, never enforced: the world refuses nobody's words for want of it. Set down, or left behind by a holder who leaves the world
   (which puts down what a body holds), nobody has it, and the next Soul may pick the thing up. A holder whose client is
   away keeps the thing in its hand: another cannot take it, and speaks without it. An engine from before this form
   refuses a creator's kind that uses it, `kind.invalid`, naming `roles.now.floor`.
