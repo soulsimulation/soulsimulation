@@ -145,7 +145,26 @@ tests_worldd_files() {
 }
 tests_worldd_long() { tests_worldd_files WORLDD_LONG tests-worldd-long; }
 tests_worldd_slow() { tests_worldd_files WORLDD_SLOW tests-worldd-slow; }
-tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --test edit_served; }
+tests_worldd_edit() {
+  # TRIAL BRANCH ONLY, never merged: one test ten times on this head, then ten times on main, in turn.
+  local t=hoist::hoist_a_lift_let_go_mid_way_and_one_cut_off_by_a_restart_end_at_rest top i
+  top=$(git rev-parse --show-toplevel)
+  for side in head main; do
+    if [ "$side" = main ]; then
+      git -C "$top" fetch -q --depth 1 origin 6004b8a1d970af0e534ebc6acfc367dedb994b7d
+      git -C "$top" checkout -q FETCH_HEAD -- v2/crates v2/Cargo.lock v2/Cargo.toml content
+    fi
+    cargo test -p worldd --locked --test carry_served --no-run
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      if cargo test -p worldd --locked --test carry_served -- "$t" --exact >"/tmp/hoist-$side-$i.log" 2>&1; then
+        echo "HOIST $side run $i: ok"
+      else
+        echo "HOIST $side run $i: RED"; grep -A3 panicked "/tmp/hoist-$side-$i.log" | cut -c1-600
+      fi
+    done
+  done
+  exit 0
+}
 # The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
