@@ -4683,7 +4683,7 @@ impl Assembly {
     /// tick it still holds): both its clocks are delayed, as for a body in its way ([`Assembly::keep_returns`]).
     pub(crate) fn hold_return(&mut self, activity: Id, why: Refusal) {
         if let Some((s, ..)) = self.returning.get_mut(&activity) {
-            s.blocked.get_or_insert(why);
+            s.blocked.get_or_insert(why.into());
         }
     }
 
