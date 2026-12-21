@@ -46,7 +46,8 @@ export const PLACES_IN = Object.freeze(['this', 'here']);
 export type Places = { in: string; slots?: string[]; within_mm?: number; posture?: string };
 export type Role = { need: string; places?: Places };
 export const NOW_PARTS = Object.freeze(['floor', 'stage', 'ends']);
-export type Now = { floor?: string; stage?: string; ends?: string };
+/** `floor`: the link whose ends have the floor, or `{held}`: the link to a thing whose holder has it (#8648). */
+export type Now = { floor?: string | { held: string }; stage?: string; ends?: string };
 export const STANDING_PARTS = Object.freeze(['members', 'present', 'enough', 'stage', 'sitting', 'idle']);
 export type Standing = { members: string; present: string; enough: number; stage: string; sitting: string; idle: string };
 export type Activity = Entry & { roles?: Record<string, Role>; now?: Now; standing?: Standing };
@@ -343,12 +344,15 @@ export function nowLine(input: { kinds: Record<string, Entry>; state: { nodes: I
   const now: NowLine = {};
   const unseen: string[] = [];
   if (parts.floor !== undefined) {
-    const def = has(entry.links, parts.floor) ? entry.links![parts.floor] : undefined;
-    if (!def) return bad('no_such_link', { link: parts.floor });
+    const byHand = typeof parts.floor === 'object' && parts.floor !== null, link = (byHand ? (parts.floor as { held: string }).held : parts.floor) as string;
+    const def = has(entry.links, link) ? entry.links![link] : undefined;
+    if (!def) return bad('no_such_link', { link: link ?? null });
     if (!sees(def.audience)) unseen.push('floor');
     else {
-      now.floor = [...((n.links?.[parts.floor] ?? []) as string[])];
-      read.push([`${node}/link/${def.n}/ends`, now.floor]);
+      const ends = [...((n.links?.[link] ?? []) as string[])];
+      read.push([`${node}/link/${def.n}/ends`, ends]);
+      // whoever has the linked thing in a hand; set down, nobody
+      now.floor = byHand ? ends.flatMap((thing) => { const at = parentOf(state.nodes, thing); return at && has(at, 'hand') ? [at.node] : []; }) : ends;
     }
   }
   for (const part of ['stage', 'ends'] as const) {

@@ -640,6 +640,33 @@ below, a line ending at a line break or a `|`, plain text only, capped on the pa
 centre and size, with optional `pitch`/`yaw` (millidegrees), `lit` (it glows while it shows words), `bg`/`ink` while it
 does and `off`, its colour while the field is empty. The page draws it with the sign mesh; a change of words redraws the
 face alone, never the thing. The lecture's screen (`slide`) and the hall board's page (`page`) are the first.
+**A face that follows** (#9130): `"shows": {"link": "<link>", "field": "<text field>", "else": "<own text field>"}` shows
+that text field of the thing at the end of the display's own link (a link `from` `"thing"`, `most` 1, for everyone, which
+the display owns), and, while the link names nothing, its own field `else` (left out: off). One rule for every screen,
+television, board and sign. Nothing is copied: the words are kept once, on the source, so a change costs one field
+write however many displays follow, and who may change them is the source's forms (`who`); a display has no form that
+writes its source. What a display follows is its link: a creator ties it (a `link` op, as a calendar notice is tied to
+its place). Each reader resolves the link in its own copy of the world, so a display never shows what its reader may
+not see: a source in a closed container, or a field that is not for everyone, is not in that reader's stream and
+neither is the link, and the face is off. So that such a reader never sees old words instead, a display's own words are
+never written while it follows: each form that sets `else` to words needs the link unlinked (`kind.face-own-while-linked`),
+and whoever ties the link clears them first. A source that is moved keeps its followers (the link is by id); one that
+is removed takes its links with it. The stream lists a link at both its ends without a direction, so the page reads none
+(`apps/web/src/v2-engine/followed-text.ts`): a display with words of its own draws those, and one without draws the
+words of the one linked thing that has some. That is one hop only: a display that follows a following display finds
+no words there (`display.source-follows`), and a loop finds none anywhere. Two arrangements show the wrong
+thing, both only when a creator ties a display that still holds words of its own (the tie does not clear them): that
+display goes on drawing its own old words and not its source's; and a source of a kind that can itself follow, while
+it is empty, draws those old words of its follower. Clear a display before tying it. A `field` the source's kind does
+not have, or has but not for everyone, is found only on the page (`display.no-such-field`, the face off): the entry
+check cannot know what kind a link will name. Because the world counts a link at both its ends, the `unlinked` need
+also refuses a followed display its own words: two displays of one kind cannot mirror each other until the tie is
+cleared. The stream's link row carrying its owner, and a need that reads one end, would lift all three (#9211). The check refuses by name a link the entry does not have (`kind.face-no-link`), one of
+`most` above 1 (`kind.face-link-many`), one not from a thing or not for everyone (`kind.face-link-not-thing`,
+`kind.face-link-not-public`), and an own field that is missing or not text (`kind.face-no-field`,
+`kind.face-field-not-text`). The television and the projector screen follow by `follows` and show a source's `slide`;
+`signage/wall_display.json` is a wall of lit panels that does the same, `signage/lit_sign.json` a lit sign whose
+keeper alone writes its own words.
 A shape tagged `beat` (#6220, the dance floor and the dance hall) keeps time on the page while its bool field `playing`
 is true: its `wheel` part turns once every 8 s and its `light` parts pulse once every half-second beat, both a pure
 function of world time (`apps/web/src/gen-mesh/vocab-look.ts` `beatAt`); when `playing` is false they rest.
@@ -1007,7 +1034,7 @@ not prove visible contact.
 
   `floor` is the link type whose ends have the floor. `stage` is an enum field. `ends` is a timed field (SA-F5a)
   counting down in microseconds; the activity ends at the first microsecond it reaches 0. A part the asker may not
-  see is left out and named as unseen. The check gate takes a role or a link of the kind for `floor`, an enum field
+  see is left out and named as unseen. The check gate takes a role or a link of the kind for `floor` (or a held thing's, below), an enum field
   for `stage` and a timed field for `ends`. A link that is no role is a floor held by one member at a time: the
   panel (`content/kinds/hall/panel.json`, #6092) has a `floor` link of `most` 1 that a speaker's `take_the_floor`
   takes down from whoever holds it (`unlink` `from: "all"`) and then links the actor, in one act, so it always has
@@ -1020,6 +1047,24 @@ not prove visible contact.
   what the thing gave (#8297; its unlinks and those removes only, as `souls:member-gone` with field 5 saying whether the round ended and field 6, #7028, naming why when the
   world could not pass the link on and only took it down: `id-counter-exhausted`, or `away-leave-unwritten` once its
   write of the leave was refused six times; the body is not moved, `worldd` `Acts::away_leaves`).
+
+  `floor` may also go with a thing (#8648): `{"held": "<link>"}` names a link of `most` 1 from a `thing`, and whoever
+  has that thing in a hand has the floor. The question stand (`content/kinds/conference/conference_question.json`) and
+  the toast (`content/activities/toast.json`) say `{"held": "mic"}`. The world stores nothing for it: the floor is read
+  from the thing's own place, so it passes when the thing is given, taken or put down.
+
+  ```json
+  "links": { ..., "mic": { "n": 2, "from": "thing", "most": 1, "audience": { "rule": "everyone" } } },
+  "roles": { ..., "now": { "floor": { "held": "mic" } } }
+  ```
+
+  No form links one thing to another, so the creator does, in a batch: `{"op": "link", "name": 1, "type":
+  "eden:mic", "ends": ["<the stand>", "<the microphone>"], "owner": 0, "bare": true}`. Whoever has the thing in
+  a hand has the floor until they give it or put it down: also a Soul that has not joined the activity, and at any
+  distance from it. The floor is told, never enforced: the world refuses nobody's words for want of it. Set down, or left behind by a holder who leaves the world
+  (which puts down what a body holds), nobody has it, and the next Soul may pick the thing up. A holder whose client is
+  away keeps the thing in its hand: another cannot take it, and speaks without it. An engine from before this form
+  refuses a creator's kind that uses it, `kind.invalid`, naming `roles.now.floor`.
 - **Unattended**, an activity is removed at that time by its own world form (`who: "world"`, `starts: "timer"`; the
   check gate counts the crossing as what arms it),
   whose needs are the time (`ends` at most 0) and that no role is linked. The engine's timer runs it then. While
@@ -1033,8 +1078,8 @@ The whole path from a short file to Souls doing it on a local Eden is [the recip
 An activity at a thing can be written as one short file, `content/activities/<name>.json`, and expanded by
 [`tools/entry/activity.mjs`](../../tools/entry/activity.mjs) into the full entry and its case files (#6478). The engine
 reads only the full entry. The short file has `format` (`"souls-activity/1"`), `kind`, `card` (one sentence),
-`category` and `synonyms` (words of the card), `geometry`, `roles`, and optionally `owner`, `state`, `points` (beyond
-the stands), `forms` (beyond join and leave), `motion`, `loose`, `looks` and `text`, each as an entry writes it. Any
+`category` and `synonyms` (words of the card), `geometry`, `roles`, and optionally `owner`, `state`, `links` (beyond the
+roles'), `points` (beyond the stands), `forms` (beyond join and leave), `motion`, `loose`, `looks` and `text`, each as an entry writes it. Any
 other key is refused by name. A role has `need`, `most` (its link's most) and `places`, the keys of a role above
 (`open`, `part`, `least`, `turns`, `move`, `on_beat`, `follows`), and:
 

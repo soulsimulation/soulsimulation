@@ -195,6 +195,113 @@
      }
     }
    }
+  },
+  {
+   "name": "television_show_then_clear",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "t1": {
+      "kind": "eden:television"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "show",
+      "args": {
+       "words": "w_soup"
+      }
+     },
+     "receipt": "rtvs",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "slide",
+        "n": 29,
+        "to": {
+         "text": "w_soup"
+        }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "showing",
+        "n": 28,
+        "to": "off"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:shown",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:picture_off",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "clear"
+     },
+     "receipt": "rtvc",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "slide",
+        "n": 29
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:cleared",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:television",
+     "fields": {
+      "showing": "off"
+     }
+    }
+   }
   }
  ]
 }
