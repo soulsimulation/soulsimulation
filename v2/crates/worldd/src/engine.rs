@@ -3271,6 +3271,16 @@ impl Engine {
         &self.rules
     }
 
+    /// #9283: the holds a ladder's kind gives it, as the world's entries give them whenever it is asked
+    /// ([`crate::edit_places::holds_of`]).
+    pub fn kind_holds(&self) -> Arc<sim::links::climb::KindHolds> {
+        let handle = Arc::clone(&self.seat_entries);
+        Arc::new(move |t: &Tree, link| {
+            let entries = Arc::clone(&handle.read().unwrap_or_else(|e| e.into_inner()));
+            crate::edit_places::holds_of(t, &entries, link)
+        })
+    }
+
     /// The entries [`Engine::slot_points`] reads now: the same allocation until a definition changes them.
     pub(crate) fn place_entries(&self) -> Arc<Json> {
         Arc::clone(&self.seat_entries.read().unwrap_or_else(|e| e.into_inner()))
@@ -12867,8 +12877,12 @@ impl Engine {
 }
 
 /// How far a carrier of a led carry may be off its place before its leader's walk is stopped, the crew left holding
-/// its load (#5441): half the break's ([`sim::activity::carry::STRETCH`]).
-pub const HELD_UP: i64 = sim::activity::carry::STRETCH / 2;
+/// its load (#5441), µm: short of the break ([`sim::activity::carry::STRETCH`], #6502), and room enough for a follower
+/// to step round somebody who stands in its way. The stop is judged once a tick, so a walk begun already off its place
+/// can be stopped a tick's step late, at up to about 740 mm. Both ends are safe: short of the break the crew holds on,
+/// and a turn asked there is refused where a hand is out of reach; past it the load is set down.
+pub const HELD_UP: i64 = 500_000;
+const _: () = assert!(HELD_UP + HELD_SLACK < sim::activity::carry::STRETCH);
 /// How much further off its place than as its walk began a carrier may fall before that walk is held up (#5441): a
 /// crew that starts a walk already off (held up, say, and now stepping aside) is stopped only if it falls further
 /// behind, not by its first tick's lag.

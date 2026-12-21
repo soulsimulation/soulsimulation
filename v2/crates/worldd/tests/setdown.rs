@@ -49,6 +49,9 @@ mod body_steps;
 /// #9282: a hand with a thing in it holds no rung as its body climbs.
 #[path = "setdown/full_hand.rs"]
 mod full_hand;
+/// #9283: only a missing holds field can take the kind's rungs.
+#[path = "setdown/moved_rungs.rs"]
+mod moved_rungs;
 /// #8886: a put in a place on a raised deck rests on the deck; reach between floors counts height.
 #[path = "setdown/put_on_a_floor.rs"]
 mod put_on_a_floor;

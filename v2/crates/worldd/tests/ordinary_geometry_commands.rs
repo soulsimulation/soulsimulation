@@ -83,11 +83,14 @@ const REMAINING: [Entry; 3] = [
     Entry {
         label: "rack_upright_6m",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_6m.json"),
-        sha: "ef743bb370c83192434168267d0ece8964dca2d5b5174eb404415434aeb2cdda",
+        sha: "ff71fad268b9ae058fc63990e8cc5a8a8ea4de9ce375ba0ea82da463c9a08a4a",
         // Main trace with the 29 Nov entry: 61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642.
         // #9133 adds its foot and raise_crew. Only the 32-byte entry digest differs (entry was 4a6812ff, trace
         // 8601895f).
-        expected_trace_sha: "7079b414110c92899ee3186e905794b8fe357624962fb5d2109be373d78477c7",
+        // #9142 adds the tall frame's beam seats, ladders and drawn rungs (entry ef743bb3, trace 7079b414 before).
+        // Eight post-and-web solids replace bounding boxes. The declared holds change only the entry digest
+        // from the first two-storey trace (9e894960).
+        expected_trace_sha: "ae65bd791d4e2af56051eca42bc9cc747a32fc03092ae9be38710029263f240a",
     },
     Entry {
         label: "timber_bent",

@@ -60,7 +60,7 @@ use crate::ground::{
     HUMAN_RADIUS, Meet, OpenGround, Piece, Terrain, Versions, changed, exits, grounds,
 };
 use crate::host::Links;
-use crate::links::climb::Climb;
+use crate::links::climb::{Climb, KindHolds};
 use crate::links::turns::{Facts, ROOM, Turns, narrow};
 use crate::links::{
     Building, Doors, END_ON_EDGE, End, F_OPEN, Kind, Open, SquareMeet, back, ground_doors,
@@ -288,6 +288,9 @@ pub struct Town {
     recut: Recut,
     /// Who may wade or swim, who stands in the water, and the open ground's wet surfaces (#3225).
     pub water: Water,
+    /// The holds a ladder's kind gives it now, set by the world with its entries (#9283); without it, or where it says
+    /// none, those its row was written with.
+    pub kind_holds: Option<Arc<KindHolds>>,
 }
 
 /// What a rebuild off the clock thread reads besides the tree (#3276): the open ground as cut (each square's pieces,
@@ -1190,6 +1193,7 @@ impl Town {
             stale: BTreeMap::new(),
             recut: Recut::default(),
             water: Water::default(),
+            kind_holds: None,
         })
     }
 
@@ -3192,6 +3196,7 @@ impl Town {
             stale: BTreeMap::new(),
             recut: Recut::default(),
             water: Water::default(),
+            kind_holds: None,
         }
     }
 
@@ -3249,6 +3254,7 @@ impl Town {
             stale: BTreeMap::new(),
             recut: Recut::default(),
             water: Water::default(),
+            kind_holds: None,
         };
         Ok((town, planner))
     }
@@ -5954,7 +5960,8 @@ impl Town {
         }
         // A ladder's rungs, taken into the frame the line is followed in with it (#5563).
         let ladder = l.kind == Kind::Ladder;
-        let mut holds = l.holds.clone();
+        let own = (self.kind_holds.as_ref().filter(|_| ladder)).and_then(|f| f(&self.tree, link));
+        let mut holds = own.unwrap_or_else(|| l.holds.clone());
         let door = l.door;
         // The line is in the building's frame; on the open ground it is followed placed there. Between frames it
         // ends where the body stands on the far side: the far end's middle, on its piece (it may lie on the

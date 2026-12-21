@@ -22,6 +22,15 @@
    "audience": {
     "rule": "everyone"
    }
+  },
+  "joint_tall": {
+   "n": 2,
+   "from": "mars:rack_upright_6m",
+   "most": 2,
+   "most_per": 56,
+   "audience": {
+    "rule": "everyone"
+   }
   }
  },
  "points": {
