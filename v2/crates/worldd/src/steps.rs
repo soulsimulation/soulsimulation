@@ -3134,7 +3134,8 @@ impl Engine {
             let half = self.loads.get(plain(k)).ok_or_else(kept_up)?.half;
             let world = sim::ground::scene::xform_to(tree, ph, gh).map_err(|_| unread())?;
             let plan_h = tree.handle(plan).ok_or_else(unread)?;
-            let pk = tree.node(plan_h).ok_or_else(unread)?.kind().as_str();
+            let plan_node = tree.node(plan_h).ok_or_else(unread)?;
+            let pk = plan_node.kind().as_str();
             let interchangeable = self.hold_count(k) == 1
                 && asm.symmetric.contains(plain(k))
                 && self
