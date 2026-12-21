@@ -72,4 +72,5 @@ test('a cottage whose stair line turns clear of the wall keeps its shutters, flo
   assert.equal(seed('core/cottage@4'), seed('core/cottage@3'));
   assert.equal(seed('core/cottage@5'), seed('core/cottage@4'), 'nor where its landing leaves a medium body room (#8883)');
   assert.notEqual(seed('core/cottage@4'), seed('core/cottage@1'));
+  for (const name of ['core/house', 'core/hall']) assert.equal(seed(`${name}@5`), seed(`${name}@4`), `${name}: nor the floor at its flight's foot (#9188)`);
 });

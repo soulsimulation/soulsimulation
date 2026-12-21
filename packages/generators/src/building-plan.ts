@@ -53,6 +53,10 @@ export const TI = 0.12;            // interior wall thickness (m)
 export const floorY = (k: number, fh: number) => k * fh + FLOOR0;
 /** make.args.stairClear (#8883), metres, or 0 when a def has none (see Plan.stairClear). */
 export const stairClearOf = (args: Record<string, unknown>) => { const v = Number(args.stairClear); return Number.isFinite(v) && v > 0 ? Math.min(0.6, v) : 0; };
+/** make.args.stairFoot (#9188): the least floor, metres, a planned flight leaves between its foot and the wall behind it, or
+ *  0 when a def has none. A flight with 0.9 m or more and less than that is made that much shorter from its foot end, by a
+ *  slightly steeper going (never under 0.2 m), and its top stays where it was. */
+export const stairFootOf = (args: Record<string, unknown>) => { const v = Number(args.stairFoot); return Number.isFinite(v) && v > 0 ? Math.min(1.2, v) : 0; };
 /** The least depth (m, on wall centrelines) the rooms in front of an upstairs landing keep before its flights narrow. 2.2
  *  unless a def sets make.args.frontRoom (#8883: a shallow house then keeps full-width flights and its corridor, and its
  *  front rooms give the depth). Stored defs keep 2.2, so a building never changes shape. */
@@ -313,7 +317,7 @@ type JPlan = {
  * corner, [x0, z0, x1, z1] with 0 ≤ x ≤ w, 0 ≤ z ≤ d (+z = south). Omitting `doors` on a floor auto-connects
  * its rooms; an empty `doors` list means "no interior doors" (and the checks will say what is sealed).
  */
-export function explicitPlan(json: unknown, c0: { W: number; D: number; t: number; fh: number; floors: number; density: number; balcony: boolean; porch: number }): Plan {
+export function explicitPlan(json: unknown, c0: { W: number; D: number; t: number; fh: number; floors: number; density: number; balcony: boolean; porch: number }, stairFoot = 0): Plan {
   const j = (json ?? {}) as JPlan;
   const c: Ctx = { ...c0, style: 'plan', args: {} };
   const p = base(c);
@@ -373,10 +377,14 @@ export function explicitPlan(json: unknown, c0: { W: number; D: number; t: numbe
     // approach the bottom straight over >= 0.9 m (a 0.34 m body 0.35 m before the first tread clears the wall) and
     // arrive onto >= 1 m of landing when the wall has room; `at` places the flight in what is left
     const free = Math.max(0, hi - lo - run), mB = Math.min(0.9, free), mT = Math.min(1.0, free - mB);
-    const s0 = lo + mB + (free - mB - mT) * at, s1 = s0 + run;
+    const at0 = lo + mB + (free - mB - mT) * at, s1 = at0 + run;
+    // 0.9 m from the wall leaves 0.88 m clear of the lowest tread's solid: a revision that sets make.args.stairFoot asks for more
+    // (a room too short for 0.9 m keeps its flight: a body steps on there from the side)
+    const short = Math.max(0, lo + stairFoot - at0), fits = short > 0 && mB >= 0.9 && (run - short) / (risers - 1) >= 0.2;
+    const s0 = fits ? at0 + short : at0, tread = fits ? (run - short) / (risers - 1) : going;
     const b0 = wall === 'n' ? z0 + inset(z0, Z0) : wall === 's' ? z1 - inset(z1, Z1) - STAIR_W : wall === 'w' ? x0 + inset(x0, X0) : x1 - inset(x1, X1) - STAIR_W;
     const rect: Rect = along === 'x' ? [s0, b0, s1, b0 + STAIR_W] : [b0, s0, b0 + STAIR_W, s1];
-    p.stairs.push({ id: ids.take('stairs'), from, to, room: room.id, rect, axis: along, dir: 1, width: STAIR_W, risers, going, away: wall === 'n' || wall === 'w' ? 1 : -1 });
+    p.stairs.push({ id: ids.take('stairs'), from, to, room: room.id, rect, axis: along, dir: 1, width: STAIR_W, risers, going: tread, away: wall === 'n' || wall === 'w' ? 1 : -1 });
   }
   const landing = Number(j.landing);
   if (Number.isFinite(landing) && landing > 0) narrowLandings(p.stairs, Math.min(landing, 2));
