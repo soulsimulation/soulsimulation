@@ -811,6 +811,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     }
     let all: Vec<usize> = last_in.into_iter().chain(leaver).collect();
     row.leaves.1 = all.len();
+    let leave_real = Instant::now();
     let from = world_tick(&w);
     while !all.iter().all(|k| answered(&hands[*k])) && world_tick(&w) - from < LEAVE_MOST {
         pass(&w, Duration::from_millis(250));
@@ -827,6 +828,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             row.faults.push(format!("Soul {k}'s leave: {got:?}"));
         }
     }
+    println!("LEAVES {name}: {:?} of {} answered, {} ticks, {} ms real", row.leaves.0, row.leaves.1, world_tick(&w) - from, leave_real.elapsed().as_millis());
     row.now = world_tick(&w);
     if told.get() > 0 {
         row.notes.push(format!(

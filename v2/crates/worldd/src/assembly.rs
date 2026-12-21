@@ -1261,6 +1261,7 @@ fn pass_stated(
 /// [`Fixed::of`] has it), the one with the lowest id. None where no one child's boxes stop the walk (the ground
 /// itself, a building's floor, a part seated in a slot): the refusal then names no thing. It names; it admits nothing.
 fn met_at_rest(tree: &Tree, ground: Id, a: Vec3, b: Vec3, radius: i64) -> Option<(Id, bool)> {
+        let _span = crate::measures::Span::new("met_at_rest");
     use sim::ground::scene::{Scene, Terrain, carried};
     let gh = tree.handle(ground)?;
     let terrain = Terrain::of(tree, ground).ok()?;
@@ -1601,6 +1602,7 @@ pub(crate) fn admitted_clear_from(
     clear: &dyn Fn(Vec3) -> bool,
     incoming: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
+        let _span = crate::measures::Span::new("admitted_clear_from");
     // Moving the whole crew keeps every carrier's reach where the set-in starts: one out of reach there is not helped.
     if out_of_reach(carriers, from).is_err() {
         return None;
@@ -2079,6 +2081,7 @@ fn fed_stating<T>(
     feed: &Feed<T>,
     unwalked: &mut Option<(Id, Vec3, Vec3)>,
 ) -> R<Fed> {
+        let _span = crate::measures::Span::new("fed_stating");
     let walkable = |body, a, b| (feed.walk)(t, body, a, b);
     let (dx, dz) = (to.0.x - from.0.x, to.0.z - from.0.z);
     let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
@@ -2421,6 +2424,7 @@ fn step_asides<T>(
 /// place both legs are clear from, with its leading carrier's place clear of where the part goes. With it, whether
 /// the crew's front is toward the slot there.
 pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(Vec3, bool)> {
+        let _span = crate::measures::Span::new("fed_from");
     let u = to.1.rotate(Vec3::new(1 << 20, 0, 0)).ok()?;
     let l = (i128::from(u.x).pow(2) + i128::from(u.z).pow(2))
         .isqrt()

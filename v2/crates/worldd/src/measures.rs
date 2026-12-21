@@ -353,6 +353,12 @@ impl Measures {
             self.last[i].store(*us, Ordering::Relaxed);
         }
         self.ticks.record(total);
+        if TRACE.is_some() {
+            let spans = std::mem::take(&mut *SPANS.lock().unwrap());
+            let w = WAITS.lock().unwrap().clone();
+            let t: Vec<String> = spans.iter().map(|(n, (c, us))| format!("{n}={c}/{us}")).collect();
+            trace(&format!("T\t{}\t{total}\t{}\t{}\t{}", steady_us(), phases.map(|p| p.to_string()).join(","), if w.is_empty() { "-" } else { &w }, t.join(" ")));
+        }
         if total > BUDGET_US {
             self.over_budget.fetch_add(1, Ordering::Relaxed);
         }
@@ -1695,4 +1701,26 @@ mod tests {
             "still canonical"
         );
     }
+}
+
+/// Measuring only.
+pub static SPANS: std::sync::Mutex<std::collections::BTreeMap<&'static str, (u64, u64)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+pub static WAITS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+pub struct Span(&'static str, std::time::Instant);
+impl Span { pub fn new(n: &'static str) -> Span { Span(n, std::time::Instant::now()) } }
+impl Drop for Span {
+    fn drop(&mut self) {
+        let mut m = SPANS.lock().unwrap();
+        let e = m.entry(self.0).or_default();
+        e.0 += 1;
+        e.1 += self.1.elapsed().as_micros() as u64;
+    }
+}
+pub static TRACE: std::sync::LazyLock<Option<std::sync::Mutex<std::io::BufWriter<std::fs::File>>>> = std::sync::LazyLock::new(|| {
+    let p = std::env::var("TICK_TRACE").ok()?;
+    Some(std::sync::Mutex::new(std::io::BufWriter::new(std::fs::File::create(format!("{p}.{}", std::process::id())).ok()?)))
+});
+pub fn trace(line: &str) {
+    use std::io::Write as _;
+    if let Some(f) = &*TRACE { let mut f = f.lock().unwrap(); let _ = writeln!(f, "{line}"); let _ = f.flush(); }
 }
