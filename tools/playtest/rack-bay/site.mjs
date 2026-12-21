@@ -88,13 +88,20 @@ const PUBLIC_REFUSALS = new Set([
   'activity-expired', 'activity-full', 'activity-missing', 'already-member', 'cancelled',
   'carry-holding', 'carry-lifted', 'carry-grip-out-of-reach', 'command-no-answer', 'command-unavailable',
   'edit.not-the-creator', 'edit.overlaps-thing', 'edit.stale', 'edit.would-bury', 'edit.would-cut-off',
-  'daemon-not-answering', 'daemon-not-started', 'interrupted', 'not-connected', 'role-taken', 'role-unknown', 'scene.format', 'scene.kind-missing', 'scene.no-room',
+  'daemon-not-answering', 'daemon-not-started', 'interrupted', 'not-connected', 'role-taken', 'role-unknown',
+  'scene.format', 'scene.kind-missing', 'scene.no-room',
   'scene.unknown', 'scene.where', 'site.occupied', 'unread', 'walk.stopped-short',
 ]);
 
 // The codes a client or its command gives, no word of the world's: each is a client error, and fails the run (#9120).
 const CLIENT_ERRORS = new Set(['command-no-answer', 'command-unavailable', 'daemon-not-answering', 'daemon-not-started',
   'interrupted', 'not-connected', 'other']);
+// The count also names a code of the world's own families, or two or more plain words joined: no host, path or name.
+const COUNTED = /^(?:(?:activity|carry|edit|goal|part|scene|seat|site|slot|walk)\.[a-z]+(?:-[a-z]+)*|[a-z]+(?:-[a-z]+)+)$/;
+const countedCode = answer => {
+  const code = answer?.code ?? answer?.receipt?.reason ?? answer?.reason;
+  return PUBLIC_REFUSALS.has(code) || (code?.length <= 40 && COUNTED.test(code)) ? code : 'other';
+};
 const codeOf = answer => {
   const code = answer?.code ?? answer?.receipt?.reason ?? answer?.reason;
   return PUBLIC_REFUSALS.has(code) ? code : 'other';
@@ -276,9 +283,12 @@ export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS, o
   let step = 'start', place, placed = new Map(), started, activity;
   const acts = [], refusals = {}, clientErrors = {};
   const count = (into, code) => { into[code] = (into[code] ?? 0) + 1; };
-  // A command that is not ok is counted once: by its code when the client said it, else as the world's refusal.
+  // A command that is not ok is counted once. One the world refused names its intent, and is counted from the client's
+  // feed at the end; the rest are counted here, as the client's own error or as a refusal the client told at once.
   const heard = answer => {
-    if (answer?.ok !== true) { const code = codeOf(answer); count(CLIENT_ERRORS.has(code) ? clientErrors : refusals, code); }
+    if (answer?.ok === true || Number.isSafeInteger(answer?.sequence)) return answer;
+    const code = countedCode(answer);
+    count(CLIENT_ERRORS.has(code) ? clientErrors : refusals, code);
     return answer;
   };
   const watched = [];
@@ -396,7 +406,9 @@ export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS, o
       const reply = await seat.cli('events', '--since', String(from)).catch(() => null);
       if (reply?.ok !== true) { heard(reply); continue; }
       for (const { outcome, reason } of finalBySequence(answersOf(reply)).values()) {
-        if (outcome === 'refused' || outcome === 'unread' || (outcome === 'resolved' && reason !== 'completed')) count(refusals, codeOf({ code: reason ?? outcome }));
+        if (outcome === 'refused' || outcome === 'unread' || (outcome === 'resolved' && reason !== 'completed')) {
+          count(refusals, countedCode({ code: reason ?? outcome }));
+        }
       }
     }
     try { await harness.close(); } catch {

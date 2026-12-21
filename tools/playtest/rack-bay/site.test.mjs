@@ -186,7 +186,7 @@ function fake(plan, { failure, pending = false } = {}) {
               return { ok: true };
             }
             assert.deepEqual([verb, ...args], ['join', activity]);
-            if (failure?.join === label) return { ok: false, code: 'role-taken' };
+            if (failure?.join === label) return { ok: false, code: failure.code ?? 'role-taken' };
             joins++;
             return pending && label === 'Ada' ? { ok: true, pending: true } : { ok: true, joined: activity };
           },
@@ -271,6 +271,8 @@ test('#9120: refusals and client errors are counted by code; a daemon that does 
   const dir = await inScratch(t);
   for (const [failure, step, refusals, clientErrors] of [
     [{ join: 'Bo' }, 'join 2', { 'role-taken': 1 }, {}],
+    [{ join: 'Bo', code: 'part.way-blocked' }, 'join 2', { 'part.way-blocked': 1 }, {}],
+    [{ join: 'Bo', code: 'external.host.invalid' }, 'join 2', {}, { other: 1 }],
     [{ cancelled: 'Ada' }, 'join 1', { cancelled: 1 }, {}],
     [{ leave: 'Cy' }, 'leave 3', {}, { 'daemon-not-answering': 1 }],
   ]) {
