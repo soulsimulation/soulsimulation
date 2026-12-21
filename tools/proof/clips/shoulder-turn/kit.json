@@ -1,1 +1,1 @@
-{ "template": "eden-2026", "viewport": "desktop", "timeOfDay": "12:00", "localStorage": { "sim.dev": "admin" } }
+{ "template": "eden-2026", "viewport": "desktop", "bodies": true, "timeOfDay": "12:00", "localStorage": { "sim.dev": "admin" } }
