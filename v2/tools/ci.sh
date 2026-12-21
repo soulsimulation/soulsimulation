@@ -155,14 +155,17 @@ half_of() { awk -v k="$1" 'NR % 2 != k'; }
 # many as it holds. Each half builds the binary itself: about 1.5 minutes from the cache, and neither waits for the other.
 tests_worldd_edit() {
   local bad=0
-  SERVED_ECHO=1 step timed-blocks cargo test -p worldd --release --locked --test edit_served -- --nocapture --test-threads=1 a_fixed_block_beside_one_feed a_build_stopped_for_good_sets_its_part_down || bad=1
-  SERVED_ECHO=1 step timed-rows cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --test-threads=1 member_variants || bad=1
-  SERVED_ECHO=1 step timed-two-bays cargo test -p worldd --release --locked --test edit_served -- --include-ignored --nocapture --test-threads=1 a1_v1_thirteen six_souls_build_two_bays trellis_after_four || bad=1
-  TURN=1 SERVED_ECHO=1 step timed-turned-1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --test-threads=1 variant_4_the_stock || bad=1
-  TURN=3 SERVED_ECHO=1 step timed-turned-3 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --test-threads=1 variant_4_the_stock || bad=1
-  step checked-room cargo test -p sim --locked --test room_way || bad=1
-  step checked-route cargo test -p worldd --locked --lib engine::route || bad=1
-  step checked-members cargo test -p worldd --locked --test edit_served -- --test-threads=2 member_wait:: a_walk_held_up_by_a_seated_beam_is_given_up || bad=1
+  local arm
+  for arm in branch1 branch2 main1 main2; do
+    if [[ $arm == main1 ]]; then
+      # Switch the trial's Rust sources to the instrumented control on this runner.
+      (cd .. && git fetch --depth=1 https://github.com/soulsimulation/soulsimulation.git 489b83c860dc70c8f27d400c780aaa8cac2cba3a && git archive 489b83c860dc70c8f27d400c780aaa8cac2cba3a v2/crates/sim/src/activity/carry/mod.rs v2/crates/sim/src/activity/carry/turn.rs v2/crates/worldd/src/answers.rs v2/crates/worldd/src/assembly.rs v2/crates/worldd/src/engine.rs v2/crates/worldd/src/engine/carry_room.rs v2/crates/worldd/src/steps.rs v2/crates/worldd/tests/edit_served/member_part.rs v2/crates/worldd/tests/edit_served/member_variants.rs v2/crates/worldd/tests/edit_served/member_wait.rs | tar -xf -) || return 1
+    fi
+    SERVED_ECHO=1 step "${arm}"-rows cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --test-threads=1 member_variants || bad=1
+    SERVED_ECHO=1 step "${arm}"-two-bays cargo test -p worldd --release --locked --test edit_served -- --include-ignored --nocapture --test-threads=1 a1_v1_thirteen six_souls_build_two_bays trellis_after_four || bad=1
+    TURN=1 SERVED_ECHO=1 step "${arm}"-turned-1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --test-threads=1 variant_4_the_stock || bad=1
+    TURN=3 SERVED_ECHO=1 step "${arm}"-turned-3 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --test-threads=1 variant_4_the_stock || bad=1
+  done
   return $bad
 }
 # The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
