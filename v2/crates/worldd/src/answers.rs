@@ -8531,6 +8531,8 @@ impl Clock {
             // #5067: acts held while a carry's lift or set-down ran, whose track has ended: run again, answered now.
             acts.extend(e.reruns());
             self.engine_done.extend(e.answered());
+            // #9223: what the forms have put into a hand this tick is there for the holds and the acts below.
+            e.forms_wrote(&self.forms.forms.out);
             // #9110: the members whose walks ended take their holds, once a crew.
             if let Some(b) = self.bodies.as_ref() {
                 e.walk_ends_hold(self.replica.tree(), &b.runner.controller, now);
