@@ -2308,9 +2308,9 @@ mod tests {
             Vec3::new(560_000, 0, 1_000_000),
         ];
         let ok_from = |at: Vec3, to: Vec3, taken: &[Vec3]| {
-            taken.iter().all(|&t| {
-                len(t, to) >= apart && to_segment(at, to, t) >= len(t, at).min(squeeze)
-            })
+            taken
+                .iter()
+                .all(|&t| len(t, to) >= apart && to_segment(at, to, t) >= len(t, at).min(squeeze))
         };
         let ok = |to: Vec3, taken: &[Vec3]| ok_from(at, to, taken);
         let to = out(at, goal, &front, |_| true).expect("a step back");

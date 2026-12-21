@@ -927,20 +927,23 @@ impl Skill for Route {
                 // A walker let into its own narrow place close by: it stands aside, square to the line between
                 // them, so it never stands in the mouth that walker goes to (#4215, N8).
                 // For its own link, only one farther from the end than itself: one nearer it is not held by it.
-                // A walker not waiting that it touches (within two spaces and two steps): it stands aside from that
-                // one too, so a queue never walls a walker in (#4215).
-                let by =
-                    near.iter()
-                        .filter(|n| dist(n) <= 2 * space(n))
-                        .find(|n| match mark_of(host, n.id) {
-                            Some((l, g)) => {
-                                (Some(l) != leg.link || g > gap)
-                                    && host.read(l).and_then(|s| {
-                                        s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok())
-                                    }) == Some(n.id)
-                            }
-                            None => dist(n) <= space(n) + 2 * stride,
-                        });
+                // A walker not waiting that it touches (within its passing distance and two steps): it stands aside from
+                // that one too, so a queue never walls a walker in (#4215). One at rest whose room the world says is
+                // stepped back from, below.
+                let by = near.iter().filter(|n| dist(n) <= 2 * space(n)).find(|n| {
+                    match mark_of(host, n.id) {
+                        Some((l, g)) => {
+                            (Some(l) != leg.link || g > gap)
+                                && host.read(l).and_then(|s| {
+                                    s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok())
+                                }) == Some(n.id)
+                        }
+                        None => {
+                            let still = n.velocity.x == 0 && n.velocity.z == 0;
+                            dist(n) <= space(n) + 2 * stride && !(still && apart(n).is_some())
+                        }
+                    }
+                });
                 // A body at rest that waits for nothing, nearer than the two bodies keep apart at rest (the world's
                 // distance for their sizes, [`Host::apart`], #7359): with no one to stand aside for, the waiter steps
                 // back or aside from the nearest such body toward that distance, so a queue never stands against one not
@@ -1380,33 +1383,43 @@ impl Skill for Route {
         let beside = near
             .iter()
             .filter(|n| squeezed(n) && dist(n) <= space(n) + 2 * stride)
-            .filter(|n| {
-                (n.position.x - p.x) * to[0] + (n.position.z - p.z) * to[1] > 0
-            })
+            .filter(|n| (n.position.x - p.x) * to[0] + (n.position.z - p.z) * to[1] > 0)
             .min_by_key(|n| (dist(n), n.id));
-        let (k, by) = match beside {
-            None => (0, None),
-            Some(b) => {
-                let (r, l) = ([-to[1], to[0]], len(to).max(1));
-                let on = (b.position.x - p.x) * r[0] + (b.position.z - p.z) * r[1];
-                let own = if on > 0 { -1 } else { 1 };
-                let point = |k: usize, side: i64| {
-                    let out = side * (tries(apart(b))[k] + SLACK);
-                    Vec3::new(b.position.x + r[0] * out / l, p.y, b.position.z + r[1] * out / l)
-                };
-                widest(|k| {
-                    [own, -own].into_iter().map(|side| point(k, side)).find(|q| {
-                        clear_by(p, *q, &near, |n| if n.id == b.id { 0 } else { clearance(n, k) })
-                            && reaches(host, *q)
+        let (k, by) =
+            match beside {
+                None => (0, None),
+                Some(b) => {
+                    let (r, l) = ([-to[1], to[0]], len(to).max(1));
+                    let on = (b.position.x - p.x) * r[0] + (b.position.z - p.z) * r[1];
+                    let own = if on > 0 { -1 } else { 1 };
+                    let point = |k: usize, side: i64| {
+                        let out = side * (tries(apart(b))[k] + SLACK);
+                        Vec3::new(
+                            b.position.x + r[0] * out / l,
+                            p.y,
+                            b.position.z + r[1] * out / l,
+                        )
+                    };
+                    widest(|k| {
+                        [own, -own]
+                            .into_iter()
+                            .map(|side| point(k, side))
+                            .find(|q| {
+                                clear_by(p, *q, &near, |n| {
+                                    if n.id == b.id { 0 } else { clearance(n, k) }
+                                }) && reaches(host, *q)
+                            })
                     })
-                })
-                .map_or((2, None), |(k, q)| (k, Some(q)))
-            }
-        };
+                    .map_or((2, None), |(k, q)| (k, Some(q)))
+                }
+            };
         if let Some(q) = by.filter(|_| turn == 0 && want != [0, 0]) {
+            // On through that point, never stopping at it.
             let v = [q.x - p.x, q.z - p.z];
-            let l = len(v).max(1);
-            want = v.map(|v| v * self.speed.min(l * 1_000_000 / self.tick) / l);
+            let l = len(v);
+            if l > stride {
+                want = v.map(|v| v * self.speed / l);
+            }
         }
         if k > 0 {
             want = want.map(|v| v / 2);
