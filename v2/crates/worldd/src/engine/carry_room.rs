@@ -579,7 +579,7 @@ pub(super) struct Pass {
 }
 
 impl Pass {
-    /// #9122: every body is read in the carry's ground's frame, whatever node it stands on ([`super::placed_on`]): a
+    /// #9122: every body is read in the carry's ground's frame, whatever node it stands on ([`super::point_in`]): a
     /// bystander just inside a doorway is passed round as one on the carry's own ground is.
     pub fn new(
         tree: &Tree,
@@ -590,8 +590,11 @@ impl Pass {
         now: i64,
     ) -> Option<Self> {
         let goal = led.goal?;
-        let f = super::placed_on(tree, carry.ground, c.body(led.front)?)?;
-        let k = super::placed_on(tree, carry.ground, c.body(back)?)?;
+        // The ground's move to the root is built once for every body read here.
+        let on = super::Onto::of(carry.ground);
+        let placed = |m: &sim::mover::Body| super::point_in(tree, &on, m, m.pose.position);
+        let f = placed(c.body(led.front)?)?;
+        let k = placed(c.body(back)?)?;
         let mid = Vec3::new((f.x + k.x) / 2, f.y, (f.z + k.z) / 2);
         let delta = goal.minus(f).ok()?;
         let [go, cross] = Carry::place_of(f, k, mid.plus(delta).ok()?);
@@ -604,7 +607,7 @@ impl Pass {
                 continue;
             }
             let m = c.body(other)?;
-            let Some(p) = super::placed_on(tree, carry.ground, m) else {
+            let Some(p) = placed(m) else {
                 continue;
             };
             let build = c.build(other)?;

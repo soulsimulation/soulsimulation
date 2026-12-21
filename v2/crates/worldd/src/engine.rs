@@ -2258,13 +2258,8 @@ fn feet_in(tree: &Tree, on: &Onto, m: &sim::mover::Body) -> Option<Vec3> {
     point_in(tree, on, m, feet(m)?)
 }
 
-/// Where body `m`'s pose has it, said in `ground`'s frame, whatever node it stands on ([`feet_on`], for a reader
-/// that compares poses as they are written, a floating root's height included).
-fn placed_on(tree: &Tree, ground: Id, m: &sim::mover::Body) -> Option<Vec3> {
-    point_in(tree, &Onto::of(ground), m, m.pose.position)
-}
-
-/// Point `p` of the frame body `m` is written in, said in `on`'s ground ([`feet_on`]).
+/// Point `p` of the frame body `m` is written in, said in `on`'s ground ([`feet_on`], for a reader that compares
+/// poses as they are written, a floating root's height included).
 fn point_in(tree: &Tree, on: &Onto, m: &sim::mover::Body, p: Vec3) -> Option<Vec3> {
     let ground = on.ground;
     if sim::index::place_of(m).0 == ground {
