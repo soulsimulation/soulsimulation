@@ -1314,17 +1314,17 @@ mod tests {
             block([-710, -295], [710, -5]),
         );
         let near = [&under, &keys];
-        let seat = at(0, 650);
+        let bench = at(0, 650);
         assert!(
-            reaches_thing(at(0, 1_150), seat, (&[], &near)),
+            reaches_thing(at(0, 1_150), bench, (&[], &near)),
             "the bench from the room"
         );
         assert!(
-            reaches_thing(at(600, 1_200), seat, (&[], &near)),
+            reaches_thing(at(600, 1_200), bench, (&[], &near)),
             "and from beside it"
         );
         assert!(
-            !reaches_thing(at(0, -650), seat, (&[], &near)),
+            !reaches_thing(at(0, -650), bench, (&[], &near)),
             "never through the piano"
         );
 
