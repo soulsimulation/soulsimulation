@@ -867,14 +867,23 @@ impl Skill for Route {
             Some(l) if (narrow || crowded) && gap <= MARK => Some((l, gap)),
             _ => None,
         };
+        // Where the walk may end, on its last leg. Never where a doorway's mouth is (one standing there would shut it,
+        // A2-2): there it passes as before.
+        let ending = leg.link.is_none()
+            && self.leg + 1 == self.legs.len()
+            && gap <= CROWDED.max(self.short_within)
+            && self
+                .landed
+                .is_none_or(|l| len([p.x - l.x, p.z - l.z]) >= MOUTH);
         // At a link's end everybody passes at the least distance ([`narrower`], #9191), whoever comes to it and whoever
         // came off it: those who wait stand there, and one standing near the end leaves less than the passing distance.
         let at_link = !approach
             && (mark.is_some()
                 || (self.landed).is_some_and(|l| len([p.x - l.x, p.z - l.z]) < MOUTH));
-        // In a crowd too: as many near as crowd a link's mouth ([`CROWD`] within [`CROWD_AT`]) leave no more.
-        let at_link =
-            at_link || !approach && near.iter().filter(|n| dist(n) <= CROWD_AT).count() >= CROWD;
+        // In a crowd too, on the way: as many near as crowd a link's mouth ([`CROWD`] within [`CROWD_AT`]) leave no more.
+        // Where the walk may end it keeps the passing distance, so nobody comes to stand among the others that close.
+        let at_link = at_link
+            || !approach && !ending && near.iter().filter(|n| dist(n) <= CROWD_AT).count() >= CROWD;
         // One that waits its turn at a link stands in a queue, closer together than walkers pass: the one let in goes
         // through it, and the others make way in it, at the least passing distance ([`narrower`]).
         let queued: Vec<Id> = (near.iter().filter(|n| mark_of(host, n.id).is_some()))
@@ -899,13 +908,6 @@ impl Skill for Route {
         self.kept_off
             .retain(|id| rooms.iter().any(|(i, ..)| i == id));
         self.off.retain(|id| rooms.iter().any(|(i, ..)| i == id));
-        // Never where a doorway's mouth is (one standing there would shut it, A2-2): there it passes as before.
-        let ending = leg.link.is_none()
-            && self.leg + 1 == self.legs.len()
-            && gap <= CROWDED.max(self.short_within)
-            && self
-                .landed
-                .is_none_or(|l| len([p.x - l.x, p.z - l.z]) >= MOUTH);
         if !ending {
             self.kept_off.clear();
         }
