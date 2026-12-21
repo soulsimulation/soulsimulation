@@ -1296,8 +1296,7 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
                             }
                         }
                         "souls:member-waiting"
-                            if (reserved || taken)
-                                && e.envelope.node == parent
+                            if (taken || (reserved && e.envelope.node == parent))
                                 && f.get(&2)
                                     == Some(&Value::Bytes(
                                         b"member.place-unreachable".to_vec(),
