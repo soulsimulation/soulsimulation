@@ -3606,10 +3606,8 @@ impl Engine {
         // Any other act reads the hands as this tick has left them so far (#9223), or as they stood where that cannot be read.
         let current = if a.verb == Verb::Leave && !self.out.is_empty() {
             Some(self.member_tree(live)?)
-        } else if self.hands_written() {
-            self.member_tree(live).ok()
         } else {
-            None
+            self.as_written(live)
         };
         self.told = None;
         let r = self.act_on(current.as_ref().unwrap_or(live), c, slots, town, a, now);
@@ -8878,11 +8876,7 @@ impl Engine {
             .collect();
         for (activity, soul, intent, of) in crews {
             // The hands as this tick has left them so far (#9223).
-            let current = self.hands_written().then(|| self.member_tree(live));
-            let mut tree = match current {
-                Some(Ok(tree)) => tree,
-                _ => live.frozen(),
-            };
+            let mut tree = self.as_written(live).unwrap_or_else(|| live.frozen());
             let by = (now, Actor::Soul(soul), Cause::Intent(intent));
             match self.hold_on_part(&mut tree, c, activity, &of, false, by) {
                 Ok(()) => self.collect(Some((intent, soul))),
@@ -11760,6 +11754,14 @@ impl Engine {
         if steps::changes_hands(effects) {
             self.forms_out = effects.to_vec();
         }
+    }
+
+    /// The world with what this tick has written so far, when that changes what a hand holds or what it is on; none when
+    /// it does not, or cannot be read: the world is then as it stood.
+    pub fn as_written(&self, live: &Tree) -> Option<Tree> {
+        (self.hands_written())
+            .then(|| self.member_tree(live).ok())
+            .flatten()
     }
 
     /// Whether what this tick has written so far, not yet applied, changes what a hand holds or what it is on.

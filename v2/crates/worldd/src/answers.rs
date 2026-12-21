@@ -4566,7 +4566,7 @@ impl Clock {
             let hidden = asked
                 .or_else(|| checked.as_ref().ok().map(|(c, _)| (c.body, c.named)))
                 .and_then(|(body, named)| {
-                    self.first_hidden(body, named.into_iter().flatten(), None)
+                    self.first_hidden(self.replica.tree(), body, named.into_iter().flatten(), None)
                 });
             if let Some(gone) = hidden {
                 keep(&mut checked);
@@ -6000,8 +6000,13 @@ impl Clock {
     /// puts is in its own hand, never hidden from it), and an engine act's ([`Clock::hidden_acted`]).
     fn hidden_named(&self, taken: &Taken) -> Option<Id> {
         match taken {
-            Taken::SetDown(a) => self.first_hidden(a.body, a.named().into_iter().flatten(), None),
-            Taken::Engine(a) => self.hidden_acted(a, true),
+            Taken::SetDown(a) => self.first_hidden(
+                self.replica.tree(),
+                a.body,
+                a.named().into_iter().flatten(),
+                None,
+            ),
+            Taken::Engine(a) => self.hidden_acted(self.replica.tree(), a, true),
             _ => None,
         }
     }
@@ -6018,8 +6023,15 @@ impl Clock {
     /// in what they aim at (no member, not asked, not aboard), at `intake` only: such a Soul holds nothing there, and
     /// a hidden thing answers it as one that never was. One with a part in it is never asked, nor is an act that runs
     /// again (its asker may have let go since).
-    fn hidden_acted(&self, a: &engine::Act, intake: bool) -> Option<Id> {
-        let tree = self.replica.tree();
+    ///
+    /// #9223: asked of `tree`, the world the act itself reads: as it runs, with what its tick has written so far, so a
+    /// thing shut away in that tick is not judged where it was put.
+    fn hidden_acted(
+        &self,
+        tree: &replica::tree::Tree,
+        a: &engine::Act,
+        intake: bool,
+    ) -> Option<Id> {
         let held = a.target.and_then(|crew| {
             self.engine
                 .as_ref()
@@ -6058,7 +6070,7 @@ impl Clock {
                 None => !part,
             }
         });
-        self.first_hidden(a.body, given, aimed)
+        self.first_hidden(tree, a.body, given, aimed)
     }
 
     /// #8920: the load of prepared lift or take `m` when it is not in the world its asker's Soul sees: shut away in a
@@ -6066,17 +6078,17 @@ impl Clock {
     fn hidden_prepared(&self, m: &crate::assembly::Ready) -> Option<Id> {
         let load = self.engine.as_ref()?.prepared_load(m)?;
         let body = self.open.get(&m.answer_intent()?)?.body;
-        self.first_hidden(body, [load], None)
+        self.first_hidden(self.replica.tree(), body, [load], None)
     }
 
     /// The first of `given`, then `aimed`, not in the tree or kept from the Soul of `body` in a closed container.
     fn first_hidden(
         &self,
+        tree: &replica::tree::Tree,
         body: Id,
         given: impl IntoIterator<Item = Id>,
         aimed: Option<Id>,
     ) -> Option<Id> {
-        let tree = self.replica.tree();
         let gone = |t: &Id| tree.handle(*t).is_none() || self.forms.hides_from(tree, *t, body);
         given.into_iter().find(gone).or(aimed.filter(gone))
     }
@@ -8564,7 +8576,12 @@ impl Clock {
             // #8921: the hiding rule asked again as the act runs: a held act run again, or a lift whose way came back,
             // may name a thing shut away since its intake. It ends as not there, as at intake; nothing it names has
             // moved, and the way it waited for is dropped.
-            if let Some(gone) = self.hidden_acted(&a, false) {
+            let written = self
+                .engine
+                .as_ref()
+                .and_then(|e| e.as_written(self.replica.tree()));
+            let tree = written.as_ref().unwrap_or(self.replica.tree());
+            if let Some(gone) = self.hidden_acted(tree, &a, false) {
                 if let Some(e) = self.engine.as_mut() {
                     e.way_late(a.id);
                 }
