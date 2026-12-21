@@ -1055,6 +1055,15 @@ impl Guard {
             s.after.map.spot_near(frame.node, at, AT_EDGE)
         };
         let Some(a) = a else {
+            for (n, m) in [("before", &s.before.map), ("after", &s.after.map)] {
+                eprintln!(
+                    "TRIAL spot {n} exact {:?} near1 {:?} near20 {:?} near400 {:?}",
+                    m.spot_exact(frame.node, at),
+                    m.spot_near(frame.node, at, 1),
+                    m.spot_near(frame.node, at, AT_EDGE),
+                    m.spot_near(frame.node, at, 400)
+                );
+            }
             return fail(BURIES, None);
         };
         if s.before.out(b, w.has) && !s.after.out(a, w.has) {
@@ -1096,6 +1105,40 @@ pub fn check_on_classes(
     let (g, by_class, _) = guard_kept_classes(before, header, part, known, sizes)?;
     // Every class among `bodies` was given its guard just now, so none is unchecked.
     let v = judge_by_class(&g, &by_class, classes, bodies).map_err(|b| b.to_string())?;
+    if let Some(u) = v.first() {
+        eprintln!("TRIAL classes {classes:?}");
+        let mut after = before.frozen();
+        let r = cut(
+            &mut after,
+            header,
+            known.ground,
+            known.versions,
+            &known.basis,
+            part,
+        )?;
+        if let Fresh::Squares(q, _, _) = &r.fresh {
+            eprintln!(
+                "TRIAL squares {:?}",
+                q.iter().map(|q| q.0).collect::<Vec<_>>()
+            );
+        }
+        for (n, t) in [("before", before), ("after", &after)] {
+            let Some(gh) = t.handle(known.ground) else {
+                continue;
+            };
+            for &c in t.children(gh).unwrap_or(&[]) {
+                let id = t.node(c).map(|n| (n.id(), n.kind().as_str().to_owned()));
+                for b in solids_under(t, c, gh)? {
+                    if within(&b.ring, [u.at.x, u.at.z], 900_000) {
+                        eprintln!(
+                            "TRIAL box {n} {id:?} {:?} {}..{} loose {}",
+                            b.ring, b.y0, b.y1, b.loose
+                        );
+                    }
+                }
+            }
+        }
+    }
     Ok((g, by_class, v))
 }
 
