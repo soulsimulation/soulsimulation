@@ -1353,6 +1353,8 @@ impl Stalls {
 }
 
 /// Where a thing was when a place was passed over for it: its parent, its slot and its pose there.
+/// Ground, originating order, due time and walkers to restart for a withdrawal that turns back in.
+type TurnBack = (Id, (Id, Id), Micros, Vec<Walk>);
 type Rested = (Option<Id>, Option<u64>, Vec3, Quat);
 
 /// A place passed over (#8717 part 1b): what the build says of it, the thing its fact names with where that was at the
@@ -5330,7 +5332,7 @@ impl Assembly {
         tree: &Tree,
         now: Micros,
         activity: Id,
-    ) -> Option<(Id, (Id, Id), Micros, Vec<Walk>)> {
+    ) -> Option<TurnBack> {
         let (s, end, ..) = self.returning.get(&activity)?;
         let to = s.target.to;
         let slot = to.slot.filter(|_| s.taken_out)?;
