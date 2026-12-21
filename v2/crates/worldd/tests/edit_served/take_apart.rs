@@ -543,16 +543,26 @@ fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_c
         "the released beam crosses the pile"
     );
     // #9306: above the crossing beam, end contact alone does not support the middle.
+    let centred = |ring: &[[i64; 2]; 4]| {
+        (0..2).all(|axis| {
+            let middle = ring[0][axis].midpoint(ring[2][axis]);
+            let extent = b.ring.map(|p| p[axis]);
+            (*extent.iter().min().unwrap()..=*extent.iter().max().unwrap()).contains(&middle)
+        })
+    };
+    // The original failed release. Its middle lay 255.332 mm outside the only
+    // support at 102 mm even though the beam crossed that support.
+    let old = [
+        [68_701_855, -25_371_120],
+        [68_751_854, -25_371_475],
+        [68_771_331, -22_629_544],
+        [68_721_332, -22_629_189],
+    ];
+    assert!(sim::activity::carry::overlap(&old, &b.ring));
+    assert!(!centred(&old));
     if sim::activity::carry::overlap(&a.ring, &b.ring) {
         assert_eq!(a.y0, b.y1);
-        for axis in 0..2 {
-            let middle = a.ring[0][axis].midpoint(a.ring[2][axis]);
-            let extent = b.ring.map(|p| p[axis]);
-            assert!(
-                (*extent.iter().min().unwrap()..=*extent.iter().max().unwrap()).contains(&middle),
-                "axis {axis}: beam middle {middle} outside support {extent:?}"
-            );
-        }
+        assert!(centred(&a.ring), "centre beyond crossing beam");
     } else if a.y0 != 0 {
         // A sideways move clear of that beam can reach the joists. Require actual
         // contact rectangles on both sides of the centre, at least a metre out.
