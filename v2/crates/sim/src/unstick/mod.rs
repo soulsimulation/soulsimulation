@@ -1873,6 +1873,10 @@ impl Ladder {
                 let (was, will) = (len(o, p), len(o, next));
                 will < was && was - will > ((was - APART) / 2).max(0)
             });
+        for o in runner.controller.bodies().filter(|o| o.id != s && len(o.pose.position, p) < 450_000) {
+            let q = o.pose.position;
+            eprintln!("GUARD {} s {} p {:?} next {:?} end {:?} legal {legal} back {} held {held} near {} at {:?} was {} will {} node {} {} carried {:?} indexed {}", runner.now / 50_000, s.counter(), (p.x/1000,p.z/1000), (next.x/1000,next.z/1000), line.last().map(|e| (e.x/1000,e.z/1000)), e.back, o.id.counter(), (q.x/1000,q.z/1000), len(q,p)/1000, len(q,next)/1000, node_of(o).counter(), n.counter(), runner.controller.carrying(o.id).map(|i| i.counter()), runner.controller.near().bodies_within(n, here, NEAR).into_iter().any(|(i, _)| i == o.id));
+        }
         if held {
             // On its way back, or on legal ground (where `last` is), it stops where it stands.
             let stop = if e.back { p } else { e.last };
@@ -1884,7 +1888,9 @@ impl Ladder {
                 arrive: None,
                 hold: false,
             };
-            if runner.controller.carry_on(s, track).is_ok() {
+            let went = runner.controller.carry_on(s, track);
+            eprintln!("  STOP {stop:?} {went:?}");
+            if went.is_ok() {
                 e.back = !legal;
                 self.stepping.insert(s, e);
                 // The step aside's record names where the body really stops (#6188).
