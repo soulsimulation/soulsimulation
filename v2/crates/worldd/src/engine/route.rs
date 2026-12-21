@@ -361,3 +361,220 @@ impl Engine {
 
 /// Each crew's way ([`Route`]), by crew.
 pub(super) type Routes = BTreeMap<Id, Route>;
+
+#[cfg(test)]
+mod tests {
+    use super::super::Seated;
+    use super::super::turning::support_tests::fixture;
+    use super::*;
+
+    const M: i64 = 1_000_000;
+
+    /// A crew of two that holds a board between them along x at the origin, on ground with `posts` (a body's own
+    /// square each, floor to ceiling), and its errand.
+    fn crew(posts: &[[i64; 2]]) -> (Engine, Tree, Controller, Id, Errand) {
+        let (mut e, tree, c, act) = fixture(None, 400_000);
+        let crew = act.target.expect("a crew");
+        let carry = &e.carries[&crew];
+        let (ground, part) = (carry.ground, carry.board);
+        let square = |[x, z]: &[i64; 2]| {
+            let r = 100_000;
+            [
+                [x - r, z - r],
+                [x + r, z - r],
+                [x + r, z + r],
+                [x - r, z + r],
+            ]
+        };
+        let fixed = Fixed::new(posts.iter().map(square).collect());
+        let seated = Seated {
+            fixed: Fixed::new(Vec::new()),
+            parts: Vec::new(),
+        };
+        let read = (Default::default(), vec![(crew, 0)], fixed, seated);
+        e.fixed.insert(ground, read);
+        let errand = Errand {
+            part,
+            goal: (ground, 1),
+            lifted: 0,
+        };
+        (e, tree, c, crew, errand)
+    }
+
+    const AT: (Vec3, Vec3) = {
+        const fn end(x: i64) -> Vec3 {
+            Vec3 { x, y: 0, z: 0 }
+        }
+        (end(1_500_000), end(-1_500_000))
+    };
+
+    fn sent(e: &mut Engine, tree: &Tree, c: &Controller, crew: Id, errand: Errand) -> Next {
+        let to = (Vec3::new(1_500_000, 0, 5 * M), Quat::IDENTITY);
+        e.way_there(tree, c, crew, errand, AT, to)
+    }
+
+    fn blocked(name: &'static str) -> CrewWay {
+        Err(super::super::refusal(name, "no way"))
+    }
+
+    #[test]
+    fn a_clear_way_is_walked_as_before_and_nothing_is_searched() {
+        let (mut e, tree, c, crew, errand) = crew(&[[0, 3_500_000 + 3 * M]]);
+        let Next::Go(p, _) = sent(&mut e, &tree, &c, crew, errand) else {
+            panic!("sent on");
+        };
+        assert_eq!(p, Vec3::new(1_500_000, 0, 5 * M));
+        assert!(e.routes_asked().is_empty() && e.routes.is_empty());
+    }
+
+    /// With a post on the straight way the crew stands, its way asked once however many passes it stands for; each
+    /// pose found is one walk, and at the last the crew goes on as before.
+    #[test]
+    fn a_way_is_searched_once_and_walked_pose_by_pose() {
+        let (mut e, tree, c, crew, errand) = crew(&[[600_000, 2_500_000]]);
+        assert!(matches!(sent(&mut e, &tree, &c, crew, errand), Next::Wait));
+        let asked = e.routes_asked();
+        assert_eq!(asked.len(), 1);
+        for _ in 0..200 {
+            assert!(matches!(
+                e.on_route(&tree, &c, crew, errand, AT),
+                Next::Wait
+            ));
+        }
+        assert!(e.routes_asked().is_empty(), "asked once");
+        let way = asked[0].search();
+        let poses = way.clone().expect("a way round one post");
+        assert!(poses.len() > 2);
+        e.route_back(&asked[0], way);
+        let mut at = AT;
+        for pose in &poses[1..] {
+            let Next::Go(p, face) = e.on_route(&tree, &c, crew, errand, at) else {
+                panic!("one walk to {pose:?}");
+            };
+            assert_eq!([p.x, p.z], pose.0);
+            let h = [pose.0[0] - pose.1[0], pose.0[1] - pose.1[1]];
+            assert_eq!(face, sim::activity::carry::yaw_toward(h).unwrap());
+            // It ends 30 mm short of the pose, and the next walk is checked from there.
+            at = (
+                Vec3::new(pose.0[0], 0, pose.0[1] - 30_000),
+                Vec3::new(pose.1[0], 0, pose.1[1] - 30_000),
+            );
+        }
+        assert!(matches!(
+            e.on_route(&tree, &c, crew, errand, at),
+            Next::Free
+        ));
+        assert!(e.routes_asked().is_empty());
+    }
+
+    /// A post put on the way since it was found: the crew is not sent into it, and its way is asked again, three times a
+    /// lift at the most.
+    #[test]
+    fn a_way_that_is_no_longer_clear_is_searched_again() {
+        let (mut e, tree, c, crew, errand) = crew(&[[600_000, 2_500_000]]);
+        for _ in 0..TRIES {
+            assert!(matches!(sent(&mut e, &tree, &c, crew, errand), Next::Wait));
+            let asked = e.routes_asked();
+            // An answer to an earlier question is not taken for this one's.
+            let stale = CrewAsk {
+                crew,
+                number: asked[0].number - 1,
+                ask: asked[0].ask.clone(),
+                fixed: asked[0].fixed.clone(),
+            };
+            e.route_back(&stale, blocked("carry-load-blocked"));
+            assert!(matches!(
+                e.on_route(&tree, &c, crew, errand, AT),
+                Next::Wait
+            ));
+            // The way found goes through the post, as if it had been put there since.
+            let there: Ends = ([1_500_000, 5 * M], [-1_500_000, 5 * M]);
+            e.route_back(&asked[0], Ok(vec![asked[0].ask.from, there]));
+            assert!(matches!(
+                e.on_route(&tree, &c, crew, errand, AT),
+                Next::Free
+            ));
+        }
+        assert!(matches!(
+            sent(&mut e, &tree, &c, crew, errand),
+            Next::Go(..)
+        ));
+        assert!(e.routes_asked().is_empty());
+    }
+
+    /// Where the search proves that there is none, the part is set down, asked on each pass until it is on its way down;
+    /// unless what it read has changed since.
+    #[test]
+    fn no_way_is_told_while_what_it_read_stands() {
+        let (mut e, tree, c, crew, errand) = crew(&[[0, 5 * M]]);
+        let _ = sent(&mut e, &tree, &c, crew, errand);
+        let asked = e.routes_asked();
+        let way = asked[0].search();
+        assert_eq!(way.as_ref().unwrap_err().name, "carry-load-blocked");
+        e.route_back(&asked[0], way);
+        for _ in 0..3 {
+            let Next::Blocked(why) = e.on_route(&tree, &c, crew, errand, AT) else {
+                panic!("no way");
+            };
+            assert!(why.detail.contains("meets the box at"), "{}", why.detail);
+        }
+        for f in e.fixed.values_mut() {
+            f.1.push((errand.part, 1));
+        }
+        assert!(matches!(
+            e.on_route(&tree, &c, crew, errand, AT),
+            Next::Free
+        ));
+    }
+
+    /// A search that gave up sends the crew as before, once: lifted again for the same place it is set down, and lifted
+    /// for another it asks afresh.
+    #[test]
+    fn a_search_that_gave_up_sends_the_crew_once() {
+        let (mut e, tree, c, crew, errand) = crew(&[[600_000, 2_500_000]]);
+        let _ = sent(&mut e, &tree, &c, crew, errand);
+        let asked = e.routes_asked();
+        e.route_back(&asked[0], blocked("carry-unproven"));
+        for _ in 0..3 {
+            assert!(matches!(
+                e.on_route(&tree, &c, crew, errand, AT),
+                Next::Free
+            ));
+            assert!(matches!(
+                sent(&mut e, &tree, &c, crew, errand),
+                Next::Go(..)
+            ));
+        }
+        let again = Errand {
+            lifted: 9,
+            ..errand
+        };
+        assert!(matches!(e.on_route(&tree, &c, crew, again, AT), Next::Free));
+        assert!(matches!(
+            sent(&mut e, &tree, &c, crew, again),
+            Next::Blocked(_)
+        ));
+        let other = Errand {
+            goal: (errand.goal.0, 2),
+            ..again
+        };
+        assert!(matches!(e.on_route(&tree, &c, crew, other, AT), Next::Free));
+        assert!(matches!(sent(&mut e, &tree, &c, crew, other), Next::Wait));
+    }
+
+    /// With no thread to search them, crews go as they did before there were ways.
+    #[test]
+    fn with_nobody_to_search_a_crew_goes_as_before() {
+        let (mut e, tree, c, crew, errand) = crew(&[[600_000, 2_500_000]]);
+        let _ = sent(&mut e, &tree, &c, crew, errand);
+        e.routes_off();
+        assert!(matches!(
+            e.on_route(&tree, &c, crew, errand, AT),
+            Next::Free
+        ));
+        assert!(matches!(
+            sent(&mut e, &tree, &c, crew, errand),
+            Next::Go(..)
+        ));
+    }
+}
