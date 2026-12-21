@@ -3944,7 +3944,7 @@ impl Engine {
                 refusal: why,
                 tested: near.map(|(body, _)| sim::activity::Tested::Body(body)),
             };
-            return Err(asm.skip(tree, (plan, slot), reason, joins, near.map(|(_, at)| at)));
+            return Err(asm.skip(tree, (plan, slot), reason, joins, near.map(|(_, at)| at), now));
         }
         let Some(carry) = carry else {
             if n.parent() != Some(ground) || n.slot().is_some() {
