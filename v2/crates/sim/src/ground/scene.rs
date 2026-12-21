@@ -2454,37 +2454,55 @@ fn cover_of(
     Ok(low.then_some(s))
 }
 
+/// #8774: the surfaces of the floors `thing` holds, in the frame of `node`: none where it does not lie on that node.
+pub fn floors_held(tree: &Tree, thing: Id, node: Id) -> Vec<Surface> {
+    let (Some(top), Some(frame)) = (tree.handle(thing), tree.handle(node)) else {
+        return Vec::new();
+    };
+    let kids = tree.children(top).unwrap_or(&[]).iter();
+    let mut floors = kids.filter(|c| kind_of(tree, **c) == FLOOR).peekable();
+    if floors.peek().is_none() {
+        return Vec::new();
+    }
+    let Ok(x) = xform_to(tree, top, frame) else {
+        return Vec::new();
+    };
+    let of = floors.filter_map(|f| surfaces_of(tree, *f, &x).ok());
+    of.flatten().collect()
+}
+
+/// Whether feet at `at` are on one of `floors`, in one frame: inside its outline, or within `room` µm of it, and within
+/// a [`STEP`] of its top (what stands under a high floor is not on it).
+pub fn stood_on(floors: &[Surface], at: Vec3, room: i64) -> bool {
+    floors
+        .iter()
+        .any(|s| (s.y - at.y).abs() <= STEP * 1000 && within(&s.ring, [at.x, at.z], room))
+}
+
 /// #8774: the first of `bodies` (each a body, the node it stands on and where its feet are there) on a floor `thing`
-/// holds: on the floor's own node, or, where the floor is ground cover, on the ground it lies on, its feet inside the
-/// floor's outline and within a [`STEP`] of its top (one under a high floor is not on it).
+/// holds: on the floor's own node, or, where the floor is ground cover, on the ground it lies on ([`stood_on`]).
 pub fn on_floor_of(
     tree: &Tree,
     thing: Id,
     bodies: impl Iterator<Item = (Id, Id, Vec3)>,
 ) -> Option<Id> {
-    let top = tree.handle(thing)?;
-    let mut floors = tree.children(top)?.to_vec();
-    floors.retain(|c| kind_of(tree, *c) == FLOOR);
-    if floors.is_empty() {
+    let kids = tree.children(tree.handle(thing)?)?.iter();
+    let own: Vec<Id> = kids
+        .filter(|c| kind_of(tree, **c) == FLOOR)
+        .filter_map(|c| Some(tree.node(*c)?.id()))
+        .collect();
+    if own.is_empty() {
         return None;
     }
-    // The floors' surfaces in the frame of each node a body stands on; none where the thing is not on that node.
-    let mut on: BTreeMap<Id, Vec<Surface>> = BTreeMap::new();
-    let mut found = bodies.filter(|(_, node, at)| {
-        let surfaces = on.entry(*node).or_insert_with(|| {
-            let Some(Ok(x)) = tree.handle(*node).map(|n| xform_to(tree, top, n)) else {
-                return Vec::new();
-            };
-            let of = floors.iter().filter_map(|f| surfaces_of(tree, *f, &x).ok());
-            of.flatten().collect()
-        });
-        let mine = |f: &Handle| tree.node(*f).is_some_and(|n| n.id() == *node);
-        floors.iter().any(mine)
-            || surfaces
-                .iter()
-                .any(|s| (s.y - at.y).abs() <= STEP * 1000 && inside(&s.ring, [at.x, at.z]))
+    // Read once for each node a body stands on.
+    let mut held: BTreeMap<Id, Vec<Surface>> = BTreeMap::new();
+    let mut on = bodies.filter(|(_, node, at)| {
+        let floors = held
+            .entry(*node)
+            .or_insert_with(|| floors_held(tree, thing, *node));
+        own.contains(node) || stood_on(floors, *at, 0)
     });
-    found.next().map(|(body, ..)| body)
+    on.next().map(|(body, ..)| body)
 }
 
 /// Every thing in the subtree at `top` (itself included), in the frame `frame`: its boxes, and, when `footprints` is

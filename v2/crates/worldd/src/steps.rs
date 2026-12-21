@@ -387,6 +387,17 @@ impl Engine {
             let work = match child {
                 Some(a) => self
                     .member_landing_clearance(&tree, b, a, &mut free, now)
+                    .and_then(|p| match p.is_empty() {
+                        true => self.member_stock_clearance(
+                            &mut tree,
+                            b,
+                            (activity, plan, a),
+                            &mut free,
+                            walking,
+                            now,
+                        ),
+                        false => Ok(p),
+                    })
                     .and_then(|p| {
                         if !p.is_empty() {
                             return Ok((None, p));
@@ -592,6 +603,114 @@ impl Engine {
             return Err(refusal("member.clearance-waiting", show(id)));
         }
         Ok(vec![])
+    }
+
+    /// #8774: a part a crew of this build is about to take is not taken from under anyone (`part.stood-on`). A member
+    /// of the build who stands on it idle, having joined once and been told to decide nothing, is given the nearest
+    /// clear place beside it to walk to, as for a landing. For anybody else the place is passed over, naming who is on
+    /// the part, and its crew let go, so the build works on its other places until they have moved.
+    fn member_stock_clearance(
+        &mut self,
+        tree: &mut Tree,
+        b: &crate::bodies::Bodies,
+        (parent, plan, crew): (Id, Id, Id),
+        free: &mut [&Member],
+        walking: &BTreeSet<(Id, Id)>,
+        now: Micros,
+    ) -> R<Stations> {
+        use sim::activity::{Tested, carry};
+        use sim::ground::scene::{floors_held, on_floor_of, stood_on};
+        let c = &b.runner.controller;
+        let (Some(stock), Some((_, slot))) = (named_load(tree, crew), goal_of(tree, crew)) else {
+            return Ok(vec![]);
+        };
+        let lies = tree.handle(stock).and_then(|h| tree.node(h));
+        let Some(ground) = lies
+            .filter(|n| n.slot().is_none())
+            .and_then(|n| n.parent())
+            .filter(|_| !self.carries.contains_key(&crew))
+        else {
+            return Ok(vec![]);
+        };
+        let floors = floors_held(tree, stock, ground);
+        let passed = |a: &crate::assembly::Assembly| a.skipped(plan, slot).is_some();
+        if floors.is_empty() || self.asm.as_ref().is_none_or(passed) {
+            return Ok(vec![]);
+        }
+        for i in 0..free.len() {
+            let id = free[i].body;
+            let radius = class_radius(c, id);
+            // One already on its way off goes on until its whole body is clear.
+            let room = match walking.contains(&(parent, id)) {
+                true => radius * 1000,
+                false => 0,
+            };
+            let Some(body) = c.body(id).filter(|m| m.pose.frame.node == ground) else {
+                continue;
+            };
+            let at = body.pose.position;
+            if !stood_on(&floors, at, room) {
+                continue;
+            }
+            let vacant = |p| {
+                c.bodies().all(|other| {
+                    other.id == id
+                        || other.pose.frame.node != ground
+                        || apart(other.pose.position, p)
+                            > (radius + class_radius(c, other.id)) * 1000
+                })
+            };
+            for d in (1..=sim::spots::RINGS).map(|k| k * sim::spots::PITCH) {
+                for (dx, dz) in [(d, 0), (-d, 0), (0, d), (0, -d)] {
+                    let p = at
+                        .plus(Vec3::new(dx, 0, dz))
+                        .map_err(|_| invalid_station())?;
+                    if check_delta(at, p).is_ok()
+                        && !stood_on(&floors, p, radius * 1000)
+                        && vacant(p)
+                        && b.town.may_walk_to(body, p)
+                    {
+                        free.swap(i, 0);
+                        let face = sim::controller::facing_toward(at, p).unwrap_or(Quat::IDENTITY);
+                        return Ok(vec![(ground, p, face)]);
+                    }
+                }
+            }
+            return Err(refusal("member.clearance-waiting", show(id)));
+        }
+        let bodies = |a| {
+            let members = self.activities.members(a).unwrap_or_default();
+            members.iter().map(|m| m.body).collect::<Vec<_>>()
+        };
+        let (hands, members) = (bodies(crew), bodies(parent));
+        let others = c.ids().filter(|id| !hands.contains(id));
+        let feet = others.filter_map(|id| stands(c, id).ok().map(|(node, at)| (id, node, at)));
+        let Some(on) = on_floor_of(tree, stock, feet) else {
+            return Ok(vec![]);
+        };
+        let refusal = sim::structure::part_stood_on(tree, stock, on, false);
+        // A member at other work goes on with it, off the part or not.
+        if members.contains(&on) {
+            return Err(refusal);
+        }
+        // One not everyone may see is not named: its place is tried again a minute on.
+        let seen = tree
+            .handle(on)
+            .and_then(|h| tree.node(h))
+            .is_some_and(|n| n.audience() == replica::world_model::Audience::Everyone);
+        let reason = crate::assembly::Stated {
+            refusal,
+            tested: seen.then_some(Tested::Body(on)),
+        };
+        let joins = self.activities.members(parent).unwrap_or_default();
+        let joins = joins.iter().map(|m| m.intent).collect();
+        let stood = c.body(on).map(|m| m.pose.position);
+        let empty = Value::Array(vec![]);
+        let clear = vec![(carry::F_GOAL, empty.clone()), (carry::F_LOAD, empty)];
+        self.set_goal(tree, now, crew, clear)?;
+        self.collect(None);
+        let asm = self.asm.as_mut().ok_or_else(invalid_station)?;
+        Err(asm.skip(tree, (plan, slot), reason, joins, stood, now))
     }
 
     /// Let a joined idle member clear a suspended part's translation before it walks.

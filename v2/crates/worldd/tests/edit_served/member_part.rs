@@ -586,6 +586,74 @@ fn private_stock_is_not_assigned() {
     assert!(!phase(&y.w, stock, "souls:lift"));
 }
 
+/// Up to four minutes of the world's time until `stock` is seated in `slot`: whether it is.
+fn seated_in(y: &Yard, site: Id, slot: u64, stock: Id) -> bool {
+    let seated = || in_slot(served_copy(&y.w).0.tree(), site, slot) == Some(stock);
+    for _ in 0..48 {
+        if seated() {
+            return true;
+        }
+        pass(&y.w, Duration::from_secs(5));
+    }
+    seated()
+}
+
+/// #8774: a joined member who idles on the loose sheet its build is about to take is walked off it, with no command of
+/// its own, and the build takes the sheet and seats it. The take alone is refused `part.stood-on`: the build would
+/// wait for one who was told to decide nothing.
+#[test]
+fn i8774_an_idle_member_on_the_sheet_its_build_takes_is_walked_off_it() {
+    let (mut y, site, stock, _) = prepared("i8774-idle", "s1", 4_700, S1_Z, 3, None, false);
+    y.walk(
+        &[(2, (4_700, S1_Z))],
+        "Soul 3 to the ground under the sheet",
+    );
+    let three = body_of(&y.w, y.w.souls[2]);
+    let stood = body_at(&y.w, three);
+    let _ = join(&mut y, site, &[0, 1, 2], 3);
+    let asked = y.hands[2].sequence;
+    let seated = seated_in(&y, site, y.slots["s1"], stock);
+    let (end, why) = (body_at(&y.w, three), reason(&y.w, "part.stood-on"));
+    println!("#8774 idle member: seated {seated}, from {stood:?} to {end:?}, said {why:?}");
+    assert!(seated, "the sheet is seated");
+    assert!(flat(end, stood) > 600_000, "it walked off: {end:?}");
+    assert_eq!(y.hands[2].sequence, asked, "with no command of its own");
+    assert!(phase(&y.w, stock, "souls:lift"), "the sheet was lifted");
+    assert_eq!(why, None, "the build never waited for it");
+}
+
+/// #8774: somebody who did not join stands on the sheet: the build says who and passes the place over, the sheet stays,
+/// and once that one has walked off the build takes the sheet and seats it.
+#[test]
+fn i8774_a_stranger_on_the_sheet_is_named_and_the_build_goes_on_once_it_is_off() {
+    let (mut y, site, stock, _) = prepared("i8774-stranger", "s1", 4_700, S1_Z, 2, None, false);
+    y.walk(
+        &[(2, (4_700, S1_Z))],
+        "Soul 3 to the ground under the sheet",
+    );
+    let three = body_of(&y.w, y.w.souls[2]);
+    let stood = body_at(&y.w, three);
+    let parent = join(&mut y, site, &[0, 1], 2);
+    until(&y.w, || reason(&y.w, "part.stood-on").is_some());
+    pass(&y.w, Duration::from_secs(10));
+    let (on, words) = reason(&y.w, "part.stood-on").unwrap();
+    println!("#8774 stranger: {words}");
+    assert_eq!(on, parent, "said on the build");
+    let who = replica::world_model::show(three);
+    assert!(
+        words.contains(&format!("is passed over until {who} has moved")),
+        "{words}"
+    );
+    assert!(words.contains(&format!("{who} is on ")), "{words}");
+    assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground), "the sheet stays");
+    assert_eq!(body_at(&y.w, three), stood, "nobody moves the stranger");
+    y.walk(&[(2, (4_700, S1_Z - 4_000))], "Soul 3 off the sheet");
+    assert!(
+        seated_in(&y, site, y.slots["s1"], stock),
+        "seated once it is off"
+    );
+}
+
 mod closing {
     use super::super::super::member_unloaded::step_points;
     use super::*;
