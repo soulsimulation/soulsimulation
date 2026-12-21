@@ -886,6 +886,83 @@ fn i9201_a_body_that_stays_in_a_crews_way_has_the_sheet_set_down_after_10_s() {
     assert_eq!(body_at(&y.w, three), stood, "nobody moves it");
 }
 
+/// #9242: a body of no build stands where the sheet's second carrier has to come, or half a metre to either side of
+/// it, and stays. The leader is at its place, so no walk of its own is counted; the build still says within 10 s that
+/// it waits and names who stands there. Within a minute the sheet is down or in its place, or, where the body stands
+/// under it, the build says that this is why it cannot go down; and once the body has gone the crew goes on.
+#[test]
+fn i9242_a_body_where_the_other_carrier_has_to_come_is_named_and_the_sheet_is_not_held_for_ever() {
+    for (tag, dz) in [("there", 0), ("south", 500), ("north", -500)] {
+        let tag = format!("i9242-{tag}");
+        let (mut y, site, stock, _) = prepared(&tag, "s1", 4_700, S1_Z, 2, None, false);
+        y.walk(&[(2, (1_105, -612 + dz))], "Soul 3 to where the walk ends");
+        let who = replica::world_model::show(body_of(&y.w, y.w.souls[2]));
+        join(&mut y, site, &[0, 1], 2);
+        until(&y.w, || phase(&y.w, stock, "souls:lifted"));
+        let lifted = world_tick(&y.w);
+        let over = |y: &Yard| {
+            phase(&y.w, stock, "souls:set-down")
+                || in_slot(served_copy(&y.w).0.tree(), site, y.slots["s1"]) == Some(stock)
+        };
+        // All the build says from the lift on, each once, in order.
+        let mut words: Vec<String> = Vec::new();
+        let mut hear = |y: &Yard| {
+            for ev in logged(&y.w)
+                .iter()
+                .flat_map(|p| &p.effects)
+                .flat_map(|e| e.events.iter().flatten())
+                .filter(|ev| ev.name.as_str() == "souls:member-waiting")
+            {
+                if let (Value::Bytes(n), Value::Bytes(w)) = (&ev.fields[&2], &ev.fields[&3]) {
+                    let line = [n, w].map(|v| String::from_utf8_lossy(v).into_owned());
+                    let line = line.join(": ");
+                    if !words.contains(&line) {
+                        println!("#9242 {tag}: {:?}: {line}", world_since(&y.w, lifted));
+                        words.push(line);
+                    }
+                }
+            }
+            words.clone()
+        };
+        let (mut said, mut down, mut under) = (None, None, None);
+        while down.is_none() && under.is_none() {
+            let since = world_since(&y.w, lifted);
+            assert!(since <= Duration::from_secs(62), "{tag}: still held");
+            let words = hear(&y);
+            if said.is_none() && words.iter().any(|w| w.contains(&who)) {
+                said = Some(since);
+            }
+            if words
+                .iter()
+                .any(|w| w.starts_with("edit.would-bury") && w.contains(&who))
+            {
+                under = Some(since);
+            }
+            if over(&y) {
+                down = Some(since);
+            }
+            pass(&y.w, Duration::from_secs(1));
+        }
+        println!("#9242 {tag}: named {said:?}, over {down:?}, under it {under:?}");
+        assert!(
+            said.is_some_and(|t| t <= Duration::from_secs(12)),
+            "{tag}: named {said:?}"
+        );
+        if under.is_some() {
+            y.walk(&[(2, (1_105, -6_000))], "Soul 3 goes");
+            let gone = world_tick(&y.w);
+            while !over(&y) {
+                hear(&y);
+                assert!(
+                    world_since(&y.w, gone) <= Duration::from_secs(40),
+                    "{tag}: held on after Soul 3 has gone"
+                );
+                pass(&y.w, Duration::from_secs(1));
+            }
+        }
+    }
+}
+
 /// #8774: a member of the build is on the sheet it is about to take and has an act of its own to finish, so it is not
 /// walked off. The build does not wait for it: it says who is there, passes the place over for a minute and seats a
 /// joist that has come meanwhile. Once the act is over the member is walked off and the sheet is seated.
