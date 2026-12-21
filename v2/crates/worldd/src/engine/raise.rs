@@ -899,6 +899,7 @@ impl Engine {
         ground: Id,
         here: (Vec3, replica::pose::Quat),
         carry: Carry,
+        c: &Controller,
         now: Micros,
     ) -> Option<Carry> {
         // As a raise's take holds it: at its foot, unturned in the slot.
@@ -964,9 +965,40 @@ impl Engine {
             parked: false,
             given_up: false,
         };
-        self.turned_back(tree, activity, &mut ra, "souls:world-restarted", now);
+        // #9144: never laid down onto a body. One standing where it would lie (a part stopped held over it before
+        // the restart, or one that walked there since) keeps it held where it leans, its lowering its crew's to ask.
+        if let Some(body) = in_the_way(c, &ra) {
+            ra.given_up = true;
+            ra.parked = true;
+            self.held_over(tree, activity, &ra, body, now);
+        } else {
+            self.turned_back(tree, activity, &mut ra, "souls:world-restarted", now);
+        }
         self.raising.insert(activity, ra);
         None
+    }
+
+    /// Says crew `activity`'s part stopped held where it leans because `body` stands where it would lie (#9144):
+    /// [`RAISE_HELD`] why [`LOWER_BLOCKED`], naming the body.
+    fn held_over(&mut self, tree: &mut Tree, activity: Id, ra: &Raising, body: Id, now: Micros) {
+        eprintln!(
+            "worldd: {} was not laid down: {} stands where it would lie",
+            show(ra.part),
+            show(body)
+        );
+        let word = self.member_recovery_word(tree, activity, ra.lifter, now);
+        self.activities.next = tree.next();
+        if let Err(e) = self.activities.carry_track_naming(
+            tree,
+            activity,
+            ra.part,
+            RAISE_HELD,
+            (ra.since, now),
+            (Some(LOWER_BLOCKED), Some(body)),
+            word,
+        ) {
+            eprintln!("worldd: a part held over a body was not said: {e}");
+        }
     }
 
     /// A raise stopped held (FOR-FABLE 15, [`MAP_BUSY`]) asked again by a member of its crew: `part:raise` seats it in
@@ -1072,8 +1104,17 @@ impl Engine {
             self.turned_back(tree, activity, &mut ra, "souls:lower-asked", now);
             self.raising.insert(activity, ra);
             // No commit goes out for it (its take was written when it was raised): answered here, with the
-            // lowering's first entries, or it would wait for an answer that never comes (#9144).
-            self.answered.push(a.id);
+            // lowering's first entries, or it would wait for an answer that never comes (#9144). A holder's kept
+            // leave asks this lowering under its own intent ([`Engine::holder_leave_step`]): that one is answered
+            // when the part lies and the leave goes through, not here. Nor is one a build asks under a member's join
+            // ([`Engine::member_part`]): a join is not answered by its steps.
+            let joined = self
+                .activities
+                .members(activity)
+                .is_some_and(|ms| ms.iter().any(|m| m.intent == a.id));
+            if !joined && !self.leave_waits.contains_key(&a.id) {
+                self.answered.push(a.id);
+            }
             self.collect(Some((a.id, a.soul)));
             return Ok(());
         }
@@ -1126,6 +1167,15 @@ impl Engine {
     /// Whether crew `activity`'s part is on its way down: a raise turned back, or a lowering asked for.
     pub(super) fn raise_turned_back(&self, activity: Id) -> bool {
         self.raising.get(&activity).is_some_and(|ra| !ra.up)
+    }
+
+    /// The part of crew `activity` whose raise was given up and stopped held where it leans (#9144), if it is one: it
+    /// is only laid down now.
+    pub(super) fn raise_given_up_held(&self, activity: Id) -> Option<Id> {
+        self.raising
+            .get(&activity)
+            .filter(|ra| ra.parked && ra.given_up)
+            .map(|ra| ra.part)
     }
 
     /// Whether crew `activity`'s raise stopped held (FOR-FABLE 15): it stands, and waits for its crew to ask again.
